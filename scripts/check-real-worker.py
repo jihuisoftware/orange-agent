@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory(prefix='oa-worker-profile-') as directory:
     profile.write_text(json.dumps({'executable':str(backend),'executable_sha256':build['executable_sha256'],'model':str(model),'model_sha256':lock['model']['sha256'],'model_bytes':lock['model']['bytes']}));profile.chmod(0o600)
     env=os.environ.copy();env['ORANGE_REAL_WORKER_PROFILE']=str(profile)
     subprocess.run([os.sys.executable,str(ROOT/'scripts/check-worker-session.py')],cwd=ROOT,env=env,check=True)
-if os.environ.get('ORANGE_UNAVAILABLE_RENEWAL_TEST'):
+if os.environ.get("ORANGE_TEST_INSTALLED_VERSIONED_CPU"):
+    print("PASS extracted Worker and User API delivered a real CPU model result from a leased input to a pinned output version")
+elif os.environ.get('ORANGE_UNAVAILABLE_RENEWAL_TEST'):
     print('PASS actual pinned CPU engine joined after loss of renewal authority, no output or charge, cleanup confirmed')
 elif os.environ.get('ORANGE_WEB_COMPUTE_TESTS'):
     print('PASS actual Chrome/User API/Worker/fixed model/counter/PG settlement and cleanup, with post-deletion content denial; identity/price/enrollment fixtures, no real payment certification')

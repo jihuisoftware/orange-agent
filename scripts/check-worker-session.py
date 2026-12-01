@@ -111,6 +111,10 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         command+=['input_cases::cancel_cases::browsers_review_personal_and_organization_job_versions_before_cancelling','--','--exact','--nocapture']
     elif environment.get('ORANGE_QUARANTINE_HEARTBEAT_TEST'):
         command+=['ordinary_authenticated_heartbeat_preserves_quarantine_and_cannot_recreate_execution','--','--exact']
+    elif environment.get("ORANGE_TEST_INSTALLED_VERSIONED_CPU"):
+        if not all(environment.get(key) for key in ("ORANGE_TEST_ISOLATION_PACKAGE_BIN","ORANGE_TEST_WORKER_VERSIONED_CONFIG","ORANGE_REAL_WORKER_PROFILE","ORANGE_WORKER_HOST_TESTS")):
+            raise ValueError("Versioned CPU delivery requires packaged binaries, a real CPU profile and versioned storage")
+        command+=["input_cases::cpu_cases::host_cases::actual_user_api_and_output_gateway_share_one_writer_for_real_worker_delivery","--","--exact","--nocapture"]
     elif environment.get('ORANGE_DIAGNOSTIC_CORRELATION_TEST') or environment.get('ORANGE_TEST_WORKER_VERSIONED_CONFIG'):
         command+=['input_cases::exact_customer_input_requires_start_and_rechecks_deletion_on_real_mtls','--','--exact','--nocapture']
     elif environment.get('ORANGE_AUDIO_GRANT_TESTS'):

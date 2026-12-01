@@ -60,3 +60,5 @@ python3.12 scripts/check-s3-source.py --artifact-versions --worker-input \
   --weed-binary .local/seaweedfs/weed --database-url-file .local/database-url \
   --identity-config .local/identity/user-config.json
 ```
+
+在 macOS ARM64 上，可用 `python3.12 scripts/check-packaged-worker-input.py` 验证当前提交的本地发行包。工具从已验证的归档解包并启动 Worker 与 User API，使用指定版本的本地 llama.cpp 和 GGUF 模型执行一项 CPU 推理，再核对已授权用户读到的结果字节、摘要及对象版本。要复测历史包，可传入 `--archive` 和发行记录中的完整 `--sha256`。开发数据库、身份、模型及离线存储工具通过 `--fixtures` 指定。测试只使用本机私有对象存储与开发账户。

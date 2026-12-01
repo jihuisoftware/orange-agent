@@ -40,7 +40,10 @@ parser.add_argument("--artifact-rgb-sha256")
 parser.add_argument("--artifact-backend-api",type=Path,help="Run the real User API against the versioned private bucket")
 parser.add_argument("--worker-input",action="store_true",help="Run the real leased mTLS Worker and versioned object download")
 parser.add_argument("--installed-worker-gateway",type=Path,help="Extracted standalone Worker Gateway to exercise in the leased transfer suite")
+parser.add_argument("--worker-cpu-package",type=Path,help="Extracted platform bin directory for live CPU inference on a versioned input")
 args = parser.parse_args()
+if args.worker_cpu_package and not (args.worker_input and args.model_runtime_root and not args.installed_worker_gateway):
+    parser.error("The packaged CPU suite requires --worker-input, --model-runtime-root and the embedded output gateway")
 if args.installed_worker_gateway and not args.worker_input:
     parser.error("The installed gateway test requires --worker-input")
 if args.worker_input and not (args.artifact_versions and args.database_url_file and args.identity_config):
@@ -227,17 +230,26 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
                     from artifact_provider_relay import relay
                     barrier=folder/"post-download"
                     barrier.mkdir(mode=0o700)
-                    with relay(endpoint,bucket,worker_barrier=barrier) as (origin,_):
+                    with relay(endpoint,bucket,worker_barrier=barrier) as (origin,observed):
                         config.write_text(json.dumps({"endpoint":origin,"bucket":bucket,"region":"us-east-1",
                                                       "prefix":"worker-inputs","credentials_file":str(keys)}))
                         gateway_env = {}
                         if args.installed_worker_gateway:
                             gateway_env["ORANGE_TEST_INSTALLED_WORKER_GATEWAY"] = str(args.installed_worker_gateway.resolve(strict=True))
-                        subprocess.run([sys.executable,root/"scripts/check-worker-session.py"],cwd=root,check=True,
+                        suite = "check-worker-session.py"
+                        if args.worker_cpu_package:
+                            suite = "check-real-worker.py"
+                            gateway_env.update(ORANGE_TEST_INSTALLED_VERSIONED_CPU="1", ORANGE_WORKER_HOST_TESTS="1",
+                                               ORANGE_TEST_ISOLATION_PACKAGE_BIN=str(args.worker_cpu_package.resolve(strict=True)),
+                                               ORANGE_TEST_MODEL_RUNTIME_ROOT=str(args.model_runtime_root.resolve(strict=True)))
+                        subprocess.run([sys.executable,root/"scripts"/suite],cwd=root,check=True,
                             env=dict(env,**gateway_env,ORANGE_TEST_DATABASE_URL_FILE=str(args.database_url_file.resolve(strict=True)),
                                      ORANGE_TEST_USER_CONFIG_FILE=str(args.identity_config.resolve(strict=True)),
                                      ORANGE_TEST_WORKER_VERSIONED_CONFIG=str(config),ORANGE_TEST_WORKER_GET_BARRIER=str(barrier),
                                      ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN=origin))
+                        if not observed.signed_get.is_set():
+                            raise RuntimeError("The running Worker never downloaded a signed provider version")
+                        print("PASS actual signed version GET observed at the private storage boundary",flush=True)
                 if args.artifact_backend_api:
                     from verify_versioned_backend import run
                     from artifact_provider_relay import relay

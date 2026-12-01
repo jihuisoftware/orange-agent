@@ -27,16 +27,20 @@ pub(super) fn configuration_port(
     path
 }
 pub(super) fn start(path: &std::path::Path) -> (Child, Lines) {
-    let mut child =
-        Command::new(std::env::var("ORANGE_WORKER_BINARY").expect("actual built Worker"))
-            .arg(path)
-            .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("actual process");
+    let mut command =
+        Command::new(std::env::var("ORANGE_WORKER_BINARY").expect("actual built Worker"));
+    command.env_clear();
+    if let Some(origin) = std::env::var_os("ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN") {
+        command.env("ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN", origin);
+    }
+    let mut child = command
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("actual process");
     let lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
     (child, lines)
 }
@@ -410,8 +414,16 @@ async fn actual_user_api_and_output_gateway_share_one_writer_for_real_worker_del
         .await
         .expect("release original test writer");
     drop(f.objects);
-    let mut api = Command::new(std::env::var("ORANGE_USER_API_BINARY").expect("actual API binary"))
-        .env_clear()
+    let versioned = std::env::var_os("ORANGE_TEST_WORKER_VERSIONED_CONFIG").map(PathBuf::from);
+    let mut command =
+        Command::new(std::env::var("ORANGE_USER_API_BINARY").expect("actual API binary"));
+    command.env_clear();
+    if let Some(path) = &versioned {
+        command.env("ORANGE_ARTIFACT_S3_CONFIG", path);
+    } else {
+        command.env("ORANGE_ARTIFACT_ROOT", &f.root);
+    }
+    let mut api = command
         .env("ORANGE_ENV", "development")
         .env(
             "DATABASE_URL",
@@ -422,7 +434,6 @@ async fn actual_user_api_and_output_gateway_share_one_writer_for_real_worker_del
             std::env::var("ORANGE_TEST_USER_CONFIG_FILE").expect("identity config"),
         )
         .env("ORANGE_USER_BIND", "127.0.0.1:0")
-        .env("ORANGE_ARTIFACT_ROOT", &f.root)
         .env("ORANGE_ARTIFACT_BYTE_LIMIT", "1048576")
         .env("ORANGE_ARTIFACT_RECORD_LIMIT", "100")
         .env("ORANGE_WORKER_GATEWAY_CONFIG", &gateway_config)
@@ -534,8 +545,19 @@ async fn actual_user_api_and_output_gateway_share_one_writer_for_real_worker_del
             .expect("wait")
             .success()
     );
-    let reopened = ArtifactStore::open_local(f.d.store.pool().clone(), &f.root, 1024 * 1024, 100)
-        .await
-        .expect("single writer ownership released");
+    let reopened = match versioned {
+        Some(config) => {
+            assert_eq!(view.sha256,hex::encode(Sha256::digest(&bytes)));
+            assert_eq!(view.size_bytes,bytes.len().to_string());
+            let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM worker_input_download_grants g JOIN worker_execution_attempts e USING(attempt_id) WHERE e.job_id=$1 AND g.version_id=$2")
+                .bind(&f.job).bind(&f.version).fetch_one(f.d.store.pool()).await.expect("leased input grant");
+            assert_eq!(receipts,1);
+            let pinned: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM artifacts a JOIN artifact_transfers t ON t.transfer_id=a.published_transfer_id JOIN artifact_s3_versions v ON v.root_id=a.root_id AND v.storage_key=t.published_key WHERE a.artifact_id=$1 AND a.version_id=$2 AND v.provider_version <> 'null')")
+                .bind(&view.artifact_id).bind(&view.version_id).fetch_one(f.d.store.pool()).await.expect("output version receipt");
+            assert!(pinned,"model output requires a published provider version");
+            ArtifactStore::open_versioned_with_meter(f.d.store.pool().clone(), &config, 1024*1024,100,None).await
+        }
+        None => ArtifactStore::open_local(f.d.store.pool().clone(), &f.root, 1024*1024,100).await,
+    }.expect("single writer ownership released");
     reopened.drain().await.expect("drain");
 }

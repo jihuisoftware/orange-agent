@@ -12,6 +12,7 @@ class Fence:
         self.path=None
         self.method="HEAD"
         self.received=Event()
+        self.signed_get=Event()
         self.release=Event()
 
 
@@ -43,7 +44,10 @@ def relay(endpoint,bucket,*,worker_barrier=None):
                     if not fence.release.wait(18):self.send_error(504);return
                 if worker_barrier is not None and self.command=="GET" and response.status==200:
                     query=parse_qs(route.query)
-                    if "versionId" in query and "X-Amz-Signature" in query and (worker_barrier/"armed").is_file():
+                    signed = "versionId" in query and "X-Amz-Signature" in query
+                    if signed:
+                        fence.signed_get.set()
+                    if signed and (worker_barrier/"armed").is_file():
                         (worker_barrier/"received").touch()
                         end=time.monotonic()+10
                         while not (worker_barrier/"release").is_file():
