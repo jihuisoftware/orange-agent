@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     elif environment.get('ORANGE_TRANSCRIPTION_OBSERVATION_TESTS'):
         features='transcription-observation-tests'
     if environment.get("ORANGE_JOB_REVISION_BROWSER_TEST"): features="job-revision-browser-tests"
+    if environment.get('ORANGE_SUBMIT_CRASH_TEST'):features='submit-crash-tests'
     command=[str(cargo),'test','-p','orange-control-plane','--features',features,'--test','worker_sessions','--locked']
     historical_only=environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY")
     if historical_only:
@@ -89,6 +90,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
                "51":("ORANGE_AUDIO_GRANT_TESTS","transcription_input::live_legacy_input_session_survives_upgrade_and_audio_negotiation_cannot_be_inherited")}
         if historical_only not in cases or not environment.get(cases[historical_only][0]):raise ValueError("Wrong historic schema selector")
         command += [cases[historical_only][1],"--","--exact"]
+    elif environment.get("ORANGE_SUBMIT_CRASH_TEST"):
+        command+=["input_cases::withdrawals::submit_crash::terminated_submit_transactions_and_a_lost_http_reply_preserve_one_reservation","--","--exact","--nocapture"]
     elif environment.get("ORANGE_SUBMIT_ROLLBACK_TEST"):
         command+=["input_cases::withdrawals::transient_submit_conflicts_replay_only_confirmed_rollbacks_under_one_key","--","--exact"]
     elif environment.get("ORANGE_PEER_PURPOSE_TESTS"):
@@ -150,6 +153,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         if not passed:raise SystemExit('No actual selected Worker tests passed; refusing an empty-filter success')
     subprocess.run([str(cargo),'build','-p','orange-control-plane','--bin','orange-worker-gateway','--locked'],cwd=ROOT,env=environment,check=True)
 if environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY"):print("PASS real historical gateway control session across migration from schema "+historical_only)
+elif environment.get('ORANGE_SUBMIT_CRASH_TEST'):print('PASS HTTP submission fault injection, committed reservation replay and durable queue recovery')
 elif environment.get('ORANGE_SIX_JOURNEY_TEST'):print('PASS six product journeys on the local CPU marketplace; isolated merchant and enrollment fixtures')
 elif environment.get('ORANGE_AUDIO_GRANT_TESTS'):print('PASS bounded ASR input grants, real authenticated range reads and revocation')
 elif environment.get('ORANGE_TRANSCRIPTION_OBSERVATION_TESTS'):print('PASS real registered CPU ASR observation on the mTLS gateway; independent review fixture, no Job admission or charge')

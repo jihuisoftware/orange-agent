@@ -1,4 +1,7 @@
 //! Actual PG/HTTP barrier races. Identity/quote/enrollment are fixtures.
+#[cfg(feature = "submit-crash-tests")]
+#[path = "submit_crash.rs"]
+mod submit_crash;
 use super::*;
 use orange_control_plane::store::StoreError;
 type AdvisoryTag = (i64, i64, i16);
