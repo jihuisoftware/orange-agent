@@ -8,6 +8,11 @@ import urllib.parse
 import uuid
 ROOT=Path(__file__).resolve().parents[1]
 env=os.environ.copy()
+# This gate starts the executable it just built. Keep both Cargo invocations and
+# metadata lookup in one cache outside the ordinary disposable workspace target.
+env.setdefault('CARGO_TARGET_DIR',str(ROOT/'.local/acceptance-targets/queue-expiry'))
+env.setdefault('CARGO_PROFILE_DEV_DEBUG','0')
+env.setdefault('CARGO_INCREMENTAL','0')
 for flag in ['ORANGE_REAL_WORKER_PROFILE','ORANGE_WEB_COMPUTE_TESTS','ORANGE_WORKER_HOST_TESTS','ORANGE_PRICED_WORKER_TESTS','ORANGE_WORKER_OUTPUT_TESTS','ORANGE_WORKER_RENEWAL_TESTS','ORANGE_CLEANUP_PROTOCOL_TESTS','ORANGE_CLEANUP_REAL_TESTS','ORANGE_CANCEL_PROTOCOL_TESTS','ORANGE_CANCEL_REAL_TESTS','ORANGE_JOB_QUERY_TESTS','ORANGE_WITHDRAW_TESTS','ORANGE_QUEUE_EXPIRY_TESTS']:
     env.pop(flag,None)
 env['ORANGE_QUEUE_EXPIRY_TESTS']='1'
