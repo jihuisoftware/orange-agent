@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Scoped audit migration/HTTP tests in an owned disposable actual local PG DB."""
 from acceptance_origins import reserve_origins
+from admin_action_schedules import run_cases
 import argparse,json,os,shutil,socket,subprocess,sys,urllib.parse,uuid,hashlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -60,11 +61,10 @@ try:
     if args.admin_repo:
         env.update(ORANGE_AUDIT_BROWSER_DRIVER=str(driver),ORANGE_AUDIT_BROWSER_NODE=str(args.node.resolve()),ORANGE_AUDIT_BROWSER_EVIDENCE=str(folder))
         result['browser_requested']=True
-    for command in [
-        ['test','-p','orange-control-plane','--features','integration-tests','--test','admin_audit','--locked','--offline'],
-        ['test','-p','orange-control-plane','--features','integration-tests','--test','admin_actions','--locked','--offline'],
-        ['clippy','-p','orange-control-plane','--features','integration-tests','--test','admin_audit','--test','admin_actions','--locked','--offline','--','-D','warnings'],
-    ]:subprocess.run([str(cargo),*command],cwd=ROOT,env=env,check=True)
+    common = ['-p','orange-control-plane','--features','admin-action-schedule-tests','--locked','--offline']
+    subprocess.run([cargo,'test',*common,'--test','admin_audit'],cwd=ROOT,env=env,check=True)
+    run_cases(cargo,ROOT,env)
+    subprocess.run([cargo,'clippy',*common,'--test','admin_audit','--test','admin_actions','--','-D','warnings'],cwd=ROOT,env=env,check=True)
     result['passed']=True
 finally:
     if result['passed'] and query("SELECT count(*) FROM pg_stat_activity WHERE datname='"+name+"'")=='0':

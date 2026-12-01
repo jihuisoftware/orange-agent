@@ -166,6 +166,77 @@ async fn commands(f: &Fixture) -> i64 {
         .expect("count")
 }
 
+// The acceptance runner gives this schedule its own database. Its intentional lock
+// timeout must never delay an unrelated maker/checker or scheduled-price scenario.
+#[cfg(feature = "admin-action-schedule-tests")]
+#[tokio::test]
+async fn held_admin_lock_cannot_partially_create_an_action() {
+    let f = fixture().await;
+    let name: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(&f.pool)
+        .await
+        .expect("test database");
+    assert!(
+        name.strip_prefix("orange_admin_action_").is_some_and(
+            |suffix| suffix.len() == 32 && suffix.bytes().all(|b| b.is_ascii_hexdigit())
+        )
+    );
+    let mut hold = f.pool.begin().await.expect("independent lock owner");
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *hold)
+        .await
+        .expect("lock owner pid");
+    sqlx::query("SELECT pg_advisory_xact_lock(684723011)")
+        .execute(&mut *hold)
+        .await
+        .expect("hold admin serialization lock");
+    let observe = async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+                    AND wait_event_type='Lock' AND wait_event='advisory' AND $1=ANY(pg_blocking_pids(pid)))")
+                    .bind(pid).fetch_one(&f.pool).await.expect("observe actual waiter");
+                if waiting {break;}
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.expect("action must wait on this transaction");
+    };
+    let key = "busy-create";
+    let (response, ()) = tokio::join!(
+        http(
+            &f,
+            &f.maker,
+            "POST",
+            "/admin/v1/actions",
+            key,
+            "",
+            request(&f, "node.drain")
+        ),
+        observe,
+    );
+    assert_eq!(response.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.1["code"], "SERVICE_UNAVAILABLE");
+    hold.rollback().await.expect("release unrelated lock");
+    let counts = || async {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT (SELECT count(*) FROM admin_actions WHERE scope_id=$1),
+            (SELECT count(*) FROM admin_action_keys WHERE principal_id=$2 AND request_key=$3)",
+        )
+        .bind(&f.node)
+        .bind(&f.maker.id)
+        .bind(key)
+        .fetch_one(&f.pool)
+        .await
+        .expect("actual effects")
+    };
+    assert_eq!(counts().await, (0, 0));
+    assert_eq!(commands(&f).await, 0);
+    let retry = create(&f, "node.drain", key).await;
+    assert_eq!(create(&f, "node.drain", key).await, retry);
+    assert_eq!(counts().await, (1, 1));
+    assert_eq!(commands(&f).await, 0);
+}
+
 #[tokio::test]
 async fn drain_is_atomic_idempotent_intent_not_device_completion() {
     let f = fixture().await;
