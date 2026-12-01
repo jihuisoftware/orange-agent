@@ -6,13 +6,7 @@ mod execution_cases;
 #[cfg(any(feature = "transcription-input-tests", feature = "real-worker-tests"))]
 #[path = "support/finance_sessions.rs"]
 mod finance_sessions;
-#[cfg(all(
-    unix,
-    any(
-        feature = "transcription-input-tests",
-        feature = "transcription-observation-tests"
-    )
-))]
+#[cfg(unix)]
 #[path = "worker_sessions/historical_gateway.rs"]
 mod historical_gateway;
 #[path = "worker_sessions/inputs.rs"]
@@ -111,6 +105,32 @@ impl Running {
         store: &Store,
         objects: Option<orange_control_plane::artifacts::ArtifactReader>,
     ) -> Self {
+        #[cfg(unix)]
+        if let Some(executable) = std::env::var_os("ORANGE_TEST_INSTALLED_WORKER_GATEWAY") {
+            assert!(
+                objects.is_some(),
+                "installed gateway requires an actual input fixture"
+            );
+            let url = std::env::var("ORANGE_TEST_DATABASE_URL").expect("owned Worker database");
+            let config = PathBuf::from(
+                std::env::var_os("ORANGE_TEST_WORKER_VERSIONED_CONFIG").expect("versioned root"),
+            );
+            let gateway = historical_gateway::HistoricalGateway::start_versioned(
+                &PathBuf::from(executable),
+                &url,
+                &config,
+            )
+            .await;
+            let port = gateway.port;
+            let (stop, stopped) = oneshot::channel();
+            let handle = tokio::spawn(async move {
+                let _ = stopped.await;
+                gateway.stop().await;
+                println!("PASS standalone Worker Gateway served and gracefully closed the versioned mTLS session");
+                Ok(())
+            });
+            return Self { port, stop, handle };
+        }
         Self::start_storage(store, objects, None).await
     }
     async fn start_with_output(

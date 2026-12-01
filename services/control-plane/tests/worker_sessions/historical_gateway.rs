@@ -12,12 +12,37 @@ pub(super) struct HistoricalGateway {
     pub(super) port: u16,
 }
 impl HistoricalGateway {
+    #[cfg(any(
+        feature = "transcription-input-tests",
+        feature = "transcription-observation-tests"
+    ))]
     pub(super) async fn start(version: u32, url: &str, artifacts: Option<&Path>) -> Self {
         let (variable, prefix) = match version {
             50 => ("ORANGE_HISTORICAL_GATEWAY_50", "orange_asr_old_"),
             51 => ("ORANGE_HISTORICAL_GATEWAY_51", "orange_audio_old_"),
             _ => panic!("unknown historical gateway"),
         };
+        let exe = PathBuf::from(std::env::var_os(variable).expect("verified historical binary"));
+        Self::launch(
+            &exe,
+            url,
+            prefix,
+            artifacts.map(|path| ("ORANGE_ARTIFACT_ROOT", path)),
+        )
+        .await
+    }
+
+    pub(super) async fn start_versioned(exe: &Path, url: &str, config: &Path) -> Self {
+        Self::launch(
+            exe,
+            url,
+            "orange_worker_suite_",
+            Some(("ORANGE_ARTIFACT_S3_CONFIG", config)),
+        )
+        .await
+    }
+
+    async fn launch(exe: &Path, url: &str, prefix: &str, storage: Option<(&str, &Path)>) -> Self {
         let db = reqwest::Url::parse(url).expect("owned database URL");
         assert!(matches!(db.scheme(), "postgres" | "postgresql"));
         assert!(matches!(
@@ -42,7 +67,6 @@ impl HistoricalGateway {
             "server_key_file":tls.join("server.key"),"client_ca_file":tls.join("ca.pem")
         })).expect("gateway config");
         conf.as_file().sync_all().expect("flush gateway config");
-        let exe = PathBuf::from(std::env::var_os(variable).expect("verified historical binary"));
         assert!(exe.is_absolute() && exe.is_file());
         let mut cmd = Command::new(exe);
         cmd.env_clear()
@@ -54,8 +78,8 @@ impl HistoricalGateway {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        if let Some(path) = artifacts {
-            cmd.env("ORANGE_ARTIFACT_ROOT", path);
+        if let Some((variable, path)) = storage {
+            cmd.env(variable, path);
         }
         let mut child = cmd.spawn().expect("historical gateway");
         let mut lines = BufReader::new(child.stderr.take().expect("readiness")).lines();

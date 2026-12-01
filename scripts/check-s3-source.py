@@ -39,7 +39,10 @@ parser.add_argument("--artifact-png",type=Path)
 parser.add_argument("--artifact-rgb-sha256")
 parser.add_argument("--artifact-backend-api",type=Path,help="Run the real User API against the versioned private bucket")
 parser.add_argument("--worker-input",action="store_true",help="Run the real leased mTLS Worker and versioned object download")
+parser.add_argument("--installed-worker-gateway",type=Path,help="Extracted standalone Worker Gateway to exercise in the leased transfer suite")
 args = parser.parse_args()
+if args.installed_worker_gateway and not args.worker_input:
+    parser.error("The installed gateway test requires --worker-input")
 if args.worker_input and not (args.artifact_versions and args.database_url_file and args.identity_config):
     parser.error("--worker-input needs versioning and an owned database and identity fixture")
 if (args.artifact_old_api or args.artifact_web or args.artifact_site or args.artifact_png or args.artifact_rgb_sha256) and not args.artifact_backend_api:parser.error("Browser and image fixtures require --artifact-backend-api")
@@ -227,8 +230,11 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
                     with relay(endpoint,bucket,worker_barrier=barrier) as (origin,_):
                         config.write_text(json.dumps({"endpoint":origin,"bucket":bucket,"region":"us-east-1",
                                                       "prefix":"worker-inputs","credentials_file":str(keys)}))
+                        gateway_env = {}
+                        if args.installed_worker_gateway:
+                            gateway_env["ORANGE_TEST_INSTALLED_WORKER_GATEWAY"] = str(args.installed_worker_gateway.resolve(strict=True))
                         subprocess.run([sys.executable,root/"scripts/check-worker-session.py"],cwd=root,check=True,
-                            env=dict(env,ORANGE_TEST_DATABASE_URL_FILE=str(args.database_url_file.resolve(strict=True)),
+                            env=dict(env,**gateway_env,ORANGE_TEST_DATABASE_URL_FILE=str(args.database_url_file.resolve(strict=True)),
                                      ORANGE_TEST_USER_CONFIG_FILE=str(args.identity_config.resolve(strict=True)),
                                      ORANGE_TEST_WORKER_VERSIONED_CONFIG=str(config),ORANGE_TEST_WORKER_GET_BARRIER=str(barrier),
                                      ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN=origin))
