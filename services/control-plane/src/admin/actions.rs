@@ -2,7 +2,10 @@
 //! trust boundary: enqueueing a drain never claims that processes or GPUs are free.
 use super::{identity::AdminIdentity, *};
 use axum::{
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{
+        Path, Query, State,
+        rejection::{JsonRejection, QueryRejection},
+    },
     http::HeaderValue,
 };
 use serde_json::{Value, json};
@@ -609,8 +612,55 @@ pub async fn get_one(
     headers: HeaderMap,
     Path(action): Path<String>,
 ) -> Result<Response, AdminError> {
+    read_action(identity, headers, Ok(ActionLookup::Id(action))).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestKeyQuery {
+    request_key: String,
+}
+enum ActionLookup {
+    Id(String),
+    OwnRequest(String),
+}
+
+pub async fn get_by_request(
+    State(identity): State<Arc<AdminIdentity>>,
+    headers: HeaderMap,
+    query: Result<Query<RequestKeyQuery>, QueryRejection>,
+) -> Result<Response, AdminError> {
+    let lookup = query
+        .map(|Query(q)| ActionLookup::OwnRequest(q.request_key))
+        .map_err(|_| AdminError::Invalid);
+    read_action(identity, headers, lookup).await
+}
+
+async fn read_action(
+    identity: Arc<AdminIdentity>,
+    headers: HeaderMap,
+    lookup: Result<ActionLookup, AdminError>,
+) -> Result<Response, AdminError> {
     let mut tx = begin(&identity).await?;
     let session = identity.current_in(&headers, &mut tx).await?;
+    let (action, key) = match lookup? {
+        ActionLookup::Id(id) => (id, None),
+        ActionLookup::OwnRequest(key) => {
+            // Earlier Admin versions accepted opaque visible ASCII keys, including slash.
+            if key.is_empty() || key.len() > 128 || !key.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(AdminError::Invalid);
+            }
+            let id = sqlx::query_scalar(
+                "SELECT action_id FROM admin_action_keys WHERE principal_id=$1 AND request_key=$2",
+            )
+            .bind(&session.view.principal_id)
+            .bind(&key)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(AdminError::NotFound)?;
+            (id, Some(key))
+        }
+    };
     let m = load(&mut tx, &action).await?;
     let deadline = actor(
         &mut tx,
@@ -619,10 +669,6 @@ pub async fn get_one(
         &["actions.read", m.request.read_permission()],
     )
     .await?;
-    if now(&mut tx).await? >= deadline {
-        return Err(AdminError::Forbidden);
-    }
-    identity.current_in(&headers, &mut tx).await?;
     event(
         &mut tx,
         &session.view.principal_id,
@@ -631,8 +677,19 @@ pub async fn get_one(
         "",
     )
     .await?;
+    identity.current_in(&headers, &mut tx).await?;
+    if now(&mut tx).await? >= deadline {
+        return Err(AdminError::Forbidden);
+    }
     tx.commit().await?;
-    response(m.doc, StatusCode::OK)
+    let mut result = response(m.doc, StatusCode::OK)?;
+    if let Some(key) = key {
+        result.headers_mut().insert(
+            "orange-request-key",
+            HeaderValue::from_str(&key).map_err(|_| AdminError::Invalid)?,
+        );
+    }
+    Ok(result)
 }
 
 enum Mutation {

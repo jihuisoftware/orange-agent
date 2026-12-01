@@ -117,6 +117,10 @@ pub fn router(identity: AdminIdentity) -> Router {
             get(actions).post(super::actions::create),
         )
         .route(
+            "/admin/v1/action-requests",
+            get(super::actions::get_by_request),
+        )
+        .route(
             "/admin/v1/actions/{action_id}",
             get(super::actions::get_one),
         )

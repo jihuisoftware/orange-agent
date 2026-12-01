@@ -238,6 +238,63 @@ async fn held_admin_lock_cannot_partially_create_an_action() {
 }
 
 #[tokio::test]
+async fn request_lookup_is_read_only_principal_bound_and_rechecks_current_scope() {
+    let f = fixture().await;
+    async fn read(f: &Fixture, actor: &Actor, query: &str) -> (StatusCode, HeaderMap, Value) {
+        let request = Request::builder()
+            .uri(format!("/admin/v1/action-requests?{query}"))
+            .header("cookie", format!("{SESSION_COOKIE}={}", actor.token))
+            .body(Body::empty())
+            .expect("GET");
+        let response = f.router.clone().oneshot(request).await.expect("read");
+        let status = response.status();
+        let headers = response.headers().clone();
+        assert_eq!(headers["cache-control"], "no-store");
+        let raw = to_bytes(response.into_body(), 128 * 1024)
+            .await
+            .expect("body");
+        (status, headers, serde_json::from_slice(&raw).expect("JSON"))
+    }
+    let key = "pending-node-operation";
+    let query = format!("request_key={key}");
+    let (status, headers, missing) = read(&f, &f.maker, &query).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(missing.get("action_id").is_none() && !headers.contains_key("orange-request-key"));
+    let original = create(&f, "node.resume", key).await;
+    assert_eq!(original["state"], "pending_approval");
+    let (status, headers, observed) = read(&f, &f.maker, &query).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["orange-request-key"], key);
+    assert_eq!(headers["etag"], "\"v1\"");
+    assert_eq!(observed, original);
+    assert_eq!(commands(&f).await, 0);
+    let (foreign, _, error) = read(&f, &f.checker, &query).await;
+    assert_eq!(foreign, StatusCode::NOT_FOUND);
+    assert!(error.get("request").is_none());
+    assert_eq!(
+        read(&f, &f.maker, &format!("{query}&{query}")).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    // Legacy receipts may contain punctuation no longer accepted by new writes.
+    sqlx::query("INSERT INTO admin_action_keys(principal_id,request_key,request_digest,action_id)
+        SELECT principal_id,'old/key+1',request_digest,action_id FROM admin_action_keys WHERE principal_id=$1 AND request_key=$2")
+        .bind(&f.maker.id).bind(key).execute(&f.pool).await.expect("historic receipt");
+    let (legacy, headers, doc) = read(&f, &f.maker, "request_key=old%2Fkey%2B1").await;
+    assert_eq!(legacy, StatusCode::OK);
+    assert_eq!(headers["orange-request-key"], "old/key+1");
+    assert_eq!(doc, original);
+    sqlx::query("UPDATE admin_grants SET revoked=true WHERE principal_id=$1")
+        .bind(&f.maker.id)
+        .execute(&f.pool)
+        .await
+        .expect("withdraw actual grants");
+    let (denied, headers, error) = read(&f, &f.maker, &query).await;
+    assert_eq!(denied, StatusCode::FORBIDDEN);
+    assert!(!headers.contains_key("orange-request-key") && error.get("request").is_none());
+    assert_eq!(commands(&f).await, 0);
+}
+
+#[tokio::test]
 async fn drain_is_atomic_idempotent_intent_not_device_completion() {
     let f = fixture().await;
     let doc = create(&f, "node.drain", "create").await;
