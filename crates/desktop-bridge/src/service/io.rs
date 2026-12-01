@@ -6,6 +6,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) fn storage_failure(error: std::io::Error) -> BridgeError {
+    failure(match error.kind() {
+        std::io::ErrorKind::StorageFull => "MODEL_DISK_FULL",
+        std::io::ErrorKind::QuotaExceeded => "MODEL_FILESYSTEM_QUOTA",
+        _ => "MODEL_STORAGE_UNAVAILABLE",
+    })
+}
+
 pub(super) fn directory(path: &Path) -> Result<PathBuf, BridgeError> {
     if !path.is_absolute() || path.is_symlink() {
         return Err(failure("MODEL_PRIVATE_PATH_REQUIRED"));
@@ -17,10 +25,8 @@ pub(super) fn directory(path: &Path) -> Result<PathBuf, BridgeError> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder
-        .create(path)
-        .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
-    let metadata = fs::symlink_metadata(path).map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
+    builder.create(path).map_err(storage_failure)?;
+    let metadata = fs::symlink_metadata(path).map_err(storage_failure)?;
     if !metadata.is_dir() {
         return Err(failure("MODEL_PRIVATE_PATH_REQUIRED"));
     }
@@ -31,8 +37,7 @@ pub(super) fn directory(path: &Path) -> Result<PathBuf, BridgeError> {
             return Err(failure("MODEL_PRIVATE_PATH_REQUIRED"));
         }
     }
-    path.canonicalize()
-        .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))
+    path.canonicalize().map_err(storage_failure)
 }
 pub(super) fn regular(path: &Path, limit: u64, private: bool) -> Result<File, BridgeError> {
     let before = fs::symlink_metadata(path).map_err(|_| failure("MODEL_COMPONENT_UNAVAILABLE"))?;
@@ -49,12 +54,8 @@ pub(super) fn regular(path: &Path, limit: u64, private: bool) -> Result<File, Br
         }
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = options
-        .open(path)
-        .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
-    let after = file
-        .metadata()
-        .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
+    let file = options.open(path).map_err(storage_failure)?;
+    let after = file.metadata().map_err(storage_failure)?;
     if !after.is_file() || after.len() > limit {
         return Err(failure("MODEL_INTEGRITY"));
     }
@@ -76,7 +77,7 @@ pub(super) fn read(path: &Path, limit: u64, private: bool) -> Result<Vec<u8>, Br
     regular(path, limit, private)?
         .take(limit + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
+        .map_err(storage_failure)?;
     if bytes.len() as u64 > limit {
         return Err(failure("MODEL_INTEGRITY"));
     }
@@ -87,21 +88,14 @@ pub(super) fn hash_file(path: &Path, expected: &str, bytes: u64) -> Result<(), B
         return Err(failure("MODEL_INTEGRITY"));
     }
     let mut file = regular(path, bytes, false)?;
-    if file
-        .metadata()
-        .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?
-        .len()
-        != bytes
-    {
+    if file.metadata().map_err(storage_failure)?.len() != bytes {
         return Err(failure("MODEL_INTEGRITY"));
     }
     let mut hash = Sha256::new();
     let mut chunk = vec![0; 1024 * 1024];
     let mut total = 0_u64;
     loop {
-        let count = file
-            .read(&mut chunk)
-            .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
+        let count = file.read(&mut chunk).map_err(storage_failure)?;
         if count == 0 {
             break;
         }
@@ -122,7 +116,7 @@ pub(super) fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(
             regular(path, 256 * 1024, true)?;
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err(failure("MODEL_STORAGE_UNAVAILABLE")),
+        Err(error) => return Err(storage_failure(error)),
     }
     let parent = path
         .parent()
@@ -138,21 +132,19 @@ pub(super) fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let result = (|| {
-        let mut file = options
-            .open(&temporary)
-            .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
+        let mut file = options.open(&temporary).map_err(storage_failure)?;
         let bytes = serde_json::to_vec(value).map_err(|_| failure("MODEL_INVALID_STATE"))?;
         if bytes.len() > 256 * 1024 {
             return Err(failure("MODEL_STATE_LIMIT"));
         }
         file.write_all(&bytes)
             .and_then(|_| file.sync_all())
-            .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
-        fs::rename(&temporary, path).map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
+            .map_err(storage_failure)?;
+        fs::rename(&temporary, path).map_err(storage_failure)?;
         #[cfg(unix)]
         File::open(parent)
             .and_then(|file| file.sync_all())
-            .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
+            .map_err(storage_failure)?;
         Ok(())
     })();
     if result.is_err() {
@@ -170,12 +162,8 @@ pub(super) fn lease(path: &Path) -> Result<File, BridgeError> {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = options
-        .open(path)
-        .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
-    let metadata = file
-        .metadata()
-        .map_err(|_| failure("MODEL_STORAGE_UNAVAILABLE"))?;
+    let file = options.open(path).map_err(storage_failure)?;
+    let metadata = file.metadata().map_err(storage_failure)?;
     if !metadata.is_file() || metadata.len() > 1024 {
         return Err(failure("MODEL_PRIVATE_PATH_REQUIRED"));
     }

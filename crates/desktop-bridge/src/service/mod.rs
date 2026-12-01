@@ -68,9 +68,13 @@ pub(crate) fn cache_error(
         CacheError::Http(_) => "MODEL_DOWNLOAD_HTTP_FAILURE",
         CacheError::Protocol => "MODEL_DOWNLOAD_RANGE_INVALID",
         CacheError::Quota => "MODEL_CACHE_QUOTA",
+        CacheError::Io(error) => return io::storage_failure(error),
         CacheError::LockUnavailable => "MODEL_CACHE_BUSY",
         CacheError::Integrity | CacheError::TooLarge | CacheError::Incomplete => "MODEL_INTEGRITY",
         CacheError::UnsafePath => "MODEL_IMPORT_PATH_DENIED",
         _ => "MODEL_STORAGE_UNAVAILABLE",
     })
 }
+
+#[cfg(test)]
+mod storage_pressure;

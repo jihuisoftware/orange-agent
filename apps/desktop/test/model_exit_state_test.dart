@@ -41,6 +41,19 @@ class ExitApi implements RustLibApi {
 }
 
 void main() {
+  test('separates disk pressure, filesystem quota, cache policy and a missing model', () {
+    expect(describeModelFailureCode('MODEL_DISK_FULL'), contains('磁盘已满'));
+    expect(
+      describeModelFailureCode('MODEL_FILESYSTEM_QUOTA'),
+      contains('账户的磁盘配额'),
+    );
+    expect(describeModelFailureCode('MODEL_CACHE_QUOTA'), contains('应用缓存限额'));
+    expect(describeModelFailureCode('MODEL_NOT_INSTALLED'), contains('导入'));
+    expect(
+      describeModelFailureCode('MODEL_PLATFORM_UNAVAILABLE'),
+      contains('架构'),
+    );
+  });
   test(
     'unavailable model refreshes stale ready state without replay or restart',
     () async {

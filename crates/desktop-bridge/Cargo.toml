@@ -8,6 +8,9 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+cache-volume-tests = []
+
 [dependencies]
 flutter_rust_bridge.workspace = true
 orange-agent-runtime.workspace = true
