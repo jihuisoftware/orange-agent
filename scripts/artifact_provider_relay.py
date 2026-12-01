@@ -3,7 +3,8 @@ from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+import time
 
 
 class Fence:
@@ -15,7 +16,7 @@ class Fence:
 
 
 @contextmanager
-def relay(endpoint,bucket):
+def relay(endpoint,bucket,*,worker_barrier=None):
     addr=urlsplit(endpoint)
     if addr.hostname!="127.0.0.1" or addr.scheme!="http":raise ValueError("Local fixture required")
     fence=Fence()
@@ -40,6 +41,16 @@ def relay(endpoint,bucket):
                         ("versionId=" in route.query if self.command=="HEAD" else self.command=="PUT" and self.headers.get("x-amz-copy-source"))):
                     fence.received.set()
                     if not fence.release.wait(18):self.send_error(504);return
+                if worker_barrier is not None and self.command=="GET" and response.status==200:
+                    query=parse_qs(route.query)
+                    if "versionId" in query and "X-Amz-Signature" in query and (worker_barrier/"armed").is_file():
+                        (worker_barrier/"received").touch()
+                        end=time.monotonic()+10
+                        while not (worker_barrier/"release").is_file():
+                            if time.monotonic()>=end:
+                                self.send_error(504)
+                                return
+                            time.sleep(.01)
                 self.send_response(response.status)
                 for name,value in response.getheaders():
                     if name.lower() not in ("server","date","connection","transfer-encoding","content-length"):

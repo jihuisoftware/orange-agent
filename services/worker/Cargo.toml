@@ -21,6 +21,7 @@ thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 libc.workspace = true
+reqwest.workspace = true
 tonic.workspace = true
 prost.workspace = true
 tokio-stream.workspace = true
@@ -30,7 +31,6 @@ windows-registry = "=0.6.1"
 
 [target.'cfg(unix)'.dependencies]
 orange-model-runtime.workspace = true
-reqwest.workspace = true
 getrandom = "=0.4.3"
 base64.workspace = true
 rustls-pki-types = "=1.15.1"

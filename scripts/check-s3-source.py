@@ -31,13 +31,17 @@ parser.add_argument("--direct-upload-expiry",action="store_true",help="Wait for 
 parser.add_argument("--direct-upload",action="store_true",help="Verify the platform issued scoped PUT and crash recovery")
 parser.add_argument("--download-expiry",action="store_true",help="Check expiry of actual API-issued GET grants")
 parser.add_argument("--upgrade-versioned-root",action="store_true",help="Use the prior schema 88 S3 release to create the data upgraded by this run")
+parser.add_argument("--prior-storage-schema",choices=("88","89"),default="88",help="Expected schema of the older versioned storage executable")
 parser.add_argument("--artifact-old-api",type=Path,help="Prior packaged User API for the filesystem schema upgrade")
 parser.add_argument("--artifact-web",type=Path,help="Run the independent Web client against the real artifact issuer")
 parser.add_argument("--artifact-site",type=Path,help="Extracted Web site directory")
 parser.add_argument("--artifact-png",type=Path)
 parser.add_argument("--artifact-rgb-sha256")
 parser.add_argument("--artifact-backend-api",type=Path,help="Run the real User API against the versioned private bucket")
+parser.add_argument("--worker-input",action="store_true",help="Run the real leased mTLS Worker and versioned object download")
 args = parser.parse_args()
+if args.worker_input and not (args.artifact_versions and args.database_url_file and args.identity_config):
+    parser.error("--worker-input needs versioning and an owned database and identity fixture")
 if (args.artifact_old_api or args.artifact_web or args.artifact_site or args.artifact_png or args.artifact_rgb_sha256) and not args.artifact_backend_api:parser.error("Browser and image fixtures require --artifact-backend-api")
 if bool(args.artifact_png)!=bool(args.artifact_rgb_sha256):parser.error("Supply both real image and verified pixel digest")
 if args.upgrade_versioned_root and not args.artifact_old_api:parser.error("Supply the actual prior packaged API for the S3 upgrade")
@@ -48,7 +52,7 @@ if args.artifact_backend_api and not (args.artifact_versions and args.database_u
     parser.error("The artifact backend requires --artifact-versions and an owned database/identity environment")
 if args.signed_lifetimes and not args.artifact_versions:
     parser.error("--signed-lifetimes requires --artifact-versions")
-if args.artifact_versions and (args.model_run or args.web_repo or (args.database_url_file and not args.artifact_backend_api)):
+if args.artifact_versions and (args.model_run or args.web_repo or (args.database_url_file and not (args.artifact_backend_api or args.worker_input))):
     parser.error("Artifact version qualification uses its own private bucket")
 if args.model_run and not (args.database_url_file and args.web_repo and args.model_runtime_root):
     raise SystemExit("Model workflow requires database, identity, Web and verified model runtime")
@@ -212,13 +216,29 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
                     subprocess.run(cmd+["--","--nocapture"],cwd=root,check=True,
                         env=dict(env,ORANGE_ARTIFACT_FIXTURE_PORT=str(port),ORANGE_ARTIFACT_FIXTURE_IDENTITY=str(identity_path),
                                  ORANGE_ARTIFACT_FIXTURE_VERSION=version))
+                if args.worker_input:
+                    keys=folder/"worker-credentials.json"
+                    credentials=owner["credentials"][0]
+                    keys.write_text(json.dumps({"access_key":credentials["accessKey"],"secret_key":credentials["secretKey"]}))
+                    config=folder/"worker-storage.json"
+                    from artifact_provider_relay import relay
+                    barrier=folder/"post-download"
+                    barrier.mkdir(mode=0o700)
+                    with relay(endpoint,bucket,worker_barrier=barrier) as (origin,_):
+                        config.write_text(json.dumps({"endpoint":origin,"bucket":bucket,"region":"us-east-1",
+                                                      "prefix":"worker-inputs","credentials_file":str(keys)}))
+                        subprocess.run([sys.executable,root/"scripts/check-worker-session.py"],cwd=root,check=True,
+                            env=dict(env,ORANGE_TEST_DATABASE_URL_FILE=str(args.database_url_file.resolve(strict=True)),
+                                     ORANGE_TEST_USER_CONFIG_FILE=str(args.identity_config.resolve(strict=True)),
+                                     ORANGE_TEST_WORKER_VERSIONED_CONFIG=str(config),ORANGE_TEST_WORKER_GET_BARRIER=str(barrier),
+                                     ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN=origin))
                 if args.artifact_backend_api:
                     from verify_versioned_backend import run
                     from artifact_provider_relay import relay
                     with relay(endpoint,bucket) as (address,fence):
                         run(args.artifact_backend_api.resolve(strict=True),args.database_url_file.resolve(strict=True),args.identity_config.resolve(strict=True),
                             folder,address,bucket,owner["credentials"][0],lambda method,path,data:call(owner,method,path,data),fence,args.download_expiry,
-                            args.artifact_web,args.artifact_site,args.artifact_png,args.artifact_rgb_sha256,args.artifact_old_api,args.direct_upload,args.direct_upload_expiry,args.upgrade_versioned_root)
+                            args.artifact_web,args.artifact_site,args.artifact_png,args.artifact_rgb_sha256,args.artifact_old_api,args.direct_upload,args.direct_upload_expiry,args.upgrade_versioned_root,args.prior_storage_schema)
                 raise SystemExit(0)  # The enclosing finally always stops the private fixture.
             for name, content in [
                 ("a.txt", b"confirmed source data"),

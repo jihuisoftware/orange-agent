@@ -244,10 +244,22 @@ async fn setup_input_for_device(
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).expect("private");
     }
-    let objects =
-        ArtifactStore::open_local_with_meter(pool.clone(), &root, 1024 * 1024, 100, meter)
+    let objects = match std::env::var_os("ORANGE_TEST_WORKER_VERSIONED_CONFIG") {
+        Some(config) => {
+            ArtifactStore::open_versioned_with_meter(
+                pool.clone(),
+                &PathBuf::from(config),
+                1024 * 1024,
+                100,
+                meter,
+            )
             .await
-            .expect("real objects");
+        }
+        None => {
+            ArtifactStore::open_local_with_meter(pool.clone(), &root, 1024 * 1024, 100, meter).await
+        }
+    }
+    .expect("real objects");
     let request = GenerateRequest {
         invocation_id: Uuid::new_v4().to_string(),
         model_version: "model-test".into(),
@@ -557,9 +569,14 @@ async fn assignment(f: &InputFixture) -> worker::Assignment {
 async fn exact_customer_input_requires_start_and_rechecks_deletion_on_real_mtls() {
     let f = setup("client-ay").await;
     bind(&f).await;
-    let reader = ArtifactReader::open_local(f.d.store.pool().clone(), &f.root)
-        .await
-        .expect("concurrent read-only root");
+    let storage = std::env::var_os("ORANGE_TEST_WORKER_VERSIONED_CONFIG");
+    let reader = match &storage {
+        Some(config) => {
+            ArtifactReader::open_versioned(f.d.store.pool().clone(), &PathBuf::from(config)).await
+        }
+        None => ArtifactReader::open_local(f.d.store.pool().clone(), &f.root).await,
+    }
+    .expect("concurrent read-only root");
     let server = Running::start_with_input(&f.d.store, Some(reader.clone())).await;
     let (mut connection, mut node, mut journal, record) = receiver(&f, &server).await;
     let a = assignment(&f).await;
@@ -587,6 +604,19 @@ async fn exact_customer_input_requires_start_and_rechecks_deletion_on_real_mtls(
         raw.read_input(read.clone()).await.is_err(),
         "no input before cloud start"
     );
+    let capability = worker::InputDownloadRequest {
+        protocol_version: 1,
+        session_id: read.session_id.clone(),
+        lease: a.lease.clone(),
+        command_id: record.command_id.clone(),
+        artifact: Some(a.input_artifacts[0].clone()),
+        verify_only: false,
+    };
+    assert!(
+        raw.authorize_input_download(capability.clone())
+            .await
+            .is_err()
+    );
     let (mut broker, supervisor) = broker(&f).await;
     connection
         .reserve_execution(
@@ -609,6 +639,36 @@ async fn exact_customer_input_requires_start_and_rechecks_deletion_on_real_mtls(
     let started = grant
         .confirm(&mut journal, &mut broker, &supervisor)
         .expect("confirm");
+    if storage.is_some() {
+        let mut check = capability.clone();
+        check.verify_only = true;
+        assert!(raw.authorize_input_download(check.clone()).await.is_err());
+        let mut altered = capability.clone();
+        altered.artifact.as_mut().expect("input").version_id = Uuid::new_v4().to_string();
+        assert!(raw.authorize_input_download(altered).await.is_err());
+        let mut fenced = capability.clone();
+        fenced.lease.as_mut().expect("lease").fencing_token += 1;
+        assert!(raw.authorize_input_download(fenced).await.is_err());
+        let first = raw
+            .authorize_input_download(capability.clone())
+            .await
+            .expect("live grant")
+            .into_inner();
+        assert!(!first.get_url.is_empty());
+        let replay = raw
+            .authorize_input_download(capability.clone())
+            .await
+            .expect("replay")
+            .into_inner();
+        assert_eq!(replay.expires_unix, first.expires_unix);
+        let checked = raw
+            .authorize_input_download(check)
+            .await
+            .expect("current authority")
+            .into_inner();
+        assert!(checked.get_url.is_empty());
+        assert_eq!(checked.expires_unix, first.expires_unix);
+    }
     let fetched = connection
         .fetch_model_input(&mut journal, &started, &record.command_id)
         .await
@@ -620,14 +680,62 @@ async fn exact_customer_input_requires_start_and_rechecks_deletion_on_real_mtls(
     let mut wrong = read.clone();
     wrong.version_id = Uuid::new_v4().to_string();
     assert!(raw.read_input(wrong).await.is_err());
-    f.objects
-        .delete(&f.actor, &f.owner, &f.upload.upload_id)
-        .await
-        .expect("customer deletion");
+    let withdraw = async {
+        f.objects
+            .delete(&f.actor, &f.owner, &f.upload.upload_id)
+            .await
+            .expect("customer deletion");
+    };
+    if storage.is_some() {
+        let barrier =
+            PathBuf::from(std::env::var_os("ORANGE_TEST_WORKER_GET_BARRIER").expect("owned relay"));
+        std::fs::write(barrier.join("armed"), []).expect("arm signed GET");
+        let during_download = async {
+            tokio::time::timeout(std::time::Duration::from_secs(8), async {
+                while !barrier.join("received").is_file() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("real storage served the pinned signed GET");
+            withdraw.await;
+            std::fs::write(barrier.join("release"), []).expect("release original bytes");
+        };
+        let (result, ()) = tokio::join!(
+            connection.fetch_model_input(&mut journal, &started, &record.command_id),
+            during_download
+        );
+        assert!(
+            result.is_err(),
+            "revoked bytes reached the model input boundary"
+        );
+        println!(
+            "PASS deletion during a successful provider GET prevents publishing the decoded model request"
+        );
+    } else {
+        withdraw.await;
+    }
     assert!(
         raw.read_input(read).await.is_err(),
         "current deletion fences old lease"
     );
+    if storage.is_some() {
+        let mut check = capability.clone();
+        check.verify_only = true;
+        assert!(raw.authorize_input_download(check).await.is_err());
+        assert!(raw.authorize_input_download(capability).await.is_err());
+        let rows: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM worker_input_download_grants WHERE attempt_id=$1",
+        )
+        .bind(&a.lease.as_ref().expect("lease").attempt_id)
+        .fetch_one(f.d.store.pool())
+        .await
+        .expect("grant records");
+        assert_eq!(rows, 1);
+        println!(
+            "PASS versioned Worker GET, pinned request projection, bounded replay, old fence and deleted input denial"
+        );
+    }
     connection.close();
     server.stop().await;
     reader.drain().await.expect("reader drain");

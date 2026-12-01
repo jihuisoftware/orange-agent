@@ -1,6 +1,7 @@
 use super::execution::StartedExecution;
 use super::*;
 use crate::execution_journal::ExecutionJournal;
+use sha2::{Digest, Sha256};
 impl ControlConnection {
     pub async fn connect_execution_with_inputs(
         config: ControlConfig,
@@ -101,9 +102,6 @@ impl ControlConnection {
                 }
                 bytes.extend(reply.data);
             }
-            // Use the shared canonical digest implementation; no model invocation is
-            // permitted from a partial or changed object response.
-            use sha2::{Digest, Sha256};
             bytes
         };
         if hex::encode(Sha256::digest(&bytes)) != descriptor.sha256 {

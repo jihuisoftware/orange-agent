@@ -45,3 +45,18 @@ PUT 仅允许写入平台分配的暂存键，签名包含准确的 Content-Leng
 确认在 PostgreSQL 中固定源版本，按该版本读取和校验，通过 CopyObject 生成独立发布版本。复制响应丢失时，重试核对已有目标的归属、版本、长度和完整摘要。只有原传输及当前权限仍有效，才会写入 available。重新提交同一上传或恢复确认不会产生新的任务或账本分录。
 
 暂存容量一直保留到已签发 PUT 到期。清理使用带归属的零字节条件写标记封住该键，按确切版本删除暂存数据，确认后才归还这部分容量。标记只包含传输用随机标识，不包含文件内容。发布副本按独立保留策略处理。
+
+
+## Worker 按执行租约下载模型输入
+
+Worker Gateway 使用只读 S3 配置。要启用直连，在执行 Worker 进程设置 `ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN`，值为对象服务的精确来源，例如 `https://storage.example.invalid`。来源不含路径或尾随斜线。开发环境允许显式回环 IP 的 HTTP。未配置时沿用现有 mTLS 分段读取。启用直连的 Worker 需要支持 `AuthorizeInputDownload` 的 Gateway、schema 90 和启用版本控制的桶。先升级数据库及 Gateway，再启用 Worker 配置。
+
+执行已启动后，Worker 用设备证书、当前会话、租约、命令和输入描述申请 GET。Gateway 固定提供商对象版本。授权受租约、会话、证书、作业截止时间和 60 秒上限共同约束。重试同一授权沿用最初的截止时间。Worker 核对响应的版本、长度、SHA-256、模型版本和请求摘要，随后通过 mTLS 再次检查执行权限，成功后才把模型请求交给执行器。删除输入或丢失租约时，已下载的数据也不能越过这道检查。签名链接在过期前可能仍可被存储服务接受，应当作为临时凭据保护。模型执行器只接收验证后的模型请求。
+
+本路径适用于单一的 JSON 模型输入，上限 256 KiB。语音输入沿用自身的授权流程。本地联调使用以下命令，数据库连接和测试身份文件由开发环境预先准备。
+
+```sh
+python3.12 scripts/check-s3-source.py --artifact-versions --worker-input \
+  --weed-binary .local/seaweedfs/weed --database-url-file .local/database-url \
+  --identity-config .local/identity/user-config.json
+```

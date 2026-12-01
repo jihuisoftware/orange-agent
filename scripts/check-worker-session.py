@@ -111,7 +111,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         command+=['input_cases::cancel_cases::browsers_review_personal_and_organization_job_versions_before_cancelling','--','--exact','--nocapture']
     elif environment.get('ORANGE_QUARANTINE_HEARTBEAT_TEST'):
         command+=['ordinary_authenticated_heartbeat_preserves_quarantine_and_cannot_recreate_execution','--','--exact']
-    elif environment.get('ORANGE_DIAGNOSTIC_CORRELATION_TEST'):
+    elif environment.get('ORANGE_DIAGNOSTIC_CORRELATION_TEST') or environment.get('ORANGE_TEST_WORKER_VERSIONED_CONFIG'):
         command+=['input_cases::exact_customer_input_requires_start_and_rechecks_deletion_on_real_mtls','--','--exact','--nocapture']
     elif environment.get('ORANGE_AUDIO_GRANT_TESTS'):
         if environment.get('ORANGE_SIX_JOURNEY_TEST'):command+=['transcription_input::one_no_gpu_account_traverses_consumption_supply_team_privacy_purchase_and_refund','--','--exact','--test-threads=1']

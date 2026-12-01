@@ -15,6 +15,13 @@ fn now() -> Result<i64, ControlError> {
         .and_then(|t| i64::try_from(t.as_secs()).ok())
         .ok_or(ControlError::Stale)
 }
+fn remaining_seconds(expires: i64) -> Result<u64, ControlError> {
+    let seconds = expires.checked_sub(now()?).ok_or(ControlError::Stale)?;
+    if !(1..=60).contains(&seconds) {
+        return Err(ControlError::Stale);
+    }
+    Ok(seconds as u64)
+}
 impl DirectInput {
     pub(super) fn configured() -> Result<Option<Self>, ControlError> {
         let Some(value) = std::env::var_os("ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN") else {
@@ -94,11 +101,11 @@ impl DirectInput {
             return Err(ControlError::Protocol);
         }
         let (url, version) = self.checked_url(grant)?;
-        let remaining = grant.expires_unix - now()?;
-        if !(1..=60).contains(&remaining) {
+        let remaining = remaining_seconds(grant.expires_unix)?;
+        if Instant::now() >= deadline {
             return Err(ControlError::Stale);
         }
-        let until = deadline.min(Instant::now() + Duration::from_secs(remaining as u64));
+        let until = deadline.min(Instant::now() + Duration::from_secs(remaining));
         let read = async {
             let mut response = self
                 .client
@@ -166,8 +173,8 @@ impl ControlConnection {
         {
             return Err(ControlError::Protocol);
         }
-        let ttl = reply.expires_unix - now()?;
-        if !(1..=60).contains(&ttl) || Instant::now() >= deadline {
+        remaining_seconds(reply.expires_unix)?;
+        if Instant::now() >= deadline {
             return Err(ControlError::Stale);
         }
         Ok(reply)
