@@ -31,7 +31,11 @@ def main():
     cli.add_argument("--prepared-environment", type=Path)
     cli.add_argument("--server-repo", type=Path, default=ROOT, help="Service code to build and test")
     cli.add_argument("--admin-driver", type=Path, help="Separate browser fixture for an older Admin checkout with the same identity contract")
+    cli.add_argument("--installed-admin-api",type=Path,help="Verified executable from an extracted platform archive")
+    cli.add_argument("--installed-admin-site",type=Path,help="Verified site directory from an extracted Admin archive")
     args = cli.parse_args()
+    if bool(args.installed_admin_api)!=bool(args.installed_admin_site):
+        cli.error("Specify the installed API and static Admin site together")
     server = args.server_repo.resolve(strict=True)
     admin = args.admin_repo.resolve(strict=True)
     driver = args.admin_driver.resolve(strict=True) if args.admin_driver else admin
@@ -44,9 +48,16 @@ def main():
     rustup = shutil.which("rustup") or "/opt/homebrew/opt/rustup/bin/rustup"
     cargo = Path(subprocess.check_output([rustup,"which","cargo"],cwd=server,text=True).strip())
     env = dict(os.environ, PATH=os.pathsep.join([str(cargo.parent), str(Path(args.node).parent), os.environ["PATH"]]))
-    subprocess.run([cargo,"build","--bin","orange-admin-api","--locked"],cwd=server,env=env,check=True)
-    meta = json.loads(subprocess.check_output([cargo,"metadata","--no-deps","--locked","--format-version","1"],cwd=server,env=env))
-    binary = Path(meta["target_directory"])/"debug/orange-admin-api"
+    site=None
+    if args.installed_admin_api:
+        binary=args.installed_admin_api.resolve(strict=True)
+        site=args.installed_admin_site.resolve(strict=True)
+        if not binary.is_file() or not os.access(binary,os.X_OK) or not (site/"index.html").is_file():
+            raise SystemExit("Incomplete installed Admin release")
+    else:
+        subprocess.run([cargo,"build","--bin","orange-admin-api","--locked"],cwd=server,env=env,check=True)
+        meta=json.loads(subprocess.check_output([cargo,"metadata","--no-deps","--locked","--format-version","1"],cwd=server,env=env))
+        binary=Path(meta["target_directory"])/"debug/orange-admin-api"
     reserve_origins(43112)
     for port in (43102,43112):
         with socket.socket() as probe:
@@ -76,7 +87,7 @@ def main():
                    ORANGE_TEST_DATABASE_URL_FILE=str(owned_file),ORANGE_TEST_ADMIN_OIDC_DATABASE=name)
         subprocess.run([cargo,"test","-p","orange-control-plane","--features","integration-tests","--test","admin_identity","--locked"],cwd=server,env=env,check=True)
         provision(urlsplit(url),fixture)
-        verify_browser(server,admin,driver,args.node,binary,env,url,admin_cfg)
+        verify_browser(server,admin,driver,args.node,binary,env,url,admin_cfg,site)
         level = schema_version(url,env)
         if level!=len(list((server/"services/control-plane/migrations").glob("*.sql"))):
             raise ValueError("Owned schema differs from tested service version")
@@ -89,7 +100,7 @@ def revision(repo):
     return subprocess.check_output(["git","rev-parse","HEAD"],cwd=repo,text=True).strip()
 
 
-def verify_browser(server,admin,driver,node,binary,env,url,admin_cfg):
+def verify_browser(server,admin,driver,node,binary,env,url,admin_cfg,site=None):
     processes,logs=[],[]
     logdir=ROOT/".local/admin-e2e"
     logdir.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -115,8 +126,15 @@ def verify_browser(server,admin,driver,node,binary,env,url,admin_cfg):
         launch([binary],server,"api.log",dict(clean,ORANGE_ENV="development",DATABASE_URL=url,
             ORANGE_ADMIN_CONFIG_FILE=str(admin_cfg),ORANGE_ADMIN_BIND="127.0.0.1:43102"))
         ready("http://127.0.0.1:43102/admin/v1/session",401)
-        launch([node,admin/"apps/admin/node_modules/vite/bin/vite.js"],admin/"apps/admin","vite.log",dict(clean,ORANGE_ADMIN_TLS_DIR=env["ORANGE_ADMIN_TLS_DIR"]))
+        command=[node,admin/"apps/admin/node_modules/vite/bin/vite.js"]
+        if site:
+            command+=["preview","--outDir",site,"--port","43112","--strictPort"]
+        launch(command,admin/"apps/admin","vite.log",dict(clean,ORANGE_ADMIN_TLS_DIR=env["ORANGE_ADMIN_TLS_DIR"]))
         ready("https://127.0.0.1:43112/",200)
+        if site:
+            with urllib.request.urlopen("https://127.0.0.1:43112/index.html",context=ssl._create_unverified_context(),timeout=8) as response:
+                if response.read()!=(site/"index.html").read_bytes():raise ValueError("Admin browser origin differs from installed index")
+            print("PASS serving the extracted Admin index and packaged Admin API",flush=True)
         subprocess.run([node,"node_modules/@playwright/test/cli.js","test","--config","playwright.oidc.config.ts"],
                        cwd=driver/"apps/admin",env=env,check=True)
     finally:
