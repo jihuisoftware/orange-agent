@@ -4,7 +4,7 @@ mod price_fixture;
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{Request, StatusCode},
+    http::{HeaderMap, Request, StatusCode},
 };
 use orange_control_plane::{
     admin::{
