@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build two private Apple Silicon release apps, inspect signatures/ABI, compare and archive."""
+from desktop_release_receipts import publish as publish_receipt
 import argparse
 import gzip
 import json
@@ -140,7 +141,8 @@ def package():
                 finally:stage.unlink(missing_ok=True)
         report={"source":commit,"archive":out.name,"sha256":hashes[0],"bytes":out.stat().st_size,"clean_builds":2,
                 "members":len(seen[0]),"verification":proof,"public_signing_or_notarization":False}
-        out.with_suffix(".json").write_text(json.dumps(report,indent=2)+"\n");print(json.dumps(report))
+        publish_receipt(distribution,report)
+        print(json.dumps(report))
 
 
 if __name__=="__main__":
