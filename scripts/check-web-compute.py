@@ -50,7 +50,9 @@ env.pop('ORANGE_WITHDRAW_TESTS',None)
 env.pop('ORANGE_QUEUE_EXPIRY_TESTS',None)
 for flag in ['ORANGE_REAL_WORKER_PROFILE','ORANGE_WORKER_HOST_TESTS','ORANGE_PRICED_WORKER_TESTS','ORANGE_WORKER_OUTPUT_TESTS','ORANGE_WORKER_RENEWAL_TESTS','ORANGE_CLEANUP_PROTOCOL_TESTS','ORANGE_CLEANUP_REAL_TESTS','ORANGE_CANCEL_PROTOCOL_TESTS','ORANGE_CANCEL_REAL_TESTS','ORANGE_JOB_QUERY_TESTS','ORANGE_WEB_COMPUTE_TESTS']:
     env.pop(flag,None)
-evidence=Path(tempfile.mkdtemp(prefix='web-compute-',dir=ROOT/'.local'));evidence.chmod(0o700)
+evidence_root=ROOT/'.local'
+evidence_root.mkdir(mode=0o700,exist_ok=True)
+evidence=Path(tempfile.mkdtemp(prefix='web-compute-',dir=evidence_root));evidence.chmod(0o700)
 env['ORANGE_WEB_COMPUTE_EVIDENCE_DIR']=str(evidence)
 print('Private generated-test evidence: '+str(evidence.relative_to(ROOT)),flush=True)
 env.update(ORANGE_WEB_COMPUTE_TESTS='1',ORANGE_PRICED_WORKER_TESTS='1',ORANGE_WEB_NODE_BINARY=str(Path(args.node).resolve()),ORANGE_WEB_COMPUTE_DRIVER=str(driver))
