@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange trusted text pricing API",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "description": "Current user session, current content and root budget grants. Server-owned fixed-model input counts; caller cannot supply unit prices or usage. Development-only admissions; no public price mutation/payment endpoint."
   },
   "paths": {
@@ -360,6 +360,62 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 4096
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/owners/{owner}/jobs/{job}/placement": {
+      "get": {
+        "operationId": "readJobPlacement",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original quote constraints visible to its submitting user in the current owner scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobPlacementReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Versioned development pricing data; not a payment or resource-cleanup authorization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
             }
           }
         ]
@@ -857,6 +913,72 @@
             }
           }
         }
+      },
+      "JobPlacementReceipt": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "job_id"
+            ],
+            "properties": {
+              "kind": {
+                "const": "unspecified"
+              },
+              "job_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "job_id",
+              "quote_id",
+              "price_version",
+              "placement",
+              "quoted_max_amount"
+            ],
+            "properties": {
+              "kind": {
+                "const": "bound"
+              },
+              "job_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "quote_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "price_version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "placement": {
+                "$ref": "#/components/schemas/TextPlacement"
+              },
+              "quoted_max_amount": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+              }
+            }
+          }
+        ]
       }
     }
   }

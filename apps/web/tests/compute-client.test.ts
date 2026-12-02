@@ -215,3 +215,17 @@ describe('regional text offers',()=>{
    }
  });
 });
+
+describe('durable Job placement receipts',()=>{
+ const bound={job_id:'job',quote_id:'quote',price_version:'rev',kind:'bound',placement:{model_version:'m',region_id:'jp',max_amount:'9007199254740993'},quoted_max_amount:'9007199254740992'};
+ const read=(body:unknown)=>new ComputeClient(vi.fn<typeof fetch>().mockResolvedValue(json(body))).placementReceipt(session,'job');
+ it('preserves a large original ceiling and distinguishes historical unspecified terms',async()=>{
+   await expect(read(bound)).resolves.toEqual(bound);
+   await expect(read({job_id:'job',kind:'unspecified'})).resolves.toEqual({job_id:'job',kind:'unspecified'});
+ });
+ it('rejects money inconsistency, cross-job responses and fabricated historical terms',async()=>{
+   for(const invalid of [{...bound,quoted_max_amount:'9007199254740994'},{...bound,job_id:'other'},{...bound,kind:'unspecified'},
+     {...bound,placement:{...bound.placement,max_amount:'9223372036854775808'}},{job_id:'job',kind:'unknown'}])
+      await expect(read(invalid)).rejects.toThrow();
+ });
+});

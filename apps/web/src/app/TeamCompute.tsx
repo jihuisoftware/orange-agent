@@ -1,3 +1,4 @@
+import {JobPlacement} from './JobPlacement';
 import {JobAttempts} from './JobAttempts';
 import {useJobEvents} from './useJobEvents';
 import {useMemo,useState} from 'react';
@@ -57,5 +58,5 @@ function OwnedJobs({session,org}:{session:UserSession;org:string}){
       <p>原预留 {formatCredits(job.data.job.reserved)} 积分{job.data.job.charge!==null?' · 已记费用 '+formatCredits(job.data.job.charge)+' 积分':''}</p>
       {['queued','running'].includes(job.data.job.execution_state)&&<Button disabled={busy} onClick={()=>void cancel()}>取消团队任务</Button>}
       {result.error&&<Alert type="warning" title="结果暂不可读"/>}{jobEvents.visible&&job.data.job.execution_state==='succeeded'&&!result.isFetching&&!result.error&&result.data&&<TaskDocument api={api} session={session} document={result.data}/>}
-    </>}<JobAttempts key={selected} api={api} session={session} job={selected} readable={jobEvents.visible&&job.isSuccess&&job.data.job.job_id===selected} queryKey={jobEvents.attemptKey}/></Card>}{error&&<Alert type="warning" title={error}/>}</>;
+    </>}<JobPlacement key={`placement-${selected}`} api={api} session={session} job={selected} readable={jobEvents.visible&&job.isSuccess&&job.data.job.job_id===selected} queryKey={jobEvents.placementKey}/><JobAttempts key={selected} api={api} session={session} job={selected} readable={jobEvents.visible&&job.isSuccess&&job.data.job.job_id===selected} queryKey={jobEvents.attemptKey}/></Card>}{error&&<Alert type="warning" title={error}/>}</>;
 }

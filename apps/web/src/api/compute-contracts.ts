@@ -59,6 +59,9 @@ export interface TextPlacement {region_id:PlacementRegion; model_version:string;
 export interface TextCapacityQuery extends TextPlacement {estimated_input_units:number;output_limit:number}
 export interface TextCapacityOffer {price:Price;region_id:PlacementRegion;estimated_max_amount:string}
 export interface TextCapacityView {candidates:TextCapacityOffer[]}
+export type JobPlacementReceipt =
+ | {kind:'unspecified';job_id:string}
+ | {kind:'bound';job_id:string;quote_id:string;price_version:string;placement:TextPlacement;quoted_max_amount:string};
 export interface ConstrainedTextQuote {quote:Quote;placement:TextPlacement}
 export interface QuoteRequest { request_id: string; root_budget_id: string; price_version: string; input_upload_id: string; input_version_id: string; output_limit: number }
 export interface QuoteFunding {
@@ -95,6 +98,7 @@ export const isJobAttemptHistory=compile<JobAttemptHistory>(artifacts,'JobAttemp
 export const isJobStreamFrame=compile<JobStreamFrame>(artifacts,'JobStreamFrame');
 export const isArtifactError=compile<{code:string;message:string;request_id:string;retry_class:string}>(artifacts,'ApiError');
 const validators = {
+ JobPlacementReceipt:compile<JobPlacementReceipt>(pricing,'JobPlacementReceipt'),
  Retention: compile<ArtifactRetention>(artifacts,'ArtifactRetentionView'),
  Models: compile<MarketModelList>(models, 'MarketModelList'),
  Funding: compile<QuoteFunding>(pricing,'QuoteFundingView'),
@@ -118,8 +122,8 @@ const validators = {
  Price: compile<Price>(pricing, 'TextPriceView'), QuoteRequest: compile<QuoteRequest>(pricing, 'CreateTextQuote'), Quote: compile<Quote>(pricing, 'TextQuoteView'),
  Submission: compile<Submission>(artifacts, 'SubmitTextJob'), Job: compile<Job>(artifacts, 'JobView'), JobPage: compile<JobPage>(artifacts, 'UserJobList'), JobLookup: compile<JobLookup>(artifacts, 'UserJobLookup'), Withdrawal: compile<Withdrawal>(artifacts,'InvocationWithdrawal'), InputBinding: compile<InputBinding>(artifacts, 'JobInputView'), Result: compile<Result>(artifacts, 'ModelResponseCandidate'),
 };
-type Values = { Placement:TextPlacement;CapacityQuery:TextCapacityQuery;CapacityView:TextCapacityView;ConstrainedQuote:ConstrainedTextQuote; UploadObservation:DirectUploadObservation; UploadAuthorization:DirectUploadAuthorization; DownloadGrant:DownloadGrant;  InspectedImage: InspectedImage; Retention:ArtifactRetention; Models:MarketModelList; Funding:QuoteFunding; FundingBreakdown:QuoteFundingBreakdown; AudioPrice:AudioPrice; AudioQuote:AudioQuote; AudioSubmission:Submission; TranscriptionResult:TranscriptionResult; AudioTarget:AudioTarget; AudioGrantRequest:AudioGrantRequest; AudioGrantReceipt:AudioGrantReceipt; AudioWithdrawal:AudioWithdrawal; AudioMeasurement: AudioMeasurement; Artifact: Artifact; Upload: Upload; Price: Price; QuoteRequest: QuoteRequest; Quote: Quote; Submission: Submission; Job: Job; JobPage: JobPage; JobLookup: JobLookup; Withdrawal: Withdrawal; InputBinding: InputBinding; Result: Result };
-const monetary = new Set(['price_per_minute', 'input_price', 'output_price', 'max_amount', 'reserved', 'charge']);
+type Values = { JobPlacementReceipt:JobPlacementReceipt; Placement:TextPlacement;CapacityQuery:TextCapacityQuery;CapacityView:TextCapacityView;ConstrainedQuote:ConstrainedTextQuote; UploadObservation:DirectUploadObservation; UploadAuthorization:DirectUploadAuthorization; DownloadGrant:DownloadGrant;  InspectedImage: InspectedImage; Retention:ArtifactRetention; Models:MarketModelList; Funding:QuoteFunding; FundingBreakdown:QuoteFundingBreakdown; AudioPrice:AudioPrice; AudioQuote:AudioQuote; AudioSubmission:Submission; TranscriptionResult:TranscriptionResult; AudioTarget:AudioTarget; AudioGrantRequest:AudioGrantRequest; AudioGrantReceipt:AudioGrantReceipt; AudioWithdrawal:AudioWithdrawal; AudioMeasurement: AudioMeasurement; Artifact: Artifact; Upload: Upload; Price: Price; QuoteRequest: QuoteRequest; Quote: Quote; Submission: Submission; Job: Job; JobPage: JobPage; JobLookup: JobLookup; Withdrawal: Withdrawal; InputBinding: InputBinding; Result: Result };
+const monetary = new Set(['price_per_minute', 'input_price', 'output_price', 'max_amount', 'quoted_max_amount', 'reserved', 'charge']);
 export function decodeCompute<K extends keyof Values>(kind: K, value: unknown): Values[K] {
  if (!validators[kind](value)) throw new Error('INVALID_COMPUTE_RESPONSE');
  const inspect = (item: unknown): void => {

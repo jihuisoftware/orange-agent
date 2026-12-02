@@ -217,7 +217,30 @@ try{
  await page.screenshot({path:resolve(dirname(file),'browser-model-result.png'),fullPage:true});
  const removed=await page.request.delete(`${base}/uploads/${encodeURIComponent(input.upload_id)}`,{headers:{Origin:origin.origin,'X-CSRF-Token':session.csrf_token,'Idempotency-Key':input.upload_id}});if(removed.status()!==200)throw Error('Actual deletion rejected');
  await page.getByRole('button',{name:f.team?'刷新团队任务':'刷新任务'}).click();await page.getByText('结果暂不可读',{exact:true}).waitFor();if(await page.getByTestId('model-result-text').count())throw Error('Deleted source output remained visible');await page.getByRole('heading',{name:f.team?'我的团队任务':'模型任务',exact:true}).waitFor();
- writeFileSync(output,JSON.stringify({placement_verified:placementVerified,privacy_capture:{...witness.receipt(),installedIndexSha256},fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
+ let freshPlacementReceipt=false;
+ if(confirmedPlacement) {
+    const fresh=await browser.newContext({baseURL:origin.origin,ignoreHTTPSErrors:true,serviceWorkers:'block'});
+    try {
+      await witness.attach(fresh);
+      await fresh.addCookies(await context.cookies(origin.origin));
+      const tab=await fresh.newPage();
+      await tab.goto(f.team?`/organizations/${encodeURIComponent(payer)}/tasks?job=${encodeURIComponent(job.job_id)}`:'/tasks');
+      if(!f.team)await tab.getByRole('button',{name:`查看任务 ${job.job_id}`,exact:true}).click();
+      if(await tab.evaluate(key=>sessionStorage.getItem(key),recoveryKey)!==null)throw Error('Independent client retained the purchase intent');
+      const path=`${base}/jobs/${encodeURIComponent(job.job_id)}/placement`;
+      const [received]=await Promise.all([tab.waitForResponse(r=>new URL(r.url()).pathname===path&&r.request().method()==='GET'),
+        tab.getByText('原报价条件',{exact:true}).click()]);
+      const view=await received.json(),quote=confirmedPlacement.bound.quote;
+      if(received.status()!==200||received.headers()['cache-control']!=='no-store'||view.kind!=='bound'||view.job_id!==job.job_id||
+         view.quote_id!==quote.quote_id||view.price_version!==quote.price_version||view.placement.region_id!==f.placement_region||
+         view.placement.model_version!==model.model_version||view.placement.max_amount!=='1000'||view.quoted_max_amount!==quote.max_amount)
+         throw Error('Fresh client received a different original quote');
+      const panel=tab.locator('dl[aria-label="已接受的报价条件"]');
+      for(const value of ['日本',model.model_version,quote.price_version,quote.quote_id,'0.001 积分'])await panel.getByText(value,{exact:true}).first().waitFor();
+      freshPlacementReceipt=true;
+    } finally {await fresh.close();}
+ }
+ writeFileSync(output,JSON.stringify({placement_verified:placementVerified,fresh_placement_receipt:freshPlacementReceipt,privacy_capture:{...witness.receipt(),installedIndexSha256},fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
  console.log('PASS actual browser withdrawal barrier, late-submit refusal, upload/quote/confirmation/Job/result, retained late-withdrawal charge and deletion denial; session/price/enrollment fixtures, no real payment or hosted Agent certification');
 }catch(error){
  try{if(page){write('browser-error.txt',JSON.stringify({error:String(error),responses:failedResponses,main:await page.locator('main').innerText()})+'\n');await page.screenshot({path:resolve(dirname(file),'browser-failed.png'),fullPage:true});}}catch{}

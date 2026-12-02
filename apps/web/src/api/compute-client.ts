@@ -334,6 +334,12 @@ export class ComputeClient extends UserClient {
   if(job.job_id!==id) throw new ApiFailure(403,'ACTOR_MISMATCH');
   return {job,revision};
  }
+ async placementReceipt(session: UserSession, id: string, signal?: AbortSignal) {
+  const receipt = decodeCompute('JobPlacementReceipt',await this.call(`${this.base(session)}/jobs/${pathId(id)}/placement`,{signal}));
+  if(receipt.job_id!==id) throw new ApiFailure(403,'ACTOR_MISMATCH');
+  if(receipt.kind==='bound' && BigInt(receipt.quoted_max_amount)>BigInt(receipt.placement.max_amount)) throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
+  return receipt;
+ }
  async attempts(session: UserSession, id: string, signal?: AbortSignal) {
   const result=await this.call(`${this.base(session)}/jobs/${pathId(id)}/attempts`,{signal});
   if(!isJobAttemptHistory(result)) throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');

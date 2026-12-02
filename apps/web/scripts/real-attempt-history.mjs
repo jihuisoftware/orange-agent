@@ -71,6 +71,8 @@ try{
   if([...replacementAttempts.values()].some(id=>typeof id!=='string'))throw Error('Missing replacement identity');
   await page.reload();
   await verifyRows(false);
+  await page.getByText('原报价条件',{exact:true}).click();
+  await expect(page.getByText('此作业未记录地区约束报价。',{exact:true})).toBeVisible();
   await second.goto('/tasks');
   await second.getByRole('button',{name:'查看任务 '+f.other_job,exact:true}).click();
   await second.getByText('执行尝试',{exact:true}).click();
@@ -78,9 +80,11 @@ try{
   await second.goto(url);
   await expect(second.getByText('任务暂不可读',{exact:true})).toBeVisible();
   await expect(second.getByText('执行尝试',{exact:true})).toHaveCount(0);
+  await expect(second.getByText('原报价条件',{exact:true})).toHaveCount(0);
   writeFileSync(join(f.control,'read-complete'),'ready',{flag:'wx',mode:0o600});
   await expect(page.getByRole('list',{name:'已记录的分配'})).toHaveCount(0,{timeout:20000});
   await expect(page.getByText('当前身份无法读取团队任务',{exact:true})).toBeVisible({timeout:20000});
+  await expect(page.getByText('此作业未记录地区约束报价。',{exact:true})).toHaveCount(0);
   if(forbidden.size)throw Error('Unexpected external browser request');
   observations={owned_attempt_rows:3,index_sha256:indexSha,visible_retry_times:2,after_reload:3,live_resets:replacementAttempts.size,personal_empty:true,foreign_job_denied:true,revoked_rows:0,external_origins:0};
 }finally{

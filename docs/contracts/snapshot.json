@@ -1,7 +1,7 @@
 {
-  "version": "0.16.0",
+  "version": "0.17.0",
   "source_repository": "orange-agent-server",
-  "source_commit": "8361384ce06d93a23eee942d9605b93175e1fa8f",
+  "source_commit": "d99b1e475d48bc9563bea2448db35e86ed15be1c",
   "files": {
     "user.schema.json": {
       "source": "contracts/json-schema/user.schema.json",
@@ -29,11 +29,11 @@
     },
     "pricing.schema.json": {
       "source": "contracts/json-schema/pricing.schema.json",
-      "sha256": "80896ba38e60502c01ba2869f95b2dab5bd9d5803441db39808a18f066e4f835"
+      "sha256": "3519837cbcb845ad81075e12a3a7da51e950493358e364c2856b71050f8ab6df"
     },
     "pricing.openapi.json": {
       "source": "contracts/openapi/pricing.v1.json",
-      "sha256": "79d408159c91d01318c5b6a6d03b4e0f4449717450a64329291d8cb0494b8182"
+      "sha256": "00f9f0b01ed549ea9c9df002ce7397b652eaa55837cc7c9f01018bdff18cae8b"
     },
     "cloud-agent.schema.json": {
       "source": "contracts/json-schema/cloud-agent.schema.json",
