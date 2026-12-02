@@ -26,7 +26,7 @@ def write_private(path,value):
         metadata=os.fstat(file.fileno())
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink!=1 or metadata.st_mode&0o077:raise RuntimeError('Private regular configuration file required')
         file.truncate(0);json.dump(value,file);file.flush();os.fsync(file.fileno())
-def main(assets,live,check_cache,capture=None):
+def main(assets,live,check_cache,capture=None,both_protocols=False):
     if platform.system() not in ['Darwin','Linux']:raise SystemExit('Unix supervised inference validation only; other targets need independent backend evidence')
     manifest=json.loads((ROOT/'config/local-model.lock.json').read_text())
     report=json.loads((assets/'build.json').read_text())
@@ -59,7 +59,7 @@ def main(assets,live,check_cache,capture=None):
             if not control_key.strip():raise RuntimeError("Missing private socket control key")
             write_private(client_config,{'socket_path':str(live/'engine.sock'),'api_key':control_key})
             environment['ORANGE_LOCAL_MODEL_CONFIG']=str(client_config)
-            commands=[[str(target/'model-smoke')]]
+            commands=[[str(target/'model-smoke'),*(["--both-protocols"] if both_protocols else [])]]
             if check_cache:commands.append([sys.executable,str(ROOT/'scripts/model_prompt_cache_probe.py')])
             for command in commands:
                 client=subprocess.Popen([*prefix,*command],cwd=ROOT,env={**environment,**proxy},stdout=log if capture else None,stderr=log if capture else None)
@@ -84,23 +84,27 @@ def main(assets,live,check_cache,capture=None):
         if b"PASS real local CPU inference" not in body or b"Reply with exactly the word Orange and nothing else." in body or control_key.strip().encode() in body:
             raise RuntimeError("Missing real local IPC evidence or sensitive data in native output")
         print("PASS checked native diagnostic output after the private socket model request")
+    if both_protocols:
+        print(json.dumps({"single_host_protocol_test":True,"model_sha256":ready["record"]["model_sha256"],
+                          "backend_commit":report["backend_commit"],"shutdown":record["phase"]}),flush=True)
     print('PASS actual pinned CPU model through supervised private IPC; not full Agent, billing, GPU or other-platform certification')
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--asset-root',type=Path,default=PRIVATE)
     parser.add_argument('--check-prompt-cache',action='store_true')
     parser.add_argument('--deny-ip',action='store_true',help="Check actual local inference with only private Unix IPC available")
+    parser.add_argument('--both-protocols',action='store_true',help='Check Chat Completions and Responses sequentially through one model process')
     args=parser.parse_args()
     if args.deny_ip:
         from model_ip_capture import capture
         with tempfile.TemporaryDirectory(prefix='orange-local-privacy-',dir='/private/tmp') as temp,capture() as policy:
-            main(args.asset_root.resolve(strict=True),Path(temp)/'live',args.check_prompt_cache,policy)
+            main(args.asset_root.resolve(strict=True),Path(temp)/'live',args.check_prompt_cache,policy,args.both_protocols)
         sys.exit(0)
     # Each invocation owns its profile, socket and process. A sibling checkout may share immutable model files.
-    if not args.check_prompt_cache and args.asset_root==PRIVATE:
+    if not args.check_prompt_cache and not args.both_protocols and args.asset_root==PRIVATE:
         PRIVATE.mkdir(parents=True,exist_ok=True,mode=0o700)
         with (PRIVATE/'smoke.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);main(PRIVATE,PRIVATE/'live',False)
         sys.exit(0)
     with tempfile.TemporaryDirectory(prefix='oa-model-',dir='/private/tmp' if platform.system()=='Darwin' else None) as temp:
-        main(args.asset_root.resolve(),Path(temp)/'live',args.check_prompt_cache)
+        main(args.asset_root.resolve(),Path(temp)/'live',args.check_prompt_cache,both_protocols=args.both_protocols)

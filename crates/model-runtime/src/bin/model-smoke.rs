@@ -1,9 +1,30 @@
-use orange_model_runtime::{GenerateRequest, Message, ModelError, Role, llama::LlamaClient};
+use orange_model_runtime::{
+    GenerateRequest, Message, ModelError, Role,
+    llama::{LlamaClient, LocalTextProtocol},
+};
 use tokio::sync::watch;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(std::env::var("ORANGE_LOCAL_MODEL_CONFIG")?)?)?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let both = match args.as_slice() {
+        [] => false,
+        [flag] if flag == "--both-protocols" => true,
+        _ => return Err("expected no arguments or --both-protocols".into()),
+    };
+    check(&config, LocalTextProtocol::ChatCompletions, both).await?;
+    if both {
+        check(&config, LocalTextProtocol::Responses, true).await?;
+    }
+    Ok(())
+}
+
+async fn check(
+    config: &serde_json::Value,
+    protocol: LocalTextProtocol,
+    report: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let key = config["api_key"].as_str().ok_or("key")?.to_owned();
     #[cfg(unix)]
     let client = if let Some(socket) = config["socket_path"].as_str() {
@@ -33,6 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             2048,
         )?
     };
+    let client = client.with_protocol(protocol);
     let request = GenerateRequest {
         invocation_id: "smoke-invocation".into(),
         model_version: "qwen-local-test-v1".into(),
@@ -88,6 +110,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(ModelError::Cancelled)
     ) {
         return Err("cancelled request dispatched".into());
+    }
+    if report {
+        println!(
+            "model_protocol_observation {}",
+            serde_json::json!({
+                "protocol":protocol,"first_visible_text_us":timing.first_visible_text_us,"complete_us":timing.complete_us,
+                "input_tokens":input,"native_output_tokens":native.output_tokens,"visible_token_count":tokens.len(),
+                "overflow_rejected":true,"predispatch_cancelled":true
+            })
+        );
     }
     println!("PASS context bound and pre-dispatch cancellation; no GPU reclamation claim");
     Ok(())
