@@ -1,5 +1,8 @@
 //! Real customer input files and provider mTLS delivery. Prices, enrollment,
 //! user sessions and OS/device probes are explicit fixtures; no model is run.
+#[cfg(all(unix, feature = "fair-dispatch-tests"))]
+#[path = "inputs/buyer_dispatch.rs"]
+mod buyer_dispatch;
 #[path = "inputs/cancel_cases.rs"]
 mod cancel_cases;
 #[path = "inputs/cleanup_cases.rs"]

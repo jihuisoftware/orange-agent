@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     features='queue-expiry-tests' if environment.get('ORANGE_QUEUE_EXPIRY_TESTS') else ('web-compute-tests' if environment.get('ORANGE_WEB_COMPUTE_TESTS') else ('real-worker-tests' if environment.get('ORANGE_REAL_WORKER_PROFILE') else 'integration-tests'))
     if environment.get('ORANGE_TEXT_PLACEMENT_TEST'):
         features='placement-tests'
-    elif environment.get('ORANGE_FAIR_DISPATCH_TEST'):
+    elif (environment.get('ORANGE_FAIR_DISPATCH_TEST') or environment.get('ORANGE_BUYER_DISPATCH_TEST')):
         features='fair-dispatch-tests'
     elif environment.get('ORANGE_OWNED_ATTEMPTS_TEST'):
         features='attempt-history-tests'
@@ -104,6 +104,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         command += [cases[historical_only][1],"--","--exact"]
     elif environment.get('ORANGE_TEXT_PLACEMENT_TEST'):
         command+=['pricing_cases::placement_cases::','--','--test-threads=1','--nocapture']
+    elif environment.get('ORANGE_BUYER_DISPATCH_TEST'):
+        command+=['input_cases::buyer_dispatch::','--','--test-threads=1','--nocapture']
     elif environment.get('ORANGE_FAIR_DISPATCH_TEST'):
         command+=['fair_dispatch::','--','--test-threads=1','--nocapture']
     elif environment.get('ORANGE_OWNED_ATTEMPTS_TEST'):
@@ -177,6 +179,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         if not passed:raise SystemExit('No actual selected Worker tests passed; refusing an empty-filter success')
     subprocess.run([str(cargo),'build','-p','orange-control-plane','--bin','orange-worker-gateway','--locked'],cwd=ROOT,env=environment,check=True)
 if environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY"):print("PASS real historical gateway control session across migration from schema "+historical_only)
+elif environment.get('ORANGE_BUYER_DISPATCH_TEST'):print('PASS revoked buyer authority, tenant queue isolation and restoration on mTLS')
 elif environment.get('ORANGE_FAIR_DISPATCH_TEST'):print('PASS real PostgreSQL and mTLS tenant rotation, quota fencing and pre-start retry eligibility')
 elif environment.get('ORANGE_INCIDENT_SOURCE_DRILL'):print('PASS actual lost mTLS start reply, retained single grant, no released hold or replay')
 elif environment.get('ORANGE_SUBMIT_CRASH_TEST'):print('PASS HTTP submission fault injection, committed reservation replay and durable queue recovery')

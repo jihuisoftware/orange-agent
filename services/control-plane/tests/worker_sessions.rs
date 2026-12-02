@@ -59,6 +59,7 @@ fn file(name: &str) -> Vec<u8> {
     )
     .expect("test certificate")
 }
+#[derive(Clone)]
 struct Device {
     store: Store,
     node: String,

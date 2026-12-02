@@ -42,6 +42,17 @@ impl HistoricalGateway {
         Self::launch(exe, url, "orange_dispatch_old_", None).await
     }
 
+    #[cfg(feature = "fair-dispatch-tests")]
+    pub(super) async fn start_buyer_dispatch(exe: &Path, url: &str, root: &Path) -> Self {
+        Self::launch(
+            exe,
+            url,
+            "orange_worker_suite_",
+            Some(("ORANGE_ARTIFACT_ROOT", root)),
+        )
+        .await
+    }
+
     pub(super) async fn start_versioned(exe: &Path, url: &str, config: &Path) -> Self {
         Self::launch(
             exe,
