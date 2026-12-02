@@ -126,7 +126,9 @@ impl Running {
             let handle = tokio::spawn(async move {
                 let _ = stopped.await;
                 gateway.stop().await;
-                println!("PASS standalone Worker Gateway served and gracefully closed the versioned mTLS session");
+                println!(
+                    "PASS standalone Worker Gateway served and gracefully closed the versioned mTLS session"
+                );
                 Ok(())
             });
             return Self { port, stop, handle };
