@@ -64,7 +64,7 @@ impl ArtifactStore {
             .map_err(|_| ArtifactError::Forbidden)?;
         let ack = h.accepted.as_ref().ok_or(ArtifactError::Invalid)?;
         let lease = ack.lease.as_ref().ok_or(ArtifactError::Invalid)?;
-        let attempt=sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live FROM worker_execution_attempts WHERE command_id=$1 AND node_id=$2").bind(&ack.command_id).bind(&s.node_id).fetch_optional(&mut **tx).await?.ok_or(ArtifactError::Forbidden)?;
+        let attempt=sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live FROM worker_execution_attempts WHERE command_id=$1 AND node_id=$2").persistent(false).bind(&ack.command_id).bind(&s.node_id).fetch_optional(&mut **tx).await?.ok_or(ArtifactError::Forbidden)?;
         let assignment =
             crate::worker::execution::decode(&attempt).map_err(|_| ArtifactError::Integrity)?;
         let digest = output_header_digest(h, &assignment).ok_or(ArtifactError::Invalid)?;

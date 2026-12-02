@@ -48,7 +48,7 @@ impl WorkerSessionStore {
         if text.is_none() && audio.is_none() {
             return Err(SessionError::Stale);
         }
-        let row = sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live,extract(epoch FROM lease_expires_at)::double precision AS prior_expires FROM worker_execution_attempts WHERE command_id=$1 FOR UPDATE").bind(&ack.command_id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live,extract(epoch FROM lease_expires_at)::double precision AS prior_expires FROM worker_execution_attempts WHERE command_id=$1 FOR UPDATE").persistent(false).bind(&ack.command_id).fetch_one(&mut *tx).await?;
         let a = execution::decode(&row)?;
         if a.transcription_input != audio {
             return Err(SessionError::Stale);

@@ -32,6 +32,11 @@ impl HistoricalGateway {
         .await
     }
 
+    #[cfg(feature = "prestart-retry-tests")]
+    pub(super) async fn start_prestart(exe: &Path, url: &str) -> Self {
+        Self::launch(exe, url, "orange_prestart_", None).await
+    }
+
     pub(super) async fn start_versioned(exe: &Path, url: &str, config: &Path) -> Self {
         Self::launch(
             exe,

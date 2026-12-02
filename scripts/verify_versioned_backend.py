@@ -87,6 +87,7 @@ def run(api,dbfile,identity,folder,endpoint,bucket,credentials,s3,fence,expiry,w
         if old_api:
             previous=dict(settings)
             expected_schema=prior_storage_schema if upgrade_remote else "87"
+            current_schema=str(max(int(p.name.split("_",1)[0]) for p in (Path(__file__).resolve().parents[1]/"services/control-plane/migrations").glob("*.sql")))
             if not upgrade_remote:
                 del previous["ORANGE_ARTIFACT_S3_CONFIG"]
                 disk=folder/"old-private-root";disk.mkdir(mode=0o700);previous["ORANGE_ARTIFACT_ROOT"]=str(disk)
@@ -106,7 +107,7 @@ def run(api,dbfile,identity,folder,endpoint,bucket,credentials,s3,fence,expiry,w
                     old_cut=json.loads(raw)["expires_at_unix"]
                     pins=sql("SELECT jsonb_agg(to_jsonb(p) ORDER BY p.storage_key) FROM artifact_s3_versions p")
             with listening(api,previous,"User API") as address:
-                require(sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="90" and sql("SELECT jsonb_agg(to_jsonb(a) ORDER BY a.artifact_id) FROM artifacts a")==original,
+                require(sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==current_schema and sql("SELECT jsonb_agg(to_jsonb(a) ORDER BY a.artifact_id) FROM artifacts a")==original,
                         "Migration changed the original artifact row")
                 require(sql("SELECT count(*) FROM worker_input_download_grants")=="0","Migration invented a Worker grant")
                 require(wire("GET",old_read,prior_user)==(200,prior_bytes),"Existing filesystem content changed across upgrade")
@@ -118,14 +119,14 @@ def run(api,dbfile,identity,folder,endpoint,bucket,credentials,s3,fence,expiry,w
                     status,raw=wire("POST",prior_path+"/download-authorizations",prior_user,{"version_id":prior_version},str(uuid4()))
                     require(status==503 and json.loads(raw).get("code")=="DIRECT_STORAGE_UNAVAILABLE","Filesystem root issued an S3 address")
                 require(wire("PUT",prior_path+"/content",prior_user,prior_bytes,prior_upload)[0]==200,"Existing upload retry failed")
-                print("PASS actual schema "+expected_schema+" to 90 upgrade; preserved original bytes and previous transfer authority",flush=True)
+                print("PASS actual schema "+expected_schema+" to "+current_schema+" upgrade; preserved original bytes and previous transfer authority",flush=True)
             if upgrade_remote:
                 probe=subprocess.Popen([old_api.resolve(strict=True)],env=previous,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
                 try:_,why=probe.communicate(timeout=15)
                 except subprocess.TimeoutExpired:
                     probe.terminate();probe.wait(timeout=10);raise RuntimeError("Old writer started on the upgraded DB")
                 require(probe.returncode!=0 and b"STARTUP_MIGRATION_FAILED" in why,"Downgrade did not reject the unknown storage migration")
-                print("PASS schema-"+expected_schema+" writer refuses the schema-90 database",flush=True)
+                print("PASS schema-"+expected_schema+" writer refuses the schema-"+current_schema+" database",flush=True)
         with listening(api,settings,"User API") as address:
             if old_api and not upgrade_remote:
                 require(wire("GET",old_read,prior_user)[0]!=200,"A different root exposed a prior filesystem object")

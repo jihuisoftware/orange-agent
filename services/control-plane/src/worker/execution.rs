@@ -9,7 +9,7 @@ use orange_protocol::{
     request_digest,
 };
 use prost::Message;
-use sqlx::{Postgres, Row, Transaction};
+use sqlx::{Column, Postgres, Row, Transaction};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
 fn id() -> String {
@@ -193,8 +193,9 @@ pub(crate) async fn eligible_plan(
 }
 // Keep the legacy SQL independent of the new modality view during a rolling upgrade.
 macro_rules! next_input_candidate_sql {
-    ($inputs:literal) => {concat!(
-        "SELECT j.job_id FROM jobs j JOIN quote_execution_plans p USING(quote_id)
+    ($inputs:literal) => {next_input_candidate_sql!($inputs, "j.job_id", "NOT EXISTS(SELECT 1 FROM worker_execution_attempts a WHERE a.job_id=j.job_id)")};
+    ($inputs:literal,$columns:literal,$attempts:literal) => {concat!(
+        "SELECT ", $columns," FROM jobs j JOIN quote_execution_plans p USING(quote_id)
          JOIN reviewed_execution_profiles r USING(execution_profile_id) JOIN quotes q USING(quote_id)
          JOIN owners o ON o.owner_id=j.owner_id JOIN budget_roots b ON b.root_budget_id=j.root_budget_id
          WHERE p.target_node_id=$1 AND j.execution_state='queued' AND j.settlement_state='pending' AND ",
@@ -206,10 +207,37 @@ macro_rules! next_input_candidate_sql {
                 OR mp.descriptor->>'execution_digest'<>r.execution_profile_digest))
           AND o.state='active' AND b.state='active' AND p.request_projection_digest=q.projection_digest
           AND p.job_deadline>clock_timestamp()+interval '11 seconds'
-          AND NOT EXISTS(SELECT 1 FROM worker_execution_attempts a WHERE a.job_id=j.job_id)
-          ORDER BY j.job_id LIMIT 1"
+          AND ",$attempts," ORDER BY j.job_id LIMIT 1"
     )};
 }
+macro_rules! insert_offer_sql {
+    ($column:literal,$parameter:literal) => {concat!(
+        "INSERT INTO worker_execution_attempts(attempt_id,job_id,command_id,node_id,session_id,connection_epoch,policy_generation,lease_id,lease_expires_at,ack_deadline,payload_digest,assignment", $column, ") VALUES($1,$2,$3,$4,$5,$6,$7,$8,LEAST(date_trunc('second',clock_timestamp()+interval '45 seconds'),to_timestamp($9)),date_trunc('second',clock_timestamp()+interval '10 seconds'),$10,$11", $parameter, ") RETURNING fencing_token,floor(extract(epoch FROM lease_expires_at))::bigint AS expires"
+    )};
+}
+
+async fn next_prestart_retry(
+    tx: &mut Tx<'_>,
+    s: &DeviceSession,
+) -> Result<Option<(String, String)>, SessionError> {
+    if s.rejection_receipts_version != 1 {
+        return Ok(None);
+    }
+    // During a rolling upgrade the pre-retry schema still supports first offers.
+    let supported: bool =
+        sqlx::query_scalar("SELECT to_regclass('worker_ready_prestart_retries') IS NOT NULL")
+            .fetch_one(&mut **tx)
+            .await?;
+    if !supported {
+        return Ok(None);
+    }
+    Ok(sqlx::query_as(next_input_candidate_sql!(
+        "(j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND EXISTS(SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id))))",
+        "j.job_id,(SELECT t.attempt_id FROM worker_ready_prestart_retries t WHERE t.job_id=j.job_id AND t.node_id=$1)",
+        "EXISTS(SELECT 1 FROM worker_ready_prestart_retries t WHERE t.job_id=j.job_id AND t.node_id=$1)"
+    )).bind(&s.node_id).bind(s.input_artifacts_version as i32).fetch_optional(&mut **tx).await?)
+}
+
 pub(super) async fn checked_assignment_inputs(
     tx: &mut Tx<'_>,
     s: &DeviceSession,
@@ -252,7 +280,7 @@ impl WorkerSessionStore {
                 .bind(&s.node_id)
                 .fetch_one(&mut *tx)
                 .await?;
-        let old = sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live,ack_deadline>clock_timestamp() AS ack_live,last_sent_at<=clock_timestamp()-interval '2 seconds' AS resend FROM worker_execution_attempts WHERE node_id=$1 AND state IN ('offered','started','unknown') FOR UPDATE").bind(&s.node_id).fetch_optional(&mut *tx).await?;
+        let old = sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live,ack_deadline>clock_timestamp() AS ack_live,last_sent_at<=clock_timestamp()-interval '2 seconds' AS resend FROM worker_execution_attempts WHERE node_id=$1 AND state IN ('offered','started','unknown') FOR UPDATE").persistent(false).bind(&s.node_id).fetch_optional(&mut *tx).await?;
         if let Some(row) = old {
             let state: String = row.try_get("state")?;
             let a = decode(&row)?;
@@ -309,8 +337,12 @@ impl WorkerSessionStore {
         } else {
             sqlx::query_scalar(next_input_candidate_sql!("(j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND EXISTS(SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id))))")).bind(&s.node_id).bind(s.input_artifacts_version as i32)
         };
-        let job: Option<String> = candidates.fetch_optional(&mut *tx).await?;
-        let Some(job) = job else {
+        let fresh: Option<String> = candidates.fetch_optional(&mut *tx).await?;
+        let (job, predecessor) = if let Some(job) = fresh {
+            (job, None)
+        } else if let Some(retry) = next_prestart_retry(&mut tx, s).await? {
+            (retry.0, Some(retry.1))
+        } else {
             finish(tx, s).await?;
             return Ok(None);
         };
@@ -327,14 +359,33 @@ impl WorkerSessionStore {
         let attempt = id();
         let command = id();
         let lease = id();
-        let row = sqlx::query("INSERT INTO worker_execution_attempts(attempt_id,job_id,command_id,node_id,session_id,connection_epoch,policy_generation,lease_id,lease_expires_at,ack_deadline,payload_digest,assignment) VALUES($1,$2,$3,$4,$5,$6,$7,$8,LEAST(date_trunc('second',clock_timestamp()+interval '45 seconds'),to_timestamp($9)),date_trunc('second',clock_timestamp()+interval '10 seconds'),$10,$11) RETURNING fencing_token,floor(extract(epoch FROM lease_expires_at))::bigint AS expires")
-            .bind(&attempt).bind(&job).bind(&command).bind(&s.node_id).bind(&s.session_id).bind(s.connection_epoch).bind(generation).bind(&lease).bind(plan.try_get::<i64,_>("deadline")? as f64).bind("0".repeat(64)).bind(Vec::<u8>::new()).fetch_one(&mut *tx).await?;
+        let statement = if predecessor.is_some() {
+            insert_offer_sql!(",replaces_attempt_id", ",$12")
+        } else {
+            insert_offer_sql!("", "")
+        };
+        let mut insert = sqlx::query(statement)
+            .bind(&attempt)
+            .bind(&job)
+            .bind(&command)
+            .bind(&s.node_id)
+            .bind(&s.session_id)
+            .bind(s.connection_epoch)
+            .bind(generation)
+            .bind(&lease)
+            .bind(plan.try_get::<i64, _>("deadline")? as f64)
+            .bind("0".repeat(64))
+            .bind(Vec::<u8>::new());
+        if let Some(previous) = &predecessor {
+            insert = insert.bind(previous)
+        }
+        let row = insert.fetch_one(&mut *tx).await?;
         let mut a = worker::Assignment {
             command_id: command,
             payload_digest: String::new(),
             lease: Some(worker::Lease {
                 lease_id: lease,
-                job_id: job,
+                job_id: job.clone(),
                 attempt_id: attempt.clone(),
                 connection_epoch: s.connection_epoch as u64,
                 fencing_token: row.try_get::<i64, _>("fencing_token")? as u64,
@@ -359,6 +410,21 @@ impl WorkerSessionStore {
              RETURNING CASE WHEN $4 THEN (SELECT t.transaction_id FROM jobs j JOIN ledger_transactions t
                 ON t.owner_id=j.owner_id AND t.business_key='reserve:'||j.job_id WHERE j.job_id=a.job_id) END"
         ).bind(&attempt).bind(&a.payload_digest).bind(a.encode_to_vec()).bind(crate::diagnostics::assignment_logging()).fetch_one(&mut *tx).await?;
+        if predecessor.is_some() {
+            let owner: String = sqlx::query_scalar("SELECT owner_id FROM jobs WHERE job_id=$1")
+                .bind(&job)
+                .fetch_one(&mut *tx)
+                .await?;
+            crate::events::append_attempt(
+                &mut tx,
+                &owner,
+                &job,
+                "job.attempt_reset",
+                &a.payload_digest,
+                &attempt,
+            )
+            .await?;
+        }
         event(&mut tx, &attempt, "assignment.offered").await?;
         finish(tx, s).await?;
         if let Some(lease) = &a.lease {
@@ -401,7 +467,7 @@ impl WorkerSessionStore {
         let plan = eligible_plan(&mut tx, &job, &s.node_id).await?;
         let (_, audio) =
             checked_assignment_inputs(&mut tx, s, &job, plan.try_get("purpose")?).await?;
-        let row = sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live,ack_deadline>clock_timestamp() AS ack_live FROM worker_execution_attempts WHERE command_id=$1 FOR UPDATE").bind(&ack.command_id).fetch_one(&mut *tx).await?;
+        let row = sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live,ack_deadline>clock_timestamp() AS ack_live FROM worker_execution_attempts WHERE command_id=$1 FOR UPDATE").persistent(false).bind(&ack.command_id).fetch_one(&mut *tx).await?;
         let a = decode(&row)?;
         if a.node_policy_generation != generation as u64 || !row.try_get::<bool, _>("live")? {
             return Err(SessionError::Stale);
@@ -427,6 +493,7 @@ impl WorkerSessionStore {
         };
         let state: String = row.try_get("state")?;
         let accepted = ack.result == worker::AckResult::Accepted as i32;
+        let fresh_ack = previous.is_none();
         if let Some(previous) = previous {
             if previous != digest {
                 return Err(SessionError::Invalid);
@@ -503,7 +570,33 @@ impl WorkerSessionStore {
         let receipt = if accepted {
             None
         } else {
-            Some(super::rejections::receipt_in(&mut tx, s, ack).await?)
+            let receipt = super::rejections::receipt_in(&mut tx, s, ack).await?;
+            if fresh_ack
+                && s.rejection_receipts_version == 1
+                && plan.try_get::<&str, _>("purpose")? != "transcription"
+                && row
+                    .columns()
+                    .iter()
+                    .any(|column| column.name() == "attempt_number")
+            {
+                let number: i16 = row.try_get("attempt_number")?;
+                let can_retry = ack.result == worker::AckResult::ResourceRejected as i32;
+                let outcome = if !can_retry {
+                    "invalid_configuration"
+                } else if orange_domain::next_attempt(number as u8).is_err() {
+                    "capacity_exhausted"
+                } else {
+                    "retry_capacity"
+                };
+                let changed=sqlx::query("UPDATE worker_execution_attempts SET prestart_outcome=$2,
+                    retry_after=CASE WHEN $2='retry_capacity' THEN clock_timestamp()+attempt_number*interval '2 seconds' END
+                    WHERE attempt_id=$1 AND rejection_receipt_id=$3 AND ack_deadline>clock_timestamp() AND lease_expires_at>clock_timestamp()")
+                    .bind(&lease.attempt_id).bind(outcome).bind(&receipt.receipt_id).execute(&mut *tx).await?.rows_affected();
+                if changed != 1 {
+                    return Err(SessionError::Stale);
+                }
+            }
+            Some(receipt)
         };
         finish(tx, s).await?;
         if !accepted {

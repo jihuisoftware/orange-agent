@@ -17,6 +17,7 @@ pub(super) async fn receipt_in(
     let row = sqlx::query(
         "SELECT * FROM worker_execution_attempts WHERE node_id=$1 AND command_id=$2 FOR UPDATE",
     )
+    .persistent(false)
     .bind(&s.node_id)
     .bind(&ack.command_id)
     .fetch_optional(&mut **tx)

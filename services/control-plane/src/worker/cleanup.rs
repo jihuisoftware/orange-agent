@@ -36,6 +36,7 @@ impl WorkerSessionStore {
             .await?;
         let row =
             sqlx::query("SELECT * FROM worker_execution_attempts WHERE command_id=$1 FOR UPDATE")
+                .persistent(false)
                 .bind(&ack.command_id)
                 .fetch_one(&mut *tx)
                 .await?;

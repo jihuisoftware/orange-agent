@@ -12,6 +12,8 @@ pub struct QueueExpiryCursor {
 pub(super) enum QueueEnd {
     Cancelled,
     Expired,
+    CapacityExhausted,
+    ConfigurationRejected,
 }
 pub(super) async fn release_queue(
     tx: &mut Transaction<'_, Postgres>,
@@ -64,6 +66,16 @@ pub(super) async fn release_queue(
     let (state, event, reason) = match end {
         QueueEnd::Cancelled => ("cancelled", "job.cancelled", "zero_charge_queue_cancel"),
         QueueEnd::Expired => ("failed", "job.queue_expired", "deadline_before_start"),
+        QueueEnd::CapacityExhausted => (
+            "failed",
+            "job.capacity_exhausted",
+            "three_confirmed_capacity_rejections",
+        ),
+        QueueEnd::ConfigurationRejected => (
+            "failed",
+            "job.configuration_rejected",
+            "confirmed_protocol_rejection",
+        ),
     };
     sqlx::query(
         "UPDATE jobs SET execution_state=$2,settlement_state='settled',charge=0 WHERE job_id=$1",
@@ -84,17 +96,57 @@ impl Store {
         cursor: &mut QueueExpiryCursor,
         limit: u16,
     ) -> Result<(u32, u32), StoreError> {
+        self.scan_queued_ready(cursor, limit, false).await
+    }
+
+    /// The service can settle a confirmed permanent rejection before the quote deadline.
+    pub async fn maintain_queued_ready(
+        &self,
+        cursor: &mut QueueExpiryCursor,
+        limit: u16,
+    ) -> Result<(u32, u32), StoreError> {
+        self.scan_queued_ready(cursor, limit, true).await
+    }
+
+    async fn scan_queued_ready(
+        &self,
+        cursor: &mut QueueExpiryCursor,
+        limit: u16,
+        check_rejections: bool,
+    ) -> Result<(u32, u32), StoreError> {
         if !(1..=100).contains(&limit) {
             return Err(StoreError::Invalid);
         }
-        let jobs:Vec<String>=sqlx::query_scalar("SELECT j.job_id FROM jobs j JOIN quote_execution_plans p USING(quote_id) WHERE j.execution_state='queued' AND j.settlement_state='pending' AND p.job_deadline<=clock_timestamp() AND ($2::text IS NULL OR j.job_id>$2) ORDER BY j.job_id LIMIT $1").bind(i64::from(limit)).bind(&cursor.after_job).fetch_all(&self.pool).await?;
+        let include_rejections = check_rejections
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT to_regclass('worker_prestart_settlements') IS NOT NULL",
+            )
+            .fetch_one(&self.pool)
+            .await?;
+        macro_rules! queued {
+            ($due:literal)=>{concat!("SELECT j.job_id FROM jobs j JOIN quote_execution_plans p USING(quote_id)
+               WHERE j.execution_state='queued' AND j.settlement_state='pending' AND (p.job_deadline<=clock_timestamp()", $due,
+               ") AND ($2::text IS NULL OR j.job_id>$2) ORDER BY j.job_id LIMIT $1")};
+        }
+        let select = if include_rejections {
+            queued!(
+                " OR EXISTS(SELECT 1 FROM worker_execution_attempts a WHERE a.job_id=j.job_id AND a.prestart_outcome IN('capacity_exhausted','invalid_configuration'))"
+            )
+        } else {
+            queued!("")
+        };
+        let jobs: Vec<String> = sqlx::query_scalar(select)
+            .bind(i64::from(limit))
+            .bind(&cursor.after_job)
+            .fetch_all(&self.pool)
+            .await?;
         if jobs.is_empty() {
             // Retry earlier failures and newly due jobs on the following tick.
             cursor.after_job = None;
         }
         let (mut expired, mut failed) = (0, 0);
         for job in jobs {
-            match self.expire_queued(&job).await {
+            match self.finish_queued(&job, include_rejections).await {
                 Ok(true) => expired += 1,
                 Ok(false) => {}
                 Err(_) => failed += 1,
@@ -104,18 +156,26 @@ impl Store {
         Ok((expired, failed))
     }
     pub async fn expire_queued(&self, job: &str) -> Result<bool, StoreError> {
+        self.finish_queued(job, false).await
+    }
+
+    async fn finish_queued(&self, job: &str, include_rejections: bool) -> Result<bool, StoreError> {
         if !valid_id(job) {
             return Err(StoreError::Invalid);
         }
         for attempt in 0..3 {
-            match self.expire_once(job).await {
+            match self.finish_queue_once(job, include_rejections).await {
                 Err(e) if e.retryable() && attempt < 2 => retry_backoff(attempt).await,
                 result => return result,
             }
         }
         unreachable!("bounded retry returns")
     }
-    async fn expire_once(&self, job: &str) -> Result<bool, StoreError> {
+    async fn finish_queue_once(
+        &self,
+        job: &str,
+        include_rejections: bool,
+    ) -> Result<bool, StoreError> {
         let mut tx = self.begin().await?;
         sqlx::query("SET LOCAL lock_timeout='3s'")
             .execute(&mut *tx)
@@ -155,7 +215,17 @@ impl Store {
             tx.commit().await?;
             return Ok(false);
         };
-        if !plan.try_get::<bool, _>("expired")? {
+        let deadline = plan.try_get::<bool, _>("expired")?;
+        let terminal: Option<(String, String)> = if include_rejections {
+            sqlx::query_as("SELECT attempt_id,prestart_outcome FROM worker_execution_attempts a
+                WHERE a.job_id=$1 AND a.prestart_outcome IN('capacity_exhausted','invalid_configuration')
+                AND NOT EXISTS (SELECT 1 FROM worker_execution_attempts other WHERE other.job_id=a.job_id
+                    AND (other.state<>'rejected' OR other.prestart_outcome IS NULL)) FOR UPDATE OF a")
+                .bind(job).fetch_optional(&mut *tx).await?
+        } else {
+            None
+        };
+        if !deadline && terminal.is_none() {
             tx.commit().await?;
             return Ok(false);
         }
@@ -168,8 +238,19 @@ impl Store {
         {
             return Err(StoreError::Conflict);
         }
-        let transaction = release_queue(&mut tx, &root, &row, QueueEnd::Expired).await?;
-        sqlx::query("INSERT INTO job_queue_expirations(job_id,quote_id,job_deadline,transaction_id) SELECT $1,quote_id,job_deadline,$2 FROM quote_execution_plans WHERE quote_id=$3").bind(job).bind(transaction).bind(quote).execute(&mut *tx).await?;
+        if let Some((attempt, outcome)) = terminal {
+            let end = match outcome.as_str() {
+                "capacity_exhausted" => QueueEnd::CapacityExhausted,
+                "invalid_configuration" => QueueEnd::ConfigurationRejected,
+                _ => return Err(StoreError::Invalid),
+            };
+            let transaction = release_queue(&mut tx, &root, &row, end).await?;
+            sqlx::query("INSERT INTO worker_prestart_settlements(job_id,attempt_id,transaction_id) VALUES($1,$2,$3)")
+                .bind(job).bind(attempt).bind(transaction).execute(&mut *tx).await?;
+        } else {
+            let transaction = release_queue(&mut tx, &root, &row, QueueEnd::Expired).await?;
+            sqlx::query("INSERT INTO job_queue_expirations(job_id,quote_id,job_deadline,transaction_id) SELECT $1,quote_id,job_deadline,$2 FROM quote_execution_plans WHERE quote_id=$3").bind(job).bind(transaction).bind(quote).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(true)
     }

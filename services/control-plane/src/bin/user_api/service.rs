@@ -344,7 +344,7 @@ async fn serve(
                         result=orange_control_plane::events::prune_old_notifications(expiry_store.pool(),8,128)=>result
                     };
                     if !matches!(pruned,Ok((_,0))) { eprintln!("Operational event retention requires review"); }
-                    let result=tokio::select!{_=expiry_stopped.changed()=>break,result=expiry_store.expire_queued_ready(&mut cursor,100)=>result};
+                    let result=tokio::select!{_=expiry_stopped.changed()=>break,result=expiry_store.maintain_queued_ready(&mut cursor,100)=>result};
                     if !matches!(result,Ok((_,0))){eprintln!("Queue expiration remains unresolved; no execution cleanup is inferred");}
                 }
             }
