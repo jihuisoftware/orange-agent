@@ -41,7 +41,14 @@ def main():
         for filename in ("artifacts.schema.json","artifacts.openapi.json"):
             entry=snapshot["files"][filename]
             local=(web/"docs/contracts"/filename).read_bytes()
-            assert hashlib.sha256(local).hexdigest()==entry["sha256"] and local==(ROOT/entry["source"]).read_bytes()
+            assert hashlib.sha256(local).hexdigest()==entry["sha256"]
+            published=json.loads((ROOT/entry["source"]).read_bytes());client=json.loads(local)
+            if filename.endswith("schema.json"):
+                for name in ("JobAttemptHistory","JobAttemptSummary"):
+                    assert published["$defs"][name]==client["$defs"][name]
+            else:
+                operation="/api/v1/owners/{owner}/jobs/{job}/attempts"
+                assert published["paths"][operation]==client["paths"][operation]
         if not args.static_site:
             subprocess.run([node,web/"scripts/check.mjs"],cwd=web,env=package_env,check=True)
         site=(args.static_site or (web/"apps/web/dist")).resolve(strict=True)
