@@ -34,12 +34,7 @@ def handshake(port,server_pki,client_pki):
         return bool(channel.recv(9))
 
 
-def main():
-    cli=argparse.ArgumentParser()
-    cli.add_argument("--package-root",type=Path,required=True)
-    cli.add_argument("--environment",type=Path,default=ROOT/".local")
-    a=cli.parse_args()
-    package=a.package_root.resolve(strict=True);private=a.environment.resolve(strict=True)
+def check_roles(package,private):
     tool=package/"platform-role.py"
     sample=json.loads((package/"config/development-roles.example.json").read_bytes())
     with tempfile.TemporaryDirectory() as tmp,database(private/"database-url","orange_role_stack_") as (_,url):
@@ -128,4 +123,10 @@ def main():
 
 if __name__=="__main__":
     if not __debug__:raise SystemExit("Active assertions required")
-    main()
+    from verified_platform_archive import binaries
+    cli=argparse.ArgumentParser()
+    cli.add_argument("--package-root",type=Path,help="Previously verified extracted development package")
+    cli.add_argument("--environment",type=Path,default=ROOT/".local")
+    a=cli.parse_args()
+    with binaries(a.package_root/"bin" if a.package_root else None) as programs:
+        check_roles(programs.parent,a.environment.resolve(strict=True))
