@@ -76,6 +76,7 @@ function Team({org,session}:{org:string;session:UserSession}){
   const roster=managed&&!members.error?members.data:undefined;const protectedPolicy=!policy.error?policy.data:undefined;
   const editable=roster?.data.filter(m=>me.role==='owner'||!['owner','admin'].includes(m.role))??[];
   return <><p><Link to="/organizations">我的组织</Link></p><h1>{me.name}</h1><p>{labels[me.role]} · 组织编号 <Typography.Text copyable>{org}</Typography.Text></p>
+    {me.role!=='billing'&&<p><Link to={'/organizations/'+encodeURIComponent(org)+'/schedule-drafts'}>我的团队自动化草稿</Link></p>}
     {['owner','admin','member'].includes(me.role)&&<p><Link to={'/organizations/'+encodeURIComponent(org)+'/tasks'}>我在这个团队的任务</Link></p>}
     {me.role!=='billing' && <p><Link to={'/organizations/'+encodeURIComponent(org)+'/images'}>校验团队图像</Link></p>}
     {managed&&<p><Link to={'/organizations/'+encodeURIComponent(org)+'/devices'}>管理团队设备注册</Link></p>}

@@ -1,7 +1,7 @@
 {
-  "version": "0.18.0",
+  "version": "0.19.0",
   "source_repository": "orange-agent-server",
-  "source_commit": "1ba074596e6a25f9afe49bea870f2870fb7f58dd",
+  "source_commit": "ffc617fcb1453d9844f5ea378302d0372ee2f3f8",
   "files": {
     "user.schema.json": {
       "source": "contracts/json-schema/user.schema.json",
@@ -90,6 +90,14 @@
     "schedule-calendar.openapi.json": {
       "source": "contracts/openapi/schedule-calendar.v1.json",
       "sha256": "3d3842d83f97e2ddbbf76df45f2febee31e81cf1d0219ff358e8d2c62992da53"
+    },
+    "schedule-drafts.schema.json": {
+      "source": "contracts/json-schema/schedule-drafts.schema.json",
+      "sha256": "110d6cb567e6f99eed8c1e4c371ff27c752eaed686776f32f5dc0b7ea81056e5"
+    },
+    "schedule-drafts.openapi.json": {
+      "source": "contracts/openapi/schedule-drafts.v1.json",
+      "sha256": "8d9788f3e07a9ee6e657473020baa28e9dd982c6a91472846823302cbece289c"
     }
   }
 }

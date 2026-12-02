@@ -1,0 +1,60 @@
+import {chromium,expect} from '@playwright/test';
+import {preview} from 'vite';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+let input='';for await(const x of process.stdin)input+=x;
+const f=JSON.parse(input),api=new URL(f.api),origin='https://127.0.0.1:43122';
+if(api.protocol!=='http:'||api.hostname!=='127.0.0.1'||!f.cookie.startsWith('__Host-orange-user='))throw Error('Private test API required');
+const root=fileURLToPath(new URL('../',import.meta.url)),tls=resolve(root,'../../.local/tls');
+const server=await preview({root,configFile:false,logLevel:'silent',build:{outDir:f.site},preview:{host:'127.0.0.1',port:43122,strictPort:true,
+ https:{key:readFileSync(resolve(tls,'key.pem')),cert:readFileSync(resolve(tls,'cert.pem'))},proxy:{'/api/v1/':{target:api.origin,changeOrigin:false}}}});
+let browser;
+try{
+ browser=await chromium.launch({channel:'chrome',headless:true});
+ const ctx=await browser.newContext({baseURL:origin,ignoreHTTPSErrors:true,serviceWorkers:'block'});
+ await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+ await ctx.addCookies([{name:'__Host-orange-user',value:f.cookie.slice('__Host-orange-user='.length),url:origin,httpOnly:true,secure:true,sameSite:'Lax'}]);
+ const page=await ctx.newPage(),second=await ctx.newPage();
+ const doc=await page.goto('/schedules/calendar');
+ if(!doc||createHash('sha256').update(await doc.body()).digest('hex')!==f.index_sha256)throw Error('Static release mismatch');
+ await page.getByLabel('IANA 时区').fill('Asia/Tokyo');
+ await page.getByRole('button',{name:'计算预览'}).click();
+ await page.getByRole('link',{name:'使用这条规则起草'}).click();
+ async function change(p,op,expected,act){
+  const [response]=await Promise.all([p.waitForResponse(r=>r.request().method()===op&&new URL(r.url()).pathname.includes('/schedule-drafts/')),act()]);
+  if(response.status()!==expected)throw Error('Actual draft mutation status '+response.status());
+  return await response.json();
+ }
+ for(const [owner,team] of [[f.owner,false],[f.team,true]]){
+  if(team)await page.goto('/organizations/'+encodeURIComponent(owner)+'/schedule-drafts');
+  await page.getByRole('button',{name:'新建草稿'}).click();
+  const host=page.getByLabel('拟用执行端编号');
+  await host.fill(team?'team-requested-host':'my-requested-host');
+  if(!team)await expect(page.getByLabel('IANA 时区')).toHaveValue('Asia/Tokyo');
+  await page.getByLabel('资源编号（每行一个）').fill('ref-b\nref-a');
+  const created=await change(page,'PUT',200,()=>page.getByRole('button',{name:'保存草稿'}).click());
+  if(created.applied_revision!=='1'||created.applied_state!=='draft')throw Error('Invalid create receipt');
+  await page.waitForURL(u=>u.searchParams.get('draft')===created.schedule_id);
+  await page.reload();
+  await expect(host).toHaveValue(team?'team-requested-host':'my-requested-host');
+  await expect(page.getByLabel('资源编号（每行一个）')).toHaveValue('ref-a\nref-b');
+  if(!team){
+   await second.goto(page.url());await expect(second.getByLabel('拟用执行端编号')).toHaveValue('my-requested-host');
+   await host.fill('edited-host');
+   const saved=await change(page,'PUT',200,()=>page.getByRole('button',{name:'保存草稿'}).click());
+   if(saved.applied_revision!=='2')throw Error('Invalid edit receipt');
+   await second.getByLabel('拟用执行端编号').fill('stale-editor');
+   await change(second,'PUT',409,()=>second.getByRole('button',{name:'保存草稿'}).click());
+   await expect(second.getByText('草稿修订发生冲突，请重新读取。')).toBeVisible();
+   await second.getByRole('button',{name:'重新读取草稿'}).click();await expect(second.getByLabel('拟用执行端编号')).toHaveValue('edited-host');
+  }else{
+   const stopped=await change(page,'POST',200,()=>page.getByRole('button',{name:'取消此草稿'}).click());
+   if(stopped.applied_state!=='cancelled')throw Error('Invalid terminal receipt');
+   await page.reload();await expect(page.getByLabel('拟用执行端编号')).toBeDisabled();
+   await expect(page.getByRole('button',{name:'取消此草稿'})).toHaveCount(0);
+  }
+ }
+ console.log(JSON.stringify({draft_index:f.index_sha256,personal_reopened:true,team_reopened:true,cancelled:true,conflicting_edit_denied:true}));
+}finally{await browser?.close();await server.close();}
