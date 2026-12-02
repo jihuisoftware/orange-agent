@@ -31,7 +31,7 @@ def main():
     assert args.candidate_sha256!=args.prior_sha256
     with (unpack_archive(args.prior,args.prior_sha256) as prior,unpack_archive(args.candidate,args.candidate_sha256) as candidate,
           tempfile.TemporaryDirectory() as tmp,database(args.environment.resolve()/"database-url","orange_activate_") as (_,url)):
-        root=Path(tmp);prefix=root/"install";prefix.mkdir(mode=0o700)
+        root=Path(tmp).resolve(strict=True);prefix=root/"install";prefix.mkdir(mode=0o700)
         releases=prefix/"releases";releases.mkdir(mode=0o700)
         original=releases/args.prior_sha256
         shutil.copytree(prior,original);original.chmod(0o700)
