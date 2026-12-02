@@ -11,4 +11,4 @@ SELECT (SELECT count(*) FROM jobs WHERE execution_state='queued') AS queued_jobs
        (SELECT count(*) FROM outbox WHERE delivered_at IS NULL) AS outbox_pending,
        (SELECT floor(extract(epoch FROM statement_timestamp()-min(created_at)))::bigint FROM outbox WHERE delivered_at IS NULL) AS oldest_outbox_seconds,
        (SELECT count(*) FROM test_stripe_work WHERE result IS NULL AND next_attempt<=statement_timestamp()) AS due_checkout_events,
-       (SELECT count(*) FROM reconciliation_cases WHERE state<>'resolved') AS unresolved_cases
+       (SELECT count(*) FROM reconciliation_cases WHERE environment='dev' AND state<>'resolved') AS unresolved_cases

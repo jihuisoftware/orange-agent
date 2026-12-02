@@ -106,7 +106,8 @@ def run(programs,private,operations=False):
                 private_marker="redaction-"+str(uuid.uuid4())
                 sql(f"""BEGIN;
                     INSERT INTO reconciliation_cases(case_id,owner_id,environment,business_ref,state,next_check_at)
-                    VALUES ('{private_marker}','{owner}','dev','{private_marker}','investigating',1);
+                    VALUES ('{private_marker}','{owner}','dev','{private_marker}','investigating',1),
+                           ('external-{private_marker}','{owner}','staging','{private_marker}','open',1);
                     INSERT INTO test_stripe_inbox(merchant_id,event_id,kind,session_id,raw_sha256)
                     VALUES ('{private_marker}','due','fixture','{session_id}','{digest}'),('{private_marker}','later','fixture','{session_id}','{digest}');
                     INSERT INTO test_stripe_work(merchant_id,event_id,next_attempt)
@@ -148,8 +149,24 @@ def run(programs,private,operations=False):
                 after=values(request,observer,(owner,root,session_id,private_marker,json.loads(first)["job_id"]))
                 assert after["queued_jobs"]==after["pending_holds"]==1 and after["oldest_hold_seconds"]>=0
                 assert after["outbox_pending"]>=1 and after["oldest_outbox_seconds"]>=0
+                job=json.loads(first)["job_id"]
+                node,attempt=(str(uuid.uuid4()) for _ in range(2))
+                # Distinct fixture states exercise the gauge boundaries without starting a model.
+                sql(f"""BEGIN;
+                    INSERT INTO nodes(node_id,owner_id,environment,region_id,state) VALUES ('{node}','{owner}','dev','test','offline');
+                    INSERT INTO worker_execution_attempts(attempt_id,job_id,command_id,node_id,session_id,connection_epoch,policy_generation,
+                        lease_id,lease_expires_at,ack_deadline,payload_digest,assignment,state)
+                    VALUES ('{attempt}','{job}','{uuid.uuid4()}','{node}','{session_id}',1,1,'{uuid.uuid4()}',now()+interval '1 hour',now()-interval '2 minutes',
+                       '{digest}',decode('00','hex'),'offered'); COMMIT;""")
+                private_values=(job,node,attempt,owner,private_marker)
+                assert values(request,observer,private_values)["expired_attempts"]==0
+                sql(f"UPDATE worker_execution_attempts SET lease_expires_at=now()-interval '1 minute' WHERE attempt_id='{attempt}'")
+                assert values(request,observer,private_values)["expired_attempts"]==1
+                sql(f"UPDATE worker_execution_attempts SET state='unknown' WHERE attempt_id='{attempt}'")
+                unknown=values(request,observer,private_values)
+                assert unknown["expired_attempts"]==0 and unknown["unknown_attempts"]==1
                 print(json.dumps({"operations_scrape":"verified","samples":len(after),"due_checkout":1,"unresolved_cases":1,
-                      "positive_holds":1,"queued_jobs":1,"unavailable_scrape":503,"content_labels":0}),flush=True)
+                      "positive_holds":1,"queued_jobs":1,"unavailable_scrape":503,"expired_lease_fixture":1,"unknown_attempt_fixture":1,"content_labels":0}),flush=True)
             print(json.dumps({"api_roles":2,"concurrent_healthy_samples":24,"read_only_ready":503,"disconnected_ready":503,"disconnected_live":204,
                     "unavailable_submission":503,"outage_jobs":0,"recovered_jobs":counts[0],"recovered_reserved_microcredits":counts[1],
                     "replay_added_ledger_transactions":0,"replay_added_events":0,"fixture_quote":True}),flush=True)

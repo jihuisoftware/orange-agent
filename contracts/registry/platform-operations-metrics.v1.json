@@ -12,6 +12,6 @@
     {"column":"outbox_pending","metric":"orange_platform_pending_outbox_events","help":"Outbox events without a delivery timestamp."},
     {"column":"oldest_outbox_seconds","metric":"orange_platform_oldest_outbox_seconds","help":"Age of the oldest pending outbox event, omitted when none exists."},
     {"column":"due_checkout_events","metric":"orange_platform_due_checkout_events","help":"Due development checkout events with no terminal processing result."},
-    {"column":"unresolved_cases","metric":"orange_platform_unresolved_reconciliation_cases","help":"Reconciliation cases not yet resolved."}
+    {"column":"unresolved_cases","metric":"orange_platform_unresolved_reconciliation_cases","help":"Development reconciliation cases not yet resolved."}
   ]
 }
