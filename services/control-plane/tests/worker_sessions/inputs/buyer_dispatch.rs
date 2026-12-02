@@ -1,7 +1,7 @@
 //! One supplier, five separately authenticated submitters with funds and immutable input bindings.
 use super::*;
 
-async fn buyer(d: &Device, team: bool) -> InputFixture {
+pub(super) async fn buyer(d: &Device, team: bool) -> InputFixture {
     let f = setup_input_for_device(
         d.clone(),
         &"b".repeat(64),
@@ -17,6 +17,50 @@ async fn buyer(d: &Device, team: bool) -> InputFixture {
     .await;
     bind(&f).await;
     f
+}
+
+pub(super) async fn input_connection(
+    f: &InputFixture,
+) -> (
+    Running,
+    mpsc::Sender<worker::WorkerFrame>,
+    Streaming<worker::ServerFrame>,
+) {
+    let gateway = if let Some(exe) = std::env::var_os("ORANGE_BUYER_DISPATCH_GATEWAY") {
+        let url = std::env::var("ORANGE_TEST_DATABASE_URL").expect("owned database");
+        let standalone = historical_gateway::HistoricalGateway::start_buyer_dispatch(
+            &PathBuf::from(exe),
+            &url,
+            &f.root,
+        )
+        .await;
+        let port = standalone.port;
+        let (stop, stopped) = oneshot::channel();
+        let handle = tokio::spawn(async move {
+            let _ = stopped.await;
+            standalone.stop().await;
+            println!("installed_buyer_gate_verified");
+            Ok(())
+        });
+        Running { port, stop, handle }
+    } else {
+        Running::start_with_input(&f.d.store, Some(f.objects.reader())).await
+    };
+    let port = gateway.port;
+    let mut connection = gateway_client(port, Some(&f.d.certificate))
+        .await
+        .expect("mTLS client");
+    let mut frame = hello(&f.d.node);
+    let Some(worker_frame::Body::Hello(h)) = frame.body.as_mut() else {
+        panic!("hello")
+    };
+    h.node_control_version = 2;
+    h.execution_control_version = 2;
+    h.input_artifacts_version = 1;
+    h.rejection_receipts_version = 1;
+    let (sender, mut stream) = control(&mut connection, frame).await.expect("connect");
+    assert_eq!(welcome(&mut stream).await.input_artifacts_version, 1);
+    (gateway, sender, stream)
 }
 
 #[tokio::test]
@@ -52,43 +96,7 @@ async fn revoked_older_buyers_do_not_block_another_tenant_and_only_restored_auth
         .await
         .expect("fourth buyer only reads");
     let old_jobs = [&suspended.job, &withdrawn.job, &left.job, &viewer.job];
-    let (standalone, local) = if let Some(exe) = std::env::var_os("ORANGE_BUYER_DISPATCH_GATEWAY") {
-        let url = std::env::var("ORANGE_TEST_DATABASE_URL").expect("owned database");
-        (
-            Some(
-                historical_gateway::HistoricalGateway::start_buyer_dispatch(
-                    &PathBuf::from(exe),
-                    &url,
-                    &ready.root,
-                )
-                .await,
-            ),
-            None,
-        )
-    } else {
-        (
-            None,
-            Some(Running::start_with_input(&d.store, Some(ready.objects.reader())).await),
-        )
-    };
-    let port = standalone
-        .as_ref()
-        .map(|s| s.port)
-        .or_else(|| local.as_ref().map(|s| s.port))
-        .expect("gateway");
-    let mut connection = gateway_client(port, Some(&d.certificate))
-        .await
-        .expect("mTLS client");
-    let mut frame = hello(&d.node);
-    let Some(worker_frame::Body::Hello(h)) = frame.body.as_mut() else {
-        panic!("hello")
-    };
-    h.node_control_version = 2;
-    h.execution_control_version = 2;
-    h.input_artifacts_version = 1;
-    h.rejection_receipts_version = 1;
-    let (sender, mut stream) = control(&mut connection, frame).await.expect("connect");
-    assert_eq!(welcome(&mut stream).await.input_artifacts_version, 1);
+    let (gateway, sender, mut stream) = input_connection(&ready).await;
     let first = prestart_retry::offer(&mut stream).await;
     assert_eq!(first.lease.as_ref().expect("lease").job_id, ready.job);
     for job in old_jobs {
@@ -124,14 +132,8 @@ async fn revoked_older_buyers_do_not_block_another_tenant_and_only_restored_auth
     let starts:i64=sqlx::query_scalar("SELECT count(*) FROM worker_execution_events e JOIN worker_execution_attempts a USING(attempt_id) WHERE a.job_id=$1 AND e.kind='start.granted'")
         .bind(&withdrawn.job).fetch_one(pool).await.expect("count durable starts");
     assert_eq!(starts, 0);
-    drop((sender, stream, connection));
-    if let Some(s) = local {
-        s.stop().await;
-    }
-    if let Some(s) = standalone {
-        s.stop().await;
-        println!("installed_buyer_gate_verified");
-    }
+    drop((sender, stream));
+    gateway.stop().await;
     for f in [suspended, withdrawn, left, viewer, ready] {
         f.objects.drain().await.expect("drain fixture storage");
     }

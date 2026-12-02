@@ -104,6 +104,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         command += [cases[historical_only][1],"--","--exact"]
     elif environment.get('ORANGE_TEXT_PLACEMENT_TEST'):
         command+=['pricing_cases::placement_cases::','--','--test-threads=1','--nocapture']
+    elif environment.get('ORANGE_BUYER_DISPATCH_TEST') and environment.get('ORANGE_INPUT_DISPATCH_TEST'):
+        command+=['input_cases::current_input_dispatch::','--','--test-threads=1','--nocapture']
     elif environment.get('ORANGE_BUYER_DISPATCH_TEST'):
         command+=['input_cases::buyer_dispatch::','--','--test-threads=1','--nocapture']
     elif environment.get('ORANGE_FAIR_DISPATCH_TEST'):
