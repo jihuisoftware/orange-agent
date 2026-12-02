@@ -81,6 +81,9 @@ def main():
         for proc in results:proc.check_returncode()
         assert sorted(json.loads(proc.stdout)["changed"] for proc in results)==[False,True]
         assert current.resolve()==releases/args.candidate_sha256
+        role=current/"platform-role.py"
+        unit=subprocess.check_output([sys.executable,"-I",role,"systemd",current/"config/development-roles.example.json","user-api"],text=True)
+        assert str(role) in unit and str(current.resolve()) not in unit,"Restart command lost the active release pointer"
         replay=attempt();replay.check_returncode()
         assert json.loads(replay.stdout)["changed"] is False
         denied(attempt(args.prior,args.prior_sha256,source(prior),args.prior_sha256))

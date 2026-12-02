@@ -53,7 +53,7 @@ def service_files(repository,commit,readme,extra=()):
     if not all(re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}",ref) for ref in images.values()):
         raise ValueError("Deployment images must be pinned to manifest digests")
     files["config/deployment-inputs.json"]=(json.dumps({"version":1,"images":images,
-        "s3_development_binary":{"asset":s3["asset"],"archive_sha256":s3["sha256"],"binary_sha256":s3["weed_sha256"]}},
+        "s3_development_binary":{"platform":s3["platform"],"asset":s3["asset"],"archive_sha256":s3["sha256"],"binary_sha256":s3["weed_sha256"]}},
         sort_keys=True,indent=2)+"\n").encode()
     return files
 
