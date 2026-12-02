@@ -25,7 +25,7 @@ async fn limit(d: &Device, owner: &str, value: i32) {
             .bind(value)
             .execute(d.store.pool())
             .await
-            .unwrap()
+            .expect("set test owner limit")
             .rows_affected(),
         1
     );
@@ -33,7 +33,7 @@ async fn limit(d: &Device, owner: &str, value: i32) {
 async fn occupancy(d: &Device, owner: &str) -> i64 {
     let (accounted, actual):(i64,i64)=sqlx::query_as("SELECT p.occupied,(SELECT count(*) FROM jobs j
         JOIN worker_execution_attempts a USING(job_id) WHERE j.owner_id=p.owner_id AND a.state IN ('offered','started','unknown'))
-        FROM worker_dispatch_owners p WHERE p.owner_id=$1").bind(owner).fetch_one(d.store.pool()).await.unwrap();
+        FROM worker_dispatch_owners p WHERE p.owner_id=$1").bind(owner).fetch_one(d.store.pool()).await.expect("read accounted and actual occupancy");
     assert_eq!(accounted, actual);
     accounted
 }
@@ -81,7 +81,7 @@ async fn backlogged_consumers_rotate_in_fifo_order_and_due_retry_keeps_its_origi
             .bind(&a1)
             .fetch_one(d.store.pool())
             .await
-            .unwrap();
+            .expect("check retry deadline");
             if ready {
                 break;
             }
@@ -95,7 +95,7 @@ async fn backlogged_consumers_rotate_in_fifo_order_and_due_retry_keeps_its_origi
         .bind(&b)
         .execute(d.store.pool())
         .await
-        .unwrap();
+        .expect("restore both dispatch limits");
     for expected in [&a1, &b2, &a2] {
         let current = offer(&mut stream).await;
         assert_eq!(job(&current), expected);
@@ -110,7 +110,7 @@ async fn backlogged_consumers_rotate_in_fifo_order_and_due_retry_keeps_its_origi
     assert_eq!(occupancy(&d, &a).await, 0);
     assert_eq!(occupancy(&d, &b).await, 0);
     let row=sqlx::query("SELECT count(*) AS attempts,count(DISTINCT job_id) AS jobs FROM worker_execution_attempts a JOIN jobs USING(job_id) WHERE owner_id IN ($1,$2)")
-        .bind(&a).bind(&b).fetch_one(d.store.pool()).await.unwrap();
+        .bind(&a).bind(&b).fetch_one(d.store.pool()).await.expect("count jobs and attempts");
     assert_eq!(
         (row.get::<i64, _>("attempts"), row.get::<i64, _>("jobs")),
         (5, 4)
@@ -149,10 +149,10 @@ async fn simultaneous_gateways_share_limit_and_unknown_holds_its_slot_while_othe
             let state: String = sqlx::query_scalar(
                 "SELECT state FROM worker_execution_attempts WHERE attempt_id=$1",
             )
-            .bind(&winner.lease.as_ref().unwrap().attempt_id)
+            .bind(&winner.lease.as_ref().expect("winning lease").attempt_id)
             .fetch_one(first.store.pool())
             .await
-            .unwrap();
+            .expect("read outcome after disconnect");
             if state == "unknown" {
                 break;
             }
@@ -196,7 +196,9 @@ async fn live_prior_gateway_cannot_exceed_migrated_limit_or_reclassify_outstandi
         std::env::var("ORANGE_DISPATCH_OLD_DATABASE").expect("disposable historical database");
     let exe =
         PathBuf::from(std::env::var_os("ORANGE_DISPATCH_OLD_GATEWAY").expect("schema 92 gateway"));
-    let store = Store::connect(&url).await.unwrap();
+    let store = Store::connect(&url)
+        .await
+        .expect("open owned schema-92 database");
     sqlx::migrate::Migrator::with_migrations(
         sqlx::migrate!()
             .iter()
@@ -229,9 +231,9 @@ async fn live_prior_gateway_cannot_exceed_migrated_limit_or_reclassify_outstandi
     }
     let max_token = offers
         .iter()
-        .map(|(_, _, a)| a.lease.as_ref().unwrap().fencing_token)
+        .map(|(_, _, a)| a.lease.as_ref().expect("historical lease").fencing_token)
         .max()
-        .unwrap();
+        .expect("at least one historical offer");
     store
         .migrate()
         .await
@@ -243,7 +245,7 @@ async fn live_prior_gateway_cannot_exceed_migrated_limit_or_reclassify_outstandi
     .bind(&a)
     .fetch_one(store.pool())
     .await
-    .unwrap();
+    .expect("read backfilled scheduling policy");
     assert_eq!((configured, last as u64), (2, max_token));
     let fourth = queued_for(&devices[3], &a, 3600).await;
     let (tx, mut rx) = prestart_retry::negotiated_at(&devices[3], old.port).await;
@@ -257,7 +259,7 @@ async fn live_prior_gateway_cannot_exceed_migrated_limit_or_reclassify_outstandi
             .bind(&fourth)
             .fetch_one(store.pool())
             .await
-            .unwrap();
+            .expect("count excess assignments");
     assert_eq!(count, 0);
     assert_eq!(occupancy(d, &a).await, 3);
     // Preserve all three historical leases. Raising the quota admits exactly the waiting fourth job.
@@ -267,7 +269,7 @@ async fn live_prior_gateway_cannot_exceed_migrated_limit_or_reclassify_outstandi
     assert_eq!(job(&original), fourth);
     assert_eq!(occupancy(d, &a).await, 4);
     let funds:(i64,i64)=sqlx::query_as("SELECT w.reserved_gift,(SELECT count(*) FROM ledger_transactions t WHERE t.owner_id=w.owner_id AND t.business_key LIKE 'reserve:%') FROM wallets w WHERE w.owner_id=$1")
-        .bind(&a).fetch_one(store.pool()).await.unwrap();
+        .bind(&a).fetch_one(store.pool()).await.expect("read original financial holds");
     assert_eq!(funds, (400, 4));
     drop((tx, rx));
     drop(offers);
