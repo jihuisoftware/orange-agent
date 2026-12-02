@@ -17,6 +17,14 @@ try{
  await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
  await ctx.addCookies([{name:'__Host-orange-user',value:f.cookie.slice('__Host-orange-user='.length),url:origin,httpOnly:true,secure:true,sameSite:'Lax'}]);
  const page=await ctx.newPage(),second=await ctx.newPage();
+ if(f.readonly){
+   const doc=await page.goto('/organizations/'+encodeURIComponent(f.team)+'/schedule-drafts?draft='+encodeURIComponent(f.active_draft));
+   if(!doc||createHash('sha256').update(await doc.body()).digest('hex')!==f.index_sha256)throw Error('Static release mismatch');
+   await expect(page.getByText('当前角色仅可查看草稿。',{exact:true})).toBeVisible();
+   await expect(page.getByLabel('拟用执行端编号')).toHaveValue('requested-host');
+   for(const title of ['新建草稿','保存草稿','取消此草稿'])await expect(page.getByRole('button',{name:title,exact:true})).toBeDisabled();
+   console.log(JSON.stringify({draft_index:f.index_sha256,viewer_has_content:true,viewer_has_write:false}));
+ }else{
  const doc=await page.goto('/schedules/calendar');
  if(!doc||createHash('sha256').update(await doc.body()).digest('hex')!==f.index_sha256)throw Error('Static release mismatch');
  await page.getByLabel('IANA 时区').fill('Asia/Tokyo');
@@ -57,4 +65,5 @@ try{
   }
  }
  console.log(JSON.stringify({draft_index:f.index_sha256,personal_reopened:true,team_reopened:true,cancelled:true,conflicting_edit_denied:true}));
+ }
 }finally{await browser?.close();await server.close();}

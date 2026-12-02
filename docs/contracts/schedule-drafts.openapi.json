@@ -676,11 +676,15 @@
                 "type": "null"
               }
             ]
+          },
+          "can_manage": {
+            "type": "boolean"
           }
         },
         "required": [
           "drafts",
-          "next_cursor"
+          "next_cursor",
+          "can_manage"
         ]
       }
     },

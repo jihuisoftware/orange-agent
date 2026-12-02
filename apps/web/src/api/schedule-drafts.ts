@@ -12,7 +12,7 @@ export interface ScheduleSpec{
 }
 export interface DraftView{owner_id:string;schedule_id:string;creator_id:string;revision:string;state:'draft'|'cancelled';organization_policy:string|null;spec:ScheduleSpec}
 interface Receipt{schedule_id:string;applied_revision:string;applied_state:'draft'|'cancelled'}
-interface DraftPage{drafts:DraftView[];next_cursor:string|null}
+interface DraftPage{can_manage:boolean;drafts:DraftView[];next_cursor:string|null}
 export type DraftIntent={schedule:string;revision:string;key:string;spec:ScheduleSpec|null};
 const ajv=new Ajv2020({strict:false});ajv.addSchema(schema);
 const check=<T,>(n:string)=>ajv.compile<T>({$ref:schema.$id+'#/$defs/'+n});
