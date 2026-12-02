@@ -15,6 +15,7 @@ from urllib.parse import unquote,urlsplit
 import uuid
 
 from owned_postgres import database
+from platform_package_smoke import listening
 from verified_platform_archive import unpack_archive
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -38,8 +39,10 @@ def main():
         key=root/"persistent.key";key.write_bytes(secrets.token_bytes(32));key.chmod(0o600)
         saved=hashlib.sha256(key.read_bytes()).digest()
         cred=root/"database-url";cred.write_text(url);cred.chmod(0o600)
-        native=candidate/"bin/orange-user-api"
-        subprocess.run([native,"--migrate-development"],env={"PATH":os.defpath,"ORANGE_ENV":"development","DATABASE_URL":url},check=True)
+        admin_env={"PATH":os.defpath,"ORANGE_ENV":"development","DATABASE_URL":url,"ORANGE_ADMIN_BIND":"127.0.0.1:0",
+                   "ORANGE_ADMIN_CONFIG_FILE":str(args.environment.resolve()/"identity/admin-config.json")}
+        with listening(original/"bin/orange-admin-api",admin_env,"Admin API"):
+            pass
         db=urlsplit(url);env=dict(os.environ,PGHOST=db.hostname,PGPORT=str(db.port or 5432),PGUSER=unquote(db.username),
                 PGPASSWORD=unquote(db.password or ""),PGDATABASE=db.path[1:],PGCONNECT_TIMEOUT="5")
         psql=shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
@@ -47,7 +50,11 @@ def main():
             return subprocess.check_output([psql,"-X","-w","-Atq","-v","ON_ERROR_STOP=1"],input=statement,text=True,env=env,timeout=12).strip()
         owner=str(uuid.uuid4())
         sql(f"BEGIN; INSERT INTO owners(owner_id) VALUES('{owner}'); INSERT INTO wallets(owner_id,gift) VALUES('{owner}',17); COMMIT;")
-        baseline=sql("SELECT count(*),sum(version) FROM _sqlx_migrations")
+        def versions():
+            return dict(line.split("|") for line in sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations ORDER BY version").splitlines())
+        baseline=versions()
+        expected={str(int(f.name.split("_",1)[0])) for f in (candidate/"migrations").glob("*.sql")}
+        assert set(baseline)<expected, "Historical release with pending forward migrations required"
         low,checksum=sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations ORDER BY version LIMIT 1").split("|")
         tool=candidate/"install-platform.py"
         def source(tree):
@@ -66,7 +73,7 @@ def main():
         sql(f"UPDATE _sqlx_migrations SET checksum=decode('00','hex') WHERE version={int(low)}")
         try:
             denied(attempt(previous=args.prior_sha256))
-            assert current.resolve()==original and (original/"bin/orange-user-api").is_file()
+            assert current.resolve()==original and (original/"bin/orange-user-api").is_file() and versions().keys()==baseline.keys()
         finally:
             sql(f"UPDATE _sqlx_migrations SET checksum=decode('{checksum}','hex') WHERE version={int(low)}")
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -82,11 +89,12 @@ def main():
         try:denied(attempt())
         finally:marker.write_bytes(old)
         assert current.resolve()==releases/args.candidate_sha256 and original.is_dir()
-        assert sql("SELECT count(*),sum(version) FROM _sqlx_migrations")==baseline
+        final=versions()
+        assert final.keys()==expected and all(final[k]==v for k,v in baseline.items())
         assert sql(f"SELECT gift FROM wallets WHERE owner_id='{owner}'")=="17"
         assert hashlib.sha256(key.read_bytes()).digest()==saved and cred.read_text()==url
         print(json.dumps({"prior_source":source(prior),"candidate_source":source(candidate),"migration_conflict_retained_prior":True,
-              "concurrent_switches":1,"repeat_switches":0,"stale_previous_refused":True,"modified_cache_refused":True,
+              "previous_schema":max(map(int,baseline)),"activated_schema":max(map(int,final)),"concurrent_switches":1,"repeat_switches":0,"stale_previous_refused":True,"modified_cache_refused":True,
               "retained_development_microcredits":17,"key_preserved":True,"database_recreated":False}),flush=True)
 
 
