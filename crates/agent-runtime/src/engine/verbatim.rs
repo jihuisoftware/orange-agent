@@ -99,7 +99,13 @@ pub(super) fn prepare(
                 == source
         {
             message.content = source.to_owned();
-            request.messages.push(Message::plain(Role::User,"Quote the complete authorized file text exactly. Copy each character in order. Return the text without commentary.".into()));
+            if request
+                .messages
+                .last()
+                .is_some_and(|m| m.role == Role::Tool)
+            {
+                request.messages.push(Message::plain(Role::User,"Quote the complete authorized file text exactly. Copy each character in order. Return the text without commentary.".into()));
+            }
             return Ok(());
         }
     }
@@ -113,4 +119,28 @@ pub(super) fn contains_quote(answer: &str, source: &str) -> bool {
         (before.is_empty() || before.ends_with('\n'))
             && (after.is_empty() || after.starts_with('\n') || after.starts_with("\r\n"))
     })
+}
+
+/// Give a bounded diagnostic from the authorized source. Never accept the suggested correction as the answer.
+pub(super) fn correction(candidate: &str, source: &str) -> String {
+    let wanted: Vec<char> = source.chars().collect();
+    let first_mismatch = candidate
+        .lines()
+        .map(|line| {
+            line.chars()
+                .zip(wanted.iter().copied())
+                .take_while(|(a, b)| a == b)
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    let start = first_mismatch.saturating_sub(4);
+    let stop = (first_mismatch + 5).min(wanted.len());
+    let nearby: String = wanted[start..stop].iter().collect();
+    format!(
+        "Your last quotation was inaccurate. The original file contains {} characters. Recheck character {} and the surrounding source fragment {}. Copy the complete tool result from beginning to end, including every character. Return only this quotation.",
+        wanted.len(),
+        (first_mismatch + 1).min(wanted.len()),
+        serde_json::json!(nearby)
+    )
 }

@@ -69,6 +69,15 @@ pub trait ModelGateway {
                 .map_err(|_| orange_protocol::model::GatewayIssue::Unclassified)
         })
     }
+    /// A trusted adapter can constrain a retry to verified source bytes. All returned candidates still pass host validation.
+    fn generate_verbatim_retry<'a>(
+        &'a self,
+        request: &'a GenerateRequest,
+        cancel: watch::Receiver<bool>,
+        _source: &'a str,
+    ) -> ObservedModelFuture<'a> {
+        self.generate_observed(request, cancel)
+    }
 }
 // This signals adapter-owned work; it is not evidence of provider drain.
 struct ModelCallCancellation(watch::Sender<bool>);
@@ -421,7 +430,9 @@ impl Journal {
         if let Some(path) = verbatim {
             workspace::components(path, false).map_err(|_| EngineError::Invalid)?;
             if !skill.is_some_and(|(_, template, _)| {
-                template.requires_sources() && !template.requires_edit_grant()
+                template.requires_sources()
+                    && !template.requires_edit_grant()
+                    && template.required_model_profile().is_none()
             }) {
                 return Err(EngineError::Invalid);
             }
@@ -1128,6 +1139,12 @@ impl Journal {
         if let (Some(source), Some(path)) = (&quote, &stored.verbatim_read_path) {
             verbatim::prepare(&mut request, path, source)?;
         }
+        let correction = if let Some(source) = quote.as_deref() {
+            let missed:bool=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE run_id=? AND kind='model.quotation_mismatch')",[run],|r|r.get(0))?;
+            missed.then_some(source)
+        } else {
+            None
+        };
         if request.validate().is_err() {
             self.stop_agent(run, "limited", "context_budget")?;
             return self.agent_view(owner, run);
@@ -1147,6 +1164,12 @@ impl Journal {
             "INSERT INTO events(run_id,kind) VALUES(?,'model.dispatched')",
             [run],
         )?;
+        if correction.is_some() {
+            tx.execute(
+                "INSERT INTO events(run_id,kind) VALUES(?,'model.quotation_retry_dispatched')",
+                [run],
+            )?;
+        }
         tx.commit()?;
         let remaining = stored
             .config
@@ -1169,7 +1192,7 @@ impl Journal {
         let result = tokio::select! {
             _=async{let _=cancellation.changed().await;adapter_signal.0.send_replace(true);}=>{return self.cancel_agent(owner,run,grant);}
             _=async{memory::wait_authority_revoked(authority).await;adapter_signal.0.send_replace(true);}=>{if authority.read.is_revoked(){return self.cancel_agent(owner,run,grant);}self.stop_agent(run,"recovery_required","memory_permission_revoked")?;return self.agent_view(owner,run);}
-            result=tokio::time::timeout(wait_limit,gateway.generate_observed(&request,adapter_cancellation))=>result,
+            result=tokio::time::timeout(wait_limit,if let Some(text)=correction{gateway.generate_verbatim_retry(&request,adapter_cancellation,text)}else{gateway.generate_observed(&request,adapter_cancellation)})=>result,
         };
         if *cancellation.borrow() || grant.is_revoked() {
             return self.cancel_agent(owner, run, grant);
@@ -1418,8 +1441,11 @@ impl Journal {
         let misquoted = expected
             .as_ref()
             .is_some_and(|source| !verbatim::contains_quote(&candidate.text, source));
-        if misquoted {
-            messages.push(Message::plain(Role::User,"The proposed quotation did not match the authorized read. Check every character against the tool result.".into()));
+        if let Some(source) = expected.as_ref().filter(|_| misquoted) {
+            messages.push(Message::plain(
+                Role::User,
+                verbatim::correction(&candidate.text, source),
+            ));
             tx.execute(
                 "INSERT INTO events(run_id,kind) VALUES(?,'model.quotation_mismatch')",
                 [&c.run_id],

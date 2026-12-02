@@ -311,7 +311,8 @@ def main():
                         run=config['run']['run_id']
                         answer,=db.execute("SELECT body FROM responses r JOIN runtime_invocations i USING(invocation) WHERE i.run_id=? ORDER BY i.ordinal DESC LIMIT 1",(run,)).fetchone()
                         count,=db.execute("SELECT count(*) FROM events WHERE run_id=? AND kind='model.quotation_mismatch'",(run,)).fetchone()
-                    if json.loads(answer)['text']!=view['final_text'] or sentinel not in view['final_text'].splitlines():
+                        retries,=db.execute("SELECT count(*) FROM events WHERE run_id=? AND kind='model.quotation_retry_dispatched'",(run,)).fetchone()
+                    if retries!=count or json.loads(answer)['text']!=view['final_text'] or sentinel not in view['final_text'].splitlines():
                         raise RuntimeError('Final quotation is not the exact observed model candidate')
                     result['skills']['verified_verbatim_model_answer']=True
                     result['skills']['quotation_corrections']=count

@@ -24,7 +24,9 @@ impl LocalTextProtocol {
         }
     }
 }
+#[derive(Clone)]
 pub struct LlamaClient {
+    quotation_grammar: Option<String>,
     protocol: LocalTextProtocol,
     client: Client,
     endpoint: Url,
@@ -36,6 +38,30 @@ impl LlamaClient {
     pub fn with_protocol(mut self, protocol: LocalTextProtocol) -> Self {
         self.protocol = protocol;
         self
+    }
+    /// Local Chat Completions sampling constraint for a span already authorized by the host.
+    /// Caller-provided text is encoded as literal Unicode scalars, never parsed as grammar syntax.
+    pub fn for_verbatim_retry(&self, text: &str) -> Result<Option<Self>, ModelError> {
+        if !matches!(self.protocol, LocalTextProtocol::ChatCompletions) {
+            return Ok(None);
+        }
+        if text.is_empty() || text.len() > 65536 {
+            return Err(ModelError::Limit);
+        }
+        use std::fmt::Write;
+        let mut grammar = String::from("root ::= \"");
+        for c in text.chars() {
+            let value = u32::from(c);
+            if value <= 0xffff {
+                write!(&mut grammar, "\\u{value:04X}").expect("write scalar")
+            } else {
+                write!(&mut grammar, "\\U{value:08X}").expect("write scalar")
+            }
+        }
+        grammar.push('"');
+        let mut client = self.clone();
+        client.quotation_grammar = Some(grammar);
+        Ok(Some(client))
     }
     /// Private filesystem IPC for an owned local backend, without a TCP port race.
     #[cfg(unix)]
@@ -74,6 +100,7 @@ impl LlamaClient {
             .build()
             .map_err(|_| ModelError::Unavailable)?;
         Ok(Self {
+            quotation_grammar: None,
             protocol: LocalTextProtocol::default(),
             client,
             endpoint: Url::parse("http://localhost/").map_err(|_| ModelError::Invalid)?,
@@ -111,6 +138,7 @@ impl LlamaClient {
             .build()
             .map_err(|_| ModelError::Unavailable)?;
         Ok(Self {
+            quotation_grammar: None,
             protocol: LocalTextProtocol::default(),
             client,
             endpoint: url,
@@ -183,6 +211,12 @@ impl LlamaClient {
             "n":1,"seed":42,"temperature":0,"stream":stream,"cache_prompt":false});
         if stream {
             body["stream_options"] = json!({"include_usage":true});
+            if let Some(grammar) = &self.quotation_grammar {
+                if !request.tools.is_empty() {
+                    return Err(ModelError::Invalid);
+                }
+                body["grammar"] = json!(grammar);
+            }
         }
         if !request.tools.is_empty() {
             body["tools"]=Value::Array(request.tools.iter().map(|t|json!({"type":"function","function":{"name":t.name,"description":t.description,"parameters":t.parameters}})).collect());
@@ -436,6 +470,33 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn verbatim_retry_escapes_unicode_and_metacharacters_without_mutating_the_default_client() {
+        let client = LlamaClient::new(
+            "http://127.0.0.1:8000/",
+            "k".repeat(32),
+            "model".into(),
+            2048,
+        )
+        .expect("local configuration");
+        let restricted = client
+            .for_verbatim_retry("a\"\n😀|")
+            .expect("quoted literals")
+            .expect("native grammar");
+        assert_eq!(
+            restricted.quotation_grammar.as_deref(),
+            Some(r#"root ::= "\u0061\u0022\u000A\U0001F600\u007C""#)
+        );
+        assert!(client.quotation_grammar.is_none());
+        assert!(client.for_verbatim_retry(&"x".repeat(65537)).is_err());
+        assert!(
+            client
+                .with_protocol(LocalTextProtocol::Responses)
+                .for_verbatim_retry("x")
+                .expect("validation fallback")
+                .is_none()
+        );
+    }
     #[test]
     fn internal_tool_calls_map_to_native_function_history() {
         let client = LlamaClient::new(
