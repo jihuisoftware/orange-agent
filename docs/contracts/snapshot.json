@@ -1,7 +1,7 @@
 {
   "version": "0.17.0",
   "source_repository": "orange-agent-server",
-  "source_commit": "d99b1e475d48bc9563bea2448db35e86ed15be1c",
+  "source_commit": "4df0f2105c24a3cbab9a604a5c64bd782eddaed7",
   "files": {
     "user.schema.json": {
       "source": "contracts/json-schema/user.schema.json",
