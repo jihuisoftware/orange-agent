@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.12
 """Verify attempt history over real HTTP and mTLS on a disposable PostgreSQL database."""
 import argparse
+import hashlib
 from contextlib import ExitStack
 import os
 import json
@@ -32,8 +33,20 @@ def main():
         node=Path.home()/".nvm/versions/node/v22.23.2/bin/node"
         assert subprocess.check_output([node,"--version"],text=True).strip()=="v22.23.2"
         driver=web/"apps/web/scripts/real-attempt-history.mjs"
+        package_env=dict(os.environ,PATH=str(node.parent)+os.pathsep+os.environ.get("PATH",""))
+        if not (web/"apps/web/node_modules/@playwright/test/package.json").is_file():
+            subprocess.run([node,node.parent.parent/"lib/node_modules/npm/bin/npm-cli.js","ci","--offline","--no-audit","--no-fund",
+                            "--cache",web/".local/npm-cache"],cwd=web/"apps/web",env=package_env,check=True)
+        snapshot=json.loads((web/"docs/contracts/snapshot.json").read_bytes())
+        for filename in ("artifacts.schema.json","artifacts.openapi.json"):
+            entry=snapshot["files"][filename]
+            local=(web/"docs/contracts"/filename).read_bytes()
+            assert hashlib.sha256(local).hexdigest()==entry["sha256"] and local==(ROOT/entry["source"]).read_bytes()
+        if not args.static_site:
+            subprocess.run([node,web/"scripts/check.mjs"],cwd=web,env=package_env,check=True)
         site=(args.static_site or (web/"apps/web/dist")).resolve(strict=True)
         assert driver.is_file() and (site/"index.html").is_file()
+        index_sha=hashlib.sha256((site/"index.html").read_bytes()).hexdigest()
         reserve_origins(43122)
         subprocess.run([sys.executable,web/"scripts/local-tls.py"],cwd=web,check=True)
         browser=dict(ORANGE_ATTEMPT_NODE=str(node),ORANGE_ATTEMPT_BROWSER=str(driver),ORANGE_ATTEMPTS_STATIC_SITE=str(site))
@@ -55,7 +68,7 @@ def main():
         print(result.stdout,flush=True);result.check_returncode()
         if browser:
             markers=[json.loads(line[line.index('{"owned_attempt_rows"'):]) for line in result.stdout.splitlines() if '{"owned_attempt_rows"' in line]
-            assert markers==[dict(owned_attempt_rows=3,visible_retry_times=2,after_reload=3,live_resets=2,personal_empty=True,foreign_job_denied=True,revoked_rows=0,external_origins=0)]
+            assert markers==[dict(owned_attempt_rows=3,index_sha256=index_sha,visible_retry_times=2,after_reload=3,live_resets=2,personal_empty=True,foreign_job_denied=True,revoked_rows=0,external_origins=0)]
         if not re.search(r"^test "+re.escape(CASE)+r" \.\.\. (?:\{[^\n]*\}\n)*ok$",result.stdout,re.M) or "test result: ok. 1 passed; 0 failed" not in result.stdout:
             raise ValueError("Required live history case missing")
     print("PASS ordered real Worker attempts, original submitter, content minimization, deletion and revocation",flush=True)
