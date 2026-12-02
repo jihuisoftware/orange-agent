@@ -99,9 +99,14 @@ pub fn build_router(
         )
         .route("/api/v1/models", get(market_models))
         .route("/api/v1/text-prices", get(prices))
+        .route("/api/v1/text-capacity", get(text_capacity))
         .route(
             "/api/v1/owners/{owner}/uploads/{upload}/retention",
             get(retention),
+        )
+        .route(
+            "/api/v1/owners/{owner}/constrained-text-quotes",
+            axum::routing::post(constrained_text_quote),
         )
         .route(
             "/api/v1/owners/{owner}/text-quotes",
@@ -324,6 +329,40 @@ async fn prices(State(api): State<Api>, headers: HeaderMap) -> Result<Response, 
         Json(api.store.prices(&actor).await?).into_response(),
     ))
 }
+async fn text_capacity(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    query: Result<
+        Query<orange_protocol::pricing::TextCapacityQuery>,
+        axum::extract::rejection::QueryRejection,
+    >,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    let Query(query) = query.map_err(|_| ArtifactError::Invalid)?;
+    Ok(private(
+        Json(api.store.text_capacity(&actor, &query).await?).into_response(),
+    ))
+}
+
+async fn constrained_text_quote(
+    State(api): State<Api>,
+    Path(owner): Path<String>,
+    headers: HeaderMap,
+    body: Result<
+        Json<orange_protocol::pricing::CreateConstrainedTextQuote>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> Result<Response, Error> {
+    let Json(request) = body.map_err(|_| ArtifactError::Invalid)?;
+    original_key(&headers, &request.request.request_id)?;
+    let actor = api.identity.artifact_actor(&headers, true).await?;
+    let quote = api
+        .store
+        .constrained_text_quote(&actor, &owner, &request)
+        .await?;
+    Ok(private((StatusCode::CREATED, Json(quote)).into_response()))
+}
+
 async fn text_quote(
     State(api): State<Api>,
     Path(owner): Path<String>,
@@ -736,6 +775,9 @@ async fn submit_job(
         .map_err(|e| match e {
             crate::store::StoreError::SpendingPaused => {
                 Error(StatusCode::CONFLICT, "SPENDING_PAUSED")
+            }
+            crate::store::StoreError::PlacementChanged => {
+                Error(StatusCode::CONFLICT, "QUOTED_PLACEMENT_CHANGED")
             }
             crate::store::StoreError::InvocationWithdrawn => {
                 Error(StatusCode::CONFLICT, "INVOCATION_WITHDRAWN")

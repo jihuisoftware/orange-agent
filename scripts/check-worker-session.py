@@ -54,10 +54,12 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     environment.setdefault('ORANGE_TEST_USER_CONFIG_FILE',str(ROOT/'.local/identity/user-config.json'))
     # Financial recovery uses a second, independently configured Admin identity in the same development deployment.
     environment.setdefault('ORANGE_TEST_OIDC_CONFIG_FILE',str(Path(environment['ORANGE_TEST_USER_CONFIG_FILE']).with_name('admin-config.json')))
-    if environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN'):
-        if not environment.get('ORANGE_WORKER_HOST_TESTS') or not environment.get('ORANGE_REAL_WORKER_PROFILE'):
+    if environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') or environment.get('ORANGE_PLACEMENT_BIN'):
+        host=environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get('ORANGE_WORKER_HOST_TESTS')
+        placement=environment.get('ORANGE_PLACEMENT_BIN') and environment.get('ORANGE_TEXT_PLACEMENT_TEST')
+        if not (host or placement) or not environment.get('ORANGE_REAL_WORKER_PROFILE'):
             raise ValueError('The extracted binary selector requires the full host suite')
-        bin_dir=Path(environment['ORANGE_TEST_ISOLATION_PACKAGE_BIN']).resolve(strict=True)
+        bin_dir=Path(environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') or environment['ORANGE_PLACEMENT_BIN']).resolve(strict=True)
         for name,var in [('orange-worker','ORANGE_WORKER_BINARY'),('orange-user-api','ORANGE_USER_API_BINARY')]:
             exe=bin_dir/name
             if not exe.is_file() or exe.is_symlink() or not os.access(exe,os.X_OK):
@@ -77,7 +79,9 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         metadata=json.loads(subprocess.check_output([str(cargo),'metadata','--no-deps','--format-version','1','--locked'],cwd=ROOT,env=environment,text=True))
         environment['ORANGE_USER_API_BINARY']=str(Path(metadata['target_directory'])/'debug/orange-user-api')
     features='queue-expiry-tests' if environment.get('ORANGE_QUEUE_EXPIRY_TESTS') else ('web-compute-tests' if environment.get('ORANGE_WEB_COMPUTE_TESTS') else ('real-worker-tests' if environment.get('ORANGE_REAL_WORKER_PROFILE') else 'integration-tests'))
-    if environment.get('ORANGE_OWNED_ATTEMPTS_TEST'):
+    if environment.get('ORANGE_TEXT_PLACEMENT_TEST'):
+        features='placement-tests'
+    elif environment.get('ORANGE_OWNED_ATTEMPTS_TEST'):
         features='attempt-history-tests'
     elif environment.get('ORANGE_PRESTART_RETRY_TEST'):
         features='prestart-retry-tests'
@@ -96,6 +100,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
                "51":("ORANGE_AUDIO_GRANT_TESTS","transcription_input::live_legacy_input_session_survives_upgrade_and_audio_negotiation_cannot_be_inherited")}
         if historical_only not in cases or not environment.get(cases[historical_only][0]):raise ValueError("Wrong historic schema selector")
         command += [cases[historical_only][1],"--","--exact"]
+    elif environment.get('ORANGE_TEXT_PLACEMENT_TEST'):
+        command+=['pricing_cases::placement_cases::','--','--test-threads=1','--nocapture']
     elif environment.get('ORANGE_OWNED_ATTEMPTS_TEST'):
         command+=['input_cases::attempt_history::three_real_offers_remain_scoped_after_reconnect_deletion_and_membership_revocation','--','--exact','--nocapture']
     elif environment.get('ORANGE_PRESTART_RETRY_TEST'):

@@ -1,6 +1,7 @@
 use super::*;
 use orange_domain::{Budget, Credits, TextQuote};
 use orange_model_runtime::meter_service::{MeasuredOutput, MeterError, TrustedMeter};
+use orange_protocol::pricing::{ConstrainedTextQuote, CreateConstrainedTextQuote, TextPlacement};
 fn meter_error(error: MeterError) -> ArtifactError {
     match error {
         MeterError::Invalid | MeterError::Limit => ArtifactError::Invalid,
@@ -63,7 +64,7 @@ async fn price_in(
         .await?;
 
     let row = sqlx::query(eligible_price_sql!(
-        "SELECT p.*,r.model_version_id,r.model_sha256,r.execution_profile_digest,n.owner_id AS provider_owner_id ",
+        "SELECT p.*,r.model_version_id,r.model_sha256,r.execution_profile_digest,n.region_id,n.owner_id AS provider_owner_id ",
         " AND p.price_version=$6 FOR SHARE OF p,m,r,n,o,s,c,u"
     ))
         .bind(&d.profile_digest)
@@ -76,6 +77,47 @@ async fn price_in(
         .await?
         .ok_or(ArtifactError::PricingUnavailable)?;
     Ok(row)
+}
+fn price_view(row: &sqlx::postgres::PgRow) -> Result<TextPriceView, ArtifactError> {
+    Ok(TextPriceView {
+        price_version: row.try_get("price_version")?,
+        model_version: row.try_get("model_version_id")?,
+        node_id: row.try_get("node_id")?,
+        meter_profile_digest: row.try_get("meter_profile_digest")?,
+        input_price: money(row.try_get("input_price")?)?,
+        output_price: money(row.try_get("output_price")?)?,
+        output_limit: row.try_get::<i64, _>("output_limit")?.to_string(),
+        fee_bps: u16::try_from(row.try_get::<i32, _>("fee_bps")?)
+            .map_err(|_| ArtifactError::Integrity)?,
+    })
+}
+
+async fn confirm_placement(
+    tx: &mut Tx<'_>,
+    quote: &str,
+    terms: Option<&TextPlacement>,
+) -> Result<(), ArtifactError> {
+    if let Some(terms) = terms {
+        let matches:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM quote_execution_plans
+            WHERE quote_id=$1 AND placement_region=$2 AND placement_model=$3 AND placement_ceiling=$4)")
+            .bind(quote).bind(&terms.region_id).bind(&terms.model_version).bind(terms.max_amount.0.units()).fetch_one(&mut **tx).await?;
+        if !matches {
+            return Err(ArtifactError::Integrity);
+        }
+    }
+    Ok(())
+}
+fn check_placement(
+    price: &sqlx::postgres::PgRow,
+    terms: Option<&TextPlacement>,
+) -> Result<(), ArtifactError> {
+    if let Some(terms) = terms
+        && (price.try_get::<&str, _>("region_id")? != terms.region_id
+            || price.try_get::<&str, _>("model_version_id")? != terms.model_version)
+    {
+        return Err(ArtifactError::PricingUnavailable);
+    }
+    Ok(())
 }
 impl ArtifactStore {
     pub async fn prices(&self, actor: &ArtifactActor) -> Result<Vec<TextPriceView>, ArtifactError> {
@@ -106,22 +148,92 @@ impl ArtifactStore {
         let mut result = vec![];
         for version in versions {
             match price_in(&mut tx, &version, meter).await {
-                Ok(row) => result.push(TextPriceView {
-                    price_version: version,
-                    model_version: row.try_get("model_version_id")?,
-                    node_id: row.try_get("node_id")?,
-                    meter_profile_digest: row.try_get("meter_profile_digest")?,
-                    input_price: money(row.try_get("input_price")?)?,
-                    output_price: money(row.try_get("output_price")?)?,
-                    output_limit: row.try_get::<i64, _>("output_limit")?.to_string(),
-                    fee_bps: row.try_get::<i32, _>("fee_bps")? as u16,
-                }),
+                Ok(row) => result.push(price_view(&row)?),
                 Err(ArtifactError::NotReady | ArtifactError::PricingUnavailable) => {}
                 Err(e) => return Err(e),
             }
         }
         authority::finish(tx, actor).await?;
         Ok(result)
+    }
+    pub(super) async fn text_capacity(
+        &self,
+        actor: &ArtifactActor,
+        query: &orange_protocol::pricing::TextCapacityQuery,
+    ) -> Result<orange_protocol::pricing::TextCapacityView, ArtifactError> {
+        use orange_protocol::pricing::{TextCapacityOffer, TextCapacityView};
+        let terms = TextPlacement {
+            region_id: query.region_id.clone(),
+            model_version: query.model_version.clone(),
+            max_amount: query.max_amount,
+        };
+        if !terms.valid()
+            || !(1..=32768).contains(&query.estimated_input_units)
+            || !(1..=4096).contains(&query.output_limit)
+        {
+            return Err(ArtifactError::Invalid);
+        }
+        let meter = self
+            .inner
+            .meter
+            .as_ref()
+            .ok_or(ArtifactError::PricingUnavailable)?;
+        if !meter.available() {
+            return Err(ArtifactError::PricingUnavailable);
+        }
+        let mut tx = self.inner.pool.begin().await?;
+        let owner: String =
+            sqlx::query_scalar("SELECT personal_owner_id FROM users WHERE user_id=$1 AND active")
+                .bind(&actor.user)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(ArtifactError::Forbidden)?;
+        authority::scope(&mut tx, actor, &owner, false).await?;
+        let d = meter.descriptor();
+        let mut candidates = Vec::new();
+        if d.model_version == query.model_version
+            && query.estimated_input_units + query.output_limit <= d.context_tokens
+        {
+            let rows=sqlx::query(concat!("WITH eligible AS (",eligible_price_sql!(
+                "SELECT p.price_version,p.node_id,p.input_price,p.output_price,p.output_limit,p.fee_bps,m.profile_digest AS meter_profile_digest,r.model_version_id,n.region_id,
+                 div($7::bigint*p.input_price::numeric+999,1000)+div($8::bigint*p.output_price::numeric+999,1000) AS estimate ",
+                " AND n.region_id=$6 AND c.node_id=n.node_id AND p.output_limit>=$8 AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
+                 AND NOT EXISTS(SELECT 1 FROM worker_execution_attempts attempt WHERE attempt.node_id=n.node_id AND attempt.state IN ('offered','started','unknown'))
+                 AND NOT EXISTS(SELECT 1 FROM quote_execution_plans qp JOIN jobs j USING(quote_id) WHERE qp.target_node_id=n.node_id
+                        AND j.execution_state='queued' AND j.settlement_state='pending' AND qp.job_deadline>statement_timestamp())"
+            ),") SELECT e.*,e.estimate::text AS estimated_units FROM eligible e LEFT JOIN LATERAL (
+               SELECT avg(CASE WHEN h.state='closed' AND j.execution_state='succeeded' THEN 1 ELSE 0 END) AS success_rate
+               FROM (SELECT a.state,a.job_id FROM worker_execution_attempts a WHERE a.node_id=e.node_id AND a.state IN('closed','rejected')
+                     ORDER BY a.created_at DESC,a.attempt_id DESC LIMIT 32) h JOIN jobs j USING(job_id)
+             ) hist ON true WHERE e.estimate<=$9::bigint ORDER BY e.estimate,hist.success_rate DESC NULLS LAST,e.node_id,e.price_version LIMIT 32"))
+                .bind(&d.profile_digest).bind(serde_json::to_value(d).map_err(|_|ArtifactError::Invalid)?)
+                .bind(&d.execution_digest).bind(&d.model_sha256).bind(&d.model_version).bind(&query.region_id)
+                .bind(i64::from(query.estimated_input_units)).bind(i64::from(query.output_limit)).bind(query.max_amount.0.units())
+                .fetch_all(&mut *tx).await?;
+            for row in rows {
+                let price = price_view(&row)?;
+                let maximum = TextQuote {
+                    input_units: u64::from(query.estimated_input_units),
+                    output_limit: u64::from(query.output_limit),
+                    input_price: price.input_price.0,
+                    output_price: price.output_price.0,
+                }
+                .maximum()
+                .map_err(|_| ArtifactError::Integrity)?;
+                if maximum.units() > query.max_amount.0.units()
+                    || maximum.units().to_string() != row.try_get::<String, _>("estimated_units")?
+                {
+                    return Err(ArtifactError::Integrity);
+                }
+                candidates.push(TextCapacityOffer {
+                    price,
+                    region_id: row.try_get("region_id")?,
+                    estimated_max_amount: Money(maximum),
+                });
+            }
+        }
+        authority::finish(tx, actor).await?;
+        Ok(TextCapacityView { candidates })
     }
     /// Expose a license only when the running meter and the pinned licensed bytes agree.
     /// Availability is taken from the same eligibility and authorization checks as quote discovery.
@@ -175,7 +287,24 @@ impl ArtifactStore {
         owner: &str,
         r: &CreateTextQuote,
     ) -> Result<TextQuoteView, ArtifactError> {
-        self.quote_with_origin(actor, owner, r, None).await
+        self.quote_with_origin(actor, owner, r, None, None).await
+    }
+    pub(super) async fn constrained_text_quote(
+        &self,
+        actor: &ArtifactActor,
+        owner: &str,
+        r: &CreateConstrainedTextQuote,
+    ) -> Result<ConstrainedTextQuote, ArtifactError> {
+        if !r.placement.valid() {
+            return Err(ArtifactError::Invalid);
+        }
+        let quote = self
+            .quote_with_origin(actor, owner, &r.request, None, Some(&r.placement))
+            .await?;
+        Ok(ConstrainedTextQuote {
+            quote,
+            placement: r.placement.clone(),
+        })
     }
     pub(crate) async fn cloud_quote(
         &self,
@@ -194,7 +323,7 @@ impl ArtifactStore {
         let request =
             crate::cloud_model::quote_request(&mut tx, run, &owner, &actor.user, key).await?;
         authority::finish(tx, actor).await?;
-        self.quote_with_origin(actor, &owner, &request, Some(run))
+        self.quote_with_origin(actor, &owner, &request, Some(run), None)
             .await
     }
     async fn quote_with_origin(
@@ -203,6 +332,7 @@ impl ArtifactStore {
         owner: &str,
         r: &CreateTextQuote,
         origin: Option<&str>,
+        placement: Option<&TextPlacement>,
     ) -> Result<TextQuoteView, ArtifactError> {
         if !r.valid() {
             return Err(ArtifactError::Invalid);
@@ -212,7 +342,11 @@ impl ArtifactStore {
             .meter
             .as_ref()
             .ok_or(ArtifactError::PricingUnavailable)?;
-        let digest = request_digest("text.quote.v1", r).map_err(|_| ArtifactError::Invalid)?;
+        let digest = match placement {
+            Some(terms) => request_digest("text.quote.placement.v1", &(r, terms)),
+            None => request_digest("text.quote.v1", r),
+        }
+        .map_err(|_| ArtifactError::Invalid)?;
         let mut tx = self.inner.pool.begin().await?;
         authority::scope(&mut tx, actor, owner, true).await?;
         crate::cloud_model::quote_authority(&mut tx, owner, &actor.user, r, origin).await?;
@@ -228,10 +362,12 @@ impl ArtifactStore {
             }
             let view = quote_view(&prior)?;
             crate::cloud_model::check_quote_origin(&mut tx, &view.quote_id, origin).await?;
+            confirm_placement(&mut tx, &view.quote_id, placement).await?;
             authority::finish(tx, actor).await?;
             return Ok(view);
         }
-        price_in(&mut tx, &r.price_version, meter).await?;
+        let checked = price_in(&mut tx, &r.price_version, meter).await?;
+        check_placement(&checked, placement)?;
         let root:Option<String>=sqlx::query_scalar("SELECT root_budget_id FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 AND state='active' FOR SHARE").bind(&r.root_budget_id).bind(owner).fetch_optional(&mut *tx).await?;
         if root.is_none() {
             return Err(ArtifactError::Forbidden);
@@ -269,6 +405,7 @@ impl ArtifactStore {
             .await
             .map_err(|_| ArtifactError::Forbidden)?;
         let price = price_in(&mut tx, &r.price_version, meter).await?;
+        check_placement(&price, placement)?;
         let root = sqlx::query(
             "SELECT * FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 FOR UPDATE",
         )
@@ -289,6 +426,7 @@ impl ArtifactStore {
             let v = quote_view(&prior)?;
             crate::cloud_model::check_quote_origin(&mut tx, prior.try_get("quote_id")?, origin)
                 .await?;
+            confirm_placement(&mut tx, &v.quote_id, placement).await?;
             authority::finish(tx, actor).await?;
             return Ok(v);
         }
@@ -309,6 +447,9 @@ impl ArtifactStore {
             output_price: money(price.try_get("output_price")?)?.0,
         };
         let maximum = pricing.maximum().map_err(|_| ArtifactError::Budget)?;
+        if placement.is_some_and(|terms| maximum.units() > terms.max_amount.0.units()) {
+            return Err(ArtifactError::Budget);
+        }
         Budget {
             limit: money(root.try_get("limit_amount")?)?.0,
             spent: money(root.try_get("spent")?)?.0,
@@ -319,7 +460,14 @@ impl ArtifactStore {
         .map_err(|_| ArtifactError::Budget)?;
         let quote = id();
         let expires:i64=sqlx::query_scalar("INSERT INTO quotes(quote_id,owner_id,root_budget_id,invocation_id,projection_digest,price_version,max_amount,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+interval '60 seconds') RETURNING floor(extract(epoch FROM expires_at))::bigint").bind(&quote).bind(owner).bind(&r.root_budget_id).bind(&request.invocation_id).bind(measured.request_digest()).bind(&r.price_version).bind(maximum.units()).fetch_one(&mut *tx).await?;
-        sqlx::query("INSERT INTO quote_execution_plans(quote_id,target_node_id,execution_profile_id,request_projection_digest,job_deadline) VALUES($1,$2,$3,$4,date_trunc('second',clock_timestamp()+interval '5 minutes'))").bind(&quote).bind(price.try_get::<String,_>("node_id")?).bind(price.try_get::<String,_>("execution_profile_id")?).bind(measured.request_digest()).execute(&mut *tx).await?;
+        if let Some(terms) = placement {
+            sqlx::query("INSERT INTO quote_execution_plans(quote_id,target_node_id,execution_profile_id,request_projection_digest,job_deadline,
+               placement_region,placement_model,placement_ceiling) VALUES($1,$2,$3,$4,date_trunc('second',clock_timestamp()+interval '5 minutes'),$5,$6,$7)")
+                .bind(&quote).bind(price.try_get::<String,_>("node_id")?).bind(price.try_get::<String,_>("execution_profile_id")?)
+                .bind(measured.request_digest()).bind(&terms.region_id).bind(&terms.model_version).bind(terms.max_amount.0.units()).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("INSERT INTO quote_execution_plans(quote_id,target_node_id,execution_profile_id,request_projection_digest,job_deadline) VALUES($1,$2,$3,$4,date_trunc('second',clock_timestamp()+interval '5 minutes'))").bind(&quote).bind(price.try_get::<String,_>("node_id")?).bind(price.try_get::<String,_>("execution_profile_id")?).bind(measured.request_digest()).execute(&mut *tx).await?;
+        }
         sqlx::query("INSERT INTO quote_metering(quote_id,request_id,owner_id,requester_id,request_digest,input_artifact_id,input_version_id,input_units,output_limit,price_version,meter_profile_digest,provider_owner_id,input_price,output_price,fee_bps) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)").bind(&quote).bind(&r.request_id).bind(owner).bind(&actor.user).bind(&digest).bind(&input.artifact_id).bind(&input.version_id).bind(measured.units() as i64).bind(i64::from(r.output_limit)).bind(&r.price_version).bind(measured.profile_digest()).bind(price.try_get::<String,_>("provider_owner_id")?).bind(pricing.input_price.units()).bind(pricing.output_price.units()).bind(price.try_get::<i32,_>("fee_bps")?).execute(&mut *tx).await?;
         if let Some(row) = source {
             let run = row.run_id;

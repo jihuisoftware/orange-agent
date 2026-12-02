@@ -66,6 +66,55 @@ pub struct TextQuoteView {
     pub max_amount: crate::Money,
     pub expires_at_unix: String,
 }
+/// Public directory query. The supplied token count is an estimate and cannot authorize a charge.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextCapacityQuery {
+    pub region_id: String,
+    pub model_version: String,
+    pub max_amount: crate::Money,
+    pub estimated_input_units: u32,
+    pub output_limit: u32,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextCapacityOffer {
+    pub price: TextPriceView,
+    pub region_id: String,
+    pub estimated_max_amount: crate::Money,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextCapacityView {
+    pub candidates: Vec<TextCapacityOffer>,
+}
+/// Additional hard constraints for a separately requested text quote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextPlacement {
+    pub region_id: String,
+    pub model_version: String,
+    pub max_amount: crate::Money,
+}
+impl TextPlacement {
+    pub fn valid(&self) -> bool {
+        matches!(self.region_id.as_str(), "us" | "jp" | "cn" | "hk")
+            && crate::valid_id(&self.model_version)
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateConstrainedTextQuote {
+    pub request: CreateTextQuote,
+    pub placement: TextPlacement,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConstrainedTextQuote {
+    pub quote: TextQuoteView,
+    pub placement: TextPlacement,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextPriceView {

@@ -304,6 +304,9 @@ impl HttpError {
             StoreError::Budget => (StatusCode::CONFLICT, "BUDGET_EXCEEDED", "never"),
             StoreError::Balance => (StatusCode::CONFLICT, "INSUFFICIENT_BALANCE", "never"),
             StoreError::QuoteExpired => (StatusCode::CONFLICT, "QUOTE_EXPIRED", "never"),
+            StoreError::PlacementChanged => {
+                (StatusCode::CONFLICT, "QUOTED_PLACEMENT_CHANGED", "requote")
+            }
             StoreError::QuoteModalityMismatch => {
                 (StatusCode::CONFLICT, "QUOTE_MODALITY_MISMATCH", "never")
             }

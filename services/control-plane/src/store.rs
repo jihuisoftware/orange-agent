@@ -20,6 +20,7 @@ pub enum StoreError {
     Balance,
     QuoteExpired,
     QuoteMismatch,
+    PlacementChanged,
     QuoteModalityMismatch,
     SpendingPaused,
     InvalidTransition,
@@ -42,6 +43,9 @@ impl std::fmt::Display for StoreError {
 impl std::error::Error for StoreError {}
 impl From<sqlx::Error> for StoreError {
     fn from(e: sqlx::Error) -> Self {
+        if e.as_database_error().and_then(|e| e.constraint()) == Some("live_text_location_fk") {
+            return Self::PlacementChanged;
+        }
         if e.as_database_error().and_then(|error| error.constraint())
             == Some("original_artifact_retention")
         {
@@ -53,6 +57,7 @@ impl From<sqlx::Error> for StoreError {
             .as_deref()
         {
             Some("23505" | "OA086") => Self::Conflict,
+            Some("OA092") => Self::PlacementChanged,
             Some("OA031") => Self::SpendingPaused,
             _ => Self::Database(e),
         }

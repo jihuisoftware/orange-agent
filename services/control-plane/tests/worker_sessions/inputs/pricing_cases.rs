@@ -91,19 +91,25 @@ async fn setup_priced_for_device(provider: Device) -> Case {
     }
 }
 async fn idle(c: &Case, server: &Running) -> (ControlConnection, NodeJournal, ExecutionJournal) {
+    idle_for_device(&c.f.d, server).await
+}
+async fn idle_for_device(
+    d: &Device,
+    server: &Running,
+) -> (ControlConnection, NodeJournal, ExecutionJournal) {
     let root = PathBuf::from(std::env::var("ORANGE_WORKER_TLS_DIR").expect("root"));
     let mut node = NodeJournal::open(
         &root.join(format!("node-{}.sqlite", Uuid::new_v4())),
-        c.f.d.node.clone(),
+        d.node.clone(),
     )
     .expect("node");
     let mut journal = ExecutionJournal::open(
         &root.join(format!("execution-{}.sqlite", Uuid::new_v4())),
-        c.f.d.node.clone(),
+        d.node.clone(),
     )
     .expect("journal");
     let connection = ControlConnection::connect_output_execution(
-        worker_config(server, &c.f.d),
+        worker_config(server, d),
         &mut node,
         &mut journal,
     )
@@ -1165,7 +1171,7 @@ async fn failed_settlement(cert: &str, expire: bool) {
 
 #[tokio::test]
 async fn actual_worker_counter_user_api_quote_delivery_and_settlement() {
-    run_native_priced_case(setup_priced("client-co").await, false).await;
+    run_native_priced_case(setup_priced("client-co").await, false, None).await;
 }
 
 #[cfg(feature = "text-journey-tests")]
@@ -1205,10 +1211,14 @@ pub(crate) async fn run_paid_text_journey(
             .root_budget_id
     };
     replace_input(&mut case).await;
-    run_native_priced_case(case, true).await;
+    run_native_priced_case(case, true, None).await;
 }
 
-async fn run_native_priced_case(c: Case, check_deletion: bool) {
+async fn run_native_priced_case(
+    c: Case,
+    check_deletion: bool,
+    placement: Option<orange_protocol::pricing::TextPlacement>,
+) {
     use super::host_cases as host;
     use std::{os::unix::fs::PermissionsExt, process::Stdio};
     use tokio::{
@@ -1226,6 +1236,17 @@ async fn run_native_priced_case(c: Case, check_deletion: bool) {
     let meter_root = runtime();
     let worker_config = host::configuration_port(&c.f, 1, &p, worker_root.path());
     host::enable_outputs(&worker_config);
+    if placement.is_some() {
+        let mut config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&worker_config).expect("worker config"))
+                .expect("JSON");
+        config["confirm_cleanup"] = serde_json::json!(true);
+        std::fs::write(
+            &worker_config,
+            serde_json::to_vec(&config).expect("worker settings"),
+        )
+        .expect("opt in to cleanup receipts");
+    }
     let config_root = runtime();
     let tls = PathBuf::from(std::env::var("ORANGE_WORKER_TLS_DIR").expect("TLS"));
     let gateway_config = config_root.path().join("gateway.json");
@@ -1309,18 +1330,39 @@ async fn run_native_priced_case(c: Case, check_deletion: bool) {
     let base = format!("http://{http}/api/v1/owners/{}", c.f.owner);
     let mut headers = c.f.headers.clone();
     headers.insert("idempotency-key", qreq.request_id.parse().expect("id"));
-    let quote: TextQuoteView = client
-        .post(format!("{base}/text-quotes"))
-        .headers(headers.clone())
-        .json(&qreq)
-        .send()
-        .await
-        .expect("quote HTTP")
-        .error_for_status()
-        .expect("trusted quote")
-        .json()
-        .await
-        .expect("quote");
+    let quote: TextQuoteView = if let Some(terms) = &placement {
+        let accepted: orange_protocol::pricing::ConstrainedTextQuote = client
+            .post(format!("{base}/constrained-text-quotes"))
+            .headers(headers.clone())
+            .json(&orange_protocol::pricing::CreateConstrainedTextQuote {
+                request: qreq.clone(),
+                placement: terms.clone(),
+            })
+            .send()
+            .await
+            .expect("constrained HTTP")
+            .error_for_status()
+            .expect("scope accepted")
+            .json()
+            .await
+            .expect("bound terms");
+        assert_eq!(accepted.placement, *terms);
+        assert!(accepted.quote.max_amount.0.units() <= terms.max_amount.0.units());
+        accepted.quote
+    } else {
+        client
+            .post(format!("{base}/text-quotes"))
+            .headers(headers.clone())
+            .json(&qreq)
+            .send()
+            .await
+            .expect("quote HTTP")
+            .error_for_status()
+            .expect("trusted quote")
+            .json()
+            .await
+            .expect("quote")
+    };
     assert_eq!(quote.input_units, measured.units().to_string());
     headers.insert(
         "idempotency-key",
@@ -1435,6 +1477,34 @@ async fn run_native_priced_case(c: Case, check_deletion: bool) {
             .await
             .expect("read after withdrawal");
         assert!(matches!(content.status().as_u16(), 403 | 404 | 410));
+    }
+    if let Some(terms) = placement {
+        host::event(&mut events, "cloud_cleanup_confirmed").await;
+        let actual:(String,String,i64,i64,i64,String,i64)=sqlx::query_as("SELECT p.placement_region,p.placement_model,p.placement_ceiling,
+            j.reserved,s.charge,a.state,(SELECT count(*) FROM live_text_job_locations pin WHERE pin.job_id=j.job_id)
+            FROM jobs j JOIN quote_execution_plans p USING(quote_id) JOIN job_settlements s USING(job_id) JOIN worker_execution_attempts a USING(job_id)
+            WHERE j.job_id=$1 AND a.node_id=p.target_node_id")
+            .bind(&job.job_id).fetch_one(c.f.d.store.pool()).await.expect("actual placement and settlement");
+        assert_eq!(
+            (&actual.0, &actual.1, actual.2),
+            (
+                &terms.region_id,
+                &terms.model_version,
+                terms.max_amount.0.units()
+            )
+        );
+        assert!(0 < actual.4 && actual.4 <= actual.3 && actual.3 <= actual.2);
+        assert_eq!((actual.5.as_str(), actual.6), ("closed", 0));
+        sqlx::query("UPDATE nodes SET region_id='hk' WHERE node_id=$1")
+            .bind(&c.f.d.node)
+            .execute(c.f.d.store.pool())
+            .await
+            .expect("released location");
+        println!(
+            "regional_settlement {}",
+            serde_json::json!({"region":actual.0,"ceiling":actual.2,"reserved_at_submission":actual.3,"charged":actual.4,
+            "closed_attempts":1,"remaining_pins":actual.6})
+        );
     }
     host::terminate(&mut worker).await;
     host::stopped(worker_root.path());
@@ -1570,3 +1640,7 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
     c.f.objects.drain().await.expect("closed objects");
     c.meter.shutdown().await.expect("closed counter");
 }
+
+#[cfg(feature = "placement-tests")]
+#[path = "placement_cases.rs"]
+mod placement_cases;
