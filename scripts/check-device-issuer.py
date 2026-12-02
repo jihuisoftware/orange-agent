@@ -156,6 +156,25 @@ def main():
             INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('{owner}','issuer-fixture','{owner}','{owner}');
             INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at)
             SELECT '{hashlib.sha256(session.encode()).hexdigest()}','{uuid.uuid4()}','{owner}','{csrf}',t,t+600,t+1200 FROM (SELECT extract(epoch FROM now())::bigint t) clock;""")
+            # Hold the same row used by an issuer policy change. An unknown device
+            # should receive its ordinary denial without waiting for this transaction.
+            with subprocess.Popen([psql,"-X","-w","-Atq","-v","ON_ERROR_STOP=1"],env=pg,
+                                  stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as policy:
+                try:
+                    policy.stdin.write("BEGIN; SELECT singleton FROM worker_issuer_policy_version WHERE singleton FOR UPDATE;\n")
+                    policy.stdin.flush()
+                    with selectors.DefaultSelector() as ready:
+                        ready.register(policy.stdout,selectors.EVENT_READ)
+                        require(ready.select(10) and policy.stdout.readline().strip()=="t","Private policy transaction not ready")
+                    status,_=http(origin,"POST",redeem,auth,rb)
+                    require(status==401 and policy.poll() is None,"Unknown enrollment waited for issuer policy or was authorized")
+                finally:
+                    policy.communicate("ROLLBACK;\n",timeout=10)
+            unsupported={**handoff,"request":{**handoff["request"],"version":0}}
+            require(http(origin,"PUT",path,headers,unsupported)[0]==422,"Unsupported device request version accepted")
+            require(sql("SELECT (SELECT count(*) FROM worker_enrollment_grants),(SELECT count(*) FROM worker_enrollment_certificates),"
+                        "(SELECT count(*) FROM nodes),(SELECT count(*) FROM worker_credentials)")=="0|0|0|0","Unknown device created persistent enrollment effects")
+            print("PASS unknown device refused during issuer policy change and unsupported CSR version had zero enrollment effects",flush=True)
             code,view=http(origin,"PUT",path,headers,handoff)
             require(code==200 and view["state"]=="authorized","Grant failed")
             require(http(origin,"POST",redeem,auth,rb)[0]==409,"Unsigned grant redeemed")

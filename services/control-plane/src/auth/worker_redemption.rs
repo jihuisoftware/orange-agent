@@ -47,13 +47,15 @@ pub(super) async fn redeem(
         return Err(AuthError::Invalid.into());
     }
     let mut tx = identity.pool.begin().await?;
-    sqlx::query("SELECT lock_worker_issuer_policy()")
-        .execute(&mut *tx)
-        .await?;
     let grant=sqlx::query("SELECT owner_id,requested_by FROM worker_enrollment_grants WHERE request_id=$1::text::uuid AND exchange_token_sha256=$2
         AND state='authorized' AND expires_at>clock_timestamp()").bind(&id).bind(&hash).fetch_optional(&mut *tx).await?.ok_or_else(invalid)?;
     let owner: String = grant.try_get("owner_id")?;
     let user: String = grant.try_get("requested_by")?;
+    // The first read acquires no grant row lock. Only a matching current token needs
+    // the policy lock. Recheck the token, lifetime and authority below before any write.
+    sqlx::query("SELECT lock_worker_issuer_policy()")
+        .execute(&mut *tx)
+        .await?;
     if !current_manager(&mut tx, &owner, &user).await? {
         return Err(invalid());
     }
