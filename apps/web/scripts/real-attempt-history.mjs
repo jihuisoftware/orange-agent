@@ -17,7 +17,7 @@ const server=await preview({root,configFile:false,logLevel:'silent',build:{outDi
   preview:{host:'127.0.0.1',port:43122,strictPort:true,
     https:{key:readFileSync(join(tls,'key.pem')),cert:readFileSync(join(tls,'cert.pem'))},
     proxy:{'/api/v1/':{target:upstream.origin,changeOrigin:false,ws:true}}}});
-let browser;
+let browser,observations;
 try{
   browser=await chromium.launch({channel:'chrome',headless:true});
   async function session(cookie){
@@ -76,8 +76,9 @@ try{
   await expect(page.getByRole('list',{name:'已记录的分配'})).toHaveCount(0,{timeout:20000});
   await expect(page.getByText('当前身份无法读取团队任务',{exact:true})).toBeVisible({timeout:20000});
   if(forbidden.size)throw Error('Unexpected external browser request');
-  console.log(JSON.stringify({owned_attempt_rows:3,visible_retry_times:2,after_reload:3,live_resets:replacementAttempts.size,personal_empty:true,foreign_job_denied:true,revoked_rows:0,external_origins:0}));
+  observations={owned_attempt_rows:3,visible_retry_times:2,after_reload:3,live_resets:replacementAttempts.size,personal_empty:true,foreign_job_denied:true,revoked_rows:0,external_origins:0};
 }finally{
   await browser?.close();
-  await new Promise(resolve=>server.httpServer.close(resolve));
+  await server.close();
 }
+console.log(JSON.stringify(observations));
