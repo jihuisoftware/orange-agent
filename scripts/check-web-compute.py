@@ -65,6 +65,8 @@ print('PASS explicit Web checkout with actual owned API/Worker/Counter and Chrom
 
 if args.privacy_capture:
     receipt=json.loads((evidence/"privacy-boundaries.json").read_bytes())
+    if receipt.get("reserve_and_settlement_facts_joined") is not True:
+        raise RuntimeError("Missing persisted financial correlation")
     if not receipt["metrics_checked"] or not receipt["outbox_checked"] or receipt["browser"]["canaryMatches"]!=0 or receipt["browser"]["blockedDestinations"]!=0 or not receipt["browser"]["positiveControl"] or min(receipt["http_events"],receipt["assignment_events"])<=0:
         raise RuntimeError("Incomplete privacy evidence")
     site=env.get("ORANGE_WEB_COMPUTE_STATIC_SITE")
