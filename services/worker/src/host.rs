@@ -48,6 +48,8 @@ pub enum HostError {
 pub struct HostEvent {
     pub protocol: u32,
     pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_timing: Option<orange_model_runtime::llama::StreamTiming>,
     pub command_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observation_id: Option<String>,
@@ -60,6 +62,7 @@ fn event(state: &'static str) -> HostEvent {
         protocol: 1,
         state,
         command_id: None,
+        stream_timing: None,
         observation_id: None,
         outcome: None,
         cleanup_confirmed: false,
@@ -479,6 +482,10 @@ pub async fn run(
                 HostEvent {
                     protocol: 1,
                     state: "execution_stopped",
+                    stream_timing: exit
+                        .report
+                        .stream_timing
+                        .filter(|_| config.report_text_latency),
                     observation_id: None,
                     command_id: Some(exit.report.command_id.clone()),
                     outcome: Some(exit.report.outcome.clone()),

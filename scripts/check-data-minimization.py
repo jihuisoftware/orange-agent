@@ -23,6 +23,7 @@ def main():
     cli.add_argument("--sha256")
     cli.add_argument("--static-archive",type=Path)
     cli.add_argument("--static-sha256")
+    cli.add_argument("--observe-text-latency",action="store_true")
     args=cli.parse_args()
     if bool(args.static_archive)!=bool(args.static_sha256) or (args.static_sha256 and not re.fullmatch("[0-9a-f]{64}",args.static_sha256)):
         cli.error("Provide the static archive and its full digest together")
@@ -52,7 +53,7 @@ def main():
             if not (site/"index.html").is_file():raise ValueError("Missing installed user Web index")
             env["ORANGE_WEB_COMPUTE_STATIC_SITE"]=str(site)
         subprocess.run([sys.executable,"scripts/check-web-compute.py","--privacy-capture","--installed-platform-bin",installed,
-                        "--web-repo",args.web_repo.resolve(strict=True)],cwd=ROOT,env=env,check=True,timeout=1200)
+                        "--web-repo",args.web_repo.resolve(strict=True),*(["--observe-text-latency"] if args.observe_text_latency else [])],cwd=ROOT,env=env,check=True,timeout=1200)
     print("PASS locally scoped browser, server logs, metrics and durable-event minimization",flush=True)
 
 

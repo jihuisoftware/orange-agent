@@ -6,8 +6,20 @@ use crate::{
 };
 use reqwest::{Client, Response, Url};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
+
+/// Monotonic adapter observations, independent of token metering and billing.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct StreamTiming {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_visible_text_us: Option<u64>,
+    pub complete_us: u64,
+}
+
+fn micros(duration: Duration) -> u64 {
+    u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
+}
 
 #[derive(Clone, Copy, Default, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,8 +274,18 @@ impl LlamaClient {
     pub async fn generate(
         &self,
         request: &GenerateRequest,
-        mut cancellation: watch::Receiver<bool>,
+        cancellation: watch::Receiver<bool>,
     ) -> Result<ResponseCandidate, ModelError> {
+        self.generate_measured(request, cancellation)
+            .await
+            .map(|(candidate, _)| candidate)
+    }
+
+    pub async fn generate_measured(
+        &self,
+        request: &GenerateRequest,
+        mut cancellation: watch::Receiver<bool>,
+    ) -> Result<(ResponseCandidate, StreamTiming), ModelError> {
         if *cancellation.borrow() {
             return Err(ModelError::Cancelled);
         }
@@ -276,13 +298,16 @@ impl LlamaClient {
     async fn generate_inner(
         &self,
         request: &GenerateRequest,
-    ) -> Result<ResponseCandidate, ModelError> {
+    ) -> Result<(ResponseCandidate, StreamTiming), ModelError> {
         self.input_tokens(request).await?;
+        let body = self.request(request, true)?;
+        let start = Instant::now();
+        let mut first_visible_text_us = None;
         let mut response = self
             .client
             .post(self.url(self.protocol.path())?)
             .bearer_auth(&self.key)
-            .json(&self.request(request, true)?)
+            .json(&body)
             .send()
             .await
             .map_err(|_| ModelError::Unavailable)?;
@@ -305,10 +330,19 @@ impl LlamaClient {
             .await
             .map_err(|_| ModelError::Unavailable)?
         {
+            let received = start.elapsed();
             for event in decoder.push(&chunk)? {
                 match self.protocol {
                     LocalTextProtocol::ChatCompletions => chat.event(&event)?,
                     LocalTextProtocol::Responses => responses.event(&event)?,
+                }
+                if first_visible_text_us.is_none()
+                    && match self.protocol {
+                        LocalTextProtocol::ChatCompletions => chat.has_visible_text(),
+                        LocalTextProtocol::Responses => responses.has_visible_text(),
+                    }
+                {
+                    first_visible_text_us = Some(micros(received));
                 }
             }
         }
@@ -333,7 +367,13 @@ impl LlamaClient {
         {
             return Err(ModelError::Protocol);
         }
-        Ok(candidate)
+        Ok((
+            candidate,
+            StreamTiming {
+                first_visible_text_us,
+                complete_us: micros(start.elapsed()),
+            },
+        ))
     }
 }
 async fn bounded(mut response: Response) -> Result<Vec<u8>, ModelError> {

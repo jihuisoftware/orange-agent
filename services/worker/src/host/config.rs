@@ -9,6 +9,8 @@ use std::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkerConfig {
+    #[serde(default)]
+    pub report_text_latency: bool,
     pub protocol: u32,
     pub environment: String,
     pub state_directory: PathBuf,

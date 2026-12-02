@@ -90,6 +90,8 @@ pub struct CpuRunReport {
     pub instance_id: String,
     pub outcome: String,
     pub response: Option<ResponseCandidate>,
+    #[serde(skip)]
+    pub stream_timing: Option<orange_model_runtime::llama::StreamTiming>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptionResult>,
     pub cleanup_confirmed: bool,
@@ -184,7 +186,7 @@ fn spawn(resources: CpuResources, spec: Plan) -> CpuWorkerHandle {
 struct EngineResult {
     transcript: Option<TranscriptionResult>,
     owned: Option<TranscriptionExit>,
-    response: Option<ResponseCandidate>,
+    response: Option<(ResponseCandidate, orange_model_runtime::llama::StreamTiming)>,
     stopped: Option<ProcessRecord>,
     cancelled: bool,
     error: Option<&'static str>,
@@ -215,7 +217,7 @@ async fn engine(
         };
     let _ = ready.send(()).await;
     let (response, error) = match model.client() {
-        Ok(client) => match client.generate(&request, cancel.clone()).await {
+        Ok(client) => match client.generate_measured(&request, cancel.clone()).await {
             Ok(response) => (Some(response), None),
             Err(orange_model_runtime::ModelError::Cancelled) => (None, Some("MODEL_CANCELLED")),
             Err(orange_model_runtime::ModelError::Limit) => (None, Some("MODEL_LIMIT")),
@@ -376,6 +378,7 @@ async fn run(
                     }
                     .into(),
                     response: None,
+                    stream_timing: None,
                     transcript: None,
                     cleanup_confirmed: false,
                     authority_checks: 0,
@@ -631,11 +634,13 @@ async fn run(
         .stopped
         .as_ref()
         .filter(|p| p.instance_id == instance && p.phase == "stopped" && p.cpu_only);
-    let mut response = if !authority_lost && !engine.cancelled && !requested_cancel {
-        engine.response
-    } else {
-        None
-    };
+    let (mut response, stream_timing) =
+        if !authority_lost && !engine.cancelled && !requested_cancel {
+            engine.response
+        } else {
+            None
+        }
+        .unzip();
     let mut transcript = if !authority_lost && !engine.cancelled && !requested_cancel {
         engine.transcript
     } else {
@@ -705,6 +710,7 @@ async fn run(
             command_id: spec.command_id,
             instance_id: instance,
             outcome: outcome.into(),
+            stream_timing: stream_timing.filter(|_| response.is_some()),
             response,
             transcript,
             cleanup_confirmed: cleanup_digest.is_some(),

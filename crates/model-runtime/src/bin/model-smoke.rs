@@ -47,7 +47,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let input = client.input_tokens(&request).await?;
     let (cancel_tx, cancel_rx) = watch::channel(false);
-    let response = client.generate(&request, cancel_rx).await?;
+    let (response, timing) = client.generate_measured(&request, cancel_rx).await?;
+    if !timing
+        .first_visible_text_us
+        .is_some_and(|first| first <= timing.complete_us)
+    {
+        return Err("missing validated text arrival measurement".into());
+    }
+    println!("model_stream_timing {}", serde_json::to_string(&timing)?);
     if response.text.trim().is_empty() || !response.tool_calls.is_empty() {
         return Err("actual text response required".into());
     }

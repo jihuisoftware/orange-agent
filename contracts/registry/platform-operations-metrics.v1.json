@@ -3,6 +3,11 @@
   "scope": "admin_loopback_observer",
   "path": "/metrics/operations",
   "labels": [],
+  "other_measurements": [
+    {"name":"first_visible_text_us","unit":"microseconds","source":"Worker Host execution_stopped.stream_timing","opt_in":"report_text_latency","starts_at":"dispatch of streaming generation after input preflight","ends_at":"arrival of first chunk containing validated nonempty assistant text","absent_if":"no visible text, failed stream, cancellation or unconfirmed cleanup","labels":[]},
+    {"name":"complete_us","unit":"microseconds","source":"Worker Host execution_stopped.stream_timing","ends_at":"validation of the complete response candidate","labels":[]},
+    {"name":"costs_minor","unit":"original currency minor units","source":"orange-market-report currency_totals[].costs_minor","group_by":["currency","cost category"],"coverage":"market snapshot cost_coverage and expense vouchers","missing":"unknown coverage cannot certify zero cost or a complete margin"}
+  ],
   "gauges": [
     {"column":"queued_jobs","metric":"orange_platform_queued_jobs","help":"Jobs currently in queued execution state."},
     {"column":"expired_attempts","metric":"orange_platform_expired_attempt_leases","help":"Offered or started attempts whose recorded lease deadline has elapsed."},

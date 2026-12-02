@@ -139,6 +139,11 @@ pub(crate) struct ResponsesAssembler {
     closed: bool,
 }
 impl ResponsesAssembler {
+    pub(crate) fn has_visible_text(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.start["type"] == "message" && !item.text.is_empty())
+    }
     // The transport drops this entire assembler on the first failed event.
     pub(crate) fn event(&mut self, data: &str) -> Result<(), ModelError> {
         require(!self.closed)?;
@@ -279,6 +284,17 @@ impl ResponsesAssembler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_fragments_never_count_as_visible_text() {
+        let mut events = ResponsesAssembler::default();
+        for event in stream() {
+            events
+                .event(&event.to_string())
+                .expect("valid response sequence");
+            assert!(!events.has_visible_text());
+        }
+    }
 
     fn stream() -> Vec<Value> {
         let pending = json!({"id":"fc_1","type":"function_call","name":"read_file","call_id":"call_1","arguments":"","status":"in_progress"});

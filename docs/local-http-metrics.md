@@ -22,4 +22,4 @@ OpenTelemetry API、SDK 和 Prometheus 导出器固定为 0.33.1，Prometheus Ru
 
 指标只导出固定名称和数值。未知尝试单独计数，到期租约使用尝试记录中的最新续期截止时间。冻结年龄来自原始预留流水；支付积压只统计已到处理时间、尚无终态的开发结账通知。作业号、节点号、用户、请求路径、输入文本、业务引用和币种均不会成为标签。[计量字典](../contracts/registry/platform-operations-metrics.v1.json)
 
-首 token 耗时需要推理服务实际观察首个输出单位，不能从完成时间或尝试状态推导。成本覆盖与供应商价格仍以独立的成本凭据报告为准。[成本数据来源](market-metrics/events.md)
+Worker 可在自己的私有配置中设置 `report_text_latency: true`。通过验证并确认回收的本机文本生成在 `execution_stopped.stream_timing` 里提供 `first_visible_text_us` 与 `complete_us`。两者都从已完成输入预检后的流式请求发出时起，用单调时钟测量。首项取第一个含有效非空助手文本的传输块到达时间；只有工具调用时省略。模型加载、输入预检、设备内部首 token 计算耗时、账本计量和最终用户网络时延各有独立口径。默认关闭时原生命周期记录的字段不变。成本覆盖与供应商价格仍以独立的成本凭据报告为准。[成本数据来源](market-metrics/events.md)

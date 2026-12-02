@@ -31,6 +31,10 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
     host::enable_outputs(&worker_config);
     let mut worker_value: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&worker_config).expect("config")).expect("JSON");
+    let timed = std::env::var_os("ORANGE_TEST_STREAM_TIMING").is_some();
+    if timed {
+        worker_value["report_text_latency"] = serde_json::json!(true);
+    }
     worker_value["confirm_cleanup"] = serde_json::json!(true);
     std::fs::write(
         &worker_config,
@@ -289,6 +293,23 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
     .await
     .expect("actual prevention receipt");
     assert_eq!(observation["withdrawal_receipt"], barrier);
+    let stopped = host::event(&mut events, "execution_stopped").await;
+    assert_eq!(stopped["cleanup_confirmed"], true);
+    let stream_timing = stopped.get("stream_timing");
+    if timed {
+        let timing = stream_timing.expect("requested timing");
+        let first = timing["first_visible_text_us"]
+            .as_u64()
+            .expect("first visible text");
+        let complete = timing["complete_us"].as_u64().expect("complete stream");
+        assert!(first > 0 && first <= complete);
+        assert_eq!(timing.as_object().expect("timing fields").len(), 2);
+    } else {
+        assert!(
+            stream_timing.is_none(),
+            "default lifecycle event gained an optional diagnostic"
+        );
+    }
     host::event(&mut events, "cloud_cleanup_confirmed").await;
     let result = c.f.d.store.job(payer, job).await.expect("actual Job");
     assert_eq!(result.execution_state, "succeeded");
@@ -466,7 +487,7 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
             link("ledger_transaction", &reservation)
         )));
         let receipt = serde_json::json!({"browser":observation["privacy_capture"],"http_events":counts.http,
-            "assignment_events":counts.assignments,"reserve_and_settlement_facts_joined":true,"metrics_checked":true,"outbox_checked":true});
+            "assignment_events":counts.assignments,"reserve_and_settlement_facts_joined":true,"stream_timing":stream_timing,"metrics_checked":true,"outbox_checked":true});
         std::fs::write(
             evidence.join("privacy-boundaries.json"),
             serde_json::to_vec(&receipt).expect("JSON"),

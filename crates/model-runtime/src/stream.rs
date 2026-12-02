@@ -71,6 +71,9 @@ pub struct ChatAssembler {
     failed: bool,
 }
 impl ChatAssembler {
+    pub(crate) fn has_visible_text(&self) -> bool {
+        !self.text.is_empty()
+    }
     pub fn event(&mut self, data: &str) -> Result<(), ModelError> {
         if self.failed {
             return Err(ModelError::Protocol);
@@ -289,6 +292,22 @@ mod tests {
         }
     }
     #[test]
+    fn only_nonempty_text_is_visible_output() {
+        let mut chat = ChatAssembler::default();
+        for delta in [
+            json!({"role":"assistant"}),
+            json!({"content":null}),
+            json!({"content":""}),
+        ] {
+            chat.event(&chunk(delta, Value::Null))
+                .expect("metadata delta");
+            assert!(!chat.has_visible_text());
+        }
+        chat.event(&chunk(json!({"content":"橙"}), json!("stop")))
+            .expect("first visible text");
+        assert!(chat.has_visible_text());
+    }
+    #[test]
     fn complete_tools_wait_for_finish_and_transport_terminal() {
         let mut assembler = ChatAssembler::default();
         assembler.event(&chunk(json!({"tool_calls":[{"index":0,"id":"call1","function":{"name":"read_file","arguments":"{\"path\":"}}]}),Value::Null)).expect("first");
@@ -299,6 +318,7 @@ mod tests {
             ))
             .expect("second");
         assembler.event("[DONE]").expect("done");
+        assert!(!assembler.has_visible_text());
         assert_eq!(
             assembler.finish().expect("candidate").tool_calls[0].arguments["path"],
             "a"
