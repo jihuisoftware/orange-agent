@@ -670,7 +670,7 @@ fn ancestor_identity_matches(path: &Path, identity: (u64, u64)) -> Result<bool, 
     Ok(false)
 }
 
-fn components(path: &str, root_allowed: bool) -> Result<Vec<&str>, WorkspaceError> {
+pub(crate) fn components(path: &str, root_allowed: bool) -> Result<Vec<&str>, WorkspaceError> {
     if root_allowed && path == "." {
         return Ok(vec![]);
     }

@@ -527,3 +527,105 @@ fn local_model_facts_bind_the_weight_context_and_original_connection_id()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn verbatim_quote_retries_the_model_within_the_original_budget_without_rereading() {
+    for budget in [2, 3] {
+        let mut f = Fixture::new();
+        f.config.max_invocations = budget;
+        let mut journal = f.open();
+        let chosen = pin("orange.source-question");
+        journal
+            .set_skill_enabled("alice", &chosen, 0, true)
+            .expect("activate skill");
+        journal
+            .start_verbatim_source_skill(
+                &f.config,
+                &chosen,
+                None,
+                "Quote my file.".into(),
+                &f.grant,
+                "note.txt",
+            )
+            .expect("pin source");
+        assert!(
+            journal
+                .start_verbatim_source_skill(
+                    &f.config,
+                    &chosen,
+                    None,
+                    "Quote my file.".into(),
+                    &f.grant,
+                    "other.txt"
+                )
+                .is_err()
+        );
+        let response = |text: &str| ResponseCandidate {
+            text: text.into(),
+            ..final_response()
+        };
+        let model = ScriptedModel::new(vec![
+            tools(vec![call("read", "read_file", json!({"path":"note.txt"}))]),
+            response("allowed dataX"),
+            response("From note.txt:\n```\nallowed data\n```"),
+        ]);
+        let (_tx, rx) = watch::channel(false);
+        let wanted = f
+            .advance(&mut journal, &model, rx.clone())
+            .await
+            .expect("read intent");
+        journal
+            .approve_agent_tool(
+                "alice",
+                "run-1",
+                &wanted.pending[0].operation_id,
+                f.config.deadline_unix,
+                &f.grant,
+            )
+            .expect("allow read");
+        f.advance(&mut journal, &model, rx.clone())
+            .await
+            .expect("commit one read");
+        let rejected = f
+            .advance(&mut journal, &model, rx.clone())
+            .await
+            .expect("handle model error");
+        assert_eq!(rejected.phase, Phase::Ready);
+        assert!(rejected.final_text.is_none() && rejected.pending.is_empty());
+        drop(journal);
+        let mut journal = f.open();
+        let view = f
+            .advance(&mut journal, &model, rx.clone())
+            .await
+            .expect("resume verified run");
+        if budget == 2 {
+            assert_eq!(view.phase, Phase::Limited);
+            assert!(view.final_text.is_none());
+        } else {
+            assert_eq!(view.phase, Phase::Completed);
+            assert_eq!(
+                view.final_text.as_deref(),
+                Some("From note.txt:\n```\nallowed data\n```")
+            );
+            assert_eq!(view.source_references.len(), 1);
+        }
+        let operations: i64 = journal
+            .connection
+            .query_row(
+                "SELECT count(*) FROM operations WHERE run_id='run-1' AND state='succeeded'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("committed operations");
+        let refusals:i64=journal.connection.query_row("SELECT count(*) FROM events WHERE run_id='run-1' AND kind='model.quotation_mismatch'",[],|r|r.get(0)).expect("rejected candidate");
+        assert_eq!((operations, refusals), (1, 1));
+        let requests = model.requests.lock().expect("model requests");
+        assert_eq!(requests.len(), budget as usize);
+        assert!(requests[1..].iter().all(|r| {
+            r.tools.is_empty()
+                && r.messages
+                    .iter()
+                    .any(|m| m.role == Role::Tool && m.content == "allowed data")
+        }));
+    }
+}

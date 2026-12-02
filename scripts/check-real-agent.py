@@ -251,7 +251,7 @@ def main():
                         if invoke('uninstall-skill','1','2')['installation_revision']!=2:raise ValueError('Uninstall revision missing')
                         if invoke('skill-binding')!=summary['pin'] or any(s['pin']==summary['pin'] for s in invoke('skills')):raise ValueError('Uninstall lost history or left an installed version')
                         result['reviewed_local_package']={'pin':summary['pin'],'retained_historical_binding':True,'explicit_install_and_activation':True}
-                    config=original;config['skill']=qa['pin'];write(path,config)
+                    config=original;config['skill']=qa['pin'];config['verbatim_read_path']='proof.txt';write(path,config)
                     invoke('enable-skill','0')
                     result['skills']={'actual_summary':True,'summary_pin':summary['pin'],'qa_pin':qa['pin'],'summary_tools':0,'day_and_quantity_preserved':True}
                 view=invoke('start');result['phases'].append(view['phase'])
@@ -307,6 +307,14 @@ def main():
                     if not any(v['path']=='proof.txt' and v['sha256']==digest(proof) and int(v['start_byte'])==0 and int(v['end_byte'])==proof.stat().st_size for v in references):
                         raise RuntimeError('Host did not bind the final answer to the actual authorized read')
                     result['skills']['verified_source_references']=len(references)
+                    with sqlite3.connect(state/'journal.sqlite') as db:
+                        run=config['run']['run_id']
+                        answer,=db.execute("SELECT body FROM responses r JOIN runtime_invocations i USING(invocation) WHERE i.run_id=? ORDER BY i.ordinal DESC LIMIT 1",(run,)).fetchone()
+                        count,=db.execute("SELECT count(*) FROM events WHERE run_id=? AND kind='model.quotation_mismatch'",(run,)).fetchone()
+                    if json.loads(answer)['text']!=view['final_text'] or sentinel not in view['final_text'].splitlines():
+                        raise RuntimeError('Final quotation is not the exact observed model candidate')
+                    result['skills']['verified_verbatim_model_answer']=True
+                    result['skills']['quotation_corrections']=count
                 if args.required_tool=='ask_user':
                     database=sqlite3.connect(state/'journal.sqlite')
                     try:
