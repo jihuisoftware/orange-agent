@@ -25,6 +25,17 @@ const AUDIO: &str = " OR (j.purpose='transcription' AND j.input_required
 const FRESH: &str =
     " NOT EXISTS(SELECT 1 FROM worker_execution_attempts past WHERE past.job_id=j.job_id) ";
 
+// Eligibility is a read-side filter. The later locked job_authority checks still decide
+// whether the offer and StartGrant can commit if a buyer loses authority after selection.
+const CURRENT_BUYER: &str = " AND (j.submitting_user_id IS NULL OR EXISTS (
+    SELECT 1 FROM users buyer JOIN owners personal ON personal.owner_id=buyer.personal_owner_id
+    WHERE buyer.user_id=j.submitting_user_id AND buyer.active AND personal.state='active'
+      AND (personal.owner_id=j.owner_id OR EXISTS (
+          SELECT 1 FROM memberships m JOIN organizations org USING(organization_id)
+          JOIN budget_user_grants g ON g.user_id=m.user_id AND g.root_budget_id=j.root_budget_id
+          WHERE m.organization_id=j.owner_id AND m.user_id=buyer.user_id AND m.active
+            AND m.role IN ('owner','admin','member') AND g.can_submit)))) ";
+
 pub(super) async fn next_candidate(
     tx: &mut Transaction<'_, Postgres>,
     session: &DeviceSession,
@@ -59,6 +70,7 @@ pub(super) async fn next_candidate(
     }
     statement.push(')');
     if has_quota {
+        statement.push(CURRENT_BUYER);
         statement.push(" AND policy.occupied<policy.concurrency_limit AND registry_profile_current(r.execution_profile_id)
             ORDER BY policy.last_offer,hold.created_at NULLS LAST,j.job_id LIMIT 1 FOR UPDATE OF policy SKIP LOCKED");
     } else if retry {
