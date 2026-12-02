@@ -71,6 +71,7 @@ def main():
     from owned_postgres import database
     from platform_package_smoke import listening
     env,tools=tool_environment()
+    subprocess.run([tools["flutter"],"--suppress-analytics","pub","get","--offline","--enforce-lockfile"],cwd=APP,env=env,check=True)
     env.update(CARGO_NET_OFFLINE="true",CARGO_INCREMENTAL="0")
     env.setdefault("CARGO_BUILD_JOBS","2")
     if args.native_app and args.bridge:raise ValueError("Choose native application or explicit framework")
