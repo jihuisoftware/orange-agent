@@ -306,6 +306,8 @@ export class ComputeClient extends UserClient {
   for(const [index,attempt] of result.attempts.entries()){
    if(attempt.number!==index+1 || ids.has(attempt.attempt_id) ||
        (attempt.prestart_outcome!==null && attempt.state!=='rejected') ||
+       (attempt.prestart_outcome==='retry_capacity' && attempt.number>=3) ||
+       (attempt.prestart_outcome==='capacity_exhausted' && attempt.number!==3) ||
        (attempt.prestart_outcome==='retry_capacity')!==(attempt.retry_not_before!==null)) {
     throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
    }

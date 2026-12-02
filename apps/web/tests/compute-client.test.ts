@@ -180,7 +180,8 @@ describe('owned attempt projection',()=>{
      {job_id:'other',attempts:[item]}, {job_id:'job',attempts:[{...item,number:2}]},
      {job_id:'job',attempts:[item,{...item,number:2}]}, {job_id:'job',attempts:[{...item,lease_id:'private'}]},
      {job_id:'job',attempts:[{...item,state:'offered'}]}, {job_id:'job',attempts:[{...item,retry_not_before:null}]},
-     {job_id:'job',attempts:[{...item,prestart_outcome:'unrecognized'}]}
+     {job_id:'job',attempts:[{...item,prestart_outcome:'unrecognized'}]},
+     {job_id:'job',attempts:[{...item,prestart_outcome:'capacity_exhausted',retry_not_before:null}]}
    ]){
      const client=new ComputeClient(vi.fn<typeof fetch>().mockResolvedValue(json(response)));
      await expect(client.attempts(session,'job')).rejects.toThrow();

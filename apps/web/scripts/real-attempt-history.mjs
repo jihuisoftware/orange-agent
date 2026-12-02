@@ -1,6 +1,7 @@
 // Real local HTTPS site, API and WebSocket. The control file signals only when the tested membership can be revoked.
 import {chromium,expect} from '@playwright/test';
 import {preview} from 'vite';
+import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -45,7 +46,12 @@ try{
       }
     });
   });
-  await page.goto(url);
+  const main=await page.goto(url);
+  if(!main||main.status()!==200)throw Error('Local site document unavailable');
+  const indexDigest=buffer=>createHash('sha256').update(buffer).digest('hex');
+  const expected=readFileSync(resolve(root,process.env.ORANGE_ATTEMPTS_STATIC_SITE||'dist','index.html'));
+  const indexSha=indexDigest(await main.body());
+  if(indexSha!==indexDigest(expected))throw Error('Browser did not receive the selected static index');
   await page.getByText('执行尝试',{exact:true}).click();
   await expect(page.getByText('尚无分配记录。',{exact:true})).toBeVisible();
   await expect.poll(()=>snapshotSeen).toBe(true);
@@ -76,7 +82,7 @@ try{
   await expect(page.getByRole('list',{name:'已记录的分配'})).toHaveCount(0,{timeout:20000});
   await expect(page.getByText('当前身份无法读取团队任务',{exact:true})).toBeVisible({timeout:20000});
   if(forbidden.size)throw Error('Unexpected external browser request');
-  observations={owned_attempt_rows:3,visible_retry_times:2,after_reload:3,live_resets:replacementAttempts.size,personal_empty:true,foreign_job_denied:true,revoked_rows:0,external_origins:0};
+  observations={owned_attempt_rows:3,index_sha256:indexSha,visible_retry_times:2,after_reload:3,live_resets:replacementAttempts.size,personal_empty:true,foreign_job_denied:true,revoked_rows:0,external_origins:0};
 }finally{
   await browser?.close();
   await server.close();
