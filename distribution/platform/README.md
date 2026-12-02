@@ -44,3 +44,5 @@ schema 67 为个人与组织任务提供状态版本，旧客户端可以继续�
 For model registration and activation on the development platform, follow `docs/model-registry-drafts.md`. Set `ORANGE_MODEL_REVIEW_PUBLIC_KEY_FILE` on the Admin process to the absolute path of the trusted Ed25519 public key. The reviewer can sign an inspected report offline using `python3.12 scripts/sign-model-certification.py --help` from the unpacked archive. Supply the signed report through the Admin model directory. Activation requires independent approval; existing jobs retain their original accounting when a model is withdrawn.
 
 解包后可用 `python3.12 scripts/estimate-region-capacity.py config/regional-capacity.example.json` 估算分区数据库连接、模型分发、日志、备份及主机预算。[容量工作表](docs/operations/regional-capacity.md)
+
+使用 `platform-role.py` 和部署角色清单可启动解包后的服务，并为各角色生成 systemd 用户单元。[角色配置与启动命令](docs/operations/development-role-stack.md)

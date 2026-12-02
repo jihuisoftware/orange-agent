@@ -14,12 +14,13 @@ def service_files(repository,commit,readme,extra=()):
         if name in files:raise ValueError("Duplicate release path: "+name)
         files[name]=git("show",commit+":"+source)
     put("distribution/platform/verify.py","verify.py")
+    put("distribution/platform/platform-role.py","platform-role.py")
     put("distribution/platform/verify-candidate-signature.py","verify-candidate-signature.py")
     put("distribution/platform/reconcile-wallets.py","reconcile-wallets.py")
     put("scripts/sign-model-certification.py","scripts/sign-model-certification.py")
     put("docs/model-registry-drafts.md")
     for source in ("scripts/estimate-region-capacity.py","scripts/environment_topology.py","config/environment-names.json",
-                   "config/service-regions.json","config/regional-capacity.example.json","docs/operations/regional-capacity.md","docs/operations/development-database-boundary.md",
+                   "config/service-regions.json","config/regional-capacity.example.json","docs/operations/regional-capacity.md","docs/operations/development-database-boundary.md","docs/operations/development-role-stack.md",
                    "distribution/sdxl-linux/model-version.json",*names("crates/model-runtime/model-manifests")):
         put(source)
     put("contracts/registry/user-rpc-authority.v1.json")

@@ -1,0 +1,20 @@
+# 启动本机开发平台
+
+先按发行回执校验并解包平台归档。将 `config/development-roles.example.json` 复制到操作者的配置目录。文件中的相对路径以这份配置所在的目录为基准。启动前准备开发 PostgreSQL、用户与 Admin 各自的 OIDC 配置、Worker 网关证书、托管 Host 网关证书以及私有对象目录。数据库连接文件保存一行连接串，访问权限设为 0600。
+
+```sh
+python3.12 -I platform-role.py describe /path/to/development-roles.json
+python3.12 -I platform-role.py run /path/to/development-roles.json user-api
+```
+
+每个独立角色在前台运行，可交给服务管理器监督。示例用三个进程运行四个监听器：用户 API 同时承载 Worker 网关，Admin API 和托管 Host 网关分别使用自己的进程。共同承载时，Worker 网关与用户 API 共用数据库连接池及产物写入器。将 `worker-gateway.placement` 设为 `standalone` 并提供其 `database_url_file`，即可单独运行只读网关。
+
+对象存储可选 `artifact_root` 或 `artifact_s3_config`。版本化对象存储与本地目录沿用各服务原来的授权与租约边界。开发环境中的 Redis 可由现有依赖编排启动，Job 和 outbox 的权威记录保存在 PostgreSQL。每个 API 和网关只监听配置中的回环地址。浏览器 HTTPS 入口、OIDC 重定向与两个静态站点使用各自配置的 origin。
+
+在提供算力或托管工作区的机器上，分别添加 `worker` 或 `cloud-host-node` 角色并指定 `config_file`。这些进程只获得自己的配置入口。启动器不从父进程复制数据库、商户或管理员凭据。每个角色启动时都会复核归档内的文件摘要。
+
+Linux 用户服务可以用以下命令生成对应角色的单元。文件仅包含启动器路径、部署配置路径和角色名。服务管理器发送 SIGINT 使服务正常关闭，启动失败按单元的重试限制处理。生成单元无需修改系统配置。[systemd 服务命令参数规则](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
+
+```sh
+python3.12 -I platform-role.py systemd /path/to/development-roles.json admin-api
+```

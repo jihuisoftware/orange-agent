@@ -46,3 +46,5 @@ licenses/inventory.json 列出 Cargo.lock 中所有登记的 registry 包、版�
 包验收还在仅有回环连接的 Linux ARM64 网络命名空间内测试设备注册。临时用户会话授权公开 CSR，独立签发容器准备客户端证书，设备容器兑换并从已确认回执恢复 PEM。真实 gRPC Welcome、数据库会话记录和撤销后的拒绝均分别检查。签发私钥、设备私钥与数据库凭据按进程角色隔离。这组记录覆盖已测试的 Linux CPU 身份流程。
 
 解包后可用 `python3.12 scripts/estimate-region-capacity.py config/regional-capacity.example.json` 估算分区数据库连接、模型分发、日志、备份及主机预算。[容量工作表](docs/operations/regional-capacity.md)
+
+使用 `platform-role.py` 和部署角色清单可启动解包后的服务，并为各角色生成 systemd 用户单元。[角色配置与启动命令](docs/operations/development-role-stack.md)

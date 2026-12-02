@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "environment": "development",
+  "roles": {
+    "user-api": {"bind":"127.0.0.1:43100","identity_file":"private/user-oidc.json","database_url_file":"private/user-database-url","artifact_root":"objects"},
+    "admin-api": {"bind":"127.0.0.1:43101","identity_file":"private/admin-oidc.json","database_url_file":"private/admin-database-url"},
+    "worker-gateway": {"placement":"user-api","bind":"127.0.0.1:43104","tls":"private/worker-gateway.json"},
+    "cloud-host-gateway": {"bind":"127.0.0.1:43107","tls":"private/host-tls","database_url_file":"private/host-database-url","artifact_root":"objects"}
+  }
+}

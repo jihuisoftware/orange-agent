@@ -32,8 +32,8 @@ def request(origin, path, cookie=None):
 
 
 @contextmanager
-def listening(binary, env, label):
-    process=subprocess.Popen([binary],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+def listening(binary, env, label, *args):
+    process=subprocess.Popen([binary,*args],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(process.stderr,selectors.EVENT_READ)
