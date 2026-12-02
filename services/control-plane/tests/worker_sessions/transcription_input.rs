@@ -790,6 +790,20 @@ async fn run_for(mode: Scenario, participants: Option<Participants>) {
                 team_owner
                     .call(&app, "GET", &preview, "", vec![], 404)
                     .await;
+                let denied = team_owner
+                    .call(
+                        &app,
+                        "GET",
+                        &format!("{preview}?include=fee_split"),
+                        "",
+                        vec![],
+                        404,
+                    )
+                    .await;
+                assert!(
+                    denied.get("funding").is_none()
+                        && denied.get("maximum_provider_share").is_none()
+                );
             }
             let unrelated = Buyer::create(db, &buyer.origin, 0).await;
             unrelated
