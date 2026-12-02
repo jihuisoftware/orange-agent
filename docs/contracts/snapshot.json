@@ -1,7 +1,7 @@
 {
-  "version": "0.17.0",
+  "version": "0.18.0",
   "source_repository": "orange-agent-server",
-  "source_commit": "4df0f2105c24a3cbab9a604a5c64bd782eddaed7",
+  "source_commit": "1ba074596e6a25f9afe49bea870f2870fb7f58dd",
   "files": {
     "user.schema.json": {
       "source": "contracts/json-schema/user.schema.json",
@@ -82,6 +82,14 @@
     "confluence-connector.openapi.json": {
       "source": "contracts/openapi/confluence-connector.v1.json",
       "sha256": "287f2918c259488c7ed2714cea6245e53fe1d17146598d95cab7b39f829e6483"
+    },
+    "schedule-calendar.schema.json": {
+      "source": "contracts/json-schema/schedule-calendar.schema.json",
+      "sha256": "c6286223af357489f3f84615d340fba97c9f61c4c2595927c467860fe48aeb69"
+    },
+    "schedule-calendar.openapi.json": {
+      "source": "contracts/openapi/schedule-calendar.v1.json",
+      "sha256": "3d3842d83f97e2ddbbf76df45f2febee31e81cf1d0219ff358e8d2c62992da53"
     }
   }
 }
