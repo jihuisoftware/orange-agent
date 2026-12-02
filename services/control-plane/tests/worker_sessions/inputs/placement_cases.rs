@@ -241,6 +241,13 @@ async fn immutable_quote_rejects_a_relocated_node_and_preserves_original_funds_a
             .is_empty(),
         "queued work occupies the quoted node"
     );
+    let receipt_path = format!("/api/v1/owners/{}/jobs/{}/placement", c.f.owner, c.f.job);
+    let original = serde_json::json!({"kind":"bound","job_id":c.f.job,"quote_id":q.quote_id,"price_version":q.price_version,
+        "placement":r.placement,"quoted_max_amount":q.max_amount});
+    assert_eq!(
+        http(&c, "GET", &receipt_path, None, serde_json::Value::Null).await,
+        (200, original.clone())
+    );
     let forbidden = region(&c.f.d, "us")
         .await
         .expect_err("active job pins original region");
@@ -256,6 +263,37 @@ async fn immutable_quote_rejects_a_relocated_node_and_preserves_original_funds_a
     region(&c.f.d, "us")
         .await
         .expect("known unstarted cancellation releases the pin");
+    // Independent login session has no original quote in client storage. The node moved since cancellation.
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let session_id = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at)
+        SELECT $1,$2,$3,$4,t,t+3600,t+3600 FROM (SELECT extract(epoch FROM now())::bigint t) clock")
+        .bind(hash_secret(&token)).bind(&session_id).bind(&c.f.user).bind(Uuid::new_v4().to_string())
+        .execute(c.f.d.store.pool()).await.expect("second real session fixture");
+    c.f.headers.insert(
+        "cookie",
+        format!("{USER_COOKIE}={token}")
+            .parse()
+            .expect("session cookie"),
+    );
+    assert_eq!(
+        http(&c, "GET", &receipt_path, None, serde_json::Value::Null).await,
+        (200, original)
+    );
+    sqlx::query("UPDATE user_sessions SET revoked=true WHERE session_id=$1")
+        .bind(&session_id)
+        .execute(c.f.d.store.pool())
+        .await
+        .expect("withdraw second session");
+    assert_eq!(
+        http(&c, "GET", &receipt_path, None, serde_json::Value::Null)
+            .await
+            .0,
+        401
+    );
+    println!(
+        "placement_receipt: same_original_after_retag_and_second_login=true revoked_session_denied=true"
+    );
     let after = facts(&c).await;
     assert_eq!((after.0, after.1, after.2), (before.0, before.1, before.2));
     assert_eq!(after.3, before.3 + 1);

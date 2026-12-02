@@ -378,6 +378,7 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
     let fee_at = |amount: i64| (i128::from(amount) * i128::from(rate) / 10000) as i64;
     if let Some(region) = placement_region {
         assert_eq!(observation["placement_verified"], true);
+        assert_eq!(observation["fresh_placement_receipt"], true);
         let recorded:(String,String,i64,i64)=sqlx::query_as("SELECT placement_region,placement_model,placement_ceiling,
             (SELECT count(*) FROM live_text_job_locations WHERE job_id=$2) FROM quote_execution_plans WHERE quote_id=$1")
             .bind(&quote_id).bind(job).fetch_one(c.f.d.store.pool()).await.expect("immutable placement fact");
@@ -386,7 +387,7 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
             (region.clone(), c.f.request.model_version.clone(), 1000, 0)
         );
         std::fs::write(evidence.join("bound-placement.json"),serde_json::to_vec(&serde_json::json!({"region":region,"cap":recorded.2,
-            "quoted_max":max,"actual_charge":charged,"pins_after_cleanup":recorded.3,"browser_recovered_original":true})).expect("receipt")).expect("save placement receipt");
+            "quoted_max":max,"actual_charge":charged,"pins_after_cleanup":recorded.3,"browser_recovered_original":true,"fresh_client_receipt":true})).expect("receipt")).expect("save placement receipt");
     }
     assert_eq!(observation["fee_quote_id"], quote_id);
     assert_eq!(observation["maximum_platform_fee"], fee_at(max).to_string());

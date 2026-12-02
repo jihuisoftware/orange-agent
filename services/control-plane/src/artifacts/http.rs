@@ -135,6 +135,10 @@ pub fn build_router(
         .route("/api/v1/owners/{owner}/jobs/{job}", get(job_status))
         .route("/api/v1/owners/{owner}/jobs/{job}/events", get(job_events))
         .route(
+            "/api/v1/owners/{owner}/jobs/{job}/placement",
+            get(job_placement),
+        )
+        .route(
             "/api/v1/owners/{owner}/jobs/{job}/attempts",
             get(job_attempts),
         )
@@ -823,6 +827,39 @@ async fn bind_input(
     ))
 }
 
+fn owned_job_path<'a>(
+    owner: &'a str,
+    job: &'a str,
+    query: Option<String>,
+) -> Result<
+    (
+        orange_domain::identity::OwnerId<'a>,
+        orange_domain::identity::JobId<'a>,
+    ),
+    ArtifactError,
+> {
+    if query.is_some_and(|q| !q.is_empty()) {
+        return Err(ArtifactError::Invalid);
+    }
+    use orange_domain::identity::{JobId, OwnerId};
+    let owner = OwnerId::try_from(owner).map_err(|_| ArtifactError::Invalid)?;
+    let job = JobId::try_from(job).map_err(|_| ArtifactError::Invalid)?;
+    Ok((owner, job))
+}
+
+async fn job_placement(
+    State(api): State<Api>,
+    Path((owner, job)): Path<(String, String)>,
+    headers: HeaderMap,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    let (owner, job) = owned_job_path(&owner, &job, query)?;
+    Ok(private(
+        Json(api.store.job_placement(&actor, owner, job).await?).into_response(),
+    ))
+}
+
 async fn job_attempts(
     State(api): State<Api>,
     Path((owner, job)): Path<(String, String)>,
@@ -830,12 +867,7 @@ async fn job_attempts(
     axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Result<Response, Error> {
     let actor = api.identity.artifact_actor(&headers, false).await?;
-    if query.is_some_and(|q| !q.is_empty()) {
-        return Err(ArtifactError::Invalid.into());
-    }
-    use orange_domain::identity::{JobId, OwnerId};
-    let owner = OwnerId::try_from(owner.as_str()).map_err(|_| ArtifactError::Invalid)?;
-    let job = JobId::try_from(job.as_str()).map_err(|_| ArtifactError::Invalid)?;
+    let (owner, job) = owned_job_path(&owner, &job, query)?;
     Ok(private(
         Json(api.store.job_attempts(&actor, owner, job).await?).into_response(),
     ))

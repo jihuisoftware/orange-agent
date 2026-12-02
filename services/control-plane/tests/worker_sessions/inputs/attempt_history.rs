@@ -86,6 +86,24 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
     let other = setup("client-history-other").await;
     let origin = std::env::var("ORANGE_TEST_ATTEMPT_API").expect("standalone API origin");
     let url = format!("{origin}/api/v1/owners/{}/jobs/{}/attempts", f.owner, f.job);
+    let placement = format!(
+        "{origin}/api/v1/owners/{}/jobs/{}/placement",
+        f.owner, f.job
+    );
+    assert_eq!(
+        get(&placement, &f.headers).await,
+        (
+            200,
+            serde_json::json!({"kind":"unspecified","job_id":f.job})
+        )
+    );
+    assert_eq!(get(&placement, &axum::http::HeaderMap::new()).await.0, 401);
+    assert_eq!(
+        get(&format!("{placement}?region_id=jp"), &f.headers)
+            .await
+            .0,
+        422
+    );
     assert!(read(&url, &f).await.attempts.is_empty());
     assert_eq!(get(&url, &axum::http::HeaderMap::new()).await.0, 401);
     assert_eq!(
@@ -103,6 +121,7 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
     .await
     .expect("separate administrator in same organization");
     assert_eq!(get(&url, &other.headers).await.0, 404);
+    assert_eq!(get(&placement, &other.headers).await.0, 404);
     let mut browser = start_browser(&origin, &f, &other).await;
     wait_browser(&mut browser, "watching").await;
     bind(&f).await;
@@ -220,6 +239,7 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
         .execute(f.d.store.pool())
         .await
         .expect("revoke submitter membership");
+    assert_eq!(get(&placement, &f.headers).await.0, 403);
     assert_eq!(get(&url, &f.headers).await.0, 403);
     assert_eq!(get(&url, &other.headers).await.0, 404);
     if let Some((mut child, _control)) = browser {

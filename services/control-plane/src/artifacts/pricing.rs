@@ -324,6 +324,52 @@ impl ArtifactStore {
             placement: r.placement.clone(),
         })
     }
+    pub(super) async fn job_placement(
+        &self,
+        actor: &ArtifactActor,
+        owner: orange_domain::identity::OwnerId<'_>,
+        job: orange_domain::identity::JobId<'_>,
+    ) -> Result<orange_protocol::pricing::JobPlacementReceipt, ArtifactError> {
+        use orange_protocol::pricing::JobPlacementReceipt;
+        let mut tx = self.inner.pool.begin().await?;
+        let job_row = inputs::lock_submitted_job(&mut tx, actor, owner, job).await?;
+        let quote_id: String = job_row.try_get("quote_id")?;
+        let terms = sqlx::query("SELECT q.price_version,q.max_amount,p.placement_model,p.placement_region,p.placement_ceiling
+            FROM quotes q LEFT JOIN quote_execution_plans p USING(quote_id) WHERE q.quote_id=$1 AND q.owner_id=$2")
+            .bind(&quote_id).bind(owner.as_str()).fetch_optional(&mut *tx).await?.ok_or(ArtifactError::Integrity)?;
+        let job_id = job.as_str().to_owned();
+        let result = match (
+            terms.try_get::<Option<String>, _>("placement_model")?,
+            terms.try_get::<Option<String>, _>("placement_region")?,
+            terms.try_get::<Option<i64>, _>("placement_ceiling")?,
+        ) {
+            (None, None, None) => JobPlacementReceipt::Unspecified { job_id },
+            (Some(model_version), Some(region_id), Some(ceiling)) => {
+                let maximum: i64 = terms.try_get("max_amount")?;
+                let placement = TextPlacement {
+                    model_version,
+                    region_id,
+                    max_amount: money(ceiling)?,
+                };
+                if !placement.valid()
+                    || maximum > ceiling
+                    || maximum != job_row.try_get::<i64, _>("reserved")?
+                {
+                    return Err(ArtifactError::Integrity);
+                }
+                JobPlacementReceipt::Bound {
+                    job_id,
+                    quote_id,
+                    price_version: terms.try_get("price_version")?,
+                    placement,
+                    quoted_max_amount: money(maximum)?,
+                }
+            }
+            _ => return Err(ArtifactError::Integrity),
+        };
+        authority::finish(tx, actor).await?;
+        Ok(result)
+    }
     pub(crate) async fn cloud_quote(
         &self,
         actor: &ArtifactActor,

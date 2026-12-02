@@ -273,3 +273,19 @@ pub enum FundingStatus {
     InsufficientBudget,
     InsufficientFunds,
 }
+
+/// Original submitted terms, independent of the supplier's present location or offer.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobPlacementReceipt {
+    Unspecified {
+        job_id: String,
+    },
+    Bound {
+        job_id: String,
+        quote_id: String,
+        price_version: String,
+        placement: TextPlacement,
+        quoted_max_amount: crate::Money,
+    },
+}

@@ -54,17 +54,18 @@ def main():
         if programs:native["ORANGE_PLACEMENT_BIN"]=str(programs.resolve(strict=True))
         with database(private/"database-url","orange_text_placement_") as (_,url):
             evidence=run([sys.executable,"scripts/check-real-worker.py"],dict(native,ORANGE_TEST_DATABASE_URL=url))
+        assert "placement_receipt: same_original_after_retag_and_second_login=true revoked_session_denied=true" in evidence
         receipt,=[json.loads(l.partition("regional_settlement ")[2]) for l in evidence.splitlines() if "regional_settlement {" in l]
         assert receipt["region"]=="jp" and 0<receipt["charged"]<=receipt["reserved_at_submission"]<=receipt["ceiling"]
         assert receipt["remaining_pins"]==0 and receipt["closed_attempts"]==1
-        assert len(set(re.findall(r"^test .*::placement_cases::(\w+) \.\.\. (?:regional_settlement \{[^\n]*\}\n)*ok$",evidence,re.M)))==4
+        assert len(set(re.findall(r"^test .*::placement_cases::(\w+) \.\.\. (?:(?:regional_settlement \{[^\n]*\}|placement_receipt: same_original_after_retag_and_second_login=true revoked_session_denied=true)\n)*ok$",evidence,re.M)))==4
         if args.web_repo:
             web=args.web_repo.resolve(strict=True);app=web/"apps/web"
             for filename,key in (("pricing.schema.json","$defs"),("pricing.openapi.json","paths")):
                 copy=json.loads((web/"docs/contracts"/filename).read_bytes())[key]
                 published=(schema if key=="$defs" else api)[key]
-                required=("TextCapacityQuery","TextCapacityView","TextPlacement","ConstrainedTextQuote") if key=="$defs" else (
-                    "/api/v1/text-capacity","/api/v1/owners/{owner}/constrained-text-quotes")
+                required=("TextCapacityQuery","TextCapacityView","TextPlacement","ConstrainedTextQuote","JobPlacementReceipt") if key=="$defs" else (
+                    "/api/v1/text-capacity","/api/v1/owners/{owner}/constrained-text-quotes","/api/v1/owners/{owner}/jobs/{job}/placement")
                 assert all(copy[name]==published[name] for name in required)
             node=Path.home()/".nvm/versions/node/v22.23.2/bin/node"
             assert subprocess.check_output([node,"--version"],text=True).strip()=="v22.23.2"
@@ -83,7 +84,7 @@ def main():
             for scope in ("personal","team"):
                 result=run(code+(["--team-text"] if scope=="team" else []),env)
                 data,=[json.loads(l)["verified_browser_placement"] for l in result.splitlines() if l.startswith('{"verified_browser_placement"')]
-                assert data["cap"]==1000 and data["region"]=="jp" and data["browser_recovered_original"]
+                assert data["cap"]==1000 and data["region"]=="jp" and data["browser_recovered_original"] and data["fresh_client_receipt"]
                 assert 0<data["actual_charge"]<=data["quoted_max"]<=1000 and data["pins_after_cleanup"]==0
                 directory,=re.findall(r"^Private generated-test evidence: (\.local/web-compute-[a-zA-Z0-9_-]+)$",result,re.M)
                 privacy=json.loads((ROOT/directory/"privacy-boundaries.json").read_bytes())
