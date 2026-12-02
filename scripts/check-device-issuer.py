@@ -226,7 +226,6 @@ def main():
             require(http(origin,"POST",redeem,dict(auth,**{"Idempotency-Key":second}),dict(rb,redemption_id=second))[0]==409,"Token activated a second identity")
             require(sql("SELECT count(*) FROM nodes")=="1" and sql("SELECT count(*) FROM worker_credentials WHERE active")=="1","Wrong authentication effects")
             if args.expire_device:
-                import time
                 expiry=int(issued["expires_unix"])
                 remaining=expiry-time.time()
                 require(0<remaining<=21,"Short-lived leaf failed to become usable within its approved lifetime")
@@ -236,6 +235,10 @@ def main():
                 refused=subprocess.run([programs/"orange-worker","redeem-enrollment",device/"redeem-config.json"],capture_output=True,timeout=10)
                 require(refused.returncode!=0 and not refused.stdout and b"ExpiredCertificate" in refused.stderr,"Expired local recovery did not return expiry")
                 require((receipt.read_bytes(),leaf.read_bytes())==fixed,"Expired recovery mutated confirmed evidence")
+                leaf.unlink()
+                recover=subprocess.run([programs/"orange-worker","redeem-enrollment",device/"redeem-config.json"],capture_output=True,timeout=10)
+                require(recover.returncode!=0 and not recover.stdout and b"ExpiredCertificate" in recover.stderr
+                        and not leaf.exists() and receipt.read_bytes()==fixed[0],"Restart republished an expired leaf")
                 require(http(origin,"POST",redeem,auth,rb)[0]==409,"Expired remote redemption returned a certificate")
                 require(sql("SELECT (SELECT count(*) FROM nodes),(SELECT count(*) FROM worker_credentials),(SELECT count(*) FROM worker_credentials WHERE active AND expires_at>clock_timestamp())")=="1|1|0","Expired recovery created or extended an identity")
                 print("PASS genuine certificate expired on both device and service; original immutable receipt and single node preserved",flush=True)
