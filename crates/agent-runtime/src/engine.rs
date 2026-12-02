@@ -18,6 +18,7 @@ pub(crate) use editing::HistoryAccess;
 pub use editing::{EditingApproval, EditingAuthority, PatchRecoveryOutcome, ResolvedPatchDecision};
 pub use model_observation::ModelObservation;
 mod questions;
+mod verbatim;
 use crate::workspace::creation::CreateFileGrant;
 pub use creation::{AgentAuthority, CreationApproval, CreationRequirement};
 pub use questions::PendingUserQuestion;
@@ -147,7 +148,14 @@ pub struct RunView {
     pub source_references: Vec<crate::skills::SourceReference>,
     pub failure: Option<String>,
 }
+enum SkillStart<'a> {
+    Standard,
+    LocalModel(&'a orange_protocol::local_model::LocalModelIdentity),
+    Verbatim(&'a str),
+}
+
 struct StoredRun {
+    verbatim_read_path: Option<String>,
     skill: Option<crate::skills::BoundSkill>,
     config: RunConfig,
     messages: Vec<Message>,
@@ -259,7 +267,26 @@ impl Journal {
             expected_revision,
             input,
             AgentAuthority::read(grant),
-            None,
+            SkillStart::Standard,
+        )
+    }
+
+    pub fn start_verbatim_source_skill(
+        &mut self,
+        config: &RunConfig,
+        pin: &crate::skills::SkillPin,
+        revision: Option<i64>,
+        input: String,
+        grant: &WorkspaceGrant,
+        path: &str,
+    ) -> Result<RunView, EngineError> {
+        self.start_skill_with_authority(
+            config,
+            pin,
+            revision,
+            input,
+            AgentAuthority::read(grant),
+            SkillStart::Verbatim(path),
         )
     }
 
@@ -281,7 +308,7 @@ impl Journal {
             expected_revision,
             input,
             authority.internal(),
-            None,
+            SkillStart::Standard,
         )
     }
 
@@ -309,7 +336,7 @@ impl Journal {
             expected_revision,
             input,
             authority,
-            Some(model),
+            SkillStart::LocalModel(model),
         )
     }
 
@@ -320,8 +347,13 @@ impl Journal {
         expected_revision: Option<i64>,
         input: String,
         authority: AgentAuthority<'_>,
-        model: Option<&orange_protocol::local_model::LocalModelIdentity>,
+        mode: SkillStart<'_>,
     ) -> Result<RunView, EngineError> {
+        let (model, verbatim) = match mode {
+            SkillStart::Standard => (None, None),
+            SkillStart::LocalModel(identity) => (Some(identity), None),
+            SkillStart::Verbatim(path) => (None, Some(path)),
+        };
         let (template, revision) = self.resolve_skill(&config.owner, pin)?;
         let model_ok = match (template.required_model_profile(), model) {
             (None, _) => true,
@@ -338,7 +370,7 @@ impl Journal {
             authority,
             false,
             1,
-            Some((pin, &template, revision)),
+            Some((pin, &template, revision, verbatim)),
         )
     }
     fn start_agent_protocol(
@@ -348,8 +380,15 @@ impl Journal {
         authority: AgentAuthority<'_>,
         user_questions: bool,
         memory_read_version: u8,
-        skill: Option<(&crate::skills::SkillPin, &crate::skills::SkillTemplate, i64)>,
+        skill: Option<(
+            &crate::skills::SkillPin,
+            &crate::skills::SkillTemplate,
+            i64,
+            Option<&str>,
+        )>,
     ) -> Result<RunView, EngineError> {
+        let verbatim = skill.and_then(|(_, _, _, path)| path);
+        let skill = skill.map(|(p, t, r, _)| (p, t, r));
         if !matches!(memory_read_version, 1 | 2)
             || (memory_read_version == 2 && authority.memories.is_empty())
         {
@@ -379,6 +418,14 @@ impl Journal {
         {
             return Err(EngineError::Invalid);
         }
+        if let Some(path) = verbatim {
+            workspace::components(path, false).map_err(|_| EngineError::Invalid)?;
+            if !skill.is_some_and(|(_, template, _)| {
+                template.requires_sources() && !template.requires_edit_grant()
+            }) {
+                return Err(EngineError::Invalid);
+            }
+        }
         check_grant(config, grant)?;
         self.check_registered_run_root(config, grant)?;
         let creation_binding = if let Some(cap) = creation {
@@ -395,7 +442,7 @@ impl Journal {
         }) {
             return Err(EngineError::Forbidden);
         }
-        let config_json = encode(config)?;
+        let config_json = verbatim::encode_config(config, verbatim)?;
         let config_digest = if memory_read_version == 2 {
             digest(
                 "run-config-memory-discovery-v2",
@@ -441,6 +488,11 @@ impl Journal {
             digest("run-config-interactive-v1", &(config, &messages))?
         } else {
             digest("run-config-v1", &(config, &messages))?
+        };
+        let config_digest = if let Some(path) = verbatim {
+            digest("run-config-verbatim-v1", &(&config_digest, path))?
+        } else {
+            config_digest
         };
         let config_digest = match skill {
             Some((pin, _, _)) => digest("run-config-skill-v1", &(&config_digest, pin))?,
@@ -597,9 +649,11 @@ impl Journal {
         let row:Option<StoredRunRow>=self.connection.query_row("SELECT config,messages,phase,invocations,steps,active_invocation,COALESCE((SELECT user_questions FROM runtime_capabilities c WHERE c.run_id=runtime_runs.run_id),0) FROM runtime_runs JOIN runs USING(run_id) WHERE run_id=? AND owner=?",params![run,owner],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional()?;
         let (config, messages, phase, invocations, steps, active, user_questions) =
             row.ok_or(EngineError::Forbidden)?;
+        let (config, verbatim_read_path) = verbatim::decode_config(&config)?;
         Ok(StoredRun {
+            verbatim_read_path,
             skill: crate::skills::for_run(&self.connection, run)?,
-            config: serde_json::from_str(&config).map_err(|_| EngineError::Invalid)?,
+            config,
             messages: serde_json::from_str(&messages).map_err(|_| EngineError::Invalid)?,
             phase,
             invocations,
@@ -1044,7 +1098,16 @@ impl Journal {
             self.stop_agent(run, "limited", "deadline")?;
             return self.agent_view(owner, run);
         }
-        let catalog = contracts::current(&stored)?;
+        let mut catalog = contracts::current(&stored)?;
+        let quote = verbatim::source(
+            &self.connection,
+            &stored.config.run_id,
+            stored.verbatim_read_path.as_deref(),
+        )?;
+        if quote.is_some() {
+            catalog = crate::catalog::ToolCatalog::new(Vec::new())
+                .map_err(|_| EngineError::RecoveryRequired)?;
+        }
         let mut request = make_request_mode(
             &stored.config,
             &invocation,
@@ -1061,6 +1124,9 @@ impl Journal {
             request.tools = catalog
                 .definitions()
                 .map_err(|_| EngineError::RecoveryRequired)?;
+        }
+        if let (Some(source), Some(path)) = (&quote, &stored.verbatim_read_path) {
+            verbatim::prepare(&mut request, path, source)?;
         }
         if request.validate().is_err() {
             self.stop_agent(run, "limited", "context_budget")?;
@@ -1343,6 +1409,22 @@ impl Journal {
                 .as_ref()
                 .is_some_and(|s| s.template.requires_sources())
             && crate::skills::source_references(&tx, &c.run_id)?.is_empty();
+        let expected = if done && stored.verbatim_read_path.is_some() {
+            verbatim::source(&tx, &c.run_id, stored.verbatim_read_path.as_deref())?
+        } else {
+            None
+        };
+        let quote_missing = done && stored.verbatim_read_path.is_some() && expected.is_none();
+        let misquoted = expected
+            .as_ref()
+            .is_some_and(|source| !verbatim::contains_quote(&candidate.text, source));
+        if misquoted {
+            messages.push(Message::plain(Role::User,"The proposed quotation did not match the authorized read. Check every character against the tool result.".into()));
+            tx.execute(
+                "INSERT INTO events(run_id,kind) VALUES(?,'model.quotation_mismatch')",
+                [&c.run_id],
+            )?;
+        }
         let missing_patch = done && stored.skill.as_ref().is_some_and(|s|s.template.requires_edit_grant())
             && !tx.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE run_id=? AND state='succeeded' AND context_applied=1 AND json_extract(request_json,'$.tool')='apply_patch')", [&c.run_id], |r|r.get::<_,bool>(0))?;
         tx.execute(
@@ -1350,11 +1432,13 @@ impl Journal {
             [invocation],
         )?;
         tx.execute(
-            "UPDATE runtime_runs SET messages=?,phase=?,final_text=?,failure=? WHERE run_id=?",
+            "UPDATE runtime_runs SET messages=?,phase=?,final_text=?,failure=?,active_invocation=CASE WHEN ? THEN NULL ELSE active_invocation END WHERE run_id=?",
             params![
                 encode(&messages)?,
-                if missing_source || missing_patch {
+                if missing_source || missing_patch || quote_missing {
                     "failed"
+                } else if misquoted {
+                    "ready"
                 } else if done {
                     "completed"
                 } else if question.is_some() {
@@ -1362,16 +1446,19 @@ impl Journal {
                 } else {
                     "tools_pending"
                 },
-                if done && !missing_source && !missing_patch {
+                if done && !missing_source && !missing_patch && !quote_missing && !misquoted {
                     Some(&candidate.text)
                 } else {
                     None
                 },
-                if missing_patch {
+                if quote_missing {
+                    Some("complete_verbatim_read_required")
+                } else if missing_patch {
                     Some("skill_patch_required")
                 } else {
                     missing_source.then_some("skill_source_required")
                 },
+                misquoted,
                 c.run_id
             ],
         )?;

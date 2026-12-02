@@ -33,6 +33,8 @@ struct Config {
     context_tokens: u32,
     prompt: String,
     #[serde(default)]
+    verbatim_read_path: Option<String>,
+    #[serde(default)]
     skill: Option<orange_agent_runtime::skills::SkillPin>,
     #[serde(default)]
     skill_activation_revision: Option<i64>,
@@ -525,6 +527,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Activation revision requires a skill pin".into());
     }
     let view = match command {
+        "start" if config.verbatim_read_path.is_some() => journal.start_verbatim_source_skill(
+            &config.run,
+            config
+                .skill
+                .as_ref()
+                .ok_or("source-grounded skill required")?,
+            config.skill_activation_revision,
+            config.prompt,
+            &grant,
+            config
+                .verbatim_read_path
+                .as_deref()
+                .ok_or("source path required")?,
+        )?,
         #[cfg(target_vendor = "apple")]
         "start"
             if config
