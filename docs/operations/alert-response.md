@@ -21,3 +21,13 @@
 ## 控制面观测不可用
 
 **负责角色为平台运维。** `OrangeControlObserverDown` 表示配置的采集目标持续一分钟抓取失败。核对本机 Admin 进程、独立监听端口、`/metrics/operations` 及业务端口的 `/livez`、`/readyz`。区分数据库不可达、查询超时、并发采集和服务退出。暂停依赖完整数据的发布或切换，恢复连接后复查就绪状态、采集时间及连续成功样本。未配置采集目标时此规则没有输入，验收环境应核对 Targets 页面中实际注册的目标数。
+
+## 在开发环境复现
+
+使用本平台的 `config/operations-prometheus.lock.json` 选取匹配操作系统与架构的发行文件。将原始压缩包保存到 `.local/operations-prometheus/upstream.tar.gz`，也可通过 `--tool-archive` 指定位置。检查程序先核对文件长度和完整 SHA-256，再在私有临时目录运行所需工具。
+
+- `python3.12 scripts/check-operations-alerts.py` 运行 4 条规则的阈值、恢复和采集目标隔离用例。
+- `python3.12 scripts/check-operations-alerts.py --live` 使用真实 Admin、PostgreSQL 与 Prometheus。它在专属临时库设置已知状态，等待告警触发，并验证消除积压之后告警清除。
+- `python3.12 scripts/check-operations-alerts.py --incident-sources` 通过开发商户的账单扫描产生差异，向测试端点重复投递同一份签名通知，并在 mTLS 通道上丢弃尚未读取的启动回执。演练验证生产代码写入的差异 case、单一待处理通知、未知尝试和原冻结，再断开专属临时库。恢复后验证采集器重新可用，账本、工作队列和未解决事件保留原状。
+
+后两个命令需要可用的本地开发数据库、已启动的开发身份环境、固定源码对应的本地平台归档或显式的 `--bin-directory`。每个命令只对自己创建的临时库实施断连。告警等待时间按交付规则实际经过，整轮通常需要数分钟。

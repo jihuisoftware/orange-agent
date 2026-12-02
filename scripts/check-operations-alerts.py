@@ -57,7 +57,9 @@ def vectors(case):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tool-archive",type=Path)
-    parser.add_argument("--live",action="store_true")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--live",action="store_true")
+    mode.add_argument("--incident-sources",action="store_true")
     parser.add_argument("--environment",type=Path,default=ROOT/".local")
     parser.add_argument("--bin-directory",type=Path,help="Source-built API binaries for development verification")
     parser.add_argument("--installed",type=Path,help="Verified orange-platform installation directory")
@@ -67,7 +69,7 @@ def main():
     monitoring=release/"monitoring" if args.installed else ROOT/"distribution/platform/monitoring"
     with tempfile.TemporaryDirectory(prefix="orange-alert-rules-") as directory:
         tmp=Path(directory)
-        tools=("promtool","prometheus") if args.live else ("promtool",)
+        tools=("promtool","prometheus") if args.live or args.incident_sources else ("promtool",)
         tool_archive=args.tool_archive or args.environment/"operations-prometheus"/"upstream.tar.gz"
         lock=checked_tools(tool_archive,tmp,tools)
         for name in ("prometheus.local.yml","operations.rules.yml"):shutil.copy2(monitoring/name,tmp/name)
@@ -78,6 +80,10 @@ def main():
         (tmp/"test.yml").write_text(json.dumps(tests))
         for action in (["check","config","prometheus.local.yml"],["check","rules","operations.rules.yml"],["test","rules","test.yml"]):
             subprocess.run([tmp/"promtool",*action],cwd=tmp,check=True,timeout=60)
+        if args.incident_sources:
+            from operations_incident_sources import run
+            api_dir=release/"bin" if args.installed else args.bin_directory
+            run(tmp/"prometheus",monitoring,api_dir,args.environment.resolve(strict=True))
         if args.live:
             cmd=[sys.executable,ROOT/"scripts/check-api-readiness.py","--operations","--environment",args.environment.resolve(),
                  "--prometheus",tmp/"prometheus","--monitoring",monitoring]

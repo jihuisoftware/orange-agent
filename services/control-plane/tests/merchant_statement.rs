@@ -29,6 +29,8 @@ use std::{
 use tokio::sync::Notify;
 use tower::ServiceExt;
 use uuid::Uuid;
+#[path = "support/payment_webhook.rs"]
+mod payment_webhook;
 const MERCHANT: &str = "acct_statement_fixture";
 struct Remote {
     start: i64,
@@ -505,6 +507,34 @@ async fn bounded_merchant_scan_survives_lost_claim_partial_failure_and_overlappi
         .0,
         403
     );
+    if std::env::var("ORANGE_INCIDENT_SOURCE_DRILL").as_deref() == Ok("1") {
+        let (session,order): (String,String) = sqlx::query_as(
+            "SELECT session_id,order_id FROM test_credit_fulfillments WHERE owner_id=$1 ORDER BY order_id LIMIT 1",
+        ).bind(&owner).fetch_one(db.pool()).await.expect("original merchant session");
+        let event = json!({"id":"evt_orange_incident_drill","object":"event","account":MERCHANT,
+            "livemode":false,"type":"checkout.session.completed","data":{"object":{"id":session,"object":"checkout.session","metadata":{"orange_order_id":order}}}});
+        let before = proof(&db, &owner).await;
+        let router = api.router();
+        let ts = time::OffsetDateTime::now_utc().unix_timestamp();
+        for _ in 0..2 {
+            assert_eq!(
+                payment_webhook::webhook(
+                    &router,
+                    &event,
+                    "whsec_local_statement_fixture_only",
+                    ts,
+                    false
+                )
+                .await,
+                204
+            );
+        }
+        let queued: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM test_stripe_work WHERE merchant_id=$1 AND event_id='evt_orange_incident_drill' AND result IS NULL",
+        ).bind(MERCHANT).fetch_one(db.pool()).await.expect("deduplicated work item");
+        assert_eq!(queued, 1);
+        assert_eq!(proof(&db, &owner).await, before);
+    }
     let _ = end.send(());
     server.await.expect("merchant joined");
 }

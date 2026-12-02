@@ -74,8 +74,16 @@ def drill(program, monitoring, request, observer, set_available, clear_fixtures,
                     wait(lambda:(current_alerts() or {}).get("OrangeControlObserverDown")=="firing",125,"observer_outage_firing")
                 finally:
                     set_available(True)
-                clear_fixtures()
-                wait(lambda:vector('up{job="orange-admin-operations"}')==1 and
+                if clear_fixtures is None:
+                    wait(lambda:vector('up{job="orange-admin-operations"}')==1 and
+                         vector('orange_platform_unknown_attempts')==1 and
+                         vector('orange_platform_due_checkout_events')==1 and
+                         (vector('orange_platform_unresolved_reconciliation_cases') or 0)>=1 and
+                         (states:=current_alerts()) is not None and "OrangeControlObserverDown" not in states,
+                         95,"healthy_scrape_with_unresolved_incidents_retained")
+                else:
+                    clear_fixtures()
+                    wait(lambda:vector('up{job="orange-admin-operations"}')==1 and
                      vector('orange_platform_unknown_attempts + orange_platform_due_checkout_events + orange_platform_unresolved_reconciliation_cases')==0
                      and current_alerts()=={},95,"healthy_scrape_and_alerts_cleared")
             finally:
@@ -83,4 +91,4 @@ def drill(program, monitoring, request, observer, set_available, clear_fixtures,
                     child.send_signal(signal.SIGTERM)
                     try:child.wait(timeout=12)
                     except subprocess.TimeoutExpired:child.kill();child.wait();raise
-    print(json.dumps({"live_rules":4,"database_outage":True,"local_alert_api":True,"case_lease_checkout_inputs":"seeded"},sort_keys=True),flush=True)
+    print(json.dumps({"live_rules":4,"database_outage":True,"local_alert_api":True,"case_lease_checkout_inputs":"seeded" if clear_fixtures is not None else "statement_scan_transport_loss_signed_webhook"},sort_keys=True),flush=True)

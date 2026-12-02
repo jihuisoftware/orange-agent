@@ -102,6 +102,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         command+=['rejected_capability_offers_do_not_rotate_the_current_device_session','--','--exact']
     elif environment.get('ORANGE_REAL_WORKER_PROFILE') and environment.get('ORANGE_UNAVAILABLE_RENEWAL_TEST'):
         command+=['actual_lost_renewal_response_stops_owned_cpu_before_any_result_is_published']
+    elif environment.get('ORANGE_INCIDENT_SOURCE_DRILL'):
+        command+=['execution_cases::execution_lost_start_reply_and_reconnect_never_replay_or_release','--','--exact']
     elif environment.get('ORANGE_EXECUTION_BARRIER_TESTS'):
         command+=['execution_cases::','--','--test-threads=1']
     elif environment.get('ORANGE_JOB_SOCKET_TEST'):
@@ -153,6 +155,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         if not passed:raise SystemExit('No actual selected Worker tests passed; refusing an empty-filter success')
     subprocess.run([str(cargo),'build','-p','orange-control-plane','--bin','orange-worker-gateway','--locked'],cwd=ROOT,env=environment,check=True)
 if environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY"):print("PASS real historical gateway control session across migration from schema "+historical_only)
+elif environment.get('ORANGE_INCIDENT_SOURCE_DRILL'):print('PASS actual lost mTLS start reply, retained single grant, no released hold or replay')
 elif environment.get('ORANGE_SUBMIT_CRASH_TEST'):print('PASS HTTP submission fault injection, committed reservation replay and durable queue recovery')
 elif environment.get('ORANGE_SIX_JOURNEY_TEST'):print('PASS six product journeys on the local CPU marketplace; isolated merchant and enrollment fixtures')
 elif environment.get('ORANGE_AUDIO_GRANT_TESTS'):print('PASS bounded ASR input grants, real authenticated range reads and revocation')

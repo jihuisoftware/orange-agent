@@ -14,13 +14,15 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
-use hmac::{Hmac, KeyInit, Mac};
+#[path = "support/payment_webhook.rs"]
+mod payment_webhook;
 use merchant::{MERCHANT, Provider, SIGNING, config};
 use orange_control_plane::{
     auth::users::{UserIdentity, UserOidcConfig},
     payments::{Payments, Sandbox},
     store::Store,
 };
+use payment_webhook::webhook;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, atomic::Ordering};
@@ -83,25 +85,6 @@ async fn user(
     .expect("JSON response");
     assert_eq!(code, status, "{url}: {v}");
     v
-}
-async fn webhook(app: &Router, event: &Value, key: &str, t: i64, alter: bool) -> u16 {
-    let bytes = event.to_string();
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("fixture HMAC");
-    mac.update(format!("{t}.{bytes}").as_bytes());
-    let tag = hex::encode(mac.finalize().into_bytes());
-    app.clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/v1/payment-events/stripe-test")
-                .header("stripe-signature", format!("t={t},v1={tag}"))
-                .body(Body::from(if alter { bytes + " " } else { bytes }))
-                .expect("signed event request"),
-        )
-        .await
-        .expect("webhook router")
-        .status()
-        .as_u16()
 }
 async fn wallet(db: &Store, owner: &str) -> (i64, i64, i64) {
     sqlx::query_as("SELECT gift,earned,purchased FROM wallets WHERE owner_id=$1")
