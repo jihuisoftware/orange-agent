@@ -315,6 +315,7 @@ impl ExecutionRecord {
     pub(crate) fn ack(&self) -> Result<worker::Acknowledge, ExecutionJournalError> {
         let grant = self.grant.as_ref().ok_or(ExecutionJournalError::Stale)?;
         let a = worker::Acknowledge {
+            transient_capacity: false,
             command_id: self.command_id.clone(),
             payload_digest: self.assignment.payload_digest.clone(),
             lease: self.assignment.lease.clone(),
@@ -520,7 +521,7 @@ mod tests {
         let a = assignment();
         j.receive(&identity(1), &a).expect("receive");
         let view = j
-            .reject(&identity(1), &a.command_id, RejectionKind::Resource)
+            .reject(&identity(1), &a.command_id, RejectionKind::Resource, false)
             .expect("persist negative");
         assert!(view.receipt_id.is_none());
         assert!(j.reserve(&identity(1), &a.command_id, &grant()).is_err());
@@ -586,7 +587,7 @@ mod tests {
         j.receive(&identity(1), &a).expect("receive");
         j.connection.execute_batch("CREATE TEMP TRIGGER rejection_fault BEFORE INSERT ON execution_rejections BEGIN SELECT RAISE(ABORT,'explicit disk fault'); END;").expect("fault");
         assert!(
-            j.reject(&identity(1), &a.command_id, RejectionKind::Protocol)
+            j.reject(&identity(1), &a.command_id, RejectionKind::Protocol, false)
                 .is_err()
         );
         assert!(j.rejected_ack(&identity(1), &a.command_id).is_err());
@@ -603,7 +604,7 @@ mod tests {
         j.reserve(&identity(1), &a.command_id, &grant())
             .expect("positive reservation fixture");
         assert!(
-            j.reject(&identity(1), &a.command_id, RejectionKind::Resource)
+            j.reject(&identity(1), &a.command_id, RejectionKind::Resource, false)
                 .is_err(),
             "cannot change a potentially reserved command into ordinary rejection"
         );

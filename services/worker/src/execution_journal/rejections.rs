@@ -74,6 +74,7 @@ impl ExecutionJournal {
         identity: &ControlIdentity,
         command: &str,
         kind: RejectionKind,
+        transient_capacity: bool,
     ) -> Result<RejectionView, ExecutionJournalError> {
         self.current(identity)?;
         let record = self.record(command)?.ok_or(ExecutionJournalError::Stale)?;
@@ -84,6 +85,7 @@ impl ExecutionJournal {
             return Err(ExecutionJournalError::Stale);
         }
         let ack = worker::Acknowledge {
+            transient_capacity,
             command_id: record.command_id.clone(),
             payload_digest: record.assignment.payload_digest.clone(),
             lease: record.assignment.lease.clone(),

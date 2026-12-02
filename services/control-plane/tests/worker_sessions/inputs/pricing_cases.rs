@@ -223,6 +223,7 @@ async fn execute_header(
         session_id: connection.identity().session_id.clone(),
         upload_id: Uuid::new_v4().to_string(),
         accepted: Some(worker::Acknowledge {
+            transient_capacity: false,
             command_id: record.command_id,
             payload_digest: a.payload_digest,
             lease: a.lease,

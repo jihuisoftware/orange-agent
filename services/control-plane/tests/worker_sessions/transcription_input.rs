@@ -1342,6 +1342,7 @@ async fn run_for(mode: Scenario, participants: Option<Participants>) {
         let recorded=sqlx::query("SELECT execution_journal_id,broker_grant_id,broker_epoch,slot_generation FROM worker_execution_attempts WHERE command_id=$1")
             .bind(&record.command_id).fetch_one(db.pool()).await.expect("actual accepted ACK identity");
         let ack = worker::Acknowledge {
+            transient_capacity: false,
             command_id: record.command_id.clone(),
             payload_digest: assignment.payload_digest.clone(),
             lease: assignment.lease.clone(),

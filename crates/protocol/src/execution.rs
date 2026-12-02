@@ -235,14 +235,40 @@ pub fn acknowledge_digest(
         }
         worker::AckResult::AckUnspecified => return None,
     }
-    request_digest("worker.ack.v1", &json!({"command_id":a.command_id,"payload_digest":a.payload_digest,
+    let mut body = json!({"command_id":a.command_id,"payload_digest":a.payload_digest,
         "result":a.result, "execution_journal_id":a.execution_journal_id,"broker_grant_id":a.broker_grant_id,
-        "broker_epoch":a.broker_epoch.to_string(),"slot_generation":a.slot_generation.to_string()})).ok()
+        "broker_epoch":a.broker_epoch.to_string(),"slot_generation":a.slot_generation.to_string()});
+    if a.transient_capacity {
+        if a.result != worker::AckResult::ResourceRejected as i32 {
+            return None;
+        }
+        body["transient_capacity"] = json!(true);
+    }
+    request_digest("worker.ack.v1", &body).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_an_explicit_resource_refusal_can_bind_a_capacity_retry_hint() {
+        let offer = assignment();
+        let mut ack = worker::Acknowledge {
+            command_id: offer.command_id.clone(),
+            payload_digest: offer.payload_digest.clone(),
+            lease: offer.lease.clone(),
+            result: worker::AckResult::ResourceRejected as i32,
+            ..Default::default()
+        };
+        let legacy = acknowledge_digest(&ack, &offer).expect("original negative ACK");
+        ack.transient_capacity = true;
+        assert_ne!(
+            acknowledge_digest(&ack, &offer).expect("typed busy response"),
+            legacy
+        );
+        ack.result = worker::AckResult::ProtocolRejected as i32;
+        assert!(acknowledge_digest(&ack, &offer).is_none());
+    }
     fn assignment() -> worker::Assignment {
         let mut a = worker::Assignment {
             command_id: "command".into(),
@@ -332,6 +358,7 @@ mod tests {
     fn accepted_ack_needs_exact_lease_and_local_journal_grant_identity() {
         let a = assignment();
         let ack = worker::Acknowledge {
+            transient_capacity: false,
             command_id: a.command_id.clone(),
             payload_digest: a.payload_digest.clone(),
             lease: a.lease.clone(),
@@ -395,6 +422,7 @@ mod tests {
             sequence: 9_007_199_254_740_993,
             supervisor_instance_id: "supervisor".into(),
             accepted: Some(worker::Acknowledge {
+                transient_capacity: false,
                 command_id: a.command_id.clone(),
                 payload_digest: a.payload_digest.clone(),
                 lease: a.lease.clone(),
@@ -431,6 +459,7 @@ mod tests {
             session_id: a.session_id.clone(),
             upload_id: "upload".into(),
             accepted: Some(worker::Acknowledge {
+                transient_capacity: false,
                 command_id: a.command_id.clone(),
                 payload_digest: a.payload_digest.clone(),
                 lease: a.lease.clone(),

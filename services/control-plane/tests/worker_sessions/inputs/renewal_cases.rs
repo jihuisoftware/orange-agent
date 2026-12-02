@@ -31,6 +31,7 @@ async fn started(
         sequence: 1,
         supervisor_instance_id: grant.supervisor_instance.clone(),
         accepted: Some(worker::Acknowledge {
+            transient_capacity: false,
             command_id: record.command_id.clone(),
             payload_digest: a.payload_digest,
             lease: a.lease,

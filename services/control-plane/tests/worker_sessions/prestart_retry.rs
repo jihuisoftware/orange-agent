@@ -138,6 +138,7 @@ async fn reject(
     reason: worker::AckResult,
 ) -> worker::Acknowledge {
     let negative = worker::Acknowledge {
+        transient_capacity: reason == worker::AckResult::ResourceRejected,
         command_id: a.command_id.clone(),
         payload_digest: a.payload_digest.clone(),
         lease: a.lease.clone(),
@@ -405,13 +406,18 @@ async fn upgrading_a_live_schema90_session_never_reclassifies_a_historical_negat
     let server = Running::start(&d.store).await;
     let (sender, mut stream) = negotiated(&d, &server).await;
     let first = offer(&mut stream).await;
-    let negative = reject(
-        &sender,
-        &mut stream,
-        &first,
-        worker::AckResult::ResourceRejected,
-    )
-    .await;
+    let negative = worker::Acknowledge {
+        command_id: first.command_id.clone(),
+        payload_digest: first.payload_digest.clone(),
+        lease: first.lease.clone(),
+        result: worker::AckResult::ResourceRejected as i32,
+        ..Default::default()
+    };
+    send(&sender, &negative).await;
+    assert!(matches!(
+        next_frame(&mut stream).await,
+        server_frame::Body::RejectionReceipt(_)
+    ));
     let original: (String, String) = sqlx::query_as(
         "SELECT rejection_receipt_id,ack_digest FROM worker_execution_attempts WHERE job_id=$1",
     )
@@ -443,6 +449,13 @@ async fn upgrading_a_live_schema90_session_never_reclassifies_a_historical_negat
         d.store.job(&d.owner, &job).await.unwrap().settlement_state,
         "pending"
     );
+    let mut changed = negative;
+    changed.transient_capacity = true;
+    send(&sender, &changed).await;
+    refused(&mut stream).await;
+    let count:i64=sqlx::query_scalar("SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1 AND prestart_outcome IS NOT NULL")
+        .bind(&job).fetch_one(d.store.pool()).await.unwrap();
+    assert_eq!(count, 0);
     drop(sender);
     drop(stream);
     server.stop().await;

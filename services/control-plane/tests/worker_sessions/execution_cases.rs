@@ -78,6 +78,7 @@ pub(super) async fn assignment(stream: &mut Streaming<worker::ServerFrame>) -> w
 }
 pub(super) fn ack(a: &worker::Assignment) -> worker::Acknowledge {
     worker::Acknowledge {
+        transient_capacity: false,
         command_id: a.command_id.clone(),
         payload_digest: a.payload_digest.clone(),
         lease: a.lease.clone(),

@@ -65,6 +65,7 @@ pub(super) async fn setup_cleanup(
         .expect("confirm");
     let a = assignment(&f).await;
     let ack = worker::Acknowledge {
+        transient_capacity: false,
         command_id: record.command_id,
         payload_digest: a.payload_digest.clone(),
         lease: a.lease.clone(),

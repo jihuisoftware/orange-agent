@@ -54,24 +54,25 @@ impl ControlConnection {
         {
             return Err(ControlError::Stale);
         }
-        let kind = match broker.reserve_assignment(supervisor, device, &record.assignment) {
-            Ok(grant) => {
-                journal
-                    .reserve(self.identity(), command, &grant)
-                    .map_err(|_| ControlError::Unavailable)?;
-                return Ok(ExecutionPreparation::Reserved(grant));
-            }
-            Err(BrokerError::ProfileRejected) => RejectionKind::Protocol,
-            Err(
-                BrokerError::Occupied
-                | BrokerError::RemoteDisabled
-                | BrokerError::PlatformBlocked
-                | BrokerError::RecoveryRequired,
-            ) => RejectionKind::Resource,
-            Err(_) => return Err(ControlError::Unavailable),
-        };
+        let (kind, transient_capacity) =
+            match broker.reserve_assignment(supervisor, device, &record.assignment) {
+                Ok(grant) => {
+                    journal
+                        .reserve(self.identity(), command, &grant)
+                        .map_err(|_| ControlError::Unavailable)?;
+                    return Ok(ExecutionPreparation::Reserved(grant));
+                }
+                Err(BrokerError::ProfileRejected) => (RejectionKind::Protocol, false),
+                Err(BrokerError::Occupied) => (RejectionKind::Resource, self.busy_retry_supported),
+                Err(
+                    BrokerError::RemoteDisabled
+                    | BrokerError::PlatformBlocked
+                    | BrokerError::RecoveryRequired,
+                ) => (RejectionKind::Resource, false),
+                Err(_) => return Err(ControlError::Unavailable),
+            };
         let decision = journal
-            .reject(self.identity(), command, kind)
+            .reject(self.identity(), command, kind, transient_capacity)
             .map_err(|_| ControlError::Unavailable)?;
         Ok(ExecutionPreparation::Rejected(decision))
     }

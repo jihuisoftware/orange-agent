@@ -156,6 +156,7 @@ fn output_error(error: crate::artifacts::ArtifactError) -> Status {
 fn welcome(s: &DeviceSession) -> worker::ServerFrame {
     worker::ServerFrame {
         body: Some(server_frame::Body::Welcome(worker::Welcome {
+            busy_retry_supported: s.rejection_receipts_version == 1,
             session_id: s.session_id.clone(),
             connection_epoch: s.connection_epoch as u64,
             protocol_version: 1,

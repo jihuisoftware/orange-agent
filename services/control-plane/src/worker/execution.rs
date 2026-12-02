@@ -475,6 +475,9 @@ impl WorkerSessionStore {
         if a.transcription_input != audio {
             return Err(SessionError::Stale);
         }
+        if ack.transient_capacity && s.rejection_receipts_version != 1 {
+            return Err(SessionError::Invalid);
+        }
         let digest = acknowledge_digest(ack, &a).ok_or(SessionError::Invalid)?;
         let previous: Option<String> = row.try_get("ack_digest")?;
         let start_budget: Option<i64> = if ack.result == worker::AckResult::Accepted as i32 {
@@ -572,6 +575,8 @@ impl WorkerSessionStore {
         } else {
             let receipt = super::rejections::receipt_in(&mut tx, s, ack).await?;
             if fresh_ack
+                && (ack.transient_capacity
+                    || ack.result == worker::AckResult::ProtocolRejected as i32)
                 && s.rejection_receipts_version == 1
                 && plan.try_get::<&str, _>("purpose")? != "transcription"
                 && row

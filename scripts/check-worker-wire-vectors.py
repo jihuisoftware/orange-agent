@@ -45,6 +45,19 @@ def main():
         old, new = seen["floor-"+message], seen["current-"+message]
         if old["floor"] != old["current"] or new["floor"] != old["floor"] or new["current"] == old["current"]:
             raise ValueError(f"Additive {message} fields affected the legacy peer or were lost by the current peer")
+    for message,old,hint in [
+        ("Acknowledge",'command_id: "capacity-1" result: RESOURCE_REJECTED',"transient_capacity"),
+        ("Welcome",'session_id: "test-session" protocol_version: 1',"busy_retry_supported"),
+    ]:
+        baseline=transcode("floor","encode",message,old.encode())
+        assert transcode("current","encode",message,old.encode())==baseline
+        assert hint.encode() not in transcode("current","decode",message,baseline)
+        marked=transcode("current","encode",message,(old+" "+hint+": true").encode())
+        assert hint.encode()+b": true" in transcode("current","decode",message,marked)
+        received=transcode("floor","decode",message,marked).decode()
+        known="\n".join(line for line in received.splitlines() if not re.match(r"^\s*\d+:",line))
+        assert transcode("floor","encode",message,known.encode())==baseline
+    print("PASS explicit busy-retry offer and ACK remain additive for the minimum v1 reader")
     print("PASS pinned historical and current Protobuf peer projections and exact wire bytes")
 
 

@@ -14,6 +14,7 @@ async fn negative_ack(
             .expect("original command fixture");
     let a = worker::Assignment::decode(bytes.as_slice()).expect("stored Assignment");
     worker::Acknowledge {
+        transient_capacity: false,
         command_id: a.command_id,
         payload_digest: a.payload_digest,
         lease: a.lease,
@@ -67,6 +68,14 @@ async fn resource_rejection_is_durable_confirmed_and_preserves_local_holder() {
         .await
         .expect("durable server receipt");
     assert!(receipt.receipt_id.is_some());
+    let disposition: Option<String> = sqlx::query_scalar(
+        "SELECT prestart_outcome FROM worker_execution_attempts WHERE command_id=$1",
+    )
+    .bind(&a.command_id)
+    .fetch_one(f.d.store.pool())
+    .await
+    .expect("classified rejection");
+    assert_eq!(disposition.as_deref(), Some("retry_capacity"));
     assert_eq!(
         f.connection
             .send_rejection(&mut f.journal, &a.command_id)
@@ -541,5 +550,44 @@ async fn legacy_rejection_backfill_requires_the_exact_original_ack_digest() {
     .expect("historical query has no new Job event");
     assert_eq!(outbox, 0);
     connection.close();
+    f.server.stop().await;
+}
+
+#[tokio::test]
+async fn sharing_disabled_remains_a_negative_receipt_without_capacity_retry_permission() {
+    let mut f = setup_mode("client-zz", true, true).await;
+    let a = receive(&mut f).await;
+    f.broker
+        .set_remote_allowed(false)
+        .expect("withdraw local sharing");
+    let outcome = f
+        .connection
+        .prepare_execution(
+            &mut f.journal,
+            &mut f.broker,
+            &f.supervisor,
+            "cpu-fixture",
+            &a.command_id,
+        )
+        .expect("known local refusal");
+    assert!(matches!(outcome, ExecutionPreparation::Rejected(_)));
+    let receipt = f
+        .connection
+        .send_rejection(&mut f.journal, &a.command_id)
+        .await
+        .expect("confirmed decision");
+    assert!(receipt.receipt_id.is_some());
+    let facts:(String,Option<String>,Option<i32>)=sqlx::query_as("SELECT state,prestart_outcome,rejection_result FROM worker_execution_attempts WHERE command_id=$1")
+        .bind(&a.command_id).fetch_one(f.d.store.pool()).await.unwrap();
+    assert_eq!(
+        facts,
+        (
+            "rejected".into(),
+            None,
+            Some(worker::AckResult::ResourceRejected as i32)
+        )
+    );
+    assert_eq!(rejected_events(&f.d, &f.job, "start.granted").await, 0);
+    f.connection.close();
     f.server.stop().await;
 }
