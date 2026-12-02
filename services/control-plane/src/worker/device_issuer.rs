@@ -35,9 +35,15 @@ struct Config {
     region_id: String,
     ca_certificate_file: PathBuf,
     ca_key_file: PathBuf,
+    #[serde(default = "default_leaf_lifetime")]
+    leaf_lifetime_seconds: u32,
     ca_certificate_sha256: String,
 }
+fn default_leaf_lifetime() -> u32 {
+    86400
+}
 struct Signer {
+    leaf_lifetime_seconds: u32,
     issuer: Issuer<'static, KeyPair>,
     start: i64,
     end: i64,
@@ -66,6 +72,7 @@ impl Signer {
             serde_json::from_slice(&read_private(path)?).map_err(|_| Error::Configuration)?;
         if c.version != 1
             || c.environment != "development"
+            || !(1..=86400).contains(&c.leaf_lifetime_seconds)
             || !orange_protocol::valid_id(&c.region_id)
             || !orange_protocol::valid_digest(&c.ca_certificate_sha256)
         {
@@ -107,6 +114,7 @@ impl Signer {
             root: c.ca_certificate_sha256,
             public_key_digest: hex::encode(Sha256::digest(ca.public_key().raw)),
             region: c.region_id,
+            leaf_lifetime_seconds: c.leaf_lifetime_seconds,
         })
     }
     fn make(
@@ -121,7 +129,7 @@ impl Signer {
             return Err(Error::Issuer);
         }
         let start = self.start.max(now - 60);
-        let end = self.end.min(now + 86400);
+        let end = self.end.min(now + i64::from(self.leaf_lifetime_seconds));
         let mut params = CertificateParams::new(Vec::<String>::new()).map_err(|_| Error::Issuer)?;
         params.distinguished_name = DistinguishedName::new();
         params.distinguished_name.push(

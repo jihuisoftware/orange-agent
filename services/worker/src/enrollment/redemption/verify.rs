@@ -99,6 +99,17 @@ pub(super) fn leaf(
     {
         return Err(Error::Certificate);
     }
+    let expiry = u64::try_from(end).map_err(|_| Error::Certificate)?;
+    let now = UnixTime::now();
+    let expired = now.as_secs() >= expiry;
+    // Only report expiry for an otherwise authentic leaf. No expired receipt is installed.
+    let verification_time = if expired {
+        UnixTime::since_unix_epoch(std::time::Duration::from_secs(
+            expiry.checked_sub(1).ok_or(Error::Certificate)?,
+        ))
+    } else {
+        now
+    };
     let anchor = webpki::anchor_from_trusted_cert(ca).map_err(|_| Error::Certificate)?;
     webpki::EndEntityCert::try_from(&der)
         .map_err(|_| Error::Certificate)?
@@ -106,11 +117,14 @@ pub(super) fn leaf(
             webpki::ALL_VERIFICATION_ALGS,
             &[anchor],
             &[],
-            UnixTime::now(),
+            verification_time,
             webpki::KeyUsage::client_auth(),
             None,
             None,
         )
         .map_err(|_| Error::Certificate)?;
+    if expired {
+        return Err(Error::ExpiredCertificate);
+    }
     Ok(())
 }

@@ -72,10 +72,12 @@ def main():
     cli.add_argument("--rotate-device",action="store_true",help="Activate competing replacements and test bounded overlap through the real mTLS gateway")
     cli.add_argument("--rotation-handoff",action="store_true",help="Verify current-key ownership over a fresh key and owner-bound handoff")
     cli.add_argument("--withdraw-issuer",action="store_true")
+    cli.add_argument("--expire-device",action="store_true",help="Verify a genuine short-lived certificate crossing its signed expiration")
     args=cli.parse_args();private=args.environment.resolve()
     if args.rotation_assets and not args.rotation_web:cli.error("--rotation-assets needs --rotation-web")
     if args.fence_live_work and (args.rotate_device or args.rotation_web or args.withdraw_issuer):cli.error("Select one live revocation scenario")
-    if args.fence_live_work:args.device_client=True
+    if args.expire_device and (args.rotate_device or args.rotation_web or args.fence_live_work or args.withdraw_issuer):cli.error("Select one certificate lifecycle test")
+    if args.expire_device or args.fence_live_work:args.device_client=True
     if args.rotation_web:args.rotate_device=True
     if args.rotate_device:args.rotation_handoff=True
     if args.rotation_handoff:args.device_client=True
@@ -114,6 +116,7 @@ def main():
         issuer_hash=hashlib.sha256(ca_der).hexdigest();(ca/"ca.pem").chmod(0o600)
         cfg={"version":1,"environment":"development","region_id":"local-test","ca_key_file":str(ca/"ca.key"),
              "ca_certificate_file":str(ca/"ca.pem"),"ca_certificate_sha256":issuer_hash}
+        if args.expire_device:cfg["leaf_lifetime_seconds"]=20
         signer=config(ca/"signer.json",cfg)
         # The gateway owns a separate server key. Only the public issuer certificate is provisioned to its verifier.
         crypto("req","-x509","-newkey","ec","-pkeyopt","ec_paramgen_curve:P-256","-nodes","-batch","-days","2","-subj","/CN=Gateway CA",
@@ -183,6 +186,10 @@ def main():
             wrong_key=issue(config(ca/"wrong-key.json",dict(cfg,ca_key_file=str(gw/"server.key"))))
             require(wrong_key.returncode!=0 and not wrong_key.stdout and sql("SELECT count(*) FROM worker_enrollment_certificates")=="0","Unrelated private key signed a grant")
             require(sql("SELECT count(*) FROM worker_issuer_public_keys")=="0","Unverified issuer created public identity metadata")
+            if args.expire_device:
+                for invalid_ttl in (0,86401):
+                    invalid_result=issue(config(ca/"invalid-lifetime.json",dict(cfg,leaf_lifetime_seconds=invalid_ttl)))
+                    require(invalid_result.returncode!=0 and sql("SELECT count(*) FROM worker_enrollment_certificates")=="0","Invalid lifetime signed a leaf")
             with ThreadPoolExecutor(max_workers=2) as parallel:
                 answers=list(parallel.map(lambda _:issue(),range(2)))
             for result in answers:result.check_returncode()
@@ -218,6 +225,21 @@ def main():
             second=str(uuid.uuid4())
             require(http(origin,"POST",redeem,dict(auth,**{"Idempotency-Key":second}),dict(rb,redemption_id=second))[0]==409,"Token activated a second identity")
             require(sql("SELECT count(*) FROM nodes")=="1" and sql("SELECT count(*) FROM worker_credentials WHERE active")=="1","Wrong authentication effects")
+            if args.expire_device:
+                import time
+                expiry=int(issued["expires_unix"])
+                remaining=expiry-time.time()
+                require(0<remaining<=21,"Short-lived leaf failed to become usable within its approved lifetime")
+                receipt=device/(rid+".receipt.json")
+                fixed=(receipt.read_bytes(),leaf.read_bytes())
+                time.sleep(remaining+1)
+                refused=subprocess.run([programs/"orange-worker","redeem-enrollment",device/"redeem-config.json"],capture_output=True,timeout=10)
+                require(refused.returncode!=0 and not refused.stdout and b"ExpiredCertificate" in refused.stderr,"Expired local recovery did not return expiry")
+                require((receipt.read_bytes(),leaf.read_bytes())==fixed,"Expired recovery mutated confirmed evidence")
+                require(http(origin,"POST",redeem,auth,rb)[0]==409,"Expired remote redemption returned a certificate")
+                require(sql("SELECT (SELECT count(*) FROM nodes),(SELECT count(*) FROM worker_credentials),(SELECT count(*) FROM worker_credentials WHERE active AND expires_at>clock_timestamp())")=="1|1|0","Expired recovery created or extended an identity")
+                print("PASS genuine certificate expired on both device and service; original immutable receipt and single node preserved",flush=True)
+                return
             if args.fence_live_work:
                 # Give the real gateway its own serving key plus public roots. The test Worker reads the
                 # installed leaf/key through its own profile. No issuer signing key is present in either.

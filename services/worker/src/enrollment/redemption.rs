@@ -30,6 +30,8 @@ pub enum Error {
     Local,
     #[error("certificate response failed identity or issuer verification")]
     Certificate,
+    #[error("device certificate expired; authorize a new enrollment")]
+    ExpiredCertificate,
     #[error("enrollment service refused the token or grant")]
     Denied,
     #[error("certificate unavailable or enrollment redemption conflict")]
