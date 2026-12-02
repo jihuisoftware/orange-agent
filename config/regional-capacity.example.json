@@ -1,0 +1,84 @@
+{
+  "version": 1,
+  "environment": "staging",
+  "period_days": 30,
+  "currency": "USD",
+  "profiles": {
+    "example": {
+      "roles": {
+        "orange-user-api": 2,
+        "orange-admin-api": 1,
+        "orange-worker-gateway": 1,
+        "orange-cloud-host-gateway": 1,
+        "orange-cloud-host-node": 2,
+        "orange-worker": 1
+      },
+      "hosts": {
+        "control": {
+          "instances": 2,
+          "vcpu_per_host": 4,
+          "ram_gib_per_host": 8
+        },
+        "hosted": {
+          "instances": 2,
+          "vcpu_per_host": 4,
+          "ram_gib_per_host": 8
+        },
+        "data": {
+          "instances": 1,
+          "vcpu_per_host": 4,
+          "ram_gib_per_host": 16
+        }
+      },
+      "database": {
+        "max_connections": 100,
+        "other_connections": 15,
+        "reserved_connections": 10,
+        "data_gib": 32,
+        "full_backup_copies": 2,
+        "wal_bytes_per_day": 104857600,
+        "wal_retention_days": 7
+      },
+      "storage": {
+        "artifact_bytes_per_day": 1073741824,
+        "retention_days": 7
+      },
+      "logs": {
+        "bytes_per_day": 134217728,
+        "retention_days": 14
+      },
+      "models": {
+        "qwen-local-test-v1": {
+          "full_downloads_per_period": 4,
+          "retained_copies": 2
+        },
+        "sdxl-base-1.0-euler-fp16-cuda-v1": {
+          "full_downloads_per_period": 1,
+          "retained_copies": 1
+        }
+      }
+    }
+  },
+  "regions": {
+    "us": {
+      "profile": "example",
+      "budget_micros": null,
+      "rates_micros": null
+    },
+    "jp": {
+      "profile": "example",
+      "budget_micros": null,
+      "rates_micros": null
+    },
+    "cn": {
+      "profile": "example",
+      "budget_micros": null,
+      "rates_micros": null
+    },
+    "hk": {
+      "profile": "example",
+      "budget_micros": null,
+      "rates_micros": null
+    }
+  }
+}
