@@ -12,6 +12,12 @@ import AudioInputConsent from './AudioInputConsent';
 const formats: Record<string, AudioMedia> = { wav:'audio/wav', flac:'audio/flac', mp3:'audio/mpeg', ogg:'audio/ogg', opus:'audio/ogg', m4a:'audio/mp4' };
 type Selection = { file: File; media: AudioMedia; upload: string };
 
+async function verifyAudioSource(api: ComputeClient, session: UserSession, upload: string, receipt: AudioMeasurement, signal: AbortSignal) {
+  const artifact = await api.uploadStatus(session, upload, signal);
+  if (artifact.state !== 'available' || artifact.version_id !== receipt.version_id ||
+      artifact.artifact_id !== receipt.artifact_id || artifact.sha256 !== receipt.audio_sha256) throw new Error('SOURCE_CHANGED');
+}
+
 export default function AudioPreflight({ session, invalidate,ownerId,budgetId }: { session: UserSession; invalidate: () => void;ownerId?:string;budgetId?:string }) {
   const api=useMemo(()=>new ComputeClient(undefined,ownerId,true),[ownerId]);
   const [selection, setSelection] = useState<Selection>();
@@ -34,9 +40,7 @@ export default function AudioPreflight({ session, invalidate,ownerId,budgetId }:
     async function check() {
       if (!receipt) return;
       try {
-        const artifact = await api.uploadStatus(session, upload, controller.signal);
-        if (artifact.state !== 'available' || artifact.version_id !== receipt.version_id ||
-            artifact.artifact_id !== receipt.artifact_id || artifact.sha256 !== receipt.audio_sha256) throw new Error('SOURCE_CHANGED');
+        await verifyAudioSource(api, session, upload, receipt, controller.signal);
         if (!controller.signal.aborted) timer = setTimeout(() => void check(), 5000);
       } catch (failure) {
         if (!controller.signal.aborted) {
@@ -47,7 +51,7 @@ export default function AudioPreflight({ session, invalidate,ownerId,budgetId }:
     }
     timer = setTimeout(() => void check(), 5000);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [session, receipt, upload, invalidate]);
+  }, [api, session, receipt, upload, invalidate]);
   function select(file?: File) {
     clear(); setUpload(''); setSelection(undefined);
     if (!file) return;
@@ -73,6 +77,16 @@ export default function AudioPreflight({ session, invalidate,ownerId,budgetId }:
         artifact = await api.uploadStatus(session, upload, controller.signal);
       }
       const result = await api.measureAudio(session, artifact, controller.signal);
+      if (controller.signal.aborted) return;
+      try {
+        await verifyAudioSource(api, session, upload, result, controller.signal);
+      } catch (failure) {
+        if (!controller.signal.aborted) {
+          setError('当前无法确认源音频的读取权限。');
+          if (failure instanceof ApiFailure && failure.status === 401) invalidate();
+        }
+        return;
+      }
       if (!controller.signal.aborted) setReceipt(result);
     } catch (failure) {
       if (!controller.signal.aborted) {
