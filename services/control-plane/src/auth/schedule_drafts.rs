@@ -37,7 +37,7 @@ async fn scope(
     headers: &HeaderMap,
     owner: &str,
     write: bool,
-) -> Result<UserSessionGuard, UserApiError> {
+) -> Result<(UserSessionGuard, bool), UserApiError> {
     if !valid_id(owner) {
         return Err(invalid());
     }
@@ -46,13 +46,13 @@ async fn scope(
         check_write(headers, &identity.config.user_origin, &g.view().csrf_token)?;
     }
     let user = g.view().user_id.clone();
-    crate::artifacts::authority::user_scope(g.transaction(), &user, owner, write)
+    let role = crate::artifacts::authority::user_scope(g.transaction(), &user, owner, write)
         .await
         .map_err(|e| match e {
             crate::artifacts::ArtifactError::Database(e) => UserApiError::from(e),
             _ => AuthError::Forbidden.into(),
         })?;
-    Ok(g)
+    Ok((g, role.is_none_or(|r| r.can_create_content())))
 }
 fn projected(row: &PgRow) -> Result<DraftView, UserApiError> {
     Ok(DraftView {
@@ -91,7 +91,7 @@ pub(super) async fn list(
     Path(owner): Path<String>,
     query: Result<Query<Page>, QueryRejection>,
 ) -> Result<Json<DraftPage>, UserApiError> {
-    let mut g = scope(&identity, &headers, &owner, false).await?;
+    let (mut g, can_manage) = scope(&identity, &headers, &owner, false).await?;
     let query = query.map_err(|_| invalid())?.0;
     let after = query.after.as_deref().map(draft_id).transpose()?;
     let limit = query.limit.unwrap_or(25);
@@ -110,6 +110,7 @@ pub(super) async fn list(
         .map(|d| d.schedule_id.clone());
     g.finish().await?;
     Ok(Json(DraftPage {
+        can_manage,
         drafts,
         next_cursor,
     }))
@@ -119,7 +120,7 @@ pub(super) async fn get_one(
     headers: HeaderMap,
     Path((owner, schedule)): Path<(String, String)>,
 ) -> Result<Json<DraftView>, UserApiError> {
-    let mut g = scope(&identity, &headers, &owner, false).await?;
+    let (mut g, _) = scope(&identity, &headers, &owner, false).await?;
     let user = g.view().user_id.clone();
     let row=sqlx::query("SELECT *,schedule_id::text AS id FROM agent_schedule_drafts WHERE owner_id=$1 AND creator_id=$2 AND schedule_id=$3::text::uuid")
         .bind(owner).bind(user).bind(draft_id(&schedule)?).fetch_optional(&mut **g.transaction()).await?.ok_or_else(missing)?;
@@ -133,7 +134,7 @@ pub(super) async fn save(
     Path((owner, schedule)): Path<(String, String)>,
     body: Result<Json<SaveDraft>, JsonRejection>,
 ) -> Result<Json<DraftReceipt>, UserApiError> {
-    let g = scope(&identity, &headers, &owner, true).await?;
+    let (g, _) = scope(&identity, &headers, &owner, true).await?;
     let Json(mut change) = body.map_err(|_| invalid())?;
     change.spec.calendar.weekdays.sort_unstable();
     change.spec.requested_resources.sort();
@@ -153,7 +154,7 @@ pub(super) async fn cancel(
     Path((owner, schedule)): Path<(String, String)>,
     body: Result<Json<CancelDraft>, JsonRejection>,
 ) -> Result<Json<DraftReceipt>, UserApiError> {
-    let g = scope(&identity, &headers, &owner, true).await?;
+    let (g, _) = scope(&identity, &headers, &owner, true).await?;
     let Json(change) = body.map_err(|_| invalid())?;
     mutate(
         g,

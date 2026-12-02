@@ -59,6 +59,7 @@ pub struct DraftView {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftPage {
+    pub can_manage: bool,
     pub drafts: Vec<DraftView>,
     pub next_cursor: Option<String>,
 }

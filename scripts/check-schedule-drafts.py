@@ -111,12 +111,22 @@ def main():
             assert sql(f"SELECT reserved FROM budget_roots WHERE root_budget_id='{root}'")=="0"
         with listening(exe,env,"User API") as base:
             assert call(base,"GET",purl,h2)[1]["revision"]=="2"
-            if args.web_repo:
-                f=dict(api=base,site=str(site),index_sha256=hashlib.sha256((site/"index.html").read_bytes()).hexdigest(),cookie=h1["Cookie"],owner=alice,team=team)
+            def browser_check(readonly):
+                f=dict(readonly=readonly,active_draft=org_item,api=base,site=str(site),index_sha256=hashlib.sha256((site/"index.html").read_bytes()).hexdigest(),cookie=h1["Cookie"],owner=alice,team=team)
                 proc=subprocess.run([node,web/"apps/web/scripts/real-schedule-drafts.mjs"],cwd=web,input=json.dumps(f),
                     env=dict(os.environ,PATH=str(node.parent)+os.pathsep+os.environ["PATH"]),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180)
                 print(proc.stdout,flush=True);proc.check_returncode();marker=json.loads(proc.stdout.splitlines()[-1])
-                assert marker==dict(draft_index=f["index_sha256"],personal_reopened=True,team_reopened=True,cancelled=True,conflicting_edit_denied=True)
+                if readonly:
+                    assert marker==dict(draft_index=f["index_sha256"],viewer_has_content=True,viewer_has_write=False)
+                else:
+                    assert marker==dict(draft_index=f["index_sha256"],personal_reopened=True,team_reopened=True,cancelled=True,conflicting_edit_denied=True)
+            if args.web_repo:browser_check(False)
+            sql(f"UPDATE memberships SET role='viewer' WHERE organization_id='{team}' AND user_id='{alice}'")
+            readonly=call(base,"GET",path(team),h1)[1]
+            assert not readonly["can_manage"] and any(d["schedule_id"]==org_item and d["state"]=="draft" for d in readonly["drafts"])
+            call(base,"POST",turl+"/cancel",h1,{"expected_revision":"1"},uid(),(403,))
+            if args.web_repo:browser_check(True)
+            sql(f"UPDATE memberships SET role='member' WHERE organization_id='{team}' AND user_id='{alice}'")
             sql(f"UPDATE budget_user_grants SET can_submit=false WHERE root_budget_id='{root}' AND user_id='{alice}'")
             call(base,"PUT",turl,h2,dict(expected_revision="1",spec=team_spec),uid(),(403,))
             cancel_key=uid()
@@ -129,7 +139,7 @@ def main():
             call(base,"POST",turl+"/cancel",h1,{"expected_revision":"1"},cancel_key,(403,))
             assert before==sql(count)
             assert sql(f"SELECT count(*) FROM agent_schedule_draft_receipts WHERE schedule_id='{personal}'")=="2"
-    print(json.dumps(dict(concurrent_create_receipts=1,conflicting_edits_committed=1,restart_revision=2,terminal_replay=True,revoked_scope_denied=True,
+    print(json.dumps(dict(concurrent_create_receipts=1,conflicting_edits_committed=1,restart_revision=2,terminal_replay=True,revoked_scope_denied=True,viewer_cannot_manage=True,
                           runs_jobs_ledger_outbox_unchanged=True,browser=bool(args.web_repo))),flush=True)
 
 
