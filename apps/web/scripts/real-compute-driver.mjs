@@ -117,6 +117,7 @@ try{
  const exact=await area.locator('pre').innerText(), expectedHash=await area.locator('code').innerText();
  if(exact.includes(sensitive)||!exact.includes('[已遮盖]')||createHash('sha256').update(exact).digest('hex')!==expectedHash||inputWrites!==priorWrites)throw Error('Incorrect scoped preview');
 
+ const feeReply=page.waitForResponse(r=>{const u=new URL(r.url());return r.request().method()==='GET' && u.pathname.endsWith('/funding') && u.searchParams.get('include')==='fee_split';});
  const uploaded=page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname.endsWith('/content'));
  await page.getByRole('button',{name:'批准上传并获取报价',exact:true}).click();const uploadResponse=await uploaded;if(uploadResponse.status()!==200)throw Error('Actual input upload failed');const input=await uploadResponse.json();
  if(uploadedDigest!==expectedHash||unreviewedSecret)throw Error('Uploaded bytes differ from the locally authorized projection');
@@ -125,6 +126,17 @@ try{
  console.log(JSON.stringify({default_local_only:true,changed_preview_revoked:true,redacted_upload_matches_digest:true,raw_literal_sent:false}));
  await page.getByTestId('quote-maximum').waitFor();const submitted=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/jobs'));
  const funding=page.getByRole('region',{name:'原报价资金核对'});await funding.getByText('费用归属',{exact:true}).waitFor();
+ const feeResponse=await feeReply;
+ if(feeResponse.status()!==200)throw Error('Original quote breakdown was rejected');
+ const split=await feeResponse.json();
+ const ceiling=BigInt(split.funding.max_microcredits), fee=ceiling*2000n/10000n;
+ if(split.fee_bps!==2000 || BigInt(split.maximum_platform_fee)!==fee || BigInt(split.maximum_provider_share)!==ceiling-fee)throw Error('Incorrect server fee allocation');
+ const credits=units=>`${units/1000000n}${units%1000000n ? '.'+(units%1000000n).toString().padStart(6,'0').replace(/0+$/,'') : ''} 积分`;
+ for(const [label,amount] of [['按最高报价计算的平台费用（20%）',fee],['按最高报价计算的提供方份额',ceiling-fee]]){
+    const term=funding.getByText(label,{exact:true});
+    if((await term.locator('xpath=following-sibling::dd[1]').innerText())!==credits(amount))throw Error('Rendered amount differs from original allocation');
+ }
+ console.log('PASS browser verified both components of the original maximum text quote');
  if(f.team){
     if(await funding.getByText('账户可用余额',{exact:true}).count())throw Error('Ordinary member saw the team wallet balance');
     const stored=await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),recoveryKey);
@@ -160,7 +172,7 @@ try{
  await page.screenshot({path:resolve(dirname(file),'browser-model-result.png'),fullPage:true});
  const removed=await page.request.delete(`${base}/uploads/${encodeURIComponent(input.upload_id)}`,{headers:{Origin:origin.origin,'X-CSRF-Token':session.csrf_token,'Idempotency-Key':input.upload_id}});if(removed.status()!==200)throw Error('Actual deletion rejected');
  await page.getByRole('button',{name:f.team?'刷新团队任务':'刷新任务'}).click();await page.getByText('结果暂不可读',{exact:true}).waitFor();if(await page.getByTestId('model-result-text').count())throw Error('Deleted source output remained visible');await page.getByRole('heading',{name:f.team?'我的团队任务':'模型任务',exact:true}).waitFor();
- writeFileSync(output,JSON.stringify({input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
+ writeFileSync(output,JSON.stringify({fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
  console.log('PASS actual browser withdrawal barrier, late-submit refusal, upload/quote/confirmation/Job/result, retained late-withdrawal charge and deletion denial; session/price/enrollment fixtures, no real payment or hosted Agent certification');
 }catch(error){
  try{if(page){write('browser-error.txt',JSON.stringify({error:String(error),responses:failedResponses,main:await page.locator('main').innerText()})+'\n');await page.screenshot({path:resolve(dirname(file),'browser-failed.png'),fullPage:true});}}catch{}

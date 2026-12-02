@@ -1,7 +1,7 @@
 {
-  "version": "0.31.0",
+  "version": "0.14.0",
   "source_repository": "orange-agent-server",
-  "source_commit": "5d1745d80f26f10c9df85256b18f350b57d9265e",
+  "source_commit": "6c116977528230f1d80c5d2a35862117d2137ba4",
   "files": {
     "user.schema.json": {
       "source": "contracts/json-schema/user.schema.json",
@@ -29,11 +29,11 @@
     },
     "pricing.schema.json": {
       "source": "contracts/json-schema/pricing.schema.json",
-      "sha256": "a5a48e2107e12d42d8718c89f8a355811212180b587040de6bec18b2d1347162"
+      "sha256": "a461d1e97c97a3b9cefc6c9e2e528b5b0a56231ee0c82152315ed4ff047f1515"
     },
     "pricing.openapi.json": {
       "source": "contracts/openapi/pricing.v1.json",
-      "sha256": "3fbd83815a066371ba48243de7dcae383a303f952c8a066a71194e115bc1d589"
+      "sha256": "cf296ae3ee27ffb54307a8ff6de17d73f94ca42cd2a02a7400019c3b2fcadd8b"
     },
     "cloud-agent.schema.json": {
       "source": "contracts/json-schema/cloud-agent.schema.json",
@@ -82,38 +82,6 @@
     "confluence-connector.openapi.json": {
       "source": "contracts/openapi/confluence-connector.v1.json",
       "sha256": "287f2918c259488c7ed2714cea6245e53fe1d17146598d95cab7b39f829e6483"
-    },
-    "test-checkout.schema.json": {
-      "source": "contracts/json-schema/test-checkout.schema.json",
-      "sha256": "84404ab1e68c673ca10b55cf56ebdd45e91c6960af0470cad2afbfead9e964d7"
-    },
-    "test-checkout.openapi.json": {
-      "source": "contracts/openapi/test-checkout.v1.json",
-      "sha256": "27a0d11af1ea3a8e826d4086127864bfa58cba4f7707f626e9b6598de8727195"
-    },
-    "team-governance.schema.json": {
-      "source": "contracts/json-schema/team-governance.schema.json",
-      "sha256": "057436b22b04e689c849e2536987896a497caa4199b4872ed12c7bff569fa3aa"
-    },
-    "team-governance.openapi.json": {
-      "source": "contracts/openapi/team-governance.v1.json",
-      "sha256": "7ac08da1ab11c56b0cd61e659f04a1b0143411923b3f0a7261b02f34e71c0bce"
-    },
-    "models.openapi.json": {
-      "source": "contracts/openapi/models.v1.json",
-      "sha256": "b3061cb3ce5a88bebf56c307555070a9b0289ee038987e95c018c42ab967b23a"
-    },
-    "models.schema.json": {
-      "source": "contracts/json-schema/models.schema.json",
-      "sha256": "0bd614520551115be302797d60516a6c5ffba68a9dc192baf21235cee1f2d28f"
-    },
-    "worker-enrollment.openapi.json": {
-      "source": "contracts/openapi/worker-enrollment.v1.json",
-      "sha256": "ae3acee0dabe5fc4cff7ae83cdd11cb56d26f5c13cff127af3d6cce462fa6204"
-    },
-    "worker-certificate-request.schema.json": {
-      "source": "contracts/json-schema/worker-certificate-request.v1.json",
-      "sha256": "0940031daeb33ce49f5c26b4f46d9836ab0c7d888883d3196d2689b83d78fc71"
     }
   }
 }

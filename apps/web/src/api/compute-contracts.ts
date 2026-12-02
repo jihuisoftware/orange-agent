@@ -50,6 +50,10 @@ export interface ReviewedModel {
  license: string; context_tokens: number; max_request_bytes: number; offers: Price[];
 }
 export interface MarketModelList { data: ReviewedModel[] }
+export interface QuoteFeeSplit {
+ fee_bps:number; maximum_platform_fee:string; maximum_provider_share:string;
+}
+export interface QuoteFundingBreakdown extends QuoteFeeSplit { funding:QuoteFunding }
 export interface QuoteRequest { request_id: string; root_budget_id: string; price_version: string; input_upload_id: string; input_version_id: string; output_limit: number }
 export interface QuoteFunding {
  quote_id:string;requester_id:string;owner_id:string;root_budget_id:string;account_kind:'personal'|'team';price_version:string;
@@ -78,6 +82,7 @@ const validators = {
  Retention: compile<ArtifactRetention>(artifacts,'ArtifactRetentionView'),
  Models: compile<MarketModelList>(models, 'MarketModelList'),
  Funding: compile<QuoteFunding>(pricing,'QuoteFundingView'),
+ FundingBreakdown: compile<QuoteFundingBreakdown>(pricing,'QuoteFundingBreakdown'),
  AudioPrice: compile<AudioPrice>(artifacts,'TranscriptionPrice'),
  AudioQuote: compile<AudioQuote>(artifacts,'TranscriptionQuoteView'),
  AudioSubmission: compile<Submission>(artifacts,'SubmitTranscriptionJob'),
@@ -95,7 +100,7 @@ const validators = {
  Price: compile<Price>(pricing, 'TextPriceView'), QuoteRequest: compile<QuoteRequest>(pricing, 'CreateTextQuote'), Quote: compile<Quote>(pricing, 'TextQuoteView'),
  Submission: compile<Submission>(artifacts, 'SubmitTextJob'), Job: compile<Job>(artifacts, 'JobView'), JobPage: compile<JobPage>(artifacts, 'UserJobList'), JobLookup: compile<JobLookup>(artifacts, 'UserJobLookup'), Withdrawal: compile<Withdrawal>(artifacts,'InvocationWithdrawal'), InputBinding: compile<InputBinding>(artifacts, 'JobInputView'), Result: compile<Result>(artifacts, 'ModelResponseCandidate'),
 };
-type Values = { UploadObservation:DirectUploadObservation; UploadAuthorization:DirectUploadAuthorization; DownloadGrant:DownloadGrant;  InspectedImage: InspectedImage; Retention:ArtifactRetention; Models:MarketModelList; Funding:QuoteFunding; AudioPrice:AudioPrice; AudioQuote:AudioQuote; AudioSubmission:Submission; TranscriptionResult:TranscriptionResult; AudioTarget:AudioTarget; AudioGrantRequest:AudioGrantRequest; AudioGrantReceipt:AudioGrantReceipt; AudioWithdrawal:AudioWithdrawal; AudioMeasurement: AudioMeasurement; Artifact: Artifact; Upload: Upload; Price: Price; QuoteRequest: QuoteRequest; Quote: Quote; Submission: Submission; Job: Job; JobPage: JobPage; JobLookup: JobLookup; Withdrawal: Withdrawal; InputBinding: InputBinding; Result: Result };
+type Values = { UploadObservation:DirectUploadObservation; UploadAuthorization:DirectUploadAuthorization; DownloadGrant:DownloadGrant;  InspectedImage: InspectedImage; Retention:ArtifactRetention; Models:MarketModelList; Funding:QuoteFunding; FundingBreakdown:QuoteFundingBreakdown; AudioPrice:AudioPrice; AudioQuote:AudioQuote; AudioSubmission:Submission; TranscriptionResult:TranscriptionResult; AudioTarget:AudioTarget; AudioGrantRequest:AudioGrantRequest; AudioGrantReceipt:AudioGrantReceipt; AudioWithdrawal:AudioWithdrawal; AudioMeasurement: AudioMeasurement; Artifact: Artifact; Upload: Upload; Price: Price; QuoteRequest: QuoteRequest; Quote: Quote; Submission: Submission; Job: Job; JobPage: JobPage; JobLookup: JobLookup; Withdrawal: Withdrawal; InputBinding: InputBinding; Result: Result };
 const monetary = new Set(['price_per_minute', 'input_price', 'output_price', 'max_amount', 'reserved', 'charge']);
 export function decodeCompute<K extends keyof Values>(kind: K, value: unknown): Values[K] {
  if (!validators[kind](value)) throw new Error('INVALID_COMPUTE_RESPONSE');

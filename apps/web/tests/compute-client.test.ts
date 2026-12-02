@@ -90,6 +90,25 @@ it('binds funding to the original quote, actor, scope, ceiling and complete budg
     status:'sufficient',observed_unix:'1800000000',expires_unix:'4102444800'};
   async function read(patch:Record<string,unknown>){return new ComputeClient(vi.fn<typeof fetch>().mockResolvedValue(json({...original,...patch}))).funding(session,q);}
   expect((await read({})).budget_spent).toBe('80');
+  const detail={funding:original,fee_bps:1501,maximum_platform_fee:'15',maximum_provider_share:'85'};
+  const split=await new ComputeClient(async(path)=>{
+    expect(String(path)).toContain('?include=fee_split');return json(detail);
+  }).funding(session,q);
+  expect(split.feeSplit?.maximum_provider_share).toBe('85');
+  await expect(new ComputeClient(async()=>json({...detail,maximum_platform_fee:'16',maximum_provider_share:'84'})).funding(session,q)).rejects.toThrow('INVALID_QUOTE_FEE_SPLIT');
+  const large='9223372036854775807';
+  for(const basis of [0,1,9999,10000]){
+    const amount=BigInt(large)*BigInt(basis)/10000n;
+    const funding={...original,max_microcredits:large,budget_limit:large,budget_remaining:large,wallet_available:large,budget_spent:'0',budget_reserved:'0'};
+    const breakdown={funding,fee_bps:basis,maximum_platform_fee:amount.toString(),maximum_provider_share:(BigInt(large)-amount).toString()};
+    expect((await new ComputeClient(async()=>json(breakdown)).funding(session,{...q,max_amount:large})).feeSplit?.maximum_platform_fee).toBe(amount.toString());
+  }
+  const legacy=vi.fn<typeof fetch>().mockResolvedValueOnce(json({code:'VALIDATION_ERROR',message:'unsupported',request_id:'r',retry_class:'never'},422)).mockResolvedValueOnce(json(original));
+  expect((await new ComputeClient(legacy).funding(session,q)).feeSplit).toBeUndefined();
+  expect(String(legacy.mock.calls[1][0])).not.toContain('?');
+  const denied=vi.fn<typeof fetch>().mockResolvedValue(json({code:'FORBIDDEN',message:'denied',request_id:'r',retry_class:'never'},403));
+  await expect(new ComputeClient(denied).funding(session,q)).rejects.toThrow('FORBIDDEN');
+  expect(denied).toHaveBeenCalledTimes(1);
   for(const changed of [{quote_id:'other'},{requester_id:'other'},{owner_id:'other'},{price_version:'other'},{root_budget_id:'other'},
     {max_microcredits:'99'},{wallet_available:null},{budget_remaining:'121'},{wallet_available:'99'}]){
     await expect(read(changed)).rejects.toThrow();

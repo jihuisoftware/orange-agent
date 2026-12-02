@@ -31,6 +31,9 @@ try{
  await page.getByRole('button',{name:'授权 15 分钟'}).click();await page.getByText(/^授权有效/).waitFor();
  await page.getByRole('button',{name:'获取转写报价'}).click();await page.getByText('2200 个开发积分最小单位',{exact:true}).waitFor();
  const funding=page.getByRole('region',{name:'原报价资金核对'});await funding.getByText('该预算可用额度',{exact:true}).waitFor();
+ if(await funding.getByText('按最高报价计算的平台费用（20%）',{exact:true}).locator('xpath=following-sibling::dd[1]').innerText()!=='0.00044 积分' ||
+    await funding.getByText('按最高报价计算的提供方份额',{exact:true}).locator('xpath=following-sibling::dd[1]').innerText()!=='0.00176 积分')throw Error('Team transcription fee breakdown mismatch');
+ console.log('PASS scoped transcription quote preview shows 440 and 1760 microcredits');
  if(!(await funding.innerText()).includes(f.org)||await funding.getByText('账户可用余额',{exact:true}).count())throw Error('Wrong team funding scope or leaked team wallet');
  await page.getByRole('button',{name:'确认预留并提交转写'}).click();
  await page.getByRole('link',{name:'查看任务',exact:true}).click();await page.getByRole('heading',{name:'我的团队任务'}).waitFor();

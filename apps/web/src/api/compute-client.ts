@@ -41,16 +41,29 @@ export class ComputeClient extends UserClient {
  constructor(fetcher?:typeof fetch,private readonly selectedOwner?:string,private readonly deployedUploads=false){super(fetcher);if(selectedOwner!==undefined)pathId(selectedOwner);}
  owner(session:UserSession){return this.selectedOwner??session.personal_owner_id;}
  async funding(session:UserSession,quote:{quote_id:string;root_budget_id:string;price_version:string;max_amount:string;expires_at_unix:string},signal?:AbortSignal){
-  const value=decodeCompute('Funding',await this.call(this.base(session)+'/quotes/'+pathId(quote.quote_id)+'/funding',{signal}));
+  const path=this.base(session)+'/quotes/'+pathId(quote.quote_id)+'/funding';
+  let body:unknown;
+  try {
+   body=await this.call(path+'?include=fee_split',{signal});
+  } catch(error) {
+   if(!(error instanceof ApiFailure && error.status===422 && error.code==='VALIDATION_ERROR'))throw error;
+   body=await this.call(path,{signal});
+  }
+  const detail=body!==null && typeof body==='object' && 'funding' in body ? decodeCompute('FundingBreakdown',body) : undefined;
+  const value=detail?.funding ?? decodeCompute('Funding',body);
   const personal=this.owner(session)===session.personal_owner_id;
   if(value.requester_id!==session.user_id||value.owner_id!==this.owner(session)||value.account_kind!==(personal?'personal':'team')||
      value.quote_id!==quote.quote_id||value.root_budget_id!==quote.root_budget_id||value.price_version!==quote.price_version||
      value.max_microcredits!==quote.max_amount||value.expires_unix!==quote.expires_at_unix||(personal&&value.wallet_available===null))
     throw new ApiFailure(403,'QUOTE_FUNDING_SCOPE_MISMATCH');
   const max=BigInt(value.max_microcredits);
-  if(BigInt(value.budget_spent)+BigInt(value.budget_reserved)+BigInt(value.budget_remaining)!==BigInt(value.budget_limit)||
+  if(max>9223372036854775807n || BigInt(value.budget_spent)+BigInt(value.budget_reserved)+BigInt(value.budget_remaining)!==BigInt(value.budget_limit)||
      (value.status==='sufficient'&&(max>BigInt(value.budget_remaining)||(value.wallet_available!==null&&max>BigInt(value.wallet_available)))))throw Error('INVALID_QUOTE_FUNDING');
-  return value;
+  if(detail) {
+   const fee=max*BigInt(detail.fee_bps)/10000n;
+   if(fee!==BigInt(detail.maximum_platform_fee) || max-fee!==BigInt(detail.maximum_provider_share)) throw Error('INVALID_QUOTE_FEE_SPLIT');
+  }
+  return {...value, feeSplit:detail && {fee_bps:detail.fee_bps,maximum_platform_fee:detail.maximum_platform_fee,maximum_provider_share:detail.maximum_provider_share}};
  }
  private base(session:UserSession){return '/api/v1/owners/'+pathId(this.owner(session));}
 
