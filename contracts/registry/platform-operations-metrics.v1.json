@@ -9,14 +9,14 @@
     {"name":"costs_minor","unit":"original currency minor units","source":"orange-market-report currency_totals[].costs_minor","group_by":["currency","cost category"],"coverage":"market snapshot cost_coverage and expense vouchers","missing":"unknown coverage cannot certify zero cost or a complete margin"}
   ],
   "gauges": [
-    {"column":"queued_jobs","metric":"orange_platform_queued_jobs","help":"Jobs currently in queued execution state."},
-    {"column":"expired_attempts","metric":"orange_platform_expired_attempt_leases","help":"Offered or started attempts whose recorded lease deadline has elapsed."},
-    {"column":"unknown_attempts","metric":"orange_platform_unknown_attempts","help":"Execution attempts awaiting a known outcome."},
-    {"column":"pending_holds","metric":"orange_platform_pending_holds","help":"Pending job settlements with a positive original reservation."},
-    {"column":"oldest_hold_seconds","metric":"orange_platform_oldest_hold_seconds","help":"Age of the oldest pending reservation, omitted when none exists."},
-    {"column":"outbox_pending","metric":"orange_platform_pending_outbox_events","help":"Outbox events without a delivery timestamp."},
-    {"column":"oldest_outbox_seconds","metric":"orange_platform_oldest_outbox_seconds","help":"Age of the oldest pending outbox event, omitted when none exists."},
-    {"column":"due_checkout_events","metric":"orange_platform_due_checkout_events","help":"Due development checkout events with no terminal processing result."},
-    {"column":"unresolved_cases","metric":"orange_platform_unresolved_reconciliation_cases","help":"Development reconciliation cases not yet resolved."}
+    {"column":"queued_jobs","title":"Queued jobs","unit":"count","metric":"orange_platform_queued_jobs","help":"Jobs currently in queued execution state."},
+    {"column":"expired_attempts","title":"Expired leases","unit":"count","metric":"orange_platform_expired_attempt_leases","help":"Offered or started attempts whose recorded lease deadline has elapsed."},
+    {"column":"unknown_attempts","title":"Attempts with unknown outcome","unit":"count","metric":"orange_platform_unknown_attempts","help":"Execution attempts awaiting a known outcome."},
+    {"column":"pending_holds","title":"Pending reservations","unit":"count","metric":"orange_platform_pending_holds","help":"Pending job settlements with a positive original reservation."},
+    {"column":"oldest_hold_seconds","title":"Oldest pending reservation","unit":"seconds","metric":"orange_platform_oldest_hold_seconds","help":"Age of the oldest pending reservation, omitted when none exists."},
+    {"column":"outbox_pending","title":"Undelivered events","unit":"count","metric":"orange_platform_pending_outbox_events","help":"Outbox events without a delivery timestamp."},
+    {"column":"oldest_outbox_seconds","title":"Oldest undelivered event","unit":"seconds","metric":"orange_platform_oldest_outbox_seconds","help":"Age of the oldest pending outbox event, omitted when none exists."},
+    {"column":"due_checkout_events","title":"Checkout events due","unit":"count","metric":"orange_platform_due_checkout_events","help":"Due development checkout events with no terminal processing result."},
+    {"column":"unresolved_cases","title":"Open reconciliation cases","unit":"count","metric":"orange_platform_unresolved_reconciliation_cases","help":"Development reconciliation cases not yet resolved."}
   ]
 }

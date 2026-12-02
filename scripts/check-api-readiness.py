@@ -42,7 +42,7 @@ def probe(origin,path,expected):
     if expected==503:assert headers["retry-after"]=="1"
 
 
-def run(programs,private,operations=False):
+def run(programs,private,operations=False,dashboard_web=None):
     with tempfile.TemporaryDirectory() as tmp,database(private/"database-url","orange_probe_") as (name,url):
         assert re.fullmatch(r"orange_probe_[0-9a-f]{32}",name)
         db=urlsplit(url)
@@ -59,7 +59,7 @@ def run(programs,private,operations=False):
         userenv=dict(common,ORANGE_USER_CONFIG_FILE=str(ucfg),ORANGE_USER_BIND="127.0.0.1:0",ORANGE_ARTIFACT_ROOT=tmp)
         adminenv=dict(common,ORANGE_ADMIN_CONFIG_FILE=str(private/"identity/admin-config.json"),ORANGE_ADMIN_BIND="127.0.0.1:0")
         if operations:
-            from operations_scrape import address,values
+            from operations_scrape import address,values,verify_dashboard
             ua=address();aa=address()
             while ua==aa:aa=address()
             userenv["ORANGE_METRICS_BIND"]=ua
@@ -71,7 +71,9 @@ def run(programs,private,operations=False):
             if operations:
                 for wrong in (user,admin,"http://"+ua):
                     assert request(wrong,"/metrics/operations")[0]==404
+                    if dashboard_web:assert request(wrong,"/operations")[0]==404
                 empty=values(request,observer)
+                if dashboard_web:verify_dashboard(request,observer,dashboard_web,empty)
                 assert not any(empty.values()) and not any(k.startswith("oldest_") for k in empty)
             def observe(ready):
                 for origin in (user,admin):
@@ -125,6 +127,7 @@ def run(programs,private,operations=False):
                 if operations:
                     status,h,body=request(observer,"/metrics/operations")
                     assert status==503 and not body and h["retry-after"]=="1"
+                    if dashboard_web:probe(observer,"/operations",503)
                 assert submit()[0]==503,"Unavailable database acknowledged job submission"
             finally:
                 sql(f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS true',True)
@@ -165,6 +168,7 @@ def run(programs,private,operations=False):
                 sql(f"UPDATE worker_execution_attempts SET state='unknown' WHERE attempt_id='{attempt}'")
                 unknown=values(request,observer,private_values)
                 assert unknown["expired_attempts"]==0 and unknown["unknown_attempts"]==1
+                if dashboard_web:verify_dashboard(request,observer,dashboard_web,unknown,private_values)
                 print(json.dumps({"operations_scrape":"verified","samples":len(after),"due_checkout":1,"unresolved_cases":1,
                       "positive_holds":1,"queued_jobs":1,"unavailable_scrape":503,"expired_lease_fixture":1,"unknown_attempt_fixture":1,"content_labels":0}),flush=True)
             print(json.dumps({"api_roles":2,"concurrent_healthy_samples":24,"read_only_ready":503,"disconnected_ready":503,"disconnected_live":204,
@@ -177,5 +181,7 @@ if __name__=="__main__":
     cli=argparse.ArgumentParser();cli.add_argument("--bin-directory",type=Path)
     cli.add_argument("--environment",type=Path,default=ROOT/".local")
     cli.add_argument("--operations",action="store_true")
+    cli.add_argument("--dashboard-web",type=Path,help="Test the private dashboard in Chrome using the specified Web checkout")
     args=cli.parse_args()
-    with binaries(args.bin_directory) as programs:run(programs,args.environment.resolve(strict=True),args.operations)
+    if args.dashboard_web and not args.operations:cli.error("--dashboard-web requires --operations")
+    with binaries(args.bin_directory) as programs:run(programs,args.environment.resolve(strict=True),args.operations,args.dashboard_web.resolve(strict=True) if args.dashboard_web else None)

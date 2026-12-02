@@ -23,3 +23,9 @@ OpenTelemetry API、SDK 和 Prometheus 导出器固定为 0.33.1，Prometheus Ru
 指标只导出固定名称和数值。未知尝试单独计数，到期租约使用尝试记录中的最新续期截止时间。冻结年龄来自原始预留流水；支付积压只统计已到处理时间、尚无终态的开发结账通知。作业号、节点号、用户、请求路径、输入文本、业务引用和币种均不会成为标签。[计量字典](../contracts/registry/platform-operations-metrics.v1.json)
 
 Worker 可在自己的私有配置中设置 `report_text_latency: true`。通过验证并确认回收的本机文本生成在 `execution_stopped.stream_timing` 里提供 `first_visible_text_us` 与 `complete_us`。两者都从已完成输入预检后的流式请求发出时起，用单调时钟测量。首项取第一个含有效非空助手文本的传输块到达时间；只有工具调用时省略。模型加载、输入预检、设备内部首 token 计算耗时、账本计量和最终用户网络时延各有独立口径。默认关闭时原生命周期记录的字段不变。成本覆盖与供应商价格仍以独立的成本凭据报告为准。[成本数据来源](market-metrics/events.md)
+
+### 查看当前积压
+
+在 Admin 的指标监听地址打开 `/operations`。例如本机配置了 `127.0.0.1:9411` 时，可打开 `http://127.0.0.1:9411/operations`。页面从同一只读快照展示九项指标。点击「Refresh snapshot」可重新读取。年龄以秒表示，队列为空时显示「No pending items」。数据库不可用时请求返回 503，此时无法判断队列长度。
+
+页面与采集器共享同一并发上限。它仅需本机样式表，浏览器无需脚本、外部字体或账户凭证。同机其他进程可以读取这些汇总值。开发运维人员可另行使用脱敏日志中的 job、attempt 与 reservation 摘要核对单次分配。[请求关联说明](engineering/api-configuration-diagnostics.md)
