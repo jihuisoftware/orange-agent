@@ -13,3 +13,13 @@ orange-user-api、orange-admin-api 和开发用 orange-api 可在独立回环端
 OpenTelemetry API、SDK 和 Prometheus 导出器固定为 0.33.1，Prometheus Rust 客户端固定为 0.14.0。四项均使用 Apache-2.0 许可证，注册表源码和校验值以 Cargo.lock 为准。[上游导出器发行记录](https://github.com/open-telemetry/opentelemetry-rust/blob/main/opentelemetry-prometheus/CHANGELOG.md)
 
 在服务端执行 `python3.12 scripts/check-http-observability.py` 可构建并启动三个真实 API，分别核验公开路由、指标端口和脱敏。开发身份配置与测试库可通过 `--private-dir` 指定。分布式追踪、外部采集器、告警响应和生产容量另有验收。
+
+### 控制面运行状态
+
+为 Admin 配置独立的回环指标监听器后，采集器可访问该监听器的 `/metrics/operations`。使用部署角色清单时，将 `metrics_bind` 填在 `admin-api` 角色下。业务 API 端口和用户 API 的指标端口均不提供这一汇总。
+
+每次采集使用一个只读事务的一致语句快照，最多占用一个数据库连接。数据库查询时限 1.5 秒，包含连接池等待的总时限为 2 秒。并发超额、数据库不可用或查询失败返回 503 和 `Retry-After: 1`。没有相应记录时，数量为零，最老冻结与最老待发事件的年龄省略。多台 Admin 读取同一个数据库时按数据库维度选择一个采集目标，避免重复加总。
+
+指标只导出固定名称和数值。未知尝试单独计数，到期租约使用尝试记录中的最新续期截止时间。冻结年龄来自原始预留流水；支付积压只统计已到处理时间、尚无终态的开发结账通知。作业号、节点号、用户、请求路径、输入文本、业务引用和币种均不会成为标签。[计量字典](../contracts/registry/platform-operations-metrics.v1.json)
+
+首 token 耗时需要推理服务实际观察首个输出单位，不能从完成时间或尝试状态推导。成本覆盖与供应商价格仍以独立的成本凭据报告为准。[成本数据来源](market-metrics/events.md)

@@ -42,7 +42,7 @@ def probe(origin,path,expected):
     if expected==503:assert headers["retry-after"]=="1"
 
 
-def run(programs,private):
+def run(programs,private,operations=False):
     with tempfile.TemporaryDirectory() as tmp,database(private/"database-url","orange_probe_") as (name,url):
         assert re.fullmatch(r"orange_probe_[0-9a-f]{32}",name)
         db=urlsplit(url)
@@ -58,9 +58,21 @@ def run(programs,private):
         ucfg=private/"identity/user-config.json";site=json.loads(ucfg.read_bytes())["user_origin"]
         userenv=dict(common,ORANGE_USER_CONFIG_FILE=str(ucfg),ORANGE_USER_BIND="127.0.0.1:0",ORANGE_ARTIFACT_ROOT=tmp)
         adminenv=dict(common,ORANGE_ADMIN_CONFIG_FILE=str(private/"identity/admin-config.json"),ORANGE_ADMIN_BIND="127.0.0.1:0")
+        if operations:
+            from operations_scrape import address,values
+            ua=address();aa=address()
+            while ua==aa:aa=address()
+            userenv["ORANGE_METRICS_BIND"]=ua
+            adminenv["ORANGE_METRICS_BIND"]=aa
+            observer="http://"+aa
         with ExitStack() as stack:
             user=stack.enter_context(listening(programs/"orange-user-api",userenv,"User API"))
             admin=stack.enter_context(listening(programs/"orange-admin-api",adminenv,"Admin API"))
+            if operations:
+                for wrong in (user,admin,"http://"+ua):
+                    assert request(wrong,"/metrics/operations")[0]==404
+                empty=values(request,observer)
+                assert not any(empty.values()) and not any(k.startswith("oldest_") for k in empty)
             def observe(ready):
                 for origin in (user,admin):
                     probe(origin,"/livez",204)
@@ -90,6 +102,18 @@ def run(programs,private):
                            f"(SELECT count(*) FROM ledger_transactions WHERE owner_id='{owner}'),(SELECT count(*) FROM outbox WHERE owner_id='{owner}')")
             before=effects()
             assert before=="0|0|0|0" and request(user,"/api/v1/session",headers=headers)[0]==200
+            if operations:
+                private_marker="redaction-"+str(uuid.uuid4())
+                sql(f"""BEGIN;
+                    INSERT INTO reconciliation_cases(case_id,owner_id,environment,business_ref,state,next_check_at)
+                    VALUES ('{private_marker}','{owner}','dev','{private_marker}','investigating',1);
+                    INSERT INTO test_stripe_inbox(merchant_id,event_id,kind,session_id,raw_sha256)
+                    VALUES ('{private_marker}','due','fixture','{session_id}','{digest}'),('{private_marker}','later','fixture','{session_id}','{digest}');
+                    INSERT INTO test_stripe_work(merchant_id,event_id,next_attempt)
+                    VALUES ('{private_marker}','due',clock_timestamp()),('{private_marker}','later',clock_timestamp()+interval '1 hour');
+                    COMMIT;""")
+                first_read=values(request,observer,(owner,root,session_id,private_marker))
+                assert first_read["due_checkout_events"]==first_read["unresolved_cases"]==1
             try:
                 sql(f'ALTER DATABASE "{name}" SET default_transaction_read_only=on',True)
                 cut_connections()
@@ -97,6 +121,9 @@ def run(programs,private):
                 sql(f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS false',True)
                 cut_connections()
                 observe(503)
+                if operations:
+                    status,h,body=request(observer,"/metrics/operations")
+                    assert status==503 and not body and h["retry-after"]=="1"
                 assert submit()[0]==503,"Unavailable database acknowledged job submission"
             finally:
                 sql(f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS true',True)
@@ -117,6 +144,12 @@ def run(programs,private):
             assert counts[:2]==[1,7] and all(x>0 for x in counts[2:]),counts
             status,_,second=submit()
             assert status==200 and json.loads(second)["job_id"]==json.loads(first)["job_id"] and effects()==saved
+            if operations:
+                after=values(request,observer,(owner,root,session_id,private_marker,json.loads(first)["job_id"]))
+                assert after["queued_jobs"]==after["pending_holds"]==1 and after["oldest_hold_seconds"]>=0
+                assert after["outbox_pending"]>=1 and after["oldest_outbox_seconds"]>=0
+                print(json.dumps({"operations_scrape":"verified","samples":len(after),"due_checkout":1,"unresolved_cases":1,
+                      "positive_holds":1,"queued_jobs":1,"unavailable_scrape":503,"content_labels":0}),flush=True)
             print(json.dumps({"api_roles":2,"concurrent_healthy_samples":24,"read_only_ready":503,"disconnected_ready":503,"disconnected_live":204,
                     "unavailable_submission":503,"outage_jobs":0,"recovered_jobs":counts[0],"recovered_reserved_microcredits":counts[1],
                     "replay_added_ledger_transactions":0,"replay_added_events":0,"fixture_quote":True}),flush=True)
@@ -126,5 +159,6 @@ if __name__=="__main__":
     if not __debug__:raise SystemExit("Active assertions required")
     cli=argparse.ArgumentParser();cli.add_argument("--bin-directory",type=Path)
     cli.add_argument("--environment",type=Path,default=ROOT/".local")
+    cli.add_argument("--operations",action="store_true")
     args=cli.parse_args()
-    with binaries(args.bin_directory) as programs:run(programs,args.environment.resolve(strict=True))
+    with binaries(args.bin_directory) as programs:run(programs,args.environment.resolve(strict=True),args.operations)

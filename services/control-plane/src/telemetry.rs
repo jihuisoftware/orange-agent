@@ -1,4 +1,5 @@
 //! Fixed-cardinality HTTP metrics, exported only on a separate loopback listener.
+mod operations;
 use axum::{
     Router,
     extract::{Request, State},
@@ -77,10 +78,31 @@ pub async fn configure_listener(
     Ok((app, Some(endpoint)))
 }
 
+pub async fn configure_admin_listener(
+    app: Router,
+    address: Option<SocketAddr>,
+    pool: sqlx::PgPool,
+) -> Result<(Router, Option<MetricsEndpoint>), Box<dyn Error>> {
+    let Some(address) = address else {
+        return Ok((app, None));
+    };
+    let (app, endpoint, _) = bind_with_operations(app, ApiRole::Admin, address, Some(pool)).await?;
+    Ok((app, Some(endpoint)))
+}
+
 async fn bind(
     app: Router,
     role: ApiRole,
     address: SocketAddr,
+) -> Result<(Router, MetricsEndpoint, SocketAddr), Box<dyn Error>> {
+    bind_with_operations(app, role, address, None).await
+}
+
+async fn bind_with_operations(
+    app: Router,
+    role: ApiRole,
+    address: SocketAddr,
+    db: Option<sqlx::PgPool>,
 ) -> Result<(Router, MetricsEndpoint, SocketAddr), Box<dyn Error>> {
     if !address.ip().is_loopback() {
         return Err("HTTP metrics require a dedicated loopback listener".into());
@@ -118,6 +140,11 @@ async fn bind(
     let observer = Router::new()
         .route("/metrics", get(scrape))
         .with_state(registry);
+    let observer = if let Some(pool) = db {
+        observer.merge(operations::router(pool))
+    } else {
+        observer
+    };
     let task = tokio::spawn(async move {
         if axum::serve(listener, observer).await.is_err() {
             eprintln!("Local HTTP metrics listener stopped unexpectedly");

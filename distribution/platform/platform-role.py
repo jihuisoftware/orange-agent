@@ -76,13 +76,19 @@ def plan(file):
                 check(spec.get("placement") in ("user-api","standalone"),"invalid worker gateway placement")
                 if spec["placement"]=="user-api":keys.remove("database_url_file")
         if role in ("user-api","worker-gateway","cloud-host-gateway"):optional={"artifact_root","artifact_s3_config"}
-        check(keys<=set(spec)<=keys|optional and len(optional&set(spec))<=1,"incomplete or conflicting role configuration")
+        extras=optional|({"metrics_bind"} if role in API else set())
+        check(keys<=set(spec)<=keys|extras and len(optional&set(spec))<=1,"incomplete or conflicting role configuration")
         env={"ORANGE_ENV":"development","PATH":os.defpath}
         args=[]
         if "bind" in keys:
             addr=binding(spec["bind"])
             check(addr not in listeners.values(),"duplicate listener")
             listeners[role]=addr
+        if "metrics_bind" in spec:
+            observation=binding(spec["metrics_bind"])
+            check(observation not in listeners.values(),"duplicate observer listener")
+            listeners[role+"-observer"]=observation
+            env["ORANGE_METRICS_BIND"]=observation
         if role in API or role in GATEWAYS:
             bind,config=(API|GATEWAYS)[role]
             env[bind]=addr

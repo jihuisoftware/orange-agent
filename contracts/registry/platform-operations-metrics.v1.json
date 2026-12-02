@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "scope": "admin_loopback_observer",
+  "path": "/metrics/operations",
+  "labels": [],
+  "gauges": [
+    {"column":"queued_jobs","metric":"orange_platform_queued_jobs","help":"Jobs currently in queued execution state."},
+    {"column":"expired_attempts","metric":"orange_platform_expired_attempt_leases","help":"Offered or started attempts whose recorded lease deadline has elapsed."},
+    {"column":"unknown_attempts","metric":"orange_platform_unknown_attempts","help":"Execution attempts awaiting a known outcome."},
+    {"column":"pending_holds","metric":"orange_platform_pending_holds","help":"Pending job settlements with a positive original reservation."},
+    {"column":"oldest_hold_seconds","metric":"orange_platform_oldest_hold_seconds","help":"Age of the oldest pending reservation, omitted when none exists."},
+    {"column":"outbox_pending","metric":"orange_platform_pending_outbox_events","help":"Outbox events without a delivery timestamp."},
+    {"column":"oldest_outbox_seconds","metric":"orange_platform_oldest_outbox_seconds","help":"Age of the oldest pending outbox event, omitted when none exists."},
+    {"column":"due_checkout_events","metric":"orange_platform_due_checkout_events","help":"Due development checkout events with no terminal processing result."},
+    {"column":"unresolved_cases","metric":"orange_platform_unresolved_reconciliation_cases","help":"Reconciliation cases not yet resolved."}
+  ]
+}

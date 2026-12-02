@@ -25,6 +25,7 @@ def service_files(repository,commit,readme,extra=()):
     put("distribution/platform/reconcile-wallets.py","reconcile-wallets.py")
     put("scripts/sign-model-certification.py","scripts/sign-model-certification.py")
     put("docs/model-registry-drafts.md")
+    put("contracts/registry/platform-operations-metrics.v1.json")
     for source in ("scripts/estimate-region-capacity.py","scripts/environment_topology.py","config/environment-names.json",
                    "config/service-regions.json","config/regional-capacity.example.json","docs/operations/regional-capacity.md","docs/operations/development-database-boundary.md","docs/operations/development-role-stack.md",
                    "distribution/sdxl-linux/model-version.json",*names("crates/model-runtime/model-manifests")):
