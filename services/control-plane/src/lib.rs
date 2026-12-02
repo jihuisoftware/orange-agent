@@ -33,3 +33,5 @@ mod store_cleanup;
 pub mod team;
 pub mod telemetry;
 pub mod worker;
+
+pub mod schedule_calendar;

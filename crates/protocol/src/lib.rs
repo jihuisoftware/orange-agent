@@ -18,6 +18,7 @@ pub mod node_control;
 pub mod personal_keys;
 pub mod pricing;
 pub mod questions;
+pub mod schedule_calendar;
 #[cfg(feature = "grpc")]
 pub mod grpc {
     pub mod worker {

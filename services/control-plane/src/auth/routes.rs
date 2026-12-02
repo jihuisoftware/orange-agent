@@ -90,6 +90,10 @@ pub async fn prune_worker_enrollment_grants(pool: &sqlx::PgPool) -> Result<u64, 
 }
 pub fn router(identity: UserIdentity) -> Router {
     Router::new()
+        .route(
+            "/api/v1/agent/schedules/preview-calendar",
+            axum::routing::post(preview_calendar),
+        )
         .route("/api/v1/model-manifests", get(model_manifests::list))
         .route(
             "/api/v1/model-manifests/{version}",
@@ -285,6 +289,18 @@ pub fn router(identity: UserIdentity) -> Router {
         .layer(middleware::from_fn(private_headers))
         .with_state(Arc::new(identity))
 }
+async fn preview_calendar(
+    State(identity): State<Arc<UserIdentity>>,
+    headers: HeaderMap,
+    body: Result<Json<orange_protocol::schedule_calendar::PreviewCalendar>, JsonRejection>,
+) -> Result<Json<orange_protocol::schedule_calendar::CalendarPreview>, UserApiError> {
+    identity.artifact_actor(&headers, true).await?;
+    let Json(request) = body.map_err(|_| AuthError::Invalid)?;
+    crate::schedule_calendar::preview(&request)
+        .map(Json)
+        .map_err(|_| AuthError::Invalid.into())
+}
+
 async fn private_headers(request: axum::extract::Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response

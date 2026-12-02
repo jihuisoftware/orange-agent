@@ -92,6 +92,8 @@ name = "worker_sessions"
 required-features = ["integration-tests"]
 
 [dependencies]
+jiff = { version = "=0.2.39", default-features = false, features = ["std"] }
+jiff-tzdb = "=0.1.9"
 ring = "=0.17.14"
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
