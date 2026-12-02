@@ -22,6 +22,7 @@ parser.add_argument("--privacy-capture",action="store_true",help="Check actual b
 parser.add_argument("--installed-platform-bin",type=Path,help="Verified extracted binaries for the privacy acceptance")
 parser.add_argument("--observe-text-latency",action="store_true",help="Observe real Worker text arrival through the content-free host event")
 parser.add_argument("--bound-placement",action="store_true",help="Require a region and maximum spend, then restore the exact quote before submission")
+parser.add_argument("--admission-backoff",action="store_true",help="Require an actual quota refusal and explicit retry of the same original request")
 args=parser.parse_args()
 if args.observe_text_latency and not args.privacy_capture:parser.error("--observe-text-latency requires --privacy-capture")
 if args.installed_platform_bin and not args.privacy_capture:parser.error("Use the installed platform option with --privacy-capture")
@@ -39,6 +40,8 @@ subprocess.run([args.node,web/'scripts/check.mjs'],cwd=web,env=build_env,check=T
 subprocess.run([sys.executable,web/'scripts/local-tls.py'],cwd=web,check=True)
 env=os.environ.copy()
 env.pop('ORANGE_TEST_BOUND_WEB_PLACEMENT',None)
+env.pop('ORANGE_TEST_BROWSER_JOB_LIMIT',None)
+if args.admission_backoff:env['ORANGE_TEST_BROWSER_JOB_LIMIT']='1'
 if args.bound_placement:env['ORANGE_TEST_BOUND_WEB_PLACEMENT']='jp'
 env.pop('ORANGE_TEST_STREAM_TIMING',None)
 if args.observe_text_latency:env['ORANGE_TEST_STREAM_TIMING']='1'

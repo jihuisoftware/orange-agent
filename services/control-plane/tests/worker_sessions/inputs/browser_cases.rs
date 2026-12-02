@@ -206,8 +206,31 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
     let (mut worker, mut events) = host::start(&worker_config);
     host::event(&mut events, "ready").await;
 
+    let admission_test = std::env::var_os("ORANGE_TEST_BROWSER_JOB_LIMIT").is_some();
+    let quota_owner = team
+        .as_ref()
+        .map_or(c.f.owner.as_str(), |t| t.owner.as_str());
+    let initial = if admission_test {
+        let original: Option<i32> =
+            sqlx::query_scalar("SELECT limit_override FROM job_admission_owners WHERE owner_id=$1")
+                .bind(quota_owner)
+                .fetch_one(c.f.d.store.pool())
+                .await
+                .expect("original cap");
+        let facts:(i64,i64,i64)=sqlx::query_as("SELECT q.open_jobs,w.reserved_gift,(SELECT count(*) FROM ledger_transactions t
+            WHERE t.owner_id=q.owner_id AND t.business_key LIKE 'reserve:%') FROM job_admission_owners q JOIN wallets w USING(owner_id) WHERE q.owner_id=$1")
+            .bind(quota_owner).fetch_one(c.f.d.store.pool()).await.expect("before refused admission");
+        sqlx::query("UPDATE job_admission_owners SET limit_override=0 WHERE owner_id=$1")
+            .bind(quota_owner)
+            .execute(c.f.d.store.pool())
+            .await
+            .expect("pause new admissions");
+        Some((original, facts))
+    } else {
+        None
+    };
     let fixture = config_root.path().join("browser.json");
-    std::fs::write(&fixture,serde_json::to_vec(&serde_json::json!({"api":format!("http://{http}/"),"origin":user_origin,"cookie":c.f.headers.get("cookie").expect("cookie fixture").to_str().expect("cookie"),"user":c.f.user,"owner":c.f.owner,"budget":c.budget,"price":c.price,"placement_region":placement_region,"team":team.as_ref().map(|t|serde_json::json!({"owner":t.owner,"budget":t.budget}))})).expect("JSON")).expect("fixture");
+    std::fs::write(&fixture,serde_json::to_vec(&serde_json::json!({"admission_test":admission_test,"api":format!("http://{http}/"),"origin":user_origin,"cookie":c.f.headers.get("cookie").expect("cookie fixture").to_str().expect("cookie"),"user":c.f.user,"owner":c.f.owner,"budget":c.budget,"price":c.price,"placement_region":placement_region,"team":team.as_ref().map(|t|serde_json::json!({"owner":t.owner,"budget":t.budget}))})).expect("JSON")).expect("fixture");
     std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o600)).expect("private");
     let static_site = std::env::var_os("ORANGE_WEB_COMPUTE_STATIC_SITE");
     assert!(
@@ -225,6 +248,30 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
         .kill_on_drop(true)
         .spawn()
         .expect("owned actual browser driver");
+    if let Some((cap, before)) = initial {
+        tokio::time::timeout(Duration::from_secs(100), async {
+            while !config_root.path().join("admission-denied").is_file() {
+                assert!(
+                    browser.try_wait().expect("browser status").is_none(),
+                    "browser exited before quota refusal"
+                );
+                tokio::time::sleep(Duration::from_millis(60)).await;
+            }
+        })
+        .await
+        .expect("browser saw authoritative refusal");
+        let after:(i64,i64,i64)=sqlx::query_as("SELECT q.open_jobs,w.reserved_gift,(SELECT count(*) FROM ledger_transactions t
+            WHERE t.owner_id=q.owner_id AND t.business_key LIKE 'reserve:%') FROM job_admission_owners q JOIN wallets w USING(owner_id) WHERE q.owner_id=$1")
+            .bind(quota_owner).fetch_one(c.f.d.store.pool()).await.expect("after refused admission");
+        assert_eq!(before, after);
+        sqlx::query("UPDATE job_admission_owners SET limit_override=$2 WHERE owner_id=$1")
+            .bind(quota_owner)
+            .bind(cap)
+            .execute(c.f.d.store.pool())
+            .await
+            .expect("restore previous cap");
+        std::fs::write(config_root.path().join("admission-open"), "ready").expect("notify browser");
+    }
     let status = tokio::time::timeout(Duration::from_secs(120), browser.wait())
         .await
         .expect("browser bound")
@@ -388,6 +435,12 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
         );
         std::fs::write(evidence.join("bound-placement.json"),serde_json::to_vec(&serde_json::json!({"region":region,"cap":recorded.2,
             "quoted_max":max,"actual_charge":charged,"pins_after_cleanup":recorded.3,"browser_recovered_original":true,"fresh_client_receipt":true})).expect("receipt")).expect("save placement receipt");
+    }
+    if admission_test {
+        assert_eq!(observation["admission_key_reused"], true);
+        println!(
+            "admission_browser: refused_holds=0 same_request=true explicit_reapproval=true actual_charge={charged}"
+        );
     }
     assert_eq!(observation["fee_quote_id"], quote_id);
     assert_eq!(observation["maximum_platform_fee"], fee_at(max).to_string());
