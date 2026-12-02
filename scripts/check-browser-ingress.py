@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.12
 """Check a generated local Apache ingress against two real static distributions and recorded HTTP peers."""
 import argparse
+import copy
 from contextlib import ExitStack,contextmanager
 import hashlib
 from http.client import HTTPSConnection
@@ -102,16 +103,23 @@ def exercise(tool,web,admin):
         root=Path(td).resolve();tls=root/"tls";tls.mkdir(mode=0o700);prepare(tls)
         ctx=ssl.create_default_context(cafile=str(tls/"host-ca.pem"))
         web_port,admin_port=free_ports(2)
-        override=root/"download-origin.json";override.write_text('{"version":1,"origin":"https://objects.example.invalid"}')
+        override=root/"download-$1-origin.json";override.write_text('{"version":1,"origin":"https://objects.example.invalid"}')
         doc={"version":1,"environment":"development"}
         for name,site,port,api in (("web",web,web_port,user_api),("admin",admin,admin_port,admin_api)):
             doc[name]={"release_dir":str(site),"manifest_sha256":hashlib.sha256((site/"manifest.json").read_bytes()).hexdigest(),
                        "https_port":port,"api_port":api,"certificate":str(tls/"gateway.pem"),"private_key":str(tls/"gateway.key")}
         doc["web"]["object_config"]=str(override)
+        for role,changes in (("admin",{"release_dir":str(web),"manifest_sha256":doc["web"]["manifest_sha256"]}),
+                             ("web",{"manifest_sha256":"0"*64}),("admin",{"api_port":web_port}),
+                             ("web",{"bind":"0.0.0.0"}),("admin",{"object_config":str(override)})):
+            bad=copy.deepcopy(doc);bad[role].update(changes)
+            file=root/"invalid.json";file.write_text(json.dumps(bad))
+            refusal=subprocess.run([sys.executable,"-I",tool,file],capture_output=True,timeout=10)
+            assert refusal.returncode!=0 and not refusal.stdout
         with server(root,tool,doc):
             for name,site,port,allowed,denied,requests in (("web",web,web_port,"/api/v1/","/admin/v1/",reads),("admin",admin,admin_port,"/admin/v1/","/api/v1/",audits)):
                 status,body,_=fetch(ctx,port,"/nested/deep-link");assert status==200 and body==(site/"site/index.html").read_bytes(),(name,status)
-                for url in (denied+"session",allowed.replace("v1","v2")+"missing","/assets/lost.js","/readyz","/metadata/contract-snapshot.json"):
+                for url in (denied+"session",allowed.replace("v1","v2")+"missing","/assets/lost.js","/artifact-download.json/other","/readyz","/metadata/contract-snapshot.json"):
                     assert fetch(ctx,port,url)[0]==404,url
                 assert not requests
                 assert fetch(ctx,port,"/",{"Host":"other.example.invalid"})[0]==421
