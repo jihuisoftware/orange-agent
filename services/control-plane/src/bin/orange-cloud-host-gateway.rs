@@ -26,7 +26,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             field: "host_tls",
             source: "file",
         })?;
-    let store = Store::connect(&env::var("DATABASE_URL")?).await?;
+    let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
     store.migrate().await?;
     let reader = orange_control_plane::artifacts::ArtifactReader::configured(
         store.pool().clone(),

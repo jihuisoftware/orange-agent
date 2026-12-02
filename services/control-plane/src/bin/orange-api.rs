@@ -19,7 +19,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let address = settings.bind;
-    let store = Store::connect(&settings.database_url).await?;
+    let store = Store::connect_development(&settings.database_url).await?;
     store.migrate().await?;
     let app = router(ApiState::development(store, identities)?);
     let (app, _metrics) =

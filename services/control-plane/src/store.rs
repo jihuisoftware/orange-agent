@@ -1,3 +1,4 @@
+pub(crate) mod development_target;
 mod queue_expiry;
 mod user_account;
 mod withdrawal;
@@ -69,11 +70,11 @@ pub struct Store {
 }
 impl Store {
     pub async fn connect(url: &str) -> Result<Self, StoreError> {
-        let pool = PgPoolOptions::new()
-            .max_connections(10)
-            .connect(url)
-            .await?;
+        let pool = Self::pool_options().connect(url).await?;
         Ok(Self { pool })
+    }
+    fn pool_options() -> PgPoolOptions {
+        PgPoolOptions::new().max_connections(10)
     }
     pub fn pool(&self) -> &PgPool {
         &self.pool

@@ -26,7 +26,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let address = settings.bind;
-    let store = Store::connect(&settings.database_url).await?;
+    let store = Store::connect_development(&settings.database_url).await?;
     store.migrate().await?;
     let mut identity = AdminIdentity::discover(store.pool().clone(), config).await?;
     if let Some(path) = env::var_os("ORANGE_MODEL_REVIEW_PUBLIC_KEY_FILE") {

@@ -314,13 +314,7 @@ impl ApiSettings {
                 .map_err(|_| error("CONFIG_VALUE_INVALID", "database", dbfile.source))?;
             (value.trim().to_owned(), dbfile.source)
         };
-        if !database_url.starts_with("postgresql:") && !database_url.starts_with("postgres:")
-            || database_url
-                .parse::<sqlx::postgres::PgConnectOptions>()
-                .is_err()
-        {
-            return Err(error("CONFIG_VALUE_INVALID", "database", db_source));
-        }
+        crate::store::development_target::options(&database_url, db_source)?;
         let log = Setting::resolve(
             Some("off"),
             file.diagnostic_log,

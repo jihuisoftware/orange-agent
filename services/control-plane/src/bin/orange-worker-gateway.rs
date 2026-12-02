@@ -4,7 +4,11 @@ use orange_control_plane::{
 };
 use std::{env, error::Error, net::SocketAddr, path::Path};
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> std::process::ExitCode {
+    orange_control_plane::api_startup::exit(run().await)
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
     if env::var("ORANGE_ENV").as_deref() != Ok("development") {
         return Err("This candidate permits explicit development deployment only".into());
     }
@@ -26,7 +30,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let path = env::args_os()
                 .nth(2)
                 .ok_or("private issuer configuration required")?;
-            let store = Store::connect(&url).await?;
+            let store = Store::connect_development(&url).await?;
             store.migrate().await?;
             let receipt = orange_control_plane::worker::device_issuer::issue_one(
                 store.pool(),
@@ -47,7 +51,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let (gateway_instance_id, tls) = orange_control_plane::worker::bootstrap::load(Path::new(
         &env::var("ORANGE_WORKER_GATEWAY_CONFIG")?,
     ))?;
-    let store = Store::connect(&env::var("DATABASE_URL")?).await?;
+    let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
     store.migrate().await?;
     let sessions = WorkerSessionStore::new(store.pool().clone(), gateway_instance_id)?;
     let artifacts = orange_control_plane::artifacts::ArtifactReader::configured(

@@ -45,7 +45,7 @@ pub(crate) async fn run(
         {
             return Err("Dedicated loopback recovery database required".into());
         }
-        let store = Store::connect(&database_url).await?;
+        let store = Store::connect_development(&database_url).await?;
         let private:bool=sqlx::query_scalar("SELECT datname=$1 AND pg_get_userbyid(datdba)=current_user AND NOT EXISTS(
             SELECT FROM aclexplode(coalesce(datacl,acldefault('d',datdba))) g WHERE g.grantee<>datdba AND g.privilege_type='CONNECT')
             FROM pg_database WHERE datname=current_database()")
@@ -100,7 +100,7 @@ async fn serve(
         return Err("trusted pricing requires the private artifact writer".into());
     }
     let address = settings.bind;
-    let store = Store::connect(&settings.database_url).await?;
+    let store = Store::connect_development(&settings.database_url).await?;
     store.migrate().await?;
     let identity = UserIdentity::discover(store.pool().clone(), config).await?;
     #[cfg(unix)]

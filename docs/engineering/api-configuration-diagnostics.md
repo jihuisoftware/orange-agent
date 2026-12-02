@@ -38,3 +38,5 @@
 每个 HTTP 响应的 x-orange-diagnostic-id 由服务端生成。打开 diagnostic_log 后，http_completed 记录角色、请求 ID、状态码，以及成功提交作业的脱敏 job 标识。Worker 网关可用 ORANGE_DIAGNOSTIC_LOG=on 记录 assignment_committed。只有数据库提交成功后才写该事件。两个事件通过 job 标识关联，后者还包含 attempt 和 node。不同标识使用不同的哈希输入前缀。随机标识的摘要可供排查关联，低熵标识的摘要仍应作为内部诊断数据保护。
 
 进程内的诊断队列最多容纳 256 项，已满时调用方继续处理业务；后续记录的 dropped_before 用于观察丢弃量。该输出可缺失，计费与审批以持久账本和审计记录为准。授权 HTTP 路由、mTLS 租约与受控输入的联合测试可通过 `python3.12 scripts/check-api-diagnostics.py --section correlation` 重现。
+
+开发控制面的数据库连接会在解析配置和建立实际会话时分别核对地域命名空间。[数据库隔离与诊断](../operations/development-database-boundary.md)
