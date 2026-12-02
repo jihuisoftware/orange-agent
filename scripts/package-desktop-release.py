@@ -16,10 +16,12 @@ import tarfile
 import tempfile
 
 from environment import APP,ROOT,tool_environment
+from bridge_surface import verify_locked_bridge
 from model_bundle import STAGED,digest,verify_bundle,verify_embedded
 
 
 def build():
+    verify_locked_bridge(ROOT,APP)
     env,tools=tool_environment()
     env.update(FLUTTER_MACOS_ARM64_ONLY="true",CARGO_NET_OFFLINE="true",CARGO_INCREMENTAL="0",ZERO_AR_DATE="1",TZ="UTC",
                RUSTFLAGS="--remap-path-prefix="+str(ROOT)+"=/orange-desktop",

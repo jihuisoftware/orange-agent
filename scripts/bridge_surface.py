@@ -1,4 +1,6 @@
 """Explicit generated module/DTO/command allowlist; no implicit Host exports."""
+import hashlib
+import json
 import re
 
 def verify_surface(root, app, contract):
@@ -16,3 +18,31 @@ def verify_surface(root, app, contract):
     expected_sources={'mod.rs'}|{name+'.rs' for name in modules}
     actual_sources={p.relative_to(root/'crates/desktop-bridge/src/api').as_posix() for p in (root/'crates/desktop-bridge/src/api').rglob('*.rs')}
     if actual_sources!=expected_sources:raise SystemExit('Unreviewed Rust API module inventory')
+
+
+def bridge_manifest(root, app, contract):
+    rust_file=root/'crates/desktop-bridge/src/frb_generated.rs';dart_file=app/'lib/src/rust/frb_generated.dart'
+    rust_hash=re.search(r'FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = (-?\d+)',rust_file.read_text()).group(1)
+    dart_hash=re.search(r'rustContentHash => (-?\d+)',dart_file.read_text()).group(1)
+    if rust_hash!=dart_hash:raise SystemExit('Rust/Dart codegen hash mismatch')
+    files=[rust_file,*sorted((app/'lib/src/rust').rglob('*.dart'))]
+    inputs=[root/'Cargo.toml',root/'Cargo.lock',root/'config/runtime.lock.json',root/'config/bridge-tools.lock.json',root/'crates/desktop-bridge/Cargo.toml',root/'crates/desktop-bridge/rust-toolchain.toml',root/'crates/desktop-bridge/src/lib.rs',root/'crates/desktop-bridge/src/host.rs',root/'crates/desktop-bridge/src/actor.rs',root/'crates/desktop-bridge/src/host/runs.rs',root/'crates/desktop-bridge/src/api/mod.rs',root/'crates/desktop-bridge/src/api/host.rs',app/'flutter_rust_bridge.yaml',app/'pubspec.lock']
+    inputs.extend(sorted((root/'crates/desktop-bridge/src/api').rglob('*.rs')))
+    inputs.extend([root/'config/personal-account-origin.json',root/'scripts/bridge_surface.py',root/'scripts/generate-bridge.py'])
+    inputs.extend(sorted((root/'crates/desktop-bridge/src/service').rglob('*.rs')))
+    inputs.extend(sorted((root/'crates/desktop-bridge/src/host').rglob('*.rs')))
+    inputs.extend(sorted((root/'crates/desktop-bridge/src/actor').rglob('*.rs')))
+    manifest={'codegen_version':contract['flutter_rust_bridge'],'content_hash':rust_hash,'source_sha256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs},'generated_sha256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in files}}
+    return manifest
+
+def verify_locked_bridge(root, app):
+    contract=json.loads((root/'config/bridge-tools.lock.json').read_bytes())
+    verify_surface(root,app,contract)
+    actual=bridge_manifest(root,app,contract)
+    locked=json.loads((root/'config/generated-bridge.lock.json').read_bytes())
+    for group in ('source_sha256','generated_sha256'):
+        for name in sorted(actual[group].keys()|locked.get(group,{}).keys()):
+            if actual[group].get(name)!=locked.get(group,{}).get(name):
+                raise SystemExit('Stale bridge generation: '+name)
+    if actual!=locked:
+        raise SystemExit('Stale bridge generator version or paired content hash')
