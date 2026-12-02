@@ -2,7 +2,7 @@
 // user-session, price and enrollment fixtures; no OIDC or payment certification.
 import {computePrivacyWitness} from './compute-privacy-witness.mjs';
 import { chromium } from '@playwright/test';
-import { readFileSync, writeFileSync, statSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync, realpathSync, existsSync } from 'node:fs';
 import { resolve, relative, extname, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:https';
@@ -200,7 +200,24 @@ try{
  console.log(JSON.stringify({disclosedBeforeUpload:true,plainTextRiskVisible:true,dataTransferHold:'0',payerAndNodeShown:true,originalQuoteDeadlineVisible:true}));
  if(!(await funding.innerText()).includes(payer))throw Error('Wrong payer in funding view');
  const originalClock=await inspectClock('输入保留期限','published','从发布输入起保留 24 小时');
- await page.getByRole('button',{name:'确认并提交原请求',exact:true}).click();const response=await submitted;if(response.status()!==200)throw Error('Actual model Job not accepted');const job=await response.json();
+ await page.getByRole('button',{name:'确认并提交原请求',exact:true}).click();let response=await submitted;
+ let admissionKeyReused=false;
+ if(f.admission_test){
+    const firstKey=response.request().headers()['idempotency-key'], firstBody=response.request().postDataJSON();
+    if(response.status()!==429||(await response.json()).code!=='OPEN_JOB_LIMIT'||response.headers()['retry-after']!=='5')throw Error('Missing authoritative quota refusal');
+    await page.getByText('未结作业已达上限，本次未新增冻结。容量恢复后可核对并重新确认原报价。',{exact:true}).waitFor();
+    writeFileSync(resolve(dirname(file),'admission-denied'),'received',{flag:'wx',mode:0o600});
+    const deadline=Date.now()+15000;
+    while(!existsSync(resolve(dirname(file),'admission-open'))){if(Date.now()>deadline)throw Error('Quota recovery deadline');await new Promise(r=>setTimeout(r,50));}
+    await page.getByRole('button',{name:'核对原任务',exact:true}).click();
+    await page.getByRole('button',{name:'确认并提交原请求',exact:true}).waitFor();
+    const [retry]=await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/jobs')),
+      page.getByRole('button',{name:'确认并提交原请求',exact:true}).click()]);
+    response=retry;
+    if(response.request().headers()['idempotency-key']!==firstKey||JSON.stringify(response.request().postDataJSON())!==JSON.stringify(firstBody))throw Error('Quota retry replaced original purchase');
+    admissionKeyReused=true;
+ }
+ if(response.status()!==200)throw Error('Actual model Job not accepted');const job=await response.json();
  if(f.team)await page.getByRole('link',{name:'查看团队任务结果'}).click();
  await page.getByTestId('model-result-text').waitFor({timeout:60000});const text=await page.getByTestId('model-result-text').innerText();if(!text.trim())throw Error('No actual model output rendered');
  const outputClock=await inspectClock('结果保留期限','response_commit','从提交交付结果起保留 24 小时');
@@ -240,7 +257,7 @@ try{
       freshPlacementReceipt=true;
     } finally {await fresh.close();}
  }
- writeFileSync(output,JSON.stringify({placement_verified:placementVerified,fresh_placement_receipt:freshPlacementReceipt,privacy_capture:{...witness.receipt(),installedIndexSha256},fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
+ writeFileSync(output,JSON.stringify({admission_key_reused:admissionKeyReused,placement_verified:placementVerified,fresh_placement_receipt:freshPlacementReceipt,privacy_capture:{...witness.receipt(),installedIndexSha256},fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
  console.log('PASS actual browser withdrawal barrier, late-submit refusal, upload/quote/confirmation/Job/result, retained late-withdrawal charge and deletion denial; session/price/enrollment fixtures, no real payment or hosted Agent certification');
 }catch(error){
  try{if(page){write('browser-error.txt',JSON.stringify({error:String(error),responses:failedResponses,main:await page.locator('main').innerText()})+'\n');await page.screenshot({path:resolve(dirname(file),'browser-failed.png'),fullPage:true});}}catch{}

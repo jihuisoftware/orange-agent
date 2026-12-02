@@ -575,6 +575,33 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "OPEN_JOB_LIMIT. The same request can be retried after backoff while the original quote remains valid. No new Job or hold was committed.",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested minimum delay in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "x-orange-retry-class": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "backoff"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "requestBody": {
