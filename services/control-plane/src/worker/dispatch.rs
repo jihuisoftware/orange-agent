@@ -13,8 +13,24 @@ const ELIGIBILITY: &str = " WHERE p.target_node_id=$1 AND j.execution_state='que
         AND (NOT tp.enabled OR NOT mp.enabled OR qm.price_version<>q.price_version OR tp.execution_profile_id<>p.execution_profile_id
         OR tp.node_id<>p.target_node_id OR qm.provider_owner_id<>(SELECT owner_id FROM nodes WHERE node_id=p.target_node_id)
         OR mp.descriptor->>'execution_digest'<>r.execution_profile_digest))
-    AND ((j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND EXISTS(
-        SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id)))) ";
+    AND ((j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND ";
+const LEGACY_TEXT_INPUT: &str = "EXISTS(SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id)";
+
+// Rank work that can still use its original input. The locked checks in
+// artifacts::inputs also run at offer and at ACK, after this snapshot.
+const CURRENT_TEXT_INPUT: &str = "EXISTS(
+    SELECT 1 FROM job_inputs i JOIN artifacts a USING(artifact_id)
+    JOIN artifact_pins pin ON pin.artifact_id=a.artifact_id AND pin.reference_id='job-input:'||i.job_id
+    JOIN users buyer ON buyer.user_id=i.authorizing_user_id
+    WHERE i.job_id=j.job_id AND buyer.user_id=j.submitting_user_id AND i.owner_id=j.owner_id AND a.owner_id=j.owner_id
+      AND a.state='available' AND orange_artifact_content_live(a.artifact_id)
+      AND ((buyer.personal_owner_id=j.owner_id AND a.resource_id IS NULL AND i.organization_policy IS NULL AND i.acl_version IS NULL)
+        OR (buyer.personal_owner_id<>j.owner_id AND EXISTS (
+            SELECT 1 FROM team_resources resource JOIN organizations org USING(organization_id)
+            JOIN resource_acl acl ON acl.resource_id=resource.resource_id AND acl.user_id=buyer.user_id
+            WHERE resource.resource_id=a.resource_id AND resource.organization_id=j.owner_id AND NOT resource.deleted
+              AND NOT acl.revoked AND acl.access IN ('read','write') AND org.policy_version=i.organization_policy
+              AND resource.acl_version=i.acl_version)))) ";
 const AUDIO: &str = " OR (j.purpose='transcription' AND j.input_required
     AND NOT EXISTS(SELECT 1 FROM transcription_quote_terms qt JOIN transcription_prices pr USING(price_version)
         WHERE qt.quote_id=j.quote_id AND NOT pr.enabled)
@@ -60,6 +76,12 @@ pub(super) async fn next_candidate(
             LEFT JOIN ledger_transactions hold ON hold.owner_id=j.owner_id AND hold.business_key='reserve:'||j.job_id ");
     }
     statement.push(ELIGIBILITY);
+    statement.push(if has_quota {
+        CURRENT_TEXT_INPUT
+    } else {
+        LEGACY_TEXT_INPUT
+    });
+    statement.push("))) ");
     if audio {
         statement.push(AUDIO);
     }

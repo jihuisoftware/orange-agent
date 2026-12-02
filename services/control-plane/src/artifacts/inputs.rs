@@ -314,16 +314,14 @@ pub(crate) async fn check_input_in(
     {
         return Err(ArtifactError::Forbidden);
     }
-    let pinned: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM artifact_pins WHERE artifact_id=$1 AND reference_id=$2)",
+    sqlx::query(
+        "SELECT artifact_id FROM artifact_pins WHERE artifact_id=$1 AND reference_id=$2 FOR SHARE",
     )
     .bind(row.try_get::<String, _>("artifact_id")?)
     .bind(format!("job-input:{job}"))
-    .fetch_one(&mut **tx)
-    .await?;
-    if !pinned {
-        return Err(ArtifactError::Forbidden);
-    }
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ArtifactError::Forbidden)?;
     Ok(Some(orange_protocol::grpc::worker::InputArtifact {
         artifact_id: row.try_get("artifact_id")?,
         version_id: row.try_get("version_id")?,
