@@ -48,7 +48,9 @@ async fn current_gateway(d: &Device) -> Running {
 async fn recover_terminal(d: &Device, job: &str) {
     #[cfg(unix)]
     if let Some(bin) = std::env::var_os("ORANGE_PRESTART_INSTALLED_BIN") {
+        use std::os::unix::fs::PermissionsExt;
         let storage = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(storage.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut child = tokio::process::Command::new(PathBuf::from(bin).join("orange-user-api"))
             .env_clear()
             .env("ORANGE_ENV", "development")
@@ -63,16 +65,22 @@ async fn recover_terminal(d: &Device, job: &str) {
             )
             .env("ORANGE_ARTIFACT_ROOT", storage.path())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .expect("installed user API");
         tokio::time::timeout(Duration::from_secs(75), async {
             loop {
-                assert!(
-                    child.try_wait().unwrap().is_none(),
-                    "owned API exited before settlement"
-                );
+                if let Some(status)=child.try_wait().unwrap(){
+                    use tokio::io::AsyncReadExt;
+                    let mut body=Vec::new();
+                    child.stderr.take().unwrap().take(8192).read_to_end(&mut body).await.unwrap();
+                    let codes:Vec<String>=body.split(|c|*c==b'\n').filter_map(|line|{
+                        let record:serde_json::Value=serde_json::from_slice(line).ok()?;
+                        record["code"].as_str().filter(|v|v.bytes().all(|b|b.is_ascii_uppercase()||b==b'_')).map(str::to_owned)
+                    }).collect();
+                    panic!("owned API exited before settlement with {status} and diagnostic codes {codes:?}");
+                }
                 if d.store.job(&d.owner, job).await.unwrap().settlement_state == "settled" {
                     break;
                 }
