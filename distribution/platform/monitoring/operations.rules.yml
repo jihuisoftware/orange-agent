@@ -1,0 +1,39 @@
+groups:
+  - name: orange-control-operations
+    rules:
+      - alert: OrangeWorkerLeaseUncertain
+        expr: (orange_platform_expired_attempt_leases{job="orange-admin-operations"} > 0) or (orange_platform_unknown_attempts{job="orange-admin-operations"} > 0)
+        for: 2m
+        labels:
+          owner: worker-operations
+          module: scheduling
+          severity: warning
+        annotations:
+          runbook: docs/operations/alert-response.md#worker-lease
+      - alert: OrangeReconciliationOpen
+        expr: orange_platform_unresolved_reconciliation_cases{job="orange-admin-operations"} > 0
+        for: 5m
+        labels:
+          owner: ledger-operations
+          module: reconciliation
+          severity: warning
+        annotations:
+          runbook: docs/operations/alert-response.md#reconciliation
+      - alert: OrangeCheckoutBacklog
+        expr: orange_platform_due_checkout_events{job="orange-admin-operations"} > 0
+        for: 5m
+        labels:
+          owner: payment-operations
+          module: checkout
+          severity: warning
+        annotations:
+          runbook: docs/operations/alert-response.md#checkout
+      - alert: OrangeControlObserverDown
+        expr: up{job="orange-admin-operations"} == 0
+        for: 1m
+        labels:
+          owner: platform-operations
+          module: control-database
+          severity: critical
+        annotations:
+          runbook: docs/operations/alert-response.md#observer

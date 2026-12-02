@@ -1,0 +1,24 @@
+{
+  "version": "3.5.0",
+  "license": "Apache-2.0",
+  "platforms": {
+    "darwin-arm64": {
+      "file": "prometheus-3.5.0.darwin-arm64.tar.gz",
+      "bytes": 118510833,
+      "sha256": "c17bc2c992f0b5515eebe2b4ccd626214f8e309a0fe6ec40ed13c42ec13d05fb",
+      "source": "https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.darwin-arm64.tar.gz"
+    },
+    "linux-arm64": {
+      "file": "prometheus-3.5.0.linux-arm64.tar.gz",
+      "bytes": 114161841,
+      "sha256": "173389cc42bf09c4e6e54cb53fa07a5a835d7c261e14775d2183181d6e385d1c",
+      "source": "https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-arm64.tar.gz"
+    },
+    "linux-amd64": {
+      "file": "prometheus-3.5.0.linux-amd64.tar.gz",
+      "bytes": 121127234,
+      "sha256": "e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a",
+      "source": "https://github.com/prometheus/prometheus/releases/download/v3.5.0/prometheus-3.5.0.linux-amd64.tar.gz"
+    }
+  }
+}

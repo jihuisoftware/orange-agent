@@ -42,7 +42,7 @@ def probe(origin,path,expected):
     if expected==503:assert headers["retry-after"]=="1"
 
 
-def run(programs,private,operations=False,dashboard_web=None):
+def run(programs,private,operations=False,dashboard_web=None,alert_program=None,monitoring=None):
     with tempfile.TemporaryDirectory() as tmp,database(private/"database-url","orange_probe_") as (name,url):
         assert re.fullmatch(r"orange_probe_[0-9a-f]{32}",name)
         db=urlsplit(url)
@@ -169,6 +169,18 @@ def run(programs,private,operations=False,dashboard_web=None):
                 unknown=values(request,observer,private_values)
                 assert unknown["expired_attempts"]==0 and unknown["unknown_attempts"]==1
                 if dashboard_web:verify_dashboard(request,observer,dashboard_web,unknown,private_values)
+                if alert_program:
+                    from operations_alert_drill import drill
+                    def set_available(available):
+                        sql(f'ALTER DATABASE "{name}" ALLOW_CONNECTIONS '+("true" if available else "false"),True)
+                        if not available:cut_connections()
+                    def clear_fixtures():
+                        sql(f"""BEGIN;
+                            UPDATE reconciliation_cases SET state='resolved' WHERE case_id='{private_marker}';
+                            UPDATE test_stripe_work SET result='irrelevant' WHERE merchant_id='{private_marker}' AND event_id='due';
+                            UPDATE worker_execution_attempts SET state='rejected' WHERE attempt_id='{attempt}' AND state='unknown';
+                            COMMIT;""")
+                    drill(alert_program,monitoring,request,observer,set_available,clear_fixtures,private_values)
                 print(json.dumps({"operations_scrape":"verified","samples":len(after),"due_checkout":1,"unresolved_cases":1,
                       "positive_holds":1,"queued_jobs":1,"unavailable_scrape":503,"expired_lease_fixture":1,"unknown_attempt_fixture":1,"content_labels":0}),flush=True)
             print(json.dumps({"api_roles":2,"concurrent_healthy_samples":24,"read_only_ready":503,"disconnected_ready":503,"disconnected_live":204,
@@ -182,6 +194,10 @@ if __name__=="__main__":
     cli.add_argument("--environment",type=Path,default=ROOT/".local")
     cli.add_argument("--operations",action="store_true")
     cli.add_argument("--dashboard-web",type=Path,help="Test the private dashboard in Chrome using the specified Web checkout")
+    cli.add_argument("--prometheus",type=Path,help="Fixed local test binary extracted by check-operations-alerts.py")
+    cli.add_argument("--monitoring",type=Path)
     args=cli.parse_args()
+    if bool(args.prometheus)!=bool(args.monitoring) or (args.prometheus and not args.operations):cli.error("Alert drill requires an evaluator, rules and --operations")
     if args.dashboard_web and not args.operations:cli.error("--dashboard-web requires --operations")
-    with binaries(args.bin_directory) as programs:run(programs,args.environment.resolve(strict=True),args.operations,args.dashboard_web.resolve(strict=True) if args.dashboard_web else None)
+    with binaries(args.bin_directory) as programs:run(programs,args.environment.resolve(strict=True),args.operations,args.dashboard_web.resolve(strict=True) if args.dashboard_web else None,
+        args.prometheus.resolve(strict=True) if args.prometheus else None,args.monitoring.resolve(strict=True) if args.monitoring else None)
