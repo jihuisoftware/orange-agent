@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual pinned CPU inference through the private supervised process, no paid calls."""
+from local_test_model_memory import check_budget, weight_slot
 import argparse
 import fcntl
 import hashlib
@@ -34,6 +35,7 @@ def main(assets,live,check_cache,capture=None,both_protocols=False):
     if not model.is_file():raise SystemExit('Pinned official GGUF is missing; no backend launched and no substitute inference used')
     if report['backend_commit']!=manifest['backend']['commit'] or report['gpu_enabled'] is not False:raise SystemExit('Pinned CPU-only build required')
     if sha256(binary)!=report['executable_sha256'] or model.stat().st_size!=manifest['model']['bytes'] or sha256(model)!=manifest['model']['sha256']:raise SystemExit('Artifact verification failed')
+    check_budget(manifest['model'])
     rustup=shutil.which('rustup') or '/opt/homebrew/opt/rustup/bin/rustup'
     cargo=Path(subprocess.check_output([rustup,'which','--toolchain','1.97.1','cargo'],text=True).strip())
     environment=os.environ.copy();environment['PATH']=str(cargo.parent)+os.pathsep+environment.get('PATH','')
@@ -43,7 +45,7 @@ def main(assets,live,check_cache,capture=None,both_protocols=False):
     profile=live/'profile.json';client_config=live/'client.json'
     write_private(profile,{'protocol':1,'runtime_directory':str(live),'executable':str(binary),'executable_sha256':report['executable_sha256'],'model':str(model),'model_sha256':manifest['model']['sha256'],'model_bytes':manifest['model']['bytes'],'model_version':'qwen-local-test-v1','context_tokens':2048,'startup_timeout_seconds':120})
     prefix,proxy=capture if capture is not None else ([],{})
-    with open(live/'host.log','w',opener=lambda p,f:os.open(p,f,0o600)) as log:
+    with weight_slot(model,manifest['model']),open(live/'host.log','w',opener=lambda p,f:os.open(p,f,0o600)) as log:
         host=subprocess.Popen([*prefix,str(target/'orange-model-host'),str(profile)],cwd=ROOT,env={'PATH':'/usr/bin:/bin',**proxy},stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,text=True)
         try:
             selector=selectors.DefaultSelector();selector.register(host.stdout,selectors.EVENT_READ)

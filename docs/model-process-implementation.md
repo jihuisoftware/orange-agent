@@ -21,3 +21,9 @@ Future被丢弃或对象Drop只记录unknown并请求终止，不伪造stopped�
 真实`check-local-model.py`已改用监督程序、私有socket与控制心跳，避免共享开发TCP端口及未经确认的进程回收；仍必须先有准确SHA的官方GGUF和固定CPU构建。缺模型时不启动任何后端。
 
 固定GGUF已从经核验的官方ModelScope渠道获得，原SHA与大小未改变；真实CPU推理和Agent单场景已通过，见[真实验收](real-model-agent-acceptance.md)。本文件的进程单元/集成用例仍使用明确后端替身，不能混为真实模型质量认证。Windows监督/IPC、实际GPU、完整孤儿恢复、诊断和桌面模型管理仍未完成。
+
+### 低内存功能测试
+
+`python3.12 scripts/check-local-model.py --both-protocols` 只启动一次经摘要校验的 0.5B CPU 模型，顺序发送 Chat Completions 与 Responses 请求。控制端记录两个协议各自的可见文本时延、用量、上下文和取消校验，并确认模型宿主退出。单次时延只用于确认计时与协议处理能够工作。
+
+本机模型冒烟和 Agent 验收共享同一 GGUF 文件时会串行加载。可以用 `ORANGE_TEST_MODEL_RAM_LIMIT_BYTES` 限定测试进程计划用于权重的内存预算。Linux 读取 MemAvailable，macOS 以空闲及非活跃页数估算可用预算。预算低于固定权重文件字节数时，测试输出原因、摘要和字节数，并以 77 退出。此时模型未启动。达到门槛后仍须经过实际加载、推理与清理，运行时开销因上下文和后端而异。`scripts/check-local-model-memory.py` 可用显式预算验证拒绝路径。

@@ -4,6 +4,8 @@
 No synthetic model replies and no auto-approval in product code. This acceptance
 driver only approves bounded reads of the fixture it creates itself.
 """
+from contextlib import ExitStack
+from local_test_model_memory import check_budget, weight_slot
 import argparse
 import fcntl
 import hashlib
@@ -60,7 +62,7 @@ def write(path,value):
     with os.fdopen(descriptor,'w') as stream:
         stream.truncate();json.dump(value,stream);stream.flush();os.fsync(stream.fileno())
 
-def main():
+def main(stack):
     os.umask(0o077)
     test_run_id=uuid.uuid4().hex
     write(REPORT/'last-report.json',{'passed':False,'phase':'preparing','test_run_id':test_run_id})
@@ -75,6 +77,7 @@ def main():
         model_version='qwen7b-edit-candidate-v1' if args.verify_patch_skill else lock['model']['model_version'];context_tokens=lock['model']['context_tokens']
     if not model.is_file() or model.stat().st_size!=lock['model']['bytes'] or digest(model)!=lock['model']['sha256']:raise RuntimeError('Pinned actual model required')
     if build['backend_commit']!=lock['backend']['commit'] or build['gpu_enabled'] or digest(backend)!=build['executable_sha256']:raise RuntimeError('Verified fixed CPU backend required')
+    check_budget(lock['model'])
     rustup=shutil.which('rustup') or '/opt/homebrew/opt/rustup/bin/rustup'
     cargo=Path(subprocess.check_output([rustup,'which','--toolchain','stable','cargo'],text=True).strip())
     env=os.environ.copy();env['PATH']=str(cargo.parent)+os.pathsep+env.get('PATH','')
@@ -99,6 +102,7 @@ def main():
             'startup_timeout_seconds':120,'control_nonce':nonce,'instance_id':instance}
         if args.verify_patch_skill:host_profile['inference_threads']=4
         write(runtime/'profile.json',host_profile)
+        stack.enter_context(weight_slot(model,lock['model']))
         with (runtime/'host.log').open('w') as log:
             host=subprocess.Popen([str(target/'debug/orange-model-host'),str(runtime/'profile.json')],cwd=ROOT,env={'PATH':'/usr/bin:/bin'},stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,text=True)
             try:
@@ -363,4 +367,5 @@ def main():
 if __name__=='__main__':
     REPORT.mkdir(parents=True,exist_ok=True,mode=0o700)
     with (REPORT/'acceptance.lock').open('a') as guard:
-        fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB);main()
+        fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        with ExitStack() as stack:main(stack)
