@@ -197,6 +197,17 @@ pub struct QuoteFundingView {
     pub observed_unix: String,
     pub expires_unix: String,
 }
+/// The split at the original maximum. Actual delivered usage and payout eligibility
+/// are checked separately during settlement and provider release.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuoteFundingBreakdown {
+    pub funding: QuoteFundingView,
+    pub fee_bps: u16,
+    pub maximum_platform_fee: crate::Money,
+    pub maximum_provider_share: crate::Money,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FundingAccount {

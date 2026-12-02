@@ -275,18 +275,29 @@ async fn audio_measurement(
     }
 }
 struct Error(StatusCode, &'static str);
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum FundingDetail {
+    FeeSplit,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FundingQuery {
+    include: Option<FundingDetail>,
+}
 async fn quote_funding(
     State(api): State<Api>,
     Path((owner, quote)): Path<(String, String)>,
     headers: HeaderMap,
-    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    query: Result<Query<FundingQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, Error> {
-    if query.as_deref().is_some_and(|q| !q.is_empty()) {
-        return Err(ArtifactError::Invalid.into());
-    }
+    let Query(options) = query.map_err(|_| ArtifactError::Invalid)?;
     let actor = api.identity.artifact_actor(&headers, false).await?;
     let view = api.store.funding(&actor, &owner, &quote).await?;
-    Ok(private(Json(view).into_response()))
+    Ok(private(match options.include {
+        Some(FundingDetail::FeeSplit) => Json(view).into_response(),
+        None => Json(view.funding).into_response(),
+    }))
 }
 
 async fn market_models(

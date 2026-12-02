@@ -725,6 +725,40 @@ async fn run_for(mode: Scenario, participants: Option<Participants>) {
             assert_eq!(money["requester_id"], buyer.user);
             assert_eq!(money["owner_id"], buyer.owner);
             assert_eq!(money["status"], "sufficient");
+            let extended = buyer
+                .call(
+                    &app,
+                    "GET",
+                    &format!("{preview}?include=fee_split"),
+                    "",
+                    vec![],
+                    200,
+                )
+                .await;
+            assert_eq!(extended["funding"]["max_microcredits"], quote["max_amount"]);
+            assert_eq!(
+                extended["funding"]["wallet_available"],
+                money["wallet_available"]
+            );
+            let original_rate: i32 = sqlx::query_scalar(
+                "SELECT fee_bps FROM transcription_quote_terms WHERE quote_id=$1",
+            )
+            .bind(quote_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("snapshot rate");
+            assert_eq!(extended["fee_bps"], original_rate);
+            let max = quote["max_amount"]
+                .as_str()
+                .expect("cap")
+                .parse::<u64>()
+                .expect("integer");
+            let fee = max * u64::try_from(original_rate).expect("unsigned") / 10000;
+            assert_eq!(extended["maximum_platform_fee"], fee.to_string());
+            assert_eq!(extended["maximum_provider_share"], (max - fee).to_string());
+            println!(
+                "PASS transcription fee split uses the stored quote and preserves wallet visibility"
+            );
             if team_order {
                 assert_eq!(money["wallet_available"], Value::Null);
                 assert_eq!(money["account_kind"], "team");

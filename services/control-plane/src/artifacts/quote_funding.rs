@@ -1,5 +1,7 @@
 use super::*;
-use orange_protocol::pricing::{FundingAccount, FundingStatus, QuoteFundingView};
+use orange_protocol::pricing::{
+    FundingAccount, FundingStatus, QuoteFundingBreakdown, QuoteFundingView,
+};
 use orange_protocol::team::TeamRole;
 
 impl ArtifactStore {
@@ -8,16 +10,20 @@ impl ArtifactStore {
         actor: &ArtifactActor,
         owner: &str,
         quote: &str,
-    ) -> Result<QuoteFundingView, ArtifactError> {
+    ) -> Result<QuoteFundingBreakdown, ArtifactError> {
         if !valid_id(quote) {
             return Err(ArtifactError::Invalid);
         }
         let mut tx = self.inner.pool.begin().await?;
         let role = authority::scope(&mut tx, actor, owner, false).await?;
-        let root: String=sqlx::query_scalar("SELECT q.root_budget_id FROM quotes q WHERE q.quote_id=$1 AND q.owner_id=$2
-           AND (EXISTS(SELECT 1 FROM quote_metering m WHERE m.quote_id=q.quote_id AND m.requester_id=$3 AND m.owner_id=q.owner_id)
-           OR EXISTS(SELECT 1 FROM transcription_quote_terms t WHERE t.quote_id=q.quote_id AND t.requester_id=$3 AND t.owner_id=q.owner_id))")
-           .bind(quote).bind(owner).bind(&actor.user).fetch_optional(&mut *tx).await?.ok_or(ArtifactError::NotFound)?;
+        let row: (String, Option<i32>)=sqlx::query_as("SELECT q.root_budget_id, (
+            SELECT m.fee_bps FROM quote_metering m WHERE m.quote_id=q.quote_id AND m.owner_id=q.owner_id AND m.requester_id=$3
+            UNION ALL SELECT t.fee_bps FROM transcription_quote_terms t WHERE t.quote_id=q.quote_id AND t.owner_id=q.owner_id AND t.requester_id=$3
+        ) FROM quotes q WHERE q.quote_id=$1 AND q.owner_id=$2")
+            .bind(quote).bind(owner).bind(&actor.user).fetch_optional(&mut *tx).await?.ok_or(ArtifactError::NotFound)?;
+        let (root, rate) = row;
+        let fee_bps = u16::try_from(rate.ok_or(ArtifactError::NotFound)?)
+            .map_err(|_| ArtifactError::Integrity)?;
         crate::store::check_budget_actor(&mut tx, &actor.user, owner, &root)
             .await
             .map_err(|e| match e {
@@ -73,7 +79,15 @@ impl ArtifactStore {
             observed_unix: r.try_get::<i64, _>("observed")?.to_string(),
             expires_unix: r.try_get::<i64, _>("expiry")?.to_string(),
         };
+        let amount = orange_domain::Credits::new(max).map_err(|_| ArtifactError::Integrity)?;
+        let (platform, provider) =
+            orange_domain::split_fee(amount, fee_bps).map_err(|_| ArtifactError::Integrity)?;
         authority::finish(tx, actor).await?;
-        Ok(view)
+        Ok(QuoteFundingBreakdown {
+            funding: view,
+            fee_bps,
+            maximum_platform_fee: orange_protocol::Money(platform),
+            maximum_provider_share: orange_protocol::Money(provider),
+        })
     }
 }

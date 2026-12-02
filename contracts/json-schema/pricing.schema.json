@@ -306,6 +306,34 @@
         "status"
       ],
       "additionalProperties": false
+    },
+    "QuoteFundingBreakdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "funding",
+        "fee_bps",
+        "maximum_platform_fee",
+        "maximum_provider_share"
+      ],
+      "properties": {
+        "funding": {
+          "$ref": "#/$defs/QuoteFundingView"
+        },
+        "fee_bps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "maximum_platform_fee": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "maximum_provider_share": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        }
+      }
     }
   }
 }

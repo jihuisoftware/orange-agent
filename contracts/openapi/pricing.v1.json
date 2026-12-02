@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange trusted text pricing API",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "description": "Current user session, current content and root budget grants. Server-owned fixed-model input counts; caller cannot supply unit prices or usage. Development-only admissions; no public price mutation/payment endpoint."
   },
   "paths": {
@@ -130,11 +130,18 @@
         ],
         "responses": {
           "200": {
-            "description": "Snapshot for this requester and budget. Reservation authority is rechecked at submission.",
+            "description": "Default response is unchanged. include=fee_split wraps it with the original maximum split in integer microcredits. Settlement and provider earnings still require delivery and review.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QuoteFundingView"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/QuoteFundingView"
+                    },
+                    {
+                      "$ref": "#/components/schemas/QuoteFundingBreakdown"
+                    }
+                  ]
                 }
               }
             }
@@ -172,6 +179,18 @@
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_.:-]+$"
             }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fee_split"
+              ]
+            },
+            "description": "Return the original price-version fee allocation at maximum usage."
           }
         ]
       }
@@ -490,6 +509,34 @@
           "status"
         ],
         "additionalProperties": false
+      },
+      "QuoteFundingBreakdown": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "funding",
+          "fee_bps",
+          "maximum_platform_fee",
+          "maximum_provider_share"
+        ],
+        "properties": {
+          "funding": {
+            "$ref": "#/components/schemas/QuoteFundingView"
+          },
+          "fee_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "maximum_platform_fee": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$"
+          },
+          "maximum_provider_share": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,19})$"
+          }
+        }
       }
     }
   }

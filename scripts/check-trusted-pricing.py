@@ -9,7 +9,7 @@ import subprocess
 ROOT=Path(__file__).resolve().parents[1]
 schema=json.loads((ROOT/'contracts/json-schema/pricing.schema.json').read_text())
 api=json.loads((ROOT/'contracts/openapi/pricing.v1.json').read_text())
-assert api['components']['schemas']==schema['$defs']
+assert json.loads(json.dumps(api['components']['schemas']).replace('#/components/schemas/', '#/$defs/'))==schema['$defs']
 assert {'input_price','output_price','input_units','charge'}.isdisjoint(schema['$defs']['CreateTextQuote']['properties'])
 models = json.loads((ROOT/'contracts/json-schema/models.schema.json').read_bytes())
 catalog = json.loads((ROOT/'contracts/openapi/models.v1.json').read_bytes())

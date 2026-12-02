@@ -1392,17 +1392,19 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
     let owner = &c.f.owner;
     let app =
         orange_control_plane::artifacts::http::router(c.f.identity.clone(), c.f.objects.clone());
-    let read = || async {
+    let app = &app;
+    let headers = &c.f.headers;
+    let quote_id = &q.quote_id;
+    let read = |suffix: &'static str, status: u16| async move {
         let mut http = axum::http::Request::builder()
             .uri(format!(
-                "/api/v1/owners/{owner}/quotes/{}/funding",
-                q.quote_id
+                "/api/v1/owners/{owner}/quotes/{quote_id}/funding{suffix}"
             ))
             .body(axum::body::Body::empty())
             .expect("request");
-        *http.headers_mut() = c.f.headers.clone();
+        *http.headers_mut() = headers.clone();
         let response = app.clone().oneshot(http).await.expect("real router");
-        assert_eq!(response.status(), 200);
+        assert_eq!(response.status(), status);
         serde_json::from_slice::<serde_json::Value>(
             &axum::body::to_bytes(response.into_body(), 65536)
                 .await
@@ -1410,8 +1412,30 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
         )
         .expect("funding")
     };
-    let initial = read().await;
+    let initial = read("", 200).await;
     assert_eq!(initial["status"], "sufficient");
+    assert!(initial.get("funding").is_none() && initial.get("fee_bps").is_none());
+    let detailed = read("?include=fee_split", 200).await;
+    assert_eq!(detailed["funding"]["quote_id"], initial["quote_id"]);
+    assert_eq!(
+        detailed["funding"]["max_microcredits"],
+        initial["max_microcredits"]
+    );
+    assert_eq!(detailed["fee_bps"], 2000);
+    let max = q.max_amount.0.units();
+    let fee = (i128::from(max) * 2000 / 10000) as i64;
+    assert_eq!(detailed["maximum_platform_fee"], fee.to_string());
+    assert_eq!(detailed["maximum_provider_share"], (max - fee).to_string());
+    for suffix in [
+        "?include=invalid",
+        "?include=fee_split&include=fee_split",
+        "?owner_id=other",
+    ] {
+        assert!(read(suffix, 422).await.get("funding").is_none());
+    }
+    println!(
+        "PASS original text quote fee split is conserved; legacy funding and strict query handling verified"
+    );
     let amount = initial["wallet_available"].as_str().expect("own funds");
     let separate = db
         .create_budget(
@@ -1449,7 +1473,7 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
                 .fetch_one(db.pool())
                 .await
                 .expect("entries");
-        let updated = read().await;
+        let updated = read("", 200).await;
         assert_eq!(updated["status"], expected);
         assert_eq!(updated["wallet_available"], "0");
         let after: i64 =
@@ -1462,7 +1486,7 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
         db.cancel_queued(owner, &job.job_id, &format!("cancel-{}", job.job_id))
             .await
             .expect("release competitor");
-        let restored = read().await;
+        let restored = read("", 200).await;
         assert_eq!(restored["status"], "sufficient");
         assert_eq!(restored["wallet_available"], amount);
     }
