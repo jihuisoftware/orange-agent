@@ -32,7 +32,11 @@ parser.add_argument("--model-cache", type=Path, default=ROOT / ".local/transcrip
 parser.add_argument("--python", type=Path)
 parser.add_argument("--web-repo", type=Path)
 parser.add_argument("--uv-cache",type=Path,default=ROOT/".local/uv-cache")
+parser.add_argument("--installed-api",type=Path,help="Executable from an independently verified platform archive")
+parser.add_argument("--installed-site",type=Path,help="User Web site from its verified static archive")
 args = parser.parse_args()
+if bool(args.installed_api)!=bool(args.installed_site) or (args.installed_site and not args.web_repo):
+    parser.error("Testing the installed pair requires --web-repo, --installed-api and --installed-site")
 args.python = args.python or interpreter(ROOT,args.uv_cache)
 if args.web_repo:
     reserve_origins(43122)
@@ -42,11 +46,19 @@ if args.web_repo:
     subprocess.run([sys.executable,web/"scripts/local-tls.py"],cwd=web,check=True)
 if not __debug__:
     raise SystemExit("Verification requires enabled assertions")
-rustup = shutil.which("rustup") or "/opt/homebrew/opt/rustup/bin/rustup"
-cargo = Path(subprocess.check_output([rustup,"which","--toolchain","1.97.1","cargo"],text=True).strip())
-subprocess.run([cargo,"build","--offline","--locked","-p","orange-control-plane","--bin","orange-user-api"],
-               cwd=ROOT,env=dict(os.environ,PATH=str(cargo.parent)+os.pathsep+os.environ["PATH"]),check=True)
-target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
+if args.installed_api:
+    binary=args.installed_api.resolve(strict=True)
+    args.installed_site=args.installed_site.resolve(strict=True)
+    if not binary.is_file() or not os.access(binary,os.X_OK) or not (args.installed_site/"index.html").is_file():
+        raise RuntimeError("Incomplete extracted platform or static site")
+else:
+    rustup = shutil.which("rustup") or "/opt/homebrew/opt/rustup/bin/rustup"
+    cargo = Path(subprocess.check_output([rustup,"which","--toolchain","1.97.1","cargo"],text=True).strip())
+    build_env=dict(os.environ,PATH=str(cargo.parent)+os.pathsep+os.environ["PATH"])
+    subprocess.run([cargo,"build","--offline","--locked","-p","orange-control-plane","--bin","orange-user-api"],
+                   cwd=ROOT,env=build_env,check=True)
+    metadata=json.loads(subprocess.check_output([cargo,"metadata","--locked","--no-deps","--format-version","1"],cwd=ROOT,env=build_env))
+    binary=Path(metadata["target_directory"])/"debug/orange-user-api"
 origin = json.loads(args.identity_config.read_text())["user_origin"]
 pin = json.loads((ROOT/"config/local-transcription.lock.json").read_text())["qualification_sample"]
 raw = (args.model_cache/"jfk.wav").read_bytes()
@@ -113,6 +125,8 @@ def exercise(base, sql, folder):
         browser = {"api":base,"origin":origin,"owner":owner,"token":auth["Cookie"].split("=",1)[1],
                    "csrf":auth["X-CSRF-Token"],"sample":str((args.model_cache/"jfk.wav").resolve()),
                    "sha":pin["sha256"],"screenshot":str(screenshot)}
+        if args.installed_site:
+            browser["installed_site"]=str(args.installed_site)
         subprocess.run([node,web/"apps/web/scripts/real-audio-preflight.mjs"],
                        input=json.dumps(browser),text=True,cwd=web,check=True,timeout=180)
     (folder/"arm").touch()
@@ -155,7 +169,7 @@ with database(args.database_url_file,"orange_audio_") as (_,url), tempfile.Tempo
     psql=shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
     def sql(statement):
         return subprocess.check_output([psql,"-X","-w","-qAt","-v","ON_ERROR_STOP=1"],input=statement,text=True,env=pg).strip()
-    with subprocess.Popen([target/"debug/orange-user-api"],cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) as proc:
+    with subprocess.Popen([binary],cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True) as proc:
         try:
             with selectors.DefaultSelector() as sel:
                 sel.register(proc.stderr,selectors.EVENT_READ)
