@@ -18,20 +18,26 @@ struct Case {
     budget: String,
 }
 async fn setup_priced(cert: &str) -> Case {
+    setup_priced_for_device(device(cert).await).await
+}
+async fn setup_priced_for_device(provider: Device) -> Case {
     let p = profile();
     let digest = cpu_profile_digest(&p).expect("digest");
     let root = runtime();
     let meter = TrustedMeter::launch(root.path(), profile())
         .await
         .expect("actual server-owned counter");
-    let mut f = setup_model_meter(
-        cert,
+    let mut f = setup_input_for_device(
+        provider,
         &p.model_sha256,
         &digest,
         "Say a short greeting.".into(),
         32,
-        false,
-        Some(meter.clone()),
+        InputAdmission {
+            organization: false,
+            meter: Some(meter.clone()),
+            deadline_seconds: 3600,
+        },
     )
     .await;
     f.d.store
@@ -1158,13 +1164,56 @@ async fn failed_settlement(cert: &str, expire: bool) {
 
 #[tokio::test]
 async fn actual_worker_counter_user_api_quote_delivery_and_settlement() {
+    run_native_priced_case(setup_priced("client-co").await, false).await;
+}
+
+#[cfg(feature = "text-journey-tests")]
+pub(crate) async fn run_paid_text_journey(
+    provider: Device,
+    owner: &str,
+    user: &str,
+    headers: axum::http::HeaderMap,
+    budget: Option<String>,
+) {
+    let mut case = setup_priced_for_device(provider).await;
+    case.f.actor = case
+        .f
+        .identity
+        .artifact_actor(&headers, true)
+        .await
+        .expect("original authenticated payer");
+    case.f.user = user.to_owned();
+    case.f.owner = owner.to_owned();
+    case.f.headers = headers;
+    case.budget = if let Some(root) = budget {
+        root
+    } else {
+        case.f
+            .d
+            .store
+            .create_budget(
+                owner,
+                "personal-journey-budget",
+                &CreateBudget {
+                    scope_id: Uuid::new_v4().to_string(),
+                    limit: "10000".to_owned().try_into().expect("local limit"),
+                },
+            )
+            .await
+            .expect("personal root")
+            .root_budget_id
+    };
+    replace_input(&mut case).await;
+    run_native_priced_case(case, true).await;
+}
+
+async fn run_native_priced_case(c: Case, check_deletion: bool) {
     use super::host_cases as host;
     use std::{os::unix::fs::PermissionsExt, process::Stdio};
     use tokio::{
         io::{AsyncBufReadExt, BufReader},
         process::Command,
     };
-    let c = setup_priced("client-co").await;
     let measured = c
         .meter
         .input(c.f.request.clone())
@@ -1337,7 +1386,7 @@ async fn actual_worker_counter_user_api_quote_delivery_and_settlement() {
             "{base}/uploads/{}/content?version_id={}",
             view.upload_id, view.version_id
         ))
-        .headers(headers)
+        .headers(headers.clone())
         .send()
         .await
         .expect("read")
@@ -1363,6 +1412,29 @@ async fn actual_worker_counter_user_api_quote_delivery_and_settlement() {
         .await
         .expect("usage");
     assert_eq!(units as u64, expected.units());
+    if check_deletion {
+        headers.insert(
+            "idempotency-key",
+            c.f.upload.upload_id.parse().expect("source key"),
+        );
+        let deleted = client
+            .delete(format!("{base}/uploads/{}", c.f.upload.upload_id))
+            .headers(headers.clone())
+            .send()
+            .await
+            .expect("delete own source");
+        assert_eq!(deleted.status().as_u16(), 200);
+        let content = client
+            .get(format!(
+                "{base}/uploads/{}/content?version_id={}",
+                view.upload_id, view.version_id
+            ))
+            .headers(headers)
+            .send()
+            .await
+            .expect("read after withdrawal");
+        assert!(matches!(content.status().as_u16(), 403 | 404 | 410));
+    }
     host::terminate(&mut worker).await;
     host::stopped(worker_root.path());
     assert!(api.try_wait().expect("owned API").is_none());

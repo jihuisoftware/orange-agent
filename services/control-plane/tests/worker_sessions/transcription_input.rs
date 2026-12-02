@@ -1921,8 +1921,76 @@ async fn purchase_with_original_user(b: &Buyer, app: &Router) -> String {
     assert_eq!(credited["offer"]["microcredits"], "10000");
     id
 }
+#[derive(Clone, Copy)]
+enum JourneyModel {
+    Asr,
+    #[cfg(feature = "text-journey-tests")]
+    SmallText,
+}
+
+impl JourneyModel {
+    async fn order(self, participant: Participants) -> (i64, i64) {
+        let pool = participant.node.store.pool().clone();
+        let provider = participant.node.owner.clone();
+        let payer = participant.buyer.owner.clone();
+        match self {
+            Self::Asr => run_for(Scenario::DualRole, Some(participant)).await,
+            #[cfg(feature = "text-journey-tests")]
+            Self::SmallText => {
+                let b = participant.buyer;
+                let mut headers = axum::http::HeaderMap::new();
+                headers.insert(
+                    "Cookie",
+                    format!("__Host-orange-user={}", b.token)
+                        .parse()
+                        .expect("original user cookie"),
+                );
+                headers.insert("X-CSRF-Token", b.csrf.parse().expect("CSRF"));
+                headers.insert("Origin", b.origin.parse().expect("origin"));
+                headers.insert(
+                    "Idempotency-Key",
+                    Uuid::new_v4()
+                        .to_string()
+                        .parse()
+                        .expect("input intent key"),
+                );
+                headers.insert("Content-Type", "application/json".parse().expect("JSON"));
+                crate::input_cases::run_paid_text_journey(
+                    participant.node,
+                    &b.owner,
+                    &b.user,
+                    headers,
+                    participant.team_budget,
+                )
+                .await;
+            }
+        }
+        let rows:Vec<(i64,i64,i64)>=sqlx::query_as(
+            "SELECT s.charge,s.provider_pending,s.platform_fee FROM job_settlements s JOIN jobs j USING(job_id)
+             WHERE j.owner_id=$1 AND s.provider_owner_id=$2 AND j.settlement_state='settled'")
+            .bind(&payer).bind(&provider).fetch_all(&pool).await.expect("settled orders by original actors");
+        let [(charge, earning, fee)] = rows.as_slice() else {
+            panic!("expected a single settled order for the payer and supplier")
+        };
+        assert!(*charge > 0 && *earning > 0);
+        assert_eq!(*charge, earning + fee);
+        if matches!(self, Self::Asr) {
+            assert_eq!((*charge, *earning), (2200, 1760));
+        }
+        (*charge, *earning)
+    }
+}
 #[tokio::test]
 async fn one_no_gpu_account_traverses_consumption_supply_team_privacy_purchase_and_refund() {
+    six_journeys(JourneyModel::Asr).await;
+}
+#[cfg(feature = "text-journey-tests")]
+#[tokio::test]
+async fn two_text_orders_bind_same_people_to_six_product_journeys() {
+    six_journeys(JourneyModel::SmallText).await;
+}
+
+async fn six_journeys(model: JourneyModel) {
     use orange_control_plane::payments::{Payments, Sandbox};
     let node_a = device("client-ek").await;
     let node_b = device("client-el").await;
@@ -1987,16 +2055,14 @@ async fn one_no_gpu_account_traverses_consumption_supply_team_privacy_purchase_a
     let mut team_b = b.clone();
     team_b.owner = org.clone();
     let team_purchase = purchase_with_original_user(&finance_a, &app).await;
-    run_for(
-        Scenario::DualRole,
-        Some(Participants {
+    let (team_charge, team_earning) = model
+        .order(Participants {
             node: node_a,
             buyer: team_b,
             paid_order: Some(team_purchase),
             team_budget: Some(root.clone()),
-        }),
-    )
-    .await;
+        })
+        .await;
     let used = b
         .call(
             &app,
@@ -2007,20 +2073,18 @@ async fn one_no_gpu_account_traverses_consumption_supply_team_privacy_purchase_a
             200,
         )
         .await;
-    assert_eq!(used["spent"], "2200");
+    assert_eq!(used["spent"], team_charge.to_string());
     assert_eq!(used["reserved"], "0");
     assert_eq!(balances(&db, &b.owner).await, (0, 0));
     let personal = purchase_with_original_user(&a, &app).await;
-    run_for(
-        Scenario::DualRole,
-        Some(Participants {
+    let (personal_charge, personal_earning) = model
+        .order(Participants {
             node: node_b,
             buyer: a.clone(),
             paid_order: Some(personal.clone()),
             team_budget: None,
-        }),
-    )
-    .await;
+        })
+        .await;
     let refund = Uuid::new_v4().to_string();
     let base = format!("/api/v1/owners/{}", a.owner);
     let r = a
@@ -2071,21 +2135,35 @@ async fn one_no_gpu_account_traverses_consumption_supply_team_privacy_purchase_a
         )
         .await;
     assert_eq!(final_state["state"], "succeeded");
-    assert_eq!(balances(&db, &a.owner).await, (5800, 0));
-    assert_eq!(balances(&db, &org).await, (7800, 0));
-    assert_eq!(balances(&db, &b.owner).await, (0, 0));
-    for owner in [&a.owner, &b.owner] {
+    assert_eq!(
+        balances(&db, &a.owner).await,
+        (10000 - personal_charge - 2000, 0)
+    );
+    assert_eq!(balances(&db, &org).await, (10000 - team_charge, 0));
+    let member_balance = balances(&db, &b.owner).await;
+    assert_eq!(member_balance, (0, 0));
+    for (owner, expected) in [(&a.owner, team_earning), (&b.owner, personal_earning)] {
         let buckets: (i64, i64) =
             sqlx::query_as("SELECT earned,pending_earned FROM wallets WHERE owner_id=$1")
                 .bind(owner)
                 .fetch_one(db.pool())
                 .await
                 .expect("provider income");
-        assert_eq!(buckets, (0, 1760));
+        assert_eq!(buckets, (0, expected));
     }
     let recorded:i64=sqlx::query_scalar("SELECT count(*) FROM job_settlements s JOIN jobs j USING(job_id) WHERE (j.owner_id=$1 AND s.provider_owner_id=$2) OR (j.owner_id=$2 AND s.provider_owner_id=$3)").bind(&org).bind(&a.owner).bind(&b.owner).fetch_one(db.pool()).await.expect("reciprocal accounting");
     assert_eq!(recorded, 2);
-    statement_accounting::verify_days(&db, &payments, &org, &a.owner, &b.owner).await;
+    if matches!(model, JourneyModel::Asr) {
+        statement_accounting::verify_days(&db, &payments, &org, &a.owner, &b.owner).await;
+    } else {
+        println!(
+            "text_journey_receipt {}",
+            json!({"settled_reciprocal_orders":recorded,"team_charge":team_charge,
+            "personal_charge":personal_charge,"team_reserved":used["reserved"],"member_personal_balance":member_balance.0,
+            "team_provider_pending":team_earning,"personal_provider_pending":personal_earning,"refund_microcredits":r["held_microcredits"],
+            "original_refund_completed":true,"sources_deleted":2,"derivative_reads_denied":2})
+        );
+    }
     if std::env::var_os("ORANGE_PROVIDER_EARNING_TEST").is_some() {
         earning_review::after_actual_jobs(&db, &a, &b, &app, &org).await;
     }

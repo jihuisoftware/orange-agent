@@ -6,6 +6,8 @@ use serde::Deserialize;
 mod host_cases;
 #[path = "pricing_cases.rs"]
 mod pricing_cases;
+#[cfg(feature = "text-journey-tests")]
+pub(crate) use pricing_cases::run_paid_text_journey;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RealProfile {
