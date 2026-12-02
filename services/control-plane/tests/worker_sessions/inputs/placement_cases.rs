@@ -187,7 +187,9 @@ async fn immutable_quote_rejects_a_relocated_node_and_preserves_original_funds_a
     assert_ne!(request(&c, &r).await.0, 201);
     r.placement.model_version = c.f.request.model_version.clone();
     r.placement.max_amount = "1".to_owned().try_into().expect("ceiling");
-    assert_ne!(request(&c, &r).await.0, 201);
+    let (denied, reason) = request(&c, &r).await;
+    assert_eq!(denied, 409);
+    assert_eq!(reason["code"], "PLACEMENT_CEILING_EXCEEDED");
     assert_eq!(quote_count(&c).await, 0);
     assert_eq!(facts(&c).await, before);
     r.placement.max_amount = "990".to_owned().try_into().expect("original amount");

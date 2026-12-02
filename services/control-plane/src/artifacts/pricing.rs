@@ -48,9 +48,15 @@ async fn price_in(
     tx: &mut Tx<'_>,
     version: &str,
     meter: &TrustedMeter,
+    placement: Option<&TextPlacement>,
 ) -> Result<sqlx::postgres::PgRow, ArtifactError> {
     if !meter.available() {
         return Err(ArtifactError::PricingUnavailable);
+    }
+    if placement.is_some() {
+        sqlx::query("SELECT lock_worker_issuer_policy()")
+            .execute(&mut **tx)
+            .await?;
     }
     let d = meter.descriptor();
     let node: String = sqlx::query_scalar("SELECT node_id FROM text_prices WHERE price_version=$1")
@@ -76,6 +82,7 @@ async fn price_in(
         .fetch_optional(&mut **tx)
         .await?
         .ok_or(ArtifactError::PricingUnavailable)?;
+    check_placement(tx, &row, placement).await?;
     Ok(row)
 }
 fn price_view(row: &sqlx::postgres::PgRow) -> Result<TextPriceView, ArtifactError> {
@@ -107,7 +114,8 @@ async fn confirm_placement(
     }
     Ok(())
 }
-fn check_placement(
+async fn check_placement(
+    tx: &mut Tx<'_>,
     price: &sqlx::postgres::PgRow,
     terms: Option<&TextPlacement>,
 ) -> Result<(), ArtifactError> {
@@ -116,6 +124,16 @@ fn check_placement(
             || price.try_get::<&str, _>("model_version_id")? != terms.model_version)
     {
         return Err(ArtifactError::PricingUnavailable);
+    }
+    if terms.is_some() {
+        let trusted:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worker_sessions s JOIN worker_credentials c ON
+            c.node_id=s.node_id AND c.certificate_sha256=s.certificate_sha256 WHERE s.node_id=$1 AND s.expires_at>clock_timestamp()
+            AND c.active AND c.not_before<=clock_timestamp() AND c.expires_at>clock_timestamp()
+            AND worker_control_path_allowed(s.node_id,s.session_id,s.certificate_sha256))")
+            .bind(price.try_get::<&str,_>("node_id")?).fetch_one(&mut **tx).await?;
+        if !trusted {
+            return Err(ArtifactError::PricingUnavailable);
+        }
     }
     Ok(())
 }
@@ -147,7 +165,7 @@ impl ArtifactStore {
         .await?;
         let mut result = vec![];
         for version in versions {
-            match price_in(&mut tx, &version, meter).await {
+            match price_in(&mut tx, &version, meter, None).await {
                 Ok(row) => result.push(price_view(&row)?),
                 Err(ArtifactError::NotReady | ArtifactError::PricingUnavailable) => {}
                 Err(e) => return Err(e),
@@ -366,8 +384,7 @@ impl ArtifactStore {
             authority::finish(tx, actor).await?;
             return Ok(view);
         }
-        let checked = price_in(&mut tx, &r.price_version, meter).await?;
-        check_placement(&checked, placement)?;
+        price_in(&mut tx, &r.price_version, meter, placement).await?;
         let root:Option<String>=sqlx::query_scalar("SELECT root_budget_id FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 AND state='active' FOR SHARE").bind(&r.root_budget_id).bind(owner).fetch_optional(&mut *tx).await?;
         if root.is_none() {
             return Err(ArtifactError::Forbidden);
@@ -404,8 +421,7 @@ impl ArtifactStore {
         crate::store::check_budget_actor(&mut tx, &actor.user, owner, &r.root_budget_id)
             .await
             .map_err(|_| ArtifactError::Forbidden)?;
-        let price = price_in(&mut tx, &r.price_version, meter).await?;
-        check_placement(&price, placement)?;
+        let price = price_in(&mut tx, &r.price_version, meter, placement).await?;
         let root = sqlx::query(
             "SELECT * FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 FOR UPDATE",
         )
@@ -448,7 +464,7 @@ impl ArtifactStore {
         };
         let maximum = pricing.maximum().map_err(|_| ArtifactError::Budget)?;
         if placement.is_some_and(|terms| maximum.units() > terms.max_amount.0.units()) {
-            return Err(ArtifactError::Budget);
+            return Err(ArtifactError::PlacementCeilingExceeded);
         }
         Budget {
             limit: money(root.try_get("limit_amount")?)?.0,

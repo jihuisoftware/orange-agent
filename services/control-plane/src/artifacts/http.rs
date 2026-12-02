@@ -412,6 +412,9 @@ impl From<ArtifactError> for Error {
             ArtifactError::InUse => Self(StatusCode::CONFLICT, "ARTIFACT_IN_USE"),
             ArtifactError::Busy => Self(StatusCode::CONFLICT, "TRANSFER_BUSY"),
             ArtifactError::Capacity => Self(StatusCode::INSUFFICIENT_STORAGE, "STORAGE_CAPACITY"),
+            ArtifactError::PlacementCeilingExceeded => {
+                Self(StatusCode::CONFLICT, "PLACEMENT_CEILING_EXCEEDED")
+            }
             ArtifactError::Budget => Self(StatusCode::CONFLICT, "BUDGET_EXCEEDED"),
             ArtifactError::Database(ref e)
                 if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA086") =>
