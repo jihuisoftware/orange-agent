@@ -43,6 +43,7 @@ pub(super) async fn observe_logs(
                     | "job"
                     | "attempt"
                     | "node"
+                    | "reservation"
                     | "dropped_before"
             )),
             "unapproved diagnostic field"
@@ -53,7 +54,7 @@ pub(super) async fn observe_logs(
                 .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
         );
         assert_eq!(row["dropped_before"], 0, "missing diagnostic observations");
-        for key in ["job", "attempt", "node"] {
+        for key in ["job", "attempt", "node", "reservation"] {
             if let Some(value) = fields.get(key) {
                 assert!(
                     value.as_str().is_some_and(orange_protocol::valid_digest),

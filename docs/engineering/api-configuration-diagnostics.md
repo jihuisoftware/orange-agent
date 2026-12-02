@@ -40,3 +40,5 @@
 进程内的诊断队列最多容纳 256 项，已满时调用方继续处理业务；后续记录的 dropped_before 用于观察丢弃量。该输出可缺失，计费与审批以持久账本和审计记录为准。授权 HTTP 路由、mTLS 租约与受控输入的联合测试可通过 `python3.12 scripts/check-api-diagnostics.py --section correlation` 重现。
 
 开发控制面的数据库连接会在解析配置和建立实际会话时分别核对地域命名空间。[数据库隔离与诊断](../operations/development-database-boundary.md)
+
+开启诊断时，已提交的 `assignment_committed` 事件还可包含 `reservation`。它来自同一作业、同一所有者的原始预留流水，用独立的 `ledger_transaction` 前缀对实际交易编号做摘要。查询在分配事务里进行，日志在提交后写出。对于缺少预留事实的历史记录，该字段省略。该字段可帮助定位原始冻结，实际扣费仍需查询结算事实。

@@ -35,6 +35,8 @@ struct Event {
     attempt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     node: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reservation: Option<String>,
     dropped_before: u64,
 }
 
@@ -82,8 +84,18 @@ pub(crate) fn job_response(mut response: Response, id: &str) -> Response {
     response
 }
 
-pub(crate) fn assignment_committed(job: &str, attempt: &str, node: &str) {
-    if SINK.get().is_some() || std::env::var("ORANGE_DIAGNOSTIC_LOG").as_deref() == Ok("on") {
+pub(crate) fn assignment_logging() -> bool {
+    SINK.get().is_some_and(Option::is_some)
+        || std::env::var("ORANGE_DIAGNOSTIC_LOG").as_deref() == Ok("on")
+}
+
+pub(crate) fn assignment_committed(
+    job: &str,
+    attempt: &str,
+    node: &str,
+    reservation: Option<&str>,
+) {
+    if assignment_logging() {
         emit(Event {
             event: "assignment_committed",
             role: "worker_gateway",
@@ -92,6 +104,7 @@ pub(crate) fn assignment_committed(job: &str, attempt: &str, node: &str) {
             job: Some(link("job", job)),
             attempt: Some(link("attempt", attempt)),
             node: Some(link("node", node)),
+            reservation: reservation.map(|id| link("ledger_transaction", id)),
             dropped_before: 0,
         });
     }
@@ -181,6 +194,7 @@ async fn completed(
                 .map(|job| job.0.clone()),
             attempt: None,
             node: None,
+            reservation: None,
             dropped_before: 0,
         });
     }

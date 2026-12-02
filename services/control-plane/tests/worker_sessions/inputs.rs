@@ -583,11 +583,18 @@ async fn exact_customer_input_requires_start_and_rechecks_deletion_on_real_mtls(
     if std::env::var_os("ORANGE_DIAGNOSTIC_CORRELATION_TEST").is_some() {
         let lease = a.lease.as_ref().expect("lease");
         use orange_control_plane::diagnostics::link;
+        let (transaction, balanced, reserved): (String,bool,i64) = sqlx::query_as(
+            "SELECT t.transaction_id, sum(e.amount)=0, sum(e.amount) FILTER (WHERE e.amount>0)::bigint
+             FROM ledger_transactions t JOIN ledger_entries e USING(transaction_id)
+             WHERE t.owner_id=$1 AND t.business_key=$2 GROUP BY t.transaction_id"
+        ).bind(&f.owner).bind(format!("reserve:{}",lease.job_id)).fetch_one(f.d.store.pool()).await.expect("committed reservation journal");
+        assert!(balanced && reserved > 0);
         println!(
-            "expected_assignment {} {} {}",
+            "expected_assignment {} {} {} {}",
             link("job", &lease.job_id),
             link("attempt", &lease.attempt_id),
-            link("node", &a.node_id)
+            link("node", &a.node_id),
+            link("ledger_transaction", &transaction)
         );
     }
     assert_eq!(a.input_artifacts.len(), 1);

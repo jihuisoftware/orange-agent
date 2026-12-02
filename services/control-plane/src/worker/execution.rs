@@ -354,11 +354,20 @@ impl WorkerSessionStore {
             execution_profile_digest: plan.try_get("execution_profile_digest")?,
         };
         a.payload_digest = assignment_digest(&a).ok_or(SessionError::Invalid)?;
-        sqlx::query("UPDATE worker_execution_attempts SET payload_digest=$2,assignment=$3 WHERE attempt_id=$1").bind(&attempt).bind(&a.payload_digest).bind(a.encode_to_vec()).execute(&mut *tx).await?;
+        let reservation: Option<String> = sqlx::query_scalar(
+            "UPDATE worker_execution_attempts a SET payload_digest=$2,assignment=$3 WHERE attempt_id=$1
+             RETURNING CASE WHEN $4 THEN (SELECT t.transaction_id FROM jobs j JOIN ledger_transactions t
+                ON t.owner_id=j.owner_id AND t.business_key='reserve:'||j.job_id WHERE j.job_id=a.job_id) END"
+        ).bind(&attempt).bind(&a.payload_digest).bind(a.encode_to_vec()).bind(crate::diagnostics::assignment_logging()).fetch_one(&mut *tx).await?;
         event(&mut tx, &attempt, "assignment.offered").await?;
         finish(tx, s).await?;
         if let Some(lease) = &a.lease {
-            crate::diagnostics::assignment_committed(&lease.job_id, &lease.attempt_id, &a.node_id);
+            crate::diagnostics::assignment_committed(
+                &lease.job_id,
+                &lease.attempt_id,
+                &a.node_id,
+                reservation.as_deref(),
+            );
         }
         Ok(Some(a))
     }

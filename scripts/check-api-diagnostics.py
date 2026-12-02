@@ -158,15 +158,15 @@ def correlation(private,env):
             print(result.stdout[-4000:])
             raise RuntimeError("Current Worker correlation suite failed")
         http=re.search(r"^expected_job_event ([0-9a-f-]{36}) ([0-9a-f]{64})$",result.stdout,re.M)
-        worker=re.search(r"^expected_assignment ([0-9a-f]{64}) ([0-9a-f]{64}) ([0-9a-f]{64})$",result.stdout,re.M)
+        worker=re.search(r"^expected_assignment ([0-9a-f]{64}) ([0-9a-f]{64}) ([0-9a-f]{64}) ([0-9a-f]{64})$",result.stdout,re.M)
         require(http and worker and http[2]==worker[1],"Expected Job and Worker references differ")
         uuid.UUID(http[1])
         events=[json.loads(line) for line in result.stdout.splitlines() if line.startswith('{"event":')]
         require(any(e["event"]=="http_completed" and e["request_id"]==http[1] and e["job"]==http[2] and e["status"]==200 for e in events),"Missing authorized HTTP event")
-        require(any(e["event"]=="assignment_committed" and (e["job"],e["attempt"],e["node"])==worker.groups() for e in events),"Missing committed Worker assignment")
-        require(all(set(e)<={"event","role","request_id","status","job","attempt","node","dropped_before"} for e in events),"Unexpected diagnostic data")
+        require(any(e["event"]=="assignment_committed" and (e["job"],e["attempt"],e["node"],e.get("reservation"))==worker.groups() for e in events),"Missing committed Worker assignment")
+        require(all(set(e)<={"event","role","request_id","status","job","attempt","node","reservation","dropped_before"} for e in events),"Unexpected diagnostic data")
         require(all(x not in json.dumps(events) for x in ("must-not-enter-log","private-input-fixture","authorization")),"Unexpected raw field")
-        print(json.dumps({"real_job_submission":True,"real_mtls_assignment":True,"joined_job_reference":http[2],"typed_events":events}))
+        print(json.dumps({"real_job_submission":True,"real_mtls_assignment":True,"balanced_reservation_matched":True,"joined_job_reference":http[2],"typed_events":events}))
 
 
 def main():
