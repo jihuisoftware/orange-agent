@@ -49,7 +49,10 @@ def main():
     previous.add_argument("--baseline-bin",type=Path)
     previous.add_argument("--legacy-archive",type=Path)
     parser.add_argument("--legacy-sha256")
+    parser.add_argument("--versioned",action="store_true",help="Restore the same versioned bucket after its platform deletion facts changed")
     args=parser.parse_args()
+    if args.versioned and not args.installed:
+        parser.error("--versioned requires an installed platform and its bundled operator")
     with ExitStack() as stack:
         if args.installed:
             native=stack.enter_context(binaries(None))
@@ -64,10 +67,15 @@ def main():
             old=legacy/"bin/orange-user-api"
         else:
             old=args.baseline_bin.resolve(strict=True) if args.baseline_bin else current
-        verify(args.environment.resolve(),current,old,[sys.executable,str(tool)])
+        if args.versioned:
+            private=args.environment.resolve(strict=True)
+            subprocess.run([sys.executable,ROOT/"scripts/check-s3-source.py","--artifact-versions","--restore-environment",private,
+                            "--restore-platform-bin",current.parent,"--restore-baseline-bin",old.parent,"--weed-binary",private/"seaweedfs/weed"],check=True)
+        else:
+            verify(args.environment.resolve(),current,old,[sys.executable,str(tool)])
 
 
-def verify(private,current,old,tool):
+def verify(private,current,old,tool,versioned=None):
     cfg=private/"identity/user-config.json";site=json.loads(cfg.read_bytes())["user_origin"]
     require(site=="https://127.0.0.1:43122","dedicated development config required")
     def executable(name):
@@ -88,6 +96,12 @@ def verify(private,current,old,tool):
         objects=work/"objects";objects.mkdir(mode=0o700)
         runtime=dict(PATH="/usr/bin:/bin",DATABASE_URL=url,ORANGE_ENV="development",ORANGE_USER_BIND="127.0.0.1:0",
                      ORANGE_USER_CONFIG_FILE=str(cfg),ORANGE_ARTIFACT_ROOT=str(objects))
+        if versioned:
+            del runtime["ORANGE_ARTIFACT_ROOT"]
+            runtime["ORANGE_ARTIFACT_S3_CONFIG"]=str(versioned.config)
+        def grant(origin,artifact,request_key):
+            route=base+"/"+artifact["upload_id"]+"/download-authorizations"
+            return api(origin,"POST",route,token,csrf,site,request_key,json.dumps({"version_id":artifact["version_id"]}).encode())
         owner,session_id=str(uuid.uuid4()),str(uuid.uuid4());token,csrf=secrets.token_hex(32),secrets.token_hex(32)
         key=work/"authority.pem";pub=work/"authority.pub";pub2=work/"wrong.pub"
         openssl="/opt/homebrew/opt/openssl@3/bin/openssl" if Path("/opt/homebrew/opt/openssl@3/bin/openssl").is_file() else "openssl"
@@ -111,7 +125,13 @@ def verify(private,current,old,tool):
                 require(status==200,"historical publish failed")
                 return json.loads(response)
             deleted=create("private removed fixture");retained=create("private retained fixture")
-            root_id=(objects/".store-id").read_text().strip()
+            if versioned:
+                file_id=str(uuid.UUID(deleted["artifact_id"]))
+                root_id=sql(f"SELECT root_id FROM artifacts WHERE artifact_id='{file_id}'")
+                require(re.fullmatch(r"s3-[0-9a-f]{64}",root_id),"Expected the persisted versioned root")
+                versioned.capture(lambda obj,key:grant(origin,obj,key),deleted,b'private removed fixture')
+            else:
+                root_id=(objects/".store-id").read_text().strip()
             root_args=["--root-id",root_id]
             def export(urlpath,dest):
                 return json.loads(run(tool+["export",*root_args,"--database-url-file",urlpath,"--destination",dest,"--signing-key",key]))
@@ -120,11 +140,12 @@ def verify(private,current,old,tool):
             (work/"old-head/manifest.sig").unlink()
             require(export(source,work/"old-head")==empty,"interrupted publication did not resume")
             subprocess.run([executable("pg_dump"),"-w","--format=custom","--file",backup],env=denv,check=True)
-            shutil.copytree(objects,copy)
+            if not versioned:shutil.copytree(objects,copy)
             absent=create("newer than backup")
             for artifact in (deleted,absent):
                 uid=artifact["upload_id"]
                 require(api(origin,"DELETE",base+"/"+uid,token,csrf,site,uid)[0]==200,"original user delete")
+            if versioned:versioned.deny(lambda obj,key:grant(origin,obj,key),deleted)
             journal=work/"current-head";head=export(source,journal)
             require(head["facts"]==2,"missing independent deletion facts")
             run(tool+["export",*root_args,"--database-url-file",source,"--destination",work/"old-head","--signing-key",key],False)
@@ -163,12 +184,17 @@ def verify(private,current,old,tool):
                     IF SQLERRM<>'retired private object identity' THEN RAISE; END IF;
                   END; END $$;""",name)
             require(export(out/"database-url",work/"reexport")["manifest_sha256"]==head["manifest_sha256"],"recovery chain lost a suppression")
-            with listening(current,dict(runtime,DATABASE_URL=restored,ORANGE_ARTIFACT_ROOT=str(copy)),"User API") as recovered:
+            recovered_env=dict(runtime,DATABASE_URL=restored)
+            if not versioned:recovered_env["ORANGE_ARTIFACT_ROOT"]=str(copy)
+            with listening(current,recovered_env,"User API") as recovered:
                 def read(d):
                     path=base+"/"+d["upload_id"]+"/content?version_id="+d["version_id"]
                     return api(recovered,"GET",path,token,csrf,site)
                 require(read(deleted)[0]==410,"deleted bytes revived")
                 require(read(retained)==(200,b"private retained fixture"),"unrelated content changed")
+                if versioned:
+                    versioned.recovered(lambda obj,key:grant(recovered,obj,key),deleted,retained,b"private retained fixture",
+                        lambda:int(sql("SELECT count(*) FROM artifact_download_grants",name)))
             print("PASS signed later deletion snapshot, stale/altered/wrong-key rejection, closed restore, original-file denial, independent content and ledger retained, same request and re-export")
         finally:
             for file in [out/"receipt.json",out/"quarantined-database"]:

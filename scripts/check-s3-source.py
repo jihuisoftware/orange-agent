@@ -41,7 +41,15 @@ parser.add_argument("--artifact-backend-api",type=Path,help="Run the real User A
 parser.add_argument("--worker-input",action="store_true",help="Run the real leased mTLS Worker and versioned object download")
 parser.add_argument("--installed-worker-gateway",type=Path,help="Extracted standalone Worker Gateway to exercise in the leased transfer suite")
 parser.add_argument("--worker-cpu-package",type=Path,help="Extracted platform bin directory for live CPU inference on a versioned input")
+parser.add_argument("--restore-tool",type=Path,help="Source operator for development qualification; defaults to the archived operator")
+parser.add_argument("--restore-platform-bin",type=Path,help="Extracted platform bin directory for redaction recovery")
+parser.add_argument("--restore-baseline-bin",type=Path,help="Previously released bin directory that produced the backup")
+parser.add_argument("--restore-environment",type=Path,help="Owned development database and identity fixtures for the restore case")
 args = parser.parse_args()
+restore_inputs=(args.restore_platform_bin,args.restore_baseline_bin,args.restore_environment)
+if args.restore_tool and not args.restore_platform_bin:parser.error("--restore-tool requires the versioned restore case")
+if any(restore_inputs) and not (all(restore_inputs) and args.artifact_versions):
+    parser.error("Provide both restore releases, the private local environment and --artifact-versions")
 if args.worker_cpu_package and not (args.worker_input and args.model_runtime_root and not args.installed_worker_gateway):
     parser.error("The packaged CPU suite requires --worker-input, --model-runtime-root and the embedded output gateway")
 if args.installed_worker_gateway and not args.worker_input:
@@ -215,6 +223,15 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
             if args.artifact_versions:
                 from artifact_object_versions import check
                 version=check(endpoint,bucket,owner["credentials"][0],folder)
+                if args.restore_platform_bin:
+                    from runpy import run_path
+                    from versioned_restore_fixture import VersionedRestore
+                    restore=run_path(str(root/"scripts/check-private-root-recovery.py"))["verify"]
+                    current=args.restore_platform_bin.resolve(strict=True)
+                    old=args.restore_baseline_bin.resolve(strict=True)
+                    store=VersionedRestore(endpoint,bucket,owner["credentials"][0],folder)
+                    restore(args.restore_environment.resolve(strict=True),current/"orange-user-api",old/"orange-user-api",
+                            [sys.executable,str((args.restore_tool or current.parent/"recover-private-artifacts.py").resolve(strict=True))],versioned=store)
                 if args.signed_lifetimes:
                     identity_path=folder/"artifact-writer.json"
                     identity_path.write_text(json.dumps(owner["credentials"][0]))

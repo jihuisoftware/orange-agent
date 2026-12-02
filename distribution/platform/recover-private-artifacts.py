@@ -64,8 +64,15 @@ def sql(env, command, *, stdout=subprocess.PIPE):
     return run.stdout
 
 
-def canonical_uuid(value):
-    check(str(uuid.UUID(value))==value,"Canonical object root UUID required")
+def canonical_root(value):
+    # Local roots use UUIDs, while versioned roots bind origin, region, bucket and prefix.
+    if re.fullmatch(r"s3-[0-9a-f]{64}",value):
+        return value
+    try:
+        valid = str(uuid.UUID(value)) == value
+    except ValueError:
+        valid = False
+    check(valid,"Canonical filesystem or versioned storage root required")
     return value
 
 
@@ -100,7 +107,7 @@ def scan(stream, copy=None):
 
 
 def export(args):
-    root=canonical_uuid(args.root_id)
+    root=canonical_root(args.root_id)
     url=url_file(args.database_url_file)
     env=connection(url)
     env["PGOPTIONS"]+=" -c default_transaction_read_only=on"
@@ -173,7 +180,7 @@ def write_snapshot(target,root,env,key):
 
 
 def restore(args):
-    root=canonical_uuid(args.root_id)
+    root=canonical_root(args.root_id)
     admin=url_file(args.database_url_file)
     check(HEX.fullmatch(args.dump_sha256) and HEX.fullmatch(args.manifest_sha256),"Independent trusted digests required")
     manifest_path=args.journal/"manifest.json"
