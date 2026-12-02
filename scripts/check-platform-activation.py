@@ -24,10 +24,17 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     cli=argparse.ArgumentParser()
     for prefix in ("candidate","prior"):
-        cli.add_argument("--"+prefix,type=Path,required=True)
-        cli.add_argument("--"+prefix+"-sha256",required=True)
+        cli.add_argument("--"+prefix,type=Path,required=prefix=="prior")
+        cli.add_argument("--"+prefix+"-sha256",required=prefix=="prior")
     cli.add_argument("--environment",type=Path,default=ROOT/".local")
     args=cli.parse_args()
+    if bool(args.candidate)!=bool(args.candidate_sha256):cli.error("Supply both candidate archive and SHA-256")
+    if args.candidate is None:
+        source=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+        dist=ROOT/".local/platform-distributions"
+        receipts=(json.loads(f.read_bytes()) for f in dist.glob("*.tar.json"))
+        receipt,=(r for r in receipts if r["source"]==source and r["identical_archives"]==2)
+        args.candidate=dist/receipt["archive"];args.candidate_sha256=receipt["sha256"]
     assert args.candidate_sha256!=args.prior_sha256
     with (unpack_archive(args.prior,args.prior_sha256) as prior,unpack_archive(args.candidate,args.candidate_sha256) as candidate,
           tempfile.TemporaryDirectory() as tmp,database(args.environment.resolve()/"database-url","orange_activate_") as (_,url)):
