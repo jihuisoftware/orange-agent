@@ -46,7 +46,9 @@ def main():
     cli.add_argument("--all-modalities",action="store_true",help="Measure all four local model caches and exercise draft/admission boundaries")
     cli.add_argument("--asset-root",type=Path,help="Directory containing the locked local model caches")
     cli.add_argument("--installed",action="store_true",help="Use the extracted native release matching this checkout")
+    cli.add_argument("--verify-pricing-units",action="store_true",help="Verify the registered image pricing estimate using the paired Admin bundle")
     args=cli.parse_args()
+    if args.verify_pricing_units and not args.admin_repo:cli.error("--verify-pricing-units requires --admin-repo")
     if args.assets and not args.admin_repo:cli.error("--assets requires --admin-repo")
     config=args.environment.resolve()/"identity/admin-config.json"
     origin=json.loads(config.read_bytes())["admin_origin"]
@@ -181,10 +183,21 @@ def main():
                 web=Path.home()/".nvm/versions/node/v22.23.2/bin/node"
                 values={"api":api,"origin":origin,"writer":writer[1],"reader":reader[1],"assets":str((args.assets or admin/"apps/admin/dist").resolve(strict=True)),
                         "manifest":browser_doc,"sha":fingerprint}
+                if args.verify_pricing_units:
+                    image=json.loads((ROOT/"crates/model-runtime/model-manifests/sdxl-base-1.0-euler-fp16-mps-v1.json").read_bytes())
+                    image["model_version"]="browser-fixed-image"
+                    status,image_row=post(image,key="image-estimate")
+                    require(status==201 and image_row["model"]["status"]=="draft","Fixed image draft registration failed")
+                    values["price_image"]=image["model_version"]
+                    effects="SELECT (SELECT count(*) FROM jobs),(SELECT count(*) FROM quotes),(SELECT count(*) FROM ledger_entries),(SELECT count(*) FROM reviewed_execution_profiles)"
+                    before_estimate=sql(effects)
                 proc=subprocess.run([web,admin/"apps/admin/scripts/real-model-registry.mjs"],cwd=admin,input=json.dumps(values),text=True,stdout=subprocess.PIPE,timeout=100)
                 print(proc.stdout,end="",flush=True);proc.check_returncode()
                 require("PASS actual Admin browser registered a draft once" in proc.stdout,"Missing real browser")
                 require(sql("SELECT count(*) FROM admin_audit WHERE event_type='model.draft_registered' AND entity_id='browser-draft'")=="1","Browser performed more than one mutation")
+                if args.verify_pricing_units:
+                    require("PASS fixed image estimate with zero writes" in proc.stdout and sql(effects)==before_estimate,
+                            "Image estimate changed accounting or admission")
             if args.sdxl_oci:
                 from sdxl_draft_acceptance import check as check_cuda
                 check_cuda(ROOT,(args.asset_root or args.environment).resolve(strict=True),manifest_tool,post,
