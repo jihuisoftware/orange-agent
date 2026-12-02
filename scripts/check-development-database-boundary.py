@@ -10,6 +10,7 @@ import secrets
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import tempfile
 import time
@@ -53,7 +54,10 @@ def cluster(root):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--bin-directory",type=Path)
+    parser.add_argument("--installed",action="store_true",help="Exercise the distributed binaries, including the real cloud gateway instead of the legacy development API")
     args=parser.parse_args()
+    if args.installed and not args.bin_directory:parser.error("--installed requires --bin-directory")
+    roles=BINS[1:] if args.installed else BINS
     programs=(args.bin_directory or binaries()).resolve(strict=True)
     marker="synthetic-"+secrets.token_hex(18)
     def expected(program,env,source,argv=()):
@@ -87,7 +91,7 @@ def main():
                     for dsn in (url("dev",db),url(role,"dev"),url("dev","dev")+"?dbname="+db,url("dev","dev")+"?user="+role):
                         expected("orange-admin-api",dict(env,DATABASE_URL=dsn),"environment",["--describe-config"])
                         preflight+=1
-            for program in BINS:
+            for program in roles:
                 expected(program,dict(env,DATABASE_URL=url("dev","orange_prod_us")),
                          "environment" if program in BINS[:3] else "configuration")
             expected("orange-worker-gateway",dict(env,DATABASE_URL=url("dev","orange_staging_hk")),"configuration",["issue-one",str(root/"unused")])
@@ -103,17 +107,29 @@ def main():
             def dsn(db,**extra):
                 return "postgresql://orange_fixture@localhost/"+db+"?"+urlencode({"host":str(sock),**extra})
             migration="SELECT to_regclass('public._sqlx_migrations') IS NOT NULL"
-            expected("orange-api",dict(env,DATABASE_URL=dsn("orange_prod_us")),"environment")
-            expected("orange-api",dict(env,DATABASE_URL=dsn("orange_fixture_dev",options="-c role=orange_prod_us_service")),"server")
+            service="orange-cloud-host-gateway" if args.installed else "orange-api"
+            expected(service,dict(env,DATABASE_URL=dsn("orange_prod_us")),"configuration" if args.installed else "environment")
+            expected(service,dict(env,DATABASE_URL=dsn("orange_fixture_dev",options="-c role=orange_prod_us_service")),"server")
             assert sql(migration,"orange_prod_us")=="f" and sql(migration,"orange_fixture_dev")=="f"
             with socket.socket() as unused:
                 unused.bind(("127.0.0.1",0));port=unused.getsockname()[1]
-            good=dict(env,DATABASE_URL=dsn("orange_fixture_dev"),ORANGE_BIND=f"127.0.0.1:{port}")
-            process=subprocess.Popen([programs/"orange-api"],env=good,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            good=dict(env,DATABASE_URL=dsn("orange_fixture_dev"),ORANGE_BIND=f"127.0.0.1:{port}",ORANGE_CLOUD_HOST_BIND=f"127.0.0.1:{port}")
+            process=subprocess.Popen([programs/service],env=good,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             try:
+                if args.installed:
+                    context=ssl.create_default_context(cafile=str(tls/"host-ca.pem"))
+                    context.load_cert_chain(tls/"host.pem",tls/"host.key")
+                    context.set_alpn_protocols(["h2"])
                 deadline=time.monotonic()+45
                 while time.monotonic()<deadline:
                     if process.poll() is not None:raise ValueError("Development API did not start")
+                    if args.installed:
+                        try: raw=socket.create_connection(("127.0.0.1",port),timeout=2)
+                        except ConnectionRefusedError:
+                            time.sleep(.15);continue
+                        with raw,context.wrap_socket(raw,server_hostname="localhost") as conn:
+                            assert conn.selected_alpn_protocol()=="h2"
+                        break
                     client=http.client.HTTPConnection("127.0.0.1",port,timeout=2)
                     try:
                         client.request("GET","/healthz");response=client.getresponse();response.read()
@@ -129,9 +145,9 @@ def main():
                 except subprocess.TimeoutExpired:
                     process.kill();process.communicate(timeout=5);raise
             assert marker.encode() not in out+err
-    print(json.dumps({"regions":len(regions),"reserved_configuration_cases":preflight,"startup_entry_points":len(BINS)+1,
+    print(json.dumps({"regions":len(regions),"reserved_configuration_cases":preflight,"startup_entry_points":len(roles)+1,
                       "connections_to_reserved_listener":0,"effective_reserved_role_refused":True,"reserved_database_migrated":False,
-                      "ordinary_development_health":200,"actual_production_access":False}))
+                      "ordinary_development_readiness":"gateway_mtls_h2" if args.installed else "http_200","actual_production_access":False}))
 
 
 if __name__=="__main__":
