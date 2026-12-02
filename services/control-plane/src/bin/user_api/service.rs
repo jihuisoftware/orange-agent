@@ -19,6 +19,18 @@ pub(crate) async fn run(
 ) -> Result<(), Box<dyn Error>> {
     if env::args_os()
         .skip(1)
+        .eq([std::ffi::OsString::from("--migrate-development")])
+    {
+        if env::var("ORANGE_ENV").as_deref() != Ok("development") {
+            return Err("development migration requires explicit environment".into());
+        }
+        let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
+        store.migrate().await?;
+        println!("Development database migrations verified");
+        return Ok(());
+    }
+    if env::args_os()
+        .skip(1)
         .eq([std::ffi::OsString::from("--migrate-private-restore")])
     {
         // Offline mode is usable only in a new, private recovery database. It starts

@@ -24,3 +24,16 @@ python3.12 -I platform-role.py systemd /path/to/development-roles.json admin-api
 在用户 API 或 Admin API 的回环监听端口请求 `GET /livez`，HTTP 服务可响应时返回 204。部署工具可用 `GET /readyz` 检查同一个业务连接池是否能查询到可写主库。两个端点响应体均为空，响应禁止缓存。数据库只读、连接失败或查询超过两秒时，就绪检查返回 503，并给出一秒的重试提示。并发请求共享进行中的查询，下一次独立探测会重新读取数据库。
 
 出现就绪错误时应停止向该实例分派新请求，保留原请求的幂等键。恢复后重新探测，再按原键核对或提交。业务处理继续在自己的数据库事务内检查权限、报价与冻结。OIDC、对象存储和设备执行资格有各自的检查。[HTTP 探针契约](../../contracts/openapi/service-health.v1.json)
+
+### 重复部署与激活顺序
+
+使用可信渠道取得归档、SHA-256 与发行源码提交。开发签名包可先用随包签名核验器检查签名与公钥指纹。创建一个属于部署账户的 0700 安装目录，将数据库连接文件、OIDC 配置、私钥和对象数据放在版本目录外。
+
+```sh
+python3.12 -I install-platform.py --archive "$ARCHIVE" --sha256 "$APPROVED_SHA256" \
+  --source "$APPROVED_SOURCE" --directory "$INSTALL_ROOT" --database-url-file "$PRIVATE_DATABASE_FILE"
+```
+
+安装器在锁内验证归档、目标平台、每个文件的摘要和权限。候选存入 `releases/<归档摘要>`，随后调用候选二进制执行已有数据库的 SQLx 迁移。迁移成功才会原子切换 `current`。切换版本时提供 `--previous <当前归档摘要>`，可防止过期部署操作覆盖并发更新。重复安装同一版本会复核现有文件和数据库迁移。校验或迁移失败会保留原指针，已暂存的新版本可在修复问题后重试。
+
+通过 `current/platform-role.py` 生成单元或运行服务；已有进程在服务管理器重启它之后才使用新版本。应用升级不创建或替换外部数据库、密钥与用户数据。数据库迁移只向前执行。已提交的迁移在后续故障后仍保留，跨不兼容版本的回退需要独立的恢复验收。

@@ -123,14 +123,14 @@ def main():
                          "cohosted_worker_gateway":"worker-gateway" in listeners and "worker-gateway" not in processes}))
         return
     check(args.role in processes,"select a configured independently running role")
-    tool=Path(__file__).resolve()
+    tool=Path(__file__).absolute()
     if args.action=="systemd":
         command=[sys.executable,"-I",str(tool),"run",str(file),args.role]
         print("[Unit]\nDescription=Orange Agent "+args.role+"\nStartLimitIntervalSec=60\nStartLimitBurst=3\n\n"
               "[Service]\nType=exec\nExecStart="+" ".join(map(unit_arg,command))+"\nKillSignal=SIGINT\n"
               "Restart=on-failure\nRestartSec=3\nUMask=0077\n\n[Install]\nWantedBy=default.target")
         return
-    bundle=tool.parent
+    bundle=tool.resolve().parent
     subprocess.run([sys.executable,"-I",bundle/"verify.py"],cwd=bundle,env={"PATH":os.defpath},stdout=subprocess.DEVNULL,check=True)
     env,argv=processes[args.role]
     if args.role in GATEWAYS:

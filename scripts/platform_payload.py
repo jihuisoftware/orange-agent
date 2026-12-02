@@ -15,6 +15,7 @@ def service_files(repository,commit,readme,extra=()):
         files[name]=git("show",commit+":"+source)
     put("distribution/platform/verify.py","verify.py")
     put("distribution/platform/platform-role.py","platform-role.py")
+    put("distribution/platform/install-platform.py","install-platform.py")
     put("distribution/platform/verify-candidate-signature.py","verify-candidate-signature.py")
     put("distribution/platform/reconcile-wallets.py","reconcile-wallets.py")
     put("scripts/sign-model-certification.py","scripts/sign-model-certification.py")
