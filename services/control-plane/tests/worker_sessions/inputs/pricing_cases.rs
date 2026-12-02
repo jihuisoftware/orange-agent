@@ -478,10 +478,12 @@ async fn rejects_non_text_use_of_text_quote(c: &Case, q: &TextQuoteView) {
                 ))
                 .expect("request");
             *http.headers_mut() = c.f.headers.clone();
+            http.headers_mut().insert(
+                "content-type",
+                axum::http::HeaderValue::from_static("application/json"),
+            );
             http.headers_mut()
-                .insert("content-type", "application/json".parse().unwrap());
-            http.headers_mut()
-                .insert("idempotency-key", key.parse().unwrap());
+                .insert("idempotency-key", key.parse().expect("fixture request key"));
             let response = app.clone().oneshot(http).await.expect("submit");
             assert_eq!(response.status(), 409);
             let body = axum::body::to_bytes(response.into_body(), 16384)

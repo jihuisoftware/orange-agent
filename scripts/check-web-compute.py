@@ -3,6 +3,7 @@
 from acceptance_origins import reserve_origins
 from owned_postgres import database
 import json
+import hashlib
 import argparse
 import os
 from pathlib import Path
@@ -17,7 +18,10 @@ parser.add_argument('--web-repo',required=True,type=Path)
 parser.add_argument('--node',default=shutil.which('node'))
 parser.add_argument('--team-text',action='store_true',help='Exercise an assigned member budget and assert separate personal and team settlement')
 parser.add_argument('--database-url-file',type=Path,default=ROOT/'.local/database-url',help='Loopback PostgreSQL instance for the isolated team qualification')
+parser.add_argument("--privacy-capture",action="store_true",help="Check actual browser egress and content-minimized API diagnostics during the CPU job")
+parser.add_argument("--installed-platform-bin",type=Path,help="Verified extracted binaries for the privacy acceptance")
 args=parser.parse_args()
+if args.installed_platform_bin and not args.privacy_capture:parser.error("Use the installed platform option with --privacy-capture")
 port=int(os.environ.get('ORANGE_WEB_COMPUTE_QA_PORT','43127'))
 if port not in (43127,43128):raise SystemExit('Private compute QA origin required')
 reserve_origins(port)
@@ -31,6 +35,8 @@ build_env={**os.environ,'PATH':str(Path(args.node).parent)+os.pathsep+os.environ
 subprocess.run([args.node,web/'scripts/check.mjs'],cwd=web,env=build_env,check=True)
 subprocess.run([sys.executable,web/'scripts/local-tls.py'],cwd=web,check=True)
 env=os.environ.copy()
+env.pop('ORANGE_TEST_PRIVACY_EGRESS',None)
+if args.privacy_capture:env['ORANGE_TEST_PRIVACY_EGRESS']='1'
 env.pop('ORANGE_TEAM_TEXT_BROWSER',None)
 if args.team_text:env['ORANGE_TEAM_TEXT_BROWSER']='1'
 env.pop('ORANGE_WITHDRAW_TESTS',None)
@@ -41,6 +47,8 @@ evidence=Path(tempfile.mkdtemp(prefix='web-compute-',dir=ROOT/'.local'));evidenc
 env['ORANGE_WEB_COMPUTE_EVIDENCE_DIR']=str(evidence)
 print('Private generated-test evidence: '+str(evidence.relative_to(ROOT)),flush=True)
 env.update(ORANGE_WEB_COMPUTE_TESTS='1',ORANGE_PRICED_WORKER_TESTS='1',ORANGE_WEB_NODE_BINARY=str(Path(args.node).resolve()),ORANGE_WEB_COMPUTE_DRIVER=str(driver))
+if args.installed_platform_bin:
+    env.update(ORANGE_TEST_ISOLATION_PACKAGE_BIN=str(args.installed_platform_bin.resolve(strict=True)),ORANGE_WORKER_HOST_TESTS="1")
 command=[sys.executable,ROOT/'scripts/check-real-worker.py']
 if args.team_text:
     with database(args.database_url_file,'orange_team_text_') as (_,url):
@@ -54,3 +62,12 @@ if args.team_text:
 else:
     subprocess.run(command,cwd=ROOT,env=env,check=True)
 print('PASS explicit Web checkout with actual owned API/Worker/Counter and Chrome; ephemeral session/price/enrollment fixtures, no payment or production certification')
+
+if args.privacy_capture:
+    receipt=json.loads((evidence/"privacy-boundaries.json").read_bytes())
+    if not receipt["metrics_checked"] or not receipt["outbox_checked"] or receipt["browser"]["canaryMatches"]!=0 or receipt["browser"]["blockedDestinations"]!=0 or not receipt["browser"]["positiveControl"] or min(receipt["http_events"],receipt["assignment_events"])<=0:
+        raise RuntimeError("Incomplete privacy evidence")
+    site=env.get("ORANGE_WEB_COMPUTE_STATIC_SITE")
+    if site and receipt["browser"].get("installedIndexSha256")!=hashlib.sha256((Path(site)/"index.html").read_bytes()).hexdigest():
+        raise RuntimeError("Capture did not observe the checked installed frontend")
+    print("PASS verified browser and service privacy counters",flush=True)

@@ -26,7 +26,7 @@ def write_private(path,value):
         metadata=os.fstat(file.fileno())
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink!=1 or metadata.st_mode&0o077:raise RuntimeError('Private regular configuration file required')
         file.truncate(0);json.dump(value,file);file.flush();os.fsync(file.fileno())
-def main(assets,live,check_cache):
+def main(assets,live,check_cache,capture=None):
     if platform.system() not in ['Darwin','Linux']:raise SystemExit('Unix supervised inference validation only; other targets need independent backend evidence')
     manifest=json.loads((ROOT/'config/local-model.lock.json').read_text())
     report=json.loads((assets/'build.json').read_text())
@@ -42,8 +42,9 @@ def main(assets,live,check_cache):
     live.mkdir(mode=0o700,exist_ok=True)
     profile=live/'profile.json';client_config=live/'client.json'
     write_private(profile,{'protocol':1,'runtime_directory':str(live),'executable':str(binary),'executable_sha256':report['executable_sha256'],'model':str(model),'model_sha256':manifest['model']['sha256'],'model_bytes':manifest['model']['bytes'],'model_version':'qwen-local-test-v1','context_tokens':2048,'startup_timeout_seconds':120})
+    prefix,proxy=capture if capture is not None else ([],{})
     with open(live/'host.log','w',opener=lambda p,f:os.open(p,f,0o600)) as log:
-        host=subprocess.Popen([str(target/'orange-model-host'),str(profile)],cwd=ROOT,env={'PATH':'/usr/bin:/bin'},stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,text=True)
+        host=subprocess.Popen([*prefix,str(target/'orange-model-host'),str(profile)],cwd=ROOT,env={'PATH':'/usr/bin:/bin',**proxy},stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,text=True)
         try:
             selector=selectors.DefaultSelector();selector.register(host.stdout,selectors.EVENT_READ)
             for _ in range(30):
@@ -54,12 +55,14 @@ def main(assets,live,check_cache):
             line=host.stdout.readline();ready=json.loads(line)
             if ready['protocol']!=1 or ready['record']['phase']!='ready' or ready['record']['model_sha256']!=manifest['model']['sha256']:raise RuntimeError('Invalid supervised ready record')
             selector.close()
-            write_private(client_config,{'socket_path':str(live/'engine.sock'),'api_key':(live/'api.key').read_text()})
+            control_key=(live/'api.key').read_text()
+            if not control_key.strip():raise RuntimeError("Missing private socket control key")
+            write_private(client_config,{'socket_path':str(live/'engine.sock'),'api_key':control_key})
             environment['ORANGE_LOCAL_MODEL_CONFIG']=str(client_config)
             commands=[[str(target/'model-smoke')]]
             if check_cache:commands.append([sys.executable,str(ROOT/'scripts/model_prompt_cache_probe.py')])
             for command in commands:
-                client=subprocess.Popen(command,cwd=ROOT,env=environment)
+                client=subprocess.Popen([*prefix,*command],cwd=ROOT,env={**environment,**proxy},stdout=log if capture else None,stderr=log if capture else None)
                 try:
                     for _ in range(30):
                         try:
@@ -76,12 +79,23 @@ def main(assets,live,check_cache):
             host.wait(timeout=15)
             record=json.loads((live/'process.json').read_text())
             if record['phase']!='stopped':raise RuntimeError('Owned model cleanup is not confirmed')
+    if capture:
+        body=(live/"host.log").read_bytes()
+        if b"PASS real local CPU inference" not in body or b"Reply with exactly the word Orange and nothing else." in body or control_key.strip().encode() in body:
+            raise RuntimeError("Missing real local IPC evidence or sensitive data in native output")
+        print("PASS checked native diagnostic output after the private socket model request")
     print('PASS actual pinned CPU model through supervised private IPC; not full Agent, billing, GPU or other-platform certification')
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--asset-root',type=Path,default=PRIVATE)
     parser.add_argument('--check-prompt-cache',action='store_true')
+    parser.add_argument('--deny-ip',action='store_true',help="Check actual local inference with only private Unix IPC available")
     args=parser.parse_args()
+    if args.deny_ip:
+        from model_ip_capture import capture
+        with tempfile.TemporaryDirectory(prefix='orange-local-privacy-',dir='/private/tmp') as temp,capture() as policy:
+            main(args.asset_root.resolve(strict=True),Path(temp)/'live',args.check_prompt_cache,policy)
+        sys.exit(0)
     # Each invocation owns its profile, socket and process. A sibling checkout may share immutable model files.
     if not args.check_prompt_cache and args.asset_root==PRIVATE:
         PRIVATE.mkdir(parents=True,exist_ok=True,mode=0o700)

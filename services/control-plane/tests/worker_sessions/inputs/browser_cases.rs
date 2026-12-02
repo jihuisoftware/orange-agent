@@ -1,5 +1,7 @@
 //! Actual browser plus owned API/Worker/Counter. Session, price and enrollment
 //! remain explicit development fixtures; no production identity/payment claim.
+#[path = "privacy_observations.rs"]
+mod privacy_observations;
 use super::*;
 #[path = "cloud_model_browser.rs"]
 mod hosted;
@@ -101,9 +103,16 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
         connector_env.insert("ORANGE_REPOSITORY_SOURCES", config);
         binary = std::env::var_os("ORANGE_TEST_REPOSITORY_API").expect("qualification process");
     }
+    let privacy = std::env::var_os("ORANGE_TEST_PRIVACY_EGRESS").is_some();
+    let mut env = std::collections::BTreeMap::new();
+    if privacy {
+        env.insert("ORANGE_METRICS_BIND", "127.0.0.1:0");
+        env.insert("ORANGE_DIAGNOSTIC_LOG", "on");
+    }
     let mut api = Command::new(binary)
         .env_clear()
         .envs(connector_env)
+        .envs(env)
         .env("ORANGE_ENV", "development")
         .env(
             "DATABASE_URL",
@@ -124,9 +133,10 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
         .spawn()
         .expect("API/counter process");
     let mut logs = BufReader::new(api.stderr.take().expect("diagnostics")).lines();
-    let (http, grpc) = tokio::time::timeout(Duration::from_secs(35), async {
+    let (http, grpc, observer) = tokio::time::timeout(Duration::from_secs(35), async {
         let mut http = None;
         let mut grpc = None;
+        let mut observer = None;
         loop {
             let line = logs.next_line().await.expect("read").expect("live API");
             if let Some(v) = line.strip_prefix("Development User API listening on ") {
@@ -141,8 +151,13 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
             if let Some(v) = line.strip_prefix("Development output Gateway listening on ") {
                 grpc = Some(v.parse::<std::net::SocketAddr>().expect("address"));
             }
-            if let (Some(h), Some(g)) = (http, grpc) {
-                break (h, g);
+            if let Some(v) = line.strip_prefix("Local user HTTP metrics listening on ") {
+                observer = Some(v.parse::<std::net::SocketAddr>().expect("metrics address"));
+            }
+            if let (Some(h), Some(g)) = (http, grpc)
+                && (!privacy || observer.is_some())
+            {
+                break (h, g, observer);
             }
         }
     })
@@ -153,16 +168,43 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
             .expect("JSON");
     value["endpoint"] = serde_json::json!(format!("https://{grpc}/"));
     std::fs::write(&worker_config, serde_json::to_vec(&value).expect("JSON")).expect("endpoint");
+    let secrets = ["x-csrf-token", "cookie"]
+        .into_iter()
+        .map(|header| {
+            c.f.headers
+                .get(header)
+                .expect("synthetic fixture header")
+                .to_str()
+                .expect("fixture ASCII")
+                .trim_start_matches("__Host-orange-user=")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert!(secrets.iter().all(|s| s.len() >= 32));
+    let log_reader = if privacy {
+        Some(tokio::spawn(privacy_observations::observe_logs(
+            logs,
+            secrets.clone(),
+        )))
+    } else {
+        None
+    };
     let (mut worker, mut events) = host::start(&worker_config);
     host::event(&mut events, "ready").await;
 
     let fixture = config_root.path().join("browser.json");
     std::fs::write(&fixture,serde_json::to_vec(&serde_json::json!({"api":format!("http://{http}/"),"origin":user_origin,"cookie":c.f.headers.get("cookie").expect("cookie fixture").to_str().expect("cookie"),"user":c.f.user,"owner":c.f.owner,"budget":c.budget,"price":c.price,"team":team.as_ref().map(|t|serde_json::json!({"owner":t.owner,"budget":t.budget}))})).expect("JSON")).expect("fixture");
     std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o600)).expect("private");
+    let static_site = std::env::var_os("ORANGE_WEB_COMPUTE_STATIC_SITE");
+    assert!(
+        static_site.is_none() || privacy,
+        "installed site selector requires the isolated privacy run"
+    );
     let mut browser = Command::new(std::env::var("ORANGE_WEB_NODE_BINARY").expect("pinned Node"))
         .arg(std::env::var("ORANGE_WEB_COMPUTE_DRIVER").expect("explicit Web driver"))
         .arg(&fixture)
         .env_clear()
+        .envs(static_site.map(|path| ("ORANGE_WEB_COMPUTE_STATIC_SITE", path)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -325,7 +367,7 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
     assert_eq!(count, 1);
     let balance:i64=sqlx::query_scalar("SELECT sum(e.amount)::bigint FROM ledger_entries e JOIN job_settlements s USING(transaction_id) WHERE s.job_id=$1").bind(job).fetch_one(c.f.d.store.pool()).await.expect("balanced ledger");
     assert_eq!(balance, 0);
-    if let Some(team) = team {
+    if let Some(team) = &team {
         let settlement = team
             .verify(
                 c.f.d.store.pool(),
@@ -361,6 +403,25 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
         hosted::exercise(ctx, &driver).await;
         host::event(&mut events, "cloud_cleanup_confirmed").await;
     }
+    if let Some(address) = observer {
+        privacy_observations::verify_metrics(address, &secrets).await;
+        let capture = &observation["privacy_capture"];
+        assert_eq!(capture["positiveControl"], true);
+        assert_eq!(capture["blockedDestinations"], 0);
+        assert_eq!(capture["canaryMatches"], 0);
+        assert!(capture["requests"].as_u64().is_some_and(|n| n > 0));
+        assert!(capture["bodyBytes"].as_u64().is_some_and(|n| n > 0));
+        let mut private_terms = secrets.clone();
+        private_terms.extend(privacy_observations::CONTENT.into_iter().map(str::to_owned));
+        let rows:(i64,i64)=sqlx::query_as("SELECT count(*),count(*) FILTER(WHERE
+             EXISTS(SELECT FROM unnest($2::text[]) v WHERE strpos(o.payload,v)>0)) FROM outbox o WHERE o.owner_id=$1")
+            .bind(payer).bind(private_terms)
+            .fetch_one(c.f.d.store.pool()).await.expect("operational events");
+        assert!(
+            rows.0 > 0 && rows.1 == 0,
+            "routine outbox must contain events but no private canary"
+        );
+    }
     host::terminate(&mut worker).await;
     host::stopped(worker_root.path());
     assert!(api.try_wait().expect("owned API").is_none());
@@ -379,4 +440,24 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
     )
     .expect("JSON");
     assert_eq!(state["phase"], "stopped");
+    if let Some(reader) = log_reader {
+        let counts = tokio::time::timeout(Duration::from_secs(8), reader)
+            .await
+            .expect("API diagnostic EOF")
+            .expect("diagnostics checked");
+        assert!(
+            counts.http > 0 && counts.assignments > 0,
+            "diagnostics must observe both real HTTP and assignment"
+        );
+        let receipt = serde_json::json!({"browser":observation["privacy_capture"],"http_events":counts.http,
+            "assignment_events":counts.assignments,"metrics_checked":true,"outbox_checked":true});
+        std::fs::write(
+            evidence.join("privacy-boundaries.json"),
+            serde_json::to_vec(&receipt).expect("JSON"),
+        )
+        .expect("counter-only receipt");
+        println!(
+            "PASS scoped browser egress, live structured diagnostics, metrics and nonempty outbox contained no private fixture markers"
+        );
+    }
 }

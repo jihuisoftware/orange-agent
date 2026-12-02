@@ -31,3 +31,9 @@ python3.12 scripts/check-storage-contract.py --section lifecycle
 节点所有者可选择分享隔离诊断。网关保留证书、节点、会话、策略和有限的进程观测 30 天。当前诊断视图在策略换代、会话或凭据到期后自动失效。Worker 本机文件由节点所有者管理。[诊断格式与时间规则](../worker/isolation-report.md)
 
 公共 Worker 与托管 Host 退役后，平台保留叶证书指纹、原用途和绑定主体来拒绝跨域重用。这些记录没有私钥或会话令牌；与 30 天清理的诊断观测分别存储。历史跨域冲突只保留指纹与退役原因。[凭据责任及迁移](credential-purposes.md)
+
+## 本地数据的可观测性验收
+
+`scripts/check-data-minimization.py --web-repo ...` 使用本地独立浏览器上下文、开发身份、一次性 PostgreSQL 和实际 CPU 推理。测试先校准能观察到 URL、请求头和请求体的专属回环接收端，再检查用户选择 LocalOnly 或遮盖输入时的 HTTP 请求与 WebSocket 发送帧。真实提交后的检查包括 API 诊断事件字段、标识符摘要、指标端点和持久 outbox。验收回执只保存计数、状态和所用静态入口的摘要。
+
+`scripts/check-local-model.py --deny-ip` 在 macOS 上对本次模型宿主和测试客户端额外禁用 IP 出站。独立 IPv4、IPv6 回环端点先分别证实可收到校准数据，再确认相同连接在限制下被操作系统拒绝。实际 llama.cpp CPU 推理、用量核对、取消与回收仍经私有 Unix 套接字完成。该验收观察本次测试进程和专属监听端点，其他平台、第三方遥测设施与线上配置需要各自的记录。
