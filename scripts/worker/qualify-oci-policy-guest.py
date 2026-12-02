@@ -83,10 +83,11 @@ def main():
         cgroup=Path("/sys/fs/cgroup")/instance
         (base/"cleanup-unconfirmed").write_text(instance)
         # Seed only the launcher. Compare the isolated process with the fixed allowlist.
-        canary="synthetic-"+uuid.uuid4().hex
-        launch_env=dict(os.environ,ORANGE_USER_TOKEN=canary,ORANGE_WORKER_REDEMPTION_TOKEN=canary)
+        user_token="synthetic-"+uuid.uuid4().hex
+        device_token="synthetic-"+uuid.uuid4().hex
+        launch_env=dict(os.environ,ORANGE_USER_TOKEN=user_token,ORANGE_WORKER_REDEMPTION_TOKEN=device_token)
         private_file=base/"controller-credential"
-        private_file.write_text(canary)
+        private_file.write_text(device_token)
         private_file.chmod(0o600)
         with tempfile.TemporaryFile() as errors:
             child=subprocess.Popen([*args,"run","--no-new-keyring","--bundle",bundle,instance],stdin=subprocess.DEVNULL,
@@ -112,7 +113,7 @@ def main():
                 actual=env_bytes.rstrip(b"\0").split(b"\0")
                 check(set(actual)==expected and len(actual)==len(expected),"Unexpected inference process environment")
                 argv=Path(f"/proc/{pid}/cmdline").read_bytes()
-                check(canary.encode() not in env_bytes+argv and private_file.read_text()==canary,
+                check(all(v.encode() not in env_bytes+argv for v in (user_token,device_token)) and private_file.read_text()==device_token,
                       "Controller credential boundary differs")
                 inside=Path(f"/proc/{pid}/root")
                 check((inside/"opt/orange/qa/readonly-control").is_file() and not (inside/private_file.relative_to("/")).exists(),
