@@ -297,6 +297,26 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
             expected_output.units() as i64
         )
     );
+    let (quote_id,max,rate,charged,platform,provider):(String,i64,i32,i64,i64,i64)=sqlx::query_as(
+        "SELECT q.quote_id,q.max_amount,m.fee_bps,s.charge,s.platform_fee,s.provider_pending FROM jobs j
+         JOIN quotes q USING(quote_id) JOIN quote_metering m ON m.quote_id=q.quote_id
+         JOIN job_settlements s USING(job_id) WHERE j.job_id=$1 AND j.owner_id=$2")
+        .bind(job).bind(payer).fetch_one(c.f.d.store.pool()).await.expect("original terms and committed allocation");
+    let fee_at = |amount: i64| (i128::from(amount) * i128::from(rate) / 10000) as i64;
+    assert_eq!(observation["fee_quote_id"], quote_id);
+    assert_eq!(observation["maximum_platform_fee"], fee_at(max).to_string());
+    assert_eq!(
+        observation["maximum_provider_share"],
+        (max - fee_at(max)).to_string()
+    );
+    assert_eq!(observation["fee_bps"], rate);
+    assert!(charged > 0 && charged <= max);
+    assert_eq!(platform, fee_at(charged));
+    assert_eq!(provider, charged - platform);
+    assert!(platform <= fee_at(max) && provider <= max - fee_at(max));
+    println!(
+        "PASS browser quote components bound the single actual settlement on the original price terms"
+    );
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM job_settlements WHERE job_id=$1")
         .bind(job)
         .fetch_one(c.f.d.store.pool())
