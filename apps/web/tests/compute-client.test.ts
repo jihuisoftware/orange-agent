@@ -165,3 +165,25 @@ describe('conditional Job cancellation',()=>{
   await api.cancelObserved(session,oldJob.job_id,'2',local);expect(local.length).toBe(0);
  });
 });
+
+describe('owned attempt projection',()=>{
+ const item={attempt_id:'attempt-1',number:1,state:'rejected',offered_at:'2026-12-02T13:00:00Z',
+   prestart_outcome:'retry_capacity',retry_not_before:'2026-12-02T13:00:02Z'};
+ it('reads the current owner scope with the supplied signal and preserves an empty authoritative list',async()=>{
+   const fetcher=vi.fn<typeof fetch>().mockResolvedValue(json({job_id:'j:1',attempts:[]}));
+   const signal=new AbortController().signal;
+   await expect(new ComputeClient(fetcher,'org').attempts(session,'j:1',signal)).resolves.toEqual({job_id:'j:1',attempts:[]});
+   expect(fetcher.mock.calls[0][0]).toBe('/api/v1/owners/org/jobs/j%3A1/attempts');
+ });
+ it('rejects a different job, nonsequential or duplicate attempts and private or inconsistent fields',async()=>{
+   for(const response of [
+     {job_id:'other',attempts:[item]}, {job_id:'job',attempts:[{...item,number:2}]},
+     {job_id:'job',attempts:[item,{...item,number:2}]}, {job_id:'job',attempts:[{...item,lease_id:'private'}]},
+     {job_id:'job',attempts:[{...item,state:'offered'}]}, {job_id:'job',attempts:[{...item,retry_not_before:null}]},
+     {job_id:'job',attempts:[{...item,prestart_outcome:'unrecognized'}]}
+   ]){
+     const client=new ComputeClient(vi.fn<typeof fetch>().mockResolvedValue(json(response)));
+     await expect(client.attempts(session,'job')).rejects.toThrow();
+   }
+ });
+});

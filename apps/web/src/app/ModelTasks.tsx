@@ -1,4 +1,5 @@
 import { ImageOutputInspection } from './ImageOutputInspection';
+import {JobAttempts} from './JobAttempts';
 import {useJobEvents} from './useJobEvents';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -226,6 +227,7 @@ export default function ModelTasks({ session: identity, invalidate, teamBudget }
           {result.isFetching && <Spin aria-label="正在核对结果权限" />}
           {verifiedDocument && <TaskDocument api={api} session={session} document={verifiedDocument}/>}
         </>}
+        <JobAttempts key={selected} api={api} session={session} job={selected} readable={jobEvents.visible&&visibleJob?.job_id===selected} queryKey={jobEvents.attemptKey}/>
       </Card>}
     </section>{!team && <aside><Card><h2>我的任务</h2>{jobs.error ? <Alert type="warning" title="任务列表暂不可用" /> : jobs.isPending ? <Spin /> : jobs.data && <>
       {!jobs.data.data.length ? <Empty description="还没有模型任务" /> : <ul className="task-list">{jobs.data.data.map(row => <li key={row.job_id}><button onClick={() => setSelected(row.job_id)} aria-label={`查看任务 ${row.job_id}`}><strong>{row.job_id.slice(0, 8)}</strong><span>{states[row.execution_state]} · {settlements[row.settlement_state]}</span></button></li>)}</ul>}

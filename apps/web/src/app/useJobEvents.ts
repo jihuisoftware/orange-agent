@@ -24,6 +24,7 @@ export function useJobEvents(sessionId:string,owner:string,job:string|undefined,
     if(!job) return;
     const selected=job;
     const status=JSON.parse(statusScope) as unknown[];
+    const attempts=[...status,'attempts'];
     const documentKey=JSON.parse(resultScope) as unknown[];
     let socket:WebSocket|undefined;
     let cursor:JobEventCursor|null=null;
@@ -33,7 +34,7 @@ export function useJobEvents(sessionId:string,owner:string,job:string|undefined,
     let timer:ReturnType<typeof setTimeout>|undefined;
     const key=(prefix:readonly unknown[])=>[...prefix,instance,revision.current];
     function retireProjection(){
-      const prior=[key(status),key(documentKey)];
+      const prior=[key(status),key(documentKey),key(attempts)];
       revision.current++;
       if(!stopped) setGeneration(revision.current);
       for(const queryKey of prior){
@@ -61,11 +62,12 @@ export function useJobEvents(sessionId:string,owner:string,job:string|undefined,
         if(!current()) return;
         try {
           const ack=await receiver.accept(message.data,async(history,first)=>{
-            if(first||history.kind==='reset') retireProjection();
+            if(first||history.kind==='reset'||(history.kind==='page'&&history.events.some(event=>event.event_type==='job.attempt_reset'))) retireProjection();
             const target=key(status);
             if(history.kind==='page'){
               if(first||history.events.length){
                 // Await an authoritative snapshot even if React hasn't mounted the new key yet.
+                void cache.invalidateQueries({queryKey:key(attempts),exact:true});
                 await cache.fetchQuery({queryKey:target,queryFn:({signal})=>freshSnapshot(signal),staleTime:0,retry:false});
               }
             } else {
@@ -107,5 +109,5 @@ export function useJobEvents(sessionId:string,owner:string,job:string|undefined,
       detach();retireProjection();
     };
   },[cache,instance,sessionId,owner,job,statusScope,resultScope]);
-  return {visible,statusKey:[...statusKey,instance,generation],resultKey:[...resultKey,instance,generation]};
+  return {visible,attemptKey:[...statusKey,'attempts',instance,generation],statusKey:[...statusKey,instance,generation],resultKey:[...resultKey,instance,generation]};
 }

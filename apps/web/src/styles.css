@@ -441,3 +441,8 @@ button:focus-visible,a:focus-visible {
 .enrollment-page h1, .enrollment-page > p { margin: 0; }
 .enrollment-page code, .enrollment-page .ant-typography { overflow-wrap: anywhere; }
 .enrollment-page input[type="file"] { max-width: 100%; }
+
+.job-attempts { margin-block: .75rem; }
+.job-attempts summary { width: fit-content; cursor: pointer; }
+.job-attempts ol { list-style: none; padding: 0; margin-block: .5rem; }
+.job-attempts li { padding-block: .35rem; overflow-wrap: anywhere; }

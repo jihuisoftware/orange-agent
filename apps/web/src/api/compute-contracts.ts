@@ -76,6 +76,16 @@ export type JobHistory = {kind:'snapshot'|'reset';job:Job;job_version:string;cur
 export interface JobStreamFrame { protocol_version:1; connection_generation:string; history:JobHistory }
 const ajv = new Ajv2020({ strict: false }); ajv.addSchema(artifacts); ajv.addSchema(pricing); ajv.addSchema(models);
 const compile = <T,>(schema: { $id: string }, name: string) => ajv.compile<T>({ $ref: `${schema.$id}#/$defs/${name}` });
+export interface JobAttemptSummary {
+ number:number;
+ attempt_id:string;
+ state:'offered'|'started'|'rejected'|'unknown'|'closed';
+ offered_at:string;
+ prestart_outcome:'retry_capacity'|'capacity_exhausted'|'invalid_configuration'|null;
+ retry_not_before:string|null;
+}
+export interface JobAttemptHistory {job_id:string;attempts:JobAttemptSummary[]}
+export const isJobAttemptHistory=compile<JobAttemptHistory>(artifacts,'JobAttemptHistory');
 export const isJobStreamFrame=compile<JobStreamFrame>(artifacts,'JobStreamFrame');
 export const isArtifactError=compile<{code:string;message:string;request_id:string;retry_class:string}>(artifacts,'ApiError');
 const validators = {

@@ -2084,6 +2084,87 @@
           }
         }
       }
+    },
+    "JobAttemptSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attempt_id",
+        "number",
+        "state",
+        "offered_at",
+        "prestart_outcome",
+        "retry_not_before"
+      ],
+      "properties": {
+        "attempt_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "offered",
+            "started",
+            "rejected",
+            "unknown",
+            "closed"
+          ]
+        },
+        "offered_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "prestart_outcome": {
+          "enum": [
+            null,
+            "retry_capacity",
+            "capacity_exhausted",
+            "invalid_configuration"
+          ]
+        },
+        "retry_not_before": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "JobAttemptHistory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "attempts"
+      ],
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "attempts": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/JobAttemptSummary"
+          }
+        }
+      }
     }
   }
 }

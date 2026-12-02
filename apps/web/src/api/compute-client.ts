@@ -1,7 +1,7 @@
 import {transferDirect} from './direct-upload';
 import { UserClient, ApiFailure } from './client';
 import type { UserSession } from './contracts';
-import { isArtifactError, decodeCompute, pathId, sha256, MODEL_RESPONSE_MEDIA, TRANSCRIPTION_MEDIA, type InspectedImage, type AudioGrantRequest, type AudioGrantReceipt, type AudioPrice, type Artifact, type Upload, type QuoteRequest, type Submission, type Job } from './compute-contracts';
+import { isJobAttemptHistory, isArtifactError, decodeCompute, pathId, sha256, MODEL_RESPONSE_MEDIA, TRANSCRIPTION_MEDIA, type InspectedImage, type AudioGrantRequest, type AudioGrantReceipt, type AudioPrice, type Artifact, type Upload, type QuoteRequest, type Submission, type Job } from './compute-contracts';
 /** Content denial is scoped to this result. It is not itself a revoked login. */
 export class ContentUnavailable extends Error {}
 const write = (session: UserSession, key: string) => { pathId(key); return { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token, 'Idempotency-Key': key }; };
@@ -297,6 +297,21 @@ export class ComputeClient extends UserClient {
   const job=decodeCompute('Job',body);
   if(job.job_id!==id) throw new ApiFailure(403,'ACTOR_MISMATCH');
   return {job,revision};
+ }
+ async attempts(session: UserSession, id: string, signal?: AbortSignal) {
+  const result=await this.call(`${this.base(session)}/jobs/${pathId(id)}/attempts`,{signal});
+  if(!isJobAttemptHistory(result)) throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
+  if(result.job_id!==id) throw new ApiFailure(403,'ACTOR_MISMATCH');
+  const ids=new Set<string>();
+  for(const [index,attempt] of result.attempts.entries()){
+   if(attempt.number!==index+1 || ids.has(attempt.attempt_id) ||
+       (attempt.prestart_outcome!==null && attempt.state!=='rejected') ||
+       (attempt.prestart_outcome==='retry_capacity')!==(attempt.retry_not_before!==null)) {
+    throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
+   }
+   ids.add(attempt.attempt_id);
+  }
+  return result;
  }
  async job(session:UserSession,id:string,signal?:AbortSignal){
   return (await this.jobSnapshot(session,id,signal)).job;
