@@ -29,7 +29,7 @@ async fn current_gateway(d: &Device) -> Running {
     if let Some(bin) = std::env::var_os("ORANGE_PRESTART_INSTALLED_BIN") {
         let gateway = historical_gateway::HistoricalGateway::start_prestart(
             &PathBuf::from(bin).join("orange-worker-gateway"),
-            &std::env::var("ORANGE_TEST_DATABASE_URL").unwrap(),
+            &std::env::var("ORANGE_TEST_DATABASE_URL").expect("owned database URL"),
         )
         .await;
         let port = gateway.port;
@@ -49,19 +49,21 @@ async fn recover_terminal(d: &Device, job: &str) {
     #[cfg(unix)]
     if let Some(bin) = std::env::var_os("ORANGE_PRESTART_INSTALLED_BIN") {
         use std::os::unix::fs::PermissionsExt;
-        let storage = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(storage.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let storage = tempfile::tempdir().expect("private artifact root");
+        std::fs::set_permissions(storage.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("restrict artifact root");
         let mut child = tokio::process::Command::new(PathBuf::from(bin).join("orange-user-api"))
             .env_clear()
             .env("ORANGE_ENV", "development")
             .env("ORANGE_USER_BIND", "127.0.0.1:0")
             .env(
                 "DATABASE_URL",
-                std::env::var("ORANGE_TEST_DATABASE_URL").unwrap(),
+                std::env::var("ORANGE_TEST_DATABASE_URL").expect("owned database URL"),
             )
             .env(
                 "ORANGE_USER_CONFIG_FILE",
-                std::env::var_os("ORANGE_TEST_USER_CONFIG_FILE").unwrap(),
+                std::env::var_os("ORANGE_TEST_USER_CONFIG_FILE")
+                    .expect("development identity config"),
             )
             .env("ORANGE_ARTIFACT_ROOT", storage.path())
             .stdout(std::process::Stdio::null())
@@ -71,17 +73,17 @@ async fn recover_terminal(d: &Device, job: &str) {
             .expect("installed user API");
         tokio::time::timeout(Duration::from_secs(75), async {
             loop {
-                if let Some(status)=child.try_wait().unwrap(){
+                if let Some(status)=child.try_wait().expect("inspect maintenance process"){
                     use tokio::io::AsyncReadExt;
                     let mut body=Vec::new();
-                    child.stderr.take().unwrap().take(8192).read_to_end(&mut body).await.unwrap();
+                    child.stderr.take().expect("captured startup diagnostics").take(8192).read_to_end(&mut body).await.expect("read bounded startup diagnostics");
                     let codes:Vec<String>=body.split(|c|*c==b'\n').filter_map(|line|{
                         let record:serde_json::Value=serde_json::from_slice(line).ok()?;
                         record["code"].as_str().filter(|v|v.bytes().all(|b|b.is_ascii_uppercase()||b==b'_')).map(str::to_owned)
                     }).collect();
                     panic!("owned API exited before settlement with {status} and diagnostic codes {codes:?}");
                 }
-                if d.store.job(&d.owner, job).await.unwrap().settlement_state == "settled" {
+                if d.store.job(&d.owner, job).await.expect("read settlement status").settlement_state == "settled" {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(80)).await;
@@ -89,13 +91,16 @@ async fn recover_terminal(d: &Device, job: &str) {
         })
         .await
         .expect("installed maintenance release");
-        let pid = rustix::process::Pid::from_raw(child.id().unwrap() as i32).unwrap();
-        rustix::process::kill_process(pid, rustix::process::Signal::INT).unwrap();
+        let pid =
+            rustix::process::Pid::from_raw(child.id().expect("live maintenance child") as i32)
+                .expect("valid child process ID");
+        rustix::process::kill_process(pid, rustix::process::Signal::INT)
+            .expect("stop owned maintenance process");
         assert!(
             tokio::time::timeout(Duration::from_secs(12), child.wait())
                 .await
-                .unwrap()
-                .unwrap()
+                .expect("maintenance shutdown deadline")
+                .expect("wait for maintenance process")
                 .success()
         );
         println!("installed_prestart_maintenance_recovered");
@@ -105,7 +110,7 @@ async fn recover_terminal(d: &Device, job: &str) {
         d.store
             .maintain_queued_ready(&mut QueueExpiryCursor::default(), 100)
             .await
-            .unwrap(),
+            .expect("recover confirmed release"),
         (1, 0)
     );
 }
@@ -187,10 +192,10 @@ async fn three_confirmed_capacity_rejections_rotate_leases_and_release_the_origi
     let (d, server, job, sender, mut stream, mut current) = open("client-aa").await;
     let mut previous = None;
     for number in 1..=3 {
-        let lease = current.lease.clone().unwrap();
+        let lease = current.lease.clone().expect("offered lease");
         assert_eq!(lease.job_id, job);
         let row:(i16,Option<String>)=sqlx::query_as("SELECT attempt_number,replaces_attempt_id FROM worker_execution_attempts WHERE attempt_id=$1")
-            .bind(&lease.attempt_id).fetch_one(d.store.pool()).await.unwrap();
+            .bind(&lease.attempt_id).fetch_one(d.store.pool()).await.expect("read durable attempt ancestry");
         assert_eq!(row, (number, previous.clone()));
         let negative = reject(
             &sender,
@@ -206,13 +211,17 @@ async fn three_confirmed_capacity_rejections_rotate_leases_and_release_the_origi
             server_frame::Body::RejectionReceipt(_)
         ));
         assert_eq!(
-            d.store.job(&d.owner, &job).await.unwrap().settlement_state,
+            d.store
+                .job(&d.owner, &job)
+                .await
+                .expect("read original held job")
+                .settlement_state,
             "pending"
         );
         previous = Some(lease.attempt_id.clone());
         if number < 3 {
             current = offer(&mut stream).await;
-            let next = current.lease.as_ref().unwrap();
+            let next = current.lease.as_ref().expect("replacement lease");
             assert_ne!(lease.attempt_id, next.attempt_id);
             assert_ne!(lease.lease_id, next.lease_id);
             assert!(next.fencing_token > lease.fencing_token);
@@ -222,13 +231,13 @@ async fn three_confirmed_capacity_rejections_rotate_leases_and_release_the_origi
         d.store
             .maintain_queued_ready(&mut QueueExpiryCursor::default(), 100)
             .await
-            .unwrap(),
+            .expect("settle exhausted queue"),
         (1, 0)
     );
     d.store
         .maintain_queued_ready(&mut QueueExpiryCursor::default(), 100)
         .await
-        .unwrap();
+        .expect("repeat maintenance scan");
     verify_release(&d, &job, 3, "job.capacity_exhausted").await;
     drop(sender);
     drop(stream);
@@ -252,16 +261,20 @@ async fn protocol_rejection_does_not_consume_three_offers_and_settlement_recover
     sqlx::raw_sql(sqlx::AssertSqlSafe(fault))
         .execute(d.store.pool())
         .await
-        .unwrap();
+        .expect("install rollback trigger");
     assert_eq!(
         d.store
             .maintain_queued_ready(&mut QueueExpiryCursor::default(), 100)
             .await
-            .unwrap(),
+            .expect("observe rolled-back settlement"),
         (0, 1)
     );
     assert_eq!(
-        d.store.job(&d.owner, &job).await.unwrap().settlement_state,
+        d.store
+            .job(&d.owner, &job)
+            .await
+            .expect("read job after rollback")
+            .settlement_state,
         "pending"
     );
     let held: (i64, i64) =
@@ -269,10 +282,10 @@ async fn protocol_rejection_does_not_consume_three_offers_and_settlement_recover
             .bind(&d.owner)
             .fetch_one(d.store.pool())
             .await
-            .unwrap();
+            .expect("read intact wallet buckets");
     assert_eq!(held, (900, 100));
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP TRIGGER fail_{suffix} ON worker_prestart_settlements; DROP FUNCTION reject_release_{suffix}()")))
-        .execute(d.store.pool()).await.unwrap();
+        .execute(d.store.pool()).await.expect("remove injected fault");
     recover_terminal(&d, &job).await;
     verify_release(&d, &job, 1, "job.configuration_rejected").await;
     drop(sender);
@@ -295,7 +308,7 @@ async fn obsolete_ack_cannot_start_the_replacement_or_release_an_uncertain_slot(
     refused(&mut stream).await;
     drop(sender);
     drop(stream);
-    let id = second.lease.unwrap().attempt_id;
+    let id = second.lease.expect("replacement lease identity").attempt_id;
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let state: String = sqlx::query_scalar(
@@ -304,7 +317,7 @@ async fn obsolete_ack_cannot_start_the_replacement_or_release_an_uncertain_slot(
             .bind(&id)
             .fetch_one(d.store.pool())
             .await
-            .unwrap();
+            .expect("read fenced state");
             if state == "unknown" {
                 break;
             }
@@ -316,7 +329,7 @@ async fn obsolete_ack_cannot_start_the_replacement_or_release_an_uncertain_slot(
     d.store
         .maintain_queued_ready(&mut QueueExpiryCursor::default(), 100)
         .await
-        .unwrap();
+        .expect("scan uncertain queue");
     let facts: (i64, i64, i64) = sqlx::query_as(
         "SELECT
         (SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1),
@@ -327,9 +340,16 @@ async fn obsolete_ack_cannot_start_the_replacement_or_release_an_uncertain_slot(
     .bind(&d.owner)
     .fetch_one(d.store.pool())
     .await
-    .unwrap();
+    .expect("read attempt count and retained hold");
     assert_eq!(facts, (2, 0, 100));
-    assert_eq!(d.store.job(&d.owner, &job).await.unwrap().charge, None);
+    assert_eq!(
+        d.store
+            .job(&d.owner, &job)
+            .await
+            .expect("read uncharged job")
+            .charge,
+        None
+    );
     server.stop().await;
 }
 
@@ -349,8 +369,16 @@ async fn a_reconnected_worker_can_start_the_replacement_once_and_cannot_settle_t
     let second = offer(&mut stream).await;
     assert_ne!(second.session_id, first.session_id);
     assert!(
-        second.lease.as_ref().unwrap().connection_epoch
-            > first.lease.as_ref().unwrap().connection_epoch
+        second
+            .lease
+            .as_ref()
+            .expect("replacement lease epoch")
+            .connection_epoch
+            > first
+                .lease
+                .as_ref()
+                .expect("original lease epoch")
+                .connection_epoch
     );
     let accepted = ack(&second);
     send(&sender, &accepted).await;
@@ -363,14 +391,14 @@ async fn a_reconnected_worker_can_start_the_replacement_once_and_cannot_settle_t
         panic!("expected original start")
     };
     assert_eq!(replay, grant);
-    let view = d.store.job(&d.owner, &job).await.unwrap();
+    let view = d.store.job(&d.owner, &job).await.expect("read running job");
     assert_eq!(view.execution_state, "running");
     assert_eq!(view.settlement_state, "pending");
     assert_eq!(view.charge, None);
     let facts:(i64,i64,i64)=sqlx::query_as("SELECT
         (SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1),
         (SELECT count(*) FROM worker_execution_events e JOIN worker_execution_attempts a USING(attempt_id) WHERE a.job_id=$1 AND e.kind='start.granted'),
-        (SELECT count(*) FROM worker_prestart_settlements WHERE job_id=$1)").bind(&job).fetch_one(d.store.pool()).await.unwrap();
+        (SELECT count(*) FROM worker_prestart_settlements WHERE job_id=$1)").bind(&job).fetch_one(d.store.pool()).await.expect("read unique grant and unsettled attempt");
     assert_eq!(facts, (2, 1, 0));
     drop(sender);
     drop(stream);
@@ -389,7 +417,7 @@ async fn upgrading_a_live_schema90_session_never_reclassifies_a_historical_negat
         .max_connections(2)
         .connect(&url)
         .await
-        .unwrap();
+        .expect("connect to historical database");
     let store = Store::from_pool(pool);
     sqlx::migrate::Migrator::with_migrations(
         sqlx::migrate!()
@@ -424,7 +452,7 @@ async fn upgrading_a_live_schema90_session_never_reclassifies_a_historical_negat
     .bind(&job)
     .fetch_one(d.store.pool())
     .await
-    .unwrap();
+    .expect("original receipt and digest");
     d.store
         .migrate()
         .await
@@ -436,17 +464,21 @@ async fn upgrading_a_live_schema90_session_never_reclassifies_a_historical_negat
     assert_eq!(replayed.receipt_id, original.0);
     let facts:(i16,Option<String>,Option<String>,String,String)=sqlx::query_as(
         "SELECT attempt_number,replaces_attempt_id,prestart_outcome,rejection_receipt_id,ack_digest FROM worker_execution_attempts WHERE job_id=$1")
-        .bind(&job).fetch_one(d.store.pool()).await.unwrap();
+        .bind(&job).fetch_one(d.store.pool()).await.expect("read migrated attempt provenance");
     assert_eq!(facts, (1, None, None, original.0, original.1));
     assert_eq!(
         d.store
             .maintain_queued_ready(&mut QueueExpiryCursor::default(), 100)
             .await
-            .unwrap(),
+            .expect("scan historical receipt"),
         (0, 0)
     );
     assert_eq!(
-        d.store.job(&d.owner, &job).await.unwrap().settlement_state,
+        d.store
+            .job(&d.owner, &job)
+            .await
+            .expect("read preserved settlement state")
+            .settlement_state,
         "pending"
     );
     let mut changed = negative;
@@ -454,7 +486,7 @@ async fn upgrading_a_live_schema90_session_never_reclassifies_a_historical_negat
     send(&sender, &changed).await;
     refused(&mut stream).await;
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1 AND prestart_outcome IS NOT NULL")
-        .bind(&job).fetch_one(d.store.pool()).await.unwrap();
+        .bind(&job).fetch_one(d.store.pool()).await.expect("count classified historic attempts");
     assert_eq!(count, 0);
     drop(sender);
     drop(stream);
@@ -474,23 +506,30 @@ async fn a_cancelled_queue_cannot_use_a_due_capacity_retry_or_obtain_a_second_re
     d.store
         .cancel_queued(&d.owner, &job, "cancel-during-backoff")
         .await
-        .unwrap();
+        .expect("cancel queued job");
     tokio::time::sleep(Duration::from_millis(2200)).await;
     assert_eq!(
         d.store
             .maintain_queued_ready(&mut QueueExpiryCursor::default(), 100)
             .await
-            .unwrap(),
+            .expect("scan cancelled job"),
         (0, 0)
     );
     let row:(i64,i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM worker_ready_prestart_retries WHERE job_id=$1),
         (SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1),(SELECT count(*) FROM worker_prestart_settlements WHERE job_id=$1),
         (SELECT count(*) FROM ledger_transactions WHERE owner_id=$2 AND business_key='release:'||$1)")
-        .bind(&job).bind(&d.owner).fetch_one(d.store.pool()).await.unwrap();
+        .bind(&job).bind(&d.owner).fetch_one(d.store.pool()).await.expect("read cancellation and release counts");
     assert_eq!(row, (0, 1, 0, 1));
-    let view = d.store.job(&d.owner, &job).await.unwrap();
+    let view = d
+        .store
+        .job(&d.owner, &job)
+        .await
+        .expect("read cancelled job");
     assert_eq!(view.execution_state, "cancelled");
-    assert_eq!(view.charge.unwrap().0.units(), 0);
+    assert_eq!(
+        view.charge.expect("settled cancellation charge").0.units(),
+        0
+    );
     drop(sender);
     drop(stream);
     server.stop().await;

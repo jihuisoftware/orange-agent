@@ -578,7 +578,7 @@ async fn sharing_disabled_remains_a_negative_receipt_without_capacity_retry_perm
         .expect("confirmed decision");
     assert!(receipt.receipt_id.is_some());
     let facts:(String,Option<String>,Option<i32>)=sqlx::query_as("SELECT state,prestart_outcome,rejection_result FROM worker_execution_attempts WHERE command_id=$1")
-        .bind(&a.command_id).fetch_one(f.d.store.pool()).await.unwrap();
+        .bind(&a.command_id).fetch_one(f.d.store.pool()).await.expect("read stored resource refusal");
     assert_eq!(
         facts,
         (
