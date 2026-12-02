@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "environment": "development",
+  "web": {
+    "release_dir": "releases/orange-web",
+    "manifest_sha256": "REPLACE_WITH_APPROVED_WEB_MANIFEST_SHA256",
+    "https_port": 43122, "api_port": 43100,
+    "certificate": "private/web.pem", "private_key": "private/web.key"
+  },
+  "admin": {
+    "release_dir": "releases/orange-admin",
+    "manifest_sha256": "REPLACE_WITH_APPROVED_ADMIN_MANIFEST_SHA256",
+    "https_port": 43112, "api_port": 43101,
+    "certificate": "private/admin.pem", "private_key": "private/admin.key"
+  }
+}
