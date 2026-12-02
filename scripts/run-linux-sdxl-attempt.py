@@ -21,6 +21,16 @@ from sdxl_device_recovery import DockerInventory, reconcile, store_journal, sync
 PROFILE="sdxl-base-1.0-euler-fp16-cuda-v1"
 MAX_PNG=16*1024*1024
 CONTAINER_MEMORY_GIB=24
+MEMORY_EXHAUSTED_EXIT=3
+
+
+class ContainerMemoryExhausted(Exception):
+    """Only the owned exited container and its client can establish this outcome."""
+
+
+def confirmed_oom(state, attached_exit):
+    return (state.get("Running") is False and state.get("Status") == "exited"
+            and state.get("OOMKilled") is True and state.get("ExitCode") == 137 and attached_exit == 137)
 
 
 def require(ok,reason):
@@ -115,6 +125,7 @@ def main():
                                 "directory_inode":attempt.stat().st_ino})
         save("creating")
         cid=None;reaped=False;gpu_released=False;receipt=None
+        oom_killed=False
         def checked_state():
             row=json.loads(subprocess.check_output([*engine,"inspect",cid or name],timeout=15))[0]
             require(row["Config"]["Labels"].get("orange.owned")==nonce and row["Name"]=="/"+name and row["Id"]==cid
@@ -145,6 +156,9 @@ def main():
                         time.sleep(.2)
                     state=checked_state();require(not state["Running"] and state["Status"]=="exited","Missing exit confirmation")
                     reaped=True;save("exited",cid)
+                    if confirmed_oom(state,child.returncode):
+                        oom_killed=True
+                        raise ContainerMemoryExhausted()
                     require(child.returncode==0 and state["ExitCode"]==0,"No successful image completion")
                     stream.seek(0);wire=stream.read(65537);require(len(wire)<=65536,"Frame limit")
                     frames=[json.loads(line,object_pairs_hook=parser.unique) for line in wire.splitlines()]
@@ -188,6 +202,8 @@ def main():
             if journal.exists():
                 print("Device attempt retained for reconciliation",journal,file=sys.stderr)
                 if reaped and not gpu_released:save("recovery_required",cid)
+            if oom_killed:
+                require(reaped and gpu_released and not journal.exists(),"Cannot confirm device recovery after container OOM")
             if receipt is not None:
                 require(reaped and gpu_released and not journal.exists(),"Device release is unconfirmed")
                 # Publish only after the owned container is gone and the durable device fence was cleared.
@@ -200,4 +216,9 @@ def main():
                 print(json.dumps(receipt),flush=True)
 
 
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:
+        main()
+    except ContainerMemoryExhausted:
+        print("Owned container was OOM-killed and its device release was confirmed",file=sys.stderr)
+        sys.exit(MEMORY_EXHAUSTED_EXIT)

@@ -84,3 +84,5 @@ Linux 设备宿主在发布文件前使用独立的 Python 实现检查同一规
 在 `benchmark-sdxl-device.py` 的原有命令后，可追加 `--required-system-memory-bytes` 和 `--required-single-gpu-memory-bytes`，值取自本次指定的模型执行档案，0 表示该项没有提供门槛。系统内存同时受 Linux 的 `MemAvailable` 和本工具固定的 24 GiB 容器上限约束。显存读取命令行指定的 GPU UUID。每个基准用例都重新读取当前容量，以覆盖前一次运行后其他进程占用内存的情况。
 
 已确认容量不足时，程序在启动本次模型前写入 `reports/sdxl-benchmark-*/attempt.json`，记录 `blocked_environment`、各项容量和 `skip_insufficient_memory`，以 3 退出。读数不足以作决定时以 2 退出。已完成的用例保留，剩余用例跳过，整套基准仍待目标设备验证。两项均省略时沿用原有的五个实机用例。
+
+容量会在观察后变化。当实际推理容器被内核因内存不足而终止时，宿主对照已固定的容器 ID、镜像和尝试编号，读取 Docker 的 `OOMKilled`、终态和退出码。只有同一个容器的附着进程也报告 137、容器删除成功并确认 GPU 已回到基线后，宿主才以 3 退出。基准将此用例单独写入 `blocked_case`，原因为 `confirmed_container_oom`，保留此前已完成的用例。普通终止信号、超时和回收失败沿用原有失败及设备隔离流程。CUDA 库自行返回的显存分配错误仍需独立确认。

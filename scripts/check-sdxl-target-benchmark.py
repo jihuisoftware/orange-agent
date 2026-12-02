@@ -70,6 +70,37 @@ def check_memory_decisions(benchmark, png, receipt):
     run_sample(1, 0, None, [2], "unknown", 0)
     run_sample(0, 2*mib, None, [9], "unknown", 0)
     run_sample(mib, 2*mib, mib, [2,1], "skip_insufficient_memory", 1)
+    # An attach exit code alone cannot distinguish ordinary SIGKILL from OOM.
+    killed = {"Running": False, "Status":"exited", "OOMKilled":True, "ExitCode":137}
+    assert supervisor.confirmed_oom(killed,137)
+    for changes, attached in (({"OOMKilled":False},137), ({"OOMKilled":"true"},137), ({"Status":"running"},137),
+                              ({"Running":True},137), ({"ExitCode":1},137), ({},1)):
+        assert not supervisor.confirmed_oom({**killed,**changes}, attached)
+    args.required_system_memory_bytes = args.required_single_gpu_memory_bytes = 0
+    for released in (True,False):
+        before = set(reports.iterdir())
+        with (patch.object(benchmark,"observe_gpu",return_value=(driver,None)),
+              patch.object(supervisor,"gpu_usage",return_value=1),
+              patch.object(supervisor,"recovered_gpu",return_value=released),
+              patch.object(benchmark,"execute",return_value=(3,b"",0,False,0.01)) as ran):
+            if released:
+                assert benchmark.benchmark(args,supervisor) == 3
+            else:
+                try:
+                    benchmark.benchmark(args,supervisor)
+                except RuntimeError as error:
+                    assert "final driver observations" in str(error)
+                else:
+                    raise AssertionError("Unconfirmed release counted as an environment skip")
+        journal, = set(reports.iterdir()) - before
+        result = json.loads((journal/"attempt.json").read_bytes())
+        assert ran.call_count == 1 and not result["cases"] and not list(journal.glob("*.png"))
+        assert result["public_worker_admission"] is False
+        if released:
+            assert result["status"] == "blocked_environment" and result["reason"] == "confirmed_container_oom"
+            assert result["blocked_case"]["case"] == "first" and result["blocked_case"]["observed_quiescence"]
+        else:
+            assert result["status"] == "incomplete" and "blocked_case" not in result
     assert benchmark.assess_memory(0,0,None,cap,8,None)["decision"] == "not_requested"
 
 

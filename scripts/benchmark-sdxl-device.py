@@ -230,6 +230,12 @@ def benchmark(args,supervisor):
             require(supervisor.recovered_gpu(args.gpu_uuid,baseline),"Missing independent final driver observations")
             row={"case":kind,"attempt_id":request["attempt_id"],"elapsed_seconds":elapsed,"observed_steps":steps,
                  "status":status,"baseline_used_mib":baseline,"observed_quiescence":True}
+            if status == supervisor.MEMORY_EXHAUSTED_EXIT:
+                require(kind != "invalid-seed" and not raw and not output.exists(),"Unexpected output or execution for memory-blocked attempt")
+                report.update(status="blocked_environment",reason="confirmed_container_oom",blocked_case=row)
+                save()
+                print(suite/"attempt.json",flush=True)
+                return status
             if kind in ("cancel-after-step","invalid-seed"):
                 require(status!=0 and not raw and not output.exists(), "Failed request published an artifact")
                 if kind=="cancel-after-step":require(cancelled and 0<steps<25,"Cancellation did not follow an actual step")
