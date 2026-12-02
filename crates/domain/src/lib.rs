@@ -1,5 +1,7 @@
 //! Pure, checked rules. Storage, authorization and concurrency belong to callers.
 pub mod identity;
+pub mod price_units;
+pub use price_units::PriceUnit;
 
 use std::{error::Error, fmt, str::FromStr};
 
@@ -85,7 +87,9 @@ pub fn text_price(
     input_price: Credits,
     output_price: Credits,
 ) -> Result<Credits, DomainError> {
-    price_units(input, input_price, 1000)?.checked_add(price_units(output, output_price, 1000)?)
+    PriceUnit::InputTokens
+        .amount(input, input_price)?
+        .checked_add(PriceUnit::OutputTokens.amount(output, output_price)?)
 }
 pub fn split_fee(charge: Credits, basis_points: u16) -> Result<(Credits, Credits), DomainError> {
     if basis_points > 10000 {

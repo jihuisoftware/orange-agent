@@ -1,6 +1,6 @@
 //! Trusted development-only terms; duration comes from decoded immutable grant evidence.
 use super::*;
-use orange_domain::{Credits, price_units};
+use orange_domain::{Credits, PriceUnit};
 use orange_protocol::{
     Money,
     pricing::{CreateTranscriptionQuote, TranscriptionPrice, TranscriptionQuoteView},
@@ -15,7 +15,9 @@ fn maximum(ms: i64, rate: i64) -> Result<Credits, ArtifactError> {
     if !(1..=600000).contains(&ms) || rate <= 0 {
         return Err(ArtifactError::Invalid);
     }
-    price_units(ms as u64, money(rate)?.0, 60000).map_err(|_| ArtifactError::Budget)
+    PriceUnit::DecodedMilliseconds
+        .amount(ms as u64, money(rate)?.0)
+        .map_err(|_| ArtifactError::Budget)
 }
 async fn active_data(
     tx: &mut Tx<'_>,
