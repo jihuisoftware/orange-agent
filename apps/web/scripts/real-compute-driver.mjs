@@ -23,7 +23,7 @@ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const write=(name,value)=>writeFileSync(resolve(dirname(file),name),value,{mode:0o600});
 const sensitive='private-fixture@example.test';
 const witness=computePrivacyWitness(origin,sensitive);
-let browser,page;const failedResponses=[];
+let browser,page,installedIndexSha256;const failedResponses=[];
 const server=createServer({key:readFileSync(resolve(tls,'key.pem')),cert:readFileSync(resolve(tls,'cert.pem'))},(req,res)=>{
  try{
   const url=new URL(req.url,origin);
@@ -62,6 +62,7 @@ try{
  if(process.env.ORANGE_WEB_COMPUTE_STATIC_SITE){
    const entry=await context.request.get('/index.html');
    if(entry.status()!==200 || !(await entry.body()).equals(readFileSync(resolve(dist,'index.html'))))throw Error('Installed index mismatch');
+   installedIndexSha256=hash(await entry.body());
    console.log('PASS private traffic monitor serving the verified static site');
  }
  await witness.attach(context);
@@ -185,7 +186,7 @@ try{
  await page.screenshot({path:resolve(dirname(file),'browser-model-result.png'),fullPage:true});
  const removed=await page.request.delete(`${base}/uploads/${encodeURIComponent(input.upload_id)}`,{headers:{Origin:origin.origin,'X-CSRF-Token':session.csrf_token,'Idempotency-Key':input.upload_id}});if(removed.status()!==200)throw Error('Actual deletion rejected');
  await page.getByRole('button',{name:f.team?'刷新团队任务':'刷新任务'}).click();await page.getByText('结果暂不可读',{exact:true}).waitFor();if(await page.getByTestId('model-result-text').count())throw Error('Deleted source output remained visible');await page.getByRole('heading',{name:f.team?'我的团队任务':'模型任务',exact:true}).waitFor();
- writeFileSync(output,JSON.stringify({privacy_capture:witness.receipt(),fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
+ writeFileSync(output,JSON.stringify({privacy_capture:{...witness.receipt(),installedIndexSha256},fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
  console.log('PASS actual browser withdrawal barrier, late-submit refusal, upload/quote/confirmation/Job/result, retained late-withdrawal charge and deletion denial; session/price/enrollment fixtures, no real payment or hosted Agent certification');
 }catch(error){
  try{if(page){write('browser-error.txt',JSON.stringify({error:String(error),responses:failedResponses,main:await page.locator('main').innerText()})+'\n');await page.screenshot({path:resolve(dirname(file),'browser-failed.png'),fullPage:true});}}catch{}
