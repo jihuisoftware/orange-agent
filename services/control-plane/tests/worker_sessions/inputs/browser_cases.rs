@@ -449,8 +449,24 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
             counts.http > 0 && counts.assignments > 0,
             "diagnostics must observe both real HTTP and assignment"
         );
+        use orange_control_plane::diagnostics::link;
+        let (attempt,reservation,settlement):(String,String,String)=sqlx::query_as(
+            "SELECT a.attempt_id,r.transaction_id,s.transaction_id FROM jobs j
+             JOIN worker_execution_attempts a USING(job_id) JOIN job_settlements s USING(job_id)
+             JOIN ledger_transactions r ON r.owner_id=j.owner_id AND r.business_key='reserve:'||j.job_id
+             JOIN ledger_transactions p ON p.transaction_id=s.transaction_id AND p.owner_id=j.owner_id
+             WHERE j.job_id=$1 AND j.owner_id=$2 AND j.settlement_state='settled'"
+        ).bind(job).bind(payer).fetch_one(c.f.d.store.pool()).await.expect("reservation and settlement facts");
+        let job_link = link("job", job);
+        assert_ne!(reservation, settlement);
+        assert!(counts.job_links.contains(&job_link));
+        assert!(counts.assignment_links.contains(&(
+            job_link,
+            link("attempt", &attempt),
+            link("ledger_transaction", &reservation)
+        )));
         let receipt = serde_json::json!({"browser":observation["privacy_capture"],"http_events":counts.http,
-            "assignment_events":counts.assignments,"metrics_checked":true,"outbox_checked":true});
+            "assignment_events":counts.assignments,"reserve_and_settlement_facts_joined":true,"metrics_checked":true,"outbox_checked":true});
         std::fs::write(
             evidence.join("privacy-boundaries.json"),
             serde_json::to_vec(&receipt).expect("JSON"),

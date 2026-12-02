@@ -6,6 +6,8 @@ use tokio::process::ChildStderr;
 pub(super) struct Counts {
     pub http: u64,
     pub assignments: u64,
+    pub job_links: Vec<String>,
+    pub assignment_links: Vec<(String, String, String)>,
 }
 
 pub(super) const CONTENT: [&str; 3] = [
@@ -70,10 +72,24 @@ pub(super) async fn observe_logs(
                         .as_u64()
                         .is_some_and(|n| (100..600).contains(&n))
                 );
+                if let Some(job) = row["job"].as_str() {
+                    assert!(counts.job_links.len() < 256);
+                    counts.job_links.push(job.to_owned());
+                }
+                assert!(fields.get("reservation").is_none());
                 counts.http += 1;
             }
             Some("assignment_committed") => {
                 assert_eq!(row["role"], "worker_gateway");
+                assert!(counts.assignment_links.len() < 256);
+                counts.assignment_links.push((
+                    row["job"].as_str().expect("job digest").to_owned(),
+                    row["attempt"].as_str().expect("attempt digest").to_owned(),
+                    row["reservation"]
+                        .as_str()
+                        .expect("reservation digest")
+                        .to_owned(),
+                ));
                 counts.assignments += 1;
             }
             _ => panic!("unexpected diagnostic event type"),
