@@ -3,6 +3,9 @@
 mod admin_browser;
 #[path = "worker_sessions/execution_cases.rs"]
 mod execution_cases;
+#[cfg(feature = "fair-dispatch-tests")]
+#[path = "worker_sessions/fair_dispatch.rs"]
+mod fair_dispatch;
 #[cfg(any(feature = "transcription-input-tests", feature = "real-worker-tests"))]
 #[path = "support/finance_sessions.rs"]
 mod finance_sessions;

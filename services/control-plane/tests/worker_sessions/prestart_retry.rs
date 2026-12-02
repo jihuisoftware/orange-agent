@@ -17,14 +17,14 @@ async fn next_frame(stream: &mut Stream) -> server_frame::Body {
         .expect("typed frame")
 }
 
-async fn offer(stream: &mut Stream) -> worker::Assignment {
+pub(super) async fn offer(stream: &mut Stream) -> worker::Assignment {
     let server_frame::Body::Assignment(a) = next_frame(stream).await else {
         panic!("expected assignment")
     };
     a
 }
 
-async fn current_gateway(d: &Device) -> Running {
+pub(super) async fn current_gateway(d: &Device) -> Running {
     #[cfg(unix)]
     if let Some(bin) = std::env::var_os("ORANGE_PRESTART_INSTALLED_BIN") {
         let gateway = historical_gateway::HistoricalGateway::start_prestart(
@@ -123,7 +123,10 @@ async fn open(cert: &str) -> (Device, Running, String, Sender, Stream, worker::A
     let a = offer(&mut stream).await;
     (d, server, job, sender, stream, a)
 }
-async fn negotiated(d: &Device, server: &Running) -> (Sender, Stream) {
+pub(super) async fn negotiated(d: &Device, server: &Running) -> (Sender, Stream) {
+    negotiated_at(d, server.port).await
+}
+pub(super) async fn negotiated_at(d: &Device, port: u16) -> (Sender, Stream) {
     let mut packet = hello(&d.node);
     let Some(worker_frame::Body::Hello(h)) = &mut packet.body else {
         unreachable!()
@@ -131,12 +134,14 @@ async fn negotiated(d: &Device, server: &Running) -> (Sender, Stream) {
     h.node_control_version = 2;
     h.execution_control_version = 2;
     h.rejection_receipts_version = 1;
-    let mut client = server.client(Some(&d.certificate)).await.expect("mTLS");
+    let mut client = gateway_client(port, Some(&d.certificate))
+        .await
+        .expect("mTLS");
     let (sender, mut stream) = control(&mut client, packet).await.expect("connection");
     assert_eq!(welcome(&mut stream).await.rejection_receipts_version, 1);
     (sender, stream)
 }
-async fn reject(
+pub(super) async fn reject(
     sender: &Sender,
     stream: &mut Stream,
     a: &worker::Assignment,

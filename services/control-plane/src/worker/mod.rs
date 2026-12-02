@@ -1,5 +1,6 @@
 mod cleanup;
 mod commands;
+mod dispatch;
 pub(crate) mod execution;
 pub mod gateway;
 mod input_reads;

@@ -37,6 +37,11 @@ impl HistoricalGateway {
         Self::launch(exe, url, "orange_prestart_", None).await
     }
 
+    #[cfg(feature = "fair-dispatch-tests")]
+    pub(super) async fn start_before_quota(exe: &Path, url: &str) -> Self {
+        Self::launch(exe, url, "orange_dispatch_old_", None).await
+    }
+
     pub(super) async fn start_versioned(exe: &Path, url: &str, config: &Path) -> Self {
         Self::launch(
             exe,

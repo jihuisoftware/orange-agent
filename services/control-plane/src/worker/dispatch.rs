@@ -1,0 +1,79 @@
+//! Select only negotiated work. The owner row stays locked through the actual offer.
+use super::{DeviceSession, SessionError};
+use sqlx::{Postgres, Transaction};
+
+const SOURCES: &str = " FROM jobs j JOIN quote_execution_plans p USING(quote_id)
+    JOIN reviewed_execution_profiles r USING(execution_profile_id) JOIN quotes q USING(quote_id)
+    JOIN owners o ON o.owner_id=j.owner_id JOIN budget_roots b ON b.root_budget_id=j.root_budget_id ";
+const ELIGIBILITY: &str = " WHERE p.target_node_id=$1 AND j.execution_state='queued' AND j.settlement_state='pending'
+    AND o.state='active' AND b.state='active' AND r.enabled AND p.request_projection_digest=q.projection_digest
+    AND p.job_deadline>clock_timestamp()+interval '11 seconds'
+    AND NOT EXISTS(SELECT 1 FROM quote_metering qm JOIN text_prices tp ON tp.price_version=qm.price_version
+        JOIN trusted_meter_profiles mp ON mp.profile_digest=qm.meter_profile_digest WHERE qm.quote_id=j.quote_id
+        AND (NOT tp.enabled OR NOT mp.enabled OR qm.price_version<>q.price_version OR tp.execution_profile_id<>p.execution_profile_id
+        OR tp.node_id<>p.target_node_id OR qm.provider_owner_id<>(SELECT owner_id FROM nodes WHERE node_id=p.target_node_id)
+        OR mp.descriptor->>'execution_digest'<>r.execution_profile_digest))
+    AND ((j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND EXISTS(
+        SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id)))) ";
+const AUDIO: &str = " OR (j.purpose='transcription' AND j.input_required
+    AND NOT EXISTS(SELECT 1 FROM transcription_quote_terms qt JOIN transcription_prices pr USING(price_version)
+        WHERE qt.quote_id=j.quote_id AND NOT pr.enabled)
+    AND EXISTS(SELECT 1 FROM transcription_input_candidates c WHERE c.owner_id=j.owner_id AND c.invocation_id=j.invocation_id
+        AND c.root_budget_id=j.root_budget_id AND c.author_id=j.submitting_user_id AND c.node_id=p.target_node_id
+        AND c.execution_profile_id=p.execution_profile_id AND c.projection_digest=q.projection_digest
+        AND c.session_id=$3 AND c.connection_epoch=$4)) ";
+const FRESH: &str =
+    " NOT EXISTS(SELECT 1 FROM worker_execution_attempts past WHERE past.job_id=j.job_id) ";
+
+pub(super) async fn next_candidate(
+    tx: &mut Transaction<'_, Postgres>,
+    session: &DeviceSession,
+) -> Result<Option<(String, Option<String>)>, SessionError> {
+    // Historical live sessions may still be serving the schema predating retries or quotas.
+    let (has_quota, has_retry): (bool, bool) = sqlx::query_as(
+        "SELECT to_regclass('worker_dispatch_owners') IS NOT NULL,
+                to_regclass('worker_ready_prestart_retries') IS NOT NULL",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    let retry = has_retry && session.rejection_receipts_version == 1;
+    let audio = session.transcription_input_version == 1;
+    let mut statement = sqlx::QueryBuilder::<Postgres>::new("SELECT j.job_id,");
+    statement.push(if retry { "t.attempt_id" } else { "NULL::text" });
+    statement.push(SOURCES);
+    if retry {
+        statement.push(" LEFT JOIN worker_ready_prestart_retries t ON t.job_id=j.job_id AND t.node_id=p.target_node_id ");
+    }
+    if has_quota {
+        statement.push(" JOIN worker_dispatch_owners policy ON policy.owner_id=j.owner_id
+            LEFT JOIN ledger_transactions hold ON hold.owner_id=j.owner_id AND hold.business_key='reserve:'||j.job_id ");
+    }
+    statement.push(ELIGIBILITY);
+    if audio {
+        statement.push(AUDIO);
+    }
+    statement.push(") AND (");
+    statement.push(FRESH);
+    if retry {
+        statement.push(" OR (j.purpose<>'transcription' AND t.attempt_id IS NOT NULL)");
+    }
+    statement.push(')');
+    if has_quota {
+        statement.push(" AND policy.occupied<policy.concurrency_limit AND registry_profile_current(r.execution_profile_id)
+            ORDER BY policy.last_offer,hold.created_at NULLS LAST,j.job_id LIMIT 1 FOR UPDATE OF policy SKIP LOCKED");
+    } else if retry {
+        statement.push(" ORDER BY (t.attempt_id IS NOT NULL),j.job_id LIMIT 1");
+    } else {
+        statement.push(" ORDER BY j.job_id LIMIT 1");
+    }
+    let mut query = statement
+        .build_query_as()
+        .bind(&session.node_id)
+        .bind(session.input_artifacts_version as i32);
+    if audio {
+        query = query
+            .bind(&session.session_id)
+            .bind(session.connection_epoch);
+    }
+    Ok(query.fetch_optional(&mut **tx).await?)
+}

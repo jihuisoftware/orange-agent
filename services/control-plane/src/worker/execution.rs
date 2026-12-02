@@ -191,51 +191,10 @@ pub(crate) async fn eligible_plan(
     }
     Ok(row)
 }
-// Keep the legacy SQL independent of the new modality view during a rolling upgrade.
-macro_rules! next_input_candidate_sql {
-    ($inputs:literal) => {next_input_candidate_sql!($inputs, "j.job_id", "NOT EXISTS(SELECT 1 FROM worker_execution_attempts a WHERE a.job_id=j.job_id)")};
-    ($inputs:literal,$columns:literal,$attempts:literal) => {concat!(
-        "SELECT ", $columns," FROM jobs j JOIN quote_execution_plans p USING(quote_id)
-         JOIN reviewed_execution_profiles r USING(execution_profile_id) JOIN quotes q USING(quote_id)
-         JOIN owners o ON o.owner_id=j.owner_id JOIN budget_roots b ON b.root_budget_id=j.root_budget_id
-         WHERE p.target_node_id=$1 AND j.execution_state='queued' AND j.settlement_state='pending' AND ",
-        $inputs,
-        " AND r.enabled AND NOT EXISTS(SELECT 1 FROM quote_metering qm JOIN text_prices tp ON tp.price_version=qm.price_version
-           JOIN trusted_meter_profiles mp ON mp.profile_digest=qm.meter_profile_digest WHERE qm.quote_id=j.quote_id
-           AND (NOT tp.enabled OR NOT mp.enabled OR qm.price_version<>q.price_version OR tp.execution_profile_id<>p.execution_profile_id
-                OR tp.node_id<>p.target_node_id OR qm.provider_owner_id<>(SELECT owner_id FROM nodes WHERE node_id=p.target_node_id)
-                OR mp.descriptor->>'execution_digest'<>r.execution_profile_digest))
-          AND o.state='active' AND b.state='active' AND p.request_projection_digest=q.projection_digest
-          AND p.job_deadline>clock_timestamp()+interval '11 seconds'
-          AND ",$attempts," ORDER BY j.job_id LIMIT 1"
-    )};
-}
 macro_rules! insert_offer_sql {
     ($column:literal,$parameter:literal) => {concat!(
         "INSERT INTO worker_execution_attempts(attempt_id,job_id,command_id,node_id,session_id,connection_epoch,policy_generation,lease_id,lease_expires_at,ack_deadline,payload_digest,assignment", $column, ") VALUES($1,$2,$3,$4,$5,$6,$7,$8,LEAST(date_trunc('second',clock_timestamp()+interval '45 seconds'),to_timestamp($9)),date_trunc('second',clock_timestamp()+interval '10 seconds'),$10,$11", $parameter, ") RETURNING fencing_token,floor(extract(epoch FROM lease_expires_at))::bigint AS expires"
     )};
-}
-
-async fn next_prestart_retry(
-    tx: &mut Tx<'_>,
-    s: &DeviceSession,
-) -> Result<Option<(String, String)>, SessionError> {
-    if s.rejection_receipts_version != 1 {
-        return Ok(None);
-    }
-    // During a rolling upgrade the pre-retry schema still supports first offers.
-    let supported: bool =
-        sqlx::query_scalar("SELECT to_regclass('worker_ready_prestart_retries') IS NOT NULL")
-            .fetch_one(&mut **tx)
-            .await?;
-    if !supported {
-        return Ok(None);
-    }
-    Ok(sqlx::query_as(next_input_candidate_sql!(
-        "(j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND EXISTS(SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id))))",
-        "j.job_id,(SELECT t.attempt_id FROM worker_ready_prestart_retries t WHERE t.job_id=j.job_id AND t.node_id=$1)",
-        "EXISTS(SELECT 1 FROM worker_ready_prestart_retries t WHERE t.job_id=j.job_id AND t.node_id=$1)"
-    )).bind(&s.node_id).bind(s.input_artifacts_version as i32).fetch_optional(&mut **tx).await?)
 }
 
 pub(super) async fn checked_assignment_inputs(
@@ -328,21 +287,7 @@ impl WorkerSessionStore {
             finish(tx, s).await?;
             return Ok(None);
         }
-        let candidates = if s.transcription_input_version == 1 {
-            sqlx::query_scalar(next_input_candidate_sql!("((j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND EXISTS(SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id)))) OR
-             (j.purpose='transcription' AND j.input_required AND $3=1
-                  AND NOT EXISTS(SELECT 1 FROM transcription_quote_terms qt JOIN transcription_prices pr USING(price_version)
-                                 WHERE qt.quote_id=j.quote_id AND NOT pr.enabled)
-                  AND EXISTS(SELECT 1 FROM transcription_input_candidates c WHERE c.owner_id=j.owner_id AND c.invocation_id=j.invocation_id AND c.root_budget_id=j.root_budget_id AND c.author_id=j.submitting_user_id AND c.node_id=p.target_node_id AND c.execution_profile_id=p.execution_profile_id AND c.projection_digest=q.projection_digest AND c.session_id=$4 AND c.connection_epoch=$5)))")).bind(&s.node_id).bind(s.input_artifacts_version as i32).bind(s.transcription_input_version as i32).bind(&s.session_id).bind(s.connection_epoch)
-        } else {
-            sqlx::query_scalar(next_input_candidate_sql!("(j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND EXISTS(SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id))))")).bind(&s.node_id).bind(s.input_artifacts_version as i32)
-        };
-        let fresh: Option<String> = candidates.fetch_optional(&mut *tx).await?;
-        let (job, predecessor) = if let Some(job) = fresh {
-            (job, None)
-        } else if let Some(retry) = next_prestart_retry(&mut tx, s).await? {
-            (retry.0, Some(retry.1))
-        } else {
+        let Some((job, predecessor)) = super::dispatch::next_candidate(&mut tx, s).await? else {
             finish(tx, s).await?;
             return Ok(None);
         };
