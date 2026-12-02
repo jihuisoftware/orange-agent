@@ -1,11 +1,11 @@
 {
   "requirement": "PRD-002",
   "producer": "orange-agent-server",
-  "source_commit": "9d340e88688f59d979d1198a1430f50dbcdddfa5",
+  "source_commit": "2e67c86c9835967c1443e2b456506dc4165e0014",
   "files": {
     "README.md": {
       "source": "docs/product-journeys/README.md",
-      "sha256": "ff8373ebd4f7cb437452e60ae431310927fd9412ba8b13f247352cf4d5a90c05"
+      "sha256": "ea1d2d266709303fe974e6efa6d5f59395c8ecc3368144cc044bab06fe8af64f"
     },
     "surfaces.md": {
       "source": "docs/product-journeys/surfaces.md",

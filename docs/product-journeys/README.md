@@ -221,3 +221,5 @@ flowchart TD
 ## 演练
 
 完整的本机演练使用同一组个人账户、组织钱包、两个分别登记的 CPU 节点和两个独立的测试财务身份。服务端通过真实用户接口履约，支付与退款的商户端仅为本地协议替身。独立的模型进程对公开录音进行实际推理。使用 `python3 scripts/check-transcription-input-grants.py --six-journeys-only --web-repo ../orange-agent-web` 运行；浏览器购买端与管理端的故障分支通过 `scripts/check-test-checkout.py` 单独验证。
+
+同一组业务流程也支持 0.5B 文本模型。执行 `python3.12 scripts/check-small-text-journeys.py`，团队成员用组织预算向第一位账户购买推理，该账户随后使用个人预算向第二位账户购买推理。每次都核对来源删除后的派生内容访问、实际计量、供应方待入账收入与原钱包。个人退款由独立测试财务身份批准并经本机商户重新查询。
