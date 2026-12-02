@@ -27,7 +27,7 @@ python3.12 -I platform-role.py systemd /path/to/development-roles.json admin-api
 
 ### 重复部署与激活顺序
 
-使用可信渠道取得归档、SHA-256 与发行源码提交。开发签名包可先用随包签名核验器检查签名与公钥指纹。创建一个属于部署账户的 0700 安装目录，将数据库连接文件、OIDC 配置、私钥和对象数据放在版本目录外。
+使用可信渠道取得归档、SHA-256 与发行源码提交。归档内的 `config/deployment-inputs.json` 列出 Linux 运行环境、开发 PostgreSQL、Redis、OIDC 的固定镜像摘要和本机 S3 测试服务的二进制摘要。安装器使用已准备的依赖。开发签名包可先用随包签名核验器检查签名与公钥指纹。创建一个属于部署账户的 0700 安装目录，将数据库连接文件、OIDC 配置、私钥和对象数据放在版本目录外。
 
 ```sh
 python3.12 -I install-platform.py --archive "$ARCHIVE" --sha256 "$APPROVED_SHA256" \

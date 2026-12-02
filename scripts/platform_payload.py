@@ -1,4 +1,7 @@
 """Versioned, deterministic files shared by macOS and Linux platform archives."""
+import ast
+import json
+import re
 import gzip
 import io
 from pathlib import Path
@@ -39,6 +42,19 @@ def service_files(repository,commit,readme,extra=()):
                    "docs/cloud-isolation-development.md","docs/audio-artifact-preflight.md","docs/local-http-metrics.md","docs/engineering/api-configuration-diagnostics.md","docs/engineering/job-state-revisions.md","docs/engineering/owned-job-events.md",
                    "docs/events-queue-implementation.md","docs/worker/nvidia-inventory.md","docs/worker/isolation-report.md","docs/worker/device-enrollment-request.md","docs/worker/device-certificate-install.md","docs/worker/enrollment-authorization.md","docs/worker/development-device-issuer.md","docs/engineering/device-issuer-directory.md","docs/security/credential-purposes.md",
                    "docs/security/data-lifecycle.md","docs/security/quarantined-private-root-recovery.md","docs/security/data-lifecycle.json","docs/engineering/identity-deadlines.md","docs/database/transaction-keys.json","docs/database/transactions-and-retention.md",*extra):put(source)
+    linux=json.loads(git("show",commit+":config/linux-platform-arm64.lock.json"))
+    cache=json.loads(git("show",commit+":config/development-cache.lock.json"))
+    s3=json.loads(git("show",commit+":config/s3-fixture.lock.json"))
+    assignments=ast.parse(git("show",commit+":scripts/local-identity.py")).body
+    identity,=(ast.literal_eval(node.value) for node in assignments if isinstance(node,ast.Assign)
+               and any(isinstance(t,ast.Name) and t.id=="IMAGE" for t in node.targets))
+    images={"control_plane_runtime":linux["runtime_image"]["image"],"postgres":linux["test_database"]["image"],
+            "redis":cache["image"],"oidc":identity}
+    if not all(re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}",ref) for ref in images.values()):
+        raise ValueError("Deployment images must be pinned to manifest digests")
+    files["config/deployment-inputs.json"]=(json.dumps({"version":1,"images":images,
+        "s3_development_binary":{"asset":s3["asset"],"archive_sha256":s3["sha256"],"binary_sha256":s3["weed_sha256"]}},
+        sort_keys=True,indent=2)+"\n").encode()
     return files
 
 def write_archive(path,files,prefix="orange-platform"):
