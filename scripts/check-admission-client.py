@@ -23,7 +23,14 @@ def main():
                ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_OIDC_CONFIG_FILE=str(private/"identity/admin-config.json"),ORANGE_WEB_COMPUTE_QA_PORT="43128")
     for local,source,route in [("artifacts.openapi.json","artifacts.v1.json","/api/v1/owners/{owner}/jobs"),("cloud-agent.openapi.json","cloud-agent.v1.json","/api/v1/agent/runs/{id}/model/submit")]:
         assert json.loads((web/"docs/contracts"/local).read_bytes())["paths"][route]["post"]["responses"]["429"]==json.loads((ROOT/"contracts/openapi"/source).read_bytes())["paths"][route]["post"]["responses"]["429"]
-    if a.static_site:env["ORANGE_WEB_COMPUTE_STATIC_SITE"]=str(a.static_site.resolve(strict=True))
+    app=web/"apps/web"
+    if not (app/"node_modules/@playwright/test/package.json").is_file():
+        subprocess.run([node,node.parent.parent/"lib/node_modules/npm/bin/npm-cli.js","ci","--offline","--no-audit","--no-fund",
+                        "--cache",web/".local/npm-cache"],cwd=app,env=env,check=True)
+    if not (app/"dist/index.html").is_file():
+        subprocess.run([node,web/"scripts/check.mjs"],cwd=web,env=env,check=True)
+    site=(a.static_site or app/"dist").resolve(strict=True)
+    env["ORANGE_WEB_COMPUTE_STATIC_SITE"]=str(site)
     with weight_slot(weight,model),binaries(a.bin_directory) as current:
         cmd=[sys.executable,"scripts/check-web-compute.py","--web-repo",web,"--node",node,"--database-url-file",private/"database-url",
              "--installed-platform-bin",current,"--team-text","--admission-backoff","--privacy-capture"]
@@ -36,7 +43,6 @@ def main():
         rel,=[l.partition(": ")[2] for l in run.stdout.splitlines() if l.startswith("Private generated-test evidence: ")]
         folder=(ROOT/rel).resolve(strict=True);assert folder.parent==ROOT/".local"
         receipt=json.loads((folder/"browser-result.json").read_bytes());assert receipt["admission_key_reused"] is True
-        site=(a.static_site or web/"apps/web/dist").resolve(strict=True)
         index=hashlib.sha256((site/"index.html").read_bytes()).hexdigest()
         assert receipt["privacy_capture"]["installedIndexSha256"]==index
         print(json.dumps(dict(admission_index=index,refused_holds=0,same_request=True,explicit_reapproval=True,charged=int(receipts[0]["charged_microcredits"]))),flush=True)
