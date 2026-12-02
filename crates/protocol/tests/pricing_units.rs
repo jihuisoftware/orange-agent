@@ -38,14 +38,14 @@ fn evaluate(case: &Example) -> Result<[String; 3], DomainError> {
 
 #[test]
 fn portable_price_dictionary_matches_checked_job_arithmetic() {
-    let dict: Value = serde_json::from_str(DICTIONARY).unwrap();
+    let dict: Value = serde_json::from_str(DICTIONARY).expect("valid dictionary JSON");
     assert_eq!(dict["maximum_amount"], i64::MAX.to_string());
-    let units = dict["units"].as_object().unwrap();
+    let units = dict["units"].as_object().expect("named pricing units");
     assert_eq!(units.len(), 4);
     for (name, spec) in units {
         assert_eq!(spec["rate_per"], unit(name).denominator().to_string());
     }
-    let examples: Vec<Example> = serde_json::from_str(EXAMPLES).unwrap();
+    let examples: Vec<Example> = serde_json::from_str(EXAMPLES).expect("valid pricing examples");
     for case in examples {
         assert_eq!(evaluate(&case).ok(), case.expected, "{}", case.name);
     }
