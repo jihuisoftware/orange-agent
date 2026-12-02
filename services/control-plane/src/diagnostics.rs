@@ -134,8 +134,12 @@ pub(crate) fn typed_failure(
     error: orange_protocol::ApiError,
 ) -> Response {
     use axum::response::IntoResponse;
+    let admission_limited =
+        error.code == "OPEN_JOB_LIMIT" && status == axum::http::StatusCode::TOO_MANY_REQUESTS;
     let override_class = match error.code.as_str() {
-        "INSUFFICIENT_BALANCE" | "BUDGET_EXCEEDED" | "STORAGE_CAPACITY" => Some("quota"),
+        "INSUFFICIENT_BALANCE" | "BUDGET_EXCEEDED" | "STORAGE_CAPACITY" | "OPEN_JOB_LIMIT" => {
+            Some("quota")
+        }
         "SPENDING_PAUSED" => Some("permission"),
         _ => None,
     };
@@ -150,6 +154,12 @@ pub(crate) fn typed_failure(
     response
         .headers_mut()
         .insert("x-orange-retry-class", HeaderValue::from_static(retry));
+    if admission_limited {
+        response.headers_mut().insert(
+            axum::http::header::RETRY_AFTER,
+            HeaderValue::from_static("5"),
+        );
+    }
     if let Some(class) = override_class {
         response
             .headers_mut()

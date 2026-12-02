@@ -23,6 +23,7 @@ pub enum StoreError {
     PlacementChanged,
     QuoteModalityMismatch,
     SpendingPaused,
+    OpenJobLimit,
     InvalidTransition,
     StaleJobVersion,
     InvocationWithdrawn,
@@ -57,6 +58,7 @@ impl From<sqlx::Error> for StoreError {
             .as_deref()
         {
             Some("23505" | "OA086") => Self::Conflict,
+            Some("OA095") => Self::OpenJobLimit,
             Some("OA092") => Self::PlacementChanged,
             Some("OA031") => Self::SpendingPaused,
             _ => Self::Database(e),

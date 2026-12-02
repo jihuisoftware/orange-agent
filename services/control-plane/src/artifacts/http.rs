@@ -419,6 +419,7 @@ impl From<ArtifactError> for Error {
             ArtifactError::PlacementCeilingExceeded => {
                 Self(StatusCode::CONFLICT, "PLACEMENT_CEILING_EXCEEDED")
             }
+            ArtifactError::OpenJobLimit => Self(StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT"),
             ArtifactError::Budget => Self(StatusCode::CONFLICT, "BUDGET_EXCEEDED"),
             ArtifactError::Database(ref e)
                 if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA086") =>
@@ -464,7 +465,9 @@ impl IntoResponse for Error {
                 code: self.1.into(),
                 message: self.1.into(),
                 request_id: id(),
-                retry_class: if self.0 == StatusCode::UNAUTHORIZED {
+                retry_class: if self.1 == "OPEN_JOB_LIMIT" {
+                    "backoff"
+                } else if self.0 == StatusCode::UNAUTHORIZED {
                     "after_reauth"
                 } else if self.0.is_server_error()
                     || matches!(
@@ -780,6 +783,9 @@ async fn submit_job(
         .submit_job(&actor, &owner, key, &request)
         .await
         .map_err(|e| match e {
+            crate::store::StoreError::OpenJobLimit => {
+                Error(StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT")
+            }
             crate::store::StoreError::SpendingPaused => {
                 Error(StatusCode::CONFLICT, "SPENDING_PAUSED")
             }

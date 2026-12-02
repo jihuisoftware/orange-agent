@@ -173,6 +173,7 @@ impl ArtifactStore {
             .submit_cloud(actor, &owner, key, &req, run)
             .await
             .map_err(|e| match e {
+                crate::store::StoreError::OpenJobLimit => ArtifactError::OpenJobLimit,
                 crate::store::StoreError::Budget | crate::store::StoreError::Balance => {
                     ArtifactError::Budget
                 }

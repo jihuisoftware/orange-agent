@@ -288,6 +288,9 @@ impl HttpError {
                 "IDEMPOTENCY_CONFLICT",
                 "query_original",
             ),
+            StoreError::OpenJobLimit => {
+                (StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT", "backoff")
+            }
             StoreError::SpendingPaused => (
                 StatusCode::CONFLICT,
                 "SPENDING_PAUSED",

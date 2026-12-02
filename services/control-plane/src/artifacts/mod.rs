@@ -73,6 +73,8 @@ pub enum ArtifactError {
     Capacity,
     #[error("quote exceeds the available root budget")]
     Budget,
+    #[error("open job limit reached")]
+    OpenJobLimit,
     #[error("original placement ceiling exceeded")]
     PlacementCeilingExceeded,
     #[error("approved pricing or trusted metering is unavailable")]
