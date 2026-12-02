@@ -16,6 +16,16 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
         process::Command,
     };
     let c = setup_priced("client-dk").await;
+    let placement_region = std::env::var("ORANGE_TEST_BOUND_WEB_PLACEMENT").ok();
+    if let Some(region) = &placement_region {
+        assert_eq!(region, "jp");
+        sqlx::query("UPDATE nodes SET region_id=$2 WHERE node_id=$1")
+            .bind(&c.f.d.node)
+            .bind(region)
+            .execute(c.f.d.store.pool())
+            .await
+            .expect("development region fixture");
+    }
     let team = if std::env::var_os("ORANGE_TEAM_TEXT_BROWSER").is_some() {
         Some(team_text::Allocation::seed(c.f.d.store.pool(), &c.f.user, &c.f.owner).await)
     } else {
@@ -197,7 +207,7 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
     host::event(&mut events, "ready").await;
 
     let fixture = config_root.path().join("browser.json");
-    std::fs::write(&fixture,serde_json::to_vec(&serde_json::json!({"api":format!("http://{http}/"),"origin":user_origin,"cookie":c.f.headers.get("cookie").expect("cookie fixture").to_str().expect("cookie"),"user":c.f.user,"owner":c.f.owner,"budget":c.budget,"price":c.price,"team":team.as_ref().map(|t|serde_json::json!({"owner":t.owner,"budget":t.budget}))})).expect("JSON")).expect("fixture");
+    std::fs::write(&fixture,serde_json::to_vec(&serde_json::json!({"api":format!("http://{http}/"),"origin":user_origin,"cookie":c.f.headers.get("cookie").expect("cookie fixture").to_str().expect("cookie"),"user":c.f.user,"owner":c.f.owner,"budget":c.budget,"price":c.price,"placement_region":placement_region,"team":team.as_ref().map(|t|serde_json::json!({"owner":t.owner,"budget":t.budget}))})).expect("JSON")).expect("fixture");
     std::fs::set_permissions(&fixture, std::fs::Permissions::from_mode(0o600)).expect("private");
     let static_site = std::env::var_os("ORANGE_WEB_COMPUTE_STATIC_SITE");
     assert!(
@@ -366,6 +376,18 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
          JOIN job_settlements s USING(job_id) WHERE j.job_id=$1 AND j.owner_id=$2")
         .bind(job).bind(payer).fetch_one(c.f.d.store.pool()).await.expect("original terms and committed allocation");
     let fee_at = |amount: i64| (i128::from(amount) * i128::from(rate) / 10000) as i64;
+    if let Some(region) = placement_region {
+        assert_eq!(observation["placement_verified"], true);
+        let recorded:(String,String,i64,i64)=sqlx::query_as("SELECT placement_region,placement_model,placement_ceiling,
+            (SELECT count(*) FROM live_text_job_locations WHERE job_id=$2) FROM quote_execution_plans WHERE quote_id=$1")
+            .bind(&quote_id).bind(job).fetch_one(c.f.d.store.pool()).await.expect("immutable placement fact");
+        assert_eq!(
+            recorded,
+            (region.clone(), c.f.request.model_version.clone(), 1000, 0)
+        );
+        std::fs::write(evidence.join("bound-placement.json"),serde_json::to_vec(&serde_json::json!({"region":region,"cap":recorded.2,
+            "quoted_max":max,"actual_charge":charged,"pins_after_cleanup":recorded.3,"browser_recovered_original":true})).expect("receipt")).expect("save placement receipt");
+    }
     assert_eq!(observation["fee_quote_id"], quote_id);
     assert_eq!(observation["maximum_platform_fee"], fee_at(max).to_string());
     assert_eq!(

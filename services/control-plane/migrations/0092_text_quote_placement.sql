@@ -32,18 +32,20 @@ CREATE TABLE live_text_job_locations (
 CREATE INDEX live_text_job_locations_node ON live_text_job_locations(node_id);
 
 CREATE FUNCTION pin_text_job_location() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE plan quote_execution_plans%ROWTYPE;
 BEGIN
-    IF EXISTS (SELECT 1 FROM quote_execution_plans p WHERE p.quote_id=NEW.quote_id AND p.placement_region IS NOT NULL)
-       AND NOT EXISTS (SELECT 1 FROM quote_execution_plans p JOIN reviewed_execution_profiles r USING(execution_profile_id)
-          JOIN quotes q USING(quote_id) JOIN text_prices price ON price.price_version=q.price_version
-          WHERE p.quote_id=NEW.quote_id AND r.model_version_id=p.placement_model AND price.enabled AND r.enabled
-          AND registry_profile_current(r.execution_profile_id) AND NEW.reserved<=p.placement_ceiling
+    SELECT * INTO plan FROM quote_execution_plans WHERE quote_id=NEW.quote_id AND placement_region IS NOT NULL;
+    IF NOT FOUND THEN RETURN NEW; END IF;
+    IF NOT EXISTS (SELECT 1 FROM quotes q JOIN text_prices price ON price.price_version=q.price_version
+          JOIN reviewed_execution_profiles r ON r.execution_profile_id=price.execution_profile_id
+          WHERE q.quote_id=plan.quote_id AND r.execution_profile_id=plan.execution_profile_id
+          AND r.model_version_id=plan.placement_model AND price.enabled AND r.enabled
+          AND registry_profile_current(r.execution_profile_id) AND NEW.reserved<=plan.placement_ceiling
           FOR SHARE OF r,price) THEN
         RAISE EXCEPTION 'model placement no longer available' USING ERRCODE='OA092';
     END IF;
     INSERT INTO live_text_job_locations(job_id,node_id,environment,region_id)
-        SELECT NEW.job_id,p.target_node_id,'dev',p.placement_region FROM quote_execution_plans p
-        WHERE p.quote_id=NEW.quote_id AND p.placement_region IS NOT NULL;
+        VALUES(NEW.job_id,plan.target_node_id,'dev',plan.placement_region);
     RETURN NEW;
 END $$;
 CREATE TRIGGER pin_text_job_location AFTER INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION pin_text_job_location();

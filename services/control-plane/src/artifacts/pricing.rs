@@ -119,21 +119,20 @@ async fn check_placement(
     price: &sqlx::postgres::PgRow,
     terms: Option<&TextPlacement>,
 ) -> Result<(), ArtifactError> {
-    if let Some(terms) = terms
-        && (price.try_get::<&str, _>("region_id")? != terms.region_id
-            || price.try_get::<&str, _>("model_version_id")? != terms.model_version)
+    let Some(terms) = terms else { return Ok(()) };
+    if price.try_get::<&str, _>("region_id")? != terms.region_id
+        || price.try_get::<&str, _>("model_version_id")? != terms.model_version
     {
         return Err(ArtifactError::PricingUnavailable);
     }
-    if terms.is_some() {
-        let trusted:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worker_sessions s JOIN worker_credentials c ON
-            c.node_id=s.node_id AND c.certificate_sha256=s.certificate_sha256 WHERE s.node_id=$1 AND s.expires_at>clock_timestamp()
-            AND c.active AND c.not_before<=clock_timestamp() AND c.expires_at>clock_timestamp()
-            AND worker_control_path_allowed(s.node_id,s.session_id,s.certificate_sha256))")
-            .bind(price.try_get::<&str,_>("node_id")?).fetch_one(&mut **tx).await?;
-        if !trusted {
-            return Err(ArtifactError::PricingUnavailable);
-        }
+    let trusted:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worker_sessions s JOIN worker_credentials c ON
+        c.node_id=s.node_id AND c.certificate_sha256=s.certificate_sha256 WHERE s.node_id=$1 AND s.expires_at>clock_timestamp()
+        AND c.active AND c.not_before<=clock_timestamp() AND c.expires_at>clock_timestamp()
+        AND worker_control_path_allowed(s.node_id,s.session_id,s.certificate_sha256)
+        AND EXISTS(SELECT 1 FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=$2))")
+        .bind(price.try_get::<&str,_>("node_id")?).bind(price.try_get::<&str,_>("execution_profile_id")?).fetch_one(&mut **tx).await?;
+    if !trusted {
+        return Err(ArtifactError::PricingUnavailable);
     }
     Ok(())
 }
@@ -216,6 +215,7 @@ impl ArtifactStore {
                 "SELECT p.price_version,p.node_id,p.input_price,p.output_price,p.output_limit,p.fee_bps,m.profile_digest AS meter_profile_digest,r.model_version_id,n.region_id,
                  div($7::bigint*p.input_price::numeric+999,1000)+div($8::bigint*p.output_price::numeric+999,1000) AS estimate ",
                 " AND n.region_id=$6 AND c.node_id=n.node_id AND p.output_limit>=$8 AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
+                 AND EXISTS(SELECT 1 FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=p.execution_profile_id AND cpu.context_tokens>=$7+$8)
                  AND NOT EXISTS(SELECT 1 FROM worker_execution_attempts attempt WHERE attempt.node_id=n.node_id AND attempt.state IN ('offered','started','unknown'))
                  AND NOT EXISTS(SELECT 1 FROM quote_execution_plans qp JOIN jobs j USING(quote_id) WHERE qp.target_node_id=n.node_id
                         AND j.execution_state='queued' AND j.settlement_state='pending' AND qp.job_deadline>statement_timestamp())"
@@ -569,7 +569,13 @@ impl ArtifactStore {
             .meter
             .as_ref()
             .ok_or(ArtifactError::PricingUnavailable)?;
-        price_in(tx, &snapshot.try_get::<String, _>("price_version")?, meter).await?;
+        price_in(
+            tx,
+            &snapshot.try_get::<String, _>("price_version")?,
+            meter,
+            None,
+        )
+        .await?;
         if fact.input().profile_digest() != snapshot.try_get::<String, _>("meter_profile_digest")?
             || fact.input().request_digest()
                 != snapshot.try_get::<String, _>("projection_digest")?
