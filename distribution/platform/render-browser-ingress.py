@@ -5,6 +5,8 @@ import hashlib
 import ipaddress
 from urllib.parse import urlsplit
 import json
+import os
+import stat
 from pathlib import Path
 import re
 import sys
@@ -33,10 +35,18 @@ def quoted(path):
     return '"'+value.replace('\\','\\\\').replace('"','\\"')+'"'
 
 
+def bounded(file,limit):
+    with os.fdopen(os.open(file,os.O_RDONLY|os.O_NONBLOCK),"rb") as stream:
+        require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode))
+        raw=stream.read(limit+1)
+        require(len(raw)<=limit)
+        return raw
+
+
 def fixed_site(root,surface,pin):
     require(isinstance(pin,str) and re.fullmatch(r"[a-f0-9]{64}",pin))
-    raw=(root/"manifest.json").read_bytes()
-    require(len(raw)<=1024**2 and hashlib.sha256(raw).hexdigest()==pin)
+    raw=bounded(root/"manifest.json",1024**2)
+    require(hashlib.sha256(raw).hexdigest()==pin)
     manifest=json.loads(raw,object_pairs_hook=unique)
     require(manifest["schema"]=="orange-static-release-v1" and manifest["surface"]==surface)
     site=root/"site"
@@ -55,8 +65,7 @@ def fixed_site(root,surface,pin):
 
 
 def object_origin(file):
-    data=file.read_bytes()
-    require(len(data)<=4096)
+    data=bounded(file,4096)
     spec=json.loads(data,object_pairs_hook=unique)
     require(set(spec)=={"version","origin"} and type(spec["version"]) is int and spec["version"]==1)
     origin=spec["origin"]
@@ -73,8 +82,7 @@ def object_origin(file):
 
 
 def render(config):
-    raw=config.read_bytes()
-    require(len(raw)<=65536)
+    raw=bounded(config,65536)
     spec=json.loads(raw,object_pairs_hook=unique)
     require(set(spec)=={"version","environment","web","admin"} and type(spec["version"]) is int and spec["version"]==1 and spec["environment"]=="development")
     used=set()
