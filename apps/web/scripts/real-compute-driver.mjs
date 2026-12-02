@@ -145,7 +145,7 @@ try{
  if(exact.includes(sensitive)||!exact.includes('[已遮盖]')||createHash('sha256').update(exact).digest('hex')!==expectedHash||inputWrites!==priorWrites)throw Error('Incorrect scoped preview');
 
  const feeReply=page.waitForResponse(r=>{const u=new URL(r.url());return r.request().method()==='GET' && u.pathname.endsWith('/funding') && u.searchParams.get('include')==='fee_split';});
- const constrainedReceipt=f.placement_region?page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/constrained-text-quotes')):null;
+ const constrainedReceipt=f.placement_region?page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/constrained-text-quotes')).then(async r=>({status:r.status(),bound:await r.json()})):null;
  const uploaded=page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname.endsWith('/content'));
  await page.getByRole('button',{name:'批准上传并获取报价',exact:true}).click();const uploadResponse=await uploaded;if(uploadResponse.status()!==200)throw Error('Actual input upload failed');const input=await uploadResponse.json();
  if(uploadedDigest!==expectedHash||unreviewedSecret)throw Error('Uploaded bytes differ from the locally authorized projection');
@@ -164,6 +164,7 @@ try{
     const term=funding.getByText(label,{exact:true});
     if((await term.locator('xpath=following-sibling::dd[1]').innerText())!==credits(amount))throw Error('Rendered amount differs from original allocation');
  }
+ const confirmedPlacement=await constrainedReceipt;
  console.log('PASS browser verified both components of the original maximum text quote');
  if(f.team){
     if(await funding.getByText('账户可用余额',{exact:true}).count())throw Error('Ordinary member saw the team wallet balance');
@@ -178,10 +179,9 @@ try{
     const reopened=await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),recoveryKey);
     if(reopened.quote.quote_id!==stored.quote.quote_id||reopened.invocation!==stored.invocation||reopened.confirmed)throw Error('Reload changed or submitted team request');
  }else await funding.getByText('账户可用余额',{exact:true}).waitFor();
- if(constrainedReceipt){
-    const reply=await constrainedReceipt;
-    const bound=await reply.json();
-    if(reply.status()!==201||bound.placement?.region_id!==f.placement_region||bound.placement?.model_version!==model.model_version||
+ if(confirmedPlacement){
+    const {status,bound}=confirmedPlacement;
+    if(status!==201||bound.placement?.region_id!==f.placement_region||bound.placement?.model_version!==model.model_version||
        bound.placement?.max_amount!=='1000'||BigInt(bound.quote.max_amount)>1000n)throw Error('Actual placement did not match the approved terms');
     const cached=()=>page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),recoveryKey);
     const originalPlacement=await cached();
