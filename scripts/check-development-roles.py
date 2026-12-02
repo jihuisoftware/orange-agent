@@ -35,6 +35,11 @@ def handshake(port,server_pki,client_pki):
 
 
 def check_roles(package,private):
+    # The co-hosted gateway can emit both readiness lines in one write. Reading one
+    # buffered line per selector event can strand the second line in userspace.
+    child="import os,signal;signal.signal(signal.SIGINT,lambda *_:exit(0));os.write(2,b'Worker gateway listening on 127.0.0.1:42001\\nUser API listening on 127.0.0.1:42002\\n');signal.pause()"
+    with listening(sys.executable,{"PATH":os.defpath},"User API","-c",child) as addr:
+        assert addr=="http://127.0.0.1:42002"
     tool=package/"platform-role.py"
     sample=json.loads((package/"config/development-roles.example.json").read_bytes())
     with tempfile.TemporaryDirectory() as tmp,database(private/"database-url","orange_role_stack_") as (_,url):

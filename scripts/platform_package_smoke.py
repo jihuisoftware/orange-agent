@@ -38,14 +38,23 @@ def listening(binary, env, label, *args):
         with selectors.DefaultSelector() as selector:
             selector.register(process.stderr,selectors.EVENT_READ)
             deadline=time.monotonic()+35
-            while time.monotonic()<deadline:
+            pending=b""
+            address=None
+            while address is None:
                 if process.poll() is not None:raise RuntimeError(label+" exited before listening")
-                if selector.select(.25):
-                    line=process.stderr.readline()
-                    match=re.search(label+r".*?listening on (127\.0\.0\.1:\d+)",line,re.I)
-                    if match:break
-            else:raise TimeoutError(label+" readiness deadline")
-        yield "http://"+match[1]
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise TimeoutError(label+" readiness deadline")
+                if not selector.select(min(.25,remaining)):continue
+                block=os.read(process.stderr.fileno(),8192)
+                if not block:raise RuntimeError(label+" closed its startup diagnostics")
+                lines=pending+block
+                complete=lines.split(b"\n");pending=complete.pop()
+                if len(pending)>65536:raise ValueError(label+" startup diagnostic exceeded its limit")
+                for line in complete:
+                    match=re.search(re.escape(label)+r".*?listening on (127\.0\.0\.1:\d+)",line.decode(errors="replace"),re.I)
+                    if match:
+                        address=match[1];break
+        yield "http://"+address
     finally:
         if process.poll() is None:
             process.send_signal(signal.SIGINT)
