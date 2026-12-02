@@ -8,6 +8,8 @@ mod cloud_runs;
 mod model_manifests;
 #[path = "personal_keys.rs"]
 mod personal_keys;
+#[path = "schedule_drafts.rs"]
+mod schedule_drafts;
 #[path = "team_budgets.rs"]
 mod team_budgets;
 #[path = "team_management.rs"]
@@ -90,6 +92,22 @@ pub async fn prune_worker_enrollment_grants(pool: &sqlx::PgPool) -> Result<u64, 
 }
 pub fn router(identity: UserIdentity) -> Router {
     Router::new()
+        .route(
+            "/api/v1/agent/schedules/templates",
+            get(schedule_drafts::templates),
+        )
+        .route(
+            "/api/v1/owners/{owner}/schedule-drafts",
+            get(schedule_drafts::list),
+        )
+        .route(
+            "/api/v1/owners/{owner}/schedule-drafts/{schedule}",
+            get(schedule_drafts::get_one).put(schedule_drafts::save),
+        )
+        .route(
+            "/api/v1/owners/{owner}/schedule-drafts/{schedule}/cancel",
+            axum::routing::post(schedule_drafts::cancel),
+        )
         .route(
             "/api/v1/agent/schedules/preview-calendar",
             axum::routing::post(preview_calendar),

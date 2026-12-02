@@ -19,6 +19,7 @@ pub mod personal_keys;
 pub mod pricing;
 pub mod questions;
 pub mod schedule_calendar;
+pub mod schedule_drafts;
 #[cfg(feature = "grpc")]
 pub mod grpc {
     pub mod worker {

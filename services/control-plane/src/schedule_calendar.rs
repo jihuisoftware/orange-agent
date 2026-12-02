@@ -42,14 +42,27 @@ fn weekdays(rule: &CalendarRule) -> Result<[bool; 7], InvalidCalendar> {
     Ok(days)
 }
 
-pub fn preview(req: &PreviewCalendar) -> Result<CalendarPreview, InvalidCalendar> {
-    let rule = &req.rule;
+fn resolve_rule(
+    rule: &CalendarRule,
+) -> Result<([bool; 7], &'static str, TimeZone), InvalidCalendar> {
     let days = weekdays(rule)?;
-    if !(1..=16).contains(&req.limit) || rule.time_zone.is_empty() || rule.time_zone.len() > 128 {
+    if rule.time_zone.is_empty() || rule.time_zone.len() > 128 {
         return Err(InvalidCalendar);
     }
     let (name, bytes) = jiff_tzdb::get(&rule.time_zone).ok_or(InvalidCalendar)?;
     let zone = TimeZone::tzif(name, bytes).map_err(|_| InvalidCalendar)?;
+    Ok((days, name, zone))
+}
+pub(crate) fn validate_rule(rule: &CalendarRule) -> Result<(), InvalidCalendar> {
+    resolve_rule(rule).map(|_| ())
+}
+
+pub fn preview(req: &PreviewCalendar) -> Result<CalendarPreview, InvalidCalendar> {
+    let rule = &req.rule;
+    if !(1..=16).contains(&req.limit) {
+        return Err(InvalidCalendar);
+    }
+    let (days, name, zone) = resolve_rule(rule)?;
     let as_of = instant(&req.as_of_utc)?;
     let prior = req
         .processed_through_utc

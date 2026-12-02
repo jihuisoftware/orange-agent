@@ -23,6 +23,7 @@ request=runpy.run_path(str(ROOT/"scripts/check-api-readiness.py"))["request"]
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--historical-schema",type=int,choices=(91,93),default=91,help="Expected schema in the provided original package")
     cli.add_argument("--prior",type=Path,required=True)
     cli.add_argument("--prior-sha256",required=True)
     cli.add_argument("--environment",type=Path,default=ROOT/".local")
@@ -53,7 +54,7 @@ def main():
                 (SELECT count(*) FROM outbox WHERE owner_id='{owner}'))""")
         old=prior/"bin/orange-user-api"
         with listening(old,env,"User API") as api:
-            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="91"
+            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(args.historical_schema)
             sql(f"""BEGIN;
                 INSERT INTO owners(owner_id) VALUES('{owner}');
                 INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('{owner}','regional-upgrade','{owner}','{owner}');
@@ -85,7 +86,7 @@ def main():
             assert status==200 and json.loads(data)==receipt and before==facts()
         old_run=subprocess.run([old,"--migrate-development"],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
         assert old_run.returncode!=0 and before==facts()
-    print(json.dumps({"historical_schema":91,"preserved_jobs":1,"original_hold":7,"replay_added_holds":0,
+    print(json.dumps({"historical_schema":args.historical_schema,"preserved_jobs":1,"original_hold":7,"replay_added_holds":0,
                       "historical_placement_invented":False,"older_writer_refused":True}),flush=True)
 
 
