@@ -3,10 +3,13 @@
 import argparse
 from contextlib import ExitStack
 import os
+import json
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from acceptance_origins import reserve_origins
 from owned_postgres import database
 from platform_package_smoke import listening
 from verified_platform_archive import binaries
@@ -19,7 +22,21 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment",type=Path,default=ROOT/".local")
     parser.add_argument("--bin-directory",type=Path,help="Source-built binaries; default uses the verified package for this checkout")
+    parser.add_argument("--web-repo",type=Path,help="Exercise the independent built Web client with Chrome")
+    parser.add_argument("--static-site",type=Path,help="Verified extracted site for the browser run")
     args=parser.parse_args()
+    if args.static_site and not args.web_repo:parser.error("--static-site requires --web-repo")
+    browser={}
+    if args.web_repo:
+        web=args.web_repo.resolve(strict=True)
+        node=Path.home()/".nvm/versions/node/v22.23.2/bin/node"
+        assert subprocess.check_output([node,"--version"],text=True).strip()=="v22.23.2"
+        driver=web/"apps/web/scripts/real-attempt-history.mjs"
+        site=(args.static_site or (web/"apps/web/dist")).resolve(strict=True)
+        assert driver.is_file() and (site/"index.html").is_file()
+        reserve_origins(43122)
+        subprocess.run([sys.executable,web/"scripts/local-tls.py"],cwd=web,check=True)
+        browser=dict(ORANGE_ATTEMPT_NODE=str(node),ORANGE_ATTEMPT_BROWSER=str(driver),ORANGE_ATTEMPTS_STATIC_SITE=str(site))
     private=args.environment.resolve(strict=True)
     with ExitStack() as stack:
         bin_dir=stack.enter_context(binaries(args.bin_directory))
@@ -30,13 +47,16 @@ def main():
                     ORANGE_ARTIFACT_ROOT=storage,ORANGE_USER_CONFIG_FILE=str(identity))
         origin=stack.enter_context(listening(bin_dir/"orange-user-api",config,"User API"))
         env={k:v for k,v in os.environ.items() if not k.startswith("ORANGE_")}
-        env.update(CARGO_NET_OFFLINE="true",ORANGE_OWNED_ATTEMPTS_TEST="1",ORANGE_TEST_DATABASE_URL=url,
+        env.update(**browser,CARGO_NET_OFFLINE="true",ORANGE_OWNED_ATTEMPTS_TEST="1",ORANGE_TEST_DATABASE_URL=url,
                    ORANGE_TEST_USER_CONFIG_FILE=str(identity),ORANGE_TEST_OIDC_CONFIG_FILE=str(private/"identity/admin-config.json"),
                    ORANGE_TEST_ATTEMPT_API=origin)
         result=subprocess.run([sys.executable,"scripts/check-worker-session.py"],cwd=ROOT,env=env,stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT,text=True,timeout=1200)
         print(result.stdout,flush=True);result.check_returncode()
-        if CASE+" ... ok" not in result.stdout or "test result: ok. 1 passed; 0 failed" not in result.stdout:
+        if browser:
+            markers=[json.loads(line[line.index('{"owned_attempt_rows"'):]) for line in result.stdout.splitlines() if '{"owned_attempt_rows"' in line]
+            assert markers==[dict(owned_attempt_rows=3,visible_retry_times=2,after_reload=3,live_resets=2,personal_empty=True,foreign_job_denied=True,revoked_rows=0,external_origins=0)]
+        if not re.search(r"^test "+re.escape(CASE)+r" \.\.\. (?:\{[^\n]*\}\n)*ok$",result.stdout,re.M) or "test result: ok. 1 passed; 0 failed" not in result.stdout:
             raise ValueError("Required live history case missing")
     print("PASS ordered real Worker attempts, original submitter, content minimization, deletion and revocation",flush=True)
 

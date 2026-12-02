@@ -23,6 +23,55 @@ async fn read(url: &str, f: &InputFixture) -> JobAttemptHistory {
     value
 }
 
+async fn start_browser(
+    origin: &str,
+    f: &InputFixture,
+    other: &InputFixture,
+) -> Option<(tokio::process::Child, tempfile::TempDir)> {
+    let driver = std::env::var_os("ORANGE_ATTEMPT_BROWSER")?;
+    use tokio::io::AsyncWriteExt;
+    let control = tempfile::tempdir().expect("browser coordination directory");
+    let mut child =
+        tokio::process::Command::new(std::env::var_os("ORANGE_ATTEMPT_NODE").expect("pinned Node"))
+            .arg(driver)
+            .stdin(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("Chrome history driver");
+    let fixture = serde_json::json!({"api":origin,"origin":"https://127.0.0.1:43122","job":f.job,"owner":f.owner,"other_job":other.job,
+        "cookie":f.headers["cookie"].to_str().expect("session"),"other_cookie":other.headers["cookie"].to_str().expect("other session"),
+        "control":control.path()});
+    let mut pipe = child.stdin.take().expect("private fixture pipe");
+    pipe.write_all(&serde_json::to_vec(&fixture).expect("browser fixture"))
+        .await
+        .expect("send fixture");
+    drop(pipe);
+    Some((child, control))
+}
+
+async fn wait_browser(
+    browser: &mut Option<(tokio::process::Child, tempfile::TempDir)>,
+    marker: &str,
+) {
+    let Some((child, control)) = browser else {
+        return;
+    };
+    tokio::time::timeout(Duration::from_secs(75), async {
+        loop {
+            if control.path().join(marker).is_file() {
+                break;
+            }
+            assert!(
+                child.try_wait().expect("browser status").is_none(),
+                "browser exited before {marker}"
+            );
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+    })
+    .await
+    .expect("browser read deadline");
+}
+
 #[tokio::test]
 async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership_revocation() {
     let f = setup_model_scope(
@@ -54,6 +103,8 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
     .await
     .expect("separate administrator in same organization");
     assert_eq!(get(&url, &other.headers).await.0, 404);
+    let mut browser = start_browser(&origin, &f, &other).await;
+    wait_browser(&mut browser, "watching").await;
     bind(&f).await;
     let server = Running::start_with_input(&f.d.store, Some(f.objects.reader())).await;
     let mut client = server.client(Some(&f.d.certificate)).await.expect("mTLS");
@@ -148,8 +199,21 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
             ])
         );
     }
+    let (_, failed) =
+        f.d.store
+            .maintain_queued_ready(
+                &mut orange_control_plane::store::QueueExpiryCursor::default(),
+                100,
+            )
+            .await
+            .expect("resolve confirmed pre-start failure");
+    assert_eq!(failed, 0);
+    let settled = f.d.store.job(&f.owner, &f.job).await.expect("released job");
+    assert_eq!(settled.settlement_state, "settled");
+    assert_eq!(settled.charge.expect("zero cost").0.units(), 0);
     assert_eq!(delete_input(&f).await.0, axum::http::StatusCode::OK);
     assert_eq!(get(&url, &f.headers).await, (200, body));
+    wait_browser(&mut browser, "read-complete").await;
     sqlx::query("UPDATE memberships SET active=false WHERE organization_id=$1 AND user_id=$2")
         .bind(&f.owner)
         .bind(&f.user)
@@ -158,5 +222,14 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
         .expect("revoke submitter membership");
     assert_eq!(get(&url, &f.headers).await.0, 403);
     assert_eq!(get(&url, &other.headers).await.0, 404);
+    if let Some((mut child, _control)) = browser {
+        assert!(
+            tokio::time::timeout(Duration::from_secs(40), child.wait())
+                .await
+                .expect("browser denial deadline")
+                .expect("Chrome exit")
+                .success()
+        );
+    }
     f.objects.drain().await.expect("drain local store");
 }
