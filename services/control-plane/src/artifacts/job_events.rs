@@ -111,3 +111,55 @@ impl ArtifactStore {
         Ok(history)
     }
 }
+
+impl ArtifactStore {
+    pub(super) async fn job_attempts(
+        &self,
+        actor: &ArtifactActor,
+        owner: orange_domain::identity::OwnerId<'_>,
+        job: orange_domain::identity::JobId<'_>,
+    ) -> Result<orange_protocol::job_events::JobAttemptHistory, ArtifactError> {
+        use orange_protocol::job_events::{JobAttemptHistory, JobAttemptSummary};
+        let mut tx = self.inner.pool.begin().await?;
+        inputs::lock_submitted_job(&mut tx, actor, owner, job).await?;
+        let rows = sqlx::query(
+            "SELECT attempt_id,attempt_number,state,prestart_outcome,
+             floor(extract(epoch FROM created_at))::bigint AS offered,
+             ceil(extract(epoch FROM retry_after))::bigint AS retry_from
+             FROM worker_execution_attempts WHERE job_id=$1 ORDER BY attempt_number LIMIT 4",
+        )
+        .bind(job.as_str())
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut attempts = Vec::with_capacity(rows.len());
+        for (index, row) in rows.into_iter().enumerate() {
+            let number = u8::try_from(row.try_get::<i16, _>("attempt_number")?)
+                .map_err(|_| ArtifactError::Integrity)?;
+            if number > 3 || usize::from(number) != index + 1 {
+                return Err(ArtifactError::Integrity);
+            }
+            let stamp = |value: i64| {
+                OffsetDateTime::from_unix_timestamp(value)
+                    .ok()
+                    .and_then(|time| time.format(&Rfc3339).ok())
+                    .ok_or(ArtifactError::Integrity)
+            };
+            attempts.push(JobAttemptSummary {
+                number,
+                attempt_id: row.try_get("attempt_id")?,
+                state: row.try_get("state")?,
+                offered_at: stamp(row.try_get("offered")?)?,
+                prestart_outcome: row.try_get("prestart_outcome")?,
+                retry_not_before: row
+                    .try_get::<Option<i64>, _>("retry_from")?
+                    .map(stamp)
+                    .transpose()?,
+            });
+        }
+        authority::finish(tx, actor).await?;
+        Ok(JobAttemptHistory {
+            job_id: job.as_str().to_owned(),
+            attempts,
+        })
+    }
+}

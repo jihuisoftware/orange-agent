@@ -2336,6 +2336,63 @@
           }
         }
       }
+    },
+    "/api/v1/owners/{owner}/jobs/{job}/attempts": {
+      "get": {
+        "operationId": "getOwnJobAttempts",
+        "description": "Read at most three original assignments under the current owner and submitting user. The recorded retry time is an earliest eligible time.",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original assignments in increasing attempt order, including an empty list before first assignment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAttemptHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Current authorized metadata, not execution authority.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4426,6 +4483,87 @@
             "pattern": "^[!-~]+$",
             "not": {
               "const": "null"
+            }
+          }
+        }
+      },
+      "JobAttemptSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "attempt_id",
+          "number",
+          "state",
+          "offered_at",
+          "prestart_outcome",
+          "retry_not_before"
+        ],
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "offered",
+              "started",
+              "rejected",
+              "unknown",
+              "closed"
+            ]
+          },
+          "offered_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "prestart_outcome": {
+            "enum": [
+              null,
+              "retry_capacity",
+              "capacity_exhausted",
+              "invalid_configuration"
+            ]
+          },
+          "retry_not_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "JobAttemptHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "attempts"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "attempts": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/JobAttemptSummary"
             }
           }
         }

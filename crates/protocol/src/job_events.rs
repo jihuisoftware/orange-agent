@@ -56,3 +56,21 @@ pub enum JobStreamControl {
         cursor: Option<JobEventCursor>,
     },
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobAttemptSummary {
+    pub attempt_id: String,
+    pub number: u8,
+    pub state: String,
+    pub offered_at: String,
+    pub prestart_outcome: Option<String>,
+    pub retry_not_before: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobAttemptHistory {
+    pub job_id: String,
+    pub attempts: Vec<JobAttemptSummary>,
+}

@@ -77,7 +77,9 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         metadata=json.loads(subprocess.check_output([str(cargo),'metadata','--no-deps','--format-version','1','--locked'],cwd=ROOT,env=environment,text=True))
         environment['ORANGE_USER_API_BINARY']=str(Path(metadata['target_directory'])/'debug/orange-user-api')
     features='queue-expiry-tests' if environment.get('ORANGE_QUEUE_EXPIRY_TESTS') else ('web-compute-tests' if environment.get('ORANGE_WEB_COMPUTE_TESTS') else ('real-worker-tests' if environment.get('ORANGE_REAL_WORKER_PROFILE') else 'integration-tests'))
-    if environment.get('ORANGE_PRESTART_RETRY_TEST'):
+    if environment.get('ORANGE_OWNED_ATTEMPTS_TEST'):
+        features='attempt-history-tests'
+    elif environment.get('ORANGE_PRESTART_RETRY_TEST'):
         features='prestart-retry-tests'
     elif environment.get('ORANGE_TEXT_JOURNEY_TEST'):
         features='text-journey-tests'
@@ -94,6 +96,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
                "51":("ORANGE_AUDIO_GRANT_TESTS","transcription_input::live_legacy_input_session_survives_upgrade_and_audio_negotiation_cannot_be_inherited")}
         if historical_only not in cases or not environment.get(cases[historical_only][0]):raise ValueError("Wrong historic schema selector")
         command += [cases[historical_only][1],"--","--exact"]
+    elif environment.get('ORANGE_OWNED_ATTEMPTS_TEST'):
+        command+=['input_cases::attempt_history::three_real_offers_remain_scoped_after_reconnect_deletion_and_membership_revocation','--','--exact','--nocapture']
     elif environment.get('ORANGE_PRESTART_RETRY_TEST'):
         command+=['prestart_retry::','--','--test-threads=1','--nocapture']
     elif environment.get('ORANGE_TEXT_JOURNEY_TEST'):

@@ -95,15 +95,8 @@ impl ArtifactStore {
         owner: orange_domain::identity::OwnerId<'_>,
         job: orange_domain::identity::JobId<'_>,
     ) -> Result<crate::job_revision::Status, ArtifactError> {
-        use orange_domain::identity::{SubmittedJob, UserId};
         let mut tx = self.inner.pool.begin().await?;
-        authority::scope(&mut tx, actor, owner.as_str(), false).await?;
-        let resource = SubmittedJob {
-            owner,
-            job,
-            submitter: UserId::try_from(actor.user.as_str()).map_err(|_| ArtifactError::Invalid)?,
-        };
-        let row=sqlx::query("SELECT * FROM jobs WHERE job_id=$1 AND owner_id=$2 AND submitting_user_id=$3 FOR SHARE").bind(resource.job.as_str()).bind(resource.owner.as_str()).bind(resource.submitter.as_str()).fetch_optional(&mut *tx).await?.ok_or(ArtifactError::NotFound)?;
+        let row = lock_submitted_job(&mut tx, actor, owner, job).await?;
         let result = crate::store::job_view(&row).map_err(|_| ArtifactError::Integrity)?;
         let revision = row.try_get("state_revision")?;
         authority::finish(tx, actor).await?;
@@ -374,4 +367,30 @@ pub(crate) async fn source_read_in(
         size_bytes: row.try_get::<i64, _>("size_bytes")? as u64,
         media_type: row.try_get("media_type")?,
     })
+}
+
+/// Lock current scope and the original submitter's job in the same transaction as its projection.
+pub(super) async fn lock_submitted_job(
+    tx: &mut Tx<'_>,
+    actor: &ArtifactActor,
+    owner: orange_domain::identity::OwnerId<'_>,
+    job: orange_domain::identity::JobId<'_>,
+) -> Result<sqlx::postgres::PgRow, ArtifactError> {
+    use orange_domain::identity::{SubmittedJob, UserId};
+    authority::scope(tx, actor, owner.as_str(), false).await?;
+    let resource = SubmittedJob {
+        owner,
+        job,
+        submitter: UserId::try_from(actor.user.as_str()).map_err(|_| ArtifactError::Invalid)?,
+    };
+    let row = sqlx::query(
+        "SELECT * FROM jobs WHERE job_id=$1 AND owner_id=$2 AND submitting_user_id=$3 FOR SHARE",
+    )
+    .bind(resource.job.as_str())
+    .bind(resource.owner.as_str())
+    .bind(resource.submitter.as_str())
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(ArtifactError::NotFound)?;
+    Ok(row)
 }

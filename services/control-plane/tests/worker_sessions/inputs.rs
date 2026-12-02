@@ -990,3 +990,7 @@ mod history_cases;
 
 #[path = "inputs/job_socket.rs"]
 mod socket_cases;
+
+#[cfg(feature = "attempt-history-tests")]
+#[path = "inputs/attempt_history.rs"]
+mod attempt_history;

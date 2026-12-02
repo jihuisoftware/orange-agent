@@ -130,6 +130,10 @@ pub fn build_router(
         .route("/api/v1/owners/{owner}/jobs/{job}", get(job_status))
         .route("/api/v1/owners/{owner}/jobs/{job}/events", get(job_events))
         .route(
+            "/api/v1/owners/{owner}/jobs/{job}/attempts",
+            get(job_attempts),
+        )
+        .route(
             "/api/v1/owners/{owner}/invocations/{invocation}/withdraw",
             axum::routing::post(withdraw_invocation),
         )
@@ -771,6 +775,24 @@ async fn bind_input(
                 .await?,
         )
         .into_response(),
+    ))
+}
+
+async fn job_attempts(
+    State(api): State<Api>,
+    Path((owner, job)): Path<(String, String)>,
+    headers: HeaderMap,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    if query.is_some_and(|q| !q.is_empty()) {
+        return Err(ArtifactError::Invalid.into());
+    }
+    use orange_domain::identity::{JobId, OwnerId};
+    let owner = OwnerId::try_from(owner.as_str()).map_err(|_| ArtifactError::Invalid)?;
+    let job = JobId::try_from(job.as_str()).map_err(|_| ArtifactError::Invalid)?;
+    Ok(private(
+        Json(api.store.job_attempts(&actor, owner, job).await?).into_response(),
     ))
 }
 
