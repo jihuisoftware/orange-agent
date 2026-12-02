@@ -1,5 +1,6 @@
 // Real browser/API/model acceptance driver. The private caller supplies explicit
 // user-session, price and enrollment fixtures; no OIDC or payment certification.
+import {computePrivacyWitness} from './compute-privacy-witness.mjs';
 import { chromium } from '@playwright/test';
 import { readFileSync, writeFileSync, statSync, realpathSync } from 'node:fs';
 import { resolve, relative, extname, dirname, isAbsolute } from 'node:path';
@@ -12,7 +13,7 @@ const file=process.argv[2];if(!file||(statSync(file).mode&0o077))throw Error('Pr
 const f=JSON.parse(readFileSync(file,'utf8')), api=new URL(f.api), origin=new URL(f.origin);
 if(api.protocol!=='http:'||api.hostname!=='127.0.0.1'||api.username||api.password||api.pathname!=='/'||api.search||api.hash||!['https://127.0.0.1:43127','https://127.0.0.1:43128'].includes(origin.origin))throw Error('Dedicated loopback services required');
 if(typeof f.cookie!=='string'||!f.cookie.startsWith('__Host-orange-user='))throw Error('Explicit user-session fixture required');
-const app=resolve(dirname(fileURLToPath(import.meta.url)),'..'),dist=realpathSync(resolve(app,'dist'));
+const app=resolve(dirname(fileURLToPath(import.meta.url)),'..'),dist=realpathSync(process.env.ORANGE_WEB_COMPUTE_STATIC_SITE??resolve(app,'dist'));
 const tls=resolve(app,'../../.local/tls'),output=resolve(dirname(file),'browser-result.json');
 const payer=f.team?.owner??f.owner;
 const taskRoute=f.team?'/organizations/'+encodeURIComponent(payer)+'/budgets/'+encodeURIComponent(f.team.budget)+'/text':'/tasks';
@@ -20,11 +21,14 @@ const title=f.team?'团队文本任务':'模型任务';
 const recoveryKey='orange-compute-v1:'+JSON.stringify(f.team?[f.user,payer,f.team.budget]:[f.user,payer]);
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const write=(name,value)=>writeFileSync(resolve(dirname(file),name),value,{mode:0o600});
+const sensitive='private-fixture@example.test';
+const witness=computePrivacyWitness(origin,sensitive);
 let browser,page;const failedResponses=[];
 const server=createServer({key:readFileSync(resolve(tls,'key.pem')),cert:readFileSync(resolve(tls,'cert.pem'))},(req,res)=>{
  try{
   const url=new URL(req.url,origin);
   if(!req.url.startsWith('/')||url.origin!==origin.origin){res.writeHead(400);res.end();return;}
+  if(witness.observe(req,res))return;
   if(url.pathname.startsWith('/api/v1/')){
    const proxy=proxyRequest(new URL(req.url,api),{method:req.method,headers:{...req.headers,host:api.host}},upstream=>{res.writeHead(upstream.statusCode??502,upstream.headers);upstream.pipe(res);});
    proxy.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});req.on('aborted',()=>proxy.destroy());req.pipe(proxy);return;
@@ -53,8 +57,14 @@ async function inspectClock(label, expectedBasis, message) {
 }
 try{
  await new Promise((ok,bad)=>{server.once('error',bad);server.listen(Number(origin.port),'127.0.0.1',ok);});
- browser=await chromium.launch({channel:'chrome',headless:true});const context=await browser.newContext({baseURL:origin.origin,ignoreHTTPSErrors:true,viewport:{width:1440,height:1100}});
+ browser=await chromium.launch({channel:'chrome',headless:true});const context=await browser.newContext({baseURL:origin.origin,ignoreHTTPSErrors:true,serviceWorkers:'block',viewport:{width:1440,height:1100}});
  await context.addCookies([{name:'__Host-orange-user',value:f.cookie.slice('__Host-orange-user='.length),url:origin.origin,httpOnly:true,secure:true,sameSite:'Lax'}]);
+ if(process.env.ORANGE_WEB_COMPUTE_STATIC_SITE){
+   const entry=await context.request.get('/index.html');
+   if(entry.status()!==200 || !(await entry.body()).equals(readFileSync(resolve(dist,'index.html'))))throw Error('Installed index mismatch');
+   console.log('PASS private traffic monitor serving the verified static site');
+ }
+ await witness.attach(context);
  page=await context.newPage();page.on('response',r=>{const url=new URL(r.url());if(url.pathname.startsWith('/api/v1/')&&r.status()>=400)failedResponses.push({path:url.pathname,status:r.status()});});await page.goto(f.team?'/organizations/'+encodeURIComponent(payer):taskRoute);
  if(f.team)await page.getByRole('link',{name:'使用这笔团队预算运行文本任务'}).click();
  await page.getByRole('heading',{name:title,exact:true}).waitFor();
@@ -78,7 +88,7 @@ try{
  await modelSummary.click();
 
  let inputWrites=0,unreviewedSecret=false,uploadedDigest;
- const sensitive='private-fixture@example.test';
+ await witness.positiveControl(page);
  page.on('request',req=>{
    if(!['POST','PUT','PATCH'].includes(req.method())||!new URL(req.url()).pathname.startsWith('/api/v1/'))return;
    inputWrites++;
@@ -86,6 +96,9 @@ try{
    if(body?.includes(Buffer.from(sensitive)))unreviewedSecret=true;
    if(req.method()==='PUT'&&new URL(req.url()).pathname.endsWith('/content'))uploadedDigest=createHash('sha256').update(body).digest('hex');
  });
+ await page.getByRole('textbox',{name:'任务文本',exact:true}).fill(witness.localMarker);
+ await page.getByRole('textbox',{name:'任务文本',exact:true}).blur();
+ if(!await page.getByRole('button',{name:'批准上传并获取报价'}).isDisabled())throw Error('Local-only content was eligible for upload');
  await page.getByRole('textbox',{name:'任务文本',exact:true}).fill('Say a short greeting.');
  if(!await page.getByRole('button',{name:'批准上传并获取报价'}).isDisabled())throw Error('Local-only editing allowed transmission');
  await page.getByRole('combobox',{name:'文本处理方式'}).selectOption('original');
@@ -172,7 +185,7 @@ try{
  await page.screenshot({path:resolve(dirname(file),'browser-model-result.png'),fullPage:true});
  const removed=await page.request.delete(`${base}/uploads/${encodeURIComponent(input.upload_id)}`,{headers:{Origin:origin.origin,'X-CSRF-Token':session.csrf_token,'Idempotency-Key':input.upload_id}});if(removed.status()!==200)throw Error('Actual deletion rejected');
  await page.getByRole('button',{name:f.team?'刷新团队任务':'刷新任务'}).click();await page.getByText('结果暂不可读',{exact:true}).waitFor();if(await page.getByTestId('model-result-text').count())throw Error('Deleted source output remained visible');await page.getByRole('heading',{name:f.team?'我的团队任务':'模型任务',exact:true}).waitFor();
- writeFileSync(output,JSON.stringify({fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
+ writeFileSync(output,JSON.stringify({privacy_capture:witness.receipt(),fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
  console.log('PASS actual browser withdrawal barrier, late-submit refusal, upload/quote/confirmation/Job/result, retained late-withdrawal charge and deletion denial; session/price/enrollment fixtures, no real payment or hosted Agent certification');
 }catch(error){
  try{if(page){write('browser-error.txt',JSON.stringify({error:String(error),responses:failedResponses,main:await page.locator('main').innerText()})+'\n');await page.screenshot({path:resolve(dirname(file),'browser-failed.png'),fullPage:true});}}catch{}
