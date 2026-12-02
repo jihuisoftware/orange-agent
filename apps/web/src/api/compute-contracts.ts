@@ -54,6 +54,12 @@ export interface QuoteFeeSplit {
  fee_bps:number; maximum_platform_fee:string; maximum_provider_share:string;
 }
 export interface QuoteFundingBreakdown extends QuoteFeeSplit { funding:QuoteFunding }
+export type PlacementRegion='us'|'jp'|'cn'|'hk';
+export interface TextPlacement {region_id:PlacementRegion; model_version:string; max_amount:string}
+export interface TextCapacityQuery extends TextPlacement {estimated_input_units:number;output_limit:number}
+export interface TextCapacityOffer {price:Price;region_id:PlacementRegion;estimated_max_amount:string}
+export interface TextCapacityView {candidates:TextCapacityOffer[]}
+export interface ConstrainedTextQuote {quote:Quote;placement:TextPlacement}
 export interface QuoteRequest { request_id: string; root_budget_id: string; price_version: string; input_upload_id: string; input_version_id: string; output_limit: number }
 export interface QuoteFunding {
  quote_id:string;requester_id:string;owner_id:string;root_budget_id:string;account_kind:'personal'|'team';price_version:string;
@@ -107,10 +113,12 @@ const validators = {
  DownloadGrant: compile<DownloadGrant>(artifacts,'ArtifactDownloadAuthorization'),
  InspectedImage: compile<InspectedImage>(artifacts, 'InspectedImage'),
  Artifact: compile<Artifact>(artifacts, 'ArtifactView'), Upload: compile<Upload>(artifacts, 'CreateUpload'),
+ Placement:compile<TextPlacement>(pricing,'TextPlacement'),CapacityQuery:compile<TextCapacityQuery>(pricing,'TextCapacityQuery'),
+ CapacityView:compile<TextCapacityView>(pricing,'TextCapacityView'),ConstrainedQuote:compile<ConstrainedTextQuote>(pricing,'ConstrainedTextQuote'),
  Price: compile<Price>(pricing, 'TextPriceView'), QuoteRequest: compile<QuoteRequest>(pricing, 'CreateTextQuote'), Quote: compile<Quote>(pricing, 'TextQuoteView'),
  Submission: compile<Submission>(artifacts, 'SubmitTextJob'), Job: compile<Job>(artifacts, 'JobView'), JobPage: compile<JobPage>(artifacts, 'UserJobList'), JobLookup: compile<JobLookup>(artifacts, 'UserJobLookup'), Withdrawal: compile<Withdrawal>(artifacts,'InvocationWithdrawal'), InputBinding: compile<InputBinding>(artifacts, 'JobInputView'), Result: compile<Result>(artifacts, 'ModelResponseCandidate'),
 };
-type Values = { UploadObservation:DirectUploadObservation; UploadAuthorization:DirectUploadAuthorization; DownloadGrant:DownloadGrant;  InspectedImage: InspectedImage; Retention:ArtifactRetention; Models:MarketModelList; Funding:QuoteFunding; FundingBreakdown:QuoteFundingBreakdown; AudioPrice:AudioPrice; AudioQuote:AudioQuote; AudioSubmission:Submission; TranscriptionResult:TranscriptionResult; AudioTarget:AudioTarget; AudioGrantRequest:AudioGrantRequest; AudioGrantReceipt:AudioGrantReceipt; AudioWithdrawal:AudioWithdrawal; AudioMeasurement: AudioMeasurement; Artifact: Artifact; Upload: Upload; Price: Price; QuoteRequest: QuoteRequest; Quote: Quote; Submission: Submission; Job: Job; JobPage: JobPage; JobLookup: JobLookup; Withdrawal: Withdrawal; InputBinding: InputBinding; Result: Result };
+type Values = { Placement:TextPlacement;CapacityQuery:TextCapacityQuery;CapacityView:TextCapacityView;ConstrainedQuote:ConstrainedTextQuote; UploadObservation:DirectUploadObservation; UploadAuthorization:DirectUploadAuthorization; DownloadGrant:DownloadGrant;  InspectedImage: InspectedImage; Retention:ArtifactRetention; Models:MarketModelList; Funding:QuoteFunding; FundingBreakdown:QuoteFundingBreakdown; AudioPrice:AudioPrice; AudioQuote:AudioQuote; AudioSubmission:Submission; TranscriptionResult:TranscriptionResult; AudioTarget:AudioTarget; AudioGrantRequest:AudioGrantRequest; AudioGrantReceipt:AudioGrantReceipt; AudioWithdrawal:AudioWithdrawal; AudioMeasurement: AudioMeasurement; Artifact: Artifact; Upload: Upload; Price: Price; QuoteRequest: QuoteRequest; Quote: Quote; Submission: Submission; Job: Job; JobPage: JobPage; JobLookup: JobLookup; Withdrawal: Withdrawal; InputBinding: InputBinding; Result: Result };
 const monetary = new Set(['price_per_minute', 'input_price', 'output_price', 'max_amount', 'reserved', 'charge']);
 export function decodeCompute<K extends keyof Values>(kind: K, value: unknown): Values[K] {
  if (!validators[kind](value)) throw new Error('INVALID_COMPUTE_RESPONSE');

@@ -1,3 +1,4 @@
+import {TextCapacityPicker,placementRegions,type PlacementChoice} from './TextCapacityPicker';
 import { ImageOutputInspection } from './ImageOutputInspection';
 import {JobAttempts} from './JobAttempts';
 import {useJobEvents} from './useJobEvents';
@@ -27,6 +28,8 @@ function failureText(error: unknown): string {
   if (error instanceof Error && error.message === 'ORIGINAL_SUBMISSION_STILL_UNRESOLVED') return '停止意图已保留，但尚未查到原任务。请继续撤回核对，当前不会再发起提交。';
   if (error instanceof ContentUnavailable) return '当前无法读取此结果，输入可能已删除或内容权限已经变化。';
   if (error instanceof Error && ['INPUT_BYTES_CHANGED', 'ORIGINAL_INPUT_CHANGED'].includes(error.message)) return '文本与原请求不一致，尚未替换原输入。请重新输入原文本。';
+  if(error instanceof ApiFailure && error.code==='PLACEMENT_CEILING_EXCEEDED')return '实际计量报价超过了本次费用上限。';
+  if(error instanceof ApiFailure && error.code==='QUOTED_PLACEMENT_CHANGED')return '节点已不符合原报价的地区或模型条件，本次未新增冻结。';
   if (error instanceof ApiFailure && error.code === 'SPENDING_PAUSED') return '账户支付争议正在核对，平台已拒绝本次付费任务，未新增预留。';
   if (error instanceof ApiFailure && error.code === 'JOB_SUBMISSION_REJECTED') return '任务提交被拒绝，请核对余额、预算和报价有效期。原请求编号已保留。';
   return '请求尚未完成核对。请保留原请求，刷新或继续核对，避免重复创建任务。';
@@ -53,9 +56,11 @@ export default function ModelTasks({ session: identity, invalidate, teamBudget }
   const [draft,setDraft]=useState<{intent:ComputeIntent;bytes:Uint8Array;count:number}>();
   const previewRevision=useRef(0);
   function clearPreview(){previewRevision.current++;setDraft(undefined);setPreviewError('');}
-  function resetPrivacy(){clearPreview();setMode('local');setTerms('');setPrompt('');}
+  function resetPrivacy(){clearPreview();setPlaced(undefined);setMode('local');setTerms('');setPrompt('');}
 
   const [budget, setBudget] = useState(fixedBudget ?? ''), [price, setPrice] = useState(''), [output, setOutput] = useState('32');
+  const [constrained,setConstrained]=useState(false);
+  const [placed,setPlaced]=useState<PlacementChoice>();
   const [pending, setPending] = useState(false), [failure, setFailure] = useState<unknown>();
   const [needInput, setNeedInput] = useState(false);
   const [selected, setSelected] = useState<string>();
@@ -76,7 +81,7 @@ export default function ModelTasks({ session: identity, invalidate, teamBudget }
   const current = useQuery({ queryKey:jobEvents.statusKey, queryFn: ({ signal }) => readSnapshot(signal), enabled:jobEvents.visible && !team && Boolean(selected), refetchInterval: 3000, refetchIntervalInBackground: false });
   const result = useQuery({ queryKey: jobEvents.resultKey, enabled: jobEvents.visible && !team && current.data?.job.execution_state === 'succeeded' && !current.error,
     queryFn: async ({ signal }) => api.resultDocument(session, await api.result(session, selected!, signal), signal), refetchInterval: 10000, refetchIntervalInBackground: false });
-  const offer = !prices.error ? prices.data?.find(row => row.price_version === price) : undefined;
+  const offer = constrained ? placed?.price : (!prices.error ? prices.data?.find(row => row.price_version === price) : undefined);
   const activeBudgets = teamBudget ? [teamBudget] : !budgets.error ? budgets.data?.data.filter(row => row.status === 'active') ?? [] : [];
   const count = /^[1-9][0-9]{0,3}$/.test(output) ? Number(output) : 0;
   const canPrepare = Boolean(offer && activeBudgets.some(row => row.root_budget_id === budget) && prompt.trim() && count > 0 && count <= Number(offer.output_limit));
@@ -89,7 +94,9 @@ export default function ModelTasks({ session: identity, invalidate, teamBudget }
   const needsTransfer=!intent || needInput;
   const draftCurrent=!!draft && mode!=='local' && draft.intent.user===session.user_id &&
     draft.intent.owner===api.owner(session) && (intent ? draft.intent.invocation===intent.invocation :
-      draft.intent.budget===budget && draft.intent.output===count && draft.intent.price.price_version===offer?.price_version);
+      draft.intent.budget===budget && draft.intent.output===count && draft.intent.price.price_version===offer?.price_version &&
+      draft.intent.placement?.region_id===(constrained?placed?.placement.region_id:undefined) &&
+      draft.intent.placement?.max_amount===(constrained?placed?.placement.max_amount:undefined));
   async function previewTransfer(){
     if(busy.current || mode==='local' || (!intent && (!offer || !canPrepare)))return;
     const revision=++previewRevision.current;
@@ -97,7 +104,7 @@ export default function ModelTasks({ session: identity, invalidate, teamBudget }
     try{
       const projected=projectText(prompt,mode,terms);
       const next=intent ? {intent,bytes:modelInput(intent.invocation,intent.price.model_version,projected.text,intent.output)} :
-        await newComputeIntent(session,budget,offer!,projected.text,count);
+        await newComputeIntent(session,budget,offer!,projected.text,count,constrained?placed?.placement:undefined);
       if(intent && (next.bytes.length.toString()!==intent.upload.size_bytes || await sha256(next.bytes)!==intent.upload.sha256))throw Error('ORIGINAL_MISMATCH');
       if(alive.current && revision===previewRevision.current)setDraft({...next,count:projected.replacements});
     }catch(err){
@@ -191,8 +198,13 @@ export default function ModelTasks({ session: identity, invalidate, teamBudget }
         {intent && <Alert type="info" showIcon title="保留原请求编号" description="继续会先只读查找原任务，恢复过程不会自动换键或重新运行模型。" />}
         <Form layout="vertical" onFinish={() => { if(!needsTransfer)void reconcile(); }}>
           {!intent && <div className="model-fields"><Form.Item label={accountLabel} required><select aria-label={accountLabel} value={budget} disabled={!!fixedBudget || pending || recoveryError} onChange={event => {clearPreview();setBudget(event.target.value);}}><option value="">选择预算</option>{activeBudgets.map(row => <option key={row.root_budget_id} value={row.root_budget_id}>{row.root_budget_id.slice(0, 8)} · 可用 {formatCredits(BigInt(row.limit) - BigInt(row.spent) - BigInt(row.reserved))} 积分</option>)}</select></Form.Item>
-            <Form.Item label="可用模型" required><select aria-label="可用模型" value={price} disabled={pending || recoveryError} onChange={event => { clearPreview();setPrice(event.target.value); setOutput('32'); }}><option value="">选择模型节点</option>{(!prices.error ? prices.data : [])?.map(row => <option key={row.price_version} value={row.price_version}>{row.model_version} · 节点 {row.node_id.slice(0, 8)}</option>)}</select></Form.Item>
-            <Form.Item label="输出计费上限" required extra={offer ? `当前模型最多 ${offer.output_limit} 单位` : undefined}><Input aria-label="输出计费上限" inputMode="numeric" value={output} maxLength={4} disabled={pending || recoveryError} onChange={event => {clearPreview();setOutput(event.target.value);}} /></Form.Item></div>}
+            <label className="capacity-toggle"><input type="checkbox" checked={constrained} disabled={pending||recoveryError}
+              onChange={e=>{clearPreview();setPrice('');setPlaced(undefined);setConstrained(e.target.checked);}}/> 限定执行地区和费用</label>
+            {constrained?<TextCapacityPicker api={api} scope={scope} models={[...new Set((prices.data??[]).map(p=>p.model_version))]}
+              outputLimit={count} disabled={pending||recoveryError} selection={placed}
+              onSelect={choice=>{clearPreview();setPlaced(choice);}}/>:(
+            <Form.Item label="可用模型" required><select aria-label="可用模型" value={price} disabled={pending || recoveryError} onChange={event => { clearPreview();setPrice(event.target.value); setOutput('32'); }}><option value="">选择模型节点</option>{(!prices.error ? prices.data : [])?.map(row => <option key={row.price_version} value={row.price_version}>{row.model_version} · 节点 {row.node_id.slice(0, 8)}</option>)}</select></Form.Item>)}
+            <Form.Item label="输出计费上限" required extra={offer ? `当前模型最多 ${offer.output_limit} 单位` : undefined}><Input aria-label="输出计费上限" inputMode="numeric" value={output} maxLength={4} disabled={pending || recoveryError} onChange={event => {clearPreview();setPlaced(undefined);setOutput(event.target.value);}} /></Form.Item></div>}
           {!intent && offer && <ModelSource key={scope + '/' + offer.price_version} api={api} scope={scope} offer={offer} />}
           <Form.Item label={needInput ? '重新输入原文本' : '任务文本'} required={!intent || needInput}><Input.TextArea aria-label="任务文本" value={prompt} rows={6} maxLength={16000} disabled={pending || recoveryError || Boolean(intent && !needInput)} onChange={event => {clearPreview();setPrompt(event.target.value);}} placeholder={intent ? '提示词不会写入浏览器恢复记录。' : '输入希望模型处理的文本'} /></Form.Item>
           {needsTransfer && <>
@@ -206,7 +218,7 @@ export default function ModelTasks({ session: identity, invalidate, teamBudget }
               <p>批准上传后，平台收到下方预览中的字节并免费询价，本次最高预留为 0。确认提交模型任务后，所选执行节点可读取这些明文。遮盖后仍可能保留可识别信息。</p>
               <Button disabled={pending || (!intent && !canPrepare) || !prompt.trim()} onClick={()=>void previewTransfer()}>在本机生成上传预览</Button>
               {previewError&&<Alert type="warning" title={previewError}/>}
-              {draftCurrent && draft && <section aria-label="上传内容预览"><p>模型 {draft.intent.price.model_version} · {accountLabel} {draft.intent.budget} · {draft.bytes.length} 字节{mode==='redacted'&&` · 已遮盖 ${draft.count} 处`}</p>
+              {draftCurrent && draft && <section aria-label="上传内容预览"><p>模型 {draft.intent.price.model_version} · {accountLabel} {draft.intent.budget} · {draft.bytes.length} 字节{mode==='redacted'&&` · 已遮盖 ${draft.count} 处`}</p>{draft.intent.placement&&<p>限定 {placementRegions[draft.intent.placement.region_id]} · 费用上限 {formatCredits(draft.intent.placement.max_amount)} 积分</p>}
                 <p>执行节点 {draft.intent.price.node_id} · 付款方 {draft.intent.owner}</p>
                 <pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{new TextDecoder().decode(draft.bytes)}</pre><p>SHA-256 <code>{draft.intent.upload.sha256}</code></p>
               </section>}
@@ -215,6 +227,7 @@ export default function ModelTasks({ session: identity, invalidate, teamBudget }
           <Button htmlType={needsTransfer?'button':'submit'} onClick={needsTransfer?()=>void reconcile():undefined} aria-label={needInput?'批准上传原请求的预览内容':intent?'核对原任务':'批准上传并获取报价'} aria-busy={pending} loading={pending} disabled={pending || recoveryError || Boolean(intent?.withdrawn) || (needsTransfer && !draftCurrent) || (!intent && !canPrepare)}>{needInput?'批准上传原请求的预览内容':intent?'核对原任务':'批准上传并获取报价'}</Button>
           {intent && <Button danger disabled={pending || recoveryError} onClick={() => { void withdraw(); }}>{intent.withdrawn ? '继续撤回核对' : intent.confirmed ? '停止原请求' : '删除未提交输入'}</Button>}
         </Form>
+        {intent?.placement&&<p className="placement-terms">原请求限定 {placementRegions[intent.placement.region_id]} · 模型 {intent.placement.model_version} · 费用上限 {formatCredits(intent.placement.max_amount)} 积分</p>}
         {prepared && <Card className="quote-card"><FundingDetails query={funding}/><p>本次最大预留</p><strong data-testid="quote-maximum">{formatCredits(prepared.intent.quote!.max_amount)} 积分</strong><p>模型版本 {prepared.intent.price.model_version} · 报价编号 {prepared.intent.quote!.quote_id.slice(0, 8)} · 输出上限 {prepared.intent.output}</p><p>执行节点 <code>{prepared.intent.price.node_id}</code> · 价格版本 <code>{prepared.intent.price.price_version}</code></p><p>报价截止 {hasExpiry?<time dateTime={expiry.toISOString()}>{expiry.toLocaleString()}</time>:'待核对'}</p><p className="muted">有效期和可用余额由服务端在提交时检查，实际费用按交付结果结算。</p><Button type="primary" aria-label="确认并提交原请求" aria-busy={pending} loading={pending} disabled={!affordable || Boolean(intent?.withdrawn)} onClick={() => { void reconcile(true); }}>确认并提交原请求</Button></Card>}
         {intent?.job && <div className="model-request-foot"><Typography.Text copyable={{ text: intent.job.job_id }}>任务 {intent.job.job_id.slice(0, 8)}</Typography.Text>{team && <Link to={'/organizations/'+pathId(team)+'/tasks?job='+pathId(intent.job.job_id)}>查看团队任务结果</Link>}<Button disabled={pending || (!intent.bound && intent.job.execution_state === 'queued')} onClick={freshTask}>开始另一任务</Button></div>}
       </>}

@@ -446,3 +446,8 @@ button:focus-visible,a:focus-visible {
 .job-attempts summary { width: fit-content; cursor: pointer; }
 .job-attempts ol { list-style: none; padding: 0; margin-block: .5rem; }
 .job-attempts li { padding-block: .35rem; overflow-wrap: anywhere; }
+
+.capacity-toggle { display: flex; align-items: center; gap: .45rem; margin-block: .4rem .8rem; }
+.capacity-picker { border: 1px solid var(--border, #69736e); border-radius: .5rem; padding: .8rem; min-width: 0; }
+.capacity-picker legend { padding-inline: .3rem; font-weight: 600; }
+.placement-terms { overflow-wrap: anywhere; }

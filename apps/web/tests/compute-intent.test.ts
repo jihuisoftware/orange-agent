@@ -103,3 +103,16 @@ describe('team compute recovery scope',()=>{
   expect(JSON.stringify([...records.values()])).not.toContain('team prompt');
  });
 });
+
+it('recovers the bound model, region and exact cap; refuses changing or dropping any of them on the original intent',async()=>{
+ const original={region_id:'jp' as const,model_version:price.model_version,max_amount:'9007199254740993'};
+ const {intent}=await newComputeIntent(session,'root',price,'an approved input',8,original);
+ const map=new Map<string,string>();
+ const cache:IntentStorage={getItem:key=>map.get(key)??null,setItem:(key,value)=>{map.set(key,value)},removeItem:key=>{map.delete(key)}};
+ saveComputeIntent(cache,session,intent,true);
+ expect(loadComputeIntent(cache,session)?.placement).toEqual(original);
+ for(const terms of [undefined,{...original,region_id:'hk' as const},{...original,max_amount:'9007199254740992'}]){
+   expect(()=>saveComputeIntent(cache,session,{...intent,placement:terms})).toThrow();
+ }
+ expect(loadComputeIntent(cache,session)?.placement).toEqual(original);
+});

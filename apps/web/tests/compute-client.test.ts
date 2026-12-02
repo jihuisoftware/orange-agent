@@ -188,3 +188,30 @@ describe('owned attempt projection',()=>{
    }
  });
 });
+
+describe('regional text offers',()=>{
+ const placement={region_id:'jp' as const,model_version:'cpu',max_amount:'9007199254740993'};
+ const q={...placement,estimated_input_units:1,output_limit:1};
+ const price={price_version:'price-1',node_id:'worker-1',model_version:'cpu',meter_profile_digest:'a'.repeat(64),
+   input_price:'9007199254740993',output_price:'1',output_limit:'32',fee_bps:2000};
+ const match={price,region_id:'jp',estimated_max_amount:'9007199254742'};
+ it('checks regional identity, exact microcredit ceiling, rounding and duplicate offers',async()=>{
+   const api=(candidates:unknown[])=>new ComputeClient(vi.fn<typeof fetch>().mockResolvedValue(json({candidates})));
+   await expect(api([match]).textCapacity(q)).resolves.toEqual([match]);
+   for(const invalid of [[{...match,region_id:'us'}],[{...match,estimated_max_amount:'9007199254741'}],[match,match]]){
+     await expect(api(invalid).textCapacity(q)).rejects.toMatchObject({code:'UNCONFIRMED_RESPONSE'});
+   }
+   await expect(api([match]).textCapacity({...q,max_amount:'9007199254741'})).rejects.toThrow();
+ });
+ it('refuses a downgraded or replaced constrained quote without trying the ordinary route',async()=>{
+   const request={request_id:'request',root_budget_id:'root',price_version:'price-1',input_upload_id:'upload',input_version_id:'version',output_limit:1};
+   const quote={quote_id:'quote',root_budget_id:'root',invocation_id:'inv',price_version:'price-1',request_projection_digest:'b'.repeat(64),meter_profile_digest:'a'.repeat(64),input_units:'1',output_limit:'1',max_amount:'9007199254740993',expires_at_unix:'1888888888'};
+   for(const [response,ok] of [[{quote,placement},true],[quote,false],[{quote,placement:{...placement,region_id:'us'}},false],[{quote:{...quote,max_amount:'9007199254740994'},placement},false]] as const){
+     const fetcher=vi.fn<typeof fetch>().mockResolvedValue(json(response,201));const api=new ComputeClient(fetcher);
+     if(ok)await expect(api.quote(session,request,placement)).resolves.toEqual(quote);
+     else await expect(api.quote(session,request,placement)).rejects.toThrow();
+     expect(fetcher).toHaveBeenCalledTimes(1);
+     expect(fetcher.mock.calls[0][0]).toBe('/api/v1/owners/owner/constrained-text-quotes');
+   }
+ });
+});

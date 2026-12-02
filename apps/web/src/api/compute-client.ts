@@ -1,7 +1,7 @@
 import {transferDirect} from './direct-upload';
 import { UserClient, ApiFailure } from './client';
 import type { UserSession } from './contracts';
-import { isJobAttemptHistory, isArtifactError, decodeCompute, pathId, sha256, MODEL_RESPONSE_MEDIA, TRANSCRIPTION_MEDIA, type InspectedImage, type AudioGrantRequest, type AudioGrantReceipt, type AudioPrice, type Artifact, type Upload, type QuoteRequest, type Submission, type Job } from './compute-contracts';
+import { isJobAttemptHistory, isArtifactError, decodeCompute, pathId, sha256, MODEL_RESPONSE_MEDIA, TRANSCRIPTION_MEDIA, type InspectedImage, type AudioGrantRequest, type AudioGrantReceipt, type AudioPrice, type Artifact, type Upload, type TextCapacityQuery, type TextPlacement, type QuoteRequest, type Submission, type Job } from './compute-contracts';
 /** Content denial is scoped to this result. It is not itself a revoked login. */
 export class ContentUnavailable extends Error {}
 const write = (session: UserSession, key: string) => { pathId(key); return { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token, 'Idempotency-Key': key }; };
@@ -122,6 +122,28 @@ export class ComputeClient extends UserClient {
    }
   }
   return models;
+ }
+ async textCapacity(query:TextCapacityQuery,signal?:AbortSignal){
+  decodeCompute('CapacityQuery',query);
+  const cap=BigInt(query.max_amount);
+  if(cap>9223372036854775807n)throw Error('INVALID_PLACEMENT_LIMIT');
+  const params=new URLSearchParams({region_id:query.region_id,model_version:query.model_version,max_amount:query.max_amount,
+   estimated_input_units:String(query.estimated_input_units),output_limit:String(query.output_limit)});
+  const result=decodeCompute('CapacityView',await this.call('/api/v1/text-capacity?'+params,{signal}));
+  const versions=new Set<string>();
+  let previous=-1n;
+  for(const entry of result.candidates){
+   const price=entry.price;
+   const amount=(BigInt(query.estimated_input_units)*BigInt(price.input_price)+999n)/1000n+
+                (BigInt(query.output_limit)*BigInt(price.output_price)+999n)/1000n;
+   if(entry.region_id!==query.region_id || price.model_version!==query.model_version || BigInt(price.output_limit)<BigInt(query.output_limit) ||
+      versions.has(price.price_version) || entry.estimated_max_amount!==amount.toString() || amount>cap || amount<previous){
+    throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
+   }
+   versions.add(price.price_version);
+   previous=amount;
+  }
+  return result.candidates;
  }
  async prices(signal?: AbortSignal) {
   const data = await this.call('/api/v1/text-prices', { signal });
@@ -260,9 +282,23 @@ export class ComputeClient extends UserClient {
       normalized > 9600000n || difference > 2n*rate || difference < -2n*rate) throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
   return result;
  }
- async quote(session: UserSession, request: QuoteRequest) {
-  decodeCompute('QuoteRequest', request);
-  const result = decodeCompute('Quote', await this.call(`${this.base(session)}/text-quotes`, { method: 'POST', headers: write(session,request.request_id), body: JSON.stringify(request) },201));
+ async quote(session:UserSession,request:QuoteRequest,placement?:TextPlacement){
+  decodeCompute('QuoteRequest',request);
+  let result;
+  if(placement){
+   decodeCompute('Placement',placement);
+   if(BigInt(placement.max_amount)>9223372036854775807n)throw Error('INVALID_PLACEMENT_LIMIT');
+   const bound=decodeCompute('ConstrainedQuote',await this.call(`${this.base(session)}/constrained-text-quotes`,
+     {method:'POST',headers:write(session,request.request_id),body:JSON.stringify({request,placement})},201));
+   if(bound.placement.region_id!==placement.region_id || bound.placement.model_version!==placement.model_version ||
+      bound.placement.max_amount!==placement.max_amount || BigInt(bound.quote.max_amount)>BigInt(placement.max_amount)){
+    throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
+   }
+   result=bound.quote;
+  }else{
+   result=decodeCompute('Quote',await this.call(`${this.base(session)}/text-quotes`,
+     {method:'POST',headers:write(session,request.request_id),body:JSON.stringify(request)},201));
+  }
   if (result.root_budget_id !== request.root_budget_id || result.price_version !== request.price_version || result.output_limit !== request.output_limit.toString()) throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
   return result;
  }

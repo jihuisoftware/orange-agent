@@ -115,6 +115,19 @@ try{
  const originalBody={root_budget_id:previewQuote.root_budget_id,invocation_id:previewQuote.invocation_id,purpose:'primary',quote_id:previewQuote.quote_id,request_projection_digest:previewQuote.request_projection_digest};
  const blocked=await page.request.post('/api/v1/owners/'+encodeURIComponent(payer)+'/jobs',{data:originalBody,headers:{Origin:origin.origin,'X-CSRF-Token':session.csrf_token,'Idempotency-Key':original.submit_key}});if(blocked.status()!==409||(await blocked.json()).code!=='INVOCATION_WITHDRAWN')throw Error('Late original submission crossed the barrier');
  // Changing or withdrawing a preview must discard its upload authority before any second request.
+ let placementVerified=false;
+ if(f.placement_region){
+    await page.getByRole('checkbox',{name:'限定执行地区和费用'}).check();
+    await page.getByRole('combobox',{name:'指定模型版本'}).fill(model.model_version);
+    await page.getByRole('combobox',{name:'执行地区'}).selectOption('hk');
+    await page.getByRole('textbox',{name:'费用上限（积分）'}).fill('0.001');
+    await page.getByRole('textbox',{name:'预计输入单元'}).fill('11');
+    await page.getByRole('button',{name:'查询空闲节点'}).click();
+    await page.getByText('当前没有符合全部条件的空闲节点。',{exact:true}).waitFor();
+    await page.getByRole('combobox',{name:'执行地区'}).selectOption(f.placement_region);
+    await page.getByRole('button',{name:'查询空闲节点'}).click();
+    await page.getByRole('combobox',{name:'符合条件的节点'}).selectOption(f.price);
+ }
  const priorWrites=inputWrites;
  await page.getByRole('textbox',{name:'任务文本',exact:true}).fill('Please greet '+sensitive);
  await page.getByRole('combobox',{name:'文本处理方式'}).selectOption('redacted');
@@ -132,6 +145,7 @@ try{
  if(exact.includes(sensitive)||!exact.includes('[已遮盖]')||createHash('sha256').update(exact).digest('hex')!==expectedHash||inputWrites!==priorWrites)throw Error('Incorrect scoped preview');
 
  const feeReply=page.waitForResponse(r=>{const u=new URL(r.url());return r.request().method()==='GET' && u.pathname.endsWith('/funding') && u.searchParams.get('include')==='fee_split';});
+ const constrainedReceipt=f.placement_region?page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname.endsWith('/constrained-text-quotes')):null;
  const uploaded=page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname.endsWith('/content'));
  await page.getByRole('button',{name:'批准上传并获取报价',exact:true}).click();const uploadResponse=await uploaded;if(uploadResponse.status()!==200)throw Error('Actual input upload failed');const input=await uploadResponse.json();
  if(uploadedDigest!==expectedHash||unreviewedSecret)throw Error('Uploaded bytes differ from the locally authorized projection');
@@ -164,6 +178,23 @@ try{
     const reopened=await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),recoveryKey);
     if(reopened.quote.quote_id!==stored.quote.quote_id||reopened.invocation!==stored.invocation||reopened.confirmed)throw Error('Reload changed or submitted team request');
  }else await funding.getByText('账户可用余额',{exact:true}).waitFor();
+ if(constrainedReceipt){
+    const reply=await constrainedReceipt;
+    const bound=await reply.json();
+    if(reply.status()!==201||bound.placement?.region_id!==f.placement_region||bound.placement?.model_version!==model.model_version||
+       bound.placement?.max_amount!=='1000'||BigInt(bound.quote.max_amount)>1000n)throw Error('Actual placement did not match the approved terms');
+    const cached=()=>page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),recoveryKey);
+    const originalPlacement=await cached();
+    await page.reload();
+    await page.getByRole('button',{name:'核对原任务',exact:true}).click();
+    await funding.getByText('费用归属',{exact:true}).waitFor();
+    const persisted=await cached();
+    if(originalPlacement.quote.quote_id!==bound.quote.quote_id||persisted.quote.quote_id!==bound.quote.quote_id||persisted.confirmed||
+      persisted.placement?.region_id!==f.placement_region||persisted.placement?.max_amount!=='1000'||persisted.placement?.model_version!==model.model_version)
+      throw Error('Restored placement changed');
+    await page.locator('.placement-terms').filter({hasText:'日本'}).waitFor();
+    placementVerified=true;
+ }
  const actualDeadline=await page.locator('.quote-card time').getAttribute('datetime');
  if(!actualDeadline || Date.parse(actualDeadline)<=Date.now() || !await page.locator('.quote-card').getByText(/价格版本/).count())throw Error('Quote deadline or price version unavailable before submission');
  console.log(JSON.stringify({disclosedBeforeUpload:true,plainTextRiskVisible:true,dataTransferHold:'0',payerAndNodeShown:true,originalQuoteDeadlineVisible:true}));
@@ -186,7 +217,7 @@ try{
  await page.screenshot({path:resolve(dirname(file),'browser-model-result.png'),fullPage:true});
  const removed=await page.request.delete(`${base}/uploads/${encodeURIComponent(input.upload_id)}`,{headers:{Origin:origin.origin,'X-CSRF-Token':session.csrf_token,'Idempotency-Key':input.upload_id}});if(removed.status()!==200)throw Error('Actual deletion rejected');
  await page.getByRole('button',{name:f.team?'刷新团队任务':'刷新任务'}).click();await page.getByText('结果暂不可读',{exact:true}).waitFor();if(await page.getByTestId('model-result-text').count())throw Error('Deleted source output remained visible');await page.getByRole('heading',{name:f.team?'我的团队任务':'模型任务',exact:true}).waitFor();
- writeFileSync(output,JSON.stringify({privacy_capture:{...witness.receipt(),installedIndexSha256},fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
+ writeFileSync(output,JSON.stringify({placement_verified:placementVerified,privacy_capture:{...witness.receipt(),installedIndexSha256},fee_quote_id:split.funding.quote_id,fee_bps:split.fee_bps,maximum_platform_fee:split.maximum_platform_fee,maximum_provider_share:split.maximum_provider_share,input_retention_basis:originalClock.basis,output_retention_basis:outputClock.basis,reviewed_model_digest:model.model_sha256,reviewed_model_license:model.license,disclosed_before_upload:true,plaintext_warning_visible:true,upload_maximum_microcredits:"0",payer_and_node_shown:true,original_quote_deadline_visible:true,team_budget_recovery:!!f.team,prevented_invocation:previewQuote.invocation_id,withdrawal_receipt:withdrawal.receipt_id,late_withdrawal_preserved:true,job_id:job.job_id,invocation_id:job.invocation_id,quote_id:response.request().postDataJSON().quote_id,input_upload_id:input.upload_id,input_version_id:input.version_id,output_artifact_id:artifact.artifact_id,output_sha256:artifact.sha256,text_sha256:hash(Buffer.from(text)),content_denied_after_deletion:true})+'\n',{mode:0o600});
  console.log('PASS actual browser withdrawal barrier, late-submit refusal, upload/quote/confirmation/Job/result, retained late-withdrawal charge and deletion denial; session/price/enrollment fixtures, no real payment or hosted Agent certification');
 }catch(error){
  try{if(page){write('browser-error.txt',JSON.stringify({error:String(error),responses:failedResponses,main:await page.locator('main').innerText()})+'\n');await page.screenshot({path:resolve(dirname(file),'browser-failed.png'),fullPage:true});}}catch{}

@@ -1,13 +1,13 @@
 import type { UserSession } from './contracts';
 import { ComputeClient } from './compute-client';
-import { decodeCompute, modelInput, pathId, sha256, type Artifact, type Job, type Price, type Quote, type Upload } from './compute-contracts';
+import { decodeCompute, modelInput, pathId, sha256, type Artifact, type Job, type Price, type TextPlacement, type Quote, type Upload } from './compute-contracts';
 export interface ComputeIntent {
- version: 1; user: string; owner: string; invocation: string; budget: string; price: Price; output: number;
+ version: 1; user: string; owner: string; invocation: string; budget: string; price: Price; output: number; placement?:TextPlacement;
  upload: Upload; quote_key: string; submit_key: string; confirmed: boolean; bound: boolean; withdrawn: boolean;
  artifact?: Artifact; quote?: Quote; job?: Job;
 }
 export type IntentStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-const allowed = new Set(['version','user','owner','invocation','budget','price','output','upload','quote_key','submit_key','confirmed','bound','withdrawn','artifact','quote','job']);
+const allowed = new Set(['version','user','owner','invocation','budget','price','output','upload','quote_key','submit_key','confirmed','bound','withdrawn','artifact','quote','job','placement']);
 /** The route supplies the allocation after checking the current organization membership.
  * HTTP authentication always retains the user's real personal owner and session identity. */
 export type ComputeSession = UserSession & {
@@ -26,6 +26,10 @@ export function checkIntent(value: unknown, session: ComputeSession): ComputeInt
  const intent = value as ComputeIntent;
  if (intent.version !== 1 || intent.user !== session.user_id || intent.owner !== payer(session) || (session.allocation && intent.budget !== session.allocation.budget) || typeof intent.confirmed !== 'boolean' || typeof intent.bound !== 'boolean' || typeof intent.withdrawn !== 'boolean') throw new Error('INVALID_COMPUTE_INTENT');
  for (const id of [intent.invocation,intent.budget,intent.quote_key,intent.submit_key]) { if (typeof id !== 'string') throw new Error('INVALID_COMPUTE_INTENT'); pathId(id); }
+ if(intent.placement!==undefined){
+  const terms=decodeCompute('Placement',intent.placement);
+  if(terms.model_version!==intent.price?.model_version || BigInt(terms.max_amount)>9223372036854775807n)throw Error('INVALID_COMPUTE_PLACEMENT');
+ }
  decodeCompute('Price',intent.price); decodeCompute('Upload',intent.upload);
  if (intent.upload.media_type !== 'application/json' || BigInt(intent.upload.size_bytes) < 1n || BigInt(intent.upload.size_bytes) > 262144n || !Number.isInteger(intent.output) || intent.output < 1 || BigInt(intent.output) > BigInt(intent.price.output_limit)) throw new Error('INVALID_COMPUTE_INTENT');
  if (intent.artifact !== undefined) {
@@ -34,6 +38,7 @@ export function checkIntent(value: unknown, session: ComputeSession): ComputeInt
  }
  if (intent.quote !== undefined) {
   const q = decodeCompute('Quote',intent.quote);
+  if(intent.placement && BigInt(q.max_amount)>BigInt(intent.placement.max_amount))throw Error('INTENT_QUOTE_CHANGED');
   if (!intent.artifact || q.root_budget_id !== intent.budget || q.invocation_id !== intent.invocation || q.price_version !== intent.price.price_version || q.meter_profile_digest !== intent.price.meter_profile_digest || q.output_limit !== intent.output.toString()) throw new Error('INTENT_QUOTE_CHANGED');
  }
  if (intent.confirmed && !intent.quote) throw new Error('CONFIRMATION_WITHOUT_QUOTE');
@@ -46,7 +51,7 @@ export function checkIntent(value: unknown, session: ComputeSession): ComputeInt
 }
 const identity = (i: ComputeIntent) => JSON.stringify([i.user,i.owner,i.invocation,i.budget,i.output,i.quote_key,i.submit_key,
  i.price.price_version,i.price.model_version,i.price.node_id,i.price.meter_profile_digest,i.price.input_price,i.price.output_price,i.price.output_limit,i.price.fee_bps,
- i.upload.upload_id,i.upload.sha256,i.upload.size_bytes,i.upload.media_type]);
+ i.placement?.region_id,i.placement?.model_version,i.placement?.max_amount,i.upload.upload_id,i.upload.sha256,i.upload.size_bytes,i.upload.media_type]);
 const quoteIdentity = (q: Quote | undefined) => q && JSON.stringify([q.quote_id,q.root_budget_id,q.invocation_id,q.price_version,q.request_projection_digest,q.meter_profile_digest,q.input_units,q.output_limit,q.max_amount,q.expires_at_unix]);
 export function loadComputeIntent(storage: IntentStorage, session: ComputeSession): ComputeIntent | null {
  const raw = storage.getItem(computeIntentKey(session)); if (raw === null) return null;
@@ -64,9 +69,9 @@ export function saveComputeIntent(storage: IntentStorage, session: ComputeSessio
  const raw = JSON.stringify(value); if (raw.length > 32768) throw new Error('INTENT_TOO_LARGE');
  storage.setItem(computeIntentKey(session),raw); return checkIntent(JSON.parse(raw),session);
 }
-export async function newComputeIntent(session: ComputeSession, budget: string, price: Price, prompt: string, output: number): Promise<{ intent: ComputeIntent; bytes: Uint8Array }> {
+export async function newComputeIntent(session: ComputeSession, budget: string, price: Price, prompt: string, output: number, placement?:TextPlacement): Promise<{ intent: ComputeIntent; bytes: Uint8Array }> {
  const invocation = crypto.randomUUID(), bytes = modelInput(invocation,price.model_version,prompt,output);
- const intent: ComputeIntent = { version: 1, user: session.user_id, owner: payer(session), invocation, budget, price, output,
+ const intent: ComputeIntent = { version: 1, user: session.user_id, owner: payer(session), invocation, budget, price, output, ...(placement?{placement:{...placement}}:{}),
   upload: { upload_id: crypto.randomUUID(), sha256: await sha256(bytes), size_bytes: bytes.length.toString(), media_type: 'application/json' },
   quote_key: crypto.randomUUID(), submit_key: crypto.randomUUID(), confirmed: false, bound: false, withdrawn: false };
  return { intent: checkIntent(intent,session), bytes };
@@ -124,7 +129,7 @@ export async function advanceComputeIntent(api: ComputeClient, storage: IntentSt
    intent=saveComputeIntent(storage,session,{ ...intent, artifact });
   }
   // Re-read the original quote, never authorize spending from stored flags.
-  const quote=await api.quote(session,{ request_id:intent.quote_key,root_budget_id:intent.budget,price_version:intent.price.price_version,input_upload_id:intent.artifact!.upload_id,input_version_id:intent.artifact!.version_id,output_limit:intent.output });
+  const quote=await api.quote(session,{ request_id:intent.quote_key,root_budget_id:intent.budget,price_version:intent.price.price_version,input_upload_id:intent.artifact!.upload_id,input_version_id:intent.artifact!.version_id,output_limit:intent.output },intent.placement);
   intent=saveComputeIntent(storage,session,{ ...intent, quote });
   const prepared:VerifiedComputeQuote=Object.freeze({ intent });verified.set(prepared,{ identity:identity(intent),quote:quoteIdentity(quote)!,session:session.session_id });
   return { kind:'quoted', intent, prepared };
