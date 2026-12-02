@@ -228,6 +228,7 @@ async fn serve(
             audio,
         ));
     }
+    let app = app.merge(orange_control_plane::health::router(store.pool().clone()));
     let (app, _metrics) =
         telemetry::configure_listener(app, ApiRole::User, settings.metrics_bind).await?;
     let app =

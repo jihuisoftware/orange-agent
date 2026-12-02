@@ -45,7 +45,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         identity = identity.with_support_reader(reader);
     }
     let (app, _metrics) = telemetry::configure_listener(
-        routes::router(identity),
+        routes::router(identity).merge(orange_control_plane::health::router(store.pool().clone())),
         ApiRole::Admin,
         settings.metrics_bind,
     )

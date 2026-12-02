@@ -1,0 +1,13 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"Orange local service health","version":"1.0.0"},
+  "security": [],
+  "paths": {
+    "/livez": {"get":{"operationId":"serviceLiveness","responses":{"204":{"$ref":"#/components/responses/Healthy"}}}},
+    "/readyz": {"get":{"operationId":"serviceReadiness","responses":{"204":{"$ref":"#/components/responses/Healthy"},"503":{"description":"Writable primary database unavailable or probe deadline exceeded.","headers":{"Cache-Control":{"$ref":"#/components/headers/NoStore"},"Retry-After":{"schema":{"type":"string","const":"1"}}}}}}}
+  },
+  "components": {
+    "headers":{"NoStore":{"schema":{"type":"string","const":"no-store"}}},
+    "responses":{"Healthy":{"description":"Successful probe with empty body.","headers":{"Cache-Control":{"$ref":"#/components/headers/NoStore"}}}}
+  }
+}

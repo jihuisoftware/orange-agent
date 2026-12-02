@@ -18,3 +18,9 @@ Linux 用户服务可以用以下命令生成对应角色的单元。文件仅�
 ```sh
 python3.12 -I platform-role.py systemd /path/to/development-roles.json admin-api
 ```
+
+### 存活与就绪
+
+在用户 API 或 Admin API 的回环监听端口请求 `GET /livez`，HTTP 服务可响应时返回 204。部署工具可用 `GET /readyz` 检查同一个业务连接池是否能查询到可写主库。两个端点响应体均为空，响应禁止缓存。数据库只读、连接失败或查询超过两秒时，就绪检查返回 503，并给出一秒的重试提示。并发请求共享进行中的查询，下一次独立探测会重新读取数据库。
+
+出现就绪错误时应停止向该实例分派新请求，保留原请求的幂等键。恢复后重新探测，再按原键核对或提交。业务处理继续在自己的数据库事务内检查权限、报价与冻结。OIDC、对象存储和设备执行资格有各自的检查。[HTTP 探针契约](../../contracts/openapi/service-health.v1.json)

@@ -13,6 +13,7 @@ mod connector_release;
 pub mod diagnostics;
 mod document_handles;
 pub mod events;
+pub mod health;
 mod hosted_connectors;
 pub mod http;
 mod job_revision;
