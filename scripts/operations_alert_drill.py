@@ -79,7 +79,7 @@ def drill(program, monitoring, request, observer, set_available, clear_fixtures,
                          vector('orange_platform_unknown_attempts')==1 and
                          vector('orange_platform_due_checkout_events')==1 and
                          (vector('orange_platform_unresolved_reconciliation_cases') or 0)>=1 and
-                         (states:=current_alerts()) is not None and "OrangeControlObserverDown" not in states,
+                         (states:=current_alerts()) is not None and names.issubset(states) and "OrangeControlObserverDown" not in states,
                          95,"healthy_scrape_with_unresolved_incidents_retained")
                 else:
                     clear_fixtures()
