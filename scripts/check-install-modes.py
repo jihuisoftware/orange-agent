@@ -27,6 +27,14 @@ def powershell(tool):
         if (report.get("mode") != "consume" or report.get("wsl_required") is not False
                 or report.get("local_worker_required") is not False or "inventory" in report or "environment" in report):
             raise ValueError("Standalone consumer mode opened a contributor probe")
+        skipped_probe = subprocess.run([*command, "-Mode", "Consume", "-RequiredSystemMemoryBytes", "1048576",
+                                        "-RequiredSingleGpuMemoryBytes", "2097152"], cwd=tmp, env=env,
+                                       capture_output=True, text=True, check=True, timeout=20)
+        consumer = json.loads(skipped_probe.stdout)
+        if set(consumer) != set(report) or consumer["mode"] != "consume" or consumer["wsl_required"] or consumer["local_worker_required"]:
+            raise ValueError("Optional model minima changed the standalone consumer path")
+        subprocess.run([tool,"-NoProfile","-NonInteractive","-File",ROOT/"scripts/test-worker-memory-preflight.ps1","-Preflight",source],
+                       cwd=tmp,env=env,check=True,timeout=30)
         contrib = subprocess.run([*command, "-Mode", "Contribute"], cwd=tmp, env=env,
                                  capture_output=True, text=True, timeout=20)
         if not contrib.returncode or contrib.stdout.strip():

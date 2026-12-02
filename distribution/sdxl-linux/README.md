@@ -78,3 +78,9 @@ Linux 设备宿主在发布文件前使用独立的 Python 实现检查同一规
 本目录的 `model-version.json` 是可以导入管理后台的 CUDA 模型草稿。权重与许可记录来自固定资产清单，运行环境绑定完整 OCI manifest 摘要。独立版本使用 NVIDIA 设备标识；尚未观测的性能或最低显存值不写入清单。
 
 管理员可先在已安装权重的宿主执行 `orange-model-manifest verify-proposed "$WEIGHTS" < distribution/sdxl-linux/model-version.json`，再使用 Admin 的模型草稿登记入口提交同一份文件，核对返回的清单摘要。重复请求应返回同一草稿。实际硬件基准、许可审阅、证书及独立批准按既有流程完成后，才可启用执行档案并开放对应价格。
+
+### 内存较小的目标机
+
+在 `benchmark-sdxl-device.py` 的原有命令后，可追加 `--required-system-memory-bytes` 和 `--required-single-gpu-memory-bytes`，值取自本次指定的模型执行档案，0 表示该项没有提供门槛。系统内存同时受 Linux 的 `MemAvailable` 和本工具固定的 24 GiB 容器上限约束。显存读取命令行指定的 GPU UUID。每个基准用例都重新读取当前容量，以覆盖前一次运行后其他进程占用内存的情况。
+
+已确认容量不足时，程序在启动本次模型前写入 `reports/sdxl-benchmark-*/attempt.json`，记录 `blocked_environment`、各项容量和 `skip_insufficient_memory`，以 3 退出。读数不足以作决定时以 2 退出。已完成的用例保留，剩余用例跳过，整套基准仍待目标设备验证。两项均省略时沿用原有的五个实机用例。

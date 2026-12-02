@@ -20,6 +20,7 @@ from sdxl_device_recovery import DockerInventory, reconcile, store_journal, sync
 
 PROFILE="sdxl-base-1.0-euler-fp16-cuda-v1"
 MAX_PNG=16*1024*1024
+CONTAINER_MEMORY_GIB=24
 
 
 def require(ok,reason):
@@ -124,7 +125,7 @@ def main():
         try:
             cmd=[*engine,"create","-i","--pull=never","--platform","linux/amd64","--name",name,"--label","orange.owned="+nonce,
                  "--network","none","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--pids-limit","128",
-                 "--memory","24g","--cpus","2","--user",f"{os.getuid()}:{os.getgid()}","--gpus","device="+args.gpu_uuid,
+                 "--memory",f"{CONTAINER_MEMORY_GIB}g","--cpus","2","--user",f"{os.getuid()}:{os.getgid()}","--gpus","device="+args.gpu_uuid,
                  "--tmpfs","/tmp:rw,nosuid,nodev,noexec,mode=1777,size=512m",
                  "--mount",f"type=bind,source={weights},target=/weights,readonly",
                  "--mount",f"type=bind,source={scratch},target=/scratch","--mount",f"type=bind,source={result},target=/result",image,"generate"]

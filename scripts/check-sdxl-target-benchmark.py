@@ -1,10 +1,13 @@
 #!/usr/bin/env python3.12
 """Test the progress/cancellation protocol and kernel mount parsing without claiming a GPU observation."""
+import argparse
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
 import sys
 import tempfile
+from unittest.mock import patch
 
 from sdxl_progress import StepObserver
 
@@ -14,6 +17,60 @@ def module(name,path):
     value=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(value)
     return value
+
+
+def check_memory_decisions(benchmark, png, receipt):
+    supervisor = module("sdxl_target", ROOT/"scripts/run-linux-sdxl-attempt.py")
+    mib = 1024**2
+    cap = supervisor.CONTAINER_MEMORY_GIB * 1024**3
+    device = "GPU-00000000-0000-0000-0000-000000000001"
+    paths = [png.parent/name for name in ("work", "weights", "reports")]
+    for path in paths:
+        path.mkdir(mode=0o700)
+    work, weights, reports = paths
+    qualification = ROOT/"distribution/sdxl-linux/qualification.json"
+    args = argparse.Namespace(gpu_uuid=device, work_root=work, weights=weights, reports=reports, context="default",
+                              qualification=qualification, qualification_sha256=hashlib.sha256(qualification.read_bytes()).hexdigest())
+    driver = {"name":"fixture", "driver_version":"fixture", "total_memory_mib":8}
+
+    def run_sample(requested_ram, requested_gpu, ram, samples, expected, successful_cases):
+        args.required_system_memory_bytes = requested_ram
+        args.required_single_gpu_memory_bytes = requested_gpu
+        before = set(reports.iterdir())
+        def execute_fixture(cmd, request, cancel):
+            assert successful_cases == 1 and not cancel
+            output = Path(cmd[cmd.index("--output")+1])
+            output.write_bytes(png.read_bytes())
+            value = dict(receipt, attempt_id=request["attempt_id"], seed=request["seed"], device_uuid=device)
+            return 0, json.dumps(value).encode(), 25, False, 0.01
+        with (patch.object(benchmark, "observe_gpu", side_effect=[(driver,v) for v in samples]) as probe,
+              patch.object(benchmark, "linux_available_memory", return_value=ram),
+              patch.object(supervisor, "gpu_usage", return_value=1) as usage,
+              patch.object(supervisor, "recovered_gpu", return_value=True) as recovered,
+              patch.object(benchmark, "execute", side_effect=execute_fixture) as launch):
+            status = benchmark.benchmark(args, supervisor)
+        assert status == (3 if expected == "skip_insufficient_memory" else 2)
+        assert launch.call_count == usage.call_count == recovered.call_count == successful_cases
+        assert all(c.args == (device,True) for c in probe.call_args_list)
+        added, = set(reports.iterdir()) - before
+        result = json.loads((added/"attempt.json").read_bytes())
+        assert result["status"] == "blocked_environment" and result["reason"] == expected
+        assert result["public_worker_admission"] is False and "repeat_pixels_equal" not in result
+        assert len(result["cases"]) == successful_cases == len(list(added.glob("*.png")))
+        checks = result["model_memory_checks"]
+        assert [c["case"] for c in checks] == ["first","repeat"][:len(samples)]
+        assert checks[-1]["required_system_memory_bytes"] == str(requested_ram)
+        assert checks[-1]["required_single_gpu_memory_bytes"] == str(requested_gpu)
+        assert checks[-1]["decision"] == expected and not list(work.iterdir())
+    run_sample(mib+1, 0, mib, [2], "skip_insufficient_memory", 0)
+    run_sample(cap+1, 0, cap+2, [2], "skip_insufficient_memory", 0)
+    run_sample(0, 2*mib+1, None, [2], "skip_insufficient_memory", 0)
+    run_sample(0, 8*mib+1, None, [None], "skip_insufficient_memory", 0)
+    run_sample(0, 2*mib, None, [None], "unknown", 0)
+    run_sample(1, 0, None, [2], "unknown", 0)
+    run_sample(0, 2*mib, None, [9], "unknown", 0)
+    run_sample(mib, 2*mib, mib, [2,1], "skip_insufficient_memory", 1)
+    assert benchmark.assess_memory(0,0,None,cap,8,None)["decision"] == "not_requested"
 
 
 def main():
@@ -52,7 +109,6 @@ def main():
     cmd=[sys.executable,"-c","import sys,time;sys.stdin.read();print("+repr(json.dumps(step(1)))+",file=sys.stderr,flush=True);time.sleep(30)"]
     status,raw,steps,terminated,_=benchmark.execute(cmd,request,True)
     assert status!=0 and not raw and steps==1 and terminated
-    import hashlib
     from PIL import Image
     with tempfile.TemporaryDirectory() as tmp:
         png=Path(tmp)/"result.png"
@@ -68,10 +124,12 @@ def main():
             try:benchmark.validate_receipt({**receipt,field:value},request,png)
             except RuntimeError:pass
             else:raise AssertionError("Unqualified PNG or sample accepted")
+        check_memory_decisions(benchmark, png, receipt)
         png.write_bytes(png.read_bytes()[:-7])
         try:benchmark.validate_receipt(receipt,request,png)
         except RuntimeError:pass
         else:raise AssertionError("Damaged output accepted")
+    print("PASS memory boundaries, container cap, incomplete device readings and preserving completed cases on skip")
     print("PASS mount namespace policies, partial progress reads, fixed step identity and real process cancellation after a fixture step; no GPU benchmark claimed")
 
 

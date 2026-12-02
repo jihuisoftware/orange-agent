@@ -27,6 +27,56 @@ def require(ok, reason):
         raise RuntimeError(reason)
 
 
+def byte_requirement(value):
+    if not re.fullmatch(r"0|[1-9][0-9]{0,19}",value) or int(value)>2**64-1:
+        raise argparse.ArgumentTypeError("Expected an unsigned 64-bit byte count")
+    return int(value)
+
+
+def memory_capacity(required, free, total):
+    if not required:
+        return "not_requested"
+    if total is not None:
+        if total<=0 or (free is not None and free>total):
+            return "unknown"
+        if total<required:
+            return "insufficient"
+    if free is None:
+        return "unknown"
+    return "insufficient" if free<required else "sufficient"
+
+
+def linux_available_memory():
+    try:
+        entries=Path("/proc/meminfo").read_text().splitlines()
+    except OSError:
+        return None
+    values=[re.fullmatch(r"MemAvailable:\s+([0-9]+) kB",line) for line in entries if line.startswith("MemAvailable:")]
+    if len(values)!=1 or values[0] is None:
+        return None
+    return int(values[0][1])*1024
+
+
+def assess_memory(required_ram, required_gpu, available_ram, container_limit, gpu_total_mib, gpu_free_mib):
+    ram=memory_capacity(required_ram,available_ram,None)
+    if required_ram>container_limit:
+        ram="insufficient"
+    gpu_free=None if gpu_free_mib is None else gpu_free_mib*1024**2
+    gpu_total=None if gpu_total_mib is None else gpu_total_mib*1024**2
+    gpu=memory_capacity(required_gpu,gpu_free,gpu_total)
+    decision="within_observed_memory"
+    if "insufficient" in (ram,gpu):
+        decision="skip_insufficient_memory"
+    elif "unknown" in (ram,gpu):
+        decision="unknown"
+    elif not (required_ram or required_gpu):
+        decision="not_requested"
+    return {"required_system_memory_bytes":str(required_ram),"required_single_gpu_memory_bytes":str(required_gpu),
+            "available_system_memory_bytes":None if available_ram is None else str(available_ram),
+            "container_limit_bytes":str(container_limit),"selected_gpu_total_mib":None if gpu_total_mib is None else str(gpu_total_mib),"selected_gpu_free_mib":None if gpu_free_mib is None else str(gpu_free_mib),
+            "system_memory":ram,"single_gpu_memory":gpu,"decision":decision}
+
+
 def execute(command, request, cancel_at_step):
     started = time.monotonic()
     completed = 0
@@ -102,12 +152,34 @@ def main():
     parser.add_argument("--work-root",type=Path,required=True)
     parser.add_argument("--reports",type=Path,required=True,help="Existing private directory outside weights and work-root")
     parser.add_argument("--context",default="default")
+    parser.add_argument("--required-system-memory-bytes",type=byte_requirement,default=0,help="Minimum RAM for this model profile")
+    parser.add_argument("--required-single-gpu-memory-bytes",type=byte_requirement,default=0,help="Minimum available VRAM on the selected GPU")
     args = parser.parse_args()
     require(sys.platform=="linux" and os.getuid()!=0,"Physical benchmark requires the non-root owner on the target Linux host")
     from importlib.util import module_from_spec,spec_from_file_location
     spec=spec_from_file_location("orange_target",ROOT/"run-linux-sdxl-attempt.py")
     supervisor=module_from_spec(spec)
     spec.loader.exec_module(supervisor)
+    return benchmark(args,supervisor)
+
+
+def observe_gpu(device, with_free):
+    smi=next((p for p in (Path("/usr/bin/nvidia-smi"),Path("/usr/lib/wsl/lib/nvidia-smi")) if p.is_file()),None)
+    if smi is None:
+        raise FileNotFoundError("NVIDIA driver observation unavailable")
+    columns="uuid,name,driver_version,memory.total"+(",memory.free" if with_free else "")
+    output=subprocess.check_output([smi,"-i",device,"--query-gpu="+columns,"--format=csv,noheader,nounits"],
+                                   text=True,timeout=8,env={"PATH":"/usr/bin:/bin","LC_ALL":"C"})
+    rows=list(csv.reader(output.splitlines(),skipinitialspace=True))
+    require(len(rows)==1,"Expected exactly one selected GPU")
+    fields=rows[0]
+    require(len(fields)==(5 if with_free else 4) and fields[0].lower()==device.lower() and re.fullmatch(r"[0-9]+",fields[3]),"Incomplete physical device inventory")
+    details={"name":fields[1],"driver_version":fields[2],"total_memory_mib":int(fields[3])}
+    free=int(fields[4]) if with_free and re.fullmatch(r"[0-9]+",fields[4]) else None
+    return details,free
+
+
+def benchmark(args,supervisor):
     require(re.fullmatch(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",args.gpu_uuid),"One specific GPU required")
     work=supervisor.local_dir(args.work_root)
     weights=supervisor.local_dir(args.weights)
@@ -124,13 +196,30 @@ def main():
         store_journal(suite,report)
     save()
     try:
-        smi=next(path for path in (Path("/usr/bin/nvidia-smi"),Path("/usr/lib/wsl/lib/nvidia-smi")) if path.is_file())
-        fields=next(csv.reader(subprocess.check_output([smi,"-i",args.gpu_uuid,"--query-gpu=uuid,name,driver_version,memory.total",
-                              "--format=csv,noheader,nounits"],text=True,timeout=8).splitlines(),skipinitialspace=True))
-        require(len(fields)==4 and fields[0].lower()==args.gpu_uuid.lower() and fields[3].isdigit(),"Incomplete physical device inventory")
-        report["driver"]={"name":fields[1],"driver_version":fields[2],"total_memory_mib":int(fields[3])}
-        save()
+        needed=bool(args.required_system_memory_bytes or args.required_single_gpu_memory_bytes)
         for kind,seed in [("first",7341),("repeat",7341),("invalid-seed",-1),("cancel-after-step",7342),("after-cancel",7341)]:
+            if needed or not report["cases"]:
+                try:
+                    driver, free = observe_gpu(args.gpu_uuid, needed)
+                except (OSError, subprocess.SubprocessError):
+                    if not needed:
+                        raise
+                    driver, free = None, None
+                if driver is not None:
+                    report["driver"] = driver
+                if needed:
+                    assessment = assess_memory(args.required_system_memory_bytes, args.required_single_gpu_memory_bytes,
+                                               linux_available_memory(), supervisor.CONTAINER_MEMORY_GIB * 1024**3,
+                                               None if driver is None else driver["total_memory_mib"], free)
+                    report.setdefault("model_memory_checks", []).append({"case":kind, **assessment})
+                    decision = assessment["decision"]
+                    if decision in ("skip_insufficient_memory", "unknown") or driver is None:
+                        reason = decision if decision != "within_observed_memory" else "driver_unavailable"
+                        report.update(status="blocked_environment", reason=reason)
+                        save()
+                        print(suite/"attempt.json", flush=True)
+                        return 3 if decision == "skip_insufficient_memory" else 2
+                save()
             request={"protocol":1,"attempt_id":str(uuid.uuid4()),"model_version":PROFILE,"prompt":PROMPT,"seed":seed}
             output=suite/(kind+".png")
             cmd=[sys.executable,ROOT/"run-linux-sdxl-attempt.py","--qualification",args.qualification,"--qualification-sha256",args.qualification_sha256,
@@ -164,4 +253,4 @@ def main():
 
 
 if __name__=="__main__":
-    main()
+    sys.exit(main())

@@ -6,6 +6,10 @@ param(
     [string]$Mode = 'Contribute',
     [Parameter(ParameterSetName='Observe')]
     [UInt64]$RequiredPackageVolumeBytes = 0,
+    [Parameter(ParameterSetName='Observe')]
+    [UInt64]$RequiredSystemMemoryBytes = 0,
+    [Parameter(ParameterSetName='Observe')]
+    [UInt64]$RequiredSingleGpuMemoryBytes = 0,
     [Parameter(ParameterSetName='Policy', Mandatory=$true)]
     [switch]$CheckIsolationFiles
 )
@@ -90,6 +94,63 @@ if (@(Get-ChildItem -LiteralPath $bin -Filter '*.dll' -File).Count -ne $expected
     throw 'Unexpected DLL in the executable directory.'
 }
 
+function ConvertTo-ObservedBytes($Value, [UInt64]$Unit) {
+    if ($null -eq $Value) { return $null }
+    [UInt64]$quantity = 0
+    if (-not [UInt64]::TryParse([string]$Value, [Globalization.NumberStyles]::None,
+            [CultureInfo]::InvariantCulture, [ref]$quantity)) { return $null }
+    $bytes = [decimal]$quantity * [decimal]$Unit
+    if ($bytes -gt [decimal][UInt64]::MaxValue) { return $null }
+    return [UInt64]$bytes
+}
+
+function Get-MemoryCapacityState($FreeBytes, $TotalBytes, [UInt64]$Required) {
+    if ($Required -eq 0) { return 'not_requested' }
+    if ($null -ne $TotalBytes) {
+        if ($TotalBytes -eq 0 -or ($null -ne $FreeBytes -and $FreeBytes -gt $TotalBytes)) { return 'unknown' }
+        if ($TotalBytes -lt $Required) { return 'insufficient' }
+    }
+    if ($null -eq $FreeBytes) { return 'unknown' }
+    if ($FreeBytes -lt $Required) { return 'insufficient' }
+    return 'sufficient'
+}
+
+function Get-ModelMemoryAssessment($OsObservation, $GpuInventory, [UInt64]$RequiredRam, [UInt64]$RequiredGpu) {
+    $freeRam = ConvertTo-ObservedBytes $OsObservation.FreePhysicalMemory 1024
+    $totalRam = ConvertTo-ObservedBytes $OsObservation.TotalVisibleMemorySize 1024
+    $ramState = Get-MemoryCapacityState $freeRam $totalRam $RequiredRam
+    $gpuState = 'not_requested'
+    if ($RequiredGpu -gt 0) {
+        $gpuState = 'unknown'
+        if ($GpuInventory.status -ceq 'no_devices_observed') {
+            $gpuState = 'no_device'
+        } elseif ($GpuInventory.status -ceq 'observed' -and @($GpuInventory.devices).Count -gt 0) {
+            $gpuState = 'insufficient'
+            foreach ($device in $GpuInventory.devices) {
+                $free = ConvertTo-ObservedBytes $device.free_mib 1048576
+                $total = ConvertTo-ObservedBytes $device.total_mib 1048576
+                $state = Get-MemoryCapacityState $free $total $RequiredGpu
+                if ($state -ceq 'sufficient') { $gpuState = $state; break }
+                if ($state -ceq 'unknown') { $gpuState = $state }
+            }
+        }
+    }
+    $decision = if ('insufficient' -cin @($ramState,$gpuState)) { 'skip_insufficient_memory' }
+        elseif ($gpuState -ceq 'no_device') { 'no_device' }
+        elseif ('unknown' -cin @($ramState,$gpuState)) { 'unknown' }
+        elseif ($ramState -ceq 'not_requested' -and $gpuState -ceq 'not_requested') { 'not_requested' }
+        else { 'within_observed_memory' }
+    return [ordered]@{
+        required_system_memory_bytes = $RequiredRam.ToString([CultureInfo]::InvariantCulture)
+        required_single_gpu_memory_bytes = $RequiredGpu.ToString([CultureInfo]::InvariantCulture)
+        free_physical_memory_bytes = if ($null -ne $freeRam) { $freeRam.ToString([CultureInfo]::InvariantCulture) } else { $null }
+        total_visible_memory_bytes = if ($null -ne $totalRam) { $totalRam.ToString([CultureInfo]::InvariantCulture) } else { $null }
+        system_memory = $ramState
+        single_gpu_memory = $gpuState
+        decision = $decision
+    }
+}
+
 function Get-OptionalFeatureObservation([string]$Name) {
     try {
         $feature = Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name = '$Name'" -OperationTimeoutSec 5
@@ -106,8 +167,12 @@ function Get-OptionalFeatureObservation([string]$Name) {
 }
 
 $observations = [ordered]@{ isolation_files = $isolationFiles }
+$assessMemory = $RequiredSystemMemoryBytes -gt 0 -or $RequiredSingleGpuMemoryBytes -gt 0
+$os = $null
 try {
-    $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property Version, BuildNumber, OSArchitecture -OperationTimeoutSec 5
+    $properties = @('Version','BuildNumber','OSArchitecture')
+    if ($assessMemory) { $properties += 'FreePhysicalMemory','TotalVisibleMemorySize' }
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -Property $properties -OperationTimeoutSec 5
     $observations.os_version = $os.Version
     $observations.build_number = $os.BuildNumber
     $observations.os_architecture = $os.OSArchitecture
@@ -154,8 +219,17 @@ if (($status -eq 0 -and ($inventory.status -ne 'observed' -or @($inventory.devic
     throw 'Unexpected inventory status or device count.'
 }
 
+$reportVersion = 2
+if ($assessMemory) {
+    $reportVersion = 3
+    $assessment = Get-ModelMemoryAssessment $os $inventory $RequiredSystemMemoryBytes $RequiredSingleGpuMemoryBytes
+    $observations.model_memory = $assessment
+    if ($assessment.decision -ceq 'skip_insufficient_memory') { $status = 3 }
+    elseif ($assessment.decision -cin @('unknown','no_device')) { $status = 2 }
+}
+
 [ordered]@{
-    evidence_version = 2
+    evidence_version = $reportVersion
     mode = 'contribute'
     source = $manifest.source
     executable_sha256 = $actual

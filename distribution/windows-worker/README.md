@@ -11,3 +11,9 @@
 贡献模式额外运行 `orange-worker.exe probe-wsl`。它对照当前用户的名称和详细列表，分别统计 WSL 1、WSL 2 的注册数量。汇总不含发行版名称、默认用户或主目录。查询失败、两次列表不一致或结果无法识别时保留原因。已有注册数量不能证明该环境属于平台或能够安全执行任务。报告的 GPU 退出码仍仅表示是否取得设备清单。[微软 WSL 列表命令](https://learn.microsoft.com/en-us/windows/wsl/basic-commands)
 
 贡献者包还包含专用 WSL 发行版设置、受限 OCI 配置渲染器和只读运行时观测工具。[贡献者隔离策略](isolation/README.md)
+
+### 按模型预检内存
+
+贡献模式接受 `-RequiredSystemMemoryBytes` 和 `-RequiredSingleGpuMemoryBytes`。填入本次模型执行档案要求的字节数，0 表示未指定该项。只要有一项大于 0，报告就使用版本 3，在 `environment.model_memory` 中分别记录系统内存和单卡显存的判定。系统内存取自 Windows CIM 的空闲物理内存和系统可见总量。每张 NVIDIA 卡单独比较，只有一张卡满足要求才算显存足够。[Win32_OperatingSystem 内存字段](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-operatingsystem)
+
+`skip_insufficient_memory`（退出码 3）表示观测已证明容量不足，可以跳过该模型。读数缺失且无法判断或未发现设备时返回 2。恰好达到要求可通过该项比较，实际推理和设备回收仍需实测。省略两个门槛时沿用版本 2。消费模式始终可独立运行。
