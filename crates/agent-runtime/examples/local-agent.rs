@@ -55,6 +55,23 @@ impl ModelGateway for LocalModel {
         let pending = self.generate_observed(request, cancel);
         Box::pin(async move { pending.await.map_err(|_| GatewayFailure) })
     }
+    fn generate_verbatim_retry<'a>(
+        &'a self,
+        request: &'a GenerateRequest,
+        cancel: watch::Receiver<bool>,
+        source: &'a str,
+    ) -> orange_agent_runtime::engine::ObservedModelFuture<'a> {
+        Box::pin(async move {
+            match self
+                .0
+                .for_verbatim_retry(source)
+                .map_err(orange_protocol::model::GatewayIssue::from)?
+            {
+                Some(client) => LocalModel(client).generate_observed(request, cancel).await,
+                None => self.generate_observed(request, cancel).await,
+            }
+        })
+    }
     fn generate_observed<'a>(
         &'a self,
         request: &'a GenerateRequest,
