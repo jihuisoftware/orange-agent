@@ -1,5 +1,13 @@
 #[cfg(unix)]
 pub(crate) fn read_private(path: &std::path::Path) -> Result<Vec<u8>, &'static str> {
+    read_private_limited(path, 131072)
+}
+
+#[cfg(unix)]
+pub(crate) fn read_private_limited(
+    path: &std::path::Path,
+    limit: usize,
+) -> Result<Vec<u8>, &'static str> {
     use std::{
         io::Read,
         os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -18,10 +26,10 @@ pub(crate) fn read_private(path: &std::path::Path) -> Result<Vec<u8>, &'static s
         return Err("private owner source file required");
     }
     let mut bytes = Vec::new();
-    file.take(131073)
+    file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "source config unreadable")?;
-    if bytes.len() > 131072 {
+    if bytes.len() > limit {
         return Err("source config too large");
     }
     Ok(bytes)

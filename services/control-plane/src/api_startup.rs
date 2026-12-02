@@ -50,7 +50,7 @@ struct Layer {
     database_url_file: Option<String>,
 }
 
-fn read_bytes(
+pub(crate) fn read_bytes(
     path: &Path,
     field: &'static str,
     source: &'static str,

@@ -44,6 +44,8 @@ pub enum Error {
     ToolEvidence,
     #[error("original allocation remains unresolved")]
     Recovery,
+    #[error("unusable platform Host credential file")]
+    CredentialFile,
     #[error("platform Host transport unavailable")]
     Transport,
     #[error("platform Host control rejected the operation: {0}")]
@@ -60,22 +62,14 @@ fn hash(v: &Value) -> Result<String, Error> {
     )))
 }
 
-fn key_bytes(path: &std::path::Path) -> Result<Vec<u8>, Error> {
-    use std::io::Read;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut key = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|_| Error::Local)?;
-    let metadata = key.metadata().map_err(|_| Error::Local)?;
-    if !metadata.is_file() || metadata.permissions().mode() & 0o077 != 0 || metadata.len() > 65536 {
-        return Err(Error::Local);
+impl Config {
+    pub fn load(path: &std::path::Path) -> Result<Self, Error> {
+        let bytes = crate::api_startup::read_bytes(path, "host_config", "file", 131072)
+            .map_err(|_| Error::Local)?;
+        serde_json::from_slice(&bytes).map_err(|_| Error::Local)
     }
-    let mut bytes = Vec::new();
-    key.read_to_end(&mut bytes).map_err(|_| Error::Local)?;
-    Ok(bytes)
 }
+
 pub struct Node {
     client: PlatformHostPoolClient<Channel>,
     execution: host::run_store_client::RunStoreClient<Channel>,
@@ -101,15 +95,18 @@ impl Node {
         let tls = ClientTlsConfig::new()
             .domain_name("localhost")
             .ca_certificate(Certificate::from_pem(
-                std::fs::read(c.ca).map_err(|_| Error::Local)?,
+                crate::api_startup::read_bytes(&c.ca, "host_ca", "file", 65536)
+                    .map_err(|_| Error::CredentialFile)?,
             ))
             .identity(Identity::from_pem(
-                std::fs::read(c.certificate).map_err(|_| Error::Local)?,
-                key_bytes(&c.private_key)?,
+                crate::api_startup::read_bytes(&c.certificate, "host_certificate", "file", 65536)
+                    .map_err(|_| Error::CredentialFile)?,
+                crate::connector_file::read_private_limited(&c.private_key, 65536)
+                    .map_err(|_| Error::CredentialFile)?,
             ));
         let channel = endpoint
             .tls_config(tls)
-            .map_err(|_| Error::Local)?
+            .map_err(|_| Error::CredentialFile)?
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(7))
             .connect()

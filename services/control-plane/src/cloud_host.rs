@@ -32,6 +32,31 @@ pub struct HostTls {
     pub server_private_key_pem: Vec<u8>,
     pub platform_host_ca_pem: Vec<u8>,
 }
+impl HostTls {
+    pub fn from_directory(path: &std::path::Path) -> Result<Self, Box<dyn std::error::Error>> {
+        use crate::api_startup::read_bytes;
+        let key_path = path.join("gateway.key");
+        #[cfg(unix)]
+        let key = crate::connector_file::read_private_limited(&key_path, 65536)?;
+        #[cfg(not(unix))]
+        let key = crate::worker::bootstrap::private_configuration(&key_path)?;
+        Ok(Self {
+            server_certificate_pem: read_bytes(
+                &path.join("gateway.pem"),
+                "host_certificate",
+                "file",
+                65536,
+            )?,
+            server_private_key_pem: key,
+            platform_host_ca_pem: read_bytes(
+                &path.join("platform-host-ca.pem"),
+                "host_ca",
+                "file",
+                65536,
+            )?,
+        })
+    }
+}
 #[derive(Clone)]
 struct Pool {
     db: PgPool,
@@ -215,28 +240,47 @@ pub async fn serve_with_storage(
     reader: Option<crate::artifacts::ArtifactReader>,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), tonic::transport::Error> {
-    let tls = ServerTlsConfig::new()
-        .identity(Identity::from_pem(
-            tls.server_certificate_pem,
-            tls.server_private_key_pem,
-        ))
-        .client_ca_root(Certificate::from_pem(tls.platform_host_ca_pem));
-    let pool = Pool { db, reader };
-    Server::builder()
-        .tls_config(tls)?
-        .timeout(Duration::from_secs(7))
-        .concurrency_limit_per_connection(8)
-        .max_concurrent_streams(16)
-        .add_service(
-            PlatformHostPoolServer::new(pool.clone())
-                .max_decoding_message_size(4096)
-                .max_encoding_message_size(300 * 1024),
-        )
-        .add_service(
-            host::run_store_server::RunStoreServer::new(pool)
-                .max_decoding_message_size(65536)
-                .max_encoding_message_size(65536),
-        )
-        .serve_with_incoming_shutdown(TcpListenerStream::new(listener), stop)
-        .await
+    tls.configure()?.serve(listener, db, reader, stop).await
+}
+
+pub struct HostGateway(Server);
+
+impl HostTls {
+    pub fn configure(self) -> Result<HostGateway, tonic::transport::Error> {
+        let tls = ServerTlsConfig::new()
+            .identity(Identity::from_pem(
+                self.server_certificate_pem,
+                self.server_private_key_pem,
+            ))
+            .client_ca_root(Certificate::from_pem(self.platform_host_ca_pem));
+        Ok(HostGateway(Server::builder().tls_config(tls)?))
+    }
+}
+
+impl HostGateway {
+    pub async fn serve(
+        self,
+        listener: TcpListener,
+        db: PgPool,
+        reader: Option<crate::artifacts::ArtifactReader>,
+        stop: impl Future<Output = ()> + Send + 'static,
+    ) -> Result<(), tonic::transport::Error> {
+        let pool = Pool { db, reader };
+        self.0
+            .timeout(Duration::from_secs(7))
+            .concurrency_limit_per_connection(8)
+            .max_concurrent_streams(16)
+            .add_service(
+                PlatformHostPoolServer::new(pool.clone())
+                    .max_decoding_message_size(4096)
+                    .max_encoding_message_size(300 * 1024),
+            )
+            .add_service(
+                host::run_store_server::RunStoreServer::new(pool)
+                    .max_decoding_message_size(65536)
+                    .max_encoding_message_size(65536),
+            )
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), stop)
+            .await
+    }
 }
