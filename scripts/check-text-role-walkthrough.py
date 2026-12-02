@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import sys
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -42,9 +43,16 @@ def main():
                ORANGE_TEST_USER_CONFIG_FILE=str(identity/"user-config.json"),ORANGE_TEST_OIDC_CONFIG_FILE=str(identity/"admin-config.json"),
                ORANGE_TEST_MODEL_RUNTIME_ROOT=str(folder/"model-runtime"))
     model=json.loads((ROOT/"config/local-model.lock.json").read_bytes())["model"]
+    shared=ROOT/".local"/"role-walkthrough"
+    shared.mkdir(mode=0o700,parents=True,exist_ok=True)
+    retained=Path(tempfile.mkdtemp(prefix="run-",dir=shared))
+    print("Private role evidence: "+str(retained.relative_to(ROOT)),flush=True)
     checks={}
     for gate,command in commands.items():
         proc=subprocess.run([sys.executable,"scripts/"+command[0],*command[1:]],cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=1500)
+        path=retained/(gate+".log")
+        with open(path,"xb",opener=lambda path,flags:os.open(path,flags,0o600)) as out:
+            out.write(proc.stdout)
         if proc.returncode:
             print(proc.stdout.decode(errors="replace")[-5000:],flush=True)
             proc.check_returncode()
