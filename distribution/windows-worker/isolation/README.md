@@ -12,6 +12,7 @@ OCI 基础配置使用只读根、非 root 用户、空 capability 集合、独�
 
 ```sh
 python3.12 prepare-inference-policy.py describe
+python3.12 prepare-inference-policy.py initialize-session-key --bundle "$PRIVATE_BUNDLE"
 python3.12 prepare-inference-policy.py measure --bundle "$PRIVATE_BUNDLE"
 python3.12 prepare-inference-policy.py render --bundle "$PRIVATE_BUNDLE" --trusted-rootfs-sha256 "$APPROVED_ROOTFS_DIGEST"
 python3.12 prepare-inference-policy.py verify --bundle "$PRIVATE_BUNDLE" --trusted-rootfs-sha256 "$APPROVED_ROOTFS_DIGEST"
@@ -32,3 +33,5 @@ python3.12 prepare-inference-policy.py verify --bundle "$PRIVATE_BUNDLE" --trust
 从包根目录运行 `Test-WorkerInventory.ps1 -CheckIsolationFiles` 可离线核对六个固定文件及 Linux 探针的目标。贡献模式也会执行这项检查，消费模式保持独立。它核对的是与本地 manifest.json 的一致性，外部提供的 ZIP SHA-256 仍需单独核对。
 
 诊断专用的 `orange-isolation-probe --bounded-controls` 在已观察到受限进程边界后，再核对两个正对照。第一项要求诊断镜像中有 `/opt/orange/qa/readonly-control`，属主 65532、权限 0600，内容为 `orange-readonly-control.v1` 加换行，仅尝试以写方式打开。文件缺失、权限拒绝及只读文件系统错误分别记录。第二项先确认本进程软硬文件描述符上限均为 256，再用有界数量的只读 /dev/null 句柄验证 EMFILE，释放后重新打开以确认恢复。两项均不签发推理权限。
+
+控制器在每次新建的私有 bundle 中运行一次 `initialize-session-key`。预先建立的 `rootfs/opt/orange/session` 目录属于映射 root，只允许该属主写入。命令在设备上生成 32 字节随机数，输出仅含创建状态。账户令牌、设备兑换码和 Worker 证书均由各自宿主持有。重复调用保留当前密钥并报告 `session_key_already_exists`；同一尝试可以继续执行 measure 或 verify，新尝试使用新 bundle。`.orange-session-key.pending` 是控制器保留的暂存文件名。

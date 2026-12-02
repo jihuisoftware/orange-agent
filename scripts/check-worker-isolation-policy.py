@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate the exact contributor bundle policy and perform read-only observations inside the dedicated local Linux VM."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import hashlib
 import importlib.util
@@ -30,6 +31,29 @@ def expect_error(fn):
     try: fn()
     except (ValueError,OSError):return
     raise AssertionError("invalid policy evidence was accepted")
+
+
+def check_key_creation(policy, bundle, owners):
+    key=bundle/"rootfs"/policy.KEY
+    def attempt():
+        try:
+            policy.initialize_session_key(bundle,owners)
+            return "created"
+        except policy.PolicyError as error:
+            return str(error)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        outcomes=list(pool.map(lambda _:attempt(),range(3)))
+    assert sorted(outcomes)==["created","session_key_already_exists","session_key_already_exists"]
+    original=key.read_bytes()
+    assert len(original)==65 and original.endswith(b"\n") and len(bytes.fromhex(original.decode().strip()))==32
+    assert key.stat().st_mode & 0o777==0o400 and key.stat().st_nlink==1
+    pending=key.with_name(".orange-session-key.pending")
+    os.link(key,pending)
+    assert attempt()=="session_key_already_exists" and key.read_bytes()==original and not pending.exists()
+    key.unlink()
+    pending.write_bytes(b"interrupted");pending.chmod(0o600)
+    assert attempt()=="created" and key.read_bytes()!=original and not pending.exists()
+    key.unlink()
 
 
 def check(directory,guest):
@@ -91,8 +115,9 @@ def check(directory,guest):
             def change_key(value):
                 if secret.exists():secret.chmod(0o600)
                 secret.write_bytes(value);secret.chmod(0o400)
-            change_key(b"a"*64+b"\n")
             owners={k:(os.geteuid(),os.getegid()) for k in ("image","key")}
+            check_key_creation(p,scratch,owners)
+            change_key(b"a"*64+b"\n")
             measure=lambda:p.rootfs_digest(image,owners,hashlib.sha256(model).hexdigest())
             first=measure();change_key(b"b"*64+b"\n");assert first==measure()
             change_key(b"");expect_error(measure);change_key(b"a"*64+b"\n")

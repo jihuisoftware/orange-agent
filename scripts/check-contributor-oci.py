@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as td:
     result=subprocess.run(cmd,input=data.getvalue(),stdout=subprocess.PIPE,timeout=90)
     result.check_returncode()
     report=json.loads(result.stdout)
-    if (not report["cgroup_removed"] or not report["runtime_instance_removed"] or report["physical_gpu_verified"] or
+    if (report["credential_boundary"]!={"environment_allowlist_verified":True,"controller_file_visible":False,"launcher_canaries":2} or not report["cgroup_removed"] or not report["runtime_instance_removed"] or report["physical_gpu_verified"] or
         report["probe_sha256"]!=hashlib.sha256(probe.read_bytes()).hexdigest() or not all(report["isolated_namespaces"].values())):
         raise ValueError("Incomplete guest measurements")
     print(json.dumps(report),flush=True)

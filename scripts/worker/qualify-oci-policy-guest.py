@@ -82,9 +82,15 @@ def main():
         args=[runtime,"--root",str(state)]
         cgroup=Path("/sys/fs/cgroup")/instance
         (base/"cleanup-unconfirmed").write_text(instance)
+        # Seed only the launcher. Compare the isolated process with the fixed allowlist.
+        canary="synthetic-"+uuid.uuid4().hex
+        launch_env=dict(os.environ,ORANGE_USER_TOKEN=canary,ORANGE_WORKER_REDEMPTION_TOKEN=canary)
+        private_file=base/"controller-credential"
+        private_file.write_text(canary)
+        private_file.chmod(0o600)
         with tempfile.TemporaryFile() as errors:
             child=subprocess.Popen([*args,"run","--no-new-keyring","--bundle",bundle,instance],stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE,stderr=errors,text=True)
+                                   stdout=subprocess.PIPE,stderr=errors,text=True,env=launch_env)
             try:
                 with selectors.DefaultSelector() as selector:
                     selector.register(child.stdout,selectors.EVENT_READ)
@@ -101,6 +107,16 @@ def main():
                 running=json.loads(subprocess.check_output([*args,"state",instance]))
                 check(running["status"]=="running" and running["id"]==instance,"Unexpected OCI instance")
                 pid=int(running["pid"])
+                expected={v.encode() for v in cfg["process"]["env"]}
+                env_bytes=Path(f"/proc/{pid}/environ").read_bytes()
+                actual=env_bytes.rstrip(b"\0").split(b"\0")
+                check(set(actual)==expected and len(actual)==len(expected),"Unexpected inference process environment")
+                argv=Path(f"/proc/{pid}/cmdline").read_bytes()
+                check(canary.encode() not in env_bytes+argv and private_file.read_text()==canary,
+                      "Controller credential boundary differs")
+                inside=Path(f"/proc/{pid}/root")
+                check((inside/"opt/orange/qa/readonly-control").is_file() and not (inside/private_file.relative_to("/")).exists(),
+                      "Unexpected controller file visibility")
                 namespaces={}
                 for kind in ["user","mnt","pid","ipc","uts","net","cgroup"]:
                     namespaces[kind]=os.readlink(f"/proc/{pid}/ns/{kind}")!=os.readlink(f"/proc/self/ns/{kind}")
@@ -124,6 +140,7 @@ def main():
                 (base/"cleanup-unconfirmed").unlink()
             print(json.dumps({"vm_architecture":"aarch64","runc":subprocess.check_output([runtime,"--version"],text=True).splitlines()[0],
                               "probe_sha256":hash_value,"process":observation,"isolated_namespaces":namespaces,"kernel_limits":limits,
+                              "credential_boundary":{"environment_allowlist_verified":True,"controller_file_visible":False,"launcher_canaries":2},
                               "cgroup_removed":True,"runtime_instance_removed":True,"physical_gpu_verified":False,
                               "substitutions":["architecture","diagnostic executable","guest-owned subordinate ranges","no GPU"]}))
 

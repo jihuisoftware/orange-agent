@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Render or verify the reviewed WSL2 inference OCI configuration. Never installs or launches a workload."""
 import argparse
+from contextlib import ExitStack
+import secrets
 import hashlib
 import json
 import os
@@ -190,6 +192,7 @@ def rootfs_digest(root,owners,expected_model):
                 names.append(entry.name)
         for name in sorted(names):
             relative=prefix+name
+            require(relative!="opt/orange/session/.orange-session-key.pending","session_key_publication_incomplete")
             require(len(relative)<=4096,"rootfs_inventory_limit")
             item=os.stat(name,dir_fd=fd,follow_symlinks=False)
             mode=stat.S_IMODE(item.st_mode)
@@ -244,6 +247,55 @@ def rootfs_digest(root,owners,expected_model):
     return tree.hexdigest()
 
 
+def initialize_session_key(bundle, owners):
+    """Mint only in this private bundle. Never read a supplied token or emit the key."""
+    import fcntl
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as opened:
+        fd = os.open(bundle, flags)
+        opened.callback(os.close, fd)
+        info = os.fstat(fd)
+        require((info.st_uid,info.st_gid)==owners["image"] and not info.st_mode & 0o077,"private_bundle_required")
+        for name in ("rootfs","opt","orange","session"):
+            fd = os.open(name, flags, dir_fd=fd)
+            opened.callback(os.close, fd)
+            info = os.fstat(fd)
+            require((info.st_uid,info.st_gid)==owners["image"] and not info.st_mode & 0o6022
+                    and info.st_mode & 0o001,"untrusted_session_directory")
+        # Serialize controller retries. A crash can leave only our reserved staging name,
+        # or a second link to an already-published key. Never replace the published key.
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        pending = ".orange-session-key.pending"
+        target = "api.key"
+        def entry(name):
+            try:
+                return os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return None
+        staged, existing = entry(pending), entry(target)
+        if staged is not None:
+            same = existing is not None and os.path.samestat(staged,existing)
+            require(stat.S_ISREG(staged.st_mode) and not staged.st_mode & 0o077
+                    and staged.st_uid in (os.geteuid(),owners["key"][0])
+                    and staged.st_nlink==(2 if same else 1),"unexpected_session_staging")
+            os.unlink(pending,dir_fd=fd)
+            os.fsync(fd)
+        require(existing is None,"session_key_already_exists")
+        secret = os.open(pending,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
+        try:
+            with os.fdopen(secret,"wb") as stream:
+                stream.write((secrets.token_hex(32)+"\n").encode("ascii"))
+                stream.flush()
+                os.fchmod(stream.fileno(),0o400)
+                os.fchown(stream.fileno(),*owners["key"])
+                os.fsync(stream.fileno())
+            os.link(pending,target,src_dir_fd=fd,dst_dir_fd=fd,follow_symlinks=False)
+            os.fsync(fd)
+        finally:
+            os.unlink(pending,dir_fd=fd)
+            os.fsync(fd)
+
+
 def policy(binding,root_digest):
     major,minor,uid,gid=binding
     spec=base_policy()
@@ -271,7 +323,7 @@ def publish_config(target,spec):
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action",choices=["describe","measure","render","verify"])
+    cli.add_argument("action",choices=["describe","initialize-session-key","measure","render","verify"])
     cli.add_argument("--bundle",type=Path)
     cli.add_argument("--trusted-rootfs-sha256")
     args=cli.parse_args()
@@ -281,7 +333,7 @@ def main():
                           "wsl_conf_sha256":sha(reviewed_file("wsl.conf",WSL_SHA)),"runtime_verified":False,"supply_authorized":False}))
         return
     require(args.bundle is not None,"private_bundle_required")
-    if args.action=="measure":
+    if args.action in ("measure","initialize-session-key"):
         require(args.trusted_rootfs_sha256 is None,"unexpected_profile_input")
     else:
         require(args.trusted_rootfs_sha256 and re.fullmatch(r"[0-9a-f]{64}",args.trusted_rootfs_sha256),"trusted_release_digest_required")
@@ -290,6 +342,10 @@ def main():
     bundle=args.bundle.resolve(strict=True)
     reviewed=base_policy()["annotations"]["org.orange-agent.weights.sha256"]
     owners={"image":(binding[2],binding[3]),"key":(binding[2]+65532,binding[3]+65532)}
+    if args.action=="initialize-session-key":
+        initialize_session_key(bundle,owners)
+        print(json.dumps({"profile":PROFILE,"session_key_created":True,"runtime_verified":False,"supply_authorized":False}))
+        return
     measured=rootfs_digest(bundle/"rootfs",owners,reviewed)
     if args.action=="measure":
         print(json.dumps({"profile":PROFILE,"rootfs_sha256":measured,"runtime_verified":False,"supply_authorized":False}))
