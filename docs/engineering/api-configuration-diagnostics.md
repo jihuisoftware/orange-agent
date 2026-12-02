@@ -42,3 +42,7 @@
 开发控制面的数据库连接会在解析配置和建立实际会话时分别核对地域命名空间。[数据库隔离与诊断](../operations/development-database-boundary.md)
 
 开启诊断时，已提交的 `assignment_committed` 事件还可包含 `reservation`。它来自同一作业、同一所有者的原始预留流水，用独立的 `ledger_transaction` 前缀对实际交易编号做摘要。查询在分配事务里进行，日志在提交后写出。对于缺少预留事实的历史记录，该字段省略。该字段可帮助定位原始冻结，实际扣费仍需查询结算事实。
+
+### 四种身份的后端权限走查
+
+`python3.12 scripts/check-text-role-walkthrough.py` 使用受监管的本机 0.5B 文本推理路径核对消费者、供应者、团队成员和运维管理员的允许与拒绝操作。它通过真实开发数据库、mTLS、Broker、授权接口和独立的价格批准运行现有用例。每条规则指向具体案例，验收输出保留用例名和完整子进程输出的 SHA-256。语音模型的输入授权、转录交付和取消后解冻由语音专属门槛另行验收。[角色用例](../../contracts/registry/text-role-walkthrough.v1.json)

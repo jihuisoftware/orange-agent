@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "environment": "local_cpu_development",
+  "actors": {
+    "consumer": {
+      "allow": {
+        "gate": "TRUSTED-PRICING-001",
+        "case": "input_cases::cpu_cases::pricing_cases::actual_worker_counter_user_api_quote_delivery_and_settlement"
+      },
+      "deny": {
+        "gate": "PRD-001.03",
+        "case": "input_cases::job_queries::typed_job_status_requires_the_original_owner_job_and_authenticated_submitter"
+      }
+    },
+    "provider": {
+      "allow": {
+        "gate": "EXECUTION-RECEIVER-001",
+        "case": "receiver_cases::real_execution_receiver_commits_local_ack_before_exact_broker_start"
+      },
+      "deny": {
+        "gate": "EXECUTION-RECEIVER-001",
+        "case": "receiver_cases::real_execution_local_consent_revocation_wins_before_confirm_start"
+      }
+    },
+    "member": {
+      "allow": {
+        "gate": "PRD-001.03",
+        "case": "input_cases::job_queries::membership_changes_and_owner_restriction_preserve_original_job_and_ledger_identity"
+      },
+      "deny": {
+        "gate": "PRD-001.03",
+        "case": "input_cases::job_queries::job_metadata_lists_only_current_submitter_without_restoring_deleted_content"
+      }
+    },
+    "platform_operator": {
+      "allow": {
+        "gate": "ADMIN-AUDIT-001",
+        "case": "price_drafts::scoped_drafts_validate_terms_deduplicate_and_require_independent_publication"
+      },
+      "deny": {
+        "gate": "ADMIN-AUDIT-001",
+        "case": "price_drafts::scheduled_release_refuses_revoked_independent_checker"
+      }
+    }
+  }
+}
