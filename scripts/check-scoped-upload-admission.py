@@ -7,6 +7,7 @@ import hashlib
 from http.client import HTTPConnection
 import json
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -176,7 +177,10 @@ def main():
             assert origin=="https://127.0.0.1:43122"
             f=dict(api=api1,site=str(site),index_sha256=hashlib.sha256((site/"index.html").read_bytes()).hexdigest(),alice=a,bob=b,team=team,
                    a_cookie=sessions[a]["Cookie"],b_cookie=sessions[b]["Cookie"],signal=str(scratch/"observed"))
-            if args.intent_rate:f["user_csrf"]=sessions[a]["X-CSRF-Token"]
+            if args.intent_rate:
+                f["user_csrf"]=sessions[a]["X-CSRF-Token"]
+                sample,_=runpy.run_path(str(ROOT/"scripts/check-authorized-image-inspection.py"))["sample"]()
+                png=scratch/"rate-input.png";png.write_bytes(sample);f["png"]=str(png);f["png_sha256"]=hashlib.sha256(sample).hexdigest()
             log=scratch/"browser.log"
             with log.open("w") as stream:
                 browser=subprocess.Popen([node,web/"apps/web/scripts/real-upload-capacity.mjs"],cwd=web,stdin=subprocess.PIPE,stdout=stream,stderr=subprocess.STDOUT,text=True)

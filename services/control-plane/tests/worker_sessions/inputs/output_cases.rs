@@ -935,6 +935,11 @@ async fn admin_observes_real_node_state_without_elevating_control() {
         .client(Some(&f.d.certificate))
         .await
         .expect("output mTLS client");
+    // Exhaust the two user-initiated metadata buckets before the gateway creates its output.
+    let filled: Vec<i64> = sqlx::query_scalar("UPDATE artifact_upload_limits SET intent_arrival_us=floor(extract(epoch FROM statement_timestamp())*1000000)::bigint+60000000 WHERE owner_id=$1 OR user_id=$2 RETURNING intent_arrival_us")
+        .bind(&f.owner).bind(&f.user).fetch_all(pool).await.expect("full customer intent buckets");
+    assert_eq!(filled.len(), 2);
+    assert_eq!(filled[0], filled[1]);
     let (send, recv) = mpsc::channel(4);
     let upload = tokio::spawn(async move {
         worker
@@ -984,6 +989,16 @@ async fn admin_observes_real_node_state_without_elevating_control() {
         .into_inner();
     assert_eq!(receipt.upload_id, header.upload_id);
     assert_eq!(commits(&f).await, 1);
+    let after: Vec<i64> = sqlx::query_scalar(
+        "SELECT intent_arrival_us FROM artifact_upload_limits WHERE owner_id=$1 OR user_id=$2",
+    )
+    .bind(&f.owner)
+    .bind(&f.user)
+    .fetch_all(pool)
+    .await
+    .expect("original customer bucket positions");
+    assert_eq!(after, filled);
+    println!("node_output_intent_rate: committed_outputs=1 payer_debits=0 user_debits=0");
     control.close();
     gw.stop().await;
     f.objects.drain().await.expect("drain");
