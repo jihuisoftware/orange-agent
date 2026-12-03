@@ -39,11 +39,13 @@ async fn close_original_budget(c: &Case) {
         .body(axum::body::Body::from(r#"{"reason":"cancelled"}"#))
         .expect("root request");
     *req.headers_mut() = c.f.headers.clone();
-    req.headers_mut()
-        .insert("content-type", "application/json".parse().unwrap());
+    req.headers_mut().insert(
+        "content-type",
+        axum::http::HeaderValue::from_static("application/json"),
+    );
     req.headers_mut().insert(
         "idempotency-key",
-        "root-idempotent-cpu-stop".parse().unwrap(),
+        axum::http::HeaderValue::from_static("root-idempotent-cpu-stop"),
     );
     let response = app.oneshot(req).await.expect("root close");
     assert_eq!(response.status(), 200);

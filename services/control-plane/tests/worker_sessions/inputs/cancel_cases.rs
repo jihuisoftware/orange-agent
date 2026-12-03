@@ -601,10 +601,14 @@ async fn root_closure_survives_restart_until_original_worker_cleanup() {
             }))
             .expect("request");
         *req.headers_mut() = f.headers.clone();
-        req.headers_mut()
-            .insert("idempotency-key", "close-attempt".parse().unwrap());
-        req.headers_mut()
-            .insert("content-type", "application/json".parse().unwrap());
+        req.headers_mut().insert(
+            "idempotency-key",
+            axum::http::HeaderValue::from_static("close-attempt"),
+        );
+        req.headers_mut().insert(
+            "content-type",
+            axum::http::HeaderValue::from_static("application/json"),
+        );
         let service = app.clone();
         async move {
             let response = service.oneshot(req).await.expect("budget route");
