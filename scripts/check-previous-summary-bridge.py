@@ -25,7 +25,7 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--prior-store",type=Path,help="Verified desktop archives and receipts for the preceding source")
     args=cli.parse_args()
-    old=json.loads(prior(LOCK))["content_hash"];new=json.loads((ROOT/LOCK).read_bytes())["content_hash"]
+    old=int(json.loads(prior(LOCK))["content_hash"]);new=int(json.loads((ROOT/LOCK).read_bytes())["content_hash"])
     original=shape(prior(ROW))
     if old==new or original!=shape((ROOT/ROW).read_bytes()):raise ValueError("Incompatible edit to the first row or unchanged library discriminator")
     checks=[]
