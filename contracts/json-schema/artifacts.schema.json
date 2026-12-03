@@ -2219,6 +2219,49 @@
           }
         }
       }
+    },
+    "UploadCapacity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "user_held": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "user_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "owner_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "owner_has_capacity": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "owner_id",
+        "user_id",
+        "user_held",
+        "user_limit",
+        "owner_limit",
+        "owner_has_capacity"
+      ]
     }
   }
 }

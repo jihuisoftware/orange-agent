@@ -292,7 +292,7 @@ impl ArtifactStore {
             replay: false,
             stamp,
         };
-        sqlx::query("INSERT INTO artifact_transfers(transfer_id,artifact_id,stage_key,published_key,reserved_bytes,state,expires_at) VALUES($1,$2,$3,$4,$5,'writing',clock_timestamp()+interval '30 seconds')").bind(&transfer.id).bind(&transfer.view.artifact_id).bind(&transfer.stage).bind(&transfer.published).bind(reserved).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO artifact_transfers(transfer_id,artifact_id,stage_key,published_key,reserved_bytes,state,expires_at) VALUES($1,$2,$3,$4,$5,'writing',clock_timestamp()+interval '30 seconds')").bind(&transfer.id).bind(&transfer.view.artifact_id).bind(&transfer.stage).bind(&transfer.published).bind(reserved).execute(&mut *tx).await.map_err(upload_admission_error)?;
         sqlx::query("UPDATE artifact_capacity SET used_bytes=used_bytes+$2 WHERE root_id=$1")
             .bind(&self.inner.objects.root_id)
             .bind(reserved)

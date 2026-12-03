@@ -317,6 +317,33 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "UPLOAD_ADMISSION_LIMIT. No new writer or signed grant was created; retry the same upload and intent key after backoff.",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested minimum delay in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "x-orange-retry-class": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "backoff"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -2175,6 +2202,33 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "UPLOAD_ADMISSION_LIMIT. No new writer or signed grant was created; retry the same upload and intent key after backoff.",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested minimum delay in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "x-orange-retry-class": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "backoff"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -2461,6 +2515,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JobExecutionCapacity"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Current authorized metadata, not execution authority.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/owners/{owner}/upload-capacity": {
+      "get": {
+        "operationId": "readUploadCapacity",
+        "description": "Read at most three original assignments under the current owner and submitting user. The recorded retry time is an earliest eligible time.",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current actor and scope only; an available slot does not reserve it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadCapacity"
                 }
               }
             }
@@ -4705,6 +4805,49 @@
             }
           }
         }
+      },
+      "UploadCapacity": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "user_held": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "user_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1024
+          },
+          "owner_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1024
+          },
+          "owner_has_capacity": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "owner_id",
+          "user_id",
+          "user_held",
+          "user_limit",
+          "owner_limit",
+          "owner_has_capacity"
+        ]
       }
     }
   }

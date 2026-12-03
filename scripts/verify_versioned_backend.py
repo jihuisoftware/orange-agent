@@ -23,7 +23,7 @@ def require(ok,msg):
     if not ok: raise RuntimeError(msg)
 
 
-def run(api,dbfile,identity,folder,endpoint,bucket,credentials,s3,fence,expiry,web,site,png,rgb,old_api,direct_upload,direct_expiry,upgrade_remote,prior_storage_schema="88"):
+def run(api,dbfile,identity,folder,endpoint,bucket,credentials,s3,fence,expiry,web,site,png,rgb,old_api,direct_upload,direct_expiry,upgrade_remote,prior_storage_schema="88",scoped_upload_limit=False):
     def secret(path,value):
         with os.fdopen(os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as stream:json.dump(value,stream)
     prefix="orange-fixture";cfg=folder/"artifact-config.json";keys=folder/"artifact-identity.json"
@@ -243,9 +243,15 @@ def run(api,dbfile,identity,folder,endpoint,bucket,credentials,s3,fence,expiry,w
             if direct_upload:
                 from verify_direct_ingress import deletion_during_copy
                 deletion_during_copy(wire,sql,author,fence,prefix,bucket)
+            if scoped_upload_limit:
+                from verify_direct_ingress import check_live_quota
+                scoped_case=check_live_quota(wire,sql,other)
             if direct_expiry:
                 from verify_direct_ingress import expire_and_reclaim
                 expire_and_reclaim(direct,wire,sql,provider_call,prefix,author)
+            if scoped_upload_limit:
+                from verify_direct_ingress import check_quota_expiry
+                check_quota_expiry(scoped_case,sql)
             if web:
                 # Configure the actual test bucket's CORS for this HTTPS application origin.
                 cors=f'<CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><CORSRule><AllowedOrigin>{origin}</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>Content-Length</ExposeHeader></CORSRule></CORSConfiguration>'.encode()

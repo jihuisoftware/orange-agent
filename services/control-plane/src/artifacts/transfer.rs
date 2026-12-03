@@ -50,7 +50,8 @@ impl ArtifactStore {
     ) -> Result<Transfer, ArtifactError> {
         authority::scope(tx, actor, owner, true).await?;
         let cap = sqlx::query(
-            "SELECT used_bytes,byte_limit FROM artifact_capacity WHERE root_id=$1 FOR UPDATE",
+            "SELECT used_bytes,byte_limit,to_regclass('artifact_upload_limits') IS NOT NULL AS scoped_uploads
+            FROM artifact_capacity WHERE root_id=$1 FOR UPDATE",
         )
         .bind(&self.inner.objects.root_id)
         .fetch_one(&mut **tx)
@@ -116,7 +117,28 @@ impl ArtifactStore {
             replay: false,
             stamp,
         };
-        sqlx::query("INSERT INTO artifact_transfers(transfer_id,artifact_id,stage_key,published_key,reserved_bytes,state,expires_at) VALUES($1,$2,$3,$4,$5,'writing',clock_timestamp()+make_interval(secs=>$6))").bind(&transfer.id).bind(&transfer.view.artifact_id).bind(&transfer.stage).bind(&transfer.published).bind(bytes).bind(lifetime_seconds).execute(&mut **tx).await?;
+        let scoped = cap.try_get::<bool, _>("scoped_uploads")?;
+        let statement = if scoped {
+            "INSERT INTO artifact_transfers(transfer_id,artifact_id,stage_key,published_key,reserved_bytes,state,expires_at,requesting_user)
+             VALUES($1,$2,$3,$4,$5,'writing',clock_timestamp()+make_interval(secs=>$6),$7)"
+        } else {
+            "INSERT INTO artifact_transfers(transfer_id,artifact_id,stage_key,published_key,reserved_bytes,state,expires_at)
+             VALUES($1,$2,$3,$4,$5,'writing',clock_timestamp()+make_interval(secs=>$6))"
+        };
+        let mut insert = sqlx::query(statement)
+            .bind(&transfer.id)
+            .bind(&transfer.view.artifact_id)
+            .bind(&transfer.stage)
+            .bind(&transfer.published)
+            .bind(bytes)
+            .bind(lifetime_seconds);
+        if scoped {
+            insert = insert.bind(&actor.user);
+        }
+        insert
+            .execute(&mut **tx)
+            .await
+            .map_err(upload_admission_error)?;
         sqlx::query("UPDATE artifact_capacity SET used_bytes=used_bytes+$2 WHERE root_id=$1")
             .bind(&self.inner.objects.root_id)
             .bind(bytes)
@@ -481,5 +503,39 @@ impl ArtifactStore {
             return Err(ArtifactError::Forbidden);
         }
         authority::finish(tx, actor).await
+    }
+}
+
+impl ArtifactStore {
+    pub(super) async fn upload_capacity(
+        &self,
+        actor: &ArtifactActor,
+        owner: &str,
+    ) -> Result<orange_protocol::artifacts::UploadCapacity, ArtifactError> {
+        let mut tx = self.inner.pool.begin().await?;
+        // A read session can inspect metadata only if its current user can create content in this scope.
+        let role = authority::scope(&mut tx, actor, owner, false).await?;
+        if role.is_some_and(|r| !r.can_create_content()) {
+            return Err(ArtifactError::Forbidden);
+        }
+        let row=sqlx::query("SELECT u.writer_limit AS user_limit,p.writer_limit AS owner_limit,
+            (SELECT count(*) FROM outstanding_artifact_uploads WHERE requesting_user=u.subject) AS user_held,
+            p.writer_limit>0 AND NOT EXISTS(SELECT 1 FROM outstanding_artifact_uploads WHERE admission_owner=p.subject AND admission_node IS NULL
+                OFFSET greatest(p.writer_limit-1,0) LIMIT 1) AS owner_has_capacity
+            FROM effective_artifact_upload_limits u,effective_artifact_upload_limits p
+            WHERE u.kind='user' AND u.subject=$1 AND p.kind='owner' AND p.subject=$2")
+            .bind(&actor.user).bind(owner).fetch_one(&mut *tx).await?;
+        let result = orange_protocol::artifacts::UploadCapacity {
+            owner_id: owner.to_owned(),
+            user_id: actor.user.clone(),
+            user_held: row.try_get::<i64, _>("user_held")?.to_string(),
+            user_limit: u16::try_from(row.try_get::<i32, _>("user_limit")?)
+                .map_err(|_| ArtifactError::Integrity)?,
+            owner_limit: u16::try_from(row.try_get::<i32, _>("owner_limit")?)
+                .map_err(|_| ArtifactError::Integrity)?,
+            owner_has_capacity: row.try_get("owner_has_capacity")?,
+        };
+        authority::finish(tx, actor).await?;
+        Ok(result)
     }
 }

@@ -655,3 +655,79 @@ async fn database_refuses_cross_artifact_version_in_response_commit() {
     server.stop().await;
     f.objects.drain().await.expect("drain");
 }
+
+#[cfg(feature = "scoped-upload-tests")]
+#[tokio::test]
+async fn node_output_uses_only_its_verified_node_slot_and_committed_replay_is_free() {
+    let f = setup("client-output-quota").await;
+    bind(&f).await;
+    let server = Running::start_with_output(&f.d.store, f.objects.clone()).await;
+    let (control, header, bytes) = begin(&f, &server).await;
+    let pool = f.d.store.pool();
+    let funds = || {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT row_to_json(w) FROM wallets w WHERE owner_id=$1",
+        )
+        .bind(&f.owner)
+        .fetch_one(pool)
+    };
+    let before = funds().await.expect("original held funds");
+    let update=sqlx::query("UPDATE artifact_upload_limits SET limit_override=0 WHERE owner_id=$1 OR user_id=$2 OR node_id=$3")
+        .bind(&f.owner).bind(&f.user).bind(&f.d.node).execute(pool).await.expect("pause three distinct admission scopes");
+    assert_eq!(update.rows_affected(), 3);
+    let mut worker = server
+        .client(Some(&f.d.certificate))
+        .await
+        .expect("actual mTLS client");
+    let denied = worker
+        .commit_output(tokio_stream::iter(frames(&header, &bytes)))
+        .await
+        .expect_err("node quota exhausted");
+    assert_eq!(denied.code(), tonic::Code::ResourceExhausted);
+    assert_eq!(commits(&f).await, 0);
+    let partial: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM worker_output_uploads WHERE job_id=$1")
+            .bind(&f.job)
+            .fetch_one(pool)
+            .await
+            .expect("rolled back output allocation");
+    assert_eq!(partial, 0);
+    assert_eq!(funds().await.expect("refused funds"), before);
+    sqlx::query("UPDATE artifact_upload_limits SET limit_override=1 WHERE node_id=$1")
+        .bind(&f.d.node)
+        .execute(pool)
+        .await
+        .expect("allow one supplier output");
+    let receipt = worker
+        .commit_output(tokio_stream::iter(frames(&header, &bytes)))
+        .await
+        .expect("node publishes original bytes")
+        .into_inner();
+    let scope:(String,Option<String>,String,String)=sqlx::query_as("SELECT t.admission_owner,t.requesting_user,t.admission_node,t.state
+        FROM artifact_transfers t JOIN worker_output_uploads w USING(artifact_id) WHERE w.job_id=$1")
+        .bind(&f.job).fetch_one(pool).await.expect("verify actual assigned node");
+    assert_eq!(
+        scope,
+        (f.owner.clone(), None, f.d.node.clone(), "attached".into())
+    );
+    sqlx::query("UPDATE artifact_upload_limits SET limit_override=0 WHERE node_id=$1")
+        .bind(&f.d.node)
+        .execute(pool)
+        .await
+        .expect("pause new outputs");
+    let replay = worker
+        .commit_output(tokio_stream::iter(frames(&header, &bytes)))
+        .await
+        .expect("recover initial receipt")
+        .into_inner();
+    assert_eq!(replay, receipt);
+    assert_eq!(commits(&f).await, 1);
+    assert_eq!(funds().await.expect("separate settlement"), before);
+    drop(worker);
+    control.close();
+    server.stop().await;
+    f.objects.drain().await.expect("drain storage");
+    println!(
+        "node_upload_quota: refused_commits=0 payer_slots_used=0 accepted_commits=1 replay_extra_commits=0"
+    );
+}

@@ -141,6 +141,7 @@ fn status(error: SessionError) -> Status {
 fn output_error(error: crate::artifacts::ArtifactError) -> Status {
     use crate::artifacts::ArtifactError as E;
     match error {
+        E::UploadLimit => Status::resource_exhausted("node output admission limit"),
         E::Forbidden => Status::permission_denied("output authority unavailable"),
         E::Invalid | E::Input | E::Integrity => {
             Status::invalid_argument("invalid output bytes or projection")

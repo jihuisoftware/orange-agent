@@ -136,3 +136,43 @@ def expire_and_reclaim(case,wire,sql,objects,prefix,author):
     require(status==200 and raw==b"" and h.get("x-amz-meta-orange-closed")=="1","Missing empty conditional-write fence")
     require(wire("GET",path+"/content?version_id="+case["view"]["version_id"],author)==(200,data),"Cleanup damaged published version")
     print("PASS API-issued five-minute PUT expired on the real clock; exact staged bytes removed, empty fence retained and published bytes unchanged",flush=True)
+
+
+def check_live_quota(wire,sql,actor):
+    """An attached object is published, but its issued PUT still occupies an authorization slot."""
+    collection=f"/api/v1/owners/{actor[0]}/uploads"
+    payload=b"original scoped transfer"
+    def intent():
+        key=str(uuid4())
+        status,raw=wire("POST",collection,actor,dict(upload_id=key,size_bytes=str(len(payload)),sha256=hashlib.sha256(payload).hexdigest(),media_type="text/plain"),key)
+        require(status==200,"Scoped fixture intent failed")
+        return collection+"/"+key,json.loads(raw)
+    path,first=intent();second,waiting=intent()
+    key=str(uuid4());next_key=str(uuid4())
+    sql(f"UPDATE artifact_upload_limits SET limit_override=1 WHERE user_id='{actor[0]}'")
+    status,raw=wire("POST",path+"/upload-authorizations",actor,{"version_id":first["version_id"]},key)
+    require(status==200,"Original scoped direct grant failed")
+    grant=json.loads(raw);transfer=grant["transfer_id"]
+    code,version,_=provider(grant,payload)
+    require(code==200 and version and version!="null","Provider did not accept exact direct bytes")
+    request=dict(version_id=first["version_id"],transfer_id=transfer,provider_version=version)
+    status,raw=wire("POST",path+"/upload-confirmations",actor,request,transfer)
+    require(status==200 and json.loads(raw)["state"]=="available","Original direct transfer did not attach")
+    remembered=sql(f"SELECT requesting_user,admission_owner,state,direct_until_unix FROM artifact_transfers WHERE transfer_id='{transfer}'")
+    require(remembered==f"{actor[0]}|{actor[0]}|attached|{grant['expires_at_unix']}","Direct grant attribution/expiry differs")
+    def issue_next():return wire("POST",second+"/upload-authorizations",actor,{"version_id":waiting["version_id"]},next_key)
+    code,raw=issue_next();error=json.loads(raw)
+    require(code==429 and error["code"]=="UPLOAD_ADMISSION_LIMIT" and "url" not in error,"Confirmed live grant incorrectly released its slot")
+    require(sql(f"SELECT count(*) FROM artifact_transfers WHERE artifact_id='{waiting['artifact_id']}'")=="0","Refused grant left a transfer")
+    return issue_next,grant,payload,next_key
+
+
+def check_quota_expiry(case,sql):
+    issue,original,payload,key=case
+    time.sleep(max(0,int(original["expires_at_unix"])+2-time.time()))
+    require(provider(original,payload)[0]==403,"Original PUT still accepted after actual deadline")
+    status,raw=issue();grant=json.loads(raw)
+    require(status==200 and grant["transfer_id"]!=original["transfer_id"],"Expired grant did not relinquish capacity")
+    again,raw=issue();require(again==200 and json.loads(raw)["transfer_id"]==grant["transfer_id"],"Retry consumed another direct slot")
+    require(sql(f"SELECT count(*) FROM artifact_s3_upload_grants WHERE request_key='{key}'")=="1","Multiple direct grants for one request")
+    print("PASS scoped direct admission retained through confirmation, actual signed expiry and one original retry grant",flush=True)

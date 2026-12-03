@@ -75,6 +75,8 @@ pub enum ArtifactError {
     Budget,
     #[error("open job limit reached")]
     OpenJobLimit,
+    #[error("scoped upload capacity exhausted")]
+    UploadLimit,
     #[error("original placement ceiling exceeded")]
     PlacementCeilingExceeded,
     #[error("approved pricing or trusted metering is unavailable")]
@@ -98,6 +100,19 @@ pub enum ArtifactError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
+fn upload_admission_error(error: sqlx::Error) -> ArtifactError {
+    if error
+        .as_database_error()
+        .and_then(|db| db.code())
+        .as_deref()
+        == Some("OA097")
+    {
+        ArtifactError::UploadLimit
+    } else {
+        ArtifactError::Database(error)
+    }
+}
+
 /// Minted only by the real UserIdentity resolver inside this crate. No request
 /// JSON, actor ID header or public constructor can establish this authority.
 #[derive(Clone)]

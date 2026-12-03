@@ -45,7 +45,9 @@ parser.add_argument("--restore-tool",type=Path,help="Source operator for develop
 parser.add_argument("--restore-platform-bin",type=Path,help="Extracted platform bin directory for redaction recovery")
 parser.add_argument("--restore-baseline-bin",type=Path,help="Previously released bin directory that produced the backup")
 parser.add_argument("--restore-environment",type=Path,help="Owned development database and identity fixtures for the restore case")
+parser.add_argument("--scoped-upload-limit",action="store_true",help="Verify direct transfer capacity across confirmation and actual provider expiry")
 args = parser.parse_args()
+if args.scoped_upload_limit and not args.direct_upload_expiry:parser.error("Scoped upload check requires the full --direct-upload-expiry fixture")
 restore_inputs=(args.restore_platform_bin,args.restore_baseline_bin,args.restore_environment)
 if args.restore_tool and not args.restore_platform_bin:parser.error("--restore-tool requires the versioned restore case")
 if any(restore_inputs) and not (all(restore_inputs) and args.artifact_versions):
@@ -279,7 +281,7 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
                     with relay(endpoint,bucket) as (address,fence):
                         run(args.artifact_backend_api.resolve(strict=True),args.database_url_file.resolve(strict=True),args.identity_config.resolve(strict=True),
                             folder,address,bucket,owner["credentials"][0],lambda method,path,data:call(owner,method,path,data),fence,args.download_expiry,
-                            args.artifact_web,args.artifact_site,args.artifact_png,args.artifact_rgb_sha256,args.artifact_old_api,args.direct_upload,args.direct_upload_expiry,args.upgrade_versioned_root,args.prior_storage_schema)
+                            args.artifact_web,args.artifact_site,args.artifact_png,args.artifact_rgb_sha256,args.artifact_old_api,args.direct_upload,args.direct_upload_expiry,args.upgrade_versioned_root,args.prior_storage_schema,args.scoped_upload_limit)
                 raise SystemExit(0)  # The enclosing finally always stops the private fixture.
             for name, content in [
                 ("a.txt", b"confirmed source data"),

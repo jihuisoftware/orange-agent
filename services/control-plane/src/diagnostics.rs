@@ -134,12 +134,16 @@ pub(crate) fn typed_failure(
     error: orange_protocol::ApiError,
 ) -> Response {
     use axum::response::IntoResponse;
-    let admission_limited =
-        error.code == "OPEN_JOB_LIMIT" && status == axum::http::StatusCode::TOO_MANY_REQUESTS;
+    let admission_limited = matches!(
+        error.code.as_str(),
+        "OPEN_JOB_LIMIT" | "UPLOAD_ADMISSION_LIMIT"
+    ) && status == axum::http::StatusCode::TOO_MANY_REQUESTS;
     let override_class = match error.code.as_str() {
-        "INSUFFICIENT_BALANCE" | "BUDGET_EXCEEDED" | "STORAGE_CAPACITY" | "OPEN_JOB_LIMIT" => {
-            Some("quota")
-        }
+        "INSUFFICIENT_BALANCE"
+        | "BUDGET_EXCEEDED"
+        | "STORAGE_CAPACITY"
+        | "OPEN_JOB_LIMIT"
+        | "UPLOAD_ADMISSION_LIMIT" => Some("quota"),
         "SPENDING_PAUSED" => Some("permission"),
         _ => None,
     };

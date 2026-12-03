@@ -177,3 +177,15 @@ pub struct InvocationWithdrawal {
     pub receipt_id: Option<String>,
     pub job: Option<crate::JobView>,
 }
+
+/// Personal count across payers plus a bounded availability check for the selected owner.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UploadCapacity {
+    pub owner_id: String,
+    pub user_id: String,
+    pub user_held: String,
+    pub user_limit: u16,
+    pub owner_limit: u16,
+    pub owner_has_capacity: bool,
+}

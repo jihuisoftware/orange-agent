@@ -113,6 +113,10 @@ pub fn build_router(
             axum::routing::post(text_quote),
         )
         .route(
+            "/api/v1/owners/{owner}/upload-capacity",
+            get(upload_capacity),
+        )
+        .route(
             "/api/v1/owners/{owner}/uploads",
             axum::routing::post(create),
         )
@@ -423,6 +427,9 @@ impl From<ArtifactError> for Error {
             ArtifactError::PlacementCeilingExceeded => {
                 Self(StatusCode::CONFLICT, "PLACEMENT_CEILING_EXCEEDED")
             }
+            ArtifactError::UploadLimit => {
+                Self(StatusCode::TOO_MANY_REQUESTS, "UPLOAD_ADMISSION_LIMIT")
+            }
             ArtifactError::OpenJobLimit => Self(StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT"),
             ArtifactError::Budget => Self(StatusCode::CONFLICT, "BUDGET_EXCEEDED"),
             ArtifactError::Database(ref e)
@@ -469,7 +476,7 @@ impl IntoResponse for Error {
                 code: self.1.into(),
                 message: self.1.into(),
                 request_id: id(),
-                retry_class: if self.1 == "OPEN_JOB_LIMIT" {
+                retry_class: if matches!(self.1, "OPEN_JOB_LIMIT" | "UPLOAD_ADMISSION_LIMIT") {
                     "backoff"
                 } else if self.0 == StatusCode::UNAUTHORIZED {
                     "after_reauth"
@@ -494,6 +501,21 @@ fn original_key(headers: &HeaderMap, upload: &str) -> Result<(), Error> {
     }
     Ok(())
 }
+async fn upload_capacity(
+    State(api): State<Api>,
+    Path(owner): Path<String>,
+    headers: HeaderMap,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    if query.is_some_and(|q| !q.is_empty()) || !orange_protocol::valid_id(&owner) {
+        return Err(ArtifactError::Invalid.into());
+    }
+    Ok(private(
+        Json(api.store.upload_capacity(&actor, &owner).await?).into_response(),
+    ))
+}
+
 async fn create(
     State(api): State<Api>,
     Path(owner): Path<String>,
