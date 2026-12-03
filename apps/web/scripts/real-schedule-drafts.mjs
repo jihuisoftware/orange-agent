@@ -27,6 +27,7 @@ try{
    if(reply.status()!==200)throw Error('Forecast response '+reply.status());
    const response=await reply.json();
    if(response.owner_id!==owner||response.schedule_id!==id||response.upcoming.length!==5)throw Error('Misbound saved draft forecast');
+   if(owner===f.owner&&response.time_zone!=='Asia/Tokyo')throw Error('Expected canonical IANA name for the saved mixed-case rule');
    const expected=createHash('sha256').update('orange-request-v1\0schedule.calendar-occurrence.v1\0'+JSON.stringify([owner,id,response.upcoming[0].slot.scheduled_utc])).digest('hex');
    await expect(area.locator('time')).toHaveCount(5);
    await area.getByText('触发编号',{exact:true}).first().click();
@@ -73,7 +74,7 @@ try{
  }else{
  const doc=await page.goto('/schedules/calendar');
  if(!doc||createHash('sha256').update(await doc.body()).digest('hex')!==f.index_sha256)throw Error('Static release mismatch');
- await page.getByLabel('IANA 时区').fill('Asia/Tokyo');
+ await page.getByLabel('IANA 时区').fill('asia/tokyo');
  await page.getByRole('button',{name:'计算预览'}).click();
  await page.getByRole('link',{name:'使用这条规则起草'}).click();
  async function change(p,op,expected,act){
@@ -86,7 +87,7 @@ try{
   await page.getByRole('button',{name:'新建草稿'}).click();
   const host=page.getByLabel('拟用执行端编号');
   await host.fill(team?'team-requested-host':'my-requested-host');
-  if(!team)await expect(page.getByLabel('IANA 时区')).toHaveValue('Asia/Tokyo');
+  if(!team)await expect(page.getByLabel('IANA 时区')).toHaveValue('asia/tokyo');
   await page.getByLabel('资源编号（每行一个）').fill('ref-b\nref-a');
   const created=await change(page,'PUT',200,()=>page.getByRole('button',{name:'保存草稿'}).click());
   if(created.applied_revision!=='1'||created.applied_state!=='draft')throw Error('Invalid create receipt');
@@ -122,6 +123,6 @@ try{
    await versions(page,owner,created.schedule_id,2);
   }
  }
- console.log(JSON.stringify({draft_index:f.index_sha256,personal_reopened:true,team_reopened:true,cancelled:true,conflicting_edit_denied:true,stable_forecast:true,version_history:true}));
+ console.log(JSON.stringify({draft_index:f.index_sha256,personal_reopened:true,team_reopened:true,cancelled:true,conflicting_edit_denied:true,stable_forecast:true,version_history:true,canonical_saved_zone:true}));
  }
 }finally{await browser?.close();await server.close();}

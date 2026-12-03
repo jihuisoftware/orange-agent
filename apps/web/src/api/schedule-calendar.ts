@@ -19,6 +19,9 @@ export interface PreviewCalendar {
 }
 export interface Slot {scheduled_utc:string;local_time:string;utc_offset_seconds:number;first_of_fold:boolean}
 export interface CalendarPreview {time_zone:string;tzdb_version:string;catch_up:Slot|null;upcoming:Slot[]}
+export function sameCalendarZone(canonical:string,requested?:string){
+ return canonical.toLowerCase()===(requested??'Asia/Shanghai').toLowerCase();
+}
 const ajv=new Ajv2020({strict:false});ajv.addSchema(schema);
 const validatesRequest=ajv.compile<PreviewCalendar>({$ref:schema.$id+'#/$defs/PreviewCalendar'});
 const validatesResponse=ajv.compile<CalendarPreview>({$ref:schema.$id+'#/$defs/CalendarPreview'});
@@ -35,7 +38,7 @@ export class CalendarClient extends UserClient {
     const response=await this.call('/api/v1/agent/schedules/preview-calendar',{method:'POST',signal,
       headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token,'Idempotency-Key':crypto.randomUUID()},body:JSON.stringify(request)});
     const fail=()=>new ApiFailure(200,'UNCONFIRMED_RESPONSE');
-    if(!validatesResponse(response)||response.time_zone.toLowerCase()!==(request.rule.time_zone??'Asia/Shanghai').toLowerCase()||
+    if(!validatesResponse(response)||!sameCalendarZone(response.time_zone,request.rule.time_zone)||
        response.upcoming.length!==request.limit)throw fail();
     function slotInstant(slot:Slot){
       const scheduled=utc(slot.scheduled_utc), local=utc(slot.local_time+'Z');

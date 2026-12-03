@@ -64,3 +64,13 @@ it('binds the history page to retained revisions and rejects private identifiers
  const migrated={...page,first_retained_revision:'2',earlier_versions_unavailable:true,next_cursor:null,versions:[{...version,capture:'migration_head'}]};
  await expect(new DraftClient(fixture(migrated)).versions(session,'owner',schedule,3,null,signal)).resolves.toEqual(migrated);
 });
+
+it('accepts the canonical IANA spelling of the same saved zone and rejects an unrelated zone',async()=>{
+ const d={...view,state:'draft' as const,spec:{...spec,calendar:{...spec.calendar,time_zone:'asia/shanghai'}}};
+ const ref='2025-10-30T00:00:00Z',utc='2025-10-31T01:00:00Z';
+ const id=createHash('sha256').update('orange-request-v1\0schedule.calendar-occurrence.v1\0'+JSON.stringify(['owner',schedule,utc])).digest('hex');
+ const response={owner_id:'owner',creator_id:'u',schedule_id:schedule,revision:'1',as_of_utc:ref,time_zone:'Asia/Shanghai',tzdb_version:'2026e',
+    upcoming:[{occurrence_id:id,slot:{scheduled_utc:utc,local_time:'2025-10-31T09:00:00',utc_offset_seconds:28800,first_of_fold:false}}]};
+ await expect(new DraftClient(fixture(response)).forecast(session,d,ref,1,signal)).resolves.toEqual(response);
+ await expect(new DraftClient(fixture({...response,time_zone:'Asia/Tokyo'})).forecast(session,d,ref,1,signal)).rejects.toThrow();
+});

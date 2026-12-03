@@ -2,7 +2,7 @@ import {Ajv2020} from 'ajv/dist/2020.js';
 import schema from '../../../../docs/contracts/schedule-drafts.schema.json' with {type:'json'};
 import {ApiFailure,UserClient} from './client';
 import type {UserSession} from './contracts';
-import type {CalendarRule,Slot} from './schedule-calendar';
+import {sameCalendarZone,type CalendarRule,type Slot} from './schedule-calendar';
 
 export interface TemplatePin{id:string;version:string;digest:string}
 export interface ScheduleTemplate{pin:TemplatePin;name:string;scenario:string}
@@ -82,7 +82,7 @@ export class DraftClient extends UserClient{
   const params=new URLSearchParams({revision:draft.revision,as_of_utc:asOf,limit:String(limit)});
   const value=await this.call(base(owner)+'/'+id+'/forecast?'+params,{signal});
   if(!isForecast(value)||value.owner_id!==owner||value.creator_id!==session.user_id||value.schedule_id!==id||
-    value.revision!==draft.revision||value.as_of_utc!==asOf||value.time_zone!==(draft.spec.calendar.time_zone??'Asia/Shanghai')||value.upcoming.length>limit)throw fail();
+    value.revision!==draft.revision||value.as_of_utc!==asOf||!sameCalendarZone(value.time_zone,draft.spec.calendar.time_zone)||value.upcoming.length>limit)throw fail();
   let previous=asOf;
   for(const {occurrence_id,slot} of value.upcoming){
    if(!validForecastReference(slot.scheduled_utc)||slot.scheduled_utc<=previous||occurrence_id!==await scopedDigest('schedule.calendar-occurrence.v1',[owner,id,slot.scheduled_utc]))throw fail();
