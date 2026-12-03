@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orange:local-schedule-execution:v1",
+  "$defs": {
+    "ActivationReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schedule_id",
+        "grant_id",
+        "activation_id",
+        "model_connection_id",
+        "activated_unix"
+      ],
+      "properties": {
+        "schedule_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "activation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "model_connection_id": {
+          "type": "string",
+          "pattern": "^local-[a-f0-9]{64}$"
+        },
+        "activated_unix": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        }
+      }
+    },
+    "OccurrenceReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "occurrence_id",
+        "scheduled_utc",
+        "run_id",
+        "skip_reason"
+      ],
+      "properties": {
+        "occurrence_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "scheduled_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^auto-[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skip_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto_in_flight",
+                "manual_priority"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "pattern": "^auto-[a-f0-9]{64}$"
+            },
+            "skip_reason": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "run_id": {
+              "type": "null"
+            },
+            "skip_reason": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "ScheduleTick": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "occurrence",
+        "runnable_run_id",
+        "reconciliation_required"
+      ],
+      "properties": {
+        "occurrence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OccurrenceReceipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "runnable_run_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^auto-[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reconciliation_required": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

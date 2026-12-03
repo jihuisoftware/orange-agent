@@ -71,3 +71,13 @@ schema 39 会为已有 v38 关系补录根与深度。旧树超过上限时保�
 先用 `workspace-consent REQUEST_KEY` 绑定私有配置里选定的真实目录，再用回执里的工作区编号、版本和环境标识配置后续请求。`schedule-consent` 从标准输入接收 [SummaryConsent](../contracts/json-schema/local-schedule-consent.v1.json)。`schedule-consent-status SCHEDULE GRANT` 读取元数据，`schedule-consent-preview SCHEDULE GRANT LIMIT` 核对当前工作区与模型后列出授权有效期内的时点。`schedule-consent-withdraw SCHEDULE GRANT` 只撤销指定授权；旧编号不会撤销后来的替换授权。
 
 替换、撤销、工作区撤权、模板启用修订变化和已观察到的到期会清除本地授权保存的输入，只保留授权回执。失败的替换在同一个 SQLite 事务中回滚。上述命令用于授权与核对，不会物化 Occurrence、启动模型或调用工具。
+
+### 按真实本机时钟执行摘要
+
+schema 41 将授权和启动分开。升级前已存在的本机授权不会自动启动。配置本地模型宿主的私有 Unix socket 后，用 `schedule-activate SCHEDULE GRANT ACTIVATION` 确认本地进程的模型别名、权重摘要、后端摘要、上下文和新激活编号。激活只从当前时点向后生效。接口当前只支持本机自供 CPU、无工具的官方文本摘要和零平台费用。
+
+`schedule-tick SCHEDULE GRANT ACTIVATION` 按本机实际时钟检查一次，并在该时点到达时执行同一受控 Runtime 的单次摘要。要持续运行，可启动 `python3.12 scripts/watch-local-summary.py --cli <local-agent 可执行文件> --config <私有配置文件> --schedule <编号> --grant <授权编号> --activation <激活编号>`。前台监视器在两次轮询之间释放日志所有权。没有持续运行的宿主时，只读摘要在恢复后最多补最近一小时中的最后一个时点。在已有手动工作或其他自动 Run 占用名额时，重叠触发会留下跳过回执。
+
+一个所有者最多关联一个未结自动 Run，结果未知的调用继续占用名额。Run 和其触发回执在同一 SQLite 事务中创建。已结束的时点不会因再次轮询或进程重开而重复派发。`schedule-latest SCHEDULE ACTIVATION` 只读打开已关闭的日志，可核对最后一条 Run 或跳过回执。工作区、模板、模型身份和有效期在派发前重新检查。撤销授权会停止后续触发并删除授权输入，已有 Run 的历史按原工作区权限读取。
+
+`scripts/check-checkpoint-release.py --small-model --scheduled-summary` 会从固定源码归档构建 CLI 与模型宿主，用真实 0.5B 模型等待 UTC 分钟边界，并核对一次推理、零工具效果、撤销和重启。[激活及触发回执契约](../contracts/json-schema/local-schedule-execution.v1.json)

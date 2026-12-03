@@ -238,6 +238,12 @@ enum StartBinding<'a> {
         i64,
         Option<&'a str>,
     ),
+    Scheduled(
+        &'a crate::skills::SkillPin,
+        &'a crate::skills::SkillTemplate,
+        i64,
+        &'a crate::schedules::ScheduleAdmission,
+    ),
     Fork(&'a ForkOrigin),
 }
 
@@ -408,6 +414,33 @@ impl Journal {
             StartBinding::Skill(pin, &template, revision, verbatim),
         )
     }
+    pub(crate) fn start_scheduled_summary(
+        &mut self,
+        config: &RunConfig,
+        access: &WorkspaceGrant,
+        claim: &crate::schedules::ScheduleAdmission,
+        input: String,
+        pin: &crate::skills::SkillPin,
+        expected: i64,
+    ) -> Result<RunView, EngineError> {
+        let (template, revision) = self.resolve_skill(&config.owner, pin)?;
+        if revision != expected
+            || template.id != "orange.text-summary"
+            || !template.tools.is_empty()
+        {
+            return Err(EngineError::Forbidden);
+        }
+        let messages = template.messages(input)?;
+        self.start_agent_protocol(
+            config,
+            messages,
+            AgentAuthority::read(access),
+            false,
+            1,
+            StartBinding::Scheduled(pin, &template, revision, claim),
+        )
+    }
+
     fn start_agent_protocol(
         &mut self,
         config: &RunConfig,
@@ -417,12 +450,15 @@ impl Journal {
         memory_read_version: u8,
         binding: StartBinding<'_>,
     ) -> Result<RunView, EngineError> {
-        let (skill, verbatim, fork) = match binding {
-            StartBinding::Plain => (None, None, None),
+        let (skill, verbatim, fork, scheduled) = match binding {
+            StartBinding::Plain => (None, None, None, None),
             StartBinding::Skill(pin, template, revision, path) => {
-                (Some((pin, template, revision)), path, None)
+                (Some((pin, template, revision)), path, None, None)
             }
-            StartBinding::Fork(origin) => (None, None, Some(origin)),
+            StartBinding::Fork(origin) => (None, None, Some(origin), None),
+            StartBinding::Scheduled(pin, template, revision, claim) => {
+                (Some((pin, template, revision)), None, None, Some(claim))
+            }
         };
         if !matches!(memory_read_version, 1 | 2)
             || (memory_read_version == 2 && authority.memories.is_empty())
@@ -539,6 +575,14 @@ impl Journal {
             Some(origin) => digest("run-config-fork-v1", &(&config_digest, origin))?,
             None => config_digest,
         };
+        let config_digest = if let Some(claim) = scheduled {
+            digest(
+                "run-config-local-schedule.v1",
+                &(&config_digest, &claim.occurrence_id, &claim.activation_id),
+            )?
+        } else {
+            config_digest
+        };
         let mut request = make_request_mode(
             config,
             "validation",
@@ -574,6 +618,9 @@ impl Journal {
             .optional()?;
         if let Some(origin) = fork {
             forks::authorize(&tx, config, origin, grant, old.is_some())?;
+        }
+        if scheduled.is_some() && old.is_some() {
+            return Err(JournalError::Conflict.into());
         }
         if let Some(old) = old {
             if skill.is_some()
@@ -670,6 +717,9 @@ impl Journal {
             "INSERT INTO events(run_id,kind) VALUES(?,'run.started')",
             [&config.run_id],
         )?;
+        if let Some(claim) = scheduled {
+            claim.link(&tx, config)?;
+        }
         if let Some(origin) = fork {
             forks::record(&tx, config, origin)?;
         }
@@ -1081,7 +1131,38 @@ impl Journal {
         run: &str,
         authority: creation::Authority<'_>,
         gateway: &G,
+        cancellation: watch::Receiver<bool>,
+    ) -> Result<RunView, EngineError> {
+        self.advance_agent_bound(owner, run, authority, gateway, cancellation, None)
+            .await
+    }
+    pub(crate) async fn advance_scheduled_summary<G: ModelGateway>(
+        &mut self,
+        owner: &str,
+        run: &str,
+        grant: &WorkspaceGrant,
+        model_key: &str,
+        gateway: &G,
+        cancellation: watch::Receiver<bool>,
+    ) -> Result<RunView, EngineError> {
+        self.advance_agent_bound(
+            owner,
+            run,
+            AgentAuthority::read(grant),
+            gateway,
+            cancellation,
+            Some(model_key),
+        )
+        .await
+    }
+    async fn advance_agent_bound<G: ModelGateway>(
+        &mut self,
+        owner: &str,
+        run: &str,
+        authority: creation::Authority<'_>,
+        gateway: &G,
         mut cancellation: watch::Receiver<bool>,
+        schedule_model: Option<&str>,
     ) -> Result<RunView, EngineError> {
         let grant = authority.read;
         let stored = self.stored_run(owner, run)?;
@@ -1110,6 +1191,7 @@ impl Journal {
             }
             return Ok(view);
         }
+        self.check_schedule_dispatch(owner, run, grant, schedule_model)?;
         self.check_memory_bindings(&stored, authority.memories)?;
         self.check_creation_binding(&stored, grant, authority.create)?;
         self.check_edit_binding(&stored, grant, authority.edit)?;

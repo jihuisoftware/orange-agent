@@ -318,5 +318,8 @@ impl Journal {
     }
 }
 
+mod dispatch;
+pub use dispatch::{ActivatedRun, ActivationReceipt, OccurrenceReceipt, ScheduleTick};
+pub(crate) use dispatch::{ScheduleAdmission, dispatch_preflight, latest};
 #[cfg(test)]
 mod tests;

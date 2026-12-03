@@ -23,14 +23,15 @@ struct HostProfile {
 /// A qualified template may use only the private process registered by the model host.
 /// The key is read before this check so a concurrently replaced instance cannot inherit a new key.
 #[cfg(unix)]
-pub(super) fn check(
+fn read_cpu(
     key: &Path,
     socket: Option<&Path>,
     model_version: &str,
     context: u32,
-) -> Result<(), Box<dyn std::error::Error>> {
+    require_private_ipc: bool,
+) -> Result<(orange_protocol::local_model::LocalModelIdentity, u64), Box<dyn std::error::Error>> {
     use orange_model_runtime::supervisor::ProcessRecord;
-    use orange_protocol::local_model::{LocalModelIdentity, local_7b_pin};
+    use orange_protocol::local_model::LocalModelIdentity;
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
     let rejected = "qualified model process mismatch";
     let root = key.parent().ok_or(rejected)?;
@@ -49,6 +50,12 @@ pub(super) fn check(
         .socket_directory
         .as_ref()
         .unwrap_or(&profile.runtime_directory);
+    let ipc_meta = std::fs::symlink_metadata(ipc)?;
+    if require_private_ipc
+        && (!ipc.is_absolute() || !ipc_meta.is_dir() || ipc_meta.permissions().mode() & 0o077 != 0)
+    {
+        return Err(rejected.into());
+    }
     let socket_meta = std::fs::symlink_metadata(socket)?;
     let facts = LocalModelIdentity {
         alias: profile.model_version,
@@ -69,12 +76,41 @@ pub(super) fn check(
         || live.model_sha256 != facts.model_sha256
         || live.executable_sha256 != facts.executable_sha256
         || facts.context_tokens != context
-        || !facts.matches_local_7b().map_err(|_| rejected)?
-        || profile.model_bytes != local_7b_pin().map_err(|_| rejected)?.bytes
+        || profile.model_bytes == 0
     {
         return Err(rejected.into());
     }
     facts.connection_id().map_err(|_| rejected)?;
+    Ok((facts, profile.model_bytes))
+}
+
+#[cfg(unix)]
+pub(super) fn observed_cpu(
+    key: &Path,
+    socket: Option<&Path>,
+    model_version: &str,
+    context: u32,
+) -> Result<(orange_protocol::local_model::LocalModelIdentity, u64), Box<dyn std::error::Error>> {
+    read_cpu(key, socket, model_version, context, true)
+}
+
+#[cfg(unix)]
+pub(super) fn check(
+    key: &Path,
+    socket: Option<&Path>,
+    model_version: &str,
+    context: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (facts, bytes) = read_cpu(key, socket, model_version, context, false)?;
+    let rejected = "qualified model process mismatch";
+    if !facts.matches_local_7b().map_err(|_| rejected)?
+        || bytes
+            != orange_protocol::local_model::local_7b_pin()
+                .map_err(|_| rejected)?
+                .bytes
+    {
+        return Err(rejected.into());
+    }
     Ok(())
 }
 

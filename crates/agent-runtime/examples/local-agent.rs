@@ -212,6 +212,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "checkpoint-head" | "fork-family" => 3,
         "workspace-consent" => 4,
         "schedule-consent" => 3,
+        "schedule-activate" | "schedule-tick" => 6,
+        "schedule-latest" => 5,
         "schedule-consent-status" | "schedule-consent-withdraw" => 5,
         "schedule-consent-preview" => 6,
         "checkpoint-get" => 4,
@@ -237,6 +239,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let config: Config = serde_json::from_slice(&private_read(Path::new(&args[1]))?)?;
+    if command == "schedule-latest" {
+        let journal = orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)?;
+        let receipt = journal.latest_local_occurrence(&config.run.owner, &args[3], &args[4])?;
+        println!("{}", serde_json::to_string(&receipt)?);
+        return Ok(());
+    }
     if matches!(
         command,
         "schedule-consent-status" | "schedule-consent-withdraw"
@@ -470,6 +478,88 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             grant.environment()
         )
         .into());
+    }
+    if matches!(command, "schedule-activate" | "schedule-tick") {
+        #[cfg(unix)]
+        {
+            if config.model_endpoint.is_some()
+                || config.creation_consent_id.is_some()
+                || config.editing_consent_id.is_some()
+                || config.verbatim_read_path.is_some()
+            {
+                return Err("scheduled summaries require the registered private local model and read-only workspace".into());
+            }
+            let socket = config
+                .model_socket
+                .as_deref()
+                .ok_or("private model socket required")?;
+            let key = String::from_utf8(private_read(&config.model_key_file)?)?;
+            let (facts, _) = verified_model::observed_cpu(
+                &config.model_key_file,
+                Some(socket),
+                &config.run.model_version,
+                config.context_tokens,
+            )?;
+            let client = LlamaClient::private_socket(
+                socket,
+                key.trim().into(),
+                facts.alias.clone(),
+                facts.context_tokens,
+            )?;
+            client.health().await?;
+            let mut journal = Journal::open(&config.journal)?;
+            if command == "schedule-activate" {
+                let receipt = journal.activate_local_summary(
+                    &config.run.owner,
+                    &args[3],
+                    &args[4],
+                    &args[5],
+                    &grant,
+                    &facts,
+                )?;
+                println!("{}", serde_json::to_string(&receipt)?);
+            } else {
+                let tick = journal.tick_local_summary(
+                    &config.run.owner,
+                    &args[3],
+                    &args[4],
+                    &args[5],
+                    &grant,
+                    &facts,
+                )?;
+                let mut phase = None;
+                if let Some(run) = tick.runnable_run_id.as_deref() {
+                    let model = LocalModel(client.with_protocol(config.model_protocol));
+                    let (stop, rx) = watch::channel(false);
+                    let interrupt = tokio::spawn(async move {
+                        let _ = tokio::signal::ctrl_c().await;
+                        let _ = stop.send(true);
+                    });
+                    let result = journal
+                        .advance_local_summary(
+                            &config.run.owner,
+                            orange_agent_runtime::schedules::ActivatedRun {
+                                activation_id: &args[5],
+                                run_id: run,
+                            },
+                            &grant,
+                            &facts,
+                            &model,
+                            rx,
+                        )
+                        .await;
+                    interrupt.abort();
+                    phase = Some(result?.phase);
+                }
+                println!(
+                    "{}",
+                    serde_json::to_string(&serde_json::json!({"tick":tick,"phase":phase}))?
+                );
+            }
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        return Err("registered private model transport unavailable on this target".into());
     }
     if command == "workspace-consent" {
         let mut journal = Journal::open(&config.journal)?;

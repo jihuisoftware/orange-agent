@@ -312,3 +312,5 @@ fn failed_replacement_restores_the_previous_private_input_and_validates_the_wire
     assert_eq!(f.grant().unwrap().revision, 2);
     assert_eq!(f.inputs(), 1);
 }
+
+mod dispatch;

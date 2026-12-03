@@ -28,6 +28,8 @@ def verify_current_journal(db):
         required.update({("table","runtime_fork_positions"),("table","runtime_fork_fences"),("view","runtime_fork_capacity"),("trigger","propagate_fork_revocation")})
     if expected >=40:
         required.update({("table","local_schedule_consents"),("table","local_schedule_heads"),("table","local_schedule_inputs"),("trigger","local_schedule_scrub")})
+    if expected>=41:
+        required.update({("table","local_schedule_activations"),("table","local_schedule_occurrences"),("trigger","validate_local_occurrence"),("view","local_schedule_in_flight")})
     objects = set(db.execute("SELECT type, name FROM sqlite_schema"))
     assert required <= objects, required - objects
     return actual
