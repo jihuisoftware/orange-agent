@@ -178,6 +178,64 @@ async fn lock_quota(tx: &mut Transaction<'_, Postgres>, owner: &str) -> Result<i
         .await
         .map_err(db)
 }
+const ELIGIBLE_HOST_FOR_UPDATE: &str = include_str!("eligible_cloud_host.sql");
+const UNLOCKED_ELIGIBLE_HOST: &str =
+    concat!(include_str!("eligible_cloud_host.sql"), " SKIP LOCKED");
+
+async fn reserve_host_row(
+    tx: &mut Transaction<'_, Postgres>,
+    needs_model: bool,
+) -> Result<String, UserApiError> {
+    if let Some(host) = sqlx::query_scalar(UNLOCKED_ELIGIBLE_HOST)
+        .bind(PROFILE)
+        .bind(needs_model)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(db)?
+    {
+        return Ok(host);
+    }
+    // A healthy Host renews its lease by updating this row. SKIP LOCKED alone
+    // cannot distinguish that short update from a pool with no eligible Host.
+    let previous_ms: i32 =
+        sqlx::query_scalar("SELECT setting::int FROM pg_settings WHERE name='lock_timeout'")
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(db)?;
+    let shorten = previous_ms == 0 || previous_ms > 750;
+    if shorten {
+        sqlx::query("SET LOCAL lock_timeout='750ms'")
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+    }
+    let selected = sqlx::query_scalar(ELIGIBLE_HOST_FOR_UPDATE)
+        .bind(PROFILE)
+        .bind(needs_model)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(|e| {
+            if e.as_database_error()
+                .and_then(|error| error.code())
+                .as_deref()
+                == Some("55P03")
+            {
+                busy()
+            } else {
+                db(e)
+            }
+        })?
+        .ok_or_else(busy)?;
+    if shorten {
+        sqlx::query("SELECT set_config('lock_timeout',$1,true)")
+            .bind(format!("{previous_ms}ms"))
+            .execute(&mut **tx)
+            .await
+            .map_err(db)?;
+    }
+    Ok(selected)
+}
+
 pub(super) async fn create(
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
@@ -254,11 +312,7 @@ pub(super) async fn create(
                 "WORKSPACE_QUOTA_EXCEEDED",
             ));
         }
-        let host:String=sqlx::query_scalar("SELECT host_instance_id FROM cloud_pool_hosts h WHERE enabled AND input_protocol_version=1 AND accepting AND profile_id=$1 AND (NOT $2 OR runstore_version=1)
-            AND live_until>clock_timestamp() AND credential_expires_at>clock_timestamp()
-            AND (SELECT count(*) FROM cloud_workspaces w WHERE w.host_instance_id=h.host_instance_id AND w.status!='deleted')<max_workspaces
-            ORDER BY host_instance_id LIMIT 1 FOR UPDATE SKIP LOCKED")
-            .bind(PROFILE).bind(c.model.is_some()).fetch_optional(&mut **tx).await.map_err(db)?.ok_or_else(busy)?;
+        let host = reserve_host_row(tx, c.model.is_some()).await?;
         // Re-read capacity after acquiring the host lock: the selector may have
         // used an earlier read-committed snapshot than a concurrent admission.
         let available:bool=sqlx::query_scalar("SELECT enabled AND input_protocol_version=1 AND accepting AND live_until>clock_timestamp() AND credential_expires_at>clock_timestamp() AND
