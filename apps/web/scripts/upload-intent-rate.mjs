@@ -6,7 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 export async function exerciseUploadRate(page,fixture,origin){
   await page.goto('/tasks');
   await page.getByText('核对已存图像',{exact:true}).click();
-  const uploadId=randomUUID(),path='/api/v1/owners/'+encodeURIComponent(fixture.alice)+'/uploads';
+  const uploadId=randomUUID(),path='/api/v1/owners/'+encodeURIComponent(fixture.rate_user)+'/uploads';
   await page.getByLabel('图像上传记录 ID').fill(uploadId);
   const png=readFileSync(fixture.png);
   expect(createHash('sha256').update(png).digest('hex')).toBe(fixture.png_sha256);
@@ -37,7 +37,9 @@ export async function exerciseUploadRate(page,fixture,origin){
   await expect(page.getByText('新建上传申请过于频繁。请至少等待 5 秒，使用同一上传编号和原文件重试。',{exact:true})).toBeVisible();
   await expect(page.getByLabel('图像上传记录 ID')).toHaveValue(uploadId);
   await delay(wait*1000);
-  const ok=await submit();expect(ok.status()).toBe(200);
+  const [ok,write]=await Promise.all([submit(),page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname===path+'/'+uploadId+'/content')]);
+  expect(ok.status()).toBe(200);
+  if(write.status()!==200)throw Error('Original PNG transfer failed with HTTP '+write.status()+' '+(await write.json()).code);
   const receipt=await ok.json();expect(receipt.upload_id).toBe(uploadId);
   const facts=page.getByLabel('图像校验结果');
   await expect(facts).toContainText(receipt.version_id);await expect(facts).toContainText(fixture.png_sha256);

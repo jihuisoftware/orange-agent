@@ -43,7 +43,7 @@ try{
  if((await b.request.get(usage)).status()!==403)throw Error('Withdrawn upload permission still readable');
  if(f.user_csrf){
    const {exerciseUploadRate}=await import('./upload-intent-rate.mjs');
-   console.log(JSON.stringify({upload_rate_ui:await exerciseUploadRate(a,f,origin)}));
+   console.log(JSON.stringify({upload_rate_ui:await exerciseUploadRate(await pageFor(f.rate_cookie),f,origin)}));
  }
  console.log(JSON.stringify({upload_index:f.index_sha256,own_count:true,other_counts_hidden:true,revoked_hidden:true}));
 }finally{await browser?.close();await server.close();}
