@@ -105,8 +105,9 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
     if (!_open || _busy || _endpoint == null || _keyText.text.isEmpty) return;
     final prior = _budgets;
     if (root != null &&
-        (prior == null || !prior.data.any((item) => item.rootBudgetId == root)))
+        (prior == null || !prior.data.any((item) => item.rootBudgetId == root))) {
       return;
+    }
     _refreshClosure?.cancel();
     final priorCursor = _cursor;
     final ticket = ++_generation;
