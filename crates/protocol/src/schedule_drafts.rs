@@ -84,6 +84,26 @@ pub struct DraftForecast {
     pub upcoming: Vec<ForecastOccurrence>,
 }
 
+/// Values supplied to the pure local calendar evaluator. A namespace is never proof of authority.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForecastCalendar {
+    pub owner_id: String,
+    pub schedule_id: String,
+    pub rule: CalendarRule,
+    pub as_of_utc: String,
+    pub limit: u8,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForecastSlots {
+    pub owner_id: String,
+    pub schedule_id: String,
+    pub as_of_utc: String,
+    pub time_zone: String,
+    pub tzdb_version: String,
+    pub upcoming: Vec<ForecastOccurrence>,
+}
 /// Audit projection. Requested host, resource and budget identifiers are not retained in historical reviews.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

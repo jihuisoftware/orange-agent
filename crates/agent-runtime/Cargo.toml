@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+jiff = { version = "=0.2.39", default-features = false, features = ["std"] }
+jiff-tzdb = "=0.1.9"
 orange-domain.workspace = true
 orange-protocol.workspace = true
 rusqlite.workspace = true

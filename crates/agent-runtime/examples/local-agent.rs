@@ -186,6 +186,26 @@ fn private_read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if let [_, mode] = args.as_slice()
+        && matches!(mode.as_str(), "calendar-preview" | "calendar-forecast")
+    {
+        let mut bytes = Vec::new();
+        std::io::stdin().take(16385).read_to_end(&mut bytes)?;
+        if bytes.len() > 16384 {
+            return Err("calendar input exceeds limit".into());
+        }
+        let output = if mode == "calendar-preview" {
+            serde_json::to_string(&orange_agent_runtime::calendar::preview(
+                &serde_json::from_slice(&bytes)?,
+            )?)?
+        } else {
+            serde_json::to_string(&orange_agent_runtime::calendar::forecast(
+                serde_json::from_slice(&bytes)?,
+            )?)?
+        };
+        println!("{output}");
+        return Ok(());
+    }
     let command=args.get(2).map(String::as_str).ok_or("usage: local-agent PRIVATE_CONFIG COMMAND; editing requires separate authorize-edit, preview-edit and approve-edit")?;
     let checked_step = command == "step-from-checkpoint";
     let expected = match command {

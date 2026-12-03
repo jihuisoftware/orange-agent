@@ -29,6 +29,7 @@ def main():
     cli.add_argument("--bin-directory",type=Path,help="Source binaries; otherwise verify and extract the package for this commit")
     cli.add_argument("--web-repo",type=Path)
     cli.add_argument("--static-site",type=Path)
+    cli.add_argument("--local-agent",type=Path,help="Compare every reviewed local Runtime CLI response with the authenticated User API")
     args=cli.parse_args()
     if args.static_site and not args.web_repo:cli.error("--static-site requires --web-repo")
     private=args.environment.resolve(strict=True)
@@ -70,6 +71,14 @@ def main():
                 code,meta,raw=request(service,ROUTE,"POST",headers if h is None else h,payload)
                 assert code==status and meta["cache-control"]=="no-store",(code,status,raw[:256])
                 return json.loads(raw)
+            local_cases=0
+            if args.local_agent:
+                from calendar_interop import local_calendar
+                vectors=json.loads((ROOT/"contracts/fixtures/calendar-interop.v1.json").read_bytes())
+                local=local_calendar(args.local_agent,vectors)
+                for case,observed in zip(vectors["cases"],local,strict=True):
+                    assert call(case["preview"])==observed,case["name"]
+                local_cases=len(local)
             fold=call(body);assert call(body)==fold
             assert fold["upcoming"]==[
                 dict(local_time="2025-11-02T01:30:00",scheduled_utc="2025-11-02T05:30:00Z",utc_offset_seconds=-14400,first_of_fold=True),
@@ -99,6 +108,7 @@ def main():
             sql(f"UPDATE user_sessions SET revoked=true WHERE session_id='{session}'")
             call(body,401)
             assert before==sql(count)
+        if args.local_agent:print(json.dumps(dict(local_api_parity=local_cases,pinned_tzdb=fold["tzdb_version"],model_launched=False)),flush=True)
         print(json.dumps(dict(tzdb=fold["tzdb_version"],gap_skipped=True,fold_once=True,rollback_after_watermark=True,latest_read_only_catchup=True,
                               jobs_runs_ledger_outbox_unchanged=True,browser=bool(args.web_repo))),flush=True)
 

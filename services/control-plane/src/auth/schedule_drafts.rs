@@ -1,8 +1,8 @@
 use super::*;
 use crate::auth::users::UserSessionGuard;
 use orange_protocol::schedule_drafts::{
-    CancelDraft, DraftForecast, DraftPage, DraftReceipt, DraftView, ExecutorRef,
-    ForecastOccurrence, SaveDraft, ScheduleSpec,
+    CancelDraft, DraftForecast, DraftPage, DraftReceipt, DraftView, ExecutorRef, ForecastCalendar,
+    SaveDraft, ScheduleSpec,
 };
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgRow};
@@ -159,7 +159,6 @@ pub(super) async fn forecast(
     Path((owner, schedule)): Path<(String, String)>,
     query: Result<Query<ForecastQuery>, QueryRejection>,
 ) -> Result<Json<DraftForecast>, UserApiError> {
-    use orange_protocol::schedule_calendar::{PreviewCalendar, PreviewEffect};
     let (mut guard, _) = scope(&identity, &headers, &owner, false).await?;
     let view = owned_draft(&mut guard, &owner, &schedule).await?;
     let Query(params) = query.map_err(|_| invalid())?;
@@ -170,33 +169,23 @@ pub(super) async fn forecast(
     if view.revision != params.revision {
         return Err(conflict());
     }
-    let request = PreviewCalendar {
+    let slots = crate::schedule_calendar::forecast(ForecastCalendar {
+        owner_id: owner,
+        schedule_id: schedule,
         rule: view.spec.calendar,
         as_of_utc: params.as_of_utc,
-        processed_through_utc: None,
-        effect: PreviewEffect::ReadOnly,
         limit: params.limit.unwrap_or(5),
-    };
-    let result = crate::schedule_calendar::preview(&request).map_err(|_| invalid())?;
-    let mut upcoming = Vec::with_capacity(result.upcoming.len());
-    for slot in result.upcoming {
-        let occurrence_id =
-            crate::schedule_calendar::occurrence_id(&owner, &schedule, &slot.scheduled_utc)
-                .map_err(|_| AuthError::Unavailable)?;
-        upcoming.push(ForecastOccurrence {
-            occurrence_id,
-            slot,
-        });
-    }
+    })
+    .map_err(|_| invalid())?;
     let response = DraftForecast {
-        owner_id: owner,
+        owner_id: slots.owner_id,
         creator_id: view.creator_id,
-        schedule_id: schedule,
+        schedule_id: slots.schedule_id,
         revision: view.revision,
-        as_of_utc: request.as_of_utc,
-        time_zone: result.time_zone,
-        tzdb_version: result.tzdb_version,
-        upcoming,
+        as_of_utc: slots.as_of_utc,
+        time_zone: slots.time_zone,
+        tzdb_version: slots.tzdb_version,
+        upcoming: slots.upcoming,
     };
     guard.finish().await?;
     Ok(Json(response))

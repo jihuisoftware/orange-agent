@@ -1,5 +1,6 @@
 //! Durable local operation boundary and controlled, local-only model/tool host.
 pub mod agent_request;
+pub mod calendar;
 pub mod catalog;
 pub mod checkpoints;
 mod effect_guard;

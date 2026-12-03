@@ -100,8 +100,6 @@ http-body = "=1.1.0"
 hyper = { version = "=1.12.0", features = ["server","http1","http2"] }
 hyper-util = { version = "=0.1.21", features = ["server-auto","server-graceful","tokio"] }
 tower.workspace = true
-jiff = { version = "=0.2.39", default-features = false, features = ["std"] }
-jiff-tzdb = "=0.1.9"
 ring = "=0.17.14"
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true

@@ -163,7 +163,7 @@ def main():
                 if readonly:
                     assert marker==dict(draft_index=f["index_sha256"],viewer_has_content=True,viewer_has_write=False,viewer_forecast=True,viewer_history=True)
                 else:
-                    assert marker==dict(draft_index=f["index_sha256"],personal_reopened=True,team_reopened=True,cancelled=True,conflicting_edit_denied=True,stable_forecast=True,version_history=True)
+                    assert marker==dict(draft_index=f["index_sha256"],personal_reopened=True,team_reopened=True,cancelled=True,conflicting_edit_denied=True,stable_forecast=True,version_history=True,canonical_saved_zone=True)
             if args.web_repo:browser_check(False)
             sql(f"UPDATE memberships SET role='viewer' WHERE organization_id='{team}' AND user_id='{alice}'")
             readonly=call(base,"GET",path(team),h1)[1]
