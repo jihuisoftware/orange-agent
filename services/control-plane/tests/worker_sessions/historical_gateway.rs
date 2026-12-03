@@ -136,10 +136,13 @@ impl HistoricalGateway {
             cmd.env(variable, path);
         }
         let ready_prefix = if output_api {
-            cmd.env("ORANGE_USER_BIND", "127.0.0.1:0").env(
-                "ORANGE_USER_CONFIG_FILE",
-                std::env::var_os("ORANGE_TEST_USER_CONFIG_FILE").expect("test identity"),
-            );
+            cmd.env("ORANGE_ARTIFACT_BYTE_LIMIT", "1048576")
+                .env("ORANGE_ARTIFACT_RECORD_LIMIT", "100")
+                .env("ORANGE_USER_BIND", "127.0.0.1:0")
+                .env(
+                    "ORANGE_USER_CONFIG_FILE",
+                    std::env::var_os("ORANGE_TEST_USER_CONFIG_FILE").expect("test identity"),
+                );
             "Development output Gateway listening on "
         } else {
             "Development standalone Worker mTLS control on "
@@ -147,7 +150,16 @@ impl HistoricalGateway {
         let mut child = cmd.spawn().expect("historical gateway");
         let mut lines = BufReader::new(child.stderr.take().expect("readiness")).lines();
         let port = tokio::time::timeout(Duration::from_secs(35), async {
+            let mut startup_code = None;
             while let Some(line) = lines.next_line().await.expect("read startup event") {
+                if let Ok(event) = serde_json::from_str::<serde_json::Value>(&line)
+                    && event["event"] == "startup_failed"
+                    && let Some(code) = event["code"].as_str().filter(|s| {
+                        s.len() <= 64 && s.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+                    })
+                {
+                    startup_code = Some(code.to_owned());
+                }
                 if let Some(value) = line
                     .strip_prefix(ready_prefix)
                     .and_then(|s| s.split_once(';'))
@@ -158,7 +170,7 @@ impl HistoricalGateway {
                     return address.port();
                 }
             }
-            panic!("historical gateway exited before readiness")
+            panic!("historical gateway exited before readiness: {startup_code:?}")
         })
         .await
         .expect("historical gateway startup deadline");
