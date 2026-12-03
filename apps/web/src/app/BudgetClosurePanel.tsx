@@ -15,12 +15,13 @@ export default function BudgetClosurePanel({session,owner,root,canClose,invalida
     queryFn:({signal})=>api.budgetClosure(owner,root,signal),retry:false,gcTime:0,refetchInterval:open?2500:false});
   const row=open&&!query.isError?query.data:undefined;
   useEffect(()=>{
+    setReady(false);setConfirm(false);setBusy(false);setSaved(undefined);setNotice('');
     try{
       const value=sessionStorage.getItem(storageKey);
       if(value!==null&&!/^[0-9a-f-]{36}$/.test(value))throw Error('Invalid saved key');
       setSaved(value??undefined);setReady(true);
     }catch{setNotice('浏览器无法保存关闭请求编号。');}
-    return()=>running.current?.abort();
+    return()=>{running.current?.abort();running.current=null;};
   },[storageKey]);
   async function close(){
     if(running.current||!canClose||!storageReady||!row||(!saved&&(row.state!=='active'||!confirm)))return;

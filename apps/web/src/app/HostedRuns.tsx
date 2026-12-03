@@ -44,6 +44,7 @@ export default function HostedRuns({session,invalidate}:{session:UserSession;inv
   function save(next:CloudIntent){sessionStorage.setItem(cloudKey(session),JSON.stringify(next));if(alive.current)setIntent(next);}
   function refresh(){void cap.refetch();void list.refetch();}
   function failure(e:unknown){
+    if(e instanceof ApiFailure&&e.code==='BUDGET_CLOSING'){setNotice('这笔预算已停止接受新作业。可继续核对原调用。');return;}
     if(e instanceof ApiFailure&&e.code==='PERIOD_BUDGET_EXCEEDED'){setNotice('团队当月剩余额度不足，本次模型调用未新增冻结。');return;}
     const rate=uploadIntentRateNotice(e);if(rate){setNotice(rate);return;}
     if(e instanceof ApiFailure&&[401,403].includes(e.status)){invalidate();return;}

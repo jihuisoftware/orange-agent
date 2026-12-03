@@ -24,6 +24,7 @@ import type { ComputeSession } from '../api/compute-intent';
 const states: Record<Job['execution_state'], string> = { queued: '等待执行', running: '执行中', cancelling: '正在取消', succeeded: '已完成', failed: '执行失败', cancelled: '已取消' };
 const settlements: Record<Job['settlement_state'], string> = { pending: '结算待核对', settled: '已结算', reversed: '已冲正' };
 function failureText(error: unknown): string {
+  if(error instanceof ApiFailure&&error.code==='BUDGET_CLOSING')return '这笔预算已停止接受新作业。可继续核对原作业和冻结。';
   if(error instanceof ApiFailure&&error.code==='PERIOD_BUDGET_EXCEEDED')return '团队当月剩余额度不足，本次作业未新增冻结。';
   const rate=uploadIntentRateNotice(error);if(rate)return rate;
   if(error instanceof ApiFailure && error.status===429 && error.code==='UPLOAD_ADMISSION_LIMIT')return '上传名额已满。稍后可以核对原请求，使用同一上传编号重试。';
