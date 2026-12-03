@@ -57,7 +57,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     if environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') or environment.get('ORANGE_PLACEMENT_BIN'):
         host=environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get('ORANGE_WORKER_HOST_TESTS')
         placement=environment.get('ORANGE_PLACEMENT_BIN') and environment.get('ORANGE_TEXT_PLACEMENT_TEST')
-        if not (host or placement) or not environment.get('ORANGE_REAL_WORKER_PROFILE'):
+        closure=environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get('ORANGE_BUDGET_CLOSE_MODEL') and environment.get('ORANGE_CANCEL_REAL_TESTS')
+        if not (host or placement or closure) or not environment.get('ORANGE_REAL_WORKER_PROFILE'):
             raise ValueError('The extracted binary selector requires the full host suite')
         bin_dir=Path(environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') or environment['ORANGE_PLACEMENT_BIN']).resolve(strict=True)
         for name,var in [('orange-worker','ORANGE_WORKER_BINARY'),('orange-user-api','ORANGE_USER_API_BINARY')]:
