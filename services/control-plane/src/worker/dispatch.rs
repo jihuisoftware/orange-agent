@@ -57,9 +57,10 @@ pub(super) async fn next_candidate(
     session: &DeviceSession,
 ) -> Result<Option<(String, Option<String>)>, SessionError> {
     // Historical live sessions may still be serving the schema predating retries or quotas.
-    let (has_quota, has_retry): (bool, bool) = sqlx::query_as(
+    let (has_quota, has_retry, has_subject): (bool, bool, bool) = sqlx::query_as(
         "SELECT to_regclass('worker_dispatch_owners') IS NOT NULL,
-                to_regclass('worker_ready_prestart_retries') IS NOT NULL",
+                to_regclass('worker_ready_prestart_retries') IS NOT NULL,
+                to_regclass('worker_dispatch_subjects') IS NOT NULL",
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -74,6 +75,13 @@ pub(super) async fn next_candidate(
     if has_quota {
         statement.push(" JOIN worker_dispatch_owners policy ON policy.owner_id=j.owner_id
             LEFT JOIN ledger_transactions hold ON hold.owner_id=j.owner_id AND hold.business_key='reserve:'||j.job_id ");
+    }
+    if has_subject {
+        statement.push(
+            " JOIN worker_dispatch_subjects subject ON subject.subject_kind=
+            CASE WHEN j.submitting_user_id IS NULL THEN 'legacy_owner' ELSE 'user' END
+            AND subject.subject_id=coalesce(j.submitting_user_id,j.owner_id) ",
+        );
     }
     statement.push(ELIGIBILITY);
     statement.push(if has_quota {
@@ -93,8 +101,16 @@ pub(super) async fn next_candidate(
     statement.push(')');
     if has_quota {
         statement.push(CURRENT_BUYER);
+        if has_subject {
+            statement.push(" AND (subject.slot_limit IS NULL OR subject.occupied<subject.slot_limit)
+                AND (policy.occupied<10 OR NOT EXISTS(SELECT 1 FROM organizations org WHERE org.organization_id=j.owner_id))");
+        }
         statement.push(" AND policy.occupied<policy.concurrency_limit AND registry_profile_current(r.execution_profile_id)
-            ORDER BY policy.last_offer,hold.created_at NULLS LAST,j.job_id LIMIT 1 FOR UPDATE OF policy SKIP LOCKED");
+            ORDER BY policy.last_offer,hold.created_at NULLS LAST,j.job_id LIMIT 1 FOR UPDATE OF policy");
+        if has_subject {
+            statement.push(",subject");
+        }
+        statement.push(" SKIP LOCKED");
     } else if retry {
         statement.push(" ORDER BY (t.attempt_id IS NOT NULL),j.job_id LIMIT 1");
     } else {

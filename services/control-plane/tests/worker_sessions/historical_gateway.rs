@@ -53,6 +53,17 @@ impl HistoricalGateway {
         .await
     }
 
+    #[cfg(feature = "fair-dispatch-tests")]
+    pub(super) async fn start_before_subject_limit(exe: &Path, url: &str, root: &Path) -> Self {
+        Self::launch(
+            exe,
+            url,
+            "orange_model_limit_old_",
+            Some(("ORANGE_ARTIFACT_ROOT", root)),
+        )
+        .await
+    }
+
     pub(super) async fn start_versioned(exe: &Path, url: &str, config: &Path) -> Self {
         Self::launch(
             exe,

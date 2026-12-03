@@ -112,7 +112,9 @@ def main():
         existing=[submit(old,hs[a],o)[1] for o in historic]
         before=facts(team);assert before[:4]==[9979,21,21,3]
         with listening(current/"orange-user-api",envs[1],"User API") as api1,listening(current/"orange-user-api",envs[2],"User API") as api2:
-            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="95"
+            expected_schema=max(int(p.name.split("_",1)[0]) for p in (ROOT/"services/control-plane/migrations").glob("*.sql"))
+            assert expected_schema>=95 and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(expected_schema)
+            assert sql("SELECT count(*) FROM _sqlx_migrations WHERE success AND version=95")=="1"
             inventory()
             assert facts(team)==before
             sql(f"UPDATE job_admission_owners SET limit_override=1 WHERE owner_id='{team}'; UPDATE job_admission_users SET open_limit=2 WHERE user_id='{a}';")

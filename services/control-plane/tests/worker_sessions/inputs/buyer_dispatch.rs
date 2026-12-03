@@ -26,7 +26,13 @@ pub(super) async fn input_connection(
     mpsc::Sender<worker::WorkerFrame>,
     Streaming<worker::ServerFrame>,
 ) {
-    let gateway = if let Some(exe) = std::env::var_os("ORANGE_BUYER_DISPATCH_GATEWAY") {
+    let gateway = input_gateway(f).await;
+    let (sender, stream) = input_at(f, gateway.port).await;
+    (gateway, sender, stream)
+}
+
+pub(super) async fn input_gateway(f: &InputFixture) -> Running {
+    if let Some(exe) = std::env::var_os("ORANGE_BUYER_DISPATCH_GATEWAY") {
         let url = std::env::var("ORANGE_TEST_DATABASE_URL").expect("owned database");
         let standalone = historical_gateway::HistoricalGateway::start_buyer_dispatch(
             &PathBuf::from(exe),
@@ -45,8 +51,16 @@ pub(super) async fn input_connection(
         Running { port, stop, handle }
     } else {
         Running::start_with_input(&f.d.store, Some(f.objects.reader())).await
-    };
-    let port = gateway.port;
+    }
+}
+
+pub(super) async fn input_at(
+    f: &InputFixture,
+    port: u16,
+) -> (
+    mpsc::Sender<worker::WorkerFrame>,
+    Streaming<worker::ServerFrame>,
+) {
     let mut connection = gateway_client(port, Some(&f.d.certificate))
         .await
         .expect("mTLS client");
@@ -60,7 +74,7 @@ pub(super) async fn input_connection(
     h.rejection_receipts_version = 1;
     let (sender, mut stream) = control(&mut connection, frame).await.expect("connect");
     assert_eq!(welcome(&mut stream).await.input_artifacts_version, 1);
-    (gateway, sender, stream)
+    (sender, stream)
 }
 
 #[tokio::test]

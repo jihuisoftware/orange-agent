@@ -13,6 +13,9 @@ mod cpu_cases;
 #[cfg(all(unix, feature = "fair-dispatch-tests"))]
 #[path = "inputs/current_input_dispatch.rs"]
 mod current_input_dispatch;
+#[cfg(all(unix, feature = "fair-dispatch-tests"))]
+#[path = "inputs/model_execution_limits.rs"]
+mod model_execution_limits;
 #[cfg(all(unix, feature = "text-journey-tests"))]
 pub(crate) use cpu_cases::run_paid_text_journey;
 #[path = "inputs/job_queries.rs"]
@@ -165,6 +168,26 @@ async fn setup_input_for_device(
     max_output_tokens: u32,
     admission: InputAdmission,
 ) -> InputFixture {
+    setup_input_for_customer(
+        d,
+        model_sha,
+        execution_digest,
+        prompt,
+        max_output_tokens,
+        admission,
+        None,
+    )
+    .await
+}
+async fn setup_input_for_customer(
+    d: Device,
+    model_sha: &str,
+    execution_digest: &str,
+    prompt: String,
+    max_output_tokens: u32,
+    admission: InputAdmission,
+    customer: Option<(String, String, InvocationPurpose)>,
+) -> InputFixture {
     let InputAdmission {
         organization,
         meter,
@@ -172,16 +195,6 @@ async fn setup_input_for_device(
     } = admission;
     assert!((1..=3600).contains(&deadline_seconds));
     let pool = d.store.pool();
-    let owner = Uuid::new_v4().to_string();
-    let user = Uuid::new_v4().to_string();
-    let session = Uuid::new_v4().to_string();
-    let token = random_secret();
-    let csrf = random_secret();
-    sqlx::query("INSERT INTO owners(owner_id) VALUES($1)")
-        .bind(&owner)
-        .execute(pool)
-        .await
-        .expect("customer owner");
     let fixture_budget = if std::env::var_os("ORANGE_CLOUD_DIRECTORY_TOOLS").is_some()
         || std::env::var_os("ORANGE_MODEL_CONNECTOR_FIXTURE").is_some()
         || std::env::var_os("ORANGE_MODEL_REPOSITORY_FIXTURE").is_some()
@@ -190,38 +203,55 @@ async fn setup_input_for_device(
     } else {
         1000
     };
-    sqlx::query("INSERT INTO wallets(owner_id,gift) VALUES($1,$2)")
-        .bind(&owner)
-        .bind(fixture_budget)
-        .execute(pool)
-        .await
-        .expect("development credits");
-    let personal = if organization {
-        let personal = Uuid::new_v4().to_string();
-        sqlx::query("INSERT INTO owners(owner_id) VALUES($1)")
-            .bind(&personal)
-            .execute(pool)
-            .await
-            .expect("personal owner fixture");
-        sqlx::query("INSERT INTO wallets(owner_id) VALUES($1)")
-            .bind(&personal)
-            .execute(pool)
-            .await
-            .expect("personal wallet");
-        personal
+    let (owner, user, purpose) = if let Some(pair) = customer {
+        pair
     } else {
-        owner.clone()
-    };
-    sqlx::query("INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES($1,'input-customer-fixture',$1,$2)").bind(&user).bind(&personal).execute(pool).await.expect("customer user");
-    if organization {
-        sqlx::query("INSERT INTO organizations(organization_id,name) VALUES($1,'Output permission fixture')").bind(&owner).execute(pool).await.expect("organization");
-        sqlx::query("INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,'owner')")
+        let owner = Uuid::new_v4().to_string();
+        let user = Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO owners(owner_id) VALUES($1)")
+            .bind(&owner)
+            .execute(pool)
+            .await
+            .expect("customer owner");
+        sqlx::query("INSERT INTO wallets(owner_id,gift) VALUES($1,$2)")
+            .bind(&owner)
+            .bind(fixture_budget)
+            .execute(pool)
+            .await
+            .expect("development credits");
+        let personal = if organization {
+            let personal = Uuid::new_v4().to_string();
+            sqlx::query("INSERT INTO owners(owner_id) VALUES($1)")
+                .bind(&personal)
+                .execute(pool)
+                .await
+                .expect("personal owner fixture");
+            sqlx::query("INSERT INTO wallets(owner_id) VALUES($1)")
+                .bind(&personal)
+                .execute(pool)
+                .await
+                .expect("personal wallet");
+            personal
+        } else {
+            owner.clone()
+        };
+        sqlx::query("INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES($1,'input-customer-fixture',$1,$2)").bind(&user).bind(&personal).execute(pool).await.expect("customer user");
+        if organization {
+            sqlx::query("INSERT INTO organizations(organization_id,name) VALUES($1,'Output permission fixture')").bind(&owner).execute(pool).await.expect("organization");
+            sqlx::query(
+                "INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,'owner')",
+            )
             .bind(&owner)
             .bind(&user)
             .execute(pool)
             .await
             .expect("membership");
-    }
+        }
+        (owner, user, InvocationPurpose::Primary)
+    };
+    let session = Uuid::new_v4().to_string();
+    let token = random_secret();
+    let csrf = random_secret();
     sqlx::query("INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at) VALUES($1,$2,$3,$4,0,floor(extract(epoch FROM clock_timestamp()))::bigint+3600,floor(extract(epoch FROM clock_timestamp()))::bigint+3600)").bind(hash_secret(&token)).bind(&session).bind(&user).bind(&csrf).execute(pool).await.expect("session fixture");
     let config: UserOidcConfig = serde_json::from_slice(
         &std::fs::read(std::env::var("ORANGE_TEST_USER_CONFIG_FILE").expect("identity config"))
@@ -326,7 +356,7 @@ async fn setup_input_for_device(
     let submit = SubmitJob {
         root_budget_id: budget.root_budget_id,
         invocation_id: request.invocation_id.clone(),
-        purpose: InvocationPurpose::Primary,
+        purpose,
         quote_id: quote,
         request_projection_digest: projection,
     };
