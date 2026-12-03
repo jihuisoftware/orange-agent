@@ -190,6 +190,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let checked_step = command == "step-from-checkpoint";
     let expected = match command {
         "checkpoint-head" => 3,
+        "checkpoint-get" => 4,
+        "checkpoint-history" if args.len() == 5 && args[4] == "--cursor" => 5,
+        "checkpoint-history" => 4,
         "checkpoint-save" if args.len() == 4 => 4,
         "checkpoint-save" => 5,
         "step-from-checkpoint" | "checkpoint-verify" => 4,
@@ -210,15 +213,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let config: Config = serde_json::from_slice(&private_read(Path::new(&args[1]))?)?;
+    if command == "checkpoint-history" {
+        let journal = Journal::open(&config.journal)?;
+        let cursor = if args.len() == 5 {
+            let mut bytes = Vec::new();
+            std::io::stdin().take(4097).read_to_end(&mut bytes)?;
+            if bytes.len() > 4096 {
+                return Err("checkpoint cursor exceeds its limit".into());
+            }
+            Some(serde_json::from_slice(&bytes)?)
+        } else {
+            None
+        };
+        let page = journal.checkpoint_history(
+            &config.run.owner,
+            &config.run.run_id,
+            args[3].parse()?,
+            cursor.as_ref(),
+        )?;
+        println!("{}", serde_json::to_string_pretty(&page)?);
+        return Ok(());
+    }
     if matches!(
         command,
-        "checkpoint-head" | "checkpoint-save" | "checkpoint-verify"
+        "checkpoint-head" | "checkpoint-get" | "checkpoint-save" | "checkpoint-verify"
     ) {
         let mut journal = Journal::open(&config.journal)?;
         let owner = &config.run.owner;
         let run = &config.run.run_id;
         let view = match command {
             "checkpoint-head" => journal.latest_checkpoint(owner, run)?,
+            "checkpoint-get" => journal.read_checkpoint(owner, run, &args[3])?,
             "checkpoint-save" => Some(journal.save_checkpoint(
                 owner,
                 run,

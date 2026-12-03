@@ -385,6 +385,19 @@ def main(stack):
                 result['required_tool_result_verified']=True
                 if args.checkpoint_lineage:
                     assert current_checkpoint["snapshot"]["phase"]=="completed"
+                    page=invoke("checkpoint-history","2")
+                    anchor=page["anchor"];ids=[]
+                    while True:
+                        assert page["anchor"]==anchor
+                        for old in page["checkpoints"]:
+                            assert invoke("checkpoint-get",old["checkpoint_id"])==old
+                            ids.append(old["checkpoint_id"])
+                        cursor=page["next_cursor"]
+                        if not cursor:break
+                        page=invoke("checkpoint-history","2","--cursor",input_json=cursor)
+                    assert len(set(ids))==len(ids)==current_checkpoint["depth"] and ids[0]==current_checkpoint["checkpoint_id"]
+                    invoke("checkpoint-verify",ids[-1],expected_denial="Conflict")
+                    result["history_receipts"]=len(ids)
                     result["checkpoint_lineage"]={"head":current_checkpoint["checkpoint_id"],"depth":current_checkpoint["depth"],
                             "source_archive_sha256":args.checkpoint_sha256,"same_iteration_approval":True,"old_parent_refused":True,"format":current_checkpoint["snapshot"]["schema_version"]}
                 def evidence_counts():

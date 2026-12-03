@@ -43,7 +43,7 @@ def main():
             extracted=unpack_runtime(archive,info[0],tmp/"standalone",ROOT)
             cargo=Path(subprocess.check_output([shutil.which("rustup") or "/opt/homebrew/opt/rustup/bin/rustup","which","--toolchain","stable","cargo"],text=True).strip())
             env=dict(os.environ,CARGO_NET_OFFLINE="true",CARGO_TARGET_DIR=str(tmp/"target"),PATH=str(cargo.parent)+os.pathsep+os.environ["PATH"])
-            subprocess.run([cargo,"test","--offline","--locked","-p","orange-agent-runtime","--lib","engine::tests::checkpoints"],cwd=extracted,env=env,check=True)
+            subprocess.run([cargo,"test","--offline","--locked","-p","orange-agent-runtime","--lib","engine::tests::checkpoint"],cwd=extracted,env=env,check=True)
             subprocess.run([cargo,"build","--offline","--locked","-p","orange-agent-runtime","--example","local-agent"],cwd=extracted,env=env,check=True)
         print(json.dumps(dict(runtime_source=rev,archive=archive.name,archive_sha256=info[0],identical_sources=2,actual_small_model=args.small_model)),flush=True)
 if __name__=="__main__":main()
