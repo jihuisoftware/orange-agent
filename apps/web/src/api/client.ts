@@ -9,8 +9,8 @@ export function uploadIntentRateNotice(error:unknown):string|undefined {
   }
 }
 function closurePath(owner:string,root:string){
-  const id=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
-  if(!id.test(owner)||!id.test(root))throw Error('INVALID_BUDGET_ID');
+  const segment=(v:string)=>/^[A-Za-z0-9_.:-]{1,128}$/.test(v)&&v!=='.'&&v!=='..';
+  if(!segment(owner)||!segment(root))throw Error('INVALID_BUDGET_ID');
   return '/api/v1/owners/'+encodeURIComponent(owner)+'/budgets/'+encodeURIComponent(root)+'/closure';
 }
 export class UserClient {

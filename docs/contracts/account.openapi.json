@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange personal account API",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "Owner comes exclusively from the current user session. Budget creation does not add credits or reserve funds. Pending earned credits are not spendable. Team budget governance and real payments are separate capabilities. Scoped automation reads derive their personal owner from the current credential."
   },
   "paths": {
@@ -1058,6 +1058,51 @@
         },
         "description": "Personal owner or current organization owner/administrator. Stop new reservations and durably request cancellation of jobs. Replay with the original key to recover the stable receipt."
       }
+    },
+    "/api/v1/automation/account/budgets/{root}/closure": {
+      "get": {
+        "operationId": "readAutomationBudgetClosure",
+        "security": [
+          {
+            "PersonalAutomationKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "root",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requires budgets:read. The credential determines the personal owner. Returns the open job count and original closure status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalBudgetClosureView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Current authority or transaction rejected. Retry a mutation only with its original key and body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1844,6 +1889,25 @@
           "closure_id",
           "reason"
         ]
+      },
+      "PersonalBudgetClosureView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "budget"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/BudgetClosureStatus"
+          }
+        }
       }
     }
   }
