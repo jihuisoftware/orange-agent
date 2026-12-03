@@ -115,6 +115,10 @@ pub fn router(identity: AdminIdentity) -> Router {
             "/admin/v1/nodes/{node_id}/capacity",
             get(super::actions::get_node_capacity),
         )
+        .route(
+            "/admin/v1/nodes/{node_id}/output-policy",
+            get(super::actions::node_output_limit::review),
+        )
         .route("/admin/v1/nodes/{node_id}", get(super::actions::get_node))
         .route(
             "/admin/v1/actions",
@@ -292,6 +296,7 @@ fn readable_actions(permissions: &BTreeSet<String>) -> Vec<String> {
         ("model.activate", "models.read"),
         ("model.disable", "models.read"),
         ("device_issuer.withdraw", "device_issuers.read"),
+        ("node.output_limit", "nodes.read"),
         ("node.drain", "nodes.read"),
         ("node.quarantine", "nodes.read"),
         ("node.resume", "nodes.read"),

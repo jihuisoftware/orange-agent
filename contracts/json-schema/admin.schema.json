@@ -1551,6 +1551,119 @@
             "payload"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "object",
+              "properties": {
+                "environment": {
+                  "const": "dev"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "platform",
+                    "region",
+                    "tenant",
+                    "resource"
+                  ]
+                },
+                "scope_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+                }
+              },
+              "required": [
+                "environment",
+                "kind",
+                "scope_id"
+              ],
+              "additionalProperties": false
+            },
+            "target_version": {
+              "type": "string",
+              "minLength": 17,
+              "maxLength": 41,
+              "pattern": "^output-limit-v[1-9][0-9]{0,18}-(default|0|[1-9][0-9]{0,3})$"
+            },
+            "ticket_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 5,
+              "maxLength": 1000
+            },
+            "action_type": {
+              "const": "node.output_limit"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "node_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+                },
+                "change": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "mode",
+                        "limit"
+                      ],
+                      "properties": {
+                        "mode": {
+                          "const": "set"
+                        },
+                        "limit": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 1024
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "mode"
+                      ],
+                      "properties": {
+                        "mode": {
+                          "const": "default"
+                        }
+                      }
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "node_id",
+                "change"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "scope",
+            "target_version",
+            "ticket_id",
+            "reason",
+            "action_type",
+            "payload"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -6186,6 +6299,47 @@
         "observed_at_unix": {
           "type": "string",
           "pattern": "^(0|[1-9][0-9]{0,18})$"
+        }
+      }
+    },
+    "NodeOutputPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "node_id",
+        "target_version",
+        "limit_override",
+        "effective_limit"
+      ],
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "node_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "target_version": {
+          "type": "string",
+          "minLength": 17,
+          "maxLength": 41,
+          "pattern": "^output-limit-v[1-9][0-9]{0,18}-(default|0|[1-9][0-9]{0,3})$"
+        },
+        "limit_override": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "effective_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
         }
       }
     }

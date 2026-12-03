@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange Admin API",
-    "version": "0.1.22",
+    "version": "0.1.23",
     "description": "Candidate contract for the independent Admin origin. Development implementation includes OIDC sessions, scoped reads, selected node and reconciliation case actions, and development text and transcription price governance. Availability of each other action depends on its backend implementation."
   },
   "servers": [
@@ -4339,6 +4339,12 @@
             "permission": "device_issuers.withdraw",
             "approval": "maker_checker",
             "approval_permission": "device_issuers.withdraw.approve"
+          },
+          {
+            "action_type": "node.output_limit",
+            "permission": "nodes.output_limit.change",
+            "approval": "maker_checker",
+            "approval_permission": "nodes.output_limit.approve"
           }
         ],
         "x-implementation-status": "partial-development-candidate"
@@ -9523,6 +9529,164 @@
         },
         "x-implementation-status": "implemented"
       }
+    },
+    "/admin/v1/nodes/{node_id}/output-policy": {
+      "get": {
+        "operationId": "reviewNodeOutputPolicy",
+        "summary": "Review the current output writer policy for a scoped node",
+        "x-permission": "nodes.read",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Environment"
+          },
+          {
+            "name": "scope_kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "platform",
+                "tenant",
+                "region",
+                "resource"
+              ]
+            }
+          },
+          {
+            "name": "scope_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A versioned configuration snapshot for a separately submitted administrative intent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeOutputPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Typed error; no domain effect when validation/auth fails. Query original action after an uncertain dispatch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-implementation-status": "implemented"
+      }
     }
   },
   "components": {
@@ -11165,6 +11329,119 @@
                 "required": [
                   "signing_key_sha256"
                 ]
+              }
+            },
+            "required": [
+              "scope",
+              "target_version",
+              "ticket_id",
+              "reason",
+              "action_type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "scope": {
+                "type": "object",
+                "properties": {
+                  "environment": {
+                    "const": "dev"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "platform",
+                      "region",
+                      "tenant",
+                      "resource"
+                    ]
+                  },
+                  "scope_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+                  }
+                },
+                "required": [
+                  "environment",
+                  "kind",
+                  "scope_id"
+                ],
+                "additionalProperties": false
+              },
+              "target_version": {
+                "type": "string",
+                "minLength": 17,
+                "maxLength": 41,
+                "pattern": "^output-limit-v[1-9][0-9]{0,18}-(default|0|[1-9][0-9]{0,3})$"
+              },
+              "ticket_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 5,
+                "maxLength": 1000
+              },
+              "action_type": {
+                "const": "node.output_limit"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "node_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+                  },
+                  "change": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "mode",
+                          "limit"
+                        ],
+                        "properties": {
+                          "mode": {
+                            "const": "set"
+                          },
+                          "limit": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 1024
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "mode"
+                        ],
+                        "properties": {
+                          "mode": {
+                            "const": "default"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "node_id",
+                  "change"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -15813,6 +16090,47 @@
             "pattern": "^(0|[1-9][0-9]{0,18})$"
           }
         }
+      },
+      "NodeOutputPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "node_id",
+          "target_version",
+          "limit_override",
+          "effective_limit"
+        ],
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/Scope"
+          },
+          "node_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "target_version": {
+            "type": "string",
+            "minLength": 17,
+            "maxLength": 41,
+            "pattern": "^output-limit-v[1-9][0-9]{0,18}-(default|0|[1-9][0-9]{0,3})$"
+          },
+          "limit_override": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 1024
+          },
+          "effective_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1024
+          }
+        }
       }
     }
   },
@@ -15878,7 +16196,9 @@
       "actions.approve",
       "nodes.resume.approve",
       "models.activate.approve",
-      "models.draft"
+      "models.draft",
+      "nodes.output_limit.change",
+      "nodes.output_limit.approve"
     ],
     "finance_operator": [
       "session.read",

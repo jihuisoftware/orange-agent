@@ -160,6 +160,7 @@ pub enum ActionPayload {
     ModelActivate(models::Activation),
     ModelDisable(models::Disable),
     Issuer(device_issuers::Withdraw),
+    NodeOutputLimit(node_output_limit::Payload),
     Node(NodePayload),
     Case(case_edit::Edit),
     Price(prices::Publish),
@@ -171,6 +172,7 @@ pub enum ActionPayload {
 mod case_edit;
 pub(super) mod device_issuers;
 pub(super) mod models;
+pub(super) mod node_output_limit;
 pub(super) mod prices;
 pub(crate) mod refunds;
 pub(super) mod roles;
@@ -231,6 +233,7 @@ impl ActionRequest {
             ActionPayload::ModelActivate(_) | ActionPayload::ModelDisable(_) => {
                 "model-governance-v1"
             }
+            ActionPayload::NodeOutputLimit(_) => "node-output-limit-v1",
             ActionPayload::Issuer(_) => "worker-issuer-withdraw-v1",
             ActionPayload::Role(_) => "admin-role-governance-v1",
             ActionPayload::Case(case_edit::Edit::ReleaseEarning { .. }) => {
@@ -255,7 +258,7 @@ impl ActionRequest {
             ActionPayload::Price(_) => "pricing.read",
             ActionPayload::Refund(_) => "refunds.read",
             ActionPayload::SupportGrant(_) | ActionPayload::SupportRevoke(_) => "support.read",
-            ActionPayload::Node(_) => "nodes.read",
+            ActionPayload::Node(_) | ActionPayload::NodeOutputLimit(_) => "nodes.read",
         }
     }
     fn checker_permission(&self) -> Option<&'static str> {
@@ -271,6 +274,9 @@ impl ActionRequest {
             }
             ("payment.refund", ActionPayload::Refund(_)) => Some("payments.refund.approve"),
             ("pricing.publish", ActionPayload::Price(_)) => Some("pricing.publish.approve"),
+            ("node.output_limit", ActionPayload::NodeOutputLimit(_)) => {
+                Some("nodes.output_limit.approve")
+            }
             ("node.resume", ActionPayload::Node(_)) => Some("nodes.resume.approve"),
             ("case.update", ActionPayload::Case(case_edit::Edit::ReleaseEarning { .. })) => {
                 Some("earnings.release.approve")
@@ -294,6 +300,9 @@ impl ActionRequest {
             ("admin.role_revoke", ActionPayload::Role(_)) => Ok("admins.revoke"),
             ("node.drain", ActionPayload::Node(_)) => Ok("nodes.drain"),
             ("node.quarantine", ActionPayload::Node(_)) => Ok("nodes.quarantine"),
+            ("node.output_limit", ActionPayload::NodeOutputLimit(_)) => {
+                Ok("nodes.output_limit.change")
+            }
             ("node.resume", ActionPayload::Node(_)) => Ok("nodes.resume"),
             ("case.update", ActionPayload::Case(edit)) => Ok(edit.permission()),
             ("payment.refund", ActionPayload::Refund(_)) => Ok("payments.refund"),
@@ -337,6 +346,7 @@ impl ActionRequest {
                 return models::validate(self, &p.model_version_id, None);
             }
             ActionPayload::Issuer(p) => return p.validate(self),
+            ActionPayload::NodeOutputLimit(p) => return p.validate(self),
             ActionPayload::Role(p) => return p.validate(self),
             ActionPayload::SupportGrant(p) => return p.validate(self),
             ActionPayload::SupportRevoke(p) => return p.validate(self),
@@ -582,6 +592,9 @@ async fn target(
         ActionPayload::ModelDisable(p) => {
             return models::target(tx, request, &p.model_version_id, None, identity).await;
         }
+        ActionPayload::NodeOutputLimit(p) => {
+            return node_output_limit::target(tx, request, p).await;
+        }
         ActionPayload::Issuer(p) => return device_issuers::target(tx, request, p).await,
         ActionPayload::SupportGrant(p) => {
             support::check_issue(tx, request, p).await?;
@@ -667,7 +680,10 @@ pub async fn create(
             .bind(time + 900)
             .execute(&mut *tx)
             .await?;
-        if let ActionPayload::Role(_) = &request.payload {
+        if matches!(
+            request.payload,
+            ActionPayload::Role(_) | ActionPayload::NodeOutputLimit(_)
+        ) {
             roles::witness(&mut tx, &action, principal, &request, "maker", true).await?;
         }
 
@@ -825,6 +841,12 @@ async fn mutate(
         && !matches!(mutation, Mutation::Cancel(_))
     {
         binding.authorize_participant(principal, deadline)?;
+    }
+    if matches!(
+        m.request.payload,
+        ActionPayload::Role(_) | ActionPayload::NodeOutputLimit(_)
+    ) && !matches!(mutation, Mutation::Cancel(_))
+    {
         roles::witness(
             &mut tx,
             action,
@@ -909,8 +931,10 @@ async fn mutate(
                 check_preview(&m.doc, &decision.payload_digest, &decision.policy_version)?;
                 target(&mut tx, &m.request, identity).await?;
                 let time = now(&mut tx).await?;
-                if matches!(m.request.payload, ActionPayload::Role(_))
-                    && decision.decision == "approve"
+                if matches!(
+                    m.request.payload,
+                    ActionPayload::Role(_) | ActionPayload::NodeOutputLimit(_)
+                ) && decision.decision == "approve"
                 {
                     roles::witness(&mut tx, action, principal, &m.request, "checker", true).await?;
                 }
@@ -952,6 +976,15 @@ async fn mutate(
                         m.doc["business_ref"] = json!(p.model_version_id);
                         m.doc["state"] = json!("succeeded");
                         why = "Model version disabled for new work".into();
+                    }
+                    ActionPayload::NodeOutputLimit(p) => {
+                        let checker = text(&m.doc["approvals"][0], "approver_id")?;
+                        let maker = text(&m.doc, "requested_by")?;
+                        node_output_limit::apply(&mut tx, &m.request, p, action, maker, checker)
+                            .await?;
+                        m.doc["business_ref"] = json!(p.node_id);
+                        m.doc["state"] = json!("succeeded");
+                        why = "Node output writer limit updated".into();
                     }
                     ActionPayload::Issuer(p) => {
                         let maker = text(&m.doc, "requested_by")?;

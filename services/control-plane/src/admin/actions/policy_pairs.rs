@@ -5,6 +5,10 @@ fn accepted_actions_require_their_own_payload_family() {
     let nodes = ["node.drain", "node.quarantine", "node.resume"];
     let families: &[(&[&str], Value)] = &[
         (
+            &["node.output_limit"],
+            json!({"node_id":"unit","change":{"mode":"set","limit":0}}),
+        ),
+        (
             &["device_issuer.withdraw"],
             json!({"signing_key_sha256":"a".repeat(64)}),
         ),

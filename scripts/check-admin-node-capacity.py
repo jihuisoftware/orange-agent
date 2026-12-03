@@ -31,6 +31,7 @@ def main():
     cli.add_argument("--bin-directory",type=Path)
     cli.add_argument("--admin-repo",type=Path)
     cli.add_argument("--static-site",type=Path)
+    cli.add_argument("--govern-output",action="store_true",help="Also govern an in-flight node writer limit through independent approvals")
     args=cli.parse_args()
     if args.static_site and not args.admin_repo:cli.error("--static-site requires --admin-repo")
     private=args.environment.resolve(strict=True);cfg=private/"identity/admin-config.json"
@@ -106,10 +107,15 @@ def main():
         read(busy,"region","jp",auth,422,"&limit=5")
         captures=sql(f"SELECT count(*) FROM admin_audit WHERE principal_id='{who}' AND event_type='node.capacity_read'")
         assert captures=="4",captures
+        if args.govern_output:
+            from node_output_policy_acceptance import PolicyCase
+            case=PolicyCase(api,json.loads(cfg.read_bytes())["admin_origin"],busy,sql,principal,grant,request)
+            case.pause_during_write()
         (storage/"finish").write_text("reviewed")
         rc=child.wait(timeout=1200);raw=log.read_text();print(raw,flush=True)
         assert rc==0 and "1 passed; 0 failed" in raw and "node_capacity_observed: lost_assignment=unknown streaming_outputs=1 recovered_outputs=0" in raw
         assert read(busy,"region","jp",auth)["output_writers"]=="0"
+        if args.govern_output:case.after_release()
         if args.admin_repo:
             index=hashlib.sha256((site/"index.html").read_bytes()).hexdigest();blog=storage/"browser.log"
             fixture=dict(api=api,origin="https://127.0.0.1:43112",site=str(site),index=index,node=lost,cookie=foreign["Cookie"],ready=str(storage/"browsed"))
@@ -117,10 +123,27 @@ def main():
             until(storage/"browsed",browser,blog,80)
             sql(f"UPDATE admin_grants SET revoked=true WHERE principal_id='{other}' AND scope_kind='region' AND scope_id='us'")
             rc=browser.wait(timeout=45);body=blog.read_text();print(body,flush=True);assert rc==0 and json.loads(body.splitlines()[-1])==dict(admin_capacity_index=index,unknown=True,revoked_hidden=True)
+        if args.admin_repo and args.govern_output:
+            web_policy=PolicyCase(api,json.loads(cfg.read_bytes())["admin_origin"],lost,sql,principal,grant,request)
+            journal=storage/"policy-browser.log"
+            inp=dict(api=api,origin="https://127.0.0.1:43112",site=str(site),index=index,node=lost,
+                     maker=web_policy.mh["Cookie"],checker=web_policy.ch["Cookie"])
+            process=run_owned([node,admin/"apps/admin/scripts/real-node-output-policy.mjs"],journal,
+                              dict(os.environ,PATH=str(node.parent)+os.pathsep+os.environ["PATH"]),inp)
+            rc=process.wait(timeout=150);log_body=journal.read_text();print(log_body,flush=True)
+            if rc:raise RuntimeError("Policy browser failed")
+            observed=json.loads(log_body.splitlines()[-1])
+            assert observed==dict(policy_index=index,submitted=True,independent_approval=True,executed=True,unknown_retained=True)
+            assert web_policy.receipt_count()==1 and web_policy.policy()["effective_limit"]==0
+            assert sql(f"SELECT maker_id||'|'||checker_id FROM node_output_policy_changes WHERE node_id='{lost}'")==web_policy.maker+'|'+web_policy.checker
         sql(f"UPDATE admin_grants SET revoked=true WHERE principal_id='{who}' AND scope_kind='region' AND scope_id='jp'")
         read(busy,"region","jp",auth,403)
         assert sql(f"SELECT count(*) FROM admin_audit WHERE principal_id='{who}' AND event_type='node.capacity_read'")=="5"
-        assert sql("SELECT count(*) FROM admin_actions")=="0"
+        if args.govern_output:
+            assert sql("SELECT count(*) FROM admin_actions WHERE action_type<>'node.output_limit'")=="0"
+            print(json.dumps(dict(node_policy_receipts=case.receipt_count(),running_writer_completed=True,stale_revision_rejected=True,
+                                  reissued_checker_denied=True,competing_executions=1,device_commands=0)),flush=True)
+        else:assert sql("SELECT count(*) FROM admin_actions")=="0"
     print(json.dumps(dict(routed_scope=True,published_once=True,unknown_preserved=True,write_commands=0,authorized_audits=5,browser=bool(args.admin_repo))),flush=True)
 
 if __name__=="__main__":main()
