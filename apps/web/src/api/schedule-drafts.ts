@@ -2,7 +2,7 @@ import {Ajv2020} from 'ajv/dist/2020.js';
 import schema from '../../../../docs/contracts/schedule-drafts.schema.json' with {type:'json'};
 import {ApiFailure,UserClient} from './client';
 import type {UserSession} from './contracts';
-import type {CalendarRule} from './schedule-calendar';
+import type {CalendarRule,Slot} from './schedule-calendar';
 
 export interface TemplatePin{id:string;version:string;digest:string}
 export interface ScheduleTemplate{pin:TemplatePin;name:string;scenario:string}
@@ -11,6 +11,22 @@ export interface ScheduleSpec{
  calendar:CalendarRule;budget_root_id:string|null;per_run_limit:string;daily_limit:string;run_minutes:number;
 }
 export interface DraftView{owner_id:string;schedule_id:string;creator_id:string;revision:string;state:'draft'|'cancelled';organization_policy:string|null;spec:ScheduleSpec}
+export interface DraftForecast{
+ owner_id:string;creator_id:string;schedule_id:string;revision:string;as_of_utc:string;time_zone:string;tzdb_version:string;
+ upcoming:{occurrence_id:string;slot:Slot}[];
+}
+const utcSeconds=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+export function validForecastReference(value:string){
+ if(!utcSeconds.test(value))return false;
+ const date=new Date(value);
+ return Number.isFinite(date.getTime())&&date.toISOString().replace('.000Z','Z')===value;
+}
+async function occurrenceId(owner:string,schedule:string,utc:string){
+ const input=new TextEncoder().encode('orange-request-v1\0schedule.calendar-occurrence.v1\0'+JSON.stringify([owner,schedule,utc]));
+ const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',input));
+ return Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+
 interface Receipt{schedule_id:string;applied_revision:string;applied_state:'draft'|'cancelled'}
 interface DraftPage{can_manage:boolean;drafts:DraftView[];next_cursor:string|null}
 export type DraftIntent={schedule:string;revision:string;key:string;spec:ScheduleSpec|null};
@@ -20,6 +36,7 @@ export const validRule=check<CalendarRule>('CalendarRule');
 export const validSpec=check<ScheduleSpec>('ScheduleSpec');
 const isView=check<DraftView>('DraftView'),isPage=check<DraftPage>('DraftPage');
 const isReceipt=check<Receipt>('DraftReceipt'),isTemplates=check<{templates:ScheduleTemplate[]}>('TemplatePage');
+const isForecast=check<DraftForecast>('DraftForecast');
 export const draftUuid=(id:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 const fail=()=>new ApiFailure(200,'UNCONFIRMED_RESPONSE');
 function base(owner:string){
@@ -49,6 +66,21 @@ export class DraftClient extends UserClient{
   const value=await this.call(base(owner)+'/'+id,{signal});
   if(!isView(value)||value.schedule_id!==id)throw fail();
   scoped(session,owner,value);return value;
+ }
+ async forecast(session:UserSession,draft:DraftView,asOf:string,limit:number,signal?:AbortSignal){
+  const owner=draft.owner_id,id=draft.schedule_id;
+  scoped(session,owner,draft);
+  if(!draftUuid(id)||draft.state!=='draft'||!validForecastReference(asOf)||!Number.isInteger(limit)||limit<1||limit>16)throw new Error('INVALID_FORECAST');
+  const params=new URLSearchParams({revision:draft.revision,as_of_utc:asOf,limit:String(limit)});
+  const value=await this.call(base(owner)+'/'+id+'/forecast?'+params,{signal});
+  if(!isForecast(value)||value.owner_id!==owner||value.creator_id!==session.user_id||value.schedule_id!==id||
+    value.revision!==draft.revision||value.as_of_utc!==asOf||value.time_zone!==(draft.spec.calendar.time_zone??'Asia/Shanghai')||value.upcoming.length>limit)throw fail();
+  let previous=asOf;
+  for(const {occurrence_id,slot} of value.upcoming){
+   if(!validForecastReference(slot.scheduled_utc)||slot.scheduled_utc<=previous||occurrence_id!==await occurrenceId(owner,id,slot.scheduled_utc))throw fail();
+   previous=slot.scheduled_utc;
+  }
+  return value;
  }
  async change(session:UserSession,owner:string,intent:DraftIntent){
   if(!draftUuid(intent.schedule)||!draftUuid(intent.key)||!/^(0|[1-9][0-9]{0,18})$/.test(intent.revision))throw new Error('INVALID_INTENT');

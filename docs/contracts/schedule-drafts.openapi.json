@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange personal and organization schedule drafts",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/api/v1/agent/schedules/templates": {
@@ -358,6 +358,96 @@
           }
         }
       }
+    },
+    "/api/v1/owners/{owner}/schedule-drafts/{schedule}/forecast": {
+      "get": {
+        "operationId": "forecastSavedScheduleDraft",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+            }
+          },
+          {
+            "name": "schedule",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$"
+            }
+          },
+          {
+            "name": "as_of_utc",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16,
+              "default": 5
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Remaining UTC slots from this saved revision. A forecast creates no authorization, Run, or financial reservation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftForecast"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Permission or CSRF denied"
+          },
+          "404": {
+            "description": "Unknown to the current actor"
+          },
+          "409": {
+            "description": "Saved revision changed"
+          },
+          "410": {
+            "description": "Draft cancelled"
+          },
+          "422": {
+            "description": "Invalid reference time or limit"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -685,6 +775,108 @@
           "drafts",
           "next_cursor",
           "can_manage"
+        ]
+      },
+      "CalendarSlot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scheduled_utc": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+          },
+          "local_time": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00$"
+          },
+          "utc_offset_seconds": {
+            "type": "integer",
+            "minimum": -93599,
+            "maximum": 93599
+          },
+          "first_of_fold": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scheduled_utc",
+          "local_time",
+          "utc_offset_seconds",
+          "first_of_fold"
+        ]
+      },
+      "ForecastOccurrence": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "occurrence_id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/CalendarSlot"
+          }
+        },
+        "required": [
+          "occurrence_id",
+          "slot"
+        ]
+      },
+      "DraftForecast": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+          },
+          "creator_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+          },
+          "schedule_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "as_of_utc": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+          },
+          "time_zone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "tzdb_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "upcoming": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/ForecastOccurrence"
+            }
+          }
+        },
+        "required": [
+          "owner_id",
+          "creator_id",
+          "schedule_id",
+          "revision",
+          "as_of_utc",
+          "time_zone",
+          "tzdb_version",
+          "upcoming"
         ]
       }
     },

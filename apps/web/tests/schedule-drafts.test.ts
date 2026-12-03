@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {expect,it,vi} from 'vitest';
 import {DraftClient,type DraftIntent,type ScheduleSpec} from '../src/api/schedule-drafts';
 import type {UserSession} from '../src/api/contracts';
@@ -20,4 +21,30 @@ it('only accepts the receipt for the submitted action and exact following revisi
  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get('Idempotency-Key')).toBe(intent.key);
  for(const v of [{...receipt,applied_revision:intent.revision},{...receipt,applied_state:'draft'}])
   await expect(new DraftClient(fixture(v)).change(session,'owner',intent)).rejects.toThrow();
+});
+
+it('checks the UTC occurrence digest, owner, draft, revision and strict order on saved forecasts',async()=>{
+ const at='2025-10-30T00:00:00Z',utc='2025-10-31T01:00:00Z';
+ const id=createHash('sha256').update('orange-request-v1\0schedule.calendar-occurrence.v1\0'+JSON.stringify(['owner',schedule,utc])).digest('hex');
+ const slot={scheduled_utc:utc,local_time:'2025-10-31T09:00:00',utc_offset_seconds:28800,first_of_fold:false};
+ const expected={owner_id:'owner',creator_id:'u',schedule_id:schedule,revision:'1',as_of_utc:at,time_zone:'Asia/Shanghai',tzdb_version:'2026e',upcoming:[{occurrence_id:id,slot}]};
+ const d={...view,state:'draft' as const};
+ const http=fixture(expected);
+ await expect(new DraftClient(http).forecast(session,d,at,5,signal)).resolves.toEqual(expected);
+ const aborter=new AbortController();
+ const waiting=vi.fn<typeof fetch>((_,init)=>new Promise((_resolve,reject)=>{
+   init!.signal!.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true});
+ }));
+ const pending=new DraftClient(waiting).forecast(session,d,at,5,aborter.signal);
+ expect(waiting).toHaveBeenCalledTimes(1);aborter.abort();
+ await expect(pending).rejects.toThrow();
+ expect(waiting.mock.calls[0][1]?.signal?.aborted).toBe(true);
+ for(const wrong of [{...expected,owner_id:'alien'},{...expected,creator_id:'other'},{...expected,revision:'2'},{...expected,as_of_utc:utc},{...expected,time_zone:'UTC'},
+   {...expected,upcoming:[{occurrence_id:'0'.repeat(64),slot}]},{...expected,upcoming:[...expected.upcoming,...expected.upcoming]},{...expected,run_id:'unexpected'}]){
+    await expect(new DraftClient(fixture(wrong)).forecast(session,d,at,5,signal)).rejects.toThrow();
+ }
+ const never=fixture(expected);
+ await expect(new DraftClient(never).forecast(session,d,'2025-02-31T00:00:00Z',5,signal)).rejects.toThrow();
+ await expect(new DraftClient(never).forecast(session,{...d,state:'cancelled'},at,5,signal)).rejects.toThrow();
+ expect(never).not.toHaveBeenCalled();
 });

@@ -8,6 +8,7 @@ import type {CalendarRule} from '../api/schedule-calendar';
 import {DraftClient,draftUuid,validRule,validSpec,type DraftIntent,type DraftView,type ScheduleSpec,type ScheduleTemplate} from '../api/schedule-drafts';
 import {CalendarFields,defaultCalendar} from './CalendarFields';
 
+import {SavedDraftForecast} from './SavedDraftForecast';
 const api=new DraftClient();
 export default function ScheduleDrafts({session}:{session:UserSession}){
  const {org}=useParams();const owner=org??session.personal_owner_id;
@@ -86,5 +87,6 @@ function Editor({session,owner,id,initial,rule,templates,refresh,canManage}:{ses
       {initial&&<Button disabled={busy} onClick={()=>void refresh()}>重新读取草稿</Button>}
       {pending&&<Button disabled={busy||!canManage} onClick={()=>void send(pending)}>重试原请求</Button>}
     </Space></form>{error&&<Alert type="warning" title={error}/>}
- </Card>;
+ {initial?.state==='draft'&&<SavedDraftForecast key={owner+'|'+initial.schedule_id+'|'+initial.revision} api={api} session={session} draft={initial}/>}
+  </Card>;
 }

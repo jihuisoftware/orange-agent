@@ -1,7 +1,7 @@
 {
   "version": "0.25.1",
   "source_repository": "orange-agent-server",
-  "source_commit": "8044fca9db7b3615c1e935350895edbb089fa8c5",
+  "source_commit": "09b2514634a2d8b131e2d8a3815fa177d1e81362",
   "files": {
     "user.schema.json": {
       "source": "contracts/json-schema/user.schema.json",
@@ -93,11 +93,11 @@
     },
     "schedule-drafts.schema.json": {
       "source": "contracts/json-schema/schedule-drafts.schema.json",
-      "sha256": "dba75856b6a940ddbf878b8239b7b662767f40ba914ee3a04c5a11f6dd597acd"
+      "sha256": "49d4c8604f1379bcd659dd3b4f9e297692c8cb598de30bfee3b6f210e466da34"
     },
     "schedule-drafts.openapi.json": {
       "source": "contracts/openapi/schedule-drafts.v1.json",
-      "sha256": "623be6b9c0b5c44b84c184731f62e3951ad7d10bc67dcb9908cfb3583116913b"
+      "sha256": "795aed629b3680ac5d820607a2247ac9fb60f70f69b1e22f5d06d92ba2ac723f"
     },
     "team-governance.schema.json": {
       "source": "contracts/json-schema/team-governance.schema.json",

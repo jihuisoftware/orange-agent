@@ -17,13 +17,30 @@ try{
  await ctx.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
  await ctx.addCookies([{name:'__Host-orange-user',value:f.cookie.slice('__Host-orange-user='.length),url:origin,httpOnly:true,secure:true,sameSite:'Lax'}]);
  const page=await ctx.newPage(),second=await ctx.newPage();
+ async function forecast(p,owner,id){
+   const area=p.getByRole('region',{name:'已保存草稿的触发时间'});
+   await area.getByLabel('UTC 基准时间').fill('2025-10-30T00:00:00Z');
+   const [reply]=await Promise.all([
+     p.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname.endsWith('/'+id+'/forecast')),
+     area.getByRole('button',{name:'预览已保存的触发时间'}).click()
+   ]);
+   if(reply.status()!==200)throw Error('Forecast response '+reply.status());
+   const response=await reply.json();
+   if(response.owner_id!==owner||response.schedule_id!==id||response.upcoming.length!==5)throw Error('Misbound saved draft forecast');
+   const expected=createHash('sha256').update('orange-request-v1\0schedule.calendar-occurrence.v1\0'+JSON.stringify([owner,id,response.upcoming[0].slot.scheduled_utc])).digest('hex');
+   await expect(area.locator('time')).toHaveCount(5);
+   await area.getByText('触发编号',{exact:true}).first().click();
+   await expect(area.getByText(expected,{exact:true})).toBeVisible();
+   return expected;
+ }
  if(f.readonly){
    const doc=await page.goto('/organizations/'+encodeURIComponent(f.team)+'/schedule-drafts?draft='+encodeURIComponent(f.active_draft));
    if(!doc||createHash('sha256').update(await doc.body()).digest('hex')!==f.index_sha256)throw Error('Static release mismatch');
    await expect(page.getByText('当前角色仅可查看草稿。',{exact:true})).toBeVisible();
    await expect(page.getByLabel('拟用执行端编号')).toHaveValue('requested-host');
+   await forecast(page,f.team,f.active_draft);
    for(const title of ['新建草稿','保存草稿','取消此草稿'])await expect(page.getByRole('button',{name:title,exact:true})).toBeDisabled();
-   console.log(JSON.stringify({draft_index:f.index_sha256,viewer_has_content:true,viewer_has_write:false}));
+   console.log(JSON.stringify({draft_index:f.index_sha256,viewer_has_content:true,viewer_has_write:false,viewer_forecast:true}));
  }else{
  const doc=await page.goto('/schedules/calendar');
  if(!doc||createHash('sha256').update(await doc.body()).digest('hex')!==f.index_sha256)throw Error('Static release mismatch');
@@ -48,11 +65,14 @@ try{
   await page.reload();
   await expect(host).toHaveValue(team?'team-requested-host':'my-requested-host');
   await expect(page.getByLabel('资源编号（每行一个）')).toHaveValue('ref-a\nref-b');
+  const originalSlot=await forecast(page,owner,created.schedule_id);
   if(!team){
    await second.goto(page.url());await expect(second.getByLabel('拟用执行端编号')).toHaveValue('my-requested-host');
    await host.fill('edited-host');
    const saved=await change(page,'PUT',200,()=>page.getByRole('button',{name:'保存草稿'}).click());
    if(saved.applied_revision!=='2')throw Error('Invalid edit receipt');
+   await expect(page.getByText(/编辑依据修订 2/)).toBeVisible();
+   if(await forecast(page,owner,created.schedule_id)!==originalSlot)throw Error('Editing the host changed the UTC occurrence identity');
    await second.getByLabel('拟用执行端编号').fill('stale-editor');
    await change(second,'PUT',409,()=>second.getByRole('button',{name:'保存草稿'}).click());
    await expect(second.getByText('草稿修订发生冲突，请重新读取。')).toBeVisible();
@@ -62,8 +82,9 @@ try{
    if(stopped.applied_state!=='cancelled')throw Error('Invalid terminal receipt');
    await page.reload();await expect(page.getByLabel('拟用执行端编号')).toBeDisabled();
    await expect(page.getByRole('button',{name:'取消此草稿'})).toHaveCount(0);
+   await expect(page.getByRole('region',{name:'已保存草稿的触发时间'})).toHaveCount(0);
   }
  }
- console.log(JSON.stringify({draft_index:f.index_sha256,personal_reopened:true,team_reopened:true,cancelled:true,conflicting_edit_denied:true}));
+ console.log(JSON.stringify({draft_index:f.index_sha256,personal_reopened:true,team_reopened:true,cancelled:true,conflicting_edit_denied:true,stable_forecast:true}));
  }
 }finally{await browser?.close();await server.close();}
