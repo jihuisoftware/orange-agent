@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from environment import ROOT,tool_environment
 from model_bundle import STAGED,digest,regular,verify_bundle
@@ -58,7 +59,7 @@ def main():
         if args.model.stat().st_size!=original['model']['bytes'] or digest(args.model)!=original['model']['sha256']:
             raise RuntimeError('Explicit fixed test model differs from catalog')
     environment,tools=tool_environment()
-    with tempfile.TemporaryDirectory(prefix='private-model-ui-',dir=ROOT/'.local') as temporary:
+    with tempfile.TemporaryDirectory(prefix='oa-model-ui-',dir='/private/tmp' if sys.platform=='darwin' else None) as temporary:
         app,fixture=private_checkout(Path(temporary)/'source')
         shutil.copytree(STAGED,fixture)
         if not args.live_download:
