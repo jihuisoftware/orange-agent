@@ -7,3 +7,7 @@
 客户端生成规范 UUID v4 作为草稿编号。首次保存用修订号 `0`，后续提交带原观察到的修订号。每次成功变更在同一数据库事务中写入新修订与只含编号、应用修订号、应用状态的原始回执。相同请求用同一幂等键恢复回执。不同请求误用同一键或用过期修订编辑时返回冲突。客户端应重新读取当前草稿并由用户决定编辑内容。取消是终态。每页最多返回 50 个本人的草稿。
 
 接口和 JSON 载荷在 `contracts/openapi/schedule-drafts.v1.json` 和 `contracts/json-schema/schedule-drafts.schema.json`。当前存储只表示 draft 或 cancelled。执行端和资源引用是申请值，须在未来启用时重新核验主机、授权有效期、资源范围和预算。草稿接口不能写入授权、Occurrence 或 Run。
+
+### 核对已保存修订的日历
+
+对草稿的 `forecast` 子路径发送 GET 请求，提供 `revision`、秒精度的 `as_of_utc` 和可选的 `limit`（1 至 16，默认 5）。返回已保存修订在此基准后的触发时点、IANA 版本与本地时刻。每个 `occurrence_id` 是 E02 对所有者、草稿编号和规范 UTC 时点计算的摘要，域名为 `schedule.calendar-occurrence.v1`。不同修订仍指向同一 UTC 时点时保留该编号。修改已保存规则后请求旧修订返回 409，取消后的草稿返回 410，跨所有者和退出组织的读取仍受原访问限制。预览不创建 Occurrence、Run、账务或派发记录。

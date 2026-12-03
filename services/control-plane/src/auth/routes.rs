@@ -107,6 +107,10 @@ pub fn router(identity: UserIdentity) -> Router {
             get(schedule_drafts::get_one).put(schedule_drafts::save),
         )
         .route(
+            "/api/v1/owners/{owner}/schedule-drafts/{schedule}/forecast",
+            get(schedule_drafts::forecast),
+        )
+        .route(
             "/api/v1/owners/{owner}/schedule-drafts/{schedule}/cancel",
             axum::routing::post(schedule_drafts::cancel),
         )

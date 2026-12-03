@@ -1,7 +1,8 @@
 use super::*;
 use crate::auth::users::UserSessionGuard;
 use orange_protocol::schedule_drafts::{
-    CancelDraft, DraftPage, DraftReceipt, DraftView, ExecutorRef, SaveDraft, ScheduleSpec,
+    CancelDraft, DraftForecast, DraftPage, DraftReceipt, DraftView, ExecutorRef,
+    ForecastOccurrence, SaveDraft, ScheduleSpec,
 };
 use serde_json::{Value, json};
 use sqlx::{Row, postgres::PgRow};
@@ -121,12 +122,84 @@ pub(super) async fn get_one(
     Path((owner, schedule)): Path<(String, String)>,
 ) -> Result<Json<DraftView>, UserApiError> {
     let (mut g, _) = scope(&identity, &headers, &owner, false).await?;
-    let user = g.view().user_id.clone();
-    let row=sqlx::query("SELECT *,schedule_id::text AS id FROM agent_schedule_drafts WHERE owner_id=$1 AND creator_id=$2 AND schedule_id=$3::text::uuid")
-        .bind(owner).bind(user).bind(draft_id(&schedule)?).fetch_optional(&mut **g.transaction()).await?.ok_or_else(missing)?;
-    let view = projected(&row)?;
+    let view = owned_draft(&mut g, &owner, &schedule).await?;
     g.finish().await?;
     Ok(Json(view))
+}
+
+async fn owned_draft(
+    g: &mut UserSessionGuard,
+    owner: &str,
+    schedule: &str,
+) -> Result<DraftView, UserApiError> {
+    let user = g.view().user_id.clone();
+    let row = sqlx::query(
+        "SELECT *,schedule_id::text AS id FROM agent_schedule_drafts
+        WHERE owner_id=$1 AND creator_id=$2 AND schedule_id=$3::text::uuid",
+    )
+    .bind(owner)
+    .bind(user)
+    .bind(draft_id(schedule)?)
+    .fetch_optional(&mut **g.transaction())
+    .await?
+    .ok_or_else(missing)?;
+    projected(&row)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ForecastQuery {
+    revision: String,
+    as_of_utc: String,
+    limit: Option<u8>,
+}
+pub(super) async fn forecast(
+    State(identity): State<Arc<UserIdentity>>,
+    headers: HeaderMap,
+    Path((owner, schedule)): Path<(String, String)>,
+    query: Result<Query<ForecastQuery>, QueryRejection>,
+) -> Result<Json<DraftForecast>, UserApiError> {
+    use orange_protocol::schedule_calendar::{PreviewCalendar, PreviewEffect};
+    let (mut guard, _) = scope(&identity, &headers, &owner, false).await?;
+    let view = owned_draft(&mut guard, &owner, &schedule).await?;
+    let Query(params) = query.map_err(|_| invalid())?;
+    revision(&params.revision)?;
+    if view.state != "draft" {
+        return Err(UserApiError(StatusCode::GONE, "SCHEDULE_DRAFT_CANCELLED"));
+    }
+    if view.revision != params.revision {
+        return Err(conflict());
+    }
+    let request = PreviewCalendar {
+        rule: view.spec.calendar,
+        as_of_utc: params.as_of_utc,
+        processed_through_utc: None,
+        effect: PreviewEffect::ReadOnly,
+        limit: params.limit.unwrap_or(5),
+    };
+    let result = crate::schedule_calendar::preview(&request).map_err(|_| invalid())?;
+    let mut upcoming = Vec::with_capacity(result.upcoming.len());
+    for slot in result.upcoming {
+        let occurrence_id =
+            crate::schedule_calendar::occurrence_id(&owner, &schedule, &slot.scheduled_utc)
+                .map_err(|_| AuthError::Unavailable)?;
+        upcoming.push(ForecastOccurrence {
+            occurrence_id,
+            slot,
+        });
+    }
+    let response = DraftForecast {
+        owner_id: owner,
+        creator_id: view.creator_id,
+        schedule_id: schedule,
+        revision: view.revision,
+        as_of_utc: request.as_of_utc,
+        time_zone: result.time_zone,
+        tzdb_version: result.tzdb_version,
+        upcoming,
+    };
+    guard.finish().await?;
+    Ok(Json(response))
 }
 pub(super) async fn save(
     State(identity): State<Arc<UserIdentity>>,

@@ -85,12 +85,31 @@ def main():
             key=uid()
             both=concurrent([("PUT",purl,h,create,key) for h in (h1,h2)])
             assert both[0]==both[1] and both[0][1]==dict(schedule_id=personal,applied_revision="1",applied_state="draft")
+            def forecast(base,p,rev,headers=h1,expected=(200,)):
+                return call(base,"GET",p+"/forecast?revision="+rev+"&as_of_utc=2025-10-30T00%3A00%3A00Z&limit=3",headers,expected=expected)[1]
+            def projected_ids(data,owner,schedule):
+                assert data["owner_id"]==owner and data["schedule_id"]==schedule and data["creator_id"]==alice
+                assert data["as_of_utc"]=="2025-10-30T00:00:00Z" and data["tzdb_version"] and data["time_zone"]=="Asia/Shanghai"
+                slots=data["upcoming"];assert len(slots)==3
+                stamps=[v["slot"]["scheduled_utc"] for v in slots];assert sorted(set(stamps))==stamps
+                expected=[hashlib.sha256(b"orange-request-v1\0schedule.calendar-occurrence.v1\0"+
+                    json.dumps([owner,schedule,t],separators=(",",":")).encode()).hexdigest() for t in stamps]
+                assert [v["occurrence_id"] for v in slots]==expected
+                return expected
+            first_forecast=forecast(base,purl,"1")
+            original_ids=projected_ids(first_forecast,alice,personal)
+            assert first_forecast["revision"]=="1" and forecast(base,purl,"1",h2)==first_forecast
             version1=both[0][1]
             _,f=call(base,"GET",purl,h2);assert f["spec"]["calendar"]["weekdays"]==[1,3,5] and f["spec"]["requested_resources"]==["doc-1","doc-2"]
             _,bad=call(base,"PUT",purl,h2,{**create,"spec":{**spec,"run_minutes":11}},key,(409,));assert bad["code"]=="IDEMPOTENCY_CONFLICT"
             concurrent_edits=[("PUT",purl,h,dict(expected_revision="1",spec={**spec,"run_minutes":n}),uid(),(200,409)) for h,n in [(h1,20),(h2,25)]]
             edits=concurrent(concurrent_edits);assert sorted(s for s,_ in edits)==[200,409]
             assert [v for s,v in edits if s==200][0]["applied_revision"]=="2"
+            assert forecast(base,purl,"1",expected=(409,))["code"]=="SCHEDULE_REVISION_CONFLICT"
+            assert projected_ids(forecast(base,purl,"2"),alice,personal)==original_ids
+            call(base,"GET",purl+"/forecast?revision=2&as_of_utc=now",h1,expected=(422,))
+            call(base,"GET",purl+"/forecast?revision=2&as_of_utc=2025-10-30T00%3A00%3A00Z&limit=17",h1,expected=(422,))
+            call(base,"GET",purl+"/forecast?revision=2&as_of_utc=2025-10-30T00%3A00%3A00Z&execute=true",h1,expected=(422,))
             assert call(base,"PUT",purl,h2,create,key)[1]==version1
             call(base,"PUT",path(alice)+"/"+uid(),h1,dict(expected_revision="0",spec={**spec,"state":"enabled"}),uid(),(422,))
             for bad_spec in [dict(spec,run_minutes=61),dict(spec,per_run_limit="20"),dict(spec,requested_resources=["a","a"]),
@@ -105,21 +124,26 @@ def main():
             call(base,"GET",purl,other,expected=(403,))
             call(base,"PUT",turl,{**h1,"X-CSRF-Token":"invalid"},dict(expected_revision="1",spec=team_spec),uid(),(403,))
             second=uid();call(base,"PUT",path(alice)+"/"+second,h1,create,uid())
+            assert not set(projected_ids(forecast(base,path(alice)+"/"+second,"1"),alice,second)).intersection(original_ids)
+            assert not set(projected_ids(forecast(base,turl,"1"),team,org_item)).intersection(original_ids)
+            forecast(base,turl,"1",other,(404,))
+            forecast(base,purl,"2",other,(403,))
             first_page=call(base,"GET",path(alice)+"?limit=1",h1)[1]
             last_page=call(base,"GET",path(alice)+"?limit=1&after="+first_page["next_cursor"],h2)[1]
             assert {first_page["drafts"][0]["schedule_id"],last_page["drafts"][0]["schedule_id"]}=={personal,second} and last_page["next_cursor"] is None
             assert sql(f"SELECT reserved FROM budget_roots WHERE root_budget_id='{root}'")=="0"
         with listening(exe,env,"User API") as base:
             assert call(base,"GET",purl,h2)[1]["revision"]=="2"
+            assert projected_ids(forecast(base,purl,"2",h2),alice,personal)==original_ids
             def browser_check(readonly):
                 f=dict(readonly=readonly,active_draft=org_item,api=base,site=str(site),index_sha256=hashlib.sha256((site/"index.html").read_bytes()).hexdigest(),cookie=h1["Cookie"],owner=alice,team=team)
                 proc=subprocess.run([node,web/"apps/web/scripts/real-schedule-drafts.mjs"],cwd=web,input=json.dumps(f),
                     env=dict(os.environ,PATH=str(node.parent)+os.pathsep+os.environ["PATH"]),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180)
                 print(proc.stdout,flush=True);proc.check_returncode();marker=json.loads(proc.stdout.splitlines()[-1])
                 if readonly:
-                    assert marker==dict(draft_index=f["index_sha256"],viewer_has_content=True,viewer_has_write=False)
+                    assert marker==dict(draft_index=f["index_sha256"],viewer_has_content=True,viewer_has_write=False,viewer_forecast=True)
                 else:
-                    assert marker==dict(draft_index=f["index_sha256"],personal_reopened=True,team_reopened=True,cancelled=True,conflicting_edit_denied=True)
+                    assert marker==dict(draft_index=f["index_sha256"],personal_reopened=True,team_reopened=True,cancelled=True,conflicting_edit_denied=True,stable_forecast=True)
             if args.web_repo:browser_check(False)
             sql(f"UPDATE memberships SET role='viewer' WHERE organization_id='{team}' AND user_id='{alice}'")
             readonly=call(base,"GET",path(team),h1)[1]
@@ -131,16 +155,18 @@ def main():
             call(base,"PUT",turl,h2,dict(expected_revision="1",spec=team_spec),uid(),(403,))
             cancel_key=uid()
             cancelled=call(base,"POST",turl+"/cancel",h1,{"expected_revision":"1"},cancel_key)[1]
+            assert forecast(base,turl,"2",expected=(410,))["code"]=="SCHEDULE_DRAFT_CANCELLED"
             assert cancelled==dict(schedule_id=org_item,applied_revision="2",applied_state="cancelled")
             assert call(base,"POST",turl+"/cancel",h2,{"expected_revision":"1"},cancel_key)[1]==cancelled
             call(base,"PUT",turl,h1,dict(expected_revision="2",spec=team_spec),uid(),(409,))
             sql(f"UPDATE memberships SET active=false WHERE organization_id='{team}' AND user_id='{alice}'")
             call(base,"GET",turl,h1,expected=(403,))
             call(base,"POST",turl+"/cancel",h1,{"expected_revision":"1"},cancel_key,(403,))
+            forecast(base,turl,"2",expected=(403,))
             assert before==sql(count)
             assert sql(f"SELECT count(*) FROM agent_schedule_draft_receipts WHERE schedule_id='{personal}'")=="2"
     print(json.dumps(dict(concurrent_create_receipts=1,conflicting_edits_committed=1,restart_revision=2,terminal_replay=True,revoked_scope_denied=True,viewer_cannot_manage=True,
-                          runs_jobs_ledger_outbox_unchanged=True,browser=bool(args.web_repo))),flush=True)
+                          saved_revision_verified=True,stable_occurrence_ids=3,forecast_revocation_denied=True,runs_jobs_ledger_outbox_unchanged=True,browser=bool(args.web_repo))),flush=True)
 
 
 if __name__=="__main__":main()

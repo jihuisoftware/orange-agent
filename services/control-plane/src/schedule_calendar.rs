@@ -19,6 +19,28 @@ fn instant(raw: &str) -> Result<Timestamp, InvalidCalendar> {
     Ok(stamp)
 }
 
+/// Calendar-trigger identity uses canonical UTC. Revisions and local labels affect the preview, never its identity.
+pub(crate) fn occurrence_id(
+    owner: &str,
+    schedule: &str,
+    scheduled_utc: &str,
+) -> Result<String, InvalidCalendar> {
+    let id = uuid::Uuid::parse_str(schedule).map_err(|_| InvalidCalendar)?;
+    if !orange_protocol::valid_id(owner)
+        || id.get_version_num() != 4
+        || id.get_variant() != uuid::Variant::RFC4122
+        || id.to_string() != schedule
+    {
+        return Err(InvalidCalendar);
+    }
+    instant(scheduled_utc)?;
+    orange_protocol::request_digest(
+        "schedule.calendar-occurrence.v1",
+        &(owner, schedule, scheduled_utc),
+    )
+    .map_err(|_| InvalidCalendar)
+}
+
 fn weekdays(rule: &CalendarRule) -> Result<[bool; 7], InvalidCalendar> {
     if rule.weekdays.is_empty()
         || rule.weekdays.len() > 7
@@ -148,6 +170,27 @@ mod tests {
             effect: PreviewEffect::ReadOnly,
             limit: 2,
         }
+    }
+    #[test]
+    fn equivalent_utc_slot_has_one_owner_bound_identity() {
+        let schedule = "00000000-0000-4000-8000-000000000001";
+        let stamp = preview(&request("America/New_York", 90, "2025-11-02T05:00:00Z"))
+            .unwrap()
+            .upcoming[0]
+            .scheduled_utc
+            .clone();
+        assert_eq!(stamp, "2025-11-02T05:30:00Z");
+        let id = occurrence_id("owner-a", schedule, &stamp).unwrap();
+        assert_eq!(
+            id,
+            "bf7293efc0f1e89bdb6797e0640b85fd2643a4eb047ae77bc4327a27ee65482d"
+        );
+        assert_ne!(occurrence_id("owner-b", schedule, &stamp).unwrap(), id);
+        assert_ne!(
+            occurrence_id("owner-a", "00000000-0000-4000-8000-000000000002", &stamp).unwrap(),
+            id
+        );
+        assert!(occurrence_id("owner-a", schedule, "2025-11-02T01:30:00-04:00").is_err());
     }
     #[test]
     fn gaps_are_skipped_and_fold_uses_only_earliest_instant() {

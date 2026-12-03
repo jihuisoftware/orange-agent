@@ -63,3 +63,23 @@ pub struct DraftPage {
     pub drafts: Vec<DraftView>,
     pub next_cursor: Option<String>,
 }
+
+/// A deterministic calendar identity. Forecasting it does not materialize an Occurrence or grant a Run.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ForecastOccurrence {
+    pub occurrence_id: String,
+    pub slot: crate::schedule_calendar::CalendarSlot,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftForecast {
+    pub owner_id: String,
+    pub creator_id: String,
+    pub schedule_id: String,
+    pub revision: String,
+    pub as_of_utc: String,
+    pub time_zone: String,
+    pub tzdb_version: String,
+    pub upcoming: Vec<ForecastOccurrence>,
+}
