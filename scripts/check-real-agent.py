@@ -336,8 +336,15 @@ def main(stack):
                                 invoke('approve',item['operation_id']);seen.add(item['operation_id']);result['approved_operations']+=1;result['observed_tools'].append(tool)
                         if args.checkpoint_lineage:
                             unapproved=current_checkpoint
+                            before_append=invoke("checkpoint-history","1")
+                            assert before_append["anchor"]["checkpoint_id"]==unapproved["checkpoint_id"] and before_append["next_cursor"]
+
                             invoke("checkpoint-verify",unapproved["checkpoint_id"],expected_denial="Stale")
                             capture_checkpoint()
+                            continued=invoke("checkpoint-history","1","--cursor",input_json=before_append["next_cursor"])
+                            assert continued["anchor"]==before_append["anchor"] and continued["checkpoints"][0]["checkpoint_id"]==unapproved["parent_checkpoint_id"]
+                            assert invoke("checkpoint-get",unapproved["checkpoint_id"])==unapproved
+                            result["history_cursor_survived_append"]=True
                             assert unapproved["snapshot"]["steps"]==current_checkpoint["snapshot"]["steps"]
                             assert unapproved["snapshot"]["invocations"]==current_checkpoint["snapshot"]["invocations"]
                             assert [p["operation_id"] for p in unapproved["snapshot"]["pending_approvals"]]==[p["operation_id"] for p in current_checkpoint["snapshot"]["pending_approvals"]]

@@ -90,7 +90,7 @@ fn history_keeps_the_original_read_boundary_across_restart_and_new_saves() {
         .save_checkpoint(owner, run, "fifth", Some("fourth"))
         .expect("concurrent append");
     drop(journal);
-    let mut journal = f.open();
+    let journal = f.open();
     let next = journal
         .checkpoint_history(owner, run, 2, Some(&cursor))
         .expect("same cut after reopen");
