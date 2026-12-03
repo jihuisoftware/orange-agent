@@ -12,6 +12,8 @@ mod model_manifests;
 mod personal_keys;
 #[path = "schedule_drafts.rs"]
 mod schedule_drafts;
+#[path = "schedule_versions.rs"]
+mod schedule_versions;
 #[path = "team_budgets.rs"]
 mod team_budgets;
 #[path = "team_management.rs"]
@@ -105,6 +107,10 @@ pub fn router(identity: UserIdentity) -> Router {
         .route(
             "/api/v1/owners/{owner}/schedule-drafts/{schedule}",
             get(schedule_drafts::get_one).put(schedule_drafts::save),
+        )
+        .route(
+            "/api/v1/owners/{owner}/schedule-drafts/{schedule}/versions",
+            get(schedule_versions::list),
         )
         .route(
             "/api/v1/owners/{owner}/schedule-drafts/{schedule}/forecast",

@@ -14,10 +14,10 @@ fn invalid() -> UserApiError {
 fn conflict() -> UserApiError {
     UserApiError(StatusCode::CONFLICT, "SCHEDULE_REVISION_CONFLICT")
 }
-fn missing() -> UserApiError {
+pub(super) fn missing() -> UserApiError {
     UserApiError(StatusCode::NOT_FOUND, "NOT_FOUND")
 }
-fn draft_id(value: &str) -> Result<&str, UserApiError> {
+pub(super) fn draft_id(value: &str) -> Result<&str, UserApiError> {
     let parsed = Uuid::parse_str(value).map_err(|_| invalid())?;
     if parsed.get_version_num() != 4
         || parsed.get_variant() != uuid::Variant::RFC4122
@@ -33,7 +33,7 @@ fn revision(raw: &str) -> Result<i64, UserApiError> {
         .filter(|v| *v >= 0 && v.to_string() == raw)
         .ok_or_else(invalid)
 }
-async fn scope(
+pub(super) async fn scope(
     identity: &UserIdentity,
     headers: &HeaderMap,
     owner: &str,

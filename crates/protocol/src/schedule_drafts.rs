@@ -83,3 +83,41 @@ pub struct DraftForecast {
     pub tzdb_version: String,
     pub upcoming: Vec<ForecastOccurrence>,
 }
+
+/// Audit projection. Requested host, resource and budget identifiers are not retained in historical reviews.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleReview {
+    pub template: TemplateRef,
+    pub executor_kind: ExecutorKind,
+    pub resource_count: u8,
+    pub calendar: CalendarRule,
+    pub per_run_limit: Money,
+    pub daily_limit: Money,
+    pub run_minutes: u8,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutorKind {
+    LocalHost,
+    ManagedHost,
+}
+#[derive(Debug, Serialize)]
+pub struct DraftVersion {
+    pub revision: String,
+    pub state: String,
+    pub capture: String,
+    pub changed_unix: String,
+    pub review: ScheduleReview,
+}
+#[derive(Debug, Serialize)]
+pub struct VersionPage {
+    pub owner_id: String,
+    pub creator_id: String,
+    pub schedule_id: String,
+    pub anchor_revision: String,
+    pub first_retained_revision: String,
+    pub earlier_versions_unavailable: bool,
+    pub versions: Vec<DraftVersion>,
+    pub next_cursor: Option<String>,
+}

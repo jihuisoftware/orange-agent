@@ -10,6 +10,8 @@ import runpy
 import secrets
 import shutil
 import subprocess
+import selectors
+import time
 import tempfile
 from urllib.parse import unquote,urlsplit
 import uuid
@@ -101,10 +103,25 @@ def main():
             assert first_forecast["revision"]=="1" and forecast(base,purl,"1",h2)==first_forecast
             version1=both[0][1]
             _,f=call(base,"GET",purl,h2);assert f["spec"]["calendar"]["weekdays"]==[1,3,5] and f["spec"]["requested_resources"]==["doc-1","doc-2"]
+            def versions(base,url,h,limit=1,cursor=None,expected=(200,)):
+                query="?limit="+str(limit)+(("&cursor="+cursor) if cursor else "")
+                return call(base,"GET",url+"/versions"+query,h,expected=expected)[1]
+            base_history=versions(base,purl,h1)
+            assert base_history["owner_id"]==base_history["creator_id"]==alice and base_history["schedule_id"]==personal
+            assert base_history["anchor_revision"]==base_history["first_retained_revision"]=="1"
+            head,=base_history["versions"]
+            assert head["capture"]=="change" and head["revision"]=="1" and head["review"]["resource_count"]==2
+            assert head["review"]["executor_kind"]=="local_host" and head["review"]["run_minutes"]==10
+            assert not base_history["earlier_versions_unavailable"] and base_history["next_cursor"] is None
+            assert all(value not in json.dumps(head) for value in ["local-device","doc-1","doc-2","budget_root_id","requested_resources"])
             _,bad=call(base,"PUT",purl,h2,{**create,"spec":{**spec,"run_minutes":11}},key,(409,));assert bad["code"]=="IDEMPOTENCY_CONFLICT"
             concurrent_edits=[("PUT",purl,h,dict(expected_revision="1",spec={**spec,"run_minutes":n}),uid(),(200,409)) for h,n in [(h1,20),(h2,25)]]
             edits=concurrent(concurrent_edits);assert sorted(s for s,_ in edits)==[200,409]
             assert [v for s,v in edits if s==200][0]["applied_revision"]=="2"
+            page=versions(base,purl,h1);older=page["next_cursor"]
+            assert page["anchor_revision"]=="2" and page["versions"][0]["revision"]=="2" and older
+            assert versions(base,purl,h2,cursor=older)["versions"]==base_history["versions"]
+            versions(base,purl,h2,cursor=older[:-1]+("a" if older[-1]!="a" else "b"),expected=(422,))
             assert forecast(base,purl,"1",expected=(409,))["code"]=="SCHEDULE_REVISION_CONFLICT"
             assert projected_ids(forecast(base,purl,"2"),alice,personal)==original_ids
             call(base,"GET",purl+"/forecast?revision=2&as_of_utc=now",h1,expected=(422,))
@@ -128,12 +145,15 @@ def main():
             assert not set(projected_ids(forecast(base,turl,"1"),team,org_item)).intersection(original_ids)
             forecast(base,turl,"1",other,(404,))
             forecast(base,purl,"2",other,(403,))
+            versions(base,turl,other,expected=(404,));versions(base,purl,other,expected=(403,))
+            versions(base,path(alice)+"/"+second,h1,cursor=older,expected=(422,))
             first_page=call(base,"GET",path(alice)+"?limit=1",h1)[1]
             last_page=call(base,"GET",path(alice)+"?limit=1&after="+first_page["next_cursor"],h2)[1]
             assert {first_page["drafts"][0]["schedule_id"],last_page["drafts"][0]["schedule_id"]}=={personal,second} and last_page["next_cursor"] is None
             assert sql(f"SELECT reserved FROM budget_roots WHERE root_budget_id='{root}'")=="0"
         with listening(exe,env,"User API") as base:
             assert call(base,"GET",purl,h2)[1]["revision"]=="2"
+            assert versions(base,purl,h2,cursor=older)["versions"]==base_history["versions"]
             assert projected_ids(forecast(base,purl,"2",h2),alice,personal)==original_ids
             def browser_check(readonly):
                 f=dict(readonly=readonly,active_draft=org_item,api=base,site=str(site),index_sha256=hashlib.sha256((site/"index.html").read_bytes()).hexdigest(),cookie=h1["Cookie"],owner=alice,team=team)
@@ -141,9 +161,9 @@ def main():
                     env=dict(os.environ,PATH=str(node.parent)+os.pathsep+os.environ["PATH"]),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180)
                 print(proc.stdout,flush=True);proc.check_returncode();marker=json.loads(proc.stdout.splitlines()[-1])
                 if readonly:
-                    assert marker==dict(draft_index=f["index_sha256"],viewer_has_content=True,viewer_has_write=False,viewer_forecast=True)
+                    assert marker==dict(draft_index=f["index_sha256"],viewer_has_content=True,viewer_has_write=False,viewer_forecast=True,viewer_history=True)
                 else:
-                    assert marker==dict(draft_index=f["index_sha256"],personal_reopened=True,team_reopened=True,cancelled=True,conflicting_edit_denied=True,stable_forecast=True)
+                    assert marker==dict(draft_index=f["index_sha256"],personal_reopened=True,team_reopened=True,cancelled=True,conflicting_edit_denied=True,stable_forecast=True,version_history=True)
             if args.web_repo:browser_check(False)
             sql(f"UPDATE memberships SET role='viewer' WHERE organization_id='{team}' AND user_id='{alice}'")
             readonly=call(base,"GET",path(team),h1)[1]
@@ -156,17 +176,46 @@ def main():
             cancel_key=uid()
             cancelled=call(base,"POST",turl+"/cancel",h1,{"expected_revision":"1"},cancel_key)[1]
             assert forecast(base,turl,"2",expected=(410,))["code"]=="SCHEDULE_DRAFT_CANCELLED"
+            team_versions=versions(base,turl,h1,limit=2)
+            assert [v["state"] for v in team_versions["versions"]]==["cancelled","draft"] and team_versions["next_cursor"] is None
+            assert all(s not in json.dumps(team_versions["versions"]) for s in ["requested-host",root,"doc-1","doc-2"])
             assert cancelled==dict(schedule_id=org_item,applied_revision="2",applied_state="cancelled")
             assert call(base,"POST",turl+"/cancel",h2,{"expected_revision":"1"},cancel_key)[1]==cancelled
             call(base,"PUT",turl,h1,dict(expected_revision="2",spec=team_spec),uid(),(409,))
-            sql(f"UPDATE memberships SET active=false WHERE organization_id='{team}' AND user_id='{alice}'")
+            def withdraw():
+                sql(f"UPDATE memberships SET active=false WHERE organization_id='{team}' AND user_id='{alice}'")
+            if args.web_repo:
+                fixture=dict(observe_loss=True,active_draft=org_item,api=base,site=str(site),
+                    index_sha256=hashlib.sha256((site/"index.html").read_bytes()).hexdigest(),cookie=h1["Cookie"],owner=alice,team=team)
+                proc=subprocess.Popen([node,web/"apps/web/scripts/real-schedule-drafts.mjs"],cwd=web,
+                    env=dict(os.environ,PATH=str(node.parent)+os.pathsep+os.environ["PATH"]),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+                try:
+                    proc.stdin.write(json.dumps(fixture).encode());proc.stdin.close();proc.stdin=None
+                    prefix=b"";deadline=time.monotonic()+60
+                    with selectors.DefaultSelector() as sel:
+                        sel.register(proc.stdout,selectors.EVENT_READ)
+                        while b"SCHEDULE_HISTORY_VISIBLE" not in prefix.splitlines():
+                            if time.monotonic()>=deadline:raise TimeoutError("Browser did not observe the authorized history")
+                            if not sel.select(1):continue
+                            chunk=os.read(proc.stdout.fileno(),4096)
+                            if not chunk or len(prefix)>65536:raise RuntimeError("Browser history handshake failed: "+prefix.decode(errors="replace")[-800:])
+                            prefix+=chunk
+                    withdraw()
+                    rest,_=proc.communicate(timeout=80);print((prefix+rest).decode(),flush=True)
+                    assert proc.returncode==0 and json.loads(rest.splitlines()[-1])==dict(draft_index=fixture["index_sha256"],withdrawn_history_hidden=True,cold_reload_denied=True)
+                finally:
+                    if proc.poll() is None:proc.kill();proc.wait()
+                    proc.stdout.close()
+            else:withdraw()
             call(base,"GET",turl,h1,expected=(403,))
             call(base,"POST",turl+"/cancel",h1,{"expected_revision":"1"},cancel_key,(403,))
             forecast(base,turl,"2",expected=(403,))
+            versions(base,turl,h1,expected=(403,))
+            assert sql(f"SELECT count(*) FROM agent_schedule_draft_versions WHERE owner_id='{alice}' AND schedule_id='{personal}'")== "2"
             assert before==sql(count)
             assert sql(f"SELECT count(*) FROM agent_schedule_draft_receipts WHERE schedule_id='{personal}'")=="2"
     print(json.dumps(dict(concurrent_create_receipts=1,conflicting_edits_committed=1,restart_revision=2,terminal_replay=True,revoked_scope_denied=True,viewer_cannot_manage=True,
-                          saved_revision_verified=True,stable_occurrence_ids=3,forecast_revocation_denied=True,runs_jobs_ledger_outbox_unchanged=True,browser=bool(args.web_repo))),flush=True)
+                          live_history_withdrawal=bool(args.web_repo),retained_versions=True,private_request_ids_omitted=True,restart_cursor_preserved=True,saved_revision_verified=True,stable_occurrence_ids=3,forecast_revocation_denied=True,runs_jobs_ledger_outbox_unchanged=True,browser=bool(args.web_repo))),flush=True)
 
 
 if __name__=="__main__":main()
