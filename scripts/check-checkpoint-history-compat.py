@@ -53,7 +53,7 @@ def main():
                       ("interrupted","history-run",1,"{}",original["record_hash"],epoch))
         def pending():
             with inspect_closed_journal(db) as c:
-                return c.execute("SELECT epoch,state,(SELECT count(*) FROM runtime_model_observations) FROM runtime_host,runtime_invocations").fetchone()
+                return c.execute("SELECT h.epoch,i.state,(SELECT count(*) FROM runtime_model_observations) FROM runtime_host h CROSS JOIN runtime_invocations i WHERE h.singleton=1 AND i.invocation='interrupted'").fetchone()
         assert cli(new_cli,"checkpoint-get","original")==original
         assert cli(new_cli,"checkpoint-history","1")==page
         assert pending()==(epoch,"dispatched",0)
