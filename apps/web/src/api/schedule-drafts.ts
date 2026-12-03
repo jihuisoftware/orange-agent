@@ -21,12 +21,20 @@ export function validForecastReference(value:string){
  const date=new Date(value);
  return Number.isFinite(date.getTime())&&date.toISOString().replace('.000Z','Z')===value;
 }
-async function occurrenceId(owner:string,schedule:string,utc:string){
- const input=new TextEncoder().encode('orange-request-v1\0schedule.calendar-occurrence.v1\0'+JSON.stringify([owner,schedule,utc]));
+async function scopedDigest(domain:string,parts:string[]){
+ const input=new TextEncoder().encode('orange-request-v1\0'+domain+'\0'+JSON.stringify(parts));
  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',input));
  return Array.from(digest,byte=>byte.toString(16).padStart(2,'0')).join('');
 }
 
+export interface DraftVersion {
+ revision:string;state:'draft'|'cancelled';capture:'migration_head'|'change';changed_unix:string;
+ review:{template:TemplatePin;executor_kind:'local_host'|'managed_host';resource_count:number;calendar:CalendarRule;per_run_limit:string;daily_limit:string;run_minutes:number};
+}
+export interface VersionPage{
+ owner_id:string;creator_id:string;schedule_id:string;anchor_revision:string;first_retained_revision:string;
+ earlier_versions_unavailable:boolean;versions:DraftVersion[];next_cursor:string|null;
+}
 interface Receipt{schedule_id:string;applied_revision:string;applied_state:'draft'|'cancelled'}
 interface DraftPage{can_manage:boolean;drafts:DraftView[];next_cursor:string|null}
 export type DraftIntent={schedule:string;revision:string;key:string;spec:ScheduleSpec|null};
@@ -36,7 +44,7 @@ export const validRule=check<CalendarRule>('CalendarRule');
 export const validSpec=check<ScheduleSpec>('ScheduleSpec');
 const isView=check<DraftView>('DraftView'),isPage=check<DraftPage>('DraftPage');
 const isReceipt=check<Receipt>('DraftReceipt'),isTemplates=check<{templates:ScheduleTemplate[]}>('TemplatePage');
-const isForecast=check<DraftForecast>('DraftForecast');
+const isForecast=check<DraftForecast>('DraftForecast'),isVersionPage=check<VersionPage>('VersionPage');
 export const draftUuid=(id:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 const fail=()=>new ApiFailure(200,'UNCONFIRMED_RESPONSE');
 function base(owner:string){
@@ -77,10 +85,31 @@ export class DraftClient extends UserClient{
     value.revision!==draft.revision||value.as_of_utc!==asOf||value.time_zone!==(draft.spec.calendar.time_zone??'Asia/Shanghai')||value.upcoming.length>limit)throw fail();
   let previous=asOf;
   for(const {occurrence_id,slot} of value.upcoming){
-   if(!validForecastReference(slot.scheduled_utc)||slot.scheduled_utc<=previous||occurrence_id!==await occurrenceId(owner,id,slot.scheduled_utc))throw fail();
+   if(!validForecastReference(slot.scheduled_utc)||slot.scheduled_utc<=previous||occurrence_id!==await scopedDigest('schedule.calendar-occurrence.v1',[owner,id,slot.scheduled_utc]))throw fail();
    previous=slot.scheduled_utc;
   }
   return value;
+ }
+ async versions(session:UserSession,owner:string,id:string,limit:number,cursor:string|null,signal?:AbortSignal){
+  const cursorShape=/^1\.([1-9][0-9]{0,18})\.([1-9][0-9]{0,18})\.[a-f0-9]{64}$/;
+  if(!draftUuid(id)||!Number.isInteger(limit)||limit<1||limit>16||(cursor!==null&&!cursorShape.test(cursor)))throw new Error('INVALID_VERSION_PAGE');
+  const params=new URLSearchParams({limit:String(limit)});if(cursor)params.set('cursor',cursor);
+  const page=await this.call(base(owner)+'/'+id+'/versions?'+params,{signal});
+  if(!isVersionPage(page)||page.owner_id!==owner||page.creator_id!==session.user_id||page.schedule_id!==id)throw fail();
+  const first=BigInt(page.first_retained_revision),anchor=BigInt(page.anchor_revision);
+  const bound=cursor?.match(cursorShape);
+  const upper=bound?BigInt(bound[2])-1n:anchor;
+  if(first<1n||anchor>9223372036854775807n||first>upper||upper>anchor||page.earlier_versions_unavailable!==(first>1n)||
+     (bound&&bound[1]!==page.anchor_revision)||BigInt(page.versions.length)!==(upper-first+1n<BigInt(limit)?upper-first+1n:BigInt(limit)))throw fail();
+  for(const [i,version] of page.versions.entries()){
+   if(BigInt(version.revision)!==upper-BigInt(i)||BigInt(version.review.per_run_limit)>BigInt(version.review.daily_limit)||
+     BigInt(version.review.daily_limit)>9223372036854775807n||BigInt(version.changed_unix)>9223372036854775807n)throw fail();
+   if(version.capture==='migration_head'&&BigInt(version.revision)!==first)throw fail();
+  }
+  const last=page.versions[page.versions.length-1].revision;
+  const next=BigInt(last)>first?'1.'+page.anchor_revision+'.'+last+'.'+await scopedDigest('schedule.draft-version-cursor.v1',[owner,session.user_id,id,page.anchor_revision,last]):null;
+  if(page.next_cursor!==next)throw fail();
+  return page;
  }
  async change(session:UserSession,owner:string,intent:DraftIntent){
   if(!draftUuid(intent.schedule)||!draftUuid(intent.key)||!/^(0|[1-9][0-9]{0,18})$/.test(intent.revision))throw new Error('INVALID_INTENT');

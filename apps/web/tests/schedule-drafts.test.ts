@@ -48,3 +48,19 @@ it('checks the UTC occurrence digest, owner, draft, revision and strict order on
  await expect(new DraftClient(never).forecast(session,{...d,state:'cancelled'},at,5,signal)).rejects.toThrow();
  expect(never).not.toHaveBeenCalled();
 });
+
+it('binds the history page to retained revisions and rejects private identifiers or foreign cursors',async()=>{
+ const review={template:spec.template,calendar:spec.calendar,per_run_limit:'0',daily_limit:'0',run_minutes:10,resource_count:1,executor_kind:'local_host'};
+ const version={revision:'2',state:'draft',capture:'change',changed_unix:'1720000000',review};
+ const digest=createHash('sha256').update('orange-request-v1\0schedule.draft-version-cursor.v1\0'+JSON.stringify(['owner','u',schedule,'2','2'])).digest('hex');
+ const page={owner_id:'owner',creator_id:'u',schedule_id:schedule,anchor_revision:'2',first_retained_revision:'1',
+              earlier_versions_unavailable:false,versions:[version],next_cursor:'1.2.2.'+digest};
+ await expect(new DraftClient(fixture(page)).versions(session,'owner',schedule,1,null,signal)).resolves.toEqual(page);
+ for(const v of [{...page,versions:[]},{...page,creator_id:'other'},{...page,earlier_versions_unavailable:true},{...page,next_cursor:null},
+                 {...page,next_cursor:'1.2.2.'+'0'.repeat(64)},{...page,versions:[{...version,revision:'1'}]},
+                 {...page,versions:[{...version,review:{...review,requested_resources:['private']}}]}]){
+    await expect(new DraftClient(fixture(v)).versions(session,'owner',schedule,1,null,signal)).rejects.toThrow();
+ }
+ const migrated={...page,first_retained_revision:'2',earlier_versions_unavailable:true,next_cursor:null,versions:[{...version,capture:'migration_head'}]};
+ await expect(new DraftClient(fixture(migrated)).versions(session,'owner',schedule,3,null,signal)).resolves.toEqual(migrated);
+});
