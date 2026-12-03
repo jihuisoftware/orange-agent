@@ -62,13 +62,85 @@ pub async fn get_node(
     if let Some(health) = row.try_get::<Option<String>, _>("health_report_id")? {
         doc["health_report_id"] = json!(health);
     }
-    sqlx::query("INSERT INTO admin_audit(event_id,principal_id,event_type,scope_environment,scope_kind,scope_id,entity_id,occurred_at) VALUES($1,$2,'node.read',$3,$4,$5,$6,FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint)")
-        .bind(uuid::Uuid::new_v4().to_string()).bind(&session.view.principal_id).bind(&scope.environment).bind(&scope.kind).bind(&scope.scope_id).bind(&node).execute(&mut *tx).await?;
-    identity.current_in(&headers, &mut tx).await?;
-    if now(&mut tx).await? >= deadline {
+    commit_node_read(
+        &identity,
+        &headers,
+        tx,
+        NodeAudit {
+            scope,
+            principal: &session.view.principal_id,
+            deadline,
+            node: &node,
+            event: "node.read",
+        },
+    )
+    .await?;
+    response(doc, StatusCode::OK)
+}
+
+struct NodeAudit<'a> {
+    scope: &'a Scope,
+    principal: &'a str,
+    deadline: i64,
+    node: &'a str,
+    event: &'static str,
+}
+async fn commit_node_read(
+    identity: &AdminIdentity,
+    headers: &HeaderMap,
+    mut tx: Tx<'_>,
+    audit: NodeAudit<'_>,
+) -> Result<(), AdminError> {
+    sqlx::query("INSERT INTO admin_audit(event_id,principal_id,event_type,scope_environment,scope_kind,scope_id,entity_id,occurred_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,floor(extract(epoch FROM clock_timestamp()))::bigint)")
+        .bind(uuid::Uuid::new_v4().to_string()).bind(audit.principal).bind(audit.event).bind(&audit.scope.environment)
+        .bind(&audit.scope.kind).bind(&audit.scope.scope_id).bind(audit.node).execute(&mut *tx).await?;
+    identity.current_in(headers, &mut tx).await?;
+    if now(&mut tx).await? >= audit.deadline {
         return Err(AdminError::Forbidden);
     }
     tx.commit().await?;
+    Ok(())
+}
+pub async fn get_node_capacity(
+    State(identity): State<Arc<AdminIdentity>>,
+    headers: HeaderMap,
+    Path(node): Path<String>,
+    query: Result<Query<super::routes::ScopedQuery>, QueryRejection>,
+) -> Result<Response, AdminError> {
+    let scope = query.map_err(|_| AdminError::Invalid)?.0.single_scope()?;
+    if !id(&node) || scope.environment != identity.config.environment {
+        return Err(AdminError::Invalid);
+    }
+    let mut tx = begin(&identity).await?;
+    let session = identity.current_in(&headers, &mut tx).await?;
+    let deadline = actor(&mut tx, &session.view.principal_id, &scope, &["nodes.read"]).await?;
+    let row=sqlx::query("SELECT n.region_id,n.state,n.policy_generation,pol.writer_limit,
+        (SELECT count(*) FROM outstanding_artifact_uploads w WHERE w.admission_node=n.node_id) AS output_writers,
+        coalesce((SELECT a.state FROM worker_execution_attempts a WHERE a.node_id=n.node_id AND a.state IN ('offered','started','unknown')),'none') AS allocation,
+        floor(extract(epoch FROM statement_timestamp()))::bigint AS observed
+        FROM nodes n JOIN effective_artifact_upload_limits pol ON pol.kind='node' AND pol.subject=n.node_id
+        WHERE n.node_id=$1 AND n.environment=$2 AND ( ($3='platform' AND $4='platform') OR ($3='tenant' AND n.owner_id=$4) OR
+            ($3='region' AND n.region_id=$4) OR ($3='resource' AND n.node_id=$4)) FOR SHARE OF n")
+        .bind(&node).bind(&scope.environment).bind(&scope.kind).bind(&scope.scope_id)
+        .fetch_optional(&mut *tx).await?.ok_or(AdminError::NotFound)?;
+    let doc = json!({"scope":scope,"node_id":node,"region_id":row.try_get::<String,_>("region_id")?,"status":row.try_get::<String,_>("state")?,
+        "policy_generation":row.try_get::<i64,_>("policy_generation")?.to_string(),"allocation":row.try_get::<String,_>("allocation")?,
+        "output_writers":row.try_get::<i64,_>("output_writers")?.to_string(),"output_limit":row.try_get::<i32,_>("writer_limit")?,
+        "observed_at_unix":row.try_get::<i64,_>("observed")?.to_string()});
+    commit_node_read(
+        &identity,
+        &headers,
+        tx,
+        NodeAudit {
+            scope: &scope,
+            principal: &session.view.principal_id,
+            deadline,
+            node: &node,
+            event: "node.capacity_read",
+        },
+    )
+    .await?;
     response(doc, StatusCode::OK)
 }
 

@@ -111,6 +111,10 @@ pub fn router(identity: AdminIdentity) -> Router {
         )
         .route("/admin/v1/audit-events", get(audit::list))
         .route("/admin/v1/audit-events/{event_id}", get(audit::get_one))
+        .route(
+            "/admin/v1/nodes/{node_id}/capacity",
+            get(super::actions::get_node_capacity),
+        )
         .route("/admin/v1/nodes/{node_id}", get(super::actions::get_node))
         .route(
             "/admin/v1/actions",
@@ -254,6 +258,13 @@ pub struct ScopedQuery {
     cursor: Option<String>,
 }
 impl ScopedQuery {
+    pub(super) fn single_scope(&self) -> Result<Scope, AdminError> {
+        if self.limit.is_some() || self.cursor.is_some() {
+            return Err(AdminError::Invalid);
+        }
+        self.scope()
+    }
+
     pub(super) fn scope(&self) -> Result<Scope, AdminError> {
         if !matches!(self.environment.as_str(), "dev" | "staging" | "production")
             || !matches!(

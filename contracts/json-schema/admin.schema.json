@@ -6120,6 +6120,74 @@
         "data"
       ],
       "additionalProperties": false
+    },
+    "NodeCapacity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "node_id",
+        "region_id",
+        "status",
+        "policy_generation",
+        "allocation",
+        "output_writers",
+        "output_limit",
+        "observed_at_unix"
+      ],
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "node_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "region_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "online",
+            "draining",
+            "offline",
+            "quarantined",
+            "revoked"
+          ]
+        },
+        "policy_generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "allocation": {
+          "enum": [
+            "none",
+            "offered",
+            "started",
+            "unknown"
+          ]
+        },
+        "output_writers": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "output_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "observed_at_unix": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        }
+      }
     }
   },
   "$ref": "#/$defs/AdminActionCreate"

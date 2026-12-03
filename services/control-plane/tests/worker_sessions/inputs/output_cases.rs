@@ -875,3 +875,109 @@ async fn scoped_upload_old_snapshot_cannot_start_a_second_writer_after_real_admi
     f.objects.drain().await.expect("drain storage");
     println!("upload_snapshot: superseded=40001 duplicate_writers=0 original_published=1");
 }
+
+#[cfg(feature = "admin-node-capacity-tests")]
+#[tokio::test]
+async fn admin_observes_real_node_state_without_elevating_control() {
+    let coordination = PathBuf::from(
+        std::env::var_os("ORANGE_ADMIN_CAPACITY_EVIDENCE").expect("private directory"),
+    );
+    let f = setup("client-admin-capacity-live").await;
+    bind(&f).await;
+    let lost = device_in(f.d.store.clone(), "client-admin-capacity-lost").await;
+    let pool = f.d.store.pool();
+    for (node, region) in [(&f.d.node, "jp"), (&lost.node, "us")] {
+        sqlx::query("UPDATE nodes SET region_id=$2 WHERE node_id=$1")
+            .bind(node)
+            .bind(region)
+            .execute(pool)
+            .await
+            .expect("regional test node");
+    }
+    let original = execution_cases::queued(&lost).await;
+    let original_gateway = Running::start(&lost.store).await;
+    let mut outsider = original_gateway
+        .client(Some(&lost.certificate))
+        .await
+        .expect("earlier mTLS client");
+    let (sender, mut stream) = control(
+        &mut outsider,
+        execution_cases::execution_hello(&lost.node, 1),
+    )
+    .await
+    .expect("earlier connection");
+    welcome(&mut stream).await;
+    let offer = execution_cases::assignment(&mut stream).await;
+    let lease = offer.lease.expect("original lease");
+    assert_eq!(lease.job_id, original);
+    drop((sender, stream, outsider));
+    original_gateway.stop().await;
+    let state: String =
+        sqlx::query_scalar("SELECT state FROM worker_execution_attempts WHERE attempt_id=$1")
+            .bind(&lease.attempt_id)
+            .fetch_one(pool)
+            .await
+            .expect("durable disconnect");
+    assert_eq!(state, "unknown");
+    let gw = Running::start_with_output(&f.d.store, f.objects.clone()).await;
+    let (control, header, bytes) = begin(&f, &gw).await;
+    let mut worker = gw
+        .client(Some(&f.d.certificate))
+        .await
+        .expect("output mTLS client");
+    let (send, recv) = mpsc::channel(4);
+    let upload = tokio::spawn(async move {
+        worker
+            .commit_output(tokio_stream::wrappers::ReceiverStream::new(recv))
+            .await
+    });
+    let mut batch = frames(&header, &bytes).into_iter();
+    send.send(batch.next().expect("output header"))
+        .await
+        .expect("begin original transfer");
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM outstanding_artifact_uploads WHERE admission_node=$1",
+            )
+            .bind(&f.d.node)
+            .fetch_one(pool)
+            .await
+            .expect("current output writers");
+            if count == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("stream owns exactly one output slot");
+    let file = coordination.join("nodes.json");
+    let pending = coordination.join("nodes.part");
+    std::fs::write(&pending,serde_json::to_vec(&serde_json::json!({"busy":f.d.node,"unknown":lost.node,"owner":f.d.owner,"other_owner":lost.owner})).expect("fixture")).expect("metadata");
+    std::fs::rename(pending, file).expect("publish metadata");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !coordination.join("finish").is_file() {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("admin inspection");
+    for frame in batch {
+        send.send(frame).await.expect("send original bytes");
+    }
+    drop(send);
+    let receipt = upload
+        .await
+        .expect("worker task")
+        .expect("successful commit")
+        .into_inner();
+    assert_eq!(receipt.upload_id, header.upload_id);
+    assert_eq!(commits(&f).await, 1);
+    control.close();
+    gw.stop().await;
+    f.objects.drain().await.expect("drain");
+    println!(
+        "node_capacity_observed: lost_assignment=unknown streaming_outputs=1 recovered_outputs=0"
+    );
+}

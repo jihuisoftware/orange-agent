@@ -55,3 +55,9 @@ ADMIN-W01～06和ADMIN-A01～10对应独立Admin仓库文档；原CP-006仍提�
 G5增加企业身份/审批/保留配置的类型化动作；G6增加区域接管与AllocationGroup操作，只有相应fencing/恢复证据通过才可注册执行policy。当前OpenAPI不提供通用failover、force_idle、set_balance或任意admin命令。
 
 契约源在本仓库contracts；Admin仓库持只读同版本副本，更新需同时记录源摘要与兼容范围。用户API、CloudHost/RunStore、Worker/Broker等其他契约按整体架构编制计划继续展开，不因管理接口草案存在而宣称全系统接口已完成。
+
+## 读取节点的并发占用
+
+`GET /admin/v1/nodes/{node_id}/capacity` 使用独立管理会话和当前选定范围的 `nodes.read` 权限。必须提供 environment、scope_kind、scope_id。平台、节点所属租户、节点登记地区及精确节点资源范围分别匹配。即便同一管理员另有更宽的授权，查询也只使用所提交的范围。无权使用该范围时返回 403，已授权范围内查询不到该节点时返回 404。
+
+成功读取在同一事务里写入 `node.capacity_read` 审计事件，并于返回前复核会话和授权有效期。投影包含节点登记状态、策略代次、未结束的分配状态、在写输出数、当前输出上限及观测时间。unknown 表示云端仍在核对结果，节点不会据此获得回收证明。管理页面仅展示这些元数据。租约令牌、原始内容、其他付款方及作业标识均不进入响应。此查询不创建管理动作，也不调整配额。

@@ -21,6 +21,7 @@
 | `GET` | `/admin/v1/workspaces/{workspace_id}` | `getWorkspace` | `无body` | `Workspace` | `workspaces.read` |
 | `GET` | `/admin/v1/nodes` | `listNode` | `无body` | `NodeList` | `nodes.read` |
 | `GET` | `/admin/v1/nodes/{node_id}` | `getNode` | `无body` | `Node` | `nodes.read` |
+| `GET` | `/admin/v1/nodes/{node_id}/capacity` | `readScopedNodeCapacity` | `environment, scope_kind, scope_id` | `NodeCapacity` | `nodes.read` |
 | `GET` | `/admin/v1/models` | `listModelVersion` | `无body` | `ModelVersionList` | `models.read` |
 | `GET` | `/admin/v1/models/{model_version_id}` | `getModelVersion` | `无body` | `ModelVersion` | `models.read` |
 | `GET` | `/admin/v1/payments` | `listPayment` | `无body` | `PaymentList` | `payments.read` |
