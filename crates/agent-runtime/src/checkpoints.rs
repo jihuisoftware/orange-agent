@@ -414,6 +414,15 @@ impl CheckpointReader {
             _lock: lock,
         })
     }
+    pub fn local_schedule_inventory(
+        &self,
+        owner: &str,
+        workspace: &str,
+        access: &crate::workspace::WorkspaceGrant,
+    ) -> std::result::Result<Vec<crate::schedules::LocalScheduleSummary>, crate::engine::EngineError>
+    {
+        crate::schedules::inventory(&self.connection, owner, workspace, access)
+    }
     pub fn latest_local_occurrence(
         &self,
         owner: &str,

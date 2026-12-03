@@ -81,3 +81,5 @@ schema 41 将授权和启动分开。升级前已存在的本机授权不会自�
 一个所有者最多关联一个未结自动 Run，结果未知的调用继续占用名额。Run 和其触发回执在同一 SQLite 事务中创建。已结束的时点不会因再次轮询或进程重开而重复派发。`schedule-latest SCHEDULE ACTIVATION` 只读打开已关闭的日志，可核对最后一条 Run 或跳过回执。工作区、模板、模型身份和有效期在派发前重新检查。撤销授权会停止后续触发并删除授权输入，已有 Run 的历史按原工作区权限读取。
 
 `scripts/check-checkpoint-release.py --small-model --scheduled-summary` 会从固定源码归档构建 CLI 与模型宿主，用真实 0.5B 模型等待 UTC 分钟边界，并核对一次推理、零工具效果、撤销和重启。[激活及触发回执契约](../contracts/json-schema/local-schedule-execution.v1.json)
+
+Use `local-agent CONFIG schedule-list` to recover schedule and activation IDs for the selected local workspace. This read checks its current filesystem identity and durable workspace access. It returns at most twenty current, unexpired schedules with their civil-time rules, expiry and model identifiers. It can run while the private model is offline. It opens a closed journal without claiming a new host epoch.

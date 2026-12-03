@@ -59,12 +59,14 @@ def main():
         target=json.loads((ROOT/"config/journal-schema.json").read_bytes())["user_version"]
         assert facts("PRAGMA user_version")==[(target,)]
         epoch=facts("SELECT epoch FROM runtime_host")
+        restored,=call(new,"schedule-list")
+        assert restored["grant_id"]==g and restored["activation_id"] is None and "instruction" not in restored
         call(new,"schedule-latest",s,a,error="Forbidden")
         assert facts("SELECT epoch FROM runtime_host")==epoch
         assert facts("SELECT (SELECT count(*) FROM local_schedule_activations),(SELECT count(*) FROM local_schedule_occurrences),(SELECT count(*) FROM runs)")==[(0,0,0)]
         call(old,"schedule-consent-status",s,g,error="UnsupportedVersion")
         assert call(new,"schedule-consent-withdraw",s,g)["state"]=="owner_withdrawn"
-        assert facts("SELECT count(*) FROM local_schedule_inputs")==[(0,)]
+        assert facts("SELECT count(*) FROM local_schedule_inputs")==[(0,)] and call(new,"schedule-list")==[]
         print(json.dumps(dict(old_source=PRIOR,schema_before=40,schema_after=target,previous_consent_preserved=True,automatic_activations=0,automatic_runs=0,
-            readonly_lookup_preserved_epoch=True,rolled_back=True,old_host_refused=True,original_withdrawal_scrubbed=True)),flush=True)
+            readonly_lookup_preserved_epoch=True,rolled_back=True,restored_inactive_inventory=True,old_host_refused=True,original_withdrawal_scrubbed=True)),flush=True)
 if __name__=="__main__":main()

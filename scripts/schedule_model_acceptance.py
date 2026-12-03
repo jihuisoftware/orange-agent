@@ -30,6 +30,8 @@ def verify_schedule(invoke,write,path,original,client,host):
                      ttl_days=1,run_minutes=2)
         consent=invoke("schedule-consent",input_json=request);assert consent["state"]=="granted"
         invoke("schedule-tick",schedule,grant,activation,expected_denial="Forbidden")
+        before=invoke("schedule-list");own,=[r for r in before if r["grant_id"]==grant]
+        assert own["activation_id"] is None and "instruction" not in own
         bound=invoke("schedule-activate",schedule,grant,activation)
         assert bound==invoke("schedule-activate",schedule,grant,activation) and int(bound["activated_unix"])<planned
         assert invoke("schedule-tick",schedule,grant,activation)=={"tick":{"occurrence":None,"runnable_run_id":None,"reconciliation_required":False},"phase":None}
@@ -54,11 +56,13 @@ def verify_schedule(invoke,write,path,original,client,host):
                 return db.execute("SELECT epoch FROM runtime_host").fetchone()
         epoch=host_epoch()
         assert invoke("schedule-latest",schedule,activation)==occurrence and host_epoch()==epoch
+        after,=[r for r in invoke("schedule-list") if r["schedule_id"]==schedule];assert after["activation_id"]==activation and host_epoch()==epoch
         assert invoke("schedule-tick",schedule,grant,activation)["tick"]["occurrence"] is None
         conf["run"]["run_id"]=occurrence["run_id"];write(path,conf)
         view=invoke("show");assert view["phase"]=="completed" and view["steps"]==view["invocations"]==1 and view["final_text"].strip()
         assert invoke("schedule-consent-withdraw",schedule,grant)["state"]=="owner_withdrawn"
         invoke("schedule-tick",schedule,grant,activation,expected_denial="Forbidden")
+        assert all(row["grant_id"]!=grant for row in invoke("schedule-list"))
         with sqlite3.connect(original["journal"]) as db:
             db.execute("PRAGMA query_only=ON")
             assert db.execute("SELECT count(*) FROM local_schedule_occurrences WHERE schedule_id=?",[schedule]).fetchone()==(1,)
@@ -66,5 +70,5 @@ def verify_schedule(invoke,write,path,original,client,host):
             assert db.execute("SELECT count(*) FROM operations WHERE run_id=?",[occurrence["run_id"]]).fetchone()==(0,)
             assert db.execute("SELECT count(*) FROM local_schedule_inputs WHERE grant_id=?",[grant]).fetchone()==(0,)
         return dict(actual_utc=occurrence["scheduled_utc"],activation_before_due=True,standalone_watcher=True,committed_local_model_calls=1,
-                    tool_effects=0,occurrences=1,completed_after_real_timer=True,restart_no_replay=True,withdrawal_denied=True,receipt_read_preserved_epoch=True)
+                    tool_effects=0,occurrences=1,completed_after_real_timer=True,restart_no_replay=True,withdrawal_denied=True,receipt_read_preserved_epoch=True,workspace_inventory_recovered=True)
     finally:write(path,original)

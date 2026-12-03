@@ -318,6 +318,9 @@ impl Journal {
     }
 }
 
+mod inventory;
+pub use inventory::LocalScheduleSummary;
+pub(crate) use inventory::inventory;
 mod dispatch;
 pub use dispatch::{ActivatedRun, ActivationReceipt, OccurrenceReceipt, ScheduleTick};
 pub(crate) use dispatch::{ScheduleAdmission, dispatch_preflight, latest};

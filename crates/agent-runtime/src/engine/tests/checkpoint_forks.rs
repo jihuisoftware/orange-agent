@@ -15,7 +15,9 @@ async fn a_fork_has_fresh_model_and_tool_identity_and_never_inherits_pending_app
     let f = Fixture::new();
     let mut j = f.open();
     f.start(&mut j);
-    let initial = j.save_checkpoint("alice", "run-1", "first", None).unwrap();
+    let initial = j
+        .save_checkpoint("alice", "run-1", "first", None)
+        .expect("fixture: save checkpoint");
     let request = || {
         tools(vec![call(
             "reused-model-call",
@@ -25,11 +27,13 @@ async fn a_fork_has_fresh_model_and_tool_identity_and_never_inherits_pending_app
     };
     let parent_model = ScriptedModel::new(vec![request(), final_response()]);
     let (_cancel, rx) = watch::channel(false);
-    let pending = f.advance(&mut j, &parent_model, rx.clone()).await.unwrap();
+    let pending = f.advance(&mut j, &parent_model, rx.clone()).await.expect(
+        "fixture: a fork has fresh model and tool identity and never inherits pending approval",
+    );
     let pending_op = pending.pending[0].operation_id.clone();
     let at = j
         .save_checkpoint("alice", "run-1", "waiting", Some("first"))
-        .unwrap();
+        .expect("fixture: save checkpoint");
     let child = child_config(&f, "child", 3, 2);
     let mut origin = ForkOrigin {
         schema_version: 1,
@@ -43,12 +47,16 @@ async fn a_fork_has_fresh_model_and_tool_identity_and_never_inherits_pending_app
         Err(EngineError::RecoveryRequired)
     ));
     f.approve(&j);
-    f.advance(&mut j, &parent_model, rx.clone()).await.unwrap();
-    let done = f.advance(&mut j, &parent_model, rx.clone()).await.unwrap();
+    f.advance(&mut j, &parent_model, rx.clone()).await.expect(
+        "fixture: a fork has fresh model and tool identity and never inherits pending approval",
+    );
+    let done = f.advance(&mut j, &parent_model, rx.clone()).await.expect(
+        "fixture: a fork has fresh model and tool identity and never inherits pending approval",
+    );
     assert_eq!(done.phase, Phase::Completed);
     let latest = j
         .save_checkpoint("alice", "run-1", "done", Some("waiting"))
-        .unwrap();
+        .expect("fixture: save checkpoint");
     assert!(
         j.fork_agent(&child, &origin, "fresh task".into(), &f.grant)
             .await
@@ -58,7 +66,9 @@ async fn a_fork_has_fresh_model_and_tool_identity_and_never_inherits_pending_app
     let child_view = j
         .fork_agent(&child, &origin, "fresh task".into(), &f.grant)
         .await
-        .unwrap();
+        .expect(
+            "fixture: a fork has fresh model and tool identity and never inherits pending approval",
+        );
     assert_eq!(
         (child_view.phase, child_view.steps, child_view.invocations),
         (Phase::Ready, 0, 0)
@@ -82,7 +92,9 @@ async fn a_fork_has_fresh_model_and_tool_identity_and_never_inherits_pending_app
     let child_pending = j
         .advance_agent("alice", "child", &f.grant, &child_model, rx.clone())
         .await
-        .unwrap();
+        .expect(
+            "fixture: a fork has fresh model and tool identity and never inherits pending approval",
+        );
     assert_ne!(child_pending.pending[0].operation_id, pending_op);
     assert!(matches!(
         j.advance_agent("alice", "child", &f.grant, &child_model, rx.clone())
@@ -90,9 +102,9 @@ async fn a_fork_has_fresh_model_and_tool_identity_and_never_inherits_pending_app
         Err(EngineError::ApprovalRequired)
     ));
     {
-        let requests = child_model.requests.lock().unwrap();
+        let requests = child_model.requests.lock().expect("fixture: lock");
         assert_eq!(requests[0].messages.len(), 2);
-        let wire = serde_json::to_string(&requests[0].messages).unwrap();
+        let wire = serde_json::to_string(&requests[0].messages).expect("fixture: to string");
         assert!(
             wire.contains("fresh task")
                 && !wire.contains("note.txt")
@@ -105,7 +117,9 @@ async fn a_fork_has_fresh_model_and_tool_identity_and_never_inherits_pending_app
     let restored = j
         .fork_agent(&child, &origin, "fresh task".into(), &f.grant)
         .await
-        .unwrap();
+        .expect(
+            "fixture: a fork has fresh model and tool identity and never inherits pending approval",
+        );
     assert_eq!(
         restored.pending[0].operation_id,
         child_pending.pending[0].operation_id
@@ -114,28 +128,30 @@ async fn a_fork_has_fresh_model_and_tool_identity_and_never_inherits_pending_app
         j.connection
             .query_row("SELECT count(*) FROM runtime_forks", [], |r| r
                 .get::<_, u32>(0))
-            .unwrap(),
+            .expect("fixture: query row"),
         1
     );
     j.approve_agent_tool(
         "alice",
         "child",
         &restored.pending[0].operation_id,
-        now().unwrap() + 60,
+        now().expect("fixture: now") + 60,
         &f.grant,
     )
-    .unwrap();
+    .expect("fixture: approve agent tool");
     j.advance_agent("alice", "child", &f.grant, &child_model, rx.clone())
         .await
-        .unwrap();
+        .expect(
+            "fixture: a fork has fresh model and tool identity and never inherits pending approval",
+        );
     assert_eq!(
         j.advance_agent("alice", "child", &f.grant, &child_model, rx)
             .await
-            .unwrap()
+            .expect("fixture: a fork has fresh model and tool identity and never inherits pending approval")
             .phase,
         Phase::Completed
     );
-    std::fs::remove_file(f.workspace.path().join("note.txt")).unwrap();
+    std::fs::remove_file(f.workspace.path().join("note.txt")).expect("fixture: remove file");
     assert!(
         j.fork_agent(&child, &origin, "fresh task".into(), &f.grant)
             .await
@@ -150,7 +166,9 @@ async fn parent_and_nested_fork_cannot_regenerate_allocated_budgets() {
     f.config.max_invocations = 2;
     let mut j = f.open();
     f.start(&mut j);
-    let cp = j.save_checkpoint("alice", "run-1", "first", None).unwrap();
+    let cp = j
+        .save_checkpoint("alice", "run-1", "first", None)
+        .expect("fixture: save checkpoint");
     let origin = ForkOrigin {
         schema_version: 1,
         parent_run: "run-1".into(),
@@ -169,7 +187,7 @@ async fn parent_and_nested_fork_cannot_regenerate_allocated_budgets() {
     );
     j.fork_agent(&child, &origin, "task".into(), &f.grant)
         .await
-        .unwrap();
+        .expect("fixture: parent and nested fork cannot regenerate allocated budgets");
     assert!(
         j.fork_agent(
             &child_config(&f, "sibling", 1, 1),
@@ -180,7 +198,9 @@ async fn parent_and_nested_fork_cannot_regenerate_allocated_budgets() {
         .await
         .is_err()
     );
-    let cp2 = j.save_checkpoint("alice", "child", "branch", None).unwrap();
+    let cp2 = j
+        .save_checkpoint("alice", "child", "branch", None)
+        .expect("fixture: save checkpoint");
     let nested = ForkOrigin {
         schema_version: 1,
         parent_run: "child".into(),
@@ -194,14 +214,14 @@ async fn parent_and_nested_fork_cannot_regenerate_allocated_budgets() {
         &f.grant,
     )
     .await
-    .unwrap();
+    .expect("fixture: parent and nested fork cannot regenerate allocated budgets");
     let model = ScriptedModel::new(vec![final_response()]);
     let (_cancel, rx) = watch::channel(false);
     for id in ["run-1", "child"] {
         assert_eq!(
             j.advance_agent("alice", id, &f.grant, &model, rx.clone())
                 .await
-                .unwrap()
+                .expect("fixture: parent and nested fork cannot regenerate allocated budgets")
                 .phase,
             Phase::Limited
         );
@@ -210,14 +230,14 @@ async fn parent_and_nested_fork_cannot_regenerate_allocated_budgets() {
     assert_eq!(
         j.advance_agent("alice", "grandchild", &f.grant, &model, rx.clone())
             .await
-            .unwrap()
+            .expect("fixture: parent and nested fork cannot regenerate allocated budgets")
             .phase,
         Phase::Completed
     );
     let rows: u32 = j
         .connection
         .query_row("SELECT count(*) FROM runs", [], |r| r.get(0))
-        .unwrap();
+        .expect("fixture: query row");
     assert_eq!(rows, 3);
 }
 
@@ -226,7 +246,9 @@ async fn denied_or_interrupted_forks_leave_no_child_and_preserve_the_original_bu
     let f = Fixture::new();
     let mut j = f.open();
     f.start(&mut j);
-    let cp = j.save_checkpoint("alice", "run-1", "base", None).unwrap();
+    let cp = j
+        .save_checkpoint("alice", "run-1", "base", None)
+        .expect("fixture: save checkpoint");
     let origin = ForkOrigin {
         schema_version: 1,
         parent_run: "run-1".into(),
@@ -237,9 +259,9 @@ async fn denied_or_interrupted_forks_leave_no_child_and_preserve_the_original_bu
     let schema: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../../contracts/json-schema/runtime-fork-origin.v1.json"
     ))
-    .unwrap();
-    let validator = jsonschema::validator_for(&schema).unwrap();
-    let mut wire = serde_json::to_value(&origin).unwrap();
+    .expect("fixture: from str");
+    let validator = jsonschema::validator_for(&schema).expect("fixture: validator for");
+    let mut wire = serde_json::to_value(&origin).expect("fixture: to value");
     assert!(validator.is_valid(&wire));
     wire["tools"] = serde_json::json!(["write_file"]);
     assert!(!validator.is_valid(&wire));
@@ -272,7 +294,7 @@ async fn denied_or_interrupted_forks_leave_no_child_and_preserve_the_original_bu
             .await
             .is_err()
     );
-    j.connection.execute_batch("CREATE TRIGGER fail_fork BEFORE INSERT ON runtime_forks BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+    j.connection.execute_batch("CREATE TRIGGER fail_fork BEFORE INSERT ON runtime_forks BEGIN SELECT RAISE(ABORT,'fixture'); END;").expect("fixture: execute batch");
     assert!(
         j.fork_agent(&child, &origin, "next".into(), &f.grant)
             .await
@@ -281,7 +303,7 @@ async fn denied_or_interrupted_forks_leave_no_child_and_preserve_the_original_bu
     assert_eq!(
         j.connection
             .query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, u32>(0))
-            .unwrap(),
+            .expect("fixture: query row"),
         1
     );
     assert_eq!(
@@ -291,25 +313,28 @@ async fn denied_or_interrupted_forks_leave_no_child_and_preserve_the_original_bu
                 [],
                 |r| r.get::<_, u32>(0)
             )
-            .unwrap(),
+            .expect("fixture: query row"),
         0
     );
     assert_eq!(
         j.verify_checkpoint_resume("alice", "run-1", "base")
-            .unwrap(),
+            .expect("fixture: verify checkpoint resume"),
         cp
     );
     j.connection
         .execute_batch("DROP TRIGGER fail_fork")
-        .unwrap();
+        .expect("fixture: execute batch");
     j.fork_agent(&child, &origin, "next".into(), &f.grant)
         .await
-        .unwrap();
+        .expect(
+            "fixture: denied or interrupted forks leave no child and preserve the original budget",
+        );
     assert!(matches!(
         j.verify_checkpoint_resume("alice", "run-1", "base"),
         Err(crate::checkpoints::CheckpointError::Stale)
     ));
-    j.cancel_agent("alice", "run-1", &f.grant).unwrap();
+    j.cancel_agent("alice", "run-1", &f.grant)
+        .expect("fixture: cancel agent");
     assert!(
         j.fork_agent(&child, &origin, "next".into(), &f.grant)
             .await
@@ -322,7 +347,9 @@ async fn lost_fork_audit_prevents_startup_reconciliation_or_new_dispatch() {
     let f = Fixture::new();
     let mut j = f.open();
     f.start(&mut j);
-    let cp = j.save_checkpoint("alice", "run-1", "point", None).unwrap();
+    let cp = j
+        .save_checkpoint("alice", "run-1", "point", None)
+        .expect("fixture: save checkpoint");
     let origin = ForkOrigin {
         schema_version: 1,
         parent_run: "run-1".into(),
@@ -336,27 +363,27 @@ async fn lost_fork_audit_prevents_startup_reconciliation_or_new_dispatch() {
         &f.grant,
     )
     .await
-    .unwrap();
+    .expect("fixture: lost fork audit prevents startup reconciliation or new dispatch");
     let path = f.private.path().join("journal.sqlite");
     drop(j);
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).expect("fixture: open");
     db.execute(
         "DELETE FROM events WHERE kind='run.fork_budget_allocated'",
         [],
     )
-    .unwrap();
+    .expect("fixture: execute");
     let epoch: i64 = db
         .query_row("SELECT epoch FROM runtime_host", [], |r| r.get(0))
-        .unwrap();
+        .expect("fixture: query row");
     drop(db);
     assert!(matches!(
         Journal::open(&path),
         Err(JournalError::UnsupportedVersion)
     ));
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).expect("fixture: open");
     assert_eq!(
         db.query_row("SELECT epoch FROM runtime_host", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
+            .expect("fixture: query row"),
         epoch
     );
 }
@@ -368,7 +395,7 @@ async fn cancelling_the_parent_fences_an_already_created_child_across_reopen() {
     f.start(&mut j);
     let saved = j
         .save_checkpoint("alice", "run-1", "initial", None)
-        .unwrap();
+        .expect("fixture: save checkpoint");
     let origin = ForkOrigin {
         schema_version: 1,
         parent_run: "run-1".into(),
@@ -383,8 +410,9 @@ async fn cancelling_the_parent_fences_an_already_created_child_across_reopen() {
         &f.grant,
     )
     .await
-    .unwrap();
-    j.cancel_agent_run("alice", "run-1").unwrap();
+    .expect("fixture: cancelling the parent fences an already created child across reopen");
+    j.cancel_agent_run("alice", "run-1")
+        .expect("fixture: cancel agent run");
     drop(j);
     let mut j = f.open();
     let model = ScriptedModel::new(vec![final_response()]);
@@ -402,7 +430,7 @@ async fn cancelling_the_parent_fences_an_already_created_child_across_reopen() {
 fn family_origin(j: &mut Journal, parent: &str, checkpoint: &str) -> ForkOrigin {
     let cp = j
         .save_checkpoint("alice", parent, checkpoint, None)
-        .unwrap();
+        .expect("fixture: save checkpoint");
     ForkOrigin {
         schema_version: 1,
         parent_run: parent.into(),
@@ -421,12 +449,12 @@ async fn four_occupied_slots_eight_lifetime_children_and_depth_two_apply_to_the_
     let branch = child_config(&f, "branch", 8, 6);
     j.fork_agent(&branch, &root, "branch".into(), &f.grant)
         .await
-        .unwrap();
+        .expect("fixture: four occupied slots eight lifetime children and depth two apply to the whole tree");
     let mid = family_origin(&mut j, "branch", "branch-point");
     let leaf = child_config(&f, "leaf", 2, 2);
     j.fork_agent(&leaf, &mid, "leaf".into(), &f.grant)
         .await
-        .unwrap();
+        .expect("fixture: four occupied slots eight lifetime children and depth two apply to the whole tree");
     let tip = family_origin(&mut j, "leaf", "leaf-point");
     assert!(matches!(
         j.fork_agent(
@@ -446,9 +474,11 @@ async fn four_occupied_slots_eight_lifetime_children_and_depth_two_apply_to_the_
             &f.grant,
         )
         .await
-        .unwrap();
+        .expect("fixture: four occupied slots eight lifetime children and depth two apply to the whole tree");
     }
-    let view = j.fork_family("alice", "leaf").unwrap();
+    let view = j
+        .fork_family("alice", "leaf")
+        .expect("fixture: fork family");
     assert_eq!(
         (
             view.root_run.as_str(),
@@ -462,11 +492,11 @@ async fn four_occupied_slots_eight_lifetime_children_and_depth_two_apply_to_the_
     let schema: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../../contracts/json-schema/runtime-fork-family.v1.json"
     ))
-    .unwrap();
+    .expect("fixture: from str");
     assert!(
         jsonschema::validator_for(&schema)
-            .unwrap()
-            .is_valid(&serde_json::to_value(&view).unwrap())
+            .expect("fixture: validator for")
+            .is_valid(&serde_json::to_value(&view).expect("fixture: to value"))
     );
     assert!(j.fork_family("intruder", "leaf").is_err());
     assert!(matches!(
@@ -477,13 +507,19 @@ async fn four_occupied_slots_eight_lifetime_children_and_depth_two_apply_to_the_
     assert_eq!(
         j.fork_agent(&leaf, &mid, "leaf".into(), &f.grant)
             .await
-            .unwrap()
+            .expect("fixture: four occupied slots eight lifetime children and depth two apply to the whole tree")
             .run_id,
         "leaf"
     );
-    j.cancel_agent_run("alice", "branch").unwrap();
+    j.cancel_agent_run("alice", "branch")
+        .expect("fixture: cancel agent run");
     assert!(j.fork_family("alice", "leaf").is_err());
-    assert_eq!(j.fork_family("alice", "one").unwrap().occupied, 2);
+    assert_eq!(
+        j.fork_family("alice", "one")
+            .expect("fixture: fork family")
+            .occupied,
+        2
+    );
     for id in ["three", "four", "five", "six"] {
         j.fork_agent(
             &child_config(&f, id, 1, 1),
@@ -492,7 +528,7 @@ async fn four_occupied_slots_eight_lifetime_children_and_depth_two_apply_to_the_
             &f.grant,
         )
         .await
-        .unwrap_err();
+        .expect_err("fixture must reject four occupied slots eight lifetime children and depth two apply to the whole tree");
         j.fork_agent(
             &child_config(&f, id, 1, 1),
             &root,
@@ -500,10 +536,16 @@ async fn four_occupied_slots_eight_lifetime_children_and_depth_two_apply_to_the_
             &f.grant,
         )
         .await
-        .unwrap();
-        j.cancel_agent_run("alice", id).unwrap();
+        .expect("fixture: four occupied slots eight lifetime children and depth two apply to the whole tree");
+        j.cancel_agent_run("alice", id)
+            .expect("fixture: cancel agent run");
     }
-    assert_eq!(j.fork_family("alice", "run-1").unwrap().children, 8);
+    assert_eq!(
+        j.fork_family("alice", "run-1")
+            .expect("fixture: fork family")
+            .children,
+        8
+    );
     assert!(matches!(
         j.fork_agent(
             &child_config(&f, "ninth", 1, 1),
@@ -517,7 +559,7 @@ async fn four_occupied_slots_eight_lifetime_children_and_depth_two_apply_to_the_
     assert_eq!(
         j.connection
             .query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
+            .expect("fixture: query row"),
         9
     );
 }
@@ -536,12 +578,18 @@ async fn interrupted_child_after_cancellation_retains_its_slot_and_cannot_submit
             &f.grant,
         )
         .await
-        .unwrap();
+        .expect("fixture: interrupted child after cancellation retains its slot and cannot submit or replay");
     }
     j.connection.execute("INSERT INTO runtime_invocations(invocation,run_id,ordinal,request,request_digest,state,epoch,fencing,attempt)
-        SELECT 'late','a',1,'{}',?1,'dispatched',epoch,1,1 FROM runtime_host",[&origin.source.record_hash]).unwrap();
-    j.cancel_agent_run("alice", "a").unwrap();
-    assert_eq!(j.fork_family("alice", "run-1").unwrap().occupied, 4);
+        SELECT 'late','a',1,'{}',?1,'dispatched',epoch,1,1 FROM runtime_host",[&origin.source.record_hash]).expect("fixture: execute");
+    j.cancel_agent_run("alice", "a")
+        .expect("fixture: cancel agent run");
+    assert_eq!(
+        j.fork_family("alice", "run-1")
+            .expect("fixture: fork family")
+            .occupied,
+        4
+    );
     assert!(matches!(
         j.fork_agent(
             &child_config(&f, "other", 2, 2),
@@ -552,7 +600,7 @@ async fn interrupted_child_after_cancellation_retains_its_slot_and_cannot_submit
         .await,
         Err(EngineError::ForkLimit(ForkLimit::Concurrent))
     ));
-    j.revoke_run("alice", "run-1").unwrap();
+    j.revoke_run("alice", "run-1").expect("fixture: revoke run");
     drop(j);
     let mut j = f.open();
     let model = ScriptedModel::new(vec![final_response()]);
@@ -570,14 +618,14 @@ async fn interrupted_child_after_cancellation_retains_its_slot_and_cannot_submit
                 [],
                 |r| r.get::<_, String>(0)
             )
-            .unwrap(),
+            .expect("fixture: query row"),
         "unknown"
     );
     assert_eq!(
         j.connection
             .query_row("SELECT count(*) FROM runtime_fork_fences", [], |r| r
                 .get::<_, i64>(0))
-            .unwrap(),
+            .expect("fixture: query row"),
         4
     );
     assert_eq!(
@@ -587,7 +635,7 @@ async fn interrupted_child_after_cancellation_retains_its_slot_and_cannot_submit
                 [],
                 |r| r.get::<_, i64>(0)
             )
-            .unwrap(),
+            .expect("fixture: query row"),
         4
     );
 }
@@ -605,34 +653,34 @@ async fn damaged_family_position_refuses_startup_without_changing_interrupted_wo
         &f.grant,
     )
     .await
-    .unwrap();
+    .expect("fixture: damaged family position refuses startup without changing interrupted work");
     let path = f.private.path().join("journal.sqlite");
     drop(j);
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).expect("fixture: open");
     let epoch: i64 = db
         .query_row("SELECT epoch FROM runtime_host", [], |r| r.get(0))
-        .unwrap();
+        .expect("fixture: query row");
     let trigger: String = db
         .query_row(
             "SELECT sql FROM sqlite_schema WHERE name='immutable_fork_position'",
             [],
             |r| r.get(0),
         )
-        .unwrap();
+        .expect("fixture: query row");
     db.execute_batch(
         "DROP TRIGGER immutable_fork_position; UPDATE runtime_fork_positions SET depth=2",
     )
-    .unwrap();
-    db.execute_batch(&trigger).unwrap();
+    .expect("fixture: execute batch");
+    db.execute_batch(&trigger).expect("fixture: execute batch");
     drop(db);
     assert!(matches!(
         Journal::open(&path),
         Err(JournalError::UnsupportedVersion)
     ));
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).expect("fixture: open");
     assert_eq!(
         db.query_row("SELECT epoch FROM runtime_host", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
+            .expect("fixture: query row"),
         epoch
     );
 }
@@ -651,7 +699,7 @@ async fn stale_child_retries_preserve_the_shared_read_grant_and_the_sibling_can_
             &f.grant,
         )
         .await
-        .unwrap();
+        .expect("fixture: stale child retries preserve the shared read grant and the sibling can still run");
     }
     let branch = family_origin(&mut j, "branch", "branch-base");
     j.fork_agent(
@@ -661,26 +709,31 @@ async fn stale_child_retries_preserve_the_shared_read_grant_and_the_sibling_can_
         &f.grant,
     )
     .await
-    .unwrap();
-    j.cancel_agent_run("alice", "branch").unwrap();
+    .expect(
+        "fixture: stale child retries preserve the shared read grant and the sibling can still run",
+    );
+    j.cancel_agent_run("alice", "branch")
+        .expect("fixture: cancel agent run");
     let watermark: i64 = j
         .connection
         .query_row("SELECT max(seq) FROM events WHERE run_id='leaf'", [], |r| {
             r.get(0)
         })
-        .unwrap();
+        .expect("fixture: query row");
     let model = ScriptedModel::new(vec![final_response()]);
     let (_tx, rx) = watch::channel(false);
     for _ in 0..2 {
         assert_eq!(
             j.advance_agent("alice", "leaf", &f.grant, &model, rx.clone())
                 .await
-                .unwrap()
+                .expect("fixture: stale child retries preserve the shared read grant and the sibling can still run")
                 .phase,
             Phase::Cancelled
         );
-        j.cancel_agent_run("alice", "leaf").unwrap();
-        j.cancel_agent("alice", "leaf", &f.grant).unwrap();
+        j.cancel_agent_run("alice", "leaf")
+            .expect("fixture: cancel agent run");
+        j.cancel_agent("alice", "leaf", &f.grant)
+            .expect("fixture: cancel agent");
     }
     assert!(
         !f.grant.is_revoked(),
@@ -691,7 +744,7 @@ async fn stale_child_retries_preserve_the_shared_read_grant_and_the_sibling_can_
         .query_row("SELECT max(seq) FROM events WHERE run_id='leaf'", [], |r| {
             r.get(0)
         })
-        .unwrap();
+        .expect("fixture: query row");
     assert_eq!(
         watermark, after,
         "a stale retry cannot append another cancellation receipt"
@@ -699,7 +752,7 @@ async fn stale_child_retries_preserve_the_shared_read_grant_and_the_sibling_can_
     assert_eq!(
         j.advance_agent("alice", "sibling", &f.grant, &model, rx)
             .await
-            .unwrap()
+            .expect("fixture: stale child retries preserve the shared read grant and the sibling can still run")
             .phase,
         Phase::Completed
     );
@@ -711,12 +764,15 @@ fn direct_cancel_retry_after_reopen_keeps_one_receipt_and_checks_owner() {
     let f = Fixture::new();
     let mut j = f.open();
     f.start(&mut j);
-    j.cancel_agent_run("alice", "run-1").unwrap();
+    j.cancel_agent_run("alice", "run-1")
+        .expect("fixture: cancel agent run");
     drop(j);
     let mut j = f.open();
     assert!(j.cancel_agent_run("outsider", "run-1").is_err());
     assert_eq!(
-        j.cancel_agent("alice", "run-1", &f.grant).unwrap().phase,
+        j.cancel_agent("alice", "run-1", &f.grant)
+            .expect("fixture: cancel agent")
+            .phase,
         Phase::Cancelled
     );
     assert!(!f.grant.is_revoked());
@@ -727,7 +783,7 @@ fn direct_cancel_retry_after_reopen_keeps_one_receipt_and_checks_owner() {
                 [],
                 |r| r.get::<_, u32>(0)
             )
-            .unwrap(),
+            .expect("fixture: query row"),
         1
     );
 }

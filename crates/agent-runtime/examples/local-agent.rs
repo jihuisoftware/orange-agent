@@ -211,7 +211,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let expected = match command {
         "checkpoint-head" | "fork-family" => 3,
         "workspace-consent" => 4,
-        "schedule-consent" => 3,
+        "schedule-consent" | "schedule-list" => 3,
         "schedule-activate" | "schedule-tick" => 6,
         "schedule-latest" => 5,
         "schedule-consent-status" | "schedule-consent-withdraw" => 5,
@@ -478,6 +478,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             grant.environment()
         )
         .into());
+    }
+    if command == "schedule-list" {
+        let reader = orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)?;
+        let rows = reader.local_schedule_inventory(&config.run.owner, &config.grant_id, &grant)?;
+        println!("{}", serde_json::to_string(&rows)?);
+        return Ok(());
     }
     if matches!(command, "schedule-activate" | "schedule-tick") {
         #[cfg(unix)]

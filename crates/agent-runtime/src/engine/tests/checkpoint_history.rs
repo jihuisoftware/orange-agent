@@ -190,16 +190,18 @@ fn offline_checkpoint_reader_never_starts_or_migrates_a_journal() {
     f.start(&mut host);
     let saved = host
         .save_checkpoint("alice", "run-1", "first", None)
-        .unwrap();
+        .expect("fixture: save checkpoint");
     assert!(matches!(
         CheckpointReader::open(&path),
         Err(JournalError::Busy)
     ));
     drop(host);
-    let reader = CheckpointReader::open(&path).unwrap();
+    let reader = CheckpointReader::open(&path).expect("fixture: open");
     assert!(matches!(Journal::open(&path), Err(JournalError::Busy)));
     assert_eq!(
-        reader.read_checkpoint("alice", "run-1", "first").unwrap(),
+        reader
+            .read_checkpoint("alice", "run-1", "first")
+            .expect("fixture: read checkpoint"),
         Some(saved)
     );
     assert!(
@@ -208,17 +210,18 @@ fn offline_checkpoint_reader_never_starts_or_migrates_a_journal() {
             .is_err()
     );
     drop(reader);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.pragma_update(None, "user_version", 36).unwrap();
+    let db = rusqlite::Connection::open(&path).expect("fixture: open");
+    db.pragma_update(None, "user_version", 36)
+        .expect("fixture: pragma update");
     drop(db);
     assert!(matches!(
         CheckpointReader::open(&path),
         Err(JournalError::UnsupportedVersion)
     ));
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).expect("fixture: open");
     assert_eq!(
         db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
+            .expect("fixture: query row"),
         36
     );
 }

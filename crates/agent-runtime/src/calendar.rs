@@ -193,18 +193,20 @@ mod tests {
         let fixtures: serde_json::Value = serde_json::from_str(include_str!(
             "../../../contracts/fixtures/calendar-interop.v1.json"
         ))
-        .unwrap();
-        for case in fixtures["cases"].as_array().unwrap() {
-            let input: PreviewCalendar = serde_json::from_value(case["preview"].clone()).unwrap();
-            let result = preview(&input).unwrap();
+        .expect("fixture: from str");
+        for case in fixtures["cases"].as_array().expect("fixture: as array") {
+            let input: PreviewCalendar =
+                serde_json::from_value(case["preview"].clone()).expect("fixture: from value");
+            let result = preview(&input).expect("fixture: preview");
             assert_eq!(result.tzdb_version, fixtures["tzdb_version"]);
             assert_eq!(result.time_zone, case["expected_zone"]);
             assert_eq!(
-                serde_json::to_value(&result.upcoming[0]).unwrap(),
+                serde_json::to_value(&result.upcoming[0]).expect("fixture: to value"),
                 case["first"]
             );
             assert_eq!(
-                serde_json::to_value(result.catch_up.map(|x| x.scheduled_utc)).unwrap(),
+                serde_json::to_value(result.catch_up.map(|x| x.scheduled_utc))
+                    .expect("fixture: to value"),
                 case["catch_up_utc"]
             );
         }
@@ -214,23 +216,25 @@ mod tests {
         let schema: serde_json::Value = serde_json::from_str(include_str!(
             "../../../contracts/json-schema/local-calendar.v1.json"
         ))
-        .unwrap();
+        .expect("fixture: from str");
         let mut result_schema = schema.clone();
         result_schema["$ref"] = "#/$defs/ForecastSlots".into();
-        let validator = jsonschema::validator_for(&result_schema).unwrap();
+        let validator = jsonschema::validator_for(&result_schema).expect("fixture: validator for");
         let input = serde_json::json!({"owner_id":"owner-a","schedule_id":"00000000-0000-4000-8000-000000000001",
             "rule":{"time_zone":"america/new_york","weekdays":[1,2,3,4,5,6,7],"first_minute":90,"last_minute":90,"every_minutes":15},
             "as_of_utc":"2025-11-02T05:00:00Z","limit":2});
-        let result = forecast(serde_json::from_value(input.clone()).unwrap()).unwrap();
+        let result = forecast(serde_json::from_value(input.clone()).expect("fixture: from value"))
+            .expect("fixture: forecast");
         assert_eq!(
             result.upcoming[0].occurrence_id,
             "bf7293efc0f1e89bdb6797e0640b85fd2643a4eb047ae77bc4327a27ee65482d"
         );
-        let mut wire = serde_json::to_value(result).unwrap();
+        let mut wire = serde_json::to_value(result).expect("fixture: to value");
         assert!(validator.is_valid(&wire));
         wire["run_id"] = "not-issued".into();
         assert!(!validator.is_valid(&wire));
-        let mut invalid: ForecastCalendar = serde_json::from_value(input).unwrap();
+        let mut invalid: ForecastCalendar =
+            serde_json::from_value(input).expect("fixture: from value");
         invalid.schedule_id = "not-a-uuid".into();
         assert!(forecast(invalid).is_err());
     }

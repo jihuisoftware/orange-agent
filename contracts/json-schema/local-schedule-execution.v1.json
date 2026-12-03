@@ -136,6 +136,96 @@
           "type": "boolean"
         }
       }
+    },
+    "LocalScheduleInventory": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "grant_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "activation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rule": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "time_zone": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "default": "Asia/Shanghai"
+              },
+              "weekdays": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 7,
+                "uniqueItems": true,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 7
+                }
+              },
+              "first_minute": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1439
+              },
+              "last_minute": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1439
+              },
+              "every_minutes": {
+                "type": "integer",
+                "minimum": 15,
+                "maximum": 1440
+              }
+            },
+            "required": [
+              "weekdays",
+              "first_minute",
+              "last_minute",
+              "every_minutes"
+            ]
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "schedule_id",
+          "grant_id",
+          "activation_id",
+          "rule",
+          "expires_unix",
+          "model_version"
+        ]
+      }
     }
   }
 }
