@@ -35,6 +35,21 @@ abstract interface class AgentCommands {
   Future<api.AgentRunView> cancel(String id);
 }
 
+abstract interface class CheckpointAgentCommands {
+  Future<api.RunCheckpointView?> inspectCheckpoint(String id);
+  Future<api.RunCheckpointView> saveCheckpoint(
+    String id,
+    String key,
+    String? parent,
+    String revision,
+  );
+  Future<api.AgentRunView> advanceCheckpoint(
+    String id,
+    String checkpoint,
+    String revision,
+  );
+}
+
 abstract interface class LocalPackageCommands {
   Future<api.LocalPackageReview> reviewPackage(String manifest);
   Future<void> installPackage(String manifest, api.LocalPackageReview review);
@@ -103,6 +118,7 @@ abstract interface class MemoryRecoveryCommands {
 class NativeAgentCommands
     implements
         AgentCommands,
+        CheckpointAgentCommands,
         LocalSkillCommands,
         LocalPackageCommands,
         EditingAgentCommands,
@@ -337,6 +353,34 @@ class NativeAgentCommands
     expectedDigest: digest,
     answers: answers,
   );
+  @override
+  Future<api.RunCheckpointView?> inspectCheckpoint(String id) =>
+      api.inspectRunCheckpoint(handle: handle, runId: id);
+  @override
+  Future<api.RunCheckpointView> saveCheckpoint(
+    String id,
+    String key,
+    String? parent,
+    String revision,
+  ) => api.saveRunCheckpoint(
+    handle: handle,
+    runId: id,
+    checkpointId: key,
+    expectedParent: parent,
+    expectedRevision: revision,
+  );
+  @override
+  Future<api.AgentRunView> advanceCheckpoint(
+    String id,
+    String checkpoint,
+    String revision,
+  ) => api.advanceRunFromCheckpoint(
+    handle: handle,
+    runId: id,
+    checkpointId: checkpoint,
+    expectedRevision: revision,
+  );
+
   @override
   Future<api.AgentRunView> advance(String id, String revision) =>
       api.advanceRun(handle: handle, runId: id, expectedRevision: revision);
@@ -877,6 +921,53 @@ class AgentController extends ChangeNotifier {
     if (_current(epoch) && canAdvance) notice = '已暂停自动推进，可检查状态后继续。';
   }
 
+  bool canResumeCheckpoint(api.RunCheckpointView saved) {
+    final current = view;
+    return !busy &&
+        !cancelling &&
+        model != null &&
+        matchingModel &&
+        current != null &&
+        current.runId == saved.runId &&
+        saved.resumeStatus == 'current' &&
+        !saved.pendingQuestion &&
+        {'ready', 'tools_pending'}.contains(current.phase) &&
+        saved.phase == current.phase &&
+        saved.pendingApprovals == saved.recordedApprovals;
+  }
+
+  Future<void> advanceFromReviewedCheckpoint(
+    api.RunCheckpointView saved,
+  ) async {
+    final transport = commands, current = view;
+    if (transport is! CheckpointAgentCommands ||
+        current == null ||
+        !canResumeCheckpoint(saved)) {
+      return;
+    }
+    final epoch = ++_epoch;
+    busy = true;
+    notice = null;
+    error = null;
+    _changed();
+    try {
+      final next = await (transport as CheckpointAgentCommands)
+          .advanceCheckpoint(
+            current.runId,
+            saved.checkpointId,
+            current.revision,
+          );
+      if (_current(epoch)) view = next;
+    } catch (e) {
+      if (_current(epoch)) _failed(e);
+    } finally {
+      if (_current(epoch)) {
+        busy = false;
+        _changed();
+      }
+    }
+  }
+
   Future<void> continueRun() async {
     if (busy || cancelling || model == null || !matchingModel || !canAdvance) {
       return;
@@ -1116,6 +1207,11 @@ class AgentController extends ChangeNotifier {
 String describeAgentError(Object error) {
   if (error is! api.BridgeError) return '操作结果尚未确认，请核对状态后重试。';
   return switch (error.code) {
+    'CHECKPOINT_HEAD_CHANGED' ||
+    'CHECKPOINT_STATE_CHANGED' => '运行或检查点已经变化，请重新核对。',
+    'CHECKPOINT_RECONCILIATION_REQUIRED' => '原操作的结果尚待核对。',
+    'CHECKPOINT_ACCESS_REVOKED' => '此检查点的访问权限已失效。',
+    'CHECKPOINT_INCOMPATIBLE' => '检查点格式、模板或记录链不兼容。',
     'SKILL_ACTIVATION_CHANGED' => '所选模板已停用或启用修订已变化。请核对原运行，再选择当前模板版本。',
     'INVALID_SKILL_SELECTION' => '模板选择与当前宿主的目录不一致。',
     'MODEL_NOT_CONFIGURED' ||

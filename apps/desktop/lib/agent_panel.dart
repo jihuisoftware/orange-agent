@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
+import 'run_checkpoint_panel.dart';
+import 'run_phase.dart';
+export 'run_phase.dart' show phaseLabel;
 import 'local_skill_picker.dart';
 import 'src/rust/api/memory.dart' as mem;
 import 'question_panel.dart';
@@ -455,6 +458,12 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
               if (run != null) ...[
                 const Divider(height: 28),
                 Text('${phaseLabel(run.phase)} · ${run.steps} 步'),
+                if (controller.commands is CheckpointAgentCommands)
+                  RunCheckpointPanel(
+                    key: ValueKey('checkpoint:${run.runId}'),
+                    controller: controller,
+                    run: run,
+                  ),
                 if (!controller.matchingModel)
                   const Text('继续执行需要连接此会话使用的原模型版本。'),
                 if (run.failure != null) const Text('本次执行已停止；请核对状态后处理恢复记录。'),
@@ -567,19 +576,6 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
     },
   );
 }
-
-String phaseLabel(String phase) => switch (phase) {
-  'ready' => '等待继续',
-  'model_pending' => '模型处理中',
-  'tools_pending' => '工具请求待处理',
-  'awaiting_user' => '等待你的回答',
-  'completed' => '已完成',
-  'cancelled' => '已停止',
-  'limited' => '已达到限制',
-  'failed' => '执行失败',
-  'recovery_required' => '需要核对未确认的执行',
-  _ => '未知状态，已停止推进',
-};
 
 class CreationPreview extends StatelessWidget {
   const CreationPreview({super.key, required this.arguments});

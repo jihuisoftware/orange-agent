@@ -312,6 +312,50 @@ pub async fn approve_tool(
 ) -> Result<AgentRunView, BridgeError> {
     crate::host::approve_tool(handle, run_id, operation_id, expected_digest).await
 }
+/// Metadata for the selected journal checkpoint, with authority rechecked on every call.
+#[derive(Debug, Clone)]
+pub struct RunCheckpointView {
+    pub run_id: String,
+    pub checkpoint_id: String,
+    pub parent_checkpoint_id: Option<String>,
+    pub depth: String,
+    pub event_watermark: String,
+    pub phase: String,
+    pub pending_approvals: u32,
+    pub recorded_approvals: u32,
+    pub pending_question: bool,
+    pub resume_status: String,
+}
+pub async fn inspect_run_checkpoint(
+    handle: String,
+    run_id: String,
+) -> Result<Option<RunCheckpointView>, BridgeError> {
+    crate::host::inspect_run_checkpoint(handle, run_id).await
+}
+pub async fn save_run_checkpoint(
+    handle: String,
+    run_id: String,
+    checkpoint_id: String,
+    expected_parent: Option<String>,
+    expected_revision: String,
+) -> Result<RunCheckpointView, BridgeError> {
+    crate::host::save_run_checkpoint(
+        handle,
+        run_id,
+        checkpoint_id,
+        expected_parent,
+        expected_revision,
+    )
+    .await
+}
+pub async fn advance_run_from_checkpoint(
+    handle: String,
+    run_id: String,
+    checkpoint_id: String,
+    expected_revision: String,
+) -> Result<AgentRunView, BridgeError> {
+    crate::host::advance_run_from_checkpoint(handle, run_id, checkpoint_id, expected_revision).await
+}
 pub async fn advance_run(
     handle: String,
     run_id: String,

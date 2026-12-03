@@ -1,0 +1,204 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/agent_controller.dart';
+import 'package:orange_desktop/agent_panel.dart';
+import 'package:orange_desktop/src/rust/api/host.dart';
+
+Future<({AgentRunView run, int approvals, String head})>
+exerciseCheckpointPanel(
+  WidgetTester tester,
+  String handle,
+  WorkspaceView grant,
+  AgentRunView initial,
+  String sentinel,
+) async {
+  final controller = AgentController(
+    NativeAgentCommands(handle),
+    serviceDirectory: () async =>
+        throw StateError('Use the actual managed connection'),
+  );
+  controller.model = await currentModelConnection(handle: handle);
+  await controller.load(initial.runId);
+  Future<void> until(bool Function() condition, String label) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 90));
+    while (!condition()) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail('Checkpoint UI timed out at $label, ${controller.error ?? ""}');
+      }
+      await tester.pump(const Duration(milliseconds: 60));
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+  }
+
+  Future<void> tap(String text) async {
+    final label = find.text(text);
+    await until(() => label.evaluate().isNotEmpty, text);
+    final buttons = find.ancestor(
+      of: label.first,
+      matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+    );
+    final target = buttons.evaluate().isEmpty ? label.first : buttons.first;
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (true) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail(
+          'Control $text is not reachable in viewport ${tester.view.physicalSize}; bounds ${tester.getRect(target)}',
+        );
+      }
+      await Scrollable.ensureVisible(target.evaluate().single, alignment: 0.45);
+      await tester.pump(const Duration(milliseconds: 120));
+      final widget = tester.widget(target);
+      if (target.hitTestable().evaluate().isNotEmpty &&
+          (widget is! ButtonStyleButton || widget.onPressed != null))
+        break;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+    }
+    await tester.tap(target.hitTestable());
+    await tester.pump();
+  }
+
+  Future<RunCheckpointView> capture({
+    RunCheckpointView? parent,
+    bool alreadyRead = false,
+  }) async {
+    if (!alreadyRead) await tap('重新核对检查点');
+    await tap('保存当前检查点');
+    final depth = 1 + int.parse(parent?.depth ?? '0');
+    await until(
+      () => find
+          .byWidgetPredicate(
+            (w) =>
+                w is Text && (w.data?.startsWith('第 $depth 个检查点 ·') ?? false),
+          )
+          .evaluate()
+          .isNotEmpty,
+      'saved checkpoint depth',
+    );
+    final cp = await inspectRunCheckpoint(handle: handle, runId: initial.runId);
+    expect(cp, isNotNull);
+    await until(
+      () => find.text('检查点 ${cp!.checkpointId}').evaluate().isNotEmpty,
+      'saved receipt',
+    );
+    expect(cp!.parentCheckpointId, parent?.checkpointId);
+    return cp;
+  }
+
+  try {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: AgentPanel(controller: controller, workspaces: [grant]),
+          ),
+        ),
+      ),
+    );
+    await tap('运行检查点');
+    await until(
+      () => find.text('此会话还没有保存检查点。').evaluate().isNotEmpty,
+      'empty journal',
+    );
+    final first = await capture(alreadyRead: true);
+    await tap('从此检查点推进一步');
+    await until(
+      () => !controller.busy && controller.view?.phase == 'tools_pending',
+      'original model response',
+    );
+    final pending = await capture(parent: first);
+    expect(pending.pendingApprovals, 1);
+    expect(pending.recordedApprovals, 0);
+    expect(find.text('从此检查点推进一步'), findsNothing);
+    final unapproved = controller.view!;
+    await expectLater(
+      advanceRunFromCheckpoint(
+        handle: handle,
+        runId: unapproved.runId,
+        checkpointId: pending.checkpointId,
+        expectedRevision: unapproved.revision,
+      ),
+      throwsA(
+        isA<BridgeError>().having(
+          (e) => e.code,
+          'code',
+          'TOOL_APPROVAL_REQUIRED',
+        ),
+      ),
+    );
+    final op = unapproved.pending.single;
+    expect(op.toolName, 'read_file');
+    final arguments = jsonDecode(op.argumentsJson) as Map<String, dynamic>;
+    expect(arguments['path'], 'proof.txt');
+    for (final field in arguments.entries.where(
+      (entry) => entry.key != 'path',
+    )) {
+      expect({
+        'start_byte',
+        'start_line',
+        'end_line',
+        'max_bytes',
+        'expected_sha256',
+      }, contains(field.key));
+      expect(field.value, isNull);
+    }
+    await approveTool(
+      handle: handle,
+      runId: unapproved.runId,
+      operationId: op.operationId,
+      expectedDigest: op.argumentDigest,
+    );
+    await controller.load(initial.runId);
+    await tester.pump();
+    // The parent panel may have been removed during the explicit authority reload.
+    if (find.text('重新核对检查点').evaluate().isEmpty) await tap('运行检查点');
+    final approved = await capture(parent: pending);
+    expect(approved.recordedApprovals, 1);
+    expect(approved.phase, pending.phase);
+    await expectLater(
+      advanceRunFromCheckpoint(
+        handle: handle,
+        runId: initial.runId,
+        checkpointId: pending.checkpointId,
+        expectedRevision: controller.view!.revision,
+      ),
+      throwsA(
+        isA<BridgeError>().having(
+          (e) => e.code,
+          'code',
+          'CHECKPOINT_HEAD_CHANGED',
+        ),
+      ),
+    );
+    await tap('从此检查点推进一步');
+    await until(
+      () => !controller.busy && controller.view?.phase == 'ready',
+      'approved file read',
+    );
+    final read = await capture(parent: approved);
+    await tap('从此检查点推进一步');
+    await until(
+      () => !controller.busy && controller.view?.phase == 'completed',
+      'model final response',
+    );
+    final completed = await capture(parent: read);
+    expect(completed.depth, '5');
+    expect(controller.view!.steps, 3);
+    expect(controller.view!.invocations, 2);
+    expect(controller.view!.finalText, contains(sentinel));
+    expect(find.text('从此检查点推进一步'), findsNothing);
+    final report = jsonEncode({
+      'depth': 5,
+      'approvals': 1,
+      'readOnce': true,
+      'staleParentRejected': true,
+    });
+    debugPrint('DESKTOP_CHECKPOINT_MODEL $report');
+    return (run: controller.view!, approvals: 1, head: completed.checkpointId);
+  } finally {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    controller.dispose();
+  }
+}

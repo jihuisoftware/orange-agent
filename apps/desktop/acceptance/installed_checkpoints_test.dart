@@ -1,0 +1,187 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+import '../integration_test/local_model_fixture.dart';
+import '../integration_test/reopen_host.dart';
+
+void main() {
+  test('extracted native bridge keeps one original approval and checkpoint across a host restart', () async {
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(
+        Platform.environment['ORANGE_CHECKPOINT_BRIDGE']!,
+      ),
+    );
+    final state = await Directory.systemTemp.createTemp('oa-cp-state-');
+    final ws = await Directory.systemTemp.createTemp('oa-cp-work-');
+    const contents = 'OWNED_CHECKPOINT_FILE';
+    await File('${ws.path}/proof.txt').writeAsString(contents);
+    final model = await LocalModelFixture.start(state, contents);
+    var host = await reopenHost(state.path);
+    String? handle = host.handle;
+    try {
+      final grant = await authorizeWorkspace(
+        handle: host.handle,
+        requestId: 'checkpoint-scope',
+        selectedDirectory: ws.path,
+      );
+      await connectLocalModel(
+        handle: host.handle,
+        selectedDirectory: model.root.path,
+      );
+      var run = await startRun(
+        handle: host.handle,
+        workspaceId: grant.workspaceId,
+        requestId: 'checkpoint-run',
+        prompt: 'Read the fixture file proof.txt.',
+      );
+      Future<RunCheckpointView> save(String id, String? parent) =>
+          saveRunCheckpoint(
+            handle: host.handle,
+            runId: run.runId,
+            checkpointId: id,
+            expectedParent: parent,
+            expectedRevision: run.revision,
+          );
+      final first = await save('initial', null);
+      run = await advanceRunFromCheckpoint(
+        handle: host.handle,
+        runId: run.runId,
+        checkpointId: first.checkpointId,
+        expectedRevision: run.revision,
+      );
+      final pending = await save('pending', 'initial');
+      expect(pending.recordedApprovals, 0);
+      final op = run.pending.single;
+      expect(op.toolName, 'read_file');
+      expect(jsonDecode(op.argumentsJson)['path'], 'proof.txt');
+      await expectLater(
+        advanceRunFromCheckpoint(
+          handle: host.handle,
+          runId: run.runId,
+          checkpointId: 'pending',
+          expectedRevision: run.revision,
+        ),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'TOOL_APPROVAL_REQUIRED',
+          ),
+        ),
+      );
+      run = await approveTool(
+        handle: host.handle,
+        runId: run.runId,
+        operationId: op.operationId,
+        expectedDigest: op.argumentDigest,
+      );
+      final approved = await save('approved', 'pending');
+      expect(approved.recordedApprovals, 1);
+      await closeHost(handle: host.handle);
+      handle = null;
+      host = await reopenHost(state.path);
+      handle = host.handle;
+      await expectLater(
+        inspectRunCheckpoint(handle: host.handle, runId: run.runId),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'WORKSPACE_SESSION_ACCESS_REQUIRED',
+          ),
+        ),
+      );
+      await restoreWorkspaceAccess(
+        handle: host.handle,
+        workspaceId: grant.workspaceId,
+      );
+      await connectLocalModel(
+        handle: host.handle,
+        selectedDirectory: model.root.path,
+      );
+      final original = await inspectRunCheckpoint(
+        handle: host.handle,
+        runId: run.runId,
+      );
+      expect(original?.checkpointId, 'approved');
+      expect(original?.resumeStatus, 'current');
+      await expectLater(
+        advanceRunFromCheckpoint(
+          handle: host.handle,
+          runId: run.runId,
+          checkpointId: 'pending',
+          expectedRevision: run.revision,
+        ),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'CHECKPOINT_HEAD_CHANGED',
+          ),
+        ),
+      );
+      run = await advanceRunFromCheckpoint(
+        handle: host.handle,
+        runId: run.runId,
+        checkpointId: 'approved',
+        expectedRevision: run.revision,
+      );
+      expect(run.phase, 'ready');
+      final read = await save('read', 'approved');
+      run = await advanceRunFromCheckpoint(
+        handle: host.handle,
+        runId: run.runId,
+        checkpointId: read.checkpointId,
+        expectedRevision: run.revision,
+      );
+      expect(run.phase, 'completed');
+      expect(run.finalText, contains(contents));
+      expect(model.calls, 2);
+      expect(model.failures, isEmpty);
+      final done = await save('complete', 'read');
+      expect(done.depth, '5');
+      expect(run.steps, 3);
+      await File('${ws.path}/proof.txt').delete();
+      await expectLater(
+        inspectRunCheckpoint(handle: host.handle, runId: run.runId),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'RUN_SOURCE_UNAVAILABLE',
+          ),
+        ),
+      );
+      await revokeWorkspace(
+        handle: host.handle,
+        workspaceId: grant.workspaceId,
+        expectedVersion: grant.permissionVersion,
+      );
+      await expectLater(
+        inspectRunCheckpoint(handle: host.handle, runId: run.runId),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'WORKSPACE_SESSION_ACCESS_REQUIRED',
+          ),
+        ),
+      );
+      expect(model.calls, 2);
+      stdout.writeln(
+        'INSTALLED_CHECKPOINT_BRIDGE depth=5 model_protocol_fixture=true committed_read=1 revoked_hidden=true',
+      );
+    } finally {
+      if (handle != null) await closeHost(handle: handle);
+      await model.close();
+      await state.delete(recursive: true);
+      await ws.delete(recursive: true);
+    }
+  });
+}

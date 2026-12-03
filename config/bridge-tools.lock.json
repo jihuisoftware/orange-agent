@@ -47,7 +47,8 @@
     "LocalSourceReference",
     "LocalSkillSelection",
     "LocalPackageReview",
-    "ModelCacheView"
+    "ModelCacheView",
+    "RunCheckpointView"
   ],
   "public_functions": [
     "advanceRun",
@@ -137,7 +138,10 @@
     "installLocalPackage",
     "uninstallLocalPackage",
     "inspectModelCache",
-    "discardModelStaging"
+    "discardModelStaging",
+    "inspectRunCheckpoint",
+    "saveRunCheckpoint",
+    "advanceRunFromCheckpoint"
   ],
   "additional_public_modules": {
     "memory": {

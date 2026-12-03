@@ -1,3 +1,5 @@
+import 'checkpoint_model_ui.dart';
+
 import 'package:orange_desktop/agent_panel.dart';
 
 import 'dart:convert';
@@ -337,6 +339,19 @@ void main() {
           prompt: 'Use read_file to read proof.txt with the relative path proof.txt. Do not guess its content. After the tool result is returned answer with the exact file text.',
         );
         var approvals = 0;
+        String? savedHead;
+        if (const bool.fromEnvironment('ORANGE_CHECKPOINT_UI')) {
+          final result = await exerciseCheckpointPanel(
+            tester,
+            host.handle,
+            grant,
+            run,
+            sentinel,
+          );
+          run = result.run;
+          approvals = result.approvals;
+          savedHead = result.head;
+        }
         for (var step = 0; step < 16 && run.phase != 'completed'; step++) {
           expect(['ready', 'tools_pending'], contains(run.phase));
           if (run.pending.isNotEmpty) {
@@ -424,6 +439,32 @@ void main() {
         activeInstance = null;
         host = await reopen(data.path);
         handle = host.handle;
+        if (savedHead != null) {
+          await expectLater(
+            inspectRunCheckpoint(handle: host.handle, runId: run.runId),
+            throwsA(
+              isA<BridgeError>().having(
+                (e) => e.code,
+                'code',
+                'WORKSPACE_SESSION_ACCESS_REQUIRED',
+              ),
+            ),
+          );
+          await restoreWorkspaceAccess(
+            handle: host.handle,
+            workspaceId: grant.workspaceId,
+          );
+          final restored = await inspectRunCheckpoint(
+            handle: host.handle,
+            runId: run.runId,
+          );
+          expect(restored?.checkpointId, savedHead);
+          expect(restored?.resumeStatus, 'current');
+          expect(restored?.phase, 'completed');
+          debugPrint(
+            'DESKTOP_CHECKPOINT_REOPEN originalHead=true explicitAccess=true',
+          );
+        }
         service = await configure();
         expect(service.phase, 'stopped');
         expect(service.installed, isTrue);

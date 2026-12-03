@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Real fixed-model product path with an explicit temporary test weight payload.
 
-Restores the original staged component bundle after the test. No user data or
-running model state is deleted by this build-artifact fixture helper.
+A private checkout holds the temporary test weight and all generated build outputs.
 """
 import argparse
 import fcntl
@@ -12,13 +11,28 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from environment import APP,ROOT,tool_environment
+from environment import ROOT,tool_environment
 from model_bundle import STAGED,digest,regular,verify_bundle
 
-def invalidate_hook():
-    cache=APP/'.dart_tool/hooks_runner'
-    if cache.is_symlink():raise RuntimeError('Linked generated hook cache')
-    if cache.exists():shutil.rmtree(cache)
+def private_checkout(destination):
+    # Copy only build inputs from the current checkout. Keep the SDK and offline package cache,
+    # but give Flutter hooks, Cargo native-assets outputs, model fixtures and Xcode their own roots.
+    pin=json.loads((ROOT/'config/runtime.lock.json').read_bytes())['vendor_directory']
+    inputs=['Cargo.toml','Cargo.lock','config','crates/desktop-bridge','apps/desktop','scripts',pin]
+    names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*inputs],cwd=ROOT).split(b'\0')
+    destination.mkdir()
+    for name in filter(None,names):
+        relative=Path(os.fsdecode(name));source=ROOT/relative
+        if relative.is_absolute() or '..' in relative.parts:raise ValueError('Invalid checkout member')
+        if source.is_symlink():raise ValueError('Linked local build input: '+str(relative))
+        if not source.exists():continue  # Respect working-tree deletions.
+        if not source.is_file():raise ValueError('Unexpected non-file build input: '+str(relative))
+        target=destination/relative;target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(source,target)
+    local=destination/'.local';local.mkdir(mode=0o700)
+    for name in ('tools','toolchains','pub-cache'):
+        (local/name).symlink_to((ROOT/'.local'/name).resolve(strict=True))
+    return destination/'apps/desktop',local/'model-bundle'
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--model',type=Path)
@@ -27,7 +41,12 @@ def main():
     parser.add_argument('--download-only',action='store_true',help='Verify local consent, cancellation and the pinned download API using preverified cache content')
     parser.add_argument('--live-download',action='store_true',help='Also fetch the fixed public GGUF to an empty disposable cache')
     parser.add_argument('--skills-only',action='store_true',help='Verify actual native template enablement, execution and source references')
+    parser.add_argument("--checkpoint-ui",action="store_true",help="Drive saved checkpoints, stale-parent refusal and real model/tool transitions on macOS")
     args=parser.parse_args()
+    if args.checkpoint_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"):
+        parser.error("The desktop checkpoint test requires the pinned 0.5B GGUF")
+    if args.checkpoint_ui and any((args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download)):
+        parser.error("Choose one bounded checkpoint acceptance")
     if args.skills_only and (args.ui_search_only or args.ui_memory_only or args.download_only):parser.error('Choose one targeted scenario')
     if args.live_download and not args.download_only:parser.error('--live-download requires --download-only')
     if args.download_only and (args.ui_search_only or args.ui_memory_only):parser.error('Choose one targeted scenario')
@@ -39,57 +58,55 @@ def main():
         if args.model.stat().st_size!=original['model']['bytes'] or digest(args.model)!=original['model']['sha256']:
             raise RuntimeError('Explicit fixed test model differs from catalog')
     environment,tools=tool_environment()
-    # Release builds and fresh checkouts may not have the integration-test package graph.
-    # Resolve the committed lock before touching the staged model or starting a download.
-    subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],
-                   cwd=APP,env=environment,check=True)
-    temporary=Path(tempfile.mkdtemp(prefix='managed-model-bundle-',dir=ROOT/'.local'))
-    backup=temporary/'original';fixture=temporary/'fixture'
-    shutil.copytree(STAGED,fixture)
-    if not args.live_download:
-        shutil.copyfile(args.model,fixture/'test-model.gguf')
-        manifest=json.loads((fixture/'manifest.json').read_text())
-        manifest['test_model_included']=True
-        manifest['files']['test-model.gguf']={'sha256':original['model']['sha256'],'bytes':original['model']['bytes'],'executable':False}
-        (fixture/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
-    verify_bundle(fixture);expected=digest(fixture/'manifest.json')
-    os.replace(STAGED,backup);os.replace(fixture,STAGED);invalidate_hook()
-    try:
+    with tempfile.TemporaryDirectory(prefix='private-model-ui-',dir=ROOT/'.local') as temporary:
+        app,fixture=private_checkout(Path(temporary)/'source')
+        shutil.copytree(STAGED,fixture)
+        if not args.live_download:
+            shutil.copyfile(args.model,fixture/'test-model.gguf')
+            manifest=json.loads((fixture/'manifest.json').read_text())
+            manifest['test_model_included']=True
+            manifest['files']['test-model.gguf']={'sha256':original['model']['sha256'],'bytes':original['model']['bytes'],'executable':False}
+            (fixture/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+        verify_bundle(fixture)
+        subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
-        if args.skills_only:
+        if args.checkpoint_ui:
+            command+=['--dart-define=ORANGE_CHECKPOINT_UI=true','--plain-name','actual packaged model installs, survives idle heartbeat, fences instance stop and restores completed command history']
+            result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
+            print(result.stdout,end='',flush=True);result.check_returncode()
+            if ('DESKTOP_CHECKPOINT_MODEL {"depth":5,"approvals":1,"readOnce":true,"staleParentRejected":true}' not in result.stdout
+                or 'DESKTOP_CHECKPOINT_REOPEN originalHead=true explicitAccess=true' not in result.stdout or 'All tests passed!' not in result.stdout):
+                raise RuntimeError("Native checkpoint lifecycle was not observed")
+        elif args.skills_only:
             command[3]='integration_test/local_skills_test.dart'
-            result=subprocess.run(command,cwd=APP,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
+            result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
             print(result.stdout,end='',flush=True);result.check_returncode()
             if '"reviewCancelInstallRunUninstall":true' not in result.stdout or '"nativeSkillSummary":true' not in result.stdout or '"verifiedFileReference":true' not in result.stdout or 'All tests passed!' not in result.stdout:
                 raise RuntimeError('The native desktop template acceptance did not complete')
         elif args.download_only:
             command[3]='integration_test/model_download_test.dart'
             if args.live_download:command.append('--dart-define=ORANGE_TEST_LIVE_DOWNLOAD=true')
-            result=subprocess.run(command,cwd=APP,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1600)
+            result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1600)
             print(result.stdout,end='',flush=True);result.check_returncode()
             check='"liveDownload":true' if args.live_download else '"liveDownload":false'
             if check not in result.stdout or 'All tests passed!' not in result.stdout:raise RuntimeError('Required native download test did not finish')
         elif args.ui_memory_only:
             command[3]='integration_test/managed_task_memory_test.dart'
-            result=subprocess.run(command,cwd=APP,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
+            result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
             print(result.stdout,end='',flush=True);result.check_returncode()
             if '"actualModelRead":true' not in result.stdout or '"actualModelWrite":true' not in result.stdout or 'All tests passed!' not in result.stdout:
                 raise RuntimeError('Packaged model memory verification did not finish')
         elif args.ui_search_only:
             command+=['--plain-name','production model buttons import and start a real packaged model before explicit Agent tool approval']
-            result=subprocess.run(command,cwd=APP,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
+            result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
             print(result.stdout,end='',flush=True);result.check_returncode()
             if '"actualTextSearch":true' not in result.stdout or '"deletedSearchSourceCleared":true' not in result.stdout or 'All tests passed!' not in result.stdout:
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
-            subprocess.run(command,cwd=APP,env=environment,check=True,timeout=900)
-    finally:
-        # Preserve both sides if unexpected concurrent edits occurred, rather
-        # than erasing unknown changes or claiming a successful restoration.
-        verify_bundle(STAGED)
-        if digest(STAGED/'manifest.json')!=expected:raise RuntimeError('Test bundle changed unexpectedly; original retained at '+str(backup))
-        shutil.rmtree(STAGED);os.replace(backup,STAGED);invalidate_hook();shutil.rmtree(temporary)
-    if args.skills_only:
+            subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)
+    if args.checkpoint_ui:
+        print("PASS native checkpoint UI with a 0.5B model, one approved file read and durable original head",flush=True)
+    elif args.skills_only:
         print("PASS real macOS Flutter template selection, activation, scoped inference, read approval and checked local source",flush=True)
     elif args.download_only:
         print('PASS reviewed original model, isolated desktop state and native verified cache',flush=True)

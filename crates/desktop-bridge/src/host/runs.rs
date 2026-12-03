@@ -1148,6 +1148,107 @@ pub(crate) async fn approve_tool(
     })
     .await
 }
+fn checkpoint_error(error: orange_agent_runtime::checkpoints::CheckpointError) -> BridgeError {
+    use orange_agent_runtime::checkpoints::CheckpointError;
+    failure(match error {
+        CheckpointError::Invalid => "CHECKPOINT_INVALID",
+        CheckpointError::Forbidden => "CHECKPOINT_ACCESS_REVOKED",
+        CheckpointError::Conflict => "CHECKPOINT_HEAD_CHANGED",
+        CheckpointError::Stale => "CHECKPOINT_STATE_CHANGED",
+        CheckpointError::Incompatible => "CHECKPOINT_INCOMPATIBLE",
+        CheckpointError::Unresolved => "CHECKPOINT_RECONCILIATION_REQUIRED",
+        CheckpointError::Storage(_) => "CHECKPOINT_STORAGE_UNAVAILABLE",
+    })
+}
+fn checkpoint_view(
+    journal: &orange_agent_runtime::Journal,
+    cp: orange_agent_runtime::checkpoints::Checkpoint,
+) -> Result<crate::api::host::RunCheckpointView, BridgeError> {
+    use orange_agent_runtime::checkpoints::CheckpointError;
+    let status = match journal.verify_checkpoint_resume(LOCAL_OWNER, &cp.run_id, &cp.checkpoint_id)
+    {
+        Ok(_) => "current",
+        Err(CheckpointError::Stale) => "stale",
+        Err(CheckpointError::Conflict) => "superseded",
+        Err(CheckpointError::Unresolved) => "unresolved",
+        Err(error) => return Err(checkpoint_error(error)),
+    };
+    let pending = &cp.snapshot.pending_approvals;
+    Ok(crate::api::host::RunCheckpointView {
+        run_id: cp.run_id,
+        checkpoint_id: cp.checkpoint_id,
+        parent_checkpoint_id: cp.parent_checkpoint_id,
+        depth: cp.depth.to_string(),
+        event_watermark: cp.snapshot.event_watermark.to_string(),
+        phase: cp.snapshot.phase,
+        pending_approvals: u32::try_from(pending.len())
+            .map_err(|_| failure("CHECKPOINT_INVALID"))?,
+        recorded_approvals: u32::try_from(pending.iter().filter(|op| op.approval_recorded).count())
+            .map_err(|_| failure("CHECKPOINT_INVALID"))?,
+        pending_question: cp.snapshot.pending_question_id.is_some(),
+        resume_status: status.into(),
+    })
+}
+pub(crate) async fn inspect_run_checkpoint(
+    handle: String,
+    run: String,
+) -> Result<Option<crate::api::host::RunCheckpointView>, BridgeError> {
+    crate::actor::call(handle.clone(), move |host, rt| {
+        rt.block_on(host.inspect_run(&handle, &run))?;
+        let j = &host.current(&handle)?.journal;
+        j.latest_checkpoint(LOCAL_OWNER, &run)
+            .map_err(checkpoint_error)?
+            .map(|cp| checkpoint_view(j, cp))
+            .transpose()
+    })
+    .await
+}
+pub(crate) async fn save_run_checkpoint(
+    handle: String,
+    run: String,
+    id: String,
+    parent: Option<String>,
+    expected_revision: String,
+) -> Result<crate::api::host::RunCheckpointView, BridgeError> {
+    crate::actor::call(handle.clone(), move |host, rt| {
+        let live = rt.block_on(host.inspect_run(&handle, &run))?;
+        let journal = &mut host.current(&handle)?.journal;
+        // A lost receipt can be recovered even after the Run's state changed. A fresh save
+        // requires the revision already inspected by this caller.
+        if live.revision != expected_revision {
+            let head = journal
+                .latest_checkpoint(LOCAL_OWNER, &run)
+                .map_err(checkpoint_error)?;
+            if let Some(cp) =
+                head.filter(|cp| cp.checkpoint_id == id && cp.parent_checkpoint_id == parent)
+            {
+                return checkpoint_view(journal, cp);
+            }
+            return Err(failure("CHECKPOINT_STATE_CHANGED"));
+        }
+        let cp = journal
+            .save_checkpoint(LOCAL_OWNER, &run, &id, parent.as_deref())
+            .map_err(checkpoint_error)?;
+        checkpoint_view(journal, cp)
+    })
+    .await
+}
+pub(crate) async fn advance_run_from_checkpoint(
+    handle: String,
+    run: String,
+    id: String,
+    expected: String,
+) -> Result<AgentRunView, BridgeError> {
+    crate::actor::call(handle.clone(), move |host, rt| {
+        rt.block_on(host.inspect_run(&handle, &run))?;
+        host.current(&handle)?
+            .journal
+            .verify_checkpoint_resume(LOCAL_OWNER, &run, &id)
+            .map_err(checkpoint_error)?;
+        rt.block_on(host.advance_run(&handle, &run, &expected))
+    })
+    .await
+}
 pub(crate) async fn advance_run(
     handle: String,
     run_id: String,

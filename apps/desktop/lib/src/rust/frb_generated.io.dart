@@ -69,6 +69,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalTarget dco_decode_box_autoadd_removal_target(dynamic raw);
 
   @protected
+  RunCheckpointView dco_decode_box_autoadd_run_checkpoint_view(dynamic raw);
+
+  @protected
   RunPermissionSelection dco_decode_box_autoadd_run_permission_selection(
     dynamic raw,
   );
@@ -343,6 +346,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalReview? dco_decode_opt_box_autoadd_removal_review(dynamic raw);
 
   @protected
+  RunCheckpointView? dco_decode_opt_box_autoadd_run_checkpoint_view(
+    dynamic raw,
+  );
+
+  @protected
   RunPermissionSelection? dco_decode_opt_box_autoadd_run_permission_selection(
     dynamic raw,
   );
@@ -415,6 +423,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RetentionReviewView dco_decode_retention_review_view(dynamic raw);
+
+  @protected
+  RunCheckpointView dco_decode_run_checkpoint_view(dynamic raw);
 
   @protected
   RunPage dco_decode_run_page(dynamic raw);
@@ -519,6 +530,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemovalTarget sse_decode_box_autoadd_removal_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RunCheckpointView sse_decode_box_autoadd_run_checkpoint_view(
     SseDeserializer deserializer,
   );
 
@@ -855,6 +871,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RunCheckpointView? sse_decode_opt_box_autoadd_run_checkpoint_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RunPermissionSelection? sse_decode_opt_box_autoadd_run_permission_selection(
     SseDeserializer deserializer,
   );
@@ -945,6 +966,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RetentionReviewView sse_decode_retention_review_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RunCheckpointView sse_decode_run_checkpoint_view(
     SseDeserializer deserializer,
   );
 
@@ -1078,6 +1104,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_removal_target(
     RemovalTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_run_checkpoint_view(
+    RunCheckpointView self,
     SseSerializer serializer,
   );
 
@@ -1514,6 +1546,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_run_checkpoint_view(
+    RunCheckpointView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_run_permission_selection(
     RunPermissionSelection? self,
     SseSerializer serializer,
@@ -1627,6 +1665,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_retention_review_view(
     RetentionReviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_run_checkpoint_view(
+    RunCheckpointView self,
     SseSerializer serializer,
   );
 

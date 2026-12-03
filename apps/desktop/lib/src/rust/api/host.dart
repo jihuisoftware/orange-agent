@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<ModelCacheView> inspectModelCache({required String handle}) =>
     RustLib.instance.api.crateApiHostInspectModelCache(handle: handle);
@@ -228,6 +228,40 @@ Future<AgentRunView> approveTool({
   runId: runId,
   operationId: operationId,
   expectedDigest: expectedDigest,
+);
+
+Future<RunCheckpointView?> inspectRunCheckpoint({
+  required String handle,
+  required String runId,
+}) => RustLib.instance.api.crateApiHostInspectRunCheckpoint(
+  handle: handle,
+  runId: runId,
+);
+
+Future<RunCheckpointView> saveRunCheckpoint({
+  required String handle,
+  required String runId,
+  required String checkpointId,
+  String? expectedParent,
+  required String expectedRevision,
+}) => RustLib.instance.api.crateApiHostSaveRunCheckpoint(
+  handle: handle,
+  runId: runId,
+  checkpointId: checkpointId,
+  expectedParent: expectedParent,
+  expectedRevision: expectedRevision,
+);
+
+Future<AgentRunView> advanceRunFromCheckpoint({
+  required String handle,
+  required String runId,
+  required String checkpointId,
+  required String expectedRevision,
+}) => RustLib.instance.api.crateApiHostAdvanceRunFromCheckpoint(
+  handle: handle,
+  runId: runId,
+  checkpointId: checkpointId,
+  expectedRevision: expectedRevision,
 );
 
 Future<AgentRunView> advanceRun({
@@ -2510,6 +2544,62 @@ class RetentionReviewView {
           original == other.original &&
           archiveReservedBytes == other.archiveReservedBytes &&
           expiresAt == other.expiresAt;
+}
+
+/// Metadata for the selected journal checkpoint, with authority rechecked on every call.
+class RunCheckpointView {
+  final String runId;
+  final String checkpointId;
+  final String? parentCheckpointId;
+  final String depth;
+  final String eventWatermark;
+  final String phase;
+  final int pendingApprovals;
+  final int recordedApprovals;
+  final bool pendingQuestion;
+  final String resumeStatus;
+
+  const RunCheckpointView({
+    required this.runId,
+    required this.checkpointId,
+    this.parentCheckpointId,
+    required this.depth,
+    required this.eventWatermark,
+    required this.phase,
+    required this.pendingApprovals,
+    required this.recordedApprovals,
+    required this.pendingQuestion,
+    required this.resumeStatus,
+  });
+
+  @override
+  int get hashCode =>
+      runId.hashCode ^
+      checkpointId.hashCode ^
+      parentCheckpointId.hashCode ^
+      depth.hashCode ^
+      eventWatermark.hashCode ^
+      phase.hashCode ^
+      pendingApprovals.hashCode ^
+      recordedApprovals.hashCode ^
+      pendingQuestion.hashCode ^
+      resumeStatus.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RunCheckpointView &&
+          runtimeType == other.runtimeType &&
+          runId == other.runId &&
+          checkpointId == other.checkpointId &&
+          parentCheckpointId == other.parentCheckpointId &&
+          depth == other.depth &&
+          eventWatermark == other.eventWatermark &&
+          phase == other.phase &&
+          pendingApprovals == other.pendingApprovals &&
+          recordedApprovals == other.recordedApprovals &&
+          pendingQuestion == other.pendingQuestion &&
+          resumeStatus == other.resumeStatus;
 }
 
 class RunPage {
