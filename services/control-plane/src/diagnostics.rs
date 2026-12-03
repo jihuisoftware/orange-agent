@@ -141,6 +141,8 @@ pub(crate) fn typed_failure(
     let override_class = match error.code.as_str() {
         "INSUFFICIENT_BALANCE"
         | "BUDGET_EXCEEDED"
+        | "PERIOD_BUDGET_EXCEEDED"
+        | "PERIOD_LIMIT_BELOW_USAGE"
         | "STORAGE_CAPACITY"
         | "OPEN_JOB_LIMIT"
         | "UPLOAD_INTENT_RATE"

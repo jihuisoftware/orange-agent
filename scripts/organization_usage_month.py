@@ -63,7 +63,7 @@ class MonthCase:
         self.expect("2024-12",0,1,0,0)
         print(json.dumps(dict(incomplete_period_status=503,unrelated_month_readable=True)),flush=True)
 
-    def browser(self,web,site,tmp,session):
+    def browser(self,web,site,tmp,session,*,period_caps=False):
         reserve_origins(43122)
         node=Path.home()/".nvm/versions/node/v22.23.2/bin/node"
         assert subprocess.check_output([node,"--version"],text=True).strip()=="v22.23.2"
@@ -74,6 +74,11 @@ class MonthCase:
         auth=session(who)
         f=dict(api=self.api,origin=auth["Origin"],site=str(site),index=hashlib.sha256((site/"index.html").read_bytes()).hexdigest(),
                team=self.team,cookie=auth["Cookie"],shown=str(tmp/"month-shown"))
+        if period_caps:
+            operator=str(uuid4());self.sql(f"""INSERT INTO owners(owner_id) VALUES('{operator}');
+                INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('{operator}','period-owner-fixture','{operator}','{operator}');
+                INSERT INTO memberships(organization_id,user_id,role) VALUES('{self.team}','{operator}','owner')""")
+            f.update(owner_cookie=session(operator)["Cookie"],current=self.sql("SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM')"))
         log=tmp/"period-browser.log"
         with log.open("w") as stream,subprocess.Popen([node,web/"apps/web/scripts/real-organization-usage-month.mjs"],cwd=web,
                 env=dict(os.environ,PATH=str(node.parent)+os.pathsep+os.environ["PATH"]),stdin=subprocess.PIPE,stdout=stream,stderr=subprocess.STDOUT,text=True) as browser:
@@ -88,6 +93,12 @@ class MonthCase:
                 if browser.wait(timeout=30):raise RuntimeError("Monthly access retirement failed: "+log.read_text()[-1000:])
             finally:
                 if browser.poll() is None:browser.kill();browser.wait()
-        fact=json.loads(log.read_text().splitlines()[-1])
+        lines=log.read_text().splitlines()
+        if period_caps:
+            policy,=[json.loads(line) for line in lines if line.startswith('{"period_cap_index"')]
+            assert policy==dict(period_cap_index=f["index"],owner_saved=2500,billing_view_only=True,original_version="1")
+            assert self.sql(f"SELECT limit_amount,revision,consumed FROM organization_compute_period_caps WHERE organization_id='{self.team}' AND period='{f['current']}'")=="2500|1|0"
+            print(json.dumps(policy),flush=True)
+        fact=json.loads(lines[-1])
         assert fact==dict(monthly_index=f["index"],prior_december=True,next_january=True,withdrawn_hidden=True)
         print(json.dumps(fact),flush=True)

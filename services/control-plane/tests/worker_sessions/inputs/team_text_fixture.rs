@@ -56,6 +56,10 @@ impl Allocation {
         .execute(&mut *tx)
         .await
         .expect("member submit permission");
+        // Isolated spending policy for the real 0.5B checkout. Include the next UTC month for a midnight run.
+        sqlx::query("INSERT INTO organization_compute_period_caps(organization_id,period,limit_amount,consumed,revision)
+             SELECT $1,to_char((statement_timestamp() AT TIME ZONE 'UTC')+n*interval '1 month','YYYY-MM'),$2,0,1 FROM generate_series(0,1) n")
+            .bind(&owner).bind(TEAM_CREDITS).execute(&mut *tx).await.expect("owned month budget fixture");
         tx.commit().await.expect("commit allocation fixture");
         Self {
             creator,
@@ -149,6 +153,10 @@ impl Allocation {
         println!(
             "organization_usage_charged: confirmed_original_period={period} posted_microcredits={charge} reserved=0"
         );
+        let policy: String = sqlx::query_scalar("SELECT consumed::text FROM organization_compute_period_caps WHERE organization_id=$1 AND period=$2")
+            .bind(&self.owner).bind(&period).fetch_one(pool).await.expect("original budget policy consumed");
+        assert_eq!(policy, charge.to_string());
+        println!("organization_period_settlement: consumed_microcredits={policy} final_hold=0");
         serde_json::json!({
             "organization":self.owner, "root_budget":self.budget,"job":job,
             "charged_microcredits":charge.to_string(), "remaining_team_hold":"0",

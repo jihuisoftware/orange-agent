@@ -73,6 +73,8 @@ pub enum ArtifactError {
     Capacity,
     #[error("quote exceeds the available root budget")]
     Budget,
+    #[error("organization period budget exceeded")]
+    PeriodBudget,
     #[error("open job limit reached")]
     OpenJobLimit,
     #[error("scoped upload capacity exhausted")]

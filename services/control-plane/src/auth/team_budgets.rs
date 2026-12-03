@@ -1,4 +1,6 @@
 //! Team budgets allocate the same organization's spending capacity. No balances are copied into grants.
+#[path = "team_period_caps.rs"]
+pub(super) mod period_caps;
 use super::*;
 use crate::auth::users::UserSessionGuard;
 use orange_protocol::{Money, team::TeamRole};

@@ -262,6 +262,10 @@ pub fn router(identity: UserIdentity) -> Router {
             axum::routing::post(team_management::decline),
         )
         .route(
+            "/api/v1/organizations/{id}/compute-periods/{period}/cap",
+            get(team_budgets::period_caps::get).post(team_budgets::period_caps::set),
+        )
+        .route(
             "/api/v1/organizations/{id}/compute-usage",
             get(team_budgets::monthly_usage),
         )

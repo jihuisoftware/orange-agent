@@ -433,6 +433,7 @@ impl From<ArtifactError> for Error {
             ArtifactError::UploadLimit => {
                 Self(StatusCode::TOO_MANY_REQUESTS, "UPLOAD_ADMISSION_LIMIT")
             }
+            ArtifactError::PeriodBudget => Self(StatusCode::CONFLICT, "PERIOD_BUDGET_EXCEEDED"),
             ArtifactError::OpenJobLimit => Self(StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT"),
             ArtifactError::Budget => Self(StatusCode::CONFLICT, "BUDGET_EXCEEDED"),
             ArtifactError::Database(ref e)
@@ -815,6 +816,9 @@ async fn submit_job(
         .submit_job(&actor, &owner, key, &request)
         .await
         .map_err(|e| match e {
+            crate::store::StoreError::PeriodBudget => {
+                Error(StatusCode::CONFLICT, "PERIOD_BUDGET_EXCEEDED")
+            }
             crate::store::StoreError::OpenJobLimit => {
                 Error(StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT")
             }

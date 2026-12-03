@@ -35,7 +35,9 @@ def main():
     cli.add_argument("--usage-month",action="store_true")
     cli.add_argument("--usage-web",type=Path)
     cli.add_argument("--static-site",type=Path)
+    cli.add_argument("--period-cap",action="store_true",help="Verify original-month reservations and concurrent budget ceilings")
     args=cli.parse_args()
+    if args.period_cap:args.usage_month=True
     if args.usage_web and not args.usage_month or args.static_site and not args.usage_web:
         cli.error("The optional browser needs --usage-month and a Web source")
     if args.usage_web:
@@ -130,8 +132,11 @@ def main():
             inventory()
             if args.usage_month:
                 month=MonthCase(api1,request,sql,team,hs[c],c,hs[b])
-                if args.usage_web:month.browser(web,site,Path(tmp),session)
+                if args.usage_web:month.browser(web,site,Path(tmp),session,period_caps=args.period_cap)
             assert facts(team)==before
+            if args.period_cap:
+                from organization_period_cap_acceptance import verify_caps
+                verify_caps(sql,request,old,api1,api2,roots,session,order,cancel,facts,(a,b,c))
             sql(f"UPDATE job_admission_owners SET limit_override=1 WHERE owner_id='{team}'; UPDATE job_admission_users SET open_limit=2 WHERE user_id='{a}';")
             assert submit(api1,alternate,historic[0])==(200,existing[0])
             delayed=order(team,0)
