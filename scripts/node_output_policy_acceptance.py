@@ -47,7 +47,9 @@ class PolicyCase:
         return int(self.sql(f"SELECT count(*) FROM node_output_policy_changes WHERE node_id='{self.node}'"))
 
     def pause_during_write(self):
-        initial=self.policy();assert initial["target_version"]=="output-limit-v1-default" and initial["effective_limit"]==2
+        initial=self.policy()
+        self.initial=int(self.sql(f"SELECT revision FROM node_output_policy_versions WHERE node_id='{self.node}'"))
+        assert self.initial>=2 and initial["target_version"]==f"output-limit-v{self.initial}-default" and initial["effective_limit"]==2
         body=self.draft(dict(mode="set",limit=0));key=str(uuid4());sql=self.sql
         sql(f"UPDATE admin_sessions SET auth_time=extract(epoch FROM now())::bigint-360 WHERE principal_id='{self.maker}'")
         assert self.create(body,status=403)["code"]=="STEP_UP_REQUIRED"
@@ -65,8 +67,8 @@ class PolicyCase:
         assert success["state"]=="succeeded" and success["business_ref"]==self.node
         assert self.mutate(approved,"execute",self.mh,key=execute_key)==success
         row=sql(f"SELECT old_override IS NULL,new_override,prior_revision,applied_revision,maker_id,checker_id FROM node_output_policy_changes WHERE action_id='{doc['action_id']}'")
-        assert row==f"t|0|1|2|{self.maker}|{self.checker}"
-        now=self.policy();assert now["effective_limit"]==0 and now["target_version"]=="output-limit-v2-0"
+        assert row==f"t|0|{self.initial}|{self.initial+1}|{self.maker}|{self.checker}"
+        now=self.policy();assert now["effective_limit"]==0 and now["target_version"]==f"output-limit-v{self.initial+1}-0"
         assert sql(f"SELECT count(*) FROM outstanding_artifact_uploads WHERE admission_node='{self.node}'")=="1"
         return doc["action_id"]
 
@@ -74,7 +76,7 @@ class PolicyCase:
         sql=self.sql
         stale=self.approve(dict(mode="set",limit=6))
         for n in (4,0):self.mutate(self.approve(dict(mode="set",limit=n)),"execute",self.mh)
-        assert self.policy()["target_version"]=="output-limit-v4-0"
+        assert self.policy()["target_version"]==f"output-limit-v{self.initial+3}-0"
         count=self.receipt_count();self.mutate(stale,"execute",self.mh,status=412);assert self.receipt_count()==count
         moved=self.create(self.draft(dict(mode="set",limit=5)))
         sql(f"UPDATE nodes SET region_id='hk' WHERE node_id='{self.node}'; UPDATE nodes SET region_id='jp' WHERE node_id='{self.node}'")
