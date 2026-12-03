@@ -32,7 +32,16 @@ def main():
     prior.add_argument("--prior",type=Path)
     prior.add_argument("--prior-bin-directory",type=Path)
     cli.add_argument("--prior-sha256")
+    cli.add_argument("--usage-month",action="store_true")
+    cli.add_argument("--usage-web",type=Path)
+    cli.add_argument("--static-site",type=Path)
     args=cli.parse_args()
+    if args.usage_web and not args.usage_month or args.static_site and not args.usage_web:
+        cli.error("The optional browser needs --usage-month and a Web source")
+    if args.usage_web:
+        web=args.usage_web.resolve(strict=True);site=(args.static_site or web/"apps/web/dist").resolve(strict=True)
+        for local,source in [("team-governance.schema.json","json-schema/team-governance.schema.json"),("team-governance.openapi.json","openapi/team-governance.v1.json")]:
+            assert (web/"docs/contracts"/local).read_bytes()==(ROOT/"contracts"/source).read_bytes()
     if bool(args.prior)!=bool(args.prior_sha256):cli.error("An original archive requires its SHA-256")
     private=args.environment.resolve(strict=True);config=private/"identity/user-config.json"
     origin=json.loads(config.read_bytes())["user_origin"]
@@ -109,6 +118,9 @@ def main():
         sql(f"INSERT INTO budget_user_grants(root_budget_id,user_id,can_submit) VALUES('{roots[team]}','{a}',true),('{roots[team]}','{b}',true);")
         hs={u:session(u) for u in (a,b,c)};alternate=session(a)
         historic=[order(team) for _ in range(3)]
+        if args.usage_month:
+            from organization_usage_month import MonthCase,original_dates
+            original_dates(sql,historic)
         existing=[submit(old,hs[a],o)[1] for o in historic]
         before=facts(team);assert before[:4]==[9979,21,21,3]
         with listening(current/"orange-user-api",envs[1],"User API") as api1,listening(current/"orange-user-api",envs[2],"User API") as api2:
@@ -116,6 +128,9 @@ def main():
             assert expected_schema>=95 and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(expected_schema)
             assert sql("SELECT count(*) FROM _sqlx_migrations WHERE success AND version=95")=="1"
             inventory()
+            if args.usage_month:
+                month=MonthCase(api1,request,sql,team,hs[c],c,hs[b])
+                if args.usage_web:month.browser(web,site,Path(tmp),session)
             assert facts(team)==before
             sql(f"UPDATE job_admission_owners SET limit_override=1 WHERE owner_id='{team}'; UPDATE job_admission_users SET open_limit=2 WHERE user_id='{a}';")
             assert submit(api1,alternate,historic[0])==(200,existing[0])
@@ -124,8 +139,14 @@ def main():
             old_code,_,raw=request(old,f"/api/v1/owners/{team}/jobs","POST",{**hs[b],"Idempotency-Key":delayed[1]},delayed[2])
             assert old_code==503 and json.loads(raw)["code"]=="SERVICE_UNAVAILABLE" and facts(team)==before
             for j in existing[:2]:cancel(api1,hs[a],team,j["job_id"])
+            if args.usage_month:
+                month.expect("2024-12",0,1,0,0);month.expect("2025-01",1,1,7,0)
             assert submit(api2,hs[b],delayed)[0]==429
             cancel(api1,hs[a],team,existing[2]["job_id"]);inventory()
+            if args.usage_month:
+                month.expect("2025-01",0,2,0,0);month.expect("2024-12",0,1,0,0)
+                print(json.dumps(dict(reservation_utc_boundary=True,legacy_jobs=3,original_holds=21,closed_in_original_months=3,
+                                      timezone_offset=True,missing_permission_denied=True,duplicates=0)),flush=True)
             other=order(team,0)
             old_facts=facts(team)
             calls=[(api1,hs[b],delayed),(api2,alternate,other)]
@@ -149,6 +170,7 @@ def main():
             sql(f"UPDATE jobs SET execution_state='failed' WHERE job_id='{job}'")
             assert submit(*mixed[1-i])[0]==429 and facts(waiting)==starts[1-i]
             inventory()
+            if args.usage_month:month.incomplete()
             # A pre-95 writer is fenced by SQLx migration compatibility at startup.
             out=subprocess.run([previous/"orange-user-api","--migrate-development"],env=env,capture_output=True,timeout=20)
             assert out.returncode!=0

@@ -64,6 +64,62 @@ fn policy_view(org: &str, r: &sqlx::postgres::PgRow) -> Result<Value, UserApiErr
         "allocated":r.try_get::<&str,_>("allocated")?,"version":r.try_get::<i64,_>("version")?.to_string()}),
     )
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct UsageQuery {
+    period: Option<String>,
+}
+
+fn valid_period(value: &str) -> bool {
+    let Some((year, month)) = value.split_once('-') else {
+        return false;
+    };
+    year.len() == 4
+        && year != "0000"
+        && year.bytes().all(|b| b.is_ascii_digit())
+        && matches!(
+            month,
+            "01" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "11" | "12"
+        )
+}
+
+pub(super) async fn monthly_usage(
+    State(i): State<Arc<UserIdentity>>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+    query: Result<Query<UsageQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Json<Value>, UserApiError> {
+    let mut g = i.authenticate(&h).await?;
+    let access = role(&mut g, &org, false).await?;
+    if !matches!(
+        access,
+        TeamRole::Owner | TeamRole::Admin | TeamRole::Billing
+    ) {
+        return Err(TeamError::Forbidden.into());
+    }
+    let q = query.map_err(|_| TeamError::Invalid)?.0;
+    if q.period.as_deref().is_some_and(|p| !valid_period(p)) {
+        return Err(TeamError::Invalid.into());
+    }
+    let row = sqlx::query(include_str!("team_monthly_usage.sql"))
+        .bind(&org)
+        .bind(&q.period)
+        .fetch_one(&mut **g.transaction())
+        .await?;
+    if row.try_get::<i64, _>("missing_facts")? != 0 {
+        return Err(UserApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "MONTHLY_USAGE_INCOMPLETE",
+        ));
+    }
+    let report = json!({"organization_id":org,"period":row.try_get::<String,_>("period")?,
+        "pending_jobs":row.try_get::<String,_>("pending_jobs")?,"closed_jobs":row.try_get::<String,_>("closed_jobs")?,
+        "reserved_microcredits":row.try_get::<String,_>("reserved_microcredits")?,
+        "spent_microcredits":row.try_get::<String,_>("spent_microcredits")?});
+    g.finish().await?;
+    Ok(Json(report))
+}
+
 pub(super) async fn policy(
     State(i): State<Arc<UserIdentity>>,
     Path(org): Path<String>,

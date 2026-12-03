@@ -761,6 +761,52 @@
         "acl_version",
         "data"
       ]
+    },
+    "ComputeUsageMonth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "organization_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "period": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$"
+        },
+        "pending_jobs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,37})$",
+          "maxLength": 38
+        },
+        "closed_jobs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,37})$",
+          "maxLength": 38
+        },
+        "reserved_microcredits": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,37})$",
+          "maxLength": 38
+        },
+        "spent_microcredits": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,37})$",
+          "maxLength": 38
+        }
+      },
+      "required": [
+        "organization_id",
+        "period",
+        "pending_jobs",
+        "closed_jobs",
+        "reserved_microcredits",
+        "spent_microcredits"
+      ]
     }
   }
 }

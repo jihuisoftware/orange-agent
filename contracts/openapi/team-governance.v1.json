@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange organization membership and budget governance",
-    "version": "0.1.0"
+    "version": "0.1.1"
   },
   "paths": {
     "/api/v1/organizations/{id}/members": {
@@ -1129,6 +1129,73 @@
           }
         }
       }
+    },
+    "/api/v1/organizations/{id}/compute-usage": {
+      "get": {
+        "operationId": "getOrganizationComputeUsageMonth",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            },
+            "in": "path"
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 7,
+              "maxLength": 7,
+              "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current authenticated result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeUsageMonth"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable or incomplete reservation records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Owner, administrator and billing roles may inspect aggregate compute usage by original reserve posting month in UTC. Omit period for the current database month. A pending job remains reserved until settlement."
+      }
     }
   },
   "components": {
@@ -1898,6 +1965,52 @@
           "creator_id",
           "acl_version",
           "data"
+        ]
+      },
+      "ComputeUsageMonth": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "period": {
+            "type": "string",
+            "minLength": 7,
+            "maxLength": 7,
+            "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$"
+          },
+          "pending_jobs": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,37})$",
+            "maxLength": 38
+          },
+          "closed_jobs": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,37})$",
+            "maxLength": 38
+          },
+          "reserved_microcredits": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,37})$",
+            "maxLength": 38
+          },
+          "spent_microcredits": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,37})$",
+            "maxLength": 38
+          }
+        },
+        "required": [
+          "organization_id",
+          "period",
+          "pending_jobs",
+          "closed_jobs",
+          "reserved_microcredits",
+          "spent_microcredits"
         ]
       }
     }

@@ -1,5 +1,5 @@
 //! Transactional development fixtures for the actual browser/Worker path.
-use sqlx::PgPool;
+use sqlx::{PgPool, Row};
 use uuid::Uuid;
 
 const TEAM_CREDITS: i64 = 10_000_000;
@@ -130,6 +130,24 @@ impl Allocation {
         assert_eq!(
             wallet(pool, &self.owner).await,
             (TEAM_CREDITS - charge, 0, 0, 0, 0, 0)
+        );
+        let period: String = sqlx::query_scalar("SELECT to_char(created_at AT TIME ZONE 'UTC','YYYY-MM') FROM ledger_transactions WHERE owner_id=$1 AND business_key=$2")
+            .bind(&self.owner).bind(format!("reserve:{job}")).fetch_one(pool).await.expect("actual posted period");
+        let month = sqlx::query(include_str!("../../../src/auth/team_monthly_usage.sql"))
+            .bind(&self.owner)
+            .bind(&period)
+            .fetch_one(pool)
+            .await
+            .expect("team month after member departure");
+        assert_eq!(month.get::<i64, _>("missing_facts"), 0);
+        assert_eq!(month.get::<String, _>("reserved_microcredits"), "0");
+        assert_eq!(
+            month.get::<String, _>("spent_microcredits"),
+            charge.to_string()
+        );
+        assert_eq!(month.get::<String, _>("closed_jobs"), "1");
+        println!(
+            "organization_usage_charged: confirmed_original_period={period} posted_microcredits={charge} reserved=0"
         );
         serde_json::json!({
             "organization":self.owner, "root_budget":self.budget,"job":job,
