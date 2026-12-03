@@ -12,24 +12,38 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tarfile
+import re
 from environment import ROOT,tool_environment
 from model_bundle import STAGED,digest,regular,verify_bundle
 
-def private_checkout(destination):
+def private_checkout(destination,commit=None):
     # Copy only build inputs from the current checkout. Keep the SDK and offline package cache,
     # but give Flutter hooks, Cargo native-assets outputs, model fixtures and Xcode their own roots.
-    pin=json.loads((ROOT/'config/runtime.lock.json').read_bytes())['vendor_directory']
+    if commit is not None and not re.fullmatch(r"[0-9a-f]{40}",commit):raise ValueError("Expected a full desktop source commit")
+    pinned=(ROOT/'config/runtime.lock.json').read_bytes() if commit is None else subprocess.check_output(["git","show",commit+":config/runtime.lock.json"],cwd=ROOT)
+    pin=json.loads(pinned)['vendor_directory']
     inputs=['Cargo.toml','Cargo.lock','config','crates/desktop-bridge','apps/desktop','scripts',pin]
-    names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*inputs],cwd=ROOT).split(b'\0')
     destination.mkdir()
-    for name in filter(None,names):
-        relative=Path(os.fsdecode(name));source=ROOT/relative
-        if relative.is_absolute() or '..' in relative.parts:raise ValueError('Invalid checkout member')
-        if source.is_symlink():raise ValueError('Linked local build input: '+str(relative))
-        if not source.exists():continue  # Respect working-tree deletions.
-        if not source.is_file():raise ValueError('Unexpected non-file build input: '+str(relative))
-        target=destination/relative;target.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(source,target)
+    if commit is not None:
+        with tempfile.TemporaryFile() as archive:
+            subprocess.run(["git","archive","--format=tar",commit,"--",*inputs],cwd=ROOT,stdout=archive,check=True)
+            archive.seek(0)
+            with tarfile.open(fileobj=archive) as source:
+                if any(not (m.isdir() or m.isfile()) for m in source):
+                    raise ValueError("Unsupported immutable desktop archive entry")
+                source.extractall(destination,filter="data")
+        print(json.dumps({"desktop_model_checkout":commit,"runtime":json.loads(pinned)["origin_commit"]}),flush=True)
+    else:
+        names=subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard','--',*inputs],cwd=ROOT).split(b'\0')
+        for name in filter(None,names):
+            relative=Path(os.fsdecode(name));source=ROOT/relative
+            if relative.is_absolute() or '..' in relative.parts:raise ValueError('Invalid checkout member')
+            if source.is_symlink():raise ValueError('Linked local build input: '+str(relative))
+            if not source.exists():continue  # Respect working-tree deletions.
+            if not source.is_file():raise ValueError('Unexpected non-file build input: '+str(relative))
+            target=destination/relative;target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(source,target)
     local=destination/'.local';local.mkdir(mode=0o700)
     for name in ('tools','toolchains','pub-cache'):
         (local/name).symlink_to((ROOT/'.local'/name).resolve(strict=True))
@@ -45,6 +59,7 @@ def main():
     parser.add_argument("--checkpoint-ui",action="store_true",help="Drive saved checkpoints, stale-parent refusal and real model/tool transitions on macOS")
     parser.add_argument("--schedule-ui",action="store_true",help="Also execute a real, explicitly enabled foreground summary across panel recreation")
     parser.add_argument("--summary-only",action="store_true",help="Run just the native real-clock summary and stopped-model history case")
+    parser.add_argument("--source-commit",help="Build only the named local Git object")
     args=parser.parse_args()
     if args.summary_only and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
         parser.error("The standalone scheduled summary requires just the fixed 0.5B model")
@@ -65,7 +80,7 @@ def main():
             raise RuntimeError('Explicit fixed test model differs from catalog')
     environment,tools=tool_environment()
     with tempfile.TemporaryDirectory(prefix='oa-model-ui-',dir='/private/tmp' if sys.platform=='darwin' else None) as temporary:
-        app,fixture=private_checkout(Path(temporary)/'source')
+        app,fixture=private_checkout(Path(temporary)/'source',args.source_commit)
         shutil.copytree(STAGED,fixture)
         if not args.live_download:
             shutil.copyfile(args.model,fixture/'test-model.gguf')

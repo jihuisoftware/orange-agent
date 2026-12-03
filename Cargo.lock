@@ -1439,6 +1439,7 @@ dependencies = [
  "orange-protocol",
  "reqwest",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

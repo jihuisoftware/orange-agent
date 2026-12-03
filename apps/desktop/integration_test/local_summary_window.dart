@@ -139,7 +139,12 @@ Future<Future<void> Function()> exerciseLocalSummaryWindow(
   );
   await tap('刷新定时任务');
   await tap('启用');
-  await waitFor(find.textContaining('已启用'));
+  await waitFor(
+    find.descendant(
+      of: find.byKey(const ValueKey('local-summary-row-$schedule')),
+      matching: find.textContaining('· 已启用'),
+    ),
+  );
   final active = (await listLocalSummaries(
     handle: handle,
     workspace: workspace,

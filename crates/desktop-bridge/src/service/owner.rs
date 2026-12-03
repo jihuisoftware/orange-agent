@@ -21,6 +21,8 @@ use tokio::{
 };
 
 mod diagnostics;
+#[cfg(unix)]
+mod heartbeat;
 
 const ALIAS: &str = "orange-local-qwen-v1";
 #[derive(Clone)]
@@ -76,6 +78,8 @@ pub(crate) struct Client {
     alive: Arc<AtomicBool>,
 }
 struct Owned {
+    #[cfg(unix)]
+    heartbeat: Option<heartbeat::Heartbeat>,
     _weight: VerifiedArtifact,
     child: Child,
     input: Option<ChildStdin>,
@@ -471,6 +475,13 @@ async fn stop_owned_with_cause(
         .as_mut()
         .ok_or_else(|| failure("MODEL_RECOVERY_REQUIRED"))?;
     let index = process.index;
+    #[cfg(unix)]
+    if let Some(timer) = process.heartbeat.take()
+        && let Some(sample) = timer.sample()
+    {
+        process.last_ping = sample.last;
+        process.max_ping_gap_ms = sample.max_gap_ms;
+    }
     if let Some(mut input) = process.input.take() {
         // A failed send is followed by EOF and an actual exit/record check;
         // it never turns a failed write into an acknowledged stopped state.
@@ -613,6 +624,8 @@ async fn start_owned(
         .ok_or_else(|| failure("MODEL_START_FAILED"))?;
     let diagnostics = tokio::spawn(diagnostics::collect(error_output));
     *owned = Some(Owned {
+        #[cfg(unix)]
+        heartbeat: None,
         _weight: weight,
         child,
         input: Some(input),
@@ -634,6 +647,19 @@ async fn start_owned(
         format!("auth {nonce}\n").as_bytes(),
     )
     .await?;
+    #[cfg(unix)]
+    {
+        process.heartbeat = Some(
+            heartbeat::Heartbeat::start(
+                process
+                    .input
+                    .as_ref()
+                    .ok_or_else(|| failure("MODEL_START_FAILED"))?,
+                Duration::from_secs(5),
+            )
+            .map_err(|_| failure("MODEL_CONTROL_UNAVAILABLE"))?,
+        );
+    }
     let ready = frame(&mut process.output);
     tokio::pin!(ready);
     let deadline = tokio::time::sleep(Duration::from_secs(settings.startup_seconds + 20));
@@ -646,9 +672,14 @@ async fn start_owned(
             _=&mut deadline=>break Err(failure("MODEL_START_UNCONFIRMED")),
             result=&mut ready=>break result,
             _=ping.tick()=>{
+                #[cfg(unix)]
+                if process.heartbeat.as_ref().and_then(heartbeat::Heartbeat::sample).is_none_or(|s|s.failed){break Err(failure("MODEL_CONTROL_UNAVAILABLE"));}
+                #[cfg(not(unix))]
+                {
                 process.max_ping_gap_ms=process.max_ping_gap_ms.max(u64::try_from(process.last_ping.elapsed().as_millis()).unwrap_or(u64::MAX));
                 if send(process.input.as_mut().ok_or_else(||failure("MODEL_START_FAILED"))?,b"ping\n").await.is_err(){break Err(failure("MODEL_START_FAILED"));}
                 process.last_ping=std::time::Instant::now();
+                }
             }
         }
     };
@@ -709,10 +740,17 @@ async fn run(
                     match process.child.try_wait() {
                         Ok(Some(_))=>{let _=stop_owned_with_cause(&settings,&state,&mut owned,Some("MODEL_HOST_EXITED")).await;}
                         Ok(None)=>{
+                            #[cfg(unix)]
+                            if process.heartbeat.as_ref().and_then(heartbeat::Heartbeat::sample).is_none_or(|s|s.failed){
+                                let _=stop_owned_with_cause(&settings,&state,&mut owned,Some("MODEL_CONTROL_SEND_FAILED")).await;
+                            }
+                            #[cfg(not(unix))]
+                            {
                             process.max_ping_gap_ms=process.max_ping_gap_ms.max(u64::try_from(process.last_ping.elapsed().as_millis()).unwrap_or(u64::MAX));
                             if let Some(input)=process.input.as_mut() {
                                 if send(input,b"ping\n").await.is_err(){let _=stop_owned_with_cause(&settings,&state,&mut owned,Some("MODEL_CONTROL_SEND_FAILED")).await;}
                                 else {process.last_ping=std::time::Instant::now();}
+                            }
                             }
                         }
                         Err(_)=>{let _=change(&settings,&state,process.index,"recovery_required",Some("MODEL_SERVICE_UNAVAILABLE"));}
@@ -833,6 +871,8 @@ mod tests {
                     .expect("owned diagnostic-path fault");
             }
             let mut owned = Some(Owned {
+                #[cfg(unix)]
+                heartbeat: None,
                 _weight: test_weight(&root).await,
                 child,
                 input,

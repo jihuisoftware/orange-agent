@@ -354,6 +354,7 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
   Widget summaryTile(api.LocalSummaryRow row) {
     final last = resultFor(row);
     return ListTile(
+      key: ValueKey('local-summary-row-${row.scheduleId}'),
       title: Text(
         '${row.timeZone} · ${_clock(row.firstMinute)}${row.lastMinute == row.firstMinute ? '' : '–${_clock(row.lastMinute)} / ${row.intervalMinutes} 分钟'}',
       ),
