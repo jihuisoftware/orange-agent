@@ -334,6 +334,12 @@ export class ComputeClient extends UserClient {
   if(job.job_id!==id) throw new ApiFailure(403,'ACTOR_MISMATCH');
   return {job,revision};
  }
+ async uploadCapacity(session:UserSession,signal?:AbortSignal){
+  const capacity=decodeCompute('UploadCapacity',await this.call(this.base(session)+'/upload-capacity',{signal}));
+  if(capacity.user_id!==session.user_id||capacity.owner_id!==this.owner(session))throw new ApiFailure(403,'ACTOR_MISMATCH');
+  if(BigInt(capacity.user_held)>9223372036854775807n||(capacity.owner_limit===0&&capacity.owner_has_capacity))throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
+  return capacity;
+ }
  async executionCapacity(session:UserSession,id:string,signal?:AbortSignal){
   const result=decodeCompute('JobExecutionCapacity',await this.call(`${this.base(session)}/jobs/${pathId(id)}/execution-capacity`,{signal}));
   if(result.job_id!==id)throw new ApiFailure(403,'ACTOR_MISMATCH');

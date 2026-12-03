@@ -5,6 +5,7 @@ import { UserClient, ApiFailure } from '../api/client';
 import { authorityKey, type UserSession } from '../api/contracts';
 import { formatCredits, parseCredits, type Budget } from '../api/accounts';
 import { intentKey, loadIntent, saveIntent, type BudgetIntent } from '../api/budget-intent';
+import UploadCapacityPanel from './UploadCapacityPanel';
 import TestCheckout from './TestCheckout';
 import {Link} from 'react-router';
 import PersonalAutomationKeys from './PersonalAutomationKeys';
@@ -58,6 +59,7 @@ export default function Account({ session, invalidate }: { session: UserSession;
   const current = !wallet.error ? wallet.data : undefined;
   return <>
     <div className="page-heading"><div><p className="eyebrow">PERSONAL ACCOUNT</p><h1>积分与预算</h1><p>查看个人积分，并为模型任务设置消费上限。</p></div><Button onClick={() => { void wallet.refetch(); void budgets.refetch(); }}>刷新账户</Button></div>
+    <UploadCapacityPanel session={session} owner={session.personal_owner_id}/>
     {wallet.error && <Alert type="warning" showIcon title="暂时无法读取余额" description="请刷新后核对，页面不会使用旧数据确认可消费金额。" />}
     {wallet.isPending && <Spin aria-label="正在读取余额" />}
     {current && <div className="account-summary">

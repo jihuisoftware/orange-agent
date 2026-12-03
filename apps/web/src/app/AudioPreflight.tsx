@@ -91,6 +91,7 @@ export default function AudioPreflight({ session, invalidate,ownerId,budgetId }:
     } catch (failure) {
       if (!controller.signal.aborted) {
         if (failure instanceof ApiFailure && failure.status === 401) invalidate();
+        else if (failure instanceof ApiFailure && failure.status===429 && failure.code==='UPLOAD_ADMISSION_LIMIT') setError('上传名额已满。稍后可用当前音频和原上传编号重试。');
         else if (failure instanceof ApiFailure && failure.status === 403) setError('当前账户已无权读取这份音频或会话已失效。');
         else if (failure instanceof ApiFailure && failure.status === 503) setError('服务端音频预检暂不可用。');
         else setError('预检未完成。请确认音频格式、对象状态和上传编号后重试。');

@@ -244,3 +244,13 @@ describe('active execution quotas',()=>{
        await expect(read(bad)).rejects.toThrow();
  });
 });
+
+describe('private scoped upload availability',()=>{
+ const value={owner_id:'owner',user_id:'user',user_held:'7',user_limit:4,owner_limit:3,owner_has_capacity:false};
+ const read=(v:unknown)=>new ComputeClient(vi.fn<typeof fetch>().mockResolvedValue(json(v))).uploadCapacity(session);
+ it('retains historical occupancy above a lowered limit',async()=>{await expect(read(value)).resolves.toEqual(value);});
+ it('refuses cross-actor and inconsistent or over-disclosing responses',async()=>{
+   for(const v of [{...value,user_id:'other'},{...value,owner_id:'another'},{...value,user_held:'9223372036854775808'},
+    {...value,owner_limit:0,owner_has_capacity:true},{...value,other_member_transfers:2}])await expect(read(v)).rejects.toThrow();
+ });
+});

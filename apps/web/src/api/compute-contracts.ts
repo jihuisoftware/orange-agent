@@ -93,6 +93,7 @@ export interface JobAttemptSummary {
  prestart_outcome:'retry_capacity'|'capacity_exhausted'|'invalid_configuration'|null;
  retry_not_before:string|null;
 }
+export interface UploadCapacity{user_id:string;owner_id:string;user_held:string;user_limit:number;owner_limit:number;owner_has_capacity:boolean}
 export interface JobExecutionCapacity {
  job_id:string;
  allocation:'pending'|'offered'|'started'|'unknown'|'inactive';
@@ -106,6 +107,7 @@ export const isJobAttemptHistory=compile<JobAttemptHistory>(artifacts,'JobAttemp
 export const isJobStreamFrame=compile<JobStreamFrame>(artifacts,'JobStreamFrame');
 export const isArtifactError=compile<{code:string;message:string;request_id:string;retry_class:string}>(artifacts,'ApiError');
 const validators = {
+ UploadCapacity:compile<UploadCapacity>(artifacts,'UploadCapacity'),
  JobExecutionCapacity:compile<JobExecutionCapacity>(artifacts,'JobExecutionCapacity'),
  JobPlacementReceipt:compile<JobPlacementReceipt>(pricing,'JobPlacementReceipt'),
  Retention: compile<ArtifactRetention>(artifacts,'ArtifactRetentionView'),
@@ -131,7 +133,7 @@ const validators = {
  Price: compile<Price>(pricing, 'TextPriceView'), QuoteRequest: compile<QuoteRequest>(pricing, 'CreateTextQuote'), Quote: compile<Quote>(pricing, 'TextQuoteView'),
  Submission: compile<Submission>(artifacts, 'SubmitTextJob'), Job: compile<Job>(artifacts, 'JobView'), JobPage: compile<JobPage>(artifacts, 'UserJobList'), JobLookup: compile<JobLookup>(artifacts, 'UserJobLookup'), Withdrawal: compile<Withdrawal>(artifacts,'InvocationWithdrawal'), InputBinding: compile<InputBinding>(artifacts, 'JobInputView'), Result: compile<Result>(artifacts, 'ModelResponseCandidate'),
 };
-type Values = { JobExecutionCapacity:JobExecutionCapacity; JobPlacementReceipt:JobPlacementReceipt; Placement:TextPlacement;CapacityQuery:TextCapacityQuery;CapacityView:TextCapacityView;ConstrainedQuote:ConstrainedTextQuote; UploadObservation:DirectUploadObservation; UploadAuthorization:DirectUploadAuthorization; DownloadGrant:DownloadGrant;  InspectedImage: InspectedImage; Retention:ArtifactRetention; Models:MarketModelList; Funding:QuoteFunding; FundingBreakdown:QuoteFundingBreakdown; AudioPrice:AudioPrice; AudioQuote:AudioQuote; AudioSubmission:Submission; TranscriptionResult:TranscriptionResult; AudioTarget:AudioTarget; AudioGrantRequest:AudioGrantRequest; AudioGrantReceipt:AudioGrantReceipt; AudioWithdrawal:AudioWithdrawal; AudioMeasurement: AudioMeasurement; Artifact: Artifact; Upload: Upload; Price: Price; QuoteRequest: QuoteRequest; Quote: Quote; Submission: Submission; Job: Job; JobPage: JobPage; JobLookup: JobLookup; Withdrawal: Withdrawal; InputBinding: InputBinding; Result: Result };
+type Values = { UploadCapacity:UploadCapacity; JobExecutionCapacity:JobExecutionCapacity; JobPlacementReceipt:JobPlacementReceipt; Placement:TextPlacement;CapacityQuery:TextCapacityQuery;CapacityView:TextCapacityView;ConstrainedQuote:ConstrainedTextQuote; UploadObservation:DirectUploadObservation; UploadAuthorization:DirectUploadAuthorization; DownloadGrant:DownloadGrant;  InspectedImage: InspectedImage; Retention:ArtifactRetention; Models:MarketModelList; Funding:QuoteFunding; FundingBreakdown:QuoteFundingBreakdown; AudioPrice:AudioPrice; AudioQuote:AudioQuote; AudioSubmission:Submission; TranscriptionResult:TranscriptionResult; AudioTarget:AudioTarget; AudioGrantRequest:AudioGrantRequest; AudioGrantReceipt:AudioGrantReceipt; AudioWithdrawal:AudioWithdrawal; AudioMeasurement: AudioMeasurement; Artifact: Artifact; Upload: Upload; Price: Price; QuoteRequest: QuoteRequest; Quote: Quote; Submission: Submission; Job: Job; JobPage: JobPage; JobLookup: JobLookup; Withdrawal: Withdrawal; InputBinding: InputBinding; Result: Result };
 const monetary = new Set(['price_per_minute', 'input_price', 'output_price', 'max_amount', 'quoted_max_amount', 'reserved', 'charge']);
 export function decodeCompute<K extends keyof Values>(kind: K, value: unknown): Values[K] {
  if (!validators[kind](value)) throw new Error('INVALID_COMPUTE_RESPONSE');
