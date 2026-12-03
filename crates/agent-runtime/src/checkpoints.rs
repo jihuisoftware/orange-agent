@@ -385,7 +385,7 @@ fn head(db: &Connection, run: &str) -> Result<Option<Checkpoint>> {
 // Older-schema fixtures remove all later objects before reopening the journal.
 #[cfg(test)]
 macro_rules! historical_fixture_sql {
-    ($sql:literal)=>{concat!("DROP TRIGGER propagate_fork_revocation; DROP TRIGGER guard_fork_capacity; DROP TRIGGER index_fork_position; DROP VIEW runtime_fork_capacity; DROP VIEW runtime_fork_occupied; DROP TABLE runtime_fork_fences; DROP TABLE runtime_fork_quarantines; DROP TABLE runtime_fork_positions; DROP INDEX runtime_fork_events; DROP TABLE runtime_forks; DROP TABLE runtime_checkpoint_heads; DROP TABLE runtime_checkpoints; DROP TABLE runtime_checkpoint_format; ",$sql)};
+    ($sql:literal)=>{concat!("DROP VIEW local_active_schedule_grants; DROP TRIGGER revoke_workspace_schedules; DROP TRIGGER change_skill_schedules; DROP TRIGGER remove_skill_schedules; DROP TABLE local_schedule_inputs; DROP TABLE local_schedule_heads; DROP TABLE local_schedule_consents; DROP TABLE local_schedule_clock; DROP TRIGGER propagate_fork_revocation; DROP TRIGGER guard_fork_capacity; DROP TRIGGER index_fork_position; DROP VIEW runtime_fork_capacity; DROP VIEW runtime_fork_occupied; DROP TABLE runtime_fork_fences; DROP TABLE runtime_fork_quarantines; DROP TABLE runtime_fork_positions; DROP INDEX runtime_fork_events; DROP TABLE runtime_forks; DROP TABLE runtime_checkpoint_heads; DROP TABLE runtime_checkpoints; DROP TABLE runtime_checkpoint_format; ",$sql)};
 }
 #[cfg(test)]
 pub(crate) use historical_fixture_sql;

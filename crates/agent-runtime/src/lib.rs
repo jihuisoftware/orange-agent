@@ -6,6 +6,7 @@ pub mod checkpoints;
 mod effect_guard;
 pub mod engine;
 pub mod memory;
+pub mod schedules;
 pub mod skills;
 mod storage;
 pub mod workspace;
@@ -16,7 +17,7 @@ use orange_protocol::{valid_digest, valid_id};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-const JOURNAL_SCHEMA_VERSION: i64 = 39;
+const JOURNAL_SCHEMA_VERSION: i64 = 40;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -81,6 +82,9 @@ pub struct Operation<'a> {
 }
 
 fn validate_runtime_policies(connection: &Connection, version: i64) -> Result<(), JournalError> {
+    if version >= 40 {
+        schedules::preflight(connection).map_err(|_| JournalError::UnsupportedVersion)?;
+    }
     if version >= 39 {
         engine::validate_fork_family(connection).map_err(|_| JournalError::UnsupportedVersion)?;
     }
@@ -372,6 +376,13 @@ impl Journal {
                 connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(include_str!("schema_v39.sql"))?;
             engine::validate_fork_family(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
+            tx.commit()?;
+        }
+        if version < 40 {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute_batch(include_str!("schema_v40.sql"))?;
+            schedules::preflight(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
             tx.commit()?;
         }
         connection.execute_batch("BEGIN IMMEDIATE;

@@ -91,6 +91,8 @@ impl Drop for ModelCallCancellation {
 pub struct GatewayFailure;
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
+    #[error("twenty local schedule consents are already active for this owner")]
+    ScheduleCapacity,
     #[error(transparent)]
     ForkLimit(#[from] ForkLimit),
     #[error(transparent)]

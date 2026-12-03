@@ -210,6 +210,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let checked_step = command == "step-from-checkpoint";
     let expected = match command {
         "checkpoint-head" | "fork-family" => 3,
+        "workspace-consent" => 4,
+        "schedule-consent" => 3,
+        "schedule-consent-status" | "schedule-consent-withdraw" => 5,
+        "schedule-consent-preview" => 6,
         "checkpoint-get" => 4,
         "checkpoint-history" if args.len() == 5 && args[4] == "--cursor" => 5,
         "checkpoint-history" => 4,
@@ -233,6 +237,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let config: Config = serde_json::from_slice(&private_read(Path::new(&args[1]))?)?;
+    if matches!(
+        command,
+        "schedule-consent-status" | "schedule-consent-withdraw"
+    ) {
+        let mut journal = Journal::open(&config.journal)?;
+        let receipt = if command == "schedule-consent-status" {
+            journal.schedule_consent(&config.run.owner, &args[3], &args[4])?
+        } else {
+            journal.withdraw_schedule_consent(&config.run.owner, &args[3], &args[4])?
+        };
+        println!("{}", serde_json::to_string(&receipt)?);
+        return Ok(());
+    }
     if matches!(
         command,
         "checkpoint-get" | "checkpoint-history" | "fork-family"
@@ -453,6 +470,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             grant.environment()
         )
         .into());
+    }
+    if command == "workspace-consent" {
+        let mut journal = Journal::open(&config.journal)?;
+        let view = journal.authorize_workspace(
+            &config.run.owner,
+            &args[3],
+            &config.workspace,
+            &config.run.policy,
+        )?;
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({"workspace_id":view.workspace_id,
+            "revision":view.version,"environment":view.environment,"active":view.active}))?
+        );
+        return Ok(());
+    }
+    if command == "schedule-consent" {
+        let mut input = Vec::new();
+        std::io::stdin().take(524289).read_to_end(&mut input)?;
+        if input.len() > 524288 {
+            return Err("schedule consent input exceeds limit".into());
+        }
+        let req = serde_json::from_slice(&input)?;
+        let mut journal = Journal::open(&config.journal)?;
+        let receipt = journal.grant_summary_schedule(
+            &config.run.owner,
+            &req,
+            &grant,
+            &config.run.model_version,
+        )?;
+        println!("{}", serde_json::to_string(&receipt)?);
+        return Ok(());
+    }
+    if command == "schedule-consent-preview" {
+        let mut journal = Journal::open(&config.journal)?;
+        let page = journal.consent_forecast(
+            &config.run.owner,
+            &args[3],
+            &args[4],
+            &grant,
+            &config.run.model_version,
+            args[5].parse()?,
+        )?;
+        println!("{}", serde_json::to_string(&page)?);
+        return Ok(());
     }
     // Read user data before acquiring the exclusive Journal owner lock.
     let answer_input = if args[2] == "answer" {

@@ -62,6 +62,8 @@ def main():
         assert read("PRAGMA user_version",clone)==[(38,)] and read("SELECT * FROM runtime_fork_quarantines",clone)==[("retained",)]
         assert read("SELECT count(*) FROM sqlite_schema WHERE name='runtime_fork_positions'",clone)==[(0,)]
         call(new,"status",run="root-large")
+        current_schema=json.loads((ROOT/"config/journal-schema.json").read_bytes())["user_version"]
+        assert read("PRAGMA user_version")==[(current_schema,)]
         family=call(new,"fork-family",run="root-large")
         assert family==dict(schema_version=1,root_run="root-large",depth=0,children=9,occupied=1,quarantined=True,maximum_depth=2,maximum_children=8,maximum_occupied=4,remaining_steps=22,remaining_invocations=12),family
         old_cancels=read("SELECT seq,kind FROM events WHERE run_id='root-a' AND kind='run.cancelled' ORDER BY seq")
@@ -97,6 +99,6 @@ def main():
                 call(new,"fork",run=child,body=anchor,database=race,denial="Concurrent")
         raced=call(new,"fork-family",run="root-race",database=race)
         assert raced["children"]==raced["occupied"]==4 and raced["remaining_steps"]==32 and raced["remaining_invocations"]==22
-        print(json.dumps(dict(prior=PRIOR,schema_before=38,schema_after=39,old_revocation_propagated=True,legacy_quarantine=True,
+        print(json.dumps(dict(prior=PRIOR,schema_before=38,schema_after=current_schema,old_revocation_propagated=True,legacy_quarantine=True,
                               original_forks=10,unknown_occupied=1,rollback_preserved=True,old_host_refused=True,concurrent_slot_winners=1,winning_retry_idempotent=True,legacy_duplicate_cancels_retained=2,new_duplicate_cancels=0)))
 if __name__=="__main__":main()
