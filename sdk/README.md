@@ -1,0 +1,15 @@
+# 个人账户 SDK
+
+服务端仓库维护三个独立开发包。Rust 包名为 `orange-agent-sdk`，TypeScript 包名为 `@orange-agent/sdk`，Python 包名为 `orange-agent-sdk`，导入名为 `orange_agent_sdk`。当前版本为 0.1.0，使用服务端的个人自动化密钥。发行验收在本地生成并安装三个归档。
+
+| 能力 | Rust | TypeScript | Python | 凭据范围 |
+|---|---|---|---|---|
+| 读取钱包余额 | `wallet().await` | `await wallet()` | `wallet()` | `wallet:read` |
+| 读取一页预算 | `budgets(after, limit).await` | `await budgets({after, limit})` | `budgets(after=cursor, limit=50)` | `budgets:read` |
+| 读取指定预算的关闭状态 | `budget_closure(root).await` | `await budgetClosure(root)` | `budget_closure(root)` | `budgets:read` |
+
+客户端构造参数为 User API 的服务源地址和单一用途的密钥。远端地址使用 HTTPS，本机开发可使用 HTTP 回环 IP 地址。凭据仅发送到配置的源。每项调用处理一次请求，翻页时由调用方传回上一页的 `next_cursor`。末页返回 `null`。预算编号作为单个路径片段传递，`.` 与 `..` 会被拒绝。
+
+余额、额度和金额均以规范十进制字符串返回，微积分上限为 9223372036854775807。TypeScript 可以用 `BigInt` 进行精确运算。使用者可以读取 API 错误的 HTTP 状态、错误码和请求编号。TypeScript 支持传入 `AbortSignal`，Rust 可以取消等待中的 future。Python 提供同步读取和网络超时。
+
+运行 `python3.12 scripts/generate-account-sdk.py --check` 可核对三语言类型与服务端契约。运行 `python3.12 scripts/check-account-sdk.py --npm-cache <已准备的 npm 缓存> --wheelhouse <构建轮包目录>` 可比较两次独立打包的结果，安装每个制品并运行跨语言边界测试。附加 `--environment <本地开发环境目录>` 可验证真实 PostgreSQL、用户 API、个人密钥授权范围和撤销。模型流式调用、写入操作、企业权限和公开包注册仍在后续交付范围内。

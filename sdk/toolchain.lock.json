@@ -1,0 +1,8 @@
+{
+  "rust": "1.97.1",
+  "node": "22.23.2",
+  "python": "3.12.13",
+  "uv": "0.11.6",
+  "build_wheel": "setuptools-84.2.1-py3-none-any.whl",
+  "build_wheel_sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2"
+}

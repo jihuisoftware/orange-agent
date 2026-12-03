@@ -1,0 +1,11 @@
+{
+  "user_id": "fixture-user",
+  "owner_id": "fixture-owner",
+  "gift": "9007199254740993",
+  "earned": "9223372036854775807",
+  "purchased": "0",
+  "reserved_gift": "3",
+  "reserved_earned": "0",
+  "reserved_purchased": "0",
+  "pending_earned": "12"
+}

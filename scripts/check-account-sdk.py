@@ -1,0 +1,99 @@
+#!/usr/bin/env python3.12
+"""Build isolated SDK packages twice, install the exact archives and exercise all three clients."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from account_sdk_acceptance import golden
+from owned_postgres import database
+
+ROOT=Path(__file__).resolve().parents[1]
+def sha(path):
+    with path.open("rb") as stream:return hashlib.file_digest(stream,"sha256").hexdigest()
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--npm-cache",required=True,type=Path)
+    parser.add_argument("--wheelhouse",required=True,type=Path)
+    parser.add_argument("--environment",type=Path,help="Enable the real local PostgreSQL / User API fixture")
+    args=parser.parse_args()
+    if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT):
+        raise ValueError("SDK qualification requires the committed source")
+    commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+    subprocess.run([sys.executable,"scripts/generate-account-sdk.py","--check"],cwd=ROOT,check=True)
+    lock=json.loads((ROOT/"sdk/toolchain.lock.json").read_bytes())
+    wheel=args.wheelhouse.resolve(strict=True)/lock["build_wheel"]
+    if sha(wheel)!=lock["build_wheel_sha256"]:raise ValueError("Build wheel digest mismatch")
+    cache=args.npm_cache.resolve(strict=True)
+    node=Path(shutil.which("node") or "node")
+    if subprocess.check_output([node,"--version"],text=True).strip()!="v"+lock["node"]:
+        node=Path.home()/".nvm/versions/node"/("v"+lock["node"])/"bin/node"
+    assert subprocess.check_output([node,"--version"],text=True).strip()=="v"+lock["node"]
+    assert ".".join(map(str,sys.version_info[:3]))==lock["python"]
+    uv=shutil.which("uv");assert subprocess.check_output([uv,"--version"],text=True).split()[1]==lock["uv"]
+    rustup=shutil.which("rustup") or "/opt/homebrew/opt/rustup/bin/rustup"
+    cargo=Path(subprocess.check_output([rustup,"which","--toolchain",lock["rust"],"cargo"],text=True).strip())
+    base=ROOT/".local/account-sdk"/commit;base.mkdir(parents=True,exist_ok=True)
+    env=dict(os.environ,PATH=os.pathsep.join([str(cargo.parent),str(node.parent),os.environ["PATH"]]),CARGO_NET_OFFLINE="true",
+             PYTHONDONTWRITEBYTECODE="1",SOURCE_DATE_EPOCH="1704067200",UV_CACHE_DIR=str(base.parent/"uv-cache"),
+             npm_config_cache=str(cache),npm_config_registry="https://registry.npmjs.org",npm_config_audit="false",npm_config_fund="false")
+    npm=node.parent/"npm"
+    def run(command,cwd,stdout=None):subprocess.run(command,cwd=cwd,env=env,check=True,stdout=stdout)
+    with tempfile.TemporaryDirectory(prefix="qualification-",dir=base) as temp:
+        tmp=Path(temp);source=tmp/"sdk-source.tar"
+        run(["git","archive","--format=tar","-o",source,commit,"sdk"],ROOT)
+        inputs=tmp/"wheelhouse";inputs.mkdir();shutil.copyfile(wheel,inputs/wheel.name)
+        built=[]
+        for i in range(2):
+            stage=tmp/str(i);stage.mkdir();dist=stage/"dist";dist.mkdir()
+            with tarfile.open(source) as src:src.extractall(stage,filter="data")
+            sdk=stage/"sdk"
+            run([cargo,"package","--offline","--locked","--no-verify","--target-dir",stage/"cargo"],sdk/"rust")
+            crate,=(stage/"cargo/package").glob("*.crate");shutil.copyfile(crate,dist/crate.name)
+            run([uv,"build","--wheel","--offline","--no-index","--find-links",inputs,"--no-python-downloads","--python",sys.executable,"--out-dir",dist],sdk/"python")
+            run([npm,"ci","--offline","--ignore-scripts"],sdk/"typescript")
+            run([npm,"run","build"],sdk/"typescript")
+            run([npm,"pack","--offline","--ignore-scripts","--pack-destination",dist],sdk/"typescript")
+            artifacts={p.name:sha(p) for p in dist.iterdir() if p.is_file() and p.suffix in {".crate",".whl",".tgz"}}
+            assert len(artifacts)==3;built.append(artifacts)
+        if built[0]!=built[1]:raise ValueError("SDK archives differ across clean builds")
+        for name,digest in built[0].items():
+            artifact=base/name
+            if artifact.exists() and sha(artifact)!=digest:raise ValueError("Retained SDK archive changed")
+            if not artifact.exists():os.link(tmp/"0/dist"/name,artifact)
+        install=tmp/"installed";install.mkdir()
+        with tarfile.open(next(base.glob("*.crate"))) as c:c.extractall(install,filter="data")
+        rust=install/"driver";(rust/"src").mkdir(parents=True)
+        for file,dest in [("rust-client.rs","src/main.rs"),("rust-client.lock","Cargo.lock"),("rust-client.toml","Cargo.toml")]:
+            shutil.copy2(ROOT/"sdk/fixtures"/file,rust/dest)
+        target=Path(env.get("CARGO_TARGET_DIR",base.parent/"driver-target")).resolve()
+        run([cargo,"build","--offline","--locked","--target-dir",target],rust)
+        exe=install/"rust-client";shutil.copy2(target/"debug/orange-sdk-acceptance",exe)
+        run([uv,"venv","--offline","--no-python-downloads","--python",sys.executable,install/"venv"],install)
+        python=install/("venv/Scripts/python.exe" if os.name=="nt" else "venv/bin/python")
+        run([uv,"pip","install","--offline","--no-index","--no-deps","--python",python,next(base.glob("*.whl"))],install)
+        run([npm,"install","--offline","--no-package-lock","--ignore-scripts",next(base.glob("*.tgz"))],install)
+        ts=install/"typescript-client.mjs";shutil.copyfile(ROOT/"sdk/fixtures/typescript-client.mjs",ts)
+        commands=dict(rust=[str(exe)],python=[str(python),"-I",str(ROOT/"sdk/fixtures/python_client.py")],typescript=[str(node),str(ts)])
+        report=golden(commands)
+        if args.environment:
+            private=args.environment.resolve(strict=True)
+            cfg=install/"driver.json";cfg.write_text(json.dumps(commands))
+            with database(private/"database-url","orange_sdk_") as (_,url):
+                env.update(ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_DATABASE_URL=url,
+                           ORANGE_SDK_DRIVER_CONFIG=str(cfg),ORANGE_SDK_PYTHON=sys.executable)
+                case="personal_key_cases::released_clients_read_scoped_accounts_and_observe_revocation"
+                cmd=[cargo,"test","--offline","--locked","-p","orange-control-plane","--features","account-sdk-tests","--test","user_identity",case,"--","--exact"]
+                outcome=subprocess.run(cmd,cwd=ROOT,env=env,text=True,stdout=subprocess.PIPE,check=True)
+                print(outcome.stdout,flush=True)
+                assert case+" ... ok" in outcome.stdout and "1 passed; 0 failed" in outcome.stdout
+            report["real_user_api"]=True
+        print(json.dumps(dict(source=commit,archives=built[0],identical_builds=2,contract=json.loads((ROOT/"sdk/contracts.lock.json").read_bytes()),qualification=report)),flush=True)
+
+if __name__=="__main__":main()

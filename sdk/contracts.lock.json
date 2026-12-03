@@ -1,0 +1,9 @@
+{
+  "version": "0.1.0",
+  "operations": [
+    "readAutomationWallet",
+    "readAutomationBudgets",
+    "readAutomationBudgetClosure"
+  ],
+  "contract_sha256": "0c2615352e2bb729f5e8ce904e1652f1293baead774f0a0178413409b976b751"
+}

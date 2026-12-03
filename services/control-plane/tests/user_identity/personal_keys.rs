@@ -662,3 +662,103 @@ async fn a_rotation_queued_on_an_expiring_predecessor_creates_no_new_authority()
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[cfg(feature = "account-sdk-tests")]
+#[tokio::test]
+async fn released_clients_read_scoped_accounts_and_observe_revocation() {
+    use std::{path::Path, process::Stdio, time::Duration};
+    use tokio::io::AsyncWriteExt;
+
+    let f = fixture().await;
+    sqlx::query("UPDATE wallets SET gift=9007199254740993 WHERE owner_id=$1")
+        .bind(&f.user)
+        .execute(&f.pool)
+        .await
+        .expect("development fixture balance");
+    for scope in ["sdk-first", "sdk-second"] {
+        let reply = request(
+            &f,
+            "POST",
+            "/api/v1/account/budgets",
+            Some(json!({"scope_id":scope,"limit":"13"})),
+            headers(&f),
+        )
+        .await;
+        assert_eq!(reply.0, StatusCode::OK);
+    }
+    let (wallet_id, wallet) = credential();
+    let (budget_id, budget) = credential();
+    for (id, token, scope) in [
+        (&wallet_id, &wallet, "wallet:read"),
+        (&budget_id, &budget, "budgets:read"),
+    ] {
+        let response = request(
+            &f,
+            "PUT",
+            &format!("{KEYS}/{id}"),
+            Some(registration(token, scope)),
+            management(&f, id),
+        )
+        .await;
+        assert_eq!(response.0, StatusCode::OK);
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("private listener");
+    let origin = format!("http://{}", listener.local_addr().expect("address"));
+    let app = f.router.clone();
+    let (stop, done) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = done.await;
+            })
+            .await
+            .expect("private API");
+    });
+    for revoked in [false, true] {
+        if revoked {
+            for id in [&wallet_id, &budget_id] {
+                let reply = request(
+                    &f,
+                    "DELETE",
+                    &format!("{KEYS}/{id}"),
+                    None,
+                    management(&f, id),
+                )
+                .await;
+                assert_eq!(reply.0, StatusCode::NO_CONTENT);
+            }
+        }
+        let driver =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/account_sdk_acceptance.py");
+        let mut child = tokio::process::Command::new(
+            std::env::var("ORANGE_SDK_PYTHON").expect("SDK acceptance Python"),
+        )
+        .arg(driver)
+        .arg(std::env::var("ORANGE_SDK_DRIVER_CONFIG").expect("installed clients"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("cross-language SDK driver");
+        let input=serde_json::to_vec(&json!({"origin":origin,"user":f.user,"wallet":wallet,"budget":budget,"revoked":revoked})).unwrap();
+        child.stdin.take().unwrap().write_all(&input).await.unwrap();
+        let out = tokio::time::timeout(Duration::from_secs(120), child.wait_with_output())
+            .await
+            .expect("client deadline")
+            .unwrap();
+        assert!(out.status.success(), "released SDK requests failed");
+        let proof: Value = serde_json::from_slice(&out.stdout).expect("SDK proof");
+        assert_eq!(proof["languages"], json!(["python", "rust", "typescript"]));
+        if revoked {
+            assert_eq!(proof["revoked"], true);
+        } else {
+            assert_eq!(proof["exact_money"], true);
+            assert_eq!(proof["personal_budget_pages"], 2);
+            assert_eq!(proof["scope_denied"], 2);
+        }
+    }
+    let _ = stop.send(());
+    server.await.unwrap();
+}
