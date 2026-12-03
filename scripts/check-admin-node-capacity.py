@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import runpy
 import secrets
+import signal
 import shutil
 import subprocess
 import sys
@@ -62,9 +63,18 @@ def main():
                    ORANGE_ADMIN_NODE_CAPACITY_TEST="1",ORANGE_ADMIN_CAPACITY_EVIDENCE=str(storage))
         def run_owned(cmd,log,env,stdin=None):
             dest=stack.enter_context(log.open("w"))
-            proc=subprocess.Popen(cmd,cwd=ROOT,env=env,stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,stdout=dest,stderr=subprocess.STDOUT,text=True)
+            proc=subprocess.Popen(cmd,cwd=ROOT,env=env,stdin=subprocess.PIPE if stdin else subprocess.DEVNULL,stdout=dest,stderr=subprocess.STDOUT,text=True,start_new_session=True)
             def stop():
-                if proc.poll() is None:proc.kill();proc.wait()
+                if proc.poll() is not None:return
+                if cmd[1:]==["scripts/check-worker-session.py"]:
+                    (storage/"finish").touch(exist_ok=True)
+                    try:proc.wait(timeout=6);return
+                    except subprocess.TimeoutExpired:pass
+                try:os.killpg(proc.pid,signal.SIGTERM)
+                except ProcessLookupError:return
+                try:proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid,signal.SIGKILL);proc.wait()
             stack.callback(stop)
             if stdin:proc.stdin.write(json.dumps(stdin));proc.stdin.close()
             return proc

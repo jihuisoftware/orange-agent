@@ -9369,7 +9369,7 @@
     "/admin/v1/nodes/{node_id}/capacity": {
       "get": {
         "operationId": "readScopedNodeCapacity",
-        "summary": "getNode",
+        "summary": "Inspect node capacity in the explicitly authorized scope",
         "x-permission": "nodes.read",
         "security": [
           {
@@ -9521,7 +9521,7 @@
             }
           }
         },
-        "x-implementation-status": "planned"
+        "x-implementation-status": "implemented"
       }
     }
   },

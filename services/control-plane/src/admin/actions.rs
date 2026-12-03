@@ -141,7 +141,7 @@ pub async fn get_node_capacity(
         },
     )
     .await?;
-    response(doc, StatusCode::OK)
+    Ok(Json(doc).into_response())
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
