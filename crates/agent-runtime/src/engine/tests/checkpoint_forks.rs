@@ -360,3 +360,279 @@ async fn lost_fork_audit_prevents_startup_reconciliation_or_new_dispatch() {
         epoch
     );
 }
+
+#[tokio::test]
+async fn cancelling_the_parent_fences_an_already_created_child_across_reopen() {
+    let f = Fixture::new();
+    let mut j = f.open();
+    f.start(&mut j);
+    let saved = j
+        .save_checkpoint("alice", "run-1", "initial", None)
+        .unwrap();
+    let origin = ForkOrigin {
+        schema_version: 1,
+        parent_run: "run-1".into(),
+        source: (&saved).into(),
+        expected_head: (&saved).into(),
+    };
+    let config = child_config(&f, "child", 4, 3);
+    j.fork_agent(
+        &config,
+        &origin,
+        "new independent instruction".into(),
+        &f.grant,
+    )
+    .await
+    .unwrap();
+    j.cancel_agent_run("alice", "run-1").unwrap();
+    drop(j);
+    let mut j = f.open();
+    let model = ScriptedModel::new(vec![final_response()]);
+    let (_tx, rx) = watch::channel(false);
+    let _ = j
+        .advance_agent("alice", "child", &f.grant, &model, rx)
+        .await;
+    assert_eq!(
+        model.calls.load(Ordering::SeqCst),
+        0,
+        "cancelled parent must prevent new child dispatch"
+    );
+}
+
+fn family_origin(j: &mut Journal, parent: &str, checkpoint: &str) -> ForkOrigin {
+    let cp = j
+        .save_checkpoint("alice", parent, checkpoint, None)
+        .unwrap();
+    ForkOrigin {
+        schema_version: 1,
+        parent_run: parent.into(),
+        source: (&cp).into(),
+        expected_head: (&cp).into(),
+    }
+}
+
+#[tokio::test]
+async fn four_occupied_slots_eight_lifetime_children_and_depth_two_apply_to_the_whole_tree() {
+    let mut f = Fixture::new();
+    f.config.max_invocations = 30;
+    let mut j = f.open();
+    f.start(&mut j);
+    let root = family_origin(&mut j, "run-1", "root-point");
+    let branch = child_config(&f, "branch", 8, 6);
+    j.fork_agent(&branch, &root, "branch".into(), &f.grant)
+        .await
+        .unwrap();
+    let mid = family_origin(&mut j, "branch", "branch-point");
+    let leaf = child_config(&f, "leaf", 2, 2);
+    j.fork_agent(&leaf, &mid, "leaf".into(), &f.grant)
+        .await
+        .unwrap();
+    let tip = family_origin(&mut j, "leaf", "leaf-point");
+    assert!(matches!(
+        j.fork_agent(
+            &child_config(&f, "too-deep", 1, 1),
+            &tip,
+            "x".into(),
+            &f.grant
+        )
+        .await,
+        Err(EngineError::ForkLimit(ForkLimit::Depth))
+    ));
+    for id in ["one", "two"] {
+        j.fork_agent(
+            &child_config(&f, id, 1, 1),
+            &root,
+            "root child".into(),
+            &f.grant,
+        )
+        .await
+        .unwrap();
+    }
+    let view = j.fork_family("alice", "leaf").unwrap();
+    assert_eq!(
+        (
+            view.root_run.as_str(),
+            view.depth,
+            view.children,
+            view.occupied
+        ),
+        ("run-1", 2, 4, 4)
+    );
+    assert_eq!((view.remaining_steps, view.remaining_invocations), (2, 2));
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../contracts/json-schema/runtime-fork-family.v1.json"
+    ))
+    .unwrap();
+    assert!(
+        jsonschema::validator_for(&schema)
+            .unwrap()
+            .is_valid(&serde_json::to_value(&view).unwrap())
+    );
+    assert!(j.fork_family("intruder", "leaf").is_err());
+    assert!(matches!(
+        j.fork_agent(&child_config(&f, "fifth", 1, 1), &mid, "x".into(), &f.grant)
+            .await,
+        Err(EngineError::ForkLimit(ForkLimit::Concurrent))
+    ));
+    assert_eq!(
+        j.fork_agent(&leaf, &mid, "leaf".into(), &f.grant)
+            .await
+            .unwrap()
+            .run_id,
+        "leaf"
+    );
+    j.cancel_agent_run("alice", "branch").unwrap();
+    assert!(j.fork_family("alice", "leaf").is_err());
+    assert_eq!(j.fork_family("alice", "one").unwrap().occupied, 2);
+    for id in ["three", "four", "five", "six"] {
+        j.fork_agent(
+            &child_config(&f, id, 1, 1),
+            &mid,
+            "invalid parent".into(),
+            &f.grant,
+        )
+        .await
+        .unwrap_err();
+        j.fork_agent(
+            &child_config(&f, id, 1, 1),
+            &root,
+            "root child".into(),
+            &f.grant,
+        )
+        .await
+        .unwrap();
+        j.cancel_agent_run("alice", id).unwrap();
+    }
+    assert_eq!(j.fork_family("alice", "run-1").unwrap().children, 8);
+    assert!(matches!(
+        j.fork_agent(
+            &child_config(&f, "ninth", 1, 1),
+            &root,
+            "x".into(),
+            &f.grant
+        )
+        .await,
+        Err(EngineError::ForkLimit(ForkLimit::Lifetime))
+    ));
+    assert_eq!(
+        j.connection
+            .query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        9
+    );
+}
+
+#[tokio::test]
+async fn interrupted_child_after_cancellation_retains_its_slot_and_cannot_submit_or_replay() {
+    let f = Fixture::new();
+    let mut j = f.open();
+    f.start(&mut j);
+    let origin = family_origin(&mut j, "run-1", "point");
+    for id in ["a", "b", "c", "d"] {
+        j.fork_agent(
+            &child_config(&f, id, 2, 2),
+            &origin,
+            "child".into(),
+            &f.grant,
+        )
+        .await
+        .unwrap();
+    }
+    j.connection.execute("INSERT INTO runtime_invocations(invocation,run_id,ordinal,request,request_digest,state,epoch,fencing,attempt)
+        SELECT 'late','a',1,'{}',?1,'dispatched',epoch,1,1 FROM runtime_host",[&origin.source.record_hash]).unwrap();
+    j.cancel_agent_run("alice", "a").unwrap();
+    assert_eq!(j.fork_family("alice", "run-1").unwrap().occupied, 4);
+    assert!(matches!(
+        j.fork_agent(
+            &child_config(&f, "other", 2, 2),
+            &origin,
+            "other".into(),
+            &f.grant
+        )
+        .await,
+        Err(EngineError::ForkLimit(ForkLimit::Concurrent))
+    ));
+    j.revoke_run("alice", "run-1").unwrap();
+    drop(j);
+    let mut j = f.open();
+    let model = ScriptedModel::new(vec![final_response()]);
+    let (_tx, rx) = watch::channel(false);
+    for id in ["a", "b", "c", "d"] {
+        let _ = j
+            .advance_agent("alice", id, &f.grant, &model, rx.clone())
+            .await;
+    }
+    assert_eq!(model.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        j.connection
+            .query_row(
+                "SELECT state FROM runtime_invocations WHERE invocation='late'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+        "unknown"
+    );
+    assert_eq!(
+        j.connection
+            .query_row("SELECT count(*) FROM runtime_fork_fences", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        4
+    );
+    assert_eq!(
+        j.connection
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind='run.fork_fenced'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        4
+    );
+}
+
+#[tokio::test]
+async fn damaged_family_position_refuses_startup_without_changing_interrupted_work() {
+    let f = Fixture::new();
+    let mut j = f.open();
+    f.start(&mut j);
+    let origin = family_origin(&mut j, "run-1", "point");
+    j.fork_agent(
+        &child_config(&f, "branch", 2, 2),
+        &origin,
+        "x".into(),
+        &f.grant,
+    )
+    .await
+    .unwrap();
+    let path = f.private.path().join("journal.sqlite");
+    drop(j);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let epoch: i64 = db
+        .query_row("SELECT epoch FROM runtime_host", [], |r| r.get(0))
+        .unwrap();
+    let trigger: String = db
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name='immutable_fork_position'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    db.execute_batch(
+        "DROP TRIGGER immutable_fork_position; UPDATE runtime_fork_positions SET depth=2",
+    )
+    .unwrap();
+    db.execute_batch(&trigger).unwrap();
+    drop(db);
+    assert!(matches!(
+        Journal::open(&path),
+        Err(JournalError::UnsupportedVersion)
+    ));
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row("SELECT epoch FROM runtime_host", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        epoch
+    );
+}

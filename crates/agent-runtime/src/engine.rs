@@ -92,6 +92,8 @@ pub struct GatewayFailure;
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error(transparent)]
+    ForkLimit(#[from] ForkLimit),
+    #[error(transparent)]
     Journal(#[from] JournalError),
     #[error(transparent)]
     Storage(#[from] rusqlite::Error),
@@ -223,8 +225,8 @@ fn now() -> Result<i64, EngineError> {
 }
 
 mod forks;
-pub use forks::ForkOrigin;
-pub(crate) use forks::validate_fork_schema;
+pub use forks::{ForkFamily, ForkLimit, ForkOrigin};
+pub(crate) use forks::{family_for_owner, validate_fork_family, validate_fork_schema};
 
 enum StartBinding<'a> {
     Plain,
