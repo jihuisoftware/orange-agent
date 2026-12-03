@@ -195,6 +195,8 @@ impl HttpEdge {
     }
 }
 struct Slots {
+    // The transport can close before the storage task consuming its input finishes.
+    _subject: Arc<Peer>,
     _request: OwnedSemaphorePermit,
     _peer: Option<OwnedSemaphorePermit>,
     _upload: Option<(OwnedSemaphorePermit, OwnedSemaphorePermit)>,
@@ -202,7 +204,7 @@ struct Slots {
 impl Edge {
     fn slots(
         &self,
-        peer: &Peer,
+        peer: &Arc<Peer>,
         probe: bool,
         upload: bool,
     ) -> Result<Slots, (StatusCode, &'static str)> {
@@ -218,6 +220,7 @@ impl Edge {
         let busy = (StatusCode::SERVICE_UNAVAILABLE, "HTTP_EDGE_BUSY");
         if probe {
             return Ok(Slots {
+                _subject: peer.clone(),
                 _request: self.probes.clone().try_acquire_owned().map_err(|_| busy)?,
                 _peer: None,
                 _upload: None,
@@ -245,6 +248,7 @@ impl Edge {
             None
         };
         Ok(Slots {
+            _subject: peer.clone(),
             _request: total,
             _peer: Some(per_peer),
             _upload: put,
@@ -376,6 +380,27 @@ mod tests {
         assert!(e.0.slots(&b, true, false).is_ok());
         drop((first, read, another));
         assert!(e.0.slots(&b, false, true).is_ok());
+    }
+    #[test]
+    fn detached_input_keeps_the_original_peer_limit_after_socket_close() {
+        let edge = HttpEdge::new(Limits {
+            peer_entries: 1,
+            ..Default::default()
+        });
+        let now = Instant::now();
+        let peer = edge.peer(address(1), now).expect("original peer");
+        let held = edge.0.slots(&peer, false, true).expect("owned upload");
+        drop(peer);
+        let refilled = now + Duration::from_secs(3600);
+        assert!(
+            edge.peer(address(2), refilled).is_none(),
+            "detached input still owns the peer slot"
+        );
+        drop(held);
+        assert!(
+            edge.peer(address(2), refilled + Duration::from_secs(2))
+                .is_some()
+        );
     }
     #[test]
     fn full_registry_cannot_evict_a_connected_peer_and_invalid_settings_are_rejected() {

@@ -87,6 +87,13 @@ def main():
         def set_limits(**values):policy.write_text(json.dumps({**base_limits,**values}))
         roles=[("orange-user-api",user,"User API","/api/v1/session"),("orange-admin-api",dict(common,ORANGE_ADMIN_CONFIG_FILE=str(private/"identity/admin-config.json"),ORANGE_ADMIN_BIND="127.0.0.1:0"),"Admin API","/admin/v1/session"),
                ("orange-api",dict(common,ORANGE_DEV_IDENTITIES_FILE=str(ident),ORANGE_BIND="127.0.0.1:0"),"Orange development API","/api/v1/budgets/edge-fixture")]
+        if args.bin_directory is None:
+            # Distribution profile deliberately excludes the token-authenticated developer API.
+            assert not (programs/"orange-api").exists()
+            roles=roles[:2]
+        set_limits()
+        described=json.loads(subprocess.check_output([programs/"orange-user-api","--describe-config"],env=user,text=True,timeout=10))
+        assert described["http_edge"]==base_limits and described["sources"]["http_edge"]=="environment"
         set_limits(burst=2,requests_per_second=1)
         for exe,env,label,path in roles:
             with listening(programs/exe,env,label) as server:
@@ -184,7 +191,7 @@ def main():
         set_limits(body_idle_seconds=8,body_total_seconds=3)
         invalid=subprocess.run([programs/"orange-user-api","--describe-config"],env=user,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
         assert invalid.returncode!=0 and b"CONFIG_VALUE_INVALID" in invalid.stderr
-    print(json.dumps(dict(listener_roles=3,forwarded_header_ignored=True,header_capacity_recovered=True,probe_during_saturation=True,
+    print(json.dumps(dict(listener_roles=len(roles),forwarded_header_ignored=True,header_capacity_recovered=True,probe_during_saturation=True,
                           idle_and_total_body_timeouts=2,unadmitted_upload_transfers=0,recovered_uploads=2,financial_facts_unchanged=True,http2=True)),flush=True)
 
 

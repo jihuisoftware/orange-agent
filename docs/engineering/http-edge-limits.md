@@ -16,4 +16,4 @@
 
 可使用 `--http-edge-file`、`ORANGE_HTTP_EDGE_FILE` 或 API 设置文件中的 `http_edge_file` 指向 [开发配置](../../config/http-edge.development.json)。运行 `--describe-config` 可查看生效数值及配置来源。此配置随进程启动生效。多个 API 进程各自计算短期流量；增加进程不会提高数据库内个人或组织的作业限额。
 
-使用 `python3.12 scripts/check-http-edge.py --environment <开发环境目录>` 复验三种监听器、正常 HTTP/2、同一组织两个用户的上传、空闲与总时限、失败后恢复及事件数量。验收使用本机私有服务和合成小文件，不加载模型。
+使用 `python3.12 scripts/check-http-edge.py --environment <开发环境目录>` 复验三种监听器、正常 HTTP/2、同一组织两个用户的上传、空闲与总时限、失败后恢复及事件数量。开发源码同时验证独立的开发 API。分发包内验证已打包的 User 与 Admin 服务。验收使用本机私有服务和合成小文件，不加载模型。
