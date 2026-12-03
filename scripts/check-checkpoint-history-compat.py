@@ -1,9 +1,9 @@
 #!/usr/bin/env python3.12
 """Read an original schema-37 receipt through the new CLI and reopen the very same journal with the original host."""
-import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
 import runpy
 import subprocess
 import sys
@@ -46,8 +46,21 @@ def main():
         page=cli(new_cli,"checkpoint-history","1")
         assert page["checkpoints"]==[original] and page["anchor"]["record_hash"]==original["record_hash"] and page["next_cursor"] is None
         assert cli(old_cli,"checkpoint-verify","original")==original and facts()==before
+        # Preserve a real outstanding invocation until the execution host itself reopens.
+        with sqlite3.connect(db) as c:
+            epoch=c.execute("SELECT epoch FROM runtime_host").fetchone()[0]
+            c.execute("INSERT INTO runtime_invocations(invocation,run_id,ordinal,request,request_digest,state,epoch,fencing,attempt) VALUES(?,?,?,?,?,'dispatched',?,1,1)",
+                      ("interrupted","history-run",1,"{}",original["record_hash"],epoch))
+        def pending():
+            with inspect_closed_journal(db) as c:
+                return c.execute("SELECT epoch,state,(SELECT count(*) FROM runtime_model_observations) FROM runtime_host,runtime_invocations").fetchone()
+        assert cli(new_cli,"checkpoint-get","original")==original
+        assert cli(new_cli,"checkpoint-history","1")==page
+        assert pending()==(epoch,"dispatched",0)
+        cli(old_cli,"show")
+        assert pending()==(epoch+1,"unknown",1)
         cli(old_cli,"cancel")
         denied=subprocess.run([new_cli,path,"checkpoint-get","original"],env={"PATH":os.defpath},capture_output=True,text=True)
         assert denied.returncode!=0 and "Forbidden" in denied.stderr
-        print(json.dumps(dict(prior_source=PRIOR,journal_schema=37,historical_receipt_preserved=True,new_operation_rows=0,old_host_reopened=True,revocation_denied=True)))
+        print(json.dumps(dict(prior_source=PRIOR,journal_schema=37,historical_receipt_preserved=True,read_epoch_unchanged=True,pending_dispatch_preserved=True,execution_host_reconciled=True,new_operation_rows=0,old_host_reopened=True,revocation_denied=True)))
 if __name__=="__main__":main()

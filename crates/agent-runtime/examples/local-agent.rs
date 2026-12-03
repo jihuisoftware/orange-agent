@@ -213,8 +213,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let config: Config = serde_json::from_slice(&private_read(Path::new(&args[1]))?)?;
-    if command == "checkpoint-history" {
-        let journal = Journal::open(&config.journal)?;
+    if matches!(command, "checkpoint-get" | "checkpoint-history") {
+        let journal = orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)?;
+        if command == "checkpoint-get" {
+            let receipt =
+                journal.read_checkpoint(&config.run.owner, &config.run.run_id, &args[3])?;
+            println!("{}", serde_json::to_string_pretty(&receipt)?);
+            return Ok(());
+        }
         let cursor = if args.len() == 5 {
             let mut bytes = Vec::new();
             std::io::stdin().take(4097).read_to_end(&mut bytes)?;
@@ -236,14 +242,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if matches!(
         command,
-        "checkpoint-head" | "checkpoint-get" | "checkpoint-save" | "checkpoint-verify"
+        "checkpoint-head" | "checkpoint-save" | "checkpoint-verify"
     ) {
         let mut journal = Journal::open(&config.journal)?;
         let owner = &config.run.owner;
         let run = &config.run.run_id;
         let view = match command {
             "checkpoint-head" => journal.latest_checkpoint(owner, run)?,
-            "checkpoint-get" => journal.read_checkpoint(owner, run, &args[3])?,
             "checkpoint-save" => Some(journal.save_checkpoint(
                 owner,
                 run,

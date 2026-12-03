@@ -363,6 +363,135 @@ macro_rules! historical_fixture_sql {
 #[cfg(test)]
 pub(crate) use historical_fixture_sql;
 
+/// Exclusive inspection of a closed, current-format journal. Opening does not
+/// start a host epoch, run migrations, or reconcile dispatched operations.
+pub struct CheckpointReader {
+    connection: Connection,
+    _lock: crate::storage::HostLock,
+}
+impl CheckpointReader {
+    pub fn open(path: &std::path::Path) -> std::result::Result<Self, crate::JournalError> {
+        use rusqlite::OpenFlags;
+        let (path, lock) = crate::storage::open_existing(path)?;
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        let version = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version != crate::JOURNAL_SCHEMA_VERSION {
+            return Err(crate::JournalError::UnsupportedVersion);
+        }
+        crate::validate_runtime_policies(&connection, version)?;
+        Ok(Self {
+            connection,
+            _lock: lock,
+        })
+    }
+    pub fn read_checkpoint(&self, owner: &str, run: &str, id: &str) -> Result<Option<Checkpoint>> {
+        read_checkpoint(&self.connection, owner, run, id)
+    }
+    pub fn checkpoint_history(
+        &self,
+        owner: &str,
+        run: &str,
+        limit: u16,
+        cursor: Option<&CheckpointCursor>,
+    ) -> Result<CheckpointPage> {
+        checkpoint_history(&self.connection, owner, run, limit, cursor)
+    }
+}
+
+/// Recover an exact save receipt without writing or advancing the Run.
+fn read_checkpoint(
+    db: &Connection,
+    owner: &str,
+    run: &str,
+    id: &str,
+) -> Result<Option<Checkpoint>> {
+    if !valid_id(id) {
+        return Err(CheckpointError::Invalid);
+    }
+    let tx = db.unchecked_transaction()?;
+    owner_live(&tx, owner, run)?;
+    head(&tx, run)?;
+    let value = record(&tx, run, id)?;
+    tx.commit()?;
+    Ok(value)
+}
+
+/// Return newest first, after rechecking ownership, template binding and complete lineage
+/// in the same read transaction. Checkpoint references never confer execution authority.
+fn checkpoint_history(
+    db: &Connection,
+    owner: &str,
+    run: &str,
+    limit: u16,
+    cursor: Option<&CheckpointCursor>,
+) -> Result<CheckpointPage> {
+    if !(1..=50).contains(&limit) {
+        return Err(CheckpointError::Invalid);
+    }
+    let tx = db.unchecked_transaction()?;
+    owner_live(&tx, owner, run)?;
+    let latest = head(&tx, run)?;
+    let (anchor, upper) = match cursor {
+        Some(c) => {
+            if c.schema_version != 1 {
+                return Err(CheckpointError::Incompatible);
+            }
+            if c.run_id != run {
+                return Err(CheckpointError::Conflict);
+            }
+            let depth = |point: &CheckpointRef| -> Result<i64> {
+                if !valid_id(&point.checkpoint_id) || !valid_digest(&point.record_hash) {
+                    return Err(CheckpointError::Invalid);
+                }
+                tx.query_row("SELECT depth FROM runtime_checkpoints WHERE run_id=? AND checkpoint_id=? AND record_hash=?",
+                        params![run,point.checkpoint_id,point.record_hash],|r|r.get(0)).optional()?.ok_or(CheckpointError::Conflict)
+            };
+            let anchor_depth = depth(&c.anchor)?;
+            let before_depth = depth(&c.before)?;
+            if before_depth > anchor_depth || before_depth <= 1 {
+                return Err(CheckpointError::Conflict);
+            }
+            (Some(c.anchor.clone()), before_depth - 1)
+        }
+        None => match latest {
+            Some(row) => (Some(CheckpointRef::from(&row)), row.depth),
+            None => (None, 0),
+        },
+    };
+    let mut entries = Vec::new();
+    {
+        let mut q = tx.prepare_cached(&format!(
+            "{SELECT_RECORD} WHERE run_id=? AND depth<=? ORDER BY depth DESC LIMIT ?"
+        ))?;
+        let mut rows = q.query(params![run, upper, limit])?;
+        while let Some(row) = rows.next()? {
+            entries.push(checked_row(row)?);
+        }
+    }
+    let next_cursor = entries
+        .last()
+        .filter(|last| last.depth > 1)
+        .and_then(|last| {
+            anchor.as_ref().map(|top| CheckpointCursor {
+                schema_version: 1,
+                run_id: run.into(),
+                anchor: top.clone(),
+                before: last.into(),
+            })
+        });
+    tx.commit()?;
+    Ok(CheckpointPage {
+        schema_version: 1,
+        run_id: run.into(),
+        anchor,
+        checkpoints: entries,
+        next_cursor,
+    })
+}
+
 impl Journal {
     pub fn latest_checkpoint(&self, owner: &str, run: &str) -> Result<Option<Checkpoint>> {
         let tx = self.connection.unchecked_transaction()?;
@@ -371,21 +500,9 @@ impl Journal {
         tx.commit()?;
         Ok(view)
     }
-    /// Recover an exact save receipt without writing or advancing the Run.
     pub fn read_checkpoint(&self, owner: &str, run: &str, id: &str) -> Result<Option<Checkpoint>> {
-        if !valid_id(id) {
-            return Err(CheckpointError::Invalid);
-        }
-        let tx = self.connection.unchecked_transaction()?;
-        owner_live(&tx, owner, run)?;
-        head(&tx, run)?;
-        let value = record(&tx, run, id)?;
-        tx.commit()?;
-        Ok(value)
+        read_checkpoint(&self.connection, owner, run, id)
     }
-
-    /// Return newest first, after rechecking ownership, template binding and complete lineage
-    /// in the same read transaction. Checkpoint references never confer execution authority.
     pub fn checkpoint_history(
         &self,
         owner: &str,
@@ -393,68 +510,7 @@ impl Journal {
         limit: u16,
         cursor: Option<&CheckpointCursor>,
     ) -> Result<CheckpointPage> {
-        if !(1..=50).contains(&limit) {
-            return Err(CheckpointError::Invalid);
-        }
-        let tx = self.connection.unchecked_transaction()?;
-        owner_live(&tx, owner, run)?;
-        let latest = head(&tx, run)?;
-        let (anchor, upper) = match cursor {
-            Some(c) => {
-                if c.schema_version != 1 {
-                    return Err(CheckpointError::Incompatible);
-                }
-                if c.run_id != run {
-                    return Err(CheckpointError::Conflict);
-                }
-                let depth = |point: &CheckpointRef| -> Result<i64> {
-                    if !valid_id(&point.checkpoint_id) || !valid_digest(&point.record_hash) {
-                        return Err(CheckpointError::Invalid);
-                    }
-                    tx.query_row("SELECT depth FROM runtime_checkpoints WHERE run_id=? AND checkpoint_id=? AND record_hash=?",
-                        params![run,point.checkpoint_id,point.record_hash],|r|r.get(0)).optional()?.ok_or(CheckpointError::Conflict)
-                };
-                let anchor_depth = depth(&c.anchor)?;
-                let before_depth = depth(&c.before)?;
-                if before_depth > anchor_depth || before_depth <= 1 {
-                    return Err(CheckpointError::Conflict);
-                }
-                (Some(c.anchor.clone()), before_depth - 1)
-            }
-            None => match latest {
-                Some(row) => (Some(CheckpointRef::from(&row)), row.depth),
-                None => (None, 0),
-            },
-        };
-        let mut entries = Vec::new();
-        {
-            let mut q = tx.prepare_cached(&format!(
-                "{SELECT_RECORD} WHERE run_id=? AND depth<=? ORDER BY depth DESC LIMIT ?"
-            ))?;
-            let mut rows = q.query(params![run, upper, limit])?;
-            while let Some(row) = rows.next()? {
-                entries.push(checked_row(row)?);
-            }
-        }
-        let next_cursor = entries
-            .last()
-            .filter(|last| last.depth > 1)
-            .and_then(|last| {
-                anchor.as_ref().map(|top| CheckpointCursor {
-                    schema_version: 1,
-                    run_id: run.into(),
-                    anchor: top.clone(),
-                    before: last.into(),
-                })
-            });
-        tx.commit()?;
-        Ok(CheckpointPage {
-            schema_version: 1,
-            run_id: run.into(),
-            anchor,
-            checkpoints: entries,
-            next_cursor,
-        })
+        checkpoint_history(&self.connection, owner, run, limit, cursor)
     }
 
     pub fn save_checkpoint(

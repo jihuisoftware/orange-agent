@@ -79,6 +79,33 @@ pub struct Operation<'a> {
     pub requires_approval: bool,
 }
 
+fn validate_runtime_policies(connection: &Connection, version: i64) -> Result<(), JournalError> {
+    if version >= 37 {
+        checkpoints::preflight(connection).map_err(|_| JournalError::UnsupportedVersion)?;
+    }
+    if version >= 25 {
+        let policy = connection.query_row(
+            "SELECT policy FROM runtime_effect_policy WHERE singleton=1",
+            [],
+            |r| r.get::<_, String>(0),
+        );
+        if !matches!(policy,Ok(ref value) if value=="source-lifetime.v1") {
+            return Err(JournalError::UnsupportedVersion);
+        }
+    }
+    if version >= 28 {
+        let policy = connection.query_row(
+            "SELECT policy FROM runtime_memory_continuity_policy WHERE singleton=1",
+            [],
+            |r| r.get::<_, String>(0),
+        );
+        if !matches!(policy,Ok(ref value) if value=="human-source-continuity.v1") {
+            return Err(JournalError::UnsupportedVersion);
+        }
+    }
+    Ok(())
+}
+
 impl Journal {
     /// Caller must supply its private application data directory, not an untrusted workspace path.
     pub fn open(path: &Path) -> Result<Self, JournalError> {
@@ -91,29 +118,7 @@ impl Journal {
         if !(0..=JOURNAL_SCHEMA_VERSION).contains(&version) {
             return Err(JournalError::UnsupportedVersion);
         }
-        if version >= 37 {
-            checkpoints::preflight(&connection).map_err(|_| JournalError::UnsupportedVersion)?;
-        }
-        if version >= 25 {
-            let policy = connection.query_row(
-                "SELECT policy FROM runtime_effect_policy WHERE singleton=1",
-                [],
-                |r| r.get::<_, String>(0),
-            );
-            if !matches!(policy,Ok(ref value) if value=="source-lifetime.v1") {
-                return Err(JournalError::UnsupportedVersion);
-            }
-        }
-        if version >= 28 {
-            let policy = connection.query_row(
-                "SELECT policy FROM runtime_memory_continuity_policy WHERE singleton=1",
-                [],
-                |r| r.get::<_, String>(0),
-            );
-            if !matches!(policy,Ok(ref value) if value=="human-source-continuity.v1") {
-                return Err(JournalError::UnsupportedVersion);
-            }
-        }
+        validate_runtime_policies(&connection, version)?;
         if version == 0 {
             let existing:i64=connection.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
             if existing != 0 {

@@ -178,3 +178,47 @@ fn historical_lookup_and_paging_refuse_a_corrupt_later_head() {
         Err(CheckpointError::Incompatible)
     ));
 }
+
+#[test]
+fn offline_checkpoint_reader_never_starts_or_migrates_a_journal() {
+    use crate::{JournalError, checkpoints::CheckpointReader};
+    let f = Fixture::new();
+    let path = f.private.path().join("journal.sqlite");
+    assert!(CheckpointReader::open(&path).is_err());
+    assert!(!path.exists() && !path.with_extension("host-lock").exists());
+    let mut host = f.open();
+    f.start(&mut host);
+    let saved = host
+        .save_checkpoint("alice", "run-1", "first", None)
+        .unwrap();
+    assert!(matches!(
+        CheckpointReader::open(&path),
+        Err(JournalError::Busy)
+    ));
+    drop(host);
+    let reader = CheckpointReader::open(&path).unwrap();
+    assert!(matches!(Journal::open(&path), Err(JournalError::Busy)));
+    assert_eq!(
+        reader.read_checkpoint("alice", "run-1", "first").unwrap(),
+        Some(saved)
+    );
+    assert!(
+        reader
+            .checkpoint_history("intruder", "run-1", 1, None)
+            .is_err()
+    );
+    drop(reader);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.pragma_update(None, "user_version", 36).unwrap();
+    drop(db);
+    assert!(matches!(
+        CheckpointReader::open(&path),
+        Err(JournalError::UnsupportedVersion)
+    ));
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        36
+    );
+}
