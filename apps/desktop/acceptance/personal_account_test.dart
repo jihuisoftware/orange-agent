@@ -140,7 +140,7 @@ void main() {
         final deadline = DateTime.now().add(const Duration(seconds: 15));
         while (finder.evaluate().isEmpty) {
           if (DateTime.now().isAfter(deadline)) {
-            fail('Expected account panel state did not arrive');
+            fail('Expected account panel state did not arrive: $finder');
           }
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 25)),
@@ -188,6 +188,7 @@ void main() {
         final facts =
             jsonDecode(closureFile.readAsStringSync()) as Map<String, dynamic>;
         await tester.enterText(input('个人只读密钥'), budgetKey);
+        await tester.pump();
         final read = find.text('读取账户');
         await tester.ensureVisible(read);
         await tester.tap(read);
