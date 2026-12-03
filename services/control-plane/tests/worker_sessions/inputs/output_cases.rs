@@ -657,11 +657,59 @@ async fn database_refuses_cross_artifact_version_in_response_commit() {
 }
 
 #[cfg(feature = "scoped-upload-tests")]
+async fn quota_output_server(f: &mut InputFixture) -> Running {
+    #[cfg(unix)]
+    if let Some(exe) = std::env::var_os("ORANGE_SCOPED_OUTPUT_API") {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = tempfile::tempdir().expect("independent store");
+        std::fs::set_permissions(scratch.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("private directory");
+        let unrelated =
+            ArtifactStore::open_local(f.d.store.pool().clone(), scratch.path(), 1048576, 100)
+                .await
+                .expect("separate root");
+        let original = std::mem::replace(&mut f.objects, unrelated);
+        original
+            .drain()
+            .await
+            .expect("release prepared input writer");
+        drop(original);
+        assert!(
+            matches!(
+                f.objects
+                    .status(&f.actor, &f.owner, &f.upload.upload_id)
+                    .await,
+                Err(orange_control_plane::artifacts::ArtifactError::NotFound)
+            ),
+            "a different root cannot serve this input"
+        );
+        let url = std::env::var("ORANGE_TEST_DATABASE_URL").expect("dedicated database");
+        let gateway = historical_gateway::HistoricalGateway::start_scoped_output(
+            &PathBuf::from(exe),
+            &url,
+            &f.root,
+        )
+        .await;
+        let port = gateway.port;
+        let (stop, stopped) = oneshot::channel();
+        let handle = tokio::spawn(async move {
+            let _ = stopped.await;
+            gateway.stop().await;
+            drop(scratch);
+            println!("native_output_api_verified");
+            Ok(())
+        });
+        return Running { port, stop, handle };
+    }
+    Running::start_with_output(&f.d.store, f.objects.clone()).await
+}
+
+#[cfg(feature = "scoped-upload-tests")]
 #[tokio::test]
 async fn scoped_upload_node_output_uses_only_its_verified_node_slot_and_committed_replay_is_free() {
-    let f = setup("client-output-quota").await;
+    let mut f = setup("client-output-quota").await;
     bind(&f).await;
-    let server = Running::start_with_output(&f.d.store, f.objects.clone()).await;
+    let server = quota_output_server(&mut f).await;
     let (control, header, bytes) = begin(&f, &server).await;
     let pool = f.d.store.pool();
     let funds = || {

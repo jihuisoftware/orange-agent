@@ -75,6 +75,28 @@ impl HistoricalGateway {
     }
 
     async fn launch(exe: &Path, url: &str, prefix: &str, storage: Option<(&str, &Path)>) -> Self {
+        Self::launch_mode(exe, url, prefix, storage, false).await
+    }
+
+    #[cfg(feature = "scoped-upload-tests")]
+    pub(super) async fn start_scoped_output(exe: &Path, url: &str, root: &Path) -> Self {
+        Self::launch_mode(
+            exe,
+            url,
+            "orange_worker_suite_",
+            Some(("ORANGE_ARTIFACT_ROOT", root)),
+            true,
+        )
+        .await
+    }
+
+    async fn launch_mode(
+        exe: &Path,
+        url: &str,
+        prefix: &str,
+        storage: Option<(&str, &Path)>,
+        output_api: bool,
+    ) -> Self {
         let db = reqwest::Url::parse(url).expect("owned database URL");
         assert!(matches!(db.scheme(), "postgres" | "postgresql"));
         assert!(matches!(
@@ -113,12 +135,21 @@ impl HistoricalGateway {
         if let Some((variable, path)) = storage {
             cmd.env(variable, path);
         }
+        let ready_prefix = if output_api {
+            cmd.env("ORANGE_USER_BIND", "127.0.0.1:0").env(
+                "ORANGE_USER_CONFIG_FILE",
+                std::env::var_os("ORANGE_TEST_USER_CONFIG_FILE").expect("test identity"),
+            );
+            "Development output Gateway listening on "
+        } else {
+            "Development standalone Worker mTLS control on "
+        };
         let mut child = cmd.spawn().expect("historical gateway");
         let mut lines = BufReader::new(child.stderr.take().expect("readiness")).lines();
         let port = tokio::time::timeout(Duration::from_secs(35), async {
             while let Some(line) = lines.next_line().await.expect("read startup event") {
                 if let Some(value) = line
-                    .strip_prefix("Development standalone Worker mTLS control on ")
+                    .strip_prefix(ready_prefix)
                     .and_then(|s| s.split_once(';'))
                     .map(|v| v.0)
                 {
