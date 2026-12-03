@@ -3,8 +3,10 @@ import hashlib
 import time
 
 def digest(path):
+    sha=hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream,"sha256").hexdigest()
+        for block in iter(lambda:stream.read(1<<20),b""):sha.update(block)
+    return sha.hexdigest()
 
 
 def seed(source, observed, put, get, delay=time.sleep):
