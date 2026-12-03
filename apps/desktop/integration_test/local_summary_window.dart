@@ -169,7 +169,7 @@ Future<Future<void> Function()> exerciseLocalSummaryWindow(
   expect(again.scheduledUtc, isNull);
   await stopCurrent();
   expect((await inspectModelService(handle: handle)).phase, 'stopped');
-  final restored = (await listLocalSummaries(
+  final restored = (await listLocalSummaryReceipts(
     handle: handle,
     workspace: workspace,
   )).single.latest!;

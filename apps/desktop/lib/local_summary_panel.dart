@@ -42,6 +42,7 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
   final zone = TextEditingController(text: 'UTC');
   TimeOfDay time = const TimeOfDay(hour: 9, minute: 0);
   List<api.LocalSummaryRow> rows = [];
+  final receipts = <String, api.LocalSummaryReceipt>{};
   final results = <String, api.LocalSummaryTick>{};
   final activations = <String, String>{};
   final withdrawing = <String>{};
@@ -87,6 +88,7 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
       rows = [];
       ready = false;
       results.clear();
+      receipts.clear();
       editing = false;
       input.clear();
       pending = null;
@@ -108,12 +110,19 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
     if (!foreground) return;
     final version = ++revision;
     try {
-      final next = await api.listLocalSummaries(
+      final entries = await api.listLocalSummaryReceipts(
         handle: widget.handle,
         workspace: workspace,
       );
       if (!mounted || version != revision) return;
       setState(() {
+        final next = entries.map((entry) => entry.summary).toList();
+        receipts.clear();
+        for (final entry in entries) {
+          if (entry.latest case final api.LocalSummaryReceipt receipt) {
+            receipts[entry.summary.grantId] = receipt;
+          }
+        }
         rows = next;
         ready = true;
         error = null;
@@ -121,7 +130,7 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
         results.removeWhere((id, seen) {
           final row = next.where((r) => r.grantId == id).firstOrNull;
           if (row == null) return true;
-          final durable = row.latest;
+          final durable = receipts[id];
           if (durable == null || seen.scheduledUtc == null) return false;
           return durable.scheduledUtc.compareTo(seen.scheduledUtc!) > 0;
         });
@@ -137,6 +146,7 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
         setState(() {
           rows = [];
           results.clear();
+          receipts.clear();
           ready = false;
           error = message(err);
         });
@@ -256,7 +266,7 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
         (received.scheduledUtc != null || received.runId != null)) {
       return received;
     }
-    final latest = row.latest;
+    final latest = receipts[row.grantId];
     if (latest == null) return received;
     return api.LocalSummaryTick(
       scheduledUtc: latest.scheduledUtc,

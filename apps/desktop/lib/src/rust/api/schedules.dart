@@ -8,12 +8,20 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<LocalSummaryRow>> listLocalSummaries({
   required String handle,
   required ScheduleWorkspace workspace,
 }) => RustLib.instance.api.crateApiSchedulesListLocalSummaries(
+  handle: handle,
+  workspace: workspace,
+);
+
+Future<List<LocalSummaryEntry>> listLocalSummaryReceipts({
+  required String handle,
+  required ScheduleWorkspace workspace,
+}) => RustLib.instance.api.crateApiSchedulesListLocalSummaryReceipts(
   handle: handle,
   workspace: workspace,
 );
@@ -113,6 +121,24 @@ class DailySummaryRequest {
           templateRevision == other.templateRevision;
 }
 
+class LocalSummaryEntry {
+  final LocalSummaryRow summary;
+  final LocalSummaryReceipt? latest;
+
+  const LocalSummaryEntry({required this.summary, this.latest});
+
+  @override
+  int get hashCode => summary.hashCode ^ latest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalSummaryEntry &&
+          runtimeType == other.runtimeType &&
+          summary == other.summary &&
+          latest == other.latest;
+}
+
 class LocalSummaryReceipt {
   final String occurrenceId;
   final String scheduledUtc;
@@ -145,7 +171,6 @@ class LocalSummaryReceipt {
 }
 
 class LocalSummaryRow {
-  final LocalSummaryReceipt? latest;
   final String scheduleId;
   final String grantId;
   final String? activationId;
@@ -158,7 +183,6 @@ class LocalSummaryRow {
   final String modelId;
 
   const LocalSummaryRow({
-    this.latest,
     required this.scheduleId,
     required this.grantId,
     this.activationId,
@@ -173,7 +197,6 @@ class LocalSummaryRow {
 
   @override
   int get hashCode =>
-      latest.hashCode ^
       scheduleId.hashCode ^
       grantId.hashCode ^
       activationId.hashCode ^
@@ -190,7 +213,6 @@ class LocalSummaryRow {
       identical(this, other) ||
       other is LocalSummaryRow &&
           runtimeType == other.runtimeType &&
-          latest == other.latest &&
           scheduleId == other.scheduleId &&
           grantId == other.grantId &&
           activationId == other.activationId &&

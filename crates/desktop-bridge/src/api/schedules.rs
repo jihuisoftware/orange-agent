@@ -29,8 +29,13 @@ pub struct LocalSummaryReceipt {
 }
 
 #[derive(Clone, Debug)]
-pub struct LocalSummaryRow {
+pub struct LocalSummaryEntry {
+    pub summary: LocalSummaryRow,
     pub latest: Option<LocalSummaryReceipt>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LocalSummaryRow {
     pub schedule_id: String,
     pub grant_id: String,
     pub activation_id: Option<String>,
@@ -57,6 +62,12 @@ pub async fn list_local_summaries(
     workspace: ScheduleWorkspace,
 ) -> Result<Vec<LocalSummaryRow>, BridgeError> {
     crate::host::schedules::list(handle, workspace).await
+}
+pub async fn list_local_summary_receipts(
+    handle: String,
+    workspace: ScheduleWorkspace,
+) -> Result<Vec<LocalSummaryEntry>, BridgeError> {
+    crate::host::schedules::list_with_receipts(handle, workspace).await
 }
 pub async fn grant_daily_summary(
     handle: String,

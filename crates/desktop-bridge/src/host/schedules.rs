@@ -45,22 +45,54 @@ fn model(host: &Host) -> Result<(LocalModelIdentity, String), BridgeError> {
     Ok((identity.clone(), id))
 }
 
+fn inventory_rows(
+    h: &Host,
+    workspace: &ScheduleWorkspace,
+    grant: &workspace::WorkspaceGrant,
+) -> Result<Vec<LocalSummaryRow>, BridgeError> {
+    let rows = h
+        .journal
+        .local_schedule_inventory(LOCAL_OWNER, &workspace.workspace_id, grant)
+        .map_err(runs::engine_error)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| LocalSummaryRow {
+            schedule_id: r.schedule_id,
+            grant_id: r.grant_id,
+            activation_id: r.activation_id,
+            time_zone: r.rule.time_zone,
+            weekdays: r.rule.weekdays,
+            first_minute: r.rule.first_minute,
+            last_minute: r.rule.last_minute,
+            interval_minutes: r.rule.every_minutes,
+            expires_unix: r.expires_unix,
+            model_id: r.model_version,
+        })
+        .collect())
+}
 pub(crate) async fn list(
     handle: String,
     workspace: ScheduleWorkspace,
 ) -> Result<Vec<LocalSummaryRow>, BridgeError> {
     crate::actor::call(handle.clone(), move |registry, _| {
         let h = registry.current(&handle)?;
+        inventory_rows(h, &workspace, &access(h, &workspace)?)
+    })
+    .await
+}
+pub(crate) async fn list_with_receipts(
+    handle: String,
+    workspace: ScheduleWorkspace,
+) -> Result<Vec<LocalSummaryEntry>, BridgeError> {
+    crate::actor::call(handle.clone(), move |registry, _| {
+        let h = registry.current(&handle)?;
         let grant = access(h, &workspace)?;
-        let rows = h
-            .journal
-            .local_schedule_inventory(LOCAL_OWNER, &workspace.workspace_id, &grant)
-            .map_err(runs::engine_error)?;
-        let mut summaries = Vec::with_capacity(rows.len());
-        for r in rows {
-            let latest = if let Some(id) = &r.activation_id {
+        let rows = inventory_rows(h, &workspace, &grant)?;
+        let mut entries = Vec::with_capacity(rows.len());
+        for summary in rows {
+            let latest = if let Some(id) = &summary.activation_id {
                 h.journal
-                    .latest_local_occurrence(LOCAL_OWNER, &r.schedule_id, id)
+                    .latest_local_occurrence(LOCAL_OWNER, &summary.schedule_id, id)
                     .map_err(runs::engine_error)?
                     .map(|o| LocalSummaryReceipt {
                         occurrence_id: o.occurrence_id,
@@ -71,24 +103,12 @@ pub(crate) async fn list(
             } else {
                 None
             };
-            summaries.push(LocalSummaryRow {
-                latest,
-                schedule_id: r.schedule_id,
-                grant_id: r.grant_id,
-                activation_id: r.activation_id,
-                time_zone: r.rule.time_zone,
-                weekdays: r.rule.weekdays,
-                first_minute: r.rule.first_minute,
-                last_minute: r.rule.last_minute,
-                interval_minutes: r.rule.every_minutes,
-                expires_unix: r.expires_unix,
-                model_id: r.model_version,
-            });
+            entries.push(LocalSummaryEntry { summary, latest });
         }
         if grant.is_revoked() {
             return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
         }
-        Ok(summaries)
+        Ok(entries)
     })
     .await
 }

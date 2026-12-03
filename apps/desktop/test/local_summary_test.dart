@@ -7,12 +7,7 @@ import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/schedules.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
-LocalSummaryRow row(
-  String id, {
-  String? activation,
-  LocalSummaryReceipt? latest,
-}) => LocalSummaryRow(
-  latest: latest,
+LocalSummaryRow row(String id, {String? activation}) => LocalSummaryRow(
   scheduleId: 'schedule-$id',
   grantId: id,
   activationId: activation,
@@ -27,14 +22,17 @@ LocalSummaryRow row(
 
 class SchedulePeer implements RustLibApi {
   List<LocalSummaryRow> rows = [];
+  final receipts = <String, LocalSummaryReceipt>{};
   final calls = <String>[], grants = <DailySummaryRequest>[];
   @override
-  Future<List<LocalSummaryRow>> crateApiSchedulesListLocalSummaries({
+  Future<List<LocalSummaryEntry>> crateApiSchedulesListLocalSummaryReceipts({
     required String handle,
     required ScheduleWorkspace workspace,
   }) async {
     expect(workspace.sessionToken, 'token');
-    return List.of(rows);
+    return rows
+        .map((r) => LocalSummaryEntry(summary: r, latest: receipts[r.grantId]))
+        .toList();
   }
 
   @override
@@ -183,8 +181,8 @@ void main() {
         scheduledUtc: '2026-01-20T09:00:00Z',
         runId: 'old-summary',
       );
-      final peer = SchedulePeer()
-        ..rows = [row('prior', activation: 'active', latest: receipt)];
+      final peer = SchedulePeer()..rows = [row('prior', activation: 'active')];
+      peer.receipts['prior'] = receipt;
       await show(tester, peer, connected: false);
       expect(find.textContaining('2026-01-20T09:00:00Z'), findsOneWidget);
       expect(find.text('查看会话'), findsOneWidget);

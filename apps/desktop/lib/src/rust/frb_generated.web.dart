@@ -253,6 +253,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LocalSummaryEntry> dco_decode_list_local_summary_entry(dynamic raw);
+
+  @protected
   List<LocalSummaryRow> dco_decode_list_local_summary_row(dynamic raw);
 
   @protected
@@ -315,6 +318,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSourceReference dco_decode_local_source_reference(dynamic raw);
+
+  @protected
+  LocalSummaryEntry dco_decode_local_summary_entry(dynamic raw);
 
   @protected
   LocalSummaryReceipt dco_decode_local_summary_receipt(dynamic raw);
@@ -820,6 +826,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LocalSummaryEntry> sse_decode_list_local_summary_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<LocalSummaryRow> sse_decode_list_local_summary_row(
     SseDeserializer deserializer,
   );
@@ -908,6 +919,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSourceReference sse_decode_local_source_reference(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LocalSummaryEntry sse_decode_local_summary_entry(
     SseDeserializer deserializer,
   );
 
@@ -1534,6 +1550,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_local_summary_entry(
+    List<LocalSummaryEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_local_summary_row(
     List<LocalSummaryRow> self,
     SseSerializer serializer,
@@ -1650,6 +1672,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_local_source_reference(
     LocalSourceReference self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_summary_entry(
+    LocalSummaryEntry self,
     SseSerializer serializer,
   );
 
