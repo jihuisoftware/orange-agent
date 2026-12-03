@@ -71,7 +71,12 @@ def main():
             probe=json.loads(subprocess.check_output([app/"Contents/MacOS/orange_desktop","--verify-installation"]))
             if probe!=desktop["verification"]["bridge_probe"]:raise ValueError("Extracted installation probe differs from build")
             subprocess.run([*command,"--bridge",bridge],check=True)
-            observed.append(dict(archive_sha256=desktop["sha256"],model_manifest_sha256=digest(app/"Contents/Resources/OrangeModelService/manifest.json"),bridge_sha256=digest(bridge)))
+            manifest=app/"Contents/Resources/OrangeModelService/manifest.json"
+            component=json.loads(manifest.read_bytes())
+            helper=digest(app/"Contents/Helpers/orange-model-host")
+            if component["runtime_commit"]!=desktop["verification"]["runtime_commit"] or helper!=component["files"]["orange-model-host"]["sha256"]:
+                raise ValueError("Different runtime or model helper in installed app")
+            observed.append(dict(archive_sha256=desktop["sha256"],model_manifest_sha256=digest(manifest),model_helper_sha256=helper,bridge_sha256=digest(bridge)))
         print(json.dumps(dict(tested_desktop_source=source,installed_variants=observed)),flush=True)
         if args.native_app:
             subprocess.run([*command, "--native-app"], check=True)
