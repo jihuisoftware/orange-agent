@@ -52,8 +52,9 @@ exerciseCheckpointPanel(
       await tester.pump(const Duration(milliseconds: 120));
       final widget = tester.widget(target);
       if (target.hitTestable().evaluate().isNotEmpty &&
-          (widget is! ButtonStyleButton || widget.onPressed != null))
+          (widget is! ButtonStyleButton || widget.onPressed != null)) {
         break;
+      }
       await Future<void>.delayed(const Duration(milliseconds: 30));
     }
     await tester.tap(target.hitTestable());
