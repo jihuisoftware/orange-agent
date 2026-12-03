@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, Button, Card, Input } from 'antd';
 import { Link } from 'react-router';
-import { ApiFailure } from '../api/client';
+import { ApiFailure,uploadIntentRateNotice } from '../api/client';
 import { ComputeClient } from '../api/compute-client';
 import { sha256,type InspectedImage } from '../api/compute-contracts';
 import type { UserSession } from '../api/contracts';
@@ -83,7 +83,7 @@ export function ImageOutputInspection({ api, session, invalidate, sharingHref, c
     } catch(reason) {
       if(active.current!==current) return;
       if(reason instanceof ApiFailure && reason.status===401) { invalidate();return; }
-      setError('未确认图像可用。重试会先核对同一上传记录，请保留其 ID。');
+      setError(uploadIntentRateNotice(reason) ?? '未确认图像可用。重试会先核对同一上传记录，请保留其 ID。');
     } finally {if(active.current===current) {active.current=null;setPending(false);}}
   }
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo,useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { Alert, Button, Card, Input, Typography } from 'antd';
-import { ApiFailure } from '../api/client';
+import { ApiFailure,uploadIntentRateNotice } from '../api/client';
 import { ComputeClient } from '../api/compute-client';
 import { pathId, sha256, type AudioMeasurement, type AudioMedia } from '../api/compute-contracts';
 import type { UserSession } from '../api/contracts';
@@ -90,7 +90,9 @@ export default function AudioPreflight({ session, invalidate,ownerId,budgetId }:
       if (!controller.signal.aborted) setReceipt(result);
     } catch (failure) {
       if (!controller.signal.aborted) {
+        const rate=uploadIntentRateNotice(failure);
         if (failure instanceof ApiFailure && failure.status === 401) invalidate();
+        else if (rate) setError(rate);
         else if (failure instanceof ApiFailure && failure.status===429 && failure.code==='UPLOAD_ADMISSION_LIMIT') setError('上传名额已满。稍后可用当前音频和原上传编号重试。');
         else if (failure instanceof ApiFailure && failure.status === 403) setError('当前账户已无权读取这份音频或会话已失效。');
         else if (failure instanceof ApiFailure && failure.status === 503) setError('服务端音频预检暂不可用。');

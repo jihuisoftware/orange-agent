@@ -3,6 +3,11 @@ import { decode, type UserSession, type CreateOrganization } from './contracts';
 export class ApiFailure extends Error {
   constructor(public readonly status: number, public readonly code: string, public readonly requestId?: string) { super(code); }
 }
+export function uploadIntentRateNotice(error:unknown):string|undefined {
+  if(error instanceof ApiFailure && error.status===429 && error.code==='UPLOAD_INTENT_RATE'){
+    return '新建上传申请过于频繁。请至少等待 5 秒，使用同一上传编号和原文件重试。';
+  }
+}
 export class UserClient {
   constructor(protected readonly fetcher: typeof fetch = (input, init) => globalThis.fetch(input, init)) {}
   protected rejection(status:number,body:unknown):ApiFailure{

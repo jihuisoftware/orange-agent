@@ -5,7 +5,7 @@ import {Link} from 'react-router';
 import HostedModelStep from './HostedModelStep';
 import {CloudClient,profile,type CloudRun} from '../api/cloud-runs';
 import {cloudKey,readIntent,type CloudIntent} from '../api/cloud-intent';
-import {ApiFailure} from '../api/client';
+import {ApiFailure,uploadIntentRateNotice} from '../api/client';
 import {sha256} from '../api/compute-contracts';
 import {authorityKey,type UserSession} from '../api/contracts';
 const api=new CloudClient();
@@ -44,6 +44,7 @@ export default function HostedRuns({session,invalidate}:{session:UserSession;inv
   function save(next:CloudIntent){sessionStorage.setItem(cloudKey(session),JSON.stringify(next));if(alive.current)setIntent(next);}
   function refresh(){void cap.refetch();void list.refetch();}
   function failure(e:unknown){
+    const rate=uploadIntentRateNotice(e);if(rate){setNotice(rate);return;}
     if(e instanceof ApiFailure&&[401,403].includes(e.status)){invalidate();return;}
     setNotice(e instanceof ApiFailure&&e.code==='HOST_POOL_UNAVAILABLE'?'托管 Host 暂无容量。已保存原请求，可在恢复后继续。':
       e instanceof ApiFailure&&e.code==='WORKSPACE_QUOTA_EXCEEDED'?'工作区配额已满，释放容量后可继续原请求。':
