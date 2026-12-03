@@ -32,7 +32,9 @@ def main():
         rows=verified_variants(root,second["source"])
         assert [entry for _,entry in rows]==[second,different]
         conflict=root/different["archive"].replace(".tar.gz",".tar.json")
-        conflict.write_text(json.dumps(dict(different,bytes=4)))
+        replacement=root/"conflicting-fixture.json"
+        replacement.write_text(json.dumps(dict(different,bytes=4)))
+        replacement.replace(conflict)
         rejected(lambda:verified_variants(root,second["source"]))
         conflict.unlink()
         selected=root/"by-source"/second["source"]/native.name
