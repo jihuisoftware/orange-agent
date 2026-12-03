@@ -1,3 +1,5 @@
+#[path = "tests/checkpoint_history.rs"]
+mod checkpoint_history;
 #[path = "tests/checkpoints.rs"]
 mod checkpoints;
 mod contracts;

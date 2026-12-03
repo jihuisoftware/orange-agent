@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<ModelCacheView> inspectModelCache({required String handle}) =>
     RustLib.instance.api.crateApiHostInspectModelCache(handle: handle);
@@ -228,6 +228,28 @@ Future<AgentRunView> approveTool({
   runId: runId,
   operationId: operationId,
   expectedDigest: expectedDigest,
+);
+
+Future<RunCheckpointView?> readRunCheckpoint({
+  required String handle,
+  required String runId,
+  required String checkpointId,
+}) => RustLib.instance.api.crateApiHostReadRunCheckpoint(
+  handle: handle,
+  runId: runId,
+  checkpointId: checkpointId,
+);
+
+Future<CheckpointHistoryPageView> listRunCheckpoints({
+  required String handle,
+  required String runId,
+  required int limit,
+  CheckpointHistoryCursorView? cursor,
+}) => RustLib.instance.api.crateApiHostListRunCheckpoints(
+  handle: handle,
+  runId: runId,
+  limit: limit,
+  cursor: cursor,
 );
 
 Future<RunCheckpointView?> inspectRunCheckpoint({
@@ -1051,6 +1073,72 @@ class BridgeError implements FrbException {
           runtimeType == other.runtimeType &&
           code == other.code &&
           correlationId == other.correlationId;
+}
+
+class CheckpointHistoryCursorView {
+  final String runId;
+  final String anchorId;
+  final String anchorHash;
+  final String beforeId;
+  final String beforeHash;
+
+  const CheckpointHistoryCursorView({
+    required this.runId,
+    required this.anchorId,
+    required this.anchorHash,
+    required this.beforeId,
+    required this.beforeHash,
+  });
+
+  @override
+  int get hashCode =>
+      runId.hashCode ^
+      anchorId.hashCode ^
+      anchorHash.hashCode ^
+      beforeId.hashCode ^
+      beforeHash.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CheckpointHistoryCursorView &&
+          runtimeType == other.runtimeType &&
+          runId == other.runId &&
+          anchorId == other.anchorId &&
+          anchorHash == other.anchorHash &&
+          beforeId == other.beforeId &&
+          beforeHash == other.beforeHash;
+}
+
+class CheckpointHistoryPageView {
+  final String runId;
+  final String? anchorCheckpointId;
+  final List<RunCheckpointView> checkpoints;
+  final CheckpointHistoryCursorView? nextCursor;
+
+  const CheckpointHistoryPageView({
+    required this.runId,
+    this.anchorCheckpointId,
+    required this.checkpoints,
+    this.nextCursor,
+  });
+
+  @override
+  int get hashCode =>
+      runId.hashCode ^
+      anchorCheckpointId.hashCode ^
+      checkpoints.hashCode ^
+      nextCursor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CheckpointHistoryPageView &&
+          runtimeType == other.runtimeType &&
+          runId == other.runId &&
+          anchorCheckpointId == other.anchorCheckpointId &&
+          checkpoints == other.checkpoints &&
+          nextCursor == other.nextCursor;
 }
 
 /// Independent create-only consent and its currently held OS selection.

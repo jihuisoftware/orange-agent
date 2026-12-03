@@ -56,6 +56,15 @@ void main() {
         expectedRevision: run.revision,
       );
       final pending = await save('pending', 'initial');
+      final pendingRevision = run.revision;
+      final history = await listRunCheckpoints(
+        handle: host.handle,
+        runId: run.runId,
+        limit: 1,
+      );
+      expect(history.checkpoints.single.checkpointId, 'pending');
+      expect(history.checkpoints.single.resumeStatus, 'historical');
+      expect(history.nextCursor, isNotNull);
       expect(pending.recordedApprovals, 0);
       final op = run.pending.single;
       expect(op.toolName, 'read_file');
@@ -146,10 +155,96 @@ void main() {
       expect(model.failures, isEmpty);
       final done = await save('complete', 'read');
       expect(done.depth, '5');
+      final recovered = await saveRunCheckpoint(
+        handle: host.handle,
+        runId: run.runId,
+        checkpointId: 'pending',
+        expectedParent: 'initial',
+        expectedRevision: pendingRevision,
+      );
+      expect(recovered.checkpointId, 'pending');
+      expect(recovered.resumeStatus, 'superseded');
+      expect(recovered.recordedApprovals, 0);
+      final historyReceipt = await readRunCheckpoint(
+        handle: host.handle,
+        runId: run.runId,
+        checkpointId: 'pending',
+      );
+      expect(historyReceipt, recovered);
+      final earlier = await listRunCheckpoints(
+        handle: host.handle,
+        runId: run.runId,
+        limit: 2,
+        cursor: history.nextCursor,
+      );
+      expect(earlier.anchorCheckpointId, 'pending');
+      expect(earlier.checkpoints.single.checkpointId, 'initial');
+      expect(earlier.nextCursor, isNull);
+      expect(
+        (await inspectRunCheckpoint(
+          handle: host.handle,
+          runId: run.runId,
+        ))?.checkpointId,
+        'complete',
+      );
+      await expectLater(
+        saveRunCheckpoint(
+          handle: host.handle,
+          runId: run.runId,
+          checkpointId: 'pending',
+          expectedParent: 'wrong',
+          expectedRevision: pendingRevision,
+        ),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'CHECKPOINT_HEAD_CHANGED',
+          ),
+        ),
+      );
+      await expectLater(
+        saveRunCheckpoint(
+          handle: host.handle,
+          runId: run.runId,
+          checkpointId: 'never-created',
+          expectedRevision: pendingRevision,
+        ),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'CHECKPOINT_STATE_CHANGED',
+          ),
+        ),
+      );
+      expect(
+        await readRunCheckpoint(
+          handle: host.handle,
+          runId: run.runId,
+          checkpointId: 'never-created',
+        ),
+        isNull,
+      );
       expect(run.steps, 3);
       await File('${ws.path}/proof.txt').delete();
       await expectLater(
         inspectRunCheckpoint(handle: host.handle, runId: run.runId),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'RUN_SOURCE_UNAVAILABLE',
+          ),
+        ),
+      );
+      await expectLater(
+        listRunCheckpoints(
+          handle: host.handle,
+          runId: run.runId,
+          limit: 1,
+          cursor: history.nextCursor,
+        ),
         throwsA(
           isA<BridgeError>().having(
             (e) => e.code,
@@ -172,6 +267,23 @@ void main() {
             'WORKSPACE_SESSION_ACCESS_REQUIRED',
           ),
         ),
+      );
+      await expectLater(
+        readRunCheckpoint(
+          handle: host.handle,
+          runId: run.runId,
+          checkpointId: 'pending',
+        ),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'WORKSPACE_SESSION_ACCESS_REQUIRED',
+          ),
+        ),
+      );
+      stdout.writeln(
+        'CHECKPOINT_HISTORY_BRIDGE superseded_save_recovered=true anchored_page=true unauthorized_history_denied=true',
       );
       expect(model.calls, 2);
       stdout.writeln(

@@ -48,7 +48,9 @@
     "LocalSkillSelection",
     "LocalPackageReview",
     "ModelCacheView",
-    "RunCheckpointView"
+    "RunCheckpointView",
+    "CheckpointHistoryPageView",
+    "CheckpointHistoryCursorView"
   ],
   "public_functions": [
     "advanceRun",
@@ -141,7 +143,9 @@
     "discardModelStaging",
     "inspectRunCheckpoint",
     "saveRunCheckpoint",
-    "advanceRunFromCheckpoint"
+    "advanceRunFromCheckpoint",
+    "readRunCheckpoint",
+    "listRunCheckpoints"
   ],
   "additional_public_modules": {
     "memory": {

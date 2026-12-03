@@ -76,6 +76,7 @@ def main():
             result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
             print(result.stdout,end='',flush=True);result.check_returncode()
             if ('DESKTOP_CHECKPOINT_MODEL {"depth":5,"approvals":1,"readOnce":true,"staleParentRejected":true}' not in result.stdout
+                or 'CHECKPOINT_HISTORY_WINDOW anchoredPages=2 originalReceipt=true readOnly=true' not in result.stdout
                 or 'DESKTOP_CHECKPOINT_REOPEN originalHead=true explicitAccess=true' not in result.stdout or 'All tests passed!' not in result.stdout):
                 raise RuntimeError("Native checkpoint lifecycle was not observed")
         elif args.skills_only:

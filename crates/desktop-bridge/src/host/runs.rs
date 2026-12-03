@@ -1173,6 +1173,12 @@ fn checkpoint_view(
         Err(CheckpointError::Unresolved) => "unresolved",
         Err(error) => return Err(checkpoint_error(error)),
     };
+    project_checkpoint(cp, status)
+}
+fn project_checkpoint(
+    cp: orange_agent_runtime::checkpoints::Checkpoint,
+    status: &str,
+) -> Result<crate::api::host::RunCheckpointView, BridgeError> {
     let pending = &cp.snapshot.pending_approvals;
     Ok(crate::api::host::RunCheckpointView {
         run_id: cp.run_id,
@@ -1203,6 +1209,71 @@ pub(crate) async fn inspect_run_checkpoint(
     })
     .await
 }
+pub(crate) async fn read_run_checkpoint(
+    handle: String,
+    run: String,
+    id: String,
+) -> Result<Option<crate::api::host::RunCheckpointView>, BridgeError> {
+    crate::actor::call(handle.clone(), move |host, rt| {
+        rt.block_on(host.inspect_run(&handle, &run))?;
+        let journal = &host.current(&handle)?.journal;
+        journal
+            .read_checkpoint(LOCAL_OWNER, &run, &id)
+            .map_err(checkpoint_error)?
+            .map(|cp| checkpoint_view(journal, cp))
+            .transpose()
+    })
+    .await
+}
+
+pub(crate) async fn list_run_checkpoints(
+    handle: String,
+    run: String,
+    limit: u16,
+    cursor: Option<crate::api::host::CheckpointHistoryCursorView>,
+) -> Result<crate::api::host::CheckpointHistoryPageView, BridgeError> {
+    use crate::api::host::{CheckpointHistoryCursorView, CheckpointHistoryPageView};
+    use orange_agent_runtime::checkpoints::{CheckpointCursor, CheckpointRef};
+    crate::actor::call(handle.clone(), move |host, rt| {
+        rt.block_on(host.inspect_run(&handle, &run))?;
+        let cursor = cursor.map(|c| CheckpointCursor {
+            schema_version: 1,
+            run_id: c.run_id,
+            anchor: CheckpointRef {
+                checkpoint_id: c.anchor_id,
+                record_hash: c.anchor_hash,
+            },
+            before: CheckpointRef {
+                checkpoint_id: c.before_id,
+                record_hash: c.before_hash,
+            },
+        });
+        let page = host
+            .current(&handle)?
+            .journal
+            .checkpoint_history(LOCAL_OWNER, &run, limit, cursor.as_ref())
+            .map_err(checkpoint_error)?;
+        let checkpoints = page
+            .checkpoints
+            .into_iter()
+            .map(|cp| project_checkpoint(cp, "historical"))
+            .collect::<Result<Vec<_>, _>>()?;
+        let next_cursor = page.next_cursor.map(|c| CheckpointHistoryCursorView {
+            run_id: c.run_id,
+            anchor_id: c.anchor.checkpoint_id,
+            anchor_hash: c.anchor.record_hash,
+            before_id: c.before.checkpoint_id,
+            before_hash: c.before.record_hash,
+        });
+        Ok(CheckpointHistoryPageView {
+            run_id: page.run_id,
+            anchor_checkpoint_id: page.anchor.map(|p| p.checkpoint_id),
+            checkpoints,
+            next_cursor,
+        })
+    })
+    .await
+}
 pub(crate) async fn save_run_checkpoint(
     handle: String,
     run: String,
@@ -1216,13 +1287,14 @@ pub(crate) async fn save_run_checkpoint(
         // A lost receipt can be recovered even after the Run's state changed. A fresh save
         // requires the revision already inspected by this caller.
         if live.revision != expected_revision {
-            let head = journal
-                .latest_checkpoint(LOCAL_OWNER, &run)
-                .map_err(checkpoint_error)?;
-            if let Some(cp) =
-                head.filter(|cp| cp.checkpoint_id == id && cp.parent_checkpoint_id == parent)
+            if let Some(original) = journal
+                .read_checkpoint(LOCAL_OWNER, &run, &id)
+                .map_err(checkpoint_error)?
             {
-                return checkpoint_view(journal, cp);
+                if original.parent_checkpoint_id != parent {
+                    return Err(failure("CHECKPOINT_HEAD_CHANGED"));
+                }
+                return checkpoint_view(journal, original);
             }
             return Err(failure("CHECKPOINT_STATE_CHANGED"));
         }

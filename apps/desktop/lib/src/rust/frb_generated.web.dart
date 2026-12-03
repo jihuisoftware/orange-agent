@@ -39,6 +39,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  CheckpointHistoryCursorView
+  dco_decode_box_autoadd_checkpoint_history_cursor_view(dynamic raw);
+
+  @protected
   ExportObservedFileView dco_decode_box_autoadd_export_observed_file_view(
     dynamic raw,
   );
@@ -91,6 +95,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeError dco_decode_bridge_error(dynamic raw);
+
+  @protected
+  CheckpointHistoryCursorView dco_decode_checkpoint_history_cursor_view(
+    dynamic raw,
+  );
+
+  @protected
+  CheckpointHistoryPageView dco_decode_checkpoint_history_page_view(
+    dynamic raw,
+  );
 
   @protected
   CreationAccessView dco_decode_creation_access_view(dynamic raw);
@@ -238,6 +252,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RemoteBudgetView> dco_decode_list_remote_budget_view(dynamic raw);
 
   @protected
+  List<RunCheckpointView> dco_decode_list_run_checkpoint_view(dynamic raw);
+
+  @protected
   List<RunSummary> dco_decode_list_run_summary(dynamic raw);
 
   @protected
@@ -327,6 +344,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CheckpointHistoryCursorView?
+  dco_decode_opt_box_autoadd_checkpoint_history_cursor_view(dynamic raw);
 
   @protected
   ExportObservedFileView? dco_decode_opt_box_autoadd_export_observed_file_view(
@@ -490,6 +511,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CheckpointHistoryCursorView
+  sse_decode_box_autoadd_checkpoint_history_cursor_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExportObservedFileView sse_decode_box_autoadd_export_observed_file_view(
     SseDeserializer deserializer,
   );
@@ -560,6 +587,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
+
+  @protected
+  CheckpointHistoryCursorView sse_decode_checkpoint_history_cursor_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  CheckpointHistoryPageView sse_decode_checkpoint_history_page_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CreationAccessView sse_decode_creation_access_view(
@@ -741,6 +778,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RunCheckpointView> sse_decode_list_run_checkpoint_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RunSummary> sse_decode_list_run_summary(SseDeserializer deserializer);
 
   @protected
@@ -846,6 +888,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  CheckpointHistoryCursorView?
+  sse_decode_opt_box_autoadd_checkpoint_history_cursor_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ExportObservedFileView? sse_decode_opt_box_autoadd_export_observed_file_view(
@@ -1050,6 +1098,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_checkpoint_history_cursor_view(
+    CheckpointHistoryCursorView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_export_observed_file_view(
     ExportObservedFileView self,
     SseSerializer serializer,
@@ -1138,6 +1192,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_checkpoint_history_cursor_view(
+    CheckpointHistoryCursorView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_checkpoint_history_page_view(
+    CheckpointHistoryPageView self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_creation_access_view(
@@ -1371,6 +1437,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_run_checkpoint_view(
+    List<RunCheckpointView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_run_summary(
     List<RunSummary> self,
     SseSerializer serializer,
@@ -1516,6 +1588,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_checkpoint_history_cursor_view(
+    CheckpointHistoryCursorView? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_export_observed_file_view(

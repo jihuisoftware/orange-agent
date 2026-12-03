@@ -31,6 +31,18 @@ impl Drop for OwnedHostLock {
 
 /// A private trusted host directory is required; never silently chmod caller data.
 pub(crate) fn open_private(path: &Path) -> Result<(PathBuf, HostLock), JournalError> {
+    let (normalized, lock) = lock_private(path, true)?;
+    drop(private_file(&normalized)?);
+    Ok((normalized, lock))
+}
+
+pub(crate) fn open_existing(path: &Path) -> Result<(PathBuf, HostLock), JournalError> {
+    let (normalized, lock) = lock_private(path, false)?;
+    validate_file(&normalized)?;
+    Ok((normalized, lock))
+}
+
+fn lock_private(path: &Path, create: bool) -> Result<(PathBuf, HostLock), JournalError> {
     let parent = path.parent().ok_or(JournalError::Invalid)?.canonicalize()?;
     let metadata = fs::metadata(&parent)?;
     #[cfg(unix)]
@@ -45,7 +57,7 @@ pub(crate) fn open_private(path: &Path) -> Result<(PathBuf, HostLock), JournalEr
     }
     let normalized = parent.join(path.file_name().ok_or(JournalError::Invalid)?);
     normalized.to_str().ok_or(JournalError::Invalid)?;
-    let lock = private_file(&normalized.with_extension("host-lock"))?;
+    let lock = open_private_file(&normalized.with_extension("host-lock"), create)?;
     lock.try_lock().map_err(|error| match error {
         std::fs::TryLockError::WouldBlock => JournalError::Busy,
         std::fs::TryLockError::Error(error) => JournalError::Io(error),
@@ -60,7 +72,6 @@ pub(crate) fn open_private(path: &Path) -> Result<(PathBuf, HostLock), JournalEr
             validate_file(&sidecar)?;
         }
     }
-    drop(private_file(&normalized)?);
     Ok((normalized, lock))
 }
 fn validate_file(path: &Path) -> Result<(), JournalError> {
@@ -85,11 +96,18 @@ fn validate_file(path: &Path) -> Result<(), JournalError> {
     Ok(())
 }
 fn private_file(path: &Path) -> Result<File, JournalError> {
-    if fs::symlink_metadata(path).is_ok() {
+    open_private_file(path, true)
+}
+fn open_private_file(path: &Path, create: bool) -> Result<File, JournalError> {
+    if !create || fs::symlink_metadata(path).is_ok() {
         validate_file(path)?;
     }
     let mut options = OpenOptions::new();
-    options.create(true).truncate(false).read(true).write(true);
+    options
+        .create(create)
+        .truncate(false)
+        .read(true)
+        .write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

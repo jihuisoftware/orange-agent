@@ -15,6 +15,7 @@ def exercise(tools,env,library):
     out=subprocess.run([tools["flutter"],"--suppress-analytics","test","--no-pub","--reporter","expanded","acceptance/installed_checkpoints_test.dart"],
                        cwd=APP,env=test_env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=400)
     print(out.stdout,flush=True);out.check_returncode()
+    assert "CHECKPOINT_HISTORY_BRIDGE superseded_save_recovered=true anchored_page=true unauthorized_history_denied=true" in out.stdout
     assert "INSTALLED_CHECKPOINT_BRIDGE depth=5 model_protocol_fixture=true committed_read=1 revoked_hidden=true" in out.stdout and "All tests passed!" in out.stdout
 
 def main():

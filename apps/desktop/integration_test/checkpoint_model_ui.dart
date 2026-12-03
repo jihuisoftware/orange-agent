@@ -190,6 +190,33 @@ exerciseCheckpointPanel(
     expect(controller.view!.invocations, 2);
     expect(controller.view!.finalText, contains(sentinel));
     expect(find.text('从此检查点推进一步'), findsNothing);
+    await tap('已保存的检查点记录');
+    await until(
+      () => find.text('本次查询上界 ${completed.checkpointId}').evaluate().isNotEmpty,
+      'history anchor',
+    );
+    await tap('读取更早的检查点');
+    final earlier = find.byKey(
+      ValueKey('checkpoint-history-${pending.checkpointId}'),
+    );
+    await until(() => earlier.evaluate().isNotEmpty, 'older checkpoint row');
+    await tap(pending.checkpointId);
+    await until(
+      () => find.text('原记录 ${pending.checkpointId}').evaluate().isNotEmpty,
+      'older receipt',
+    );
+    expect(find.text('本次查询上界 ${completed.checkpointId}'), findsOneWidget);
+    expect(find.text('从此检查点推进一步'), findsNothing);
+    final restored = await readRunCheckpoint(
+      handle: handle,
+      runId: initial.runId,
+      checkpointId: approved.checkpointId,
+    );
+    expect(restored?.resumeStatus, 'superseded');
+    expect(restored?.recordedApprovals, 1);
+    debugPrint(
+      'CHECKPOINT_HISTORY_WINDOW anchoredPages=2 originalReceipt=true readOnly=true',
+    );
     final report = jsonEncode({
       'depth': 5,
       'approvals': 1,

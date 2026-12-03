@@ -326,6 +326,38 @@ pub struct RunCheckpointView {
     pub pending_question: bool,
     pub resume_status: String,
 }
+#[derive(Debug, Clone)]
+pub struct CheckpointHistoryCursorView {
+    pub run_id: String,
+    pub anchor_id: String,
+    pub anchor_hash: String,
+    pub before_id: String,
+    pub before_hash: String,
+}
+#[derive(Debug, Clone)]
+pub struct CheckpointHistoryPageView {
+    pub run_id: String,
+    pub anchor_checkpoint_id: Option<String>,
+    pub checkpoints: Vec<RunCheckpointView>,
+    pub next_cursor: Option<CheckpointHistoryCursorView>,
+}
+
+pub async fn read_run_checkpoint(
+    handle: String,
+    run_id: String,
+    checkpoint_id: String,
+) -> Result<Option<RunCheckpointView>, BridgeError> {
+    crate::host::read_run_checkpoint(handle, run_id, checkpoint_id).await
+}
+pub async fn list_run_checkpoints(
+    handle: String,
+    run_id: String,
+    limit: u16,
+    cursor: Option<CheckpointHistoryCursorView>,
+) -> Result<CheckpointHistoryPageView, BridgeError> {
+    crate::host::list_run_checkpoints(handle, run_id, limit, cursor).await
+}
+
 pub async fn inspect_run_checkpoint(
     handle: String,
     run_id: String,

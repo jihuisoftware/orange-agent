@@ -10,6 +10,7 @@ class CheckpointTransport extends FixtureCommands
     implements CheckpointAgentCommands {
   RunCheckpointView? head;
   final List<String> savedKeys = [];
+  final List<(String?, String)> saveBindings = [];
   int checkedSteps = 0;
   bool loseFirst = false;
   @override
@@ -22,6 +23,7 @@ class CheckpointTransport extends FixtureCommands
     String revision,
   ) async {
     savedKeys.add(key);
+    saveBindings.add((parent, revision));
     head = RunCheckpointView(
       runId: run,
       checkpointId: key,
@@ -91,6 +93,46 @@ void main() {
       expect(controller.view!.phase, 'completed');
       expect(transport.events, isNot(contains('advance')));
       controller.dispose();
+    },
+  );
+  testWidgets(
+    'preserves the original save binding when the Run revision changes',
+    (tester) async {
+      final transport = CheckpointTransport()..loseFirst = true;
+      final controller = AgentController(
+        transport,
+        serviceDirectory: () async => 'fixture',
+      );
+      addTearDown(controller.dispose);
+      Future<void> show(int steps) async {
+        final run = controller.view = transport.state('ready', steps: steps);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: RunCheckpointPanel(controller: controller, run: run),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show(0);
+      final originalRevision = controller.view!.revision;
+      await tester.tap(find.text('运行检查点'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存当前检查点'));
+      await tester.pumpAndSettle();
+      final originalKey = transport.savedKeys.single;
+      await show(1);
+      expect(controller.view!.revision, isNot(originalRevision));
+      await tester.tap(find.text('核对原保存请求'));
+      await tester.pumpAndSettle();
+      expect(transport.savedKeys, [originalKey, originalKey]);
+      expect(transport.saveBindings, [
+        (null, originalRevision),
+        (null, originalRevision),
+      ]);
+      expect(transport.checkedSteps, 0);
     },
   );
   test('pending authorization, stale head, wrong Run or missing model prevent checked advance', () async {

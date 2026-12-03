@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
 import 'run_phase.dart';
+import 'checkpoint_history_panel.dart';
 import 'src/rust/api/host.dart' as api;
 
 class RunCheckpointPanel extends StatefulWidget {
@@ -29,16 +30,20 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
   @override
   void didUpdateWidget(covariant RunCheckpointPanel old) {
     super.didUpdateWidget(old);
-    if (old.run.revision != widget.run.revision ||
+    if (old.run.runId != widget.run.runId ||
+        old.run.revision != widget.run.revision ||
         old.controller != widget.controller) {
       _epoch++;
       _loaded = false;
       _working = false;
       _head = null;
       _message = null;
-      _request = null;
-      _parent = null;
-      _revision = null;
+      if (old.controller != widget.controller ||
+          old.run.runId != widget.run.runId) {
+        _request = null;
+        _parent = null;
+        _revision = null;
+      }
     }
   }
 
@@ -60,9 +65,13 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
         setState(() {
           _head = head;
           _loaded = true;
-          _request = null;
-          _parent = null;
-          _revision = null;
+          if (head != null &&
+              head.checkpointId == _request &&
+              head.parentCheckpointId == _parent) {
+            _request = null;
+            _parent = null;
+            _revision = null;
+          }
         });
       }
     } catch (e) {
@@ -74,7 +83,7 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
 
   Future<void> _save() async {
     if (_working ||
-        !_loaded ||
+        (!_loaded && _request == null) ||
         widget.controller.busy ||
         widget.controller.cancelling) {
       return;
@@ -102,6 +111,7 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
       );
       if (_live(epoch)) {
         setState(() {
+          _loaded = true;
           _head = returned;
           _request = null;
           _parent = null;
@@ -174,10 +184,8 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
               onPressed: disabled ? null : _inspect,
               child: const Text('重新核对检查点'),
             ),
-            if (_loaded &&
-                (_request != null ||
-                    head == null ||
-                    head.resumeStatus == 'stale'))
+            if (_request != null ||
+                (_loaded && (head == null || head.resumeStatus == 'stale')))
               TextButton(
                 onPressed: disabled ? null : _save,
                 child: Text(_request != null ? '核对原保存请求' : '保存当前检查点'),
@@ -192,6 +200,14 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
               ),
           ],
         ),
+        if (_request != null) SelectableText('待核对的保存编号 $_request'),
+        if (_open && widget.controller.commands is CheckpointHistoryCommands)
+          CheckpointHistoryPanel(
+            commands: widget.controller.commands as CheckpointHistoryCommands,
+            runId: widget.run.runId,
+            revision: widget.run.revision,
+            disabled: disabled,
+          ),
       ],
     );
   }

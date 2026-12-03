@@ -50,6 +50,18 @@ abstract interface class CheckpointAgentCommands {
   );
 }
 
+abstract interface class CheckpointHistoryCommands {
+  Future<api.RunCheckpointView?> readCheckpointReceipt(
+    String run,
+    String checkpoint,
+  );
+  Future<api.CheckpointHistoryPageView> checkpointHistory(
+    String run,
+    int limit,
+    api.CheckpointHistoryCursorView? cursor,
+  );
+}
+
 abstract interface class LocalPackageCommands {
   Future<api.LocalPackageReview> reviewPackage(String manifest);
   Future<void> installPackage(String manifest, api.LocalPackageReview review);
@@ -119,6 +131,7 @@ class NativeAgentCommands
     implements
         AgentCommands,
         CheckpointAgentCommands,
+        CheckpointHistoryCommands,
         LocalSkillCommands,
         LocalPackageCommands,
         EditingAgentCommands,
@@ -353,6 +366,27 @@ class NativeAgentCommands
     expectedDigest: digest,
     answers: answers,
   );
+  @override
+  Future<api.RunCheckpointView?> readCheckpointReceipt(
+    String run,
+    String checkpoint,
+  ) => api.readRunCheckpoint(
+    handle: handle,
+    runId: run,
+    checkpointId: checkpoint,
+  );
+  @override
+  Future<api.CheckpointHistoryPageView> checkpointHistory(
+    String run,
+    int limit,
+    api.CheckpointHistoryCursorView? cursor,
+  ) => api.listRunCheckpoints(
+    handle: handle,
+    runId: run,
+    limit: limit,
+    cursor: cursor,
+  );
+
   @override
   Future<api.RunCheckpointView?> inspectCheckpoint(String id) =>
       api.inspectRunCheckpoint(handle: handle, runId: id);
