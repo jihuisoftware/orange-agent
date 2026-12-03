@@ -122,8 +122,36 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
     .expect("separate administrator in same organization");
     assert_eq!(get(&url, &other.headers).await.0, 404);
     assert_eq!(get(&placement, &other.headers).await.0, 404);
+    let capacity = format!(
+        "{origin}/api/v1/owners/{}/jobs/{}/execution-capacity",
+        f.owner, f.job
+    );
+    sqlx::query("UPDATE worker_dispatch_subjects SET slot_limit=0 WHERE user_id=$1")
+        .bind(&f.user)
+        .execute(f.d.store.pool())
+        .await
+        .expect("fixture quota pause");
+    let (status, observed) = get(&capacity, &f.headers).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        observed,
+        serde_json::json!({"job_id":f.job,"allocation":"pending","user_occupied":"0","user_limit":0,"payer_limit":2,"blocked_by":["user"]})
+    );
+    assert_eq!(get(&capacity, &other.headers).await.0, 404);
+    assert_eq!(get(&capacity, &axum::http::HeaderMap::new()).await.0, 401);
+    assert_eq!(
+        get(&format!("{capacity}?user_id=other"), &f.headers)
+            .await
+            .0,
+        422
+    );
     let mut browser = start_browser(&origin, &f, &other).await;
     wait_browser(&mut browser, "watching").await;
+    sqlx::query("UPDATE worker_dispatch_subjects SET slot_limit=2 WHERE user_id=$1")
+        .bind(&f.user)
+        .execute(f.d.store.pool())
+        .await
+        .expect("restore user cap");
     bind(&f).await;
     let server = Running::start_with_input(&f.d.store, Some(f.objects.reader())).await;
     let mut client = server.client(Some(&f.d.certificate)).await.expect("mTLS");
@@ -228,6 +256,12 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
             .expect("resolve confirmed pre-start failure");
     assert_eq!(failed, 0);
     let settled = f.d.store.job(&f.owner, &f.job).await.expect("released job");
+    let (status, finished) = get(&capacity, &f.headers).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        finished,
+        serde_json::json!({"job_id":f.job,"allocation":"inactive","user_occupied":"0","user_limit":2,"payer_limit":2,"blocked_by":[]})
+    );
     assert_eq!(settled.settlement_state, "settled");
     assert_eq!(settled.charge.expect("zero cost").0.units(), 0);
     assert_eq!(delete_input(&f).await.0, axum::http::StatusCode::OK);
@@ -239,6 +273,7 @@ async fn three_real_offers_remain_scoped_after_reconnect_deletion_and_membership
         .execute(f.d.store.pool())
         .await
         .expect("revoke submitter membership");
+    assert_eq!(get(&capacity, &f.headers).await.0, 403);
     assert_eq!(get(&placement, &f.headers).await.0, 403);
     assert_eq!(get(&url, &f.headers).await.0, 403);
     assert_eq!(get(&url, &other.headers).await.0, 404);

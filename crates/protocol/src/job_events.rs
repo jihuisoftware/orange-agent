@@ -74,3 +74,30 @@ pub struct JobAttemptHistory {
     pub job_id: String,
     pub attempts: Vec<JobAttemptSummary>,
 }
+
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DispatchCapacityState {
+    Pending,
+    Offered,
+    Started,
+    Unknown,
+    Inactive,
+}
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CapacityConstraint {
+    User,
+    Payer,
+}
+/// Current original submitter capacity. Other payers, users and their jobs are never enumerated.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobExecutionCapacity {
+    pub job_id: String,
+    pub allocation: DispatchCapacityState,
+    pub user_occupied: String,
+    pub user_limit: u8,
+    pub payer_limit: u16,
+    pub blocked_by: Vec<CapacityConstraint>,
+}

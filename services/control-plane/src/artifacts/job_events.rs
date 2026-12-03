@@ -163,3 +163,60 @@ impl ArtifactStore {
         })
     }
 }
+
+impl ArtifactStore {
+    pub(super) async fn execution_capacity(
+        &self,
+        actor: &ArtifactActor,
+        owner: orange_domain::identity::OwnerId<'_>,
+        job: orange_domain::identity::JobId<'_>,
+    ) -> Result<orange_protocol::job_events::JobExecutionCapacity, ArtifactError> {
+        use orange_protocol::job_events::{
+            CapacityConstraint, DispatchCapacityState as State, JobExecutionCapacity,
+        };
+        let mut tx = self.inner.pool.begin().await?;
+        inputs::lock_submitted_job(&mut tx, actor, owner, job).await?;
+        let row=sqlx::query("SELECT j.execution_state,j.settlement_state,u.occupied AS user_occupied,u.slot_limit,
+            p.occupied AS payer_occupied,CASE WHEN EXISTS(SELECT FROM organizations WHERE organization_id=j.owner_id)
+                THEN least(p.concurrency_limit,10) ELSE p.concurrency_limit END AS payer_limit,
+            (SELECT state FROM worker_execution_attempts a WHERE a.job_id=j.job_id AND a.state IN ('offered','started','unknown')) AS allocation
+            FROM jobs j JOIN worker_dispatch_subjects u ON u.user_id=j.submitting_user_id JOIN worker_dispatch_owners p ON p.owner_id=j.owner_id
+            WHERE j.job_id=$1 AND j.owner_id=$2 AND j.submitting_user_id=$3")
+            .bind(job.as_str()).bind(owner.as_str()).bind(&actor.user).fetch_one(&mut *tx).await?;
+        let user_occupied = row.try_get::<i64, _>("user_occupied")?;
+        let user_limit = u8::try_from(row.try_get::<i16, _>("slot_limit")?)
+            .map_err(|_| ArtifactError::Integrity)?;
+        let payer_limit = u16::try_from(row.try_get::<i32, _>("payer_limit")?)
+            .map_err(|_| ArtifactError::Integrity)?;
+        let allocation = match row.try_get::<Option<&str>, _>("allocation")? {
+            Some("offered") => State::Offered,
+            Some("started") => State::Started,
+            Some("unknown") => State::Unknown,
+            Some(_) => return Err(ArtifactError::Integrity),
+            None if row.try_get::<&str, _>("execution_state")? == "queued"
+                && row.try_get::<&str, _>("settlement_state")? == "pending" =>
+            {
+                State::Pending
+            }
+            None => State::Inactive,
+        };
+        let mut blocked_by = Vec::new();
+        if allocation == State::Pending {
+            if user_occupied >= i64::from(user_limit) {
+                blocked_by.push(CapacityConstraint::User);
+            }
+            if row.try_get::<i64, _>("payer_occupied")? >= i64::from(payer_limit) {
+                blocked_by.push(CapacityConstraint::Payer);
+            }
+        }
+        authority::finish(tx, actor).await?;
+        Ok(JobExecutionCapacity {
+            job_id: job.as_str().to_owned(),
+            allocation,
+            user_occupied: user_occupied.to_string(),
+            user_limit,
+            payer_limit,
+            blocked_by,
+        })
+    }
+}

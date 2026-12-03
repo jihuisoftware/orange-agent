@@ -25,7 +25,9 @@ def main():
     parser.add_argument("--bin-directory",type=Path,help="Source-built binaries; default uses the verified package for this checkout")
     parser.add_argument("--web-repo",type=Path,help="Exercise the independent built Web client with Chrome")
     parser.add_argument("--static-site",type=Path,help="Verified extracted site for the browser run")
+    parser.add_argument("--execution-capacity",action="store_true",help="Require the submitter's actual quota view and loss of access in Chrome")
     args=parser.parse_args()
+    if args.execution_capacity and not args.web_repo:parser.error("--execution-capacity requires --web-repo")
     if args.static_site and not args.web_repo:parser.error("--static-site requires --web-repo")
     browser={}
     if args.web_repo:
@@ -44,11 +46,14 @@ def main():
             assert hashlib.sha256(local).hexdigest()==entry["sha256"]
             published=json.loads((ROOT/entry["source"]).read_bytes());client=json.loads(local)
             if filename.endswith("schema.json"):
-                for name in ("JobAttemptHistory","JobAttemptSummary"):
+                for name in (("JobAttemptHistory","JobAttemptSummary","JobExecutionCapacity") if args.execution_capacity else ("JobAttemptHistory","JobAttemptSummary")):
                     assert published["$defs"][name]==client["$defs"][name]
             else:
                 operation="/api/v1/owners/{owner}/jobs/{job}/attempts"
                 assert published["paths"][operation]==client["paths"][operation]
+                if args.execution_capacity:
+                    capacity="/api/v1/owners/{owner}/jobs/{job}/execution-capacity"
+                    assert published["paths"][capacity]==client["paths"][capacity]
         if not args.static_site:
             subprocess.run([node,web/"scripts/check.mjs"],cwd=web,env=package_env,check=True)
         site=(args.static_site or (web/"apps/web/dist")).resolve(strict=True)
@@ -76,6 +81,11 @@ def main():
         if browser:
             markers=[json.loads(line[line.index('{"owned_attempt_rows"'):]) for line in result.stdout.splitlines() if '{"owned_attempt_rows"' in line]
             assert markers==[dict(owned_attempt_rows=3,index_sha256=index_sha,visible_retry_times=2,after_reload=3,live_resets=2,personal_empty=True,foreign_job_denied=True,revoked_rows=0,external_origins=0)]
+            if args.execution_capacity:
+                marker='{"execution_capacity_scope"'
+                observed=[json.loads(line[line.index(marker):]) for line in result.stdout.splitlines() if marker in line]
+                assert observed==[dict(execution_capacity_scope="original_submitter",blocked_user=True,reopened=True,denied_foreign=True,hidden_after_revocation=True,index_sha256=index_sha)]
+
         if not re.search(r"^test "+re.escape(CASE)+r" \.\.\. (?:\{[^\n]*\}\n)*ok$",result.stdout,re.M) or "test result: ok. 1 passed; 0 failed" not in result.stdout:
             raise ValueError("Required live history case missing")
     print("PASS ordered real Worker attempts, original submitter, content minimization, deletion and revocation",flush=True)

@@ -139,6 +139,10 @@ pub fn build_router(
             get(job_placement),
         )
         .route(
+            "/api/v1/owners/{owner}/jobs/{job}/execution-capacity",
+            get(job_execution_capacity),
+        )
+        .route(
             "/api/v1/owners/{owner}/jobs/{job}/attempts",
             get(job_attempts),
         )
@@ -863,6 +867,19 @@ async fn job_placement(
     let (owner, job) = owned_job_path(&owner, &job, query)?;
     Ok(private(
         Json(api.store.job_placement(&actor, owner, job).await?).into_response(),
+    ))
+}
+
+async fn job_execution_capacity(
+    State(api): State<Api>,
+    Path((owner, job)): Path<(String, String)>,
+    headers: HeaderMap,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    let (owner, job) = owned_job_path(&owner, &job, query)?;
+    Ok(private(
+        Json(api.store.execution_capacity(&actor, owner, job).await?).into_response(),
     ))
 }
 
