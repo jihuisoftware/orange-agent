@@ -1,5 +1,7 @@
 #[path = "accounts.rs"]
 mod accounts;
+#[path = "budget_closures.rs"]
+mod budget_closures;
 #[path = "cloud_approvals.rs"]
 mod cloud_approvals;
 #[path = "cloud_runs.rs"]
@@ -305,6 +307,10 @@ pub fn router(identity: UserIdentity) -> Router {
             get(accounts::budgets).post(accounts::create_budget),
         )
         .route("/api/v1/account/budgets/{root}", get(accounts::budget))
+        .route(
+            "/api/v1/owners/{owner}/budgets/{root}/closure",
+            get(budget_closures::status).post(budget_closures::close),
+        )
         .route(
             "/api/v1/organizations",
             get(organizations).post(create_organization),

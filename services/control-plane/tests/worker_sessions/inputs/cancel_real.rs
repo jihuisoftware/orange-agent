@@ -28,6 +28,38 @@ async fn cancel_http(c: &Case, key: &str) -> orange_protocol::JobView {
     )
     .expect("JobView")
 }
+async fn close_original_budget(c: &Case) {
+    let app = orange_control_plane::auth::routes::router(c.f.identity.clone());
+    let mut req = axum::http::Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/owners/{}/budgets/{}/closure",
+            c.f.owner, c.budget
+        ))
+        .body(axum::body::Body::from(r#"{"reason":"cancelled"}"#))
+        .expect("root request");
+    *req.headers_mut() = c.f.headers.clone();
+    req.headers_mut()
+        .insert("content-type", "application/json".parse().unwrap());
+    req.headers_mut().insert(
+        "idempotency-key",
+        "root-idempotent-cpu-stop".parse().unwrap(),
+    );
+    let response = app.oneshot(req).await.expect("root close");
+    assert_eq!(response.status(), 200);
+}
+
+async fn assert_closed_root(c: &Case, spent: i64) {
+    let row: (String, i64, i64) = sqlx::query_as(
+        "SELECT state,spent,reserved FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2",
+    )
+    .bind(&c.budget)
+    .bind(&c.f.owner)
+    .fetch_one(c.f.d.store.pool())
+    .await
+    .expect("original root state");
+    assert_eq!(row, ("closed".into(), spent, 0));
+}
 #[tokio::test]
 async fn actual_user_cancel_stops_model_then_releases_once_and_does_not_replay() {
     let mut c = setup_priced("client-de").await;
@@ -63,10 +95,23 @@ async fn actual_user_cancel_stops_model_then_releases_once_and_does_not_replay()
     })
     .await
     .expect("actual model is running");
-    let requested = cancel_http(&c, "original-user-cancel").await;
-    assert_eq!(requested.execution_state, "cancelling");
-    assert_eq!(requested.settlement_state, "pending");
-    assert!(requested.charge.is_none());
+    let close_root = std::env::var_os("ORANGE_BUDGET_CLOSE_MODEL").is_some();
+    if close_root {
+        close_original_budget(&c).await;
+        assert_eq!(
+            c.f.d
+                .store
+                .maintain_budget_closures(32)
+                .await
+                .expect("process original root stop"),
+            (1, 0)
+        );
+    } else {
+        let requested = cancel_http(&c, "original-user-cancel").await;
+        assert_eq!(requested.execution_state, "cancelling");
+        assert_eq!(requested.settlement_state, "pending");
+        assert!(requested.charge.is_none());
+    }
     host::event(&mut events, "cloud_cleanup_confirmed").await;
     host::stopped(root.path());
     let terminal = cancel_http(&c, "original-user-cancel").await;
@@ -82,6 +127,10 @@ async fn actual_user_cancel_stops_model_then_releases_once_and_does_not_replay()
             .await
             .expect("wallet");
     assert_eq!(wallet, (1000, 0));
+    if close_root {
+        assert_closed_root(&c, 0).await;
+        println!("actual_budget_cancel: supervised_cpu_exit=true original_release=1 charge=0");
+    }
     host::terminate(&mut child).await;
     let original = std::fs::read(root.path().join("model/process.json")).expect("record");
     let (mut child, mut events) = host::start(&path);
@@ -136,6 +185,11 @@ async fn late_user_cancel_preserves_delivered_result_and_original_settlement() {
             .await
             .expect("still authorized original output");
     assert_eq!(result.state, "available");
+    if std::env::var_os("ORANGE_BUDGET_CLOSE_MODEL").is_some() {
+        close_original_budget(&c).await;
+        assert_closed_root(&c, charge).await;
+        println!("actual_paid_budget_closed: original_posted_charge={charge} retained_output=true");
+    }
     host::terminate(&mut child).await;
     server.stop().await;
     c.f.objects.drain().await.expect("drain");

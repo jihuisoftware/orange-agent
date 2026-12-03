@@ -296,6 +296,8 @@ async fn serve(
             tokio::select! {_=model_stop.changed()=>break,_=tick.tick()=>{
                 let result=tokio::select!{_=model_stop.changed()=>break,result=routes::reconcile_cloud_models(model_store.pool())=>result};
                 if result.is_err(){eprintln!("Cloud model reconciliation deferred");}
+                let retirement=tokio::select!{_=model_stop.changed()=>break,result=model_store.maintain_budget_closures(32)=>result};
+                if !matches!(retirement,Ok((_,0))){eprintln!("Budget job stops remain pending");}
             }}
         }
     });

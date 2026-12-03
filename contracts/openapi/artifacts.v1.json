@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange private artifact API",
-    "version": "0.1.14",
+    "version": "0.1.15",
     "description": "Current user sessions and independent artifact/source content ACLs. Includes committed Worker response references. Model execution success does not imply settlement or resource cleanup. Native usage is never a billing grant."
   },
   "paths": {
@@ -570,7 +570,7 @@
             }
           },
           "409": {
-            "description": "PERIOD_BUDGET_EXCEEDED indicates the original UTC organization period has insufficient budget for this new reservation. The job, hold and new accounting events roll back.",
+            "description": "PERIOD_BUDGET_EXCEEDED indicates the original UTC organization period has insufficient budget for this new reservation. The job, hold and new accounting events roll back. BUDGET_CLOSING rejects new reservations on a closing or closed root.",
             "content": {
               "application/json": {
                 "schema": {

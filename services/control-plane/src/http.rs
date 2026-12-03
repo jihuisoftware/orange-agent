@@ -305,6 +305,7 @@ impl HttpError {
                 "query_original",
             ),
             StoreError::PeriodBudget => (StatusCode::CONFLICT, "PERIOD_BUDGET_EXCEEDED", "never"),
+            StoreError::BudgetClosing => (StatusCode::CONFLICT, "BUDGET_CLOSING", "never"),
             StoreError::Budget => (StatusCode::CONFLICT, "BUDGET_EXCEEDED", "never"),
             StoreError::Balance => (StatusCode::CONFLICT, "INSUFFICIENT_BALANCE", "never"),
             StoreError::QuoteExpired => (StatusCode::CONFLICT, "QUOTE_EXPIRED", "never"),

@@ -1,3 +1,4 @@
+mod budget_closure;
 pub(crate) mod development_target;
 mod queue_expiry;
 mod user_account;
@@ -23,6 +24,7 @@ pub enum StoreError {
     PlacementChanged,
     QuoteModalityMismatch,
     SpendingPaused,
+    BudgetClosing,
     OpenJobLimit,
     PeriodBudget,
     InvalidTransition,
@@ -59,6 +61,7 @@ impl From<sqlx::Error> for StoreError {
             .as_deref()
         {
             Some("23505" | "OA086") => Self::Conflict,
+            Some("OA102") => Self::BudgetClosing,
             Some("OA101") => Self::PeriodBudget,
             Some("OA095") => Self::OpenJobLimit,
             Some("OA092") => Self::PlacementChanged,
@@ -361,7 +364,10 @@ impl Store {
         let maximum = credits(quote.try_get("max_amount")?)?;
         let next = budget_model(&root)?
             .reserve(maximum)
-            .map_err(|_| StoreError::Budget)?;
+            .map_err(|error| match error {
+                orange_domain::DomainError::BudgetClosing => StoreError::BudgetClosing,
+                _ => StoreError::Budget,
+            })?;
         let wallet = sqlx::query("SELECT * FROM wallets WHERE owner_id=$1 FOR UPDATE")
             .bind(owner)
             .fetch_optional(&mut *tx)
@@ -874,45 +880,58 @@ pub(crate) async fn stop_cloud_job(
     for link in links {
         let owner: String = link.try_get("owner_id")?;
         let job: String = link.try_get("job_id")?;
-        let root = sqlx::query(
-            "SELECT * FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 FOR UPDATE",
-        )
-        .bind(link.try_get::<String, _>("root_budget_id")?)
-        .bind(&owner)
+        let root_id: String = link.try_get("root_budget_id")?;
+        stop_bound_job(tx, &owner, &root_id, &job, "cloud.run.stop-model.v1", run).await?;
+    }
+    Ok(())
+}
+
+async fn stop_bound_job(
+    tx: &mut Transaction<'_, Postgres>,
+    owner: &str,
+    root_id: &str,
+    job: &str,
+    operation: &str,
+    subject: &str,
+) -> Result<(), StoreError> {
+    let root = sqlx::query(
+        "SELECT * FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 FOR UPDATE",
+    )
+    .bind(root_id)
+    .bind(owner)
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query("SELECT owner_id FROM wallets WHERE owner_id=$1 FOR UPDATE")
+        .bind(owner)
         .fetch_one(&mut **tx)
         .await?;
-        sqlx::query("SELECT owner_id FROM wallets WHERE owner_id=$1 FOR UPDATE")
-            .bind(&owner)
-            .fetch_one(&mut **tx)
-            .await?;
-        let row = sqlx::query("SELECT job_id,root_budget_id,invocation_id,execution_state,settlement_state,reserved,charge,owner_id,held_gift,held_earned,held_purchased FROM jobs WHERE job_id=$1 AND owner_id=$2 FOR UPDATE")
-            .bind(&job)
-            .bind(&owner)
-            .fetch_one(&mut **tx)
-            .await?;
-        let state: String = row.try_get("execution_state")?;
-        match state.as_str() {
-            "queued" => {
-                queue_expiry::release_queue(tx, &root, &row, queue_expiry::QueueEnd::Cancelled)
-                    .await?;
-            }
-            "running" => {
-                if row.try_get::<String, _>("settlement_state")? != "pending" {
-                    return Err(StoreError::InvalidTransition);
-                }
-                let digest = request_digest("cloud.run.stop-model.v1", &(run, &job))
-                    .map_err(|_| StoreError::Invalid)?;
-                let changed=sqlx::query("UPDATE jobs SET execution_state='cancelling' WHERE job_id=$1 AND execution_state='running' AND settlement_state='pending'")
-                .bind(&job).execute(&mut **tx).await?;
-                if changed.rows_affected() != 1 {
-                    return Err(StoreError::Conflict);
-                }
-                emit(tx, &owner, &job, "job.cancel_requested", &digest).await?;
-            }
-            // Existing terminal, cancelling or uncertain facts retain their original
-            // accounting, retention and device-cleanup responsibilities.
-            _ => {}
+    let row = sqlx::query("SELECT job_id,root_budget_id,invocation_id,execution_state,settlement_state,reserved,charge,owner_id,held_gift,held_earned,held_purchased FROM jobs WHERE job_id=$1 AND owner_id=$2 AND root_budget_id=$3 FOR UPDATE")
+        .bind(job)
+        .bind(owner)
+        .bind(root_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    let state: String = row.try_get("execution_state")?;
+    match state.as_str() {
+        "queued" => {
+            queue_expiry::release_queue(tx, &root, &row, queue_expiry::QueueEnd::Cancelled).await?;
         }
+        "running" => {
+            if row.try_get::<String, _>("settlement_state")? != "pending" {
+                return Err(StoreError::InvalidTransition);
+            }
+            let digest =
+                request_digest(operation, &(subject, job)).map_err(|_| StoreError::Invalid)?;
+            let changed=sqlx::query("UPDATE jobs SET execution_state='cancelling' WHERE job_id=$1 AND execution_state='running' AND settlement_state='pending'")
+            .bind(job).execute(&mut **tx).await?;
+            if changed.rows_affected() != 1 {
+                return Err(StoreError::Conflict);
+            }
+            emit(tx, owner, job, "job.cancel_requested", &digest).await?;
+        }
+        // Existing terminal, cancelling or uncertain facts retain their original
+        // accounting, retention and device-cleanup responsibilities.
+        _ => {}
     }
     Ok(())
 }

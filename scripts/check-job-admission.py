@@ -36,9 +36,13 @@ def main():
     cli.add_argument("--usage-web",type=Path)
     cli.add_argument("--static-site",type=Path)
     cli.add_argument("--period-cap",action="store_true",help="Verify original-month reservations and concurrent budget ceilings")
+    cli.add_argument("--close-budgets",action="store_true")
+    cli.add_argument("--closure-web",type=Path)
     args=cli.parse_args()
+    if args.closure_web and (not args.close_budgets or args.usage_web):cli.error("Select a closing budget browser fixture with --close-budgets")
+
     if args.period_cap:args.usage_month=True
-    if args.usage_web and not args.usage_month or args.static_site and not args.usage_web:
+    if args.usage_web and not args.usage_month or args.static_site and not (args.usage_web or args.closure_web):
         cli.error("The optional browser needs --usage-month and a Web source")
     if args.usage_web:
         web=args.usage_web.resolve(strict=True);site=(args.static_site or web/"apps/web/dist").resolve(strict=True)
@@ -176,9 +180,21 @@ def main():
             assert submit(*mixed[1-i])[0]==429 and facts(waiting)==starts[1-i]
             inventory()
             if args.usage_month:month.incomplete()
+            if args.close_budgets:
+                from budget_close_acceptance import BudgetCloseCase
+                closing=BudgetCloseCase(sql,request,session,roots,order,(a,b,c))
+                closing.start(api1,api2,old)
             # A pre-95 writer is fenced by SQLx migration compatibility at startup.
             out=subprocess.run([previous/"orange-user-api","--migrate-development"],env=env,capture_output=True,timeout=20)
             assert out.returncode!=0
+        if args.close_budgets:
+            with listening(current/"orange-user-api",envs[1],"User API") as restarted:
+                closing.restarted(restarted)
+                if args.closure_web:
+                    web=args.closure_web.resolve(strict=True);site=(args.static_site or web/"apps/web/dist").resolve(strict=True)
+                    for local,source in [("account.schema.json","json-schema/account.schema.json"),("account.openapi.json","openapi/account.v1.json")]:
+                        assert (web/"docs/contracts"/local).read_bytes()==(ROOT/"contracts"/source).read_bytes()
+                    closing.browser(web,site,restarted,session)
     print(json.dumps(dict(historical_schema=94,admission_schema=95,backfilled_open=3,original_held=21,
         owner_race_winners=1,user_race_winners=1,zero_cost_limited=True,pending_settlement_counts=True,
         replay_duplicated_holds=0,unrelated_buyer_admitted=True,live_old_overflow_denied=True,old_writer_refused=True)),flush=True)

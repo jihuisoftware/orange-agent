@@ -435,6 +435,7 @@ impl From<ArtifactError> for Error {
             }
             ArtifactError::PeriodBudget => Self(StatusCode::CONFLICT, "PERIOD_BUDGET_EXCEEDED"),
             ArtifactError::OpenJobLimit => Self(StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT"),
+            ArtifactError::BudgetClosing => Self(StatusCode::CONFLICT, "BUDGET_CLOSING"),
             ArtifactError::Budget => Self(StatusCode::CONFLICT, "BUDGET_EXCEEDED"),
             ArtifactError::Database(ref e)
                 if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA086") =>
@@ -818,6 +819,9 @@ async fn submit_job(
         .map_err(|e| match e {
             crate::store::StoreError::PeriodBudget => {
                 Error(StatusCode::CONFLICT, "PERIOD_BUDGET_EXCEEDED")
+            }
+            crate::store::StoreError::BudgetClosing => {
+                Error(StatusCode::CONFLICT, "BUDGET_CLOSING")
             }
             crate::store::StoreError::OpenJobLimit => {
                 Error(StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT")

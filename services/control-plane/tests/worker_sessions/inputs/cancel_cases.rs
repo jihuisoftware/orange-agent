@@ -576,3 +576,94 @@ async fn cancellation_retries_only_confirmed_rollbacks_and_releases_once() {
     .expect("remove test fault");
     f.objects.drain().await.expect("drain");
 }
+
+#[cfg(feature = "budget-closure-tests")]
+#[tokio::test]
+async fn root_closure_survives_restart_until_original_worker_cleanup() {
+    let (f, server, control, cleanup) =
+        super::cleanup_cases::setup_cleanup("client-budget-root-close", true).await;
+    let pool = f.d.store.pool();
+    let root: String = sqlx::query_scalar("SELECT root_budget_id FROM jobs WHERE job_id=$1")
+        .bind(&f.job)
+        .fetch_one(pool)
+        .await
+        .expect("root");
+    let path = format!("/api/v1/owners/{}/budgets/{root}/closure", f.owner);
+    let app = orange_control_plane::auth::routes::router(f.identity.clone());
+    let call = |method: &'static str| {
+        let mut req = axum::http::Request::builder()
+            .method(method)
+            .uri(&path)
+            .body(axum::body::Body::from(if method == "POST" {
+                r#"{"reason":"cancelled"}"#
+            } else {
+                ""
+            }))
+            .expect("request");
+        *req.headers_mut() = f.headers.clone();
+        req.headers_mut()
+            .insert("idempotency-key", "close-attempt".parse().unwrap());
+        req.headers_mut()
+            .insert("content-type", "application/json".parse().unwrap());
+        let service = app.clone();
+        async move {
+            let response = service.oneshot(req).await.expect("budget route");
+            assert_eq!(response.status(), 200);
+            serde_json::from_slice::<serde_json::Value>(
+                &axum::body::to_bytes(response.into_body(), 8192)
+                    .await
+                    .expect("body"),
+            )
+            .expect("JSON")
+        }
+    };
+    let accepted = call("POST").await;
+    let closing = call("GET").await;
+    assert_eq!(closing["closure_id"], accepted["closure_id"]);
+    assert_eq!(closing["state"], "closing");
+    assert_eq!(closing["open_jobs"], "1");
+    assert_eq!(closing["reserved"], "100");
+    let replacement = orange_control_plane::store::Store::from_pool(pool.clone());
+    assert_eq!(
+        replacement
+            .maintain_budget_closures(32)
+            .await
+            .expect("restart and consume original stop"),
+        (1, 0)
+    );
+    assert_eq!(
+        replacement
+            .maintain_budget_closures(32)
+            .await
+            .expect("restart again"),
+        (0, 0)
+    );
+    assert_eq!(call("POST").await, accepted);
+    assert_eq!(call("GET").await, closing);
+    let before:(String,String)=sqlx::query_as("SELECT j.execution_state,a.state FROM jobs j JOIN worker_execution_attempts a USING(job_id) WHERE j.job_id=$1")
+        .bind(&f.job).fetch_one(pool).await.expect("unsettled execution");
+    assert_eq!(before, ("cancelling".into(), "started".into()));
+    assert_eq!(balance(&f).await, (900, 100));
+    let events:i64=sqlx::query_scalar("SELECT count(*) FROM durable_events e JOIN event_streams s USING(stream_id) WHERE s.owner_id=$1 AND s.entity_id=$2 AND e.event_type='job.cancel_requested'")
+        .bind(&f.owner).bind(&f.job).fetch_one(pool).await.expect("single durable stop event");
+    assert_eq!(events, 1);
+    let mut raw = server
+        .client(Some(&f.d.certificate))
+        .await
+        .expect("original TLS identity");
+    raw.confirm_cpu_cleanup(cleanup)
+        .await
+        .expect("independent authenticated cleanup receipt");
+    let closed = call("GET").await;
+    assert_eq!(closed["state"], "closed");
+    assert_eq!(closed["reserved"], "0");
+    assert_eq!(closed["open_jobs"], "0");
+    assert_eq!(balance(&f).await, (1000, 0));
+    assert_eq!(call("POST").await, accepted);
+    control.close();
+    server.stop().await;
+    f.objects.drain().await.expect("drain");
+    println!(
+        "budget_root_closure: retained=100 stop_events_issued_once=true authenticated_cleanup=true released=100"
+    );
+}

@@ -174,6 +174,7 @@ impl ArtifactStore {
             .await
             .map_err(|e| match e {
                 crate::store::StoreError::PeriodBudget => ArtifactError::PeriodBudget,
+                crate::store::StoreError::BudgetClosing => ArtifactError::BudgetClosing,
                 crate::store::StoreError::OpenJobLimit => ArtifactError::OpenJobLimit,
                 crate::store::StoreError::Budget | crate::store::StoreError::Balance => {
                     ArtifactError::Budget
