@@ -12,14 +12,15 @@ exerciseCheckpointPanel(
   String handle,
   WorkspaceView grant,
   AgentRunView initial,
-  String sentinel,
-) async {
+  String sentinel, {
+  ModelConnectionView? connection,
+}) async {
   final controller = AgentController(
     NativeAgentCommands(handle),
     serviceDirectory: () async =>
         throw StateError('Use the actual managed connection'),
   );
-  controller.model = await currentModelConnection(handle: handle);
+  controller.model = connection ?? await currentModelConnection(handle: handle);
   await controller.load(initial.runId);
   Future<void> until(bool Function() condition, String label) async {
     final deadline = DateTime.now().add(const Duration(seconds: 90));
@@ -194,7 +195,10 @@ exerciseCheckpointPanel(
       'readOnce': true,
       'staleParentRejected': true,
     });
-    debugPrint('DESKTOP_CHECKPOINT_MODEL $report');
+    final kind = connection == null
+        ? 'DESKTOP_CHECKPOINT_MODEL'
+        : 'DESKTOP_CHECKPOINT_PROTOCOL_PANEL';
+    debugPrint('$kind $report');
     return (run: controller.view!, approvals: 1, head: completed.checkpointId);
   } finally {
     await tester.pumpWidget(const SizedBox.shrink());

@@ -112,15 +112,10 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
       if (_live(epoch)) {
         setState(() {
           _message = describeAgentError(e);
+          _head = null;
           if (e is api.BridgeError &&
-              {
-                'CHECKPOINT_HEAD_CHANGED',
-                'CHECKPOINT_STATE_CHANGED',
-                'CHECKPOINT_ACCESS_REVOKED',
-                'CHECKPOINT_INCOMPATIBLE',
-              }.contains(e.code)) {
+              e.code != 'CHECKPOINT_STORAGE_UNAVAILABLE') {
             _loaded = false;
-            _head = null;
             _request = null;
             _parent = null;
             _revision = null;
@@ -155,7 +150,8 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
       },
       children: [
         if (_working) const LinearProgressIndicator(),
-        if (_loaded && head == null) const Text('此会话还没有保存检查点。'),
+        if (_loaded && head == null && _request == null)
+          const Text('此会话还没有保存检查点。'),
         if (head != null) ...[
           SelectableText('检查点 ${head.checkpointId}'),
           if (head.parentCheckpointId case final parent?)

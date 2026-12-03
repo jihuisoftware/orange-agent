@@ -13,6 +13,53 @@ import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/main.dart';
 
+Future<void> checkpointServiceFacts(
+  String handle,
+  Directory data,
+  String stage,
+) async {
+  if (!const bool.fromEnvironment('ORANGE_CHECKPOINT_UI')) return;
+  final facts = <String, Object?>{'stage': stage};
+  try {
+    final service = await inspectModelService(handle: handle);
+    facts['phase'] = service.phase;
+    facts['failure'] = service.failure;
+  } on BridgeError catch (e) {
+    facts['status_error'] = e.code;
+  }
+  for (final name in ['process', 'failure']) {
+    final file = File('${data.path}/m/$name.json');
+    if (!await file.exists()) continue;
+    try {
+      final record =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final allowed = name == 'process'
+          ? ['phase']
+          : [
+              'cause',
+              'helper_classification',
+              'helper_exit_code',
+              'helper_exit_signal',
+              'backend_phase',
+            ];
+      for (final key in allowed) {
+        final value = record[key];
+        if (value is int ||
+            value is bool ||
+            value is String &&
+                RegExp(r'^[a-zA-Z0-9_]{1,96}$').hasMatch(value)) {
+          facts['${name}_$key'] = value;
+        }
+      }
+    } on FormatException {
+      facts['${name}_read'] = 'invalid';
+    } on FileSystemException {
+      facts['${name}_read'] = 'unavailable';
+    }
+  }
+  debugPrint('CHECKPOINT_SERVICE ${jsonEncode(facts)}');
+}
+
 Future<HostView> reopen(String root) async {
   for (var i = 0; i < 100; i++) {
     try {
@@ -327,17 +374,34 @@ void main() {
             ),
           ),
         );
+        await checkpointServiceFacts(
+          host.handle,
+          data,
+          'after_wrong_instance_denial',
+        );
         final grant = await authorizeWorkspace(
           handle: host.handle,
           requestId: 'managed-workspace',
           selectedDirectory: workspace.path,
         );
-        var run = await startRun(
-          handle: host.handle,
-          workspaceId: grant.workspaceId,
-          requestId: 'managed-run',
-          prompt: 'Use read_file to read proof.txt with the relative path proof.txt. Do not guess its content. After the tool result is returned answer with the exact file text.',
-        );
+        var run =
+            await startRun(
+              handle: host.handle,
+              workspaceId: grant.workspaceId,
+              requestId: 'managed-run',
+              prompt: 'Use read_file to read proof.txt with the relative path proof.txt. Do not guess its content. After the tool result is returned answer with the exact file text.',
+            ).onError<BridgeError>((error, stack) async {
+              await checkpointServiceFacts(
+                host.handle,
+                data,
+                'start_run_refused',
+              );
+              Error.throwWithStackTrace(
+                StateError('Actual managed start rejected: ${error.code}'),
+                stack,
+              );
+            });
+        await checkpointServiceFacts(host.handle, data, 'run_created');
         var approvals = 0;
         String? savedHead;
         if (const bool.fromEnvironment('ORANGE_CHECKPOINT_UI')) {

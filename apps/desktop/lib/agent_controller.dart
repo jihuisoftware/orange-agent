@@ -1210,6 +1210,8 @@ String describeAgentError(Object error) {
     'CHECKPOINT_HEAD_CHANGED' ||
     'CHECKPOINT_STATE_CHANGED' => '运行或检查点已经变化，请重新核对。',
     'CHECKPOINT_RECONCILIATION_REQUIRED' => '原操作的结果尚待核对。',
+    'CHECKPOINT_STORAGE_UNAVAILABLE' => '检查点读写结果尚未确认，请核对原请求。',
+    'CHECKPOINT_INVALID' => '检查点编号无效，请重新核对。',
     'CHECKPOINT_ACCESS_REVOKED' => '此检查点的访问权限已失效。',
     'CHECKPOINT_INCOMPATIBLE' => '检查点格式、模板或记录链不兼容。',
     'SKILL_ACTIVATION_CHANGED' => '所选模板已停用或启用修订已变化。请核对原运行，再选择当前模板版本。',
