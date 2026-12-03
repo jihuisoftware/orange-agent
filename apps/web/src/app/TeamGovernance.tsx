@@ -1,3 +1,4 @@
+import BudgetClosurePanel from './BudgetClosurePanel';
 import {TeamComputeUsage} from './TeamComputeUsage';
 import UploadCapacityPanel from './UploadCapacityPanel';
 import {useEffect,useRef,useState} from 'react';
@@ -103,9 +104,10 @@ function Team({org,session}:{org:string;session:UserSession}){
        <label>额度受益成员 <select aria-label="额度受益成员" value={beneficiary} onChange={e=>setBeneficiary(e.target.value)}><option value="">选择成员</option>{roster.data.filter(m=>['owner','admin','member'].includes(m.role)).map(m=><option key={m.user_id}>{m.user_id}</option>)}</select></label>
        <label>成员额度（微积分）<Input value={limit} onChange={e=>setLimit(e.target.value)}/></label>
        <Button disabled={w.disabled||!beneficiary||!amount(limit)} onClick={()=>{const id=crypto.randomUUID();void w.submit({op:'allocate',org,key:id,body:{budget_id:id,member_id:beneficiary,limit,expected_policy_version:protectedPolicy.version}});}}>分配团队额度</Button></>}
-     {budgets.error?<p>当前无法读取成员预算。</p>:budgets.data?.data.map(b=><div key={b.root_budget_id}><p>预算 <Typography.Text copyable>{b.root_budget_id}</Typography.Text></p>
+     {budgets.error?<p>当前无法读取成员预算。</p>:budgets.data?.data.map(b=><div key={b.root_budget_id} data-budget-id={b.root_budget_id}><p>预算 <Typography.Text copyable>{b.root_budget_id}</Typography.Text></p>
        <p>额度 {b.limit} · 已消费 {b.spent} · 已冻结 {b.reserved} 微积分 · {b.allow_submit?'允许提交':'授权已关闭'}</p>
        {b.allow_submit&&b.member_id===session.user_id&&b.state==='active'&&<p><Link to={'/organizations/'+encodeURIComponent(org)+'/budgets/'+encodeURIComponent(b.root_budget_id)+'/audio'}>使用这笔团队预算转写</Link> · <Link to={'/organizations/'+encodeURIComponent(org)+'/budgets/'+encodeURIComponent(b.root_budget_id)+'/text'}>使用这笔团队预算运行文本任务</Link></p>}
+       {(managed||me.role==='billing')&&<BudgetClosurePanel session={session} owner={org} root={b.root_budget_id} canClose={managed} invalidate={()=>{void q.refetch();}}/>}
        {managed&&<BudgetEdit key={b.root_budget_id+':'+b.version} b={b} submit={w.submit} disabled={w.disabled}/>}</div>)}
      <Pages pages={bp} set={setBp} next={budgets.data?.next_cursor}/></Card>}
   </>;

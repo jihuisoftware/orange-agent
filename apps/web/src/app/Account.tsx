@@ -1,3 +1,4 @@
+import BudgetClosurePanel from './BudgetClosurePanel';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, Button, Card, Empty, Form, Input, Spin, Tag, Typography } from 'antd';
@@ -70,9 +71,10 @@ export default function Account({ session, invalidate }: { session: UserSession;
     <div className="organization-layout"><section aria-label="个人预算列表">
       <h2>个人预算</h2>
       {budgets.error ? <Alert type="warning" showIcon title="暂时无法读取预算" /> : budgets.isPending ? <Spin /> : budgets.data && <>
-        {!budgets.data.data.length ? <Card><Empty description="还没有个人预算" /></Card> : <div className="budget-list">{budgets.data.data.map(budget => <Card key={budget.root_budget_id}>
+        {!budgets.data.data.length ? <Card><Empty description="还没有个人预算" /></Card> : <div className="budget-list">{budgets.data.data.map(budget => <Card key={budget.root_budget_id} data-budget-id={budget.root_budget_id}>
           <div className="organization-top"><Typography.Text copyable={{ text: budget.root_budget_id }}>预算 {budget.root_budget_id.slice(0, 8)}</Typography.Text><Tag>{labels[budget.status]}</Tag></div>
           <div className="budget-values"><span>上限 <b>{formatCredits(budget.limit)}</b></span><span>已消费 <b>{formatCredits(budget.spent)}</b></span><span>已预留 <b>{formatCredits(budget.reserved)}</b></span></div>
+          <BudgetClosurePanel session={session} owner={session.personal_owner_id} root={budget.root_budget_id} canClose invalidate={invalidate}/>
         </Card>)}</div>}
         <div className="pagination"><Button disabled={!history.length || budgets.isFetching} onClick={() => { const next = [...history]; setCursor(next.pop()); setHistory(next); }}>上一页</Button><span>本页 {budgets.data.data.length} 项</span><Button disabled={!budgets.data.next_cursor || budgets.isFetching} onClick={() => { setHistory([...history, cursor]); setCursor(budgets.data?.next_cursor ?? undefined); }}>下一页</Button></div>
       </>}

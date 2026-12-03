@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange hosted Agent development control plane",
-    "version": "0.5.4",
+    "version": "0.5.5",
     "description": "Reservations require a current platform Host, active owner budget and an available personal text input. A queued Run has not executed a model or tool. Workspace lease, Run execution and accounting are distinct."
   },
   "paths": {
@@ -604,7 +604,7 @@
             }
           },
           "409": {
-            "description": "PERIOD_BUDGET_EXCEEDED indicates the original UTC organization period has insufficient budget for this new reservation. The job, hold and new accounting events roll back.",
+            "description": "PERIOD_BUDGET_EXCEEDED indicates the original UTC organization period has insufficient budget for this new reservation. The job, hold and new accounting events roll back. BUDGET_CLOSING rejects new reservations on a closing or closed root.",
             "content": {
               "application/json": {
                 "schema": {

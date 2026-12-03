@@ -1,6 +1,8 @@
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import schema from '../../../../docs/contracts/account.schema.json' with { type: 'json' };
 export interface Budget { root_budget_id: string; scope_id: string; limit: string; spent: string; reserved: string; status: 'active' | 'closing' | 'closed' }
+export interface ClosureReceipt {owner_id:string;root_budget_id:string;closure_id:string;reason:'cancelled'}
+export interface ClosureStatus {owner_id:string;root_budget_id:string;closure_id:string|null;reason:'cancelled'|null;state:Budget['status'];spent:string;reserved:string;open_jobs:string}
 export interface CreateBudget { scope_id: string; limit: string }
 export interface Wallet { user_id: string; owner_id: string; gift: string; earned: string; purchased: string; reserved_gift: string; reserved_earned: string; reserved_purchased: string; pending_earned: string }
 export interface ProviderIncome {job_id:string;units:string;eligible_unix:string;state:'pending'|'review'|'available'}
@@ -14,6 +16,8 @@ export interface KeyDetails {
 export interface KeyPage {data:KeyDetails[];next_cursor:string|null}
 const ajv = new Ajv2020({ strict: false }); ajv.addSchema(schema);
 const validators = {
+  ClosureReceipt:ajv.compile<ClosureReceipt>({$ref:schema.$id+'#/$defs/BudgetClosureReceipt'}),
+  ClosureStatus:ajv.compile<ClosureStatus>({$ref:schema.$id+'#/$defs/BudgetClosureStatus'}),
   PersonalKey: ajv.compile<KeyDetails>({$ref:schema.$id+'#/$defs/PersonalKeyView'}),
   PersonalKeys: ajv.compile<KeyPage>({$ref:schema.$id+'#/$defs/PersonalKeyPage'}),
   Wallet: ajv.compile<Wallet>({ $ref: `${schema.$id}#/$defs/WalletView` }),
@@ -22,7 +26,7 @@ const validators = {
   IncomePage: ajv.compile<IncomePage>({$ref:`${schema.$id}#/$defs/ProviderIncomeList`}),
   BudgetPage: ajv.compile<BudgetPage>({ $ref: `${schema.$id}#/$defs/PersonalBudgetList` }),
 };
-type Values = { PersonalKey:KeyDetails; PersonalKeys:KeyPage; IncomePage:IncomePage; Wallet: Wallet; Budget: Budget; CreateBudget: CreateBudget; BudgetPage: BudgetPage };
+type Values = { ClosureStatus:ClosureStatus; ClosureReceipt:ClosureReceipt; PersonalKey:KeyDetails; PersonalKeys:KeyPage; IncomePage:IncomePage; Wallet: Wallet; Budget: Budget; CreateBudget: CreateBudget; BudgetPage: BudgetPage };
 const maximum = 9223372036854775807n;
 const amounts = new Set(['units','gift', 'earned', 'purchased', 'reserved_gift', 'reserved_earned', 'reserved_purchased', 'pending_earned', 'limit', 'spent', 'reserved']);
 export function decodeAccount<K extends keyof Values>(kind: K, value: unknown): Values[K] {

@@ -8,6 +8,11 @@ export function uploadIntentRateNotice(error:unknown):string|undefined {
     return '新建上传申请过于频繁。请至少等待 5 秒，使用同一上传编号和原文件重试。';
   }
 }
+function closurePath(owner:string,root:string){
+  const id=/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+  if(!id.test(owner)||!id.test(root))throw Error('INVALID_BUDGET_ID');
+  return '/api/v1/owners/'+encodeURIComponent(owner)+'/budgets/'+encodeURIComponent(root)+'/closure';
+}
 export class UserClient {
   constructor(protected readonly fetcher: typeof fetch = (input, init) => globalThis.fetch(input, init)) {}
   protected rejection(status:number,body:unknown):ApiFailure{
@@ -70,6 +75,19 @@ export class UserClient {
     const result = decodeAccount('BudgetPage', await this.call(`/api/v1/account/budgets?${params}`, { signal }));
     if (result.user_id !== session.user_id || result.owner_id !== session.personal_owner_id) throw new ApiFailure(403, 'ACTOR_MISMATCH');
     return result;
+  }
+  async budgetClosure(owner:string,root:string,signal?:AbortSignal){
+    const row=decodeAccount('ClosureStatus',await this.call(closurePath(owner,root),{signal}));
+    if(row.owner_id!==owner||row.root_budget_id!==root||(row.closure_id===null)!==(row.reason===null)||
+       (row.state==='active'&&row.closure_id!==null)||(row.state==='closed'&&(row.open_jobs!=='0'||row.reserved!=='0')))throw new ApiFailure(200,'UNCONFIRMED_CLOSURE');
+    return row;
+  }
+  async closeBudget(session:UserSession,owner:string,root:string,key:string,signal:AbortSignal){
+    if(!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(key))throw Error('INVALID_BUDGET_KEY');
+    const row=decodeAccount('ClosureReceipt',await this.call(closurePath(owner,root),{method:'POST',signal,
+      headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf_token,'Idempotency-Key':key},body:JSON.stringify({reason:'cancelled'})}));
+    if(row.owner_id!==owner||row.root_budget_id!==root)throw new ApiFailure(200,'UNCONFIRMED_CLOSURE');
+    return row;
   }
   async createBudget(session: UserSession, key: string, body: CreateBudget) {
     decodeAccount('CreateBudget', body);
