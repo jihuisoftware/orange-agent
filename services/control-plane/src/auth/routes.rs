@@ -297,6 +297,10 @@ pub fn router(identity: UserIdentity) -> Router {
             get(personal_keys::wallet),
         )
         .route(
+            "/api/v1/automation/account/budgets/{root}/closure",
+            get(personal_keys::budget_closure),
+        )
+        .route(
             "/api/v1/automation/account/budgets",
             get(personal_keys::budgets),
         )

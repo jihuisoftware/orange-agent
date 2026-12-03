@@ -50,13 +50,22 @@ pub(super) async fn status(
     if q.0.is_some() {
         return Err(TeamError::Invalid.into());
     }
+    let view = scoped_status(g.transaction(), &owner, &root).await?;
+    g.finish().await?;
+    Ok(Json(view))
+}
+
+pub(super) async fn scoped_status(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    owner: &str,
+    root: &str,
+) -> Result<Value, UserApiError> {
     let view:Value=sqlx::query_scalar("SELECT jsonb_build_object('owner_id',b.owner_id,'root_budget_id',b.root_budget_id,'state',b.state,
         'spent',b.spent::text,'reserved',b.reserved::text,'open_jobs',(SELECT count(*)::text FROM jobs j WHERE j.root_budget_id=b.root_budget_id AND job_admission_open(j.execution_state,j.settlement_state)),
         'closure_id',c.closure_id,'reason',c.reason) FROM budget_roots b LEFT JOIN budget_root_closures c USING(root_budget_id,owner_id)
         WHERE b.owner_id=$1 AND b.root_budget_id=$2")
-        .bind(&owner).bind(&root).fetch_optional(&mut **g.transaction()).await?.ok_or(UserApiError(StatusCode::NOT_FOUND,"NOT_FOUND"))?;
-    g.finish().await?;
-    Ok(Json(view))
+        .bind(owner).bind(root).fetch_optional(&mut **tx).await?.ok_or(UserApiError(StatusCode::NOT_FOUND,"NOT_FOUND"))?;
+    Ok(view)
 }
 
 pub(super) async fn close(

@@ -295,3 +295,19 @@ pub(super) async fn budgets(
     key.finish().await?;
     Ok(Json(result))
 }
+
+pub(super) async fn budget_closure(
+    State(identity): State<Arc<UserIdentity>>,
+    Path(root): Path<String>,
+    headers: HeaderMap,
+    q: axum::extract::RawQuery,
+) -> Result<Json<serde_json::Value>, UserApiError> {
+    let mut key = KeyRead::authorize(&identity, &headers, ReadScope::Budgets).await?;
+    if q.0.is_some() || !orange_protocol::valid_id(&root) {
+        return Err(AuthError::Invalid.into());
+    }
+    let view = super::budget_closures::scoped_status(&mut key.tx, &key.owner, &root).await?;
+    let data = serde_json::json!({"user_id":key.user,"budget":view});
+    key.finish().await?;
+    Ok(Json(data))
+}

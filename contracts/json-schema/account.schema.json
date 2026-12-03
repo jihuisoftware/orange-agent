@@ -772,6 +772,25 @@
         "closure_id",
         "reason"
       ]
+    },
+    "PersonalBudgetClosureView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "user_id",
+        "budget"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "budget": {
+          "$ref": "#/$defs/BudgetClosureStatus"
+        }
+      }
     }
   }
 }
