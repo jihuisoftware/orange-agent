@@ -1,4 +1,6 @@
 import 'checkpoint_model_ui.dart';
+import 'local_summary_window.dart';
+import 'owned_model_fixture.dart';
 
 import 'package:orange_desktop/agent_panel.dart';
 
@@ -126,7 +128,10 @@ Future<void> confirmedCleanup(
       );
     } else {
       debugPrint(
-        'Managed fixture retained because model cleanup was not confirmed',
+        jsonEncode({
+          'managedFailureFixtures': directories.map((d) => d.path).toList(),
+          'modelStopped': false,
+        }),
       );
     }
   }
@@ -304,13 +309,14 @@ void main() {
         isTrue,
         reason: 'explicit fixed-weight acceptance payload required; never skip real inference',
       );
-      final data = await Directory.systemTemp.createTemp('om-state-');
+      final data = await managedFixtureState();
       final ipc = await Directory.systemTemp.createTemp('om');
       final workspace = await Directory.systemTemp.createTemp('om-work-');
       final sentinel = 'MANAGED_${DateTime.now().microsecondsSinceEpoch}';
       await File('${workspace.path}/proof.txt').writeAsString(sentinel);
       String? handle;
       String? activeInstance;
+      Object? primaryFailure;
       try {
         var host = await reopen(data.path);
         handle = host.handle;
@@ -456,6 +462,9 @@ void main() {
         expect(run.phase, 'completed');
         expect(run.finalText, contains(sentinel));
         expect(approvals, greaterThan(0));
+        if (const bool.fromEnvironment('ORANGE_LOCAL_SCHEDULE_UI')) {
+          await exerciseLocalSummaryWindow(tester, host.handle, grant);
+        }
         expect(
           (await stopModelService(
             handle: host.handle,
@@ -641,12 +650,25 @@ void main() {
             'modelStopped': true,
           }),
         );
+      } catch (error) {
+        primaryFailure = error;
+        debugPrint(
+          jsonEncode({
+            'managedPrimaryFailure': failureFacts(error),
+            'fixtureState': data.path,
+          }),
+        );
+        rethrow;
       } finally {
-        await confirmedCleanup(handle, [
-          data,
-          ipc,
-          workspace,
-        ], noHandleStopped: activeInstance == null);
+        await cleanupAfter(
+          primaryFailure,
+          () => confirmedCleanup(
+            handle,
+            [data, ipc, workspace],
+            noHandleStopped: activeInstance == null,
+            retainFixtures: primaryFailure != null,
+          ),
+        );
       }
     },
   );
@@ -658,13 +680,14 @@ void main() {
         'modelServiceEnvironment',
       ))!;
       final contents = environment['contentsDirectory'] as String;
-      final data = await Directory.systemTemp.createTemp('omu-state-');
+      final data = await managedFixtureState();
       final ipc = await Directory.systemTemp.createTemp('omu');
       final workspace = await Directory.systemTemp.createTemp('omu-work-');
       final sentinel = 'MANAGED_UI_${DateTime.now().microsecondsSinceEpoch}';
       await File('${workspace.path}/proof.txt').writeAsString(sentinel);
       String? handle;
       var uiCompleted = false;
+      Object? primaryFailure;
       var stage = 'setup';
       try {
         final host = await reopen(data.path);
@@ -932,6 +955,14 @@ void main() {
         );
         uiCompleted = true;
       } catch (error) {
+        primaryFailure = error;
+        debugPrint(
+          jsonEncode({
+            'managedPrimaryFailure': failureFacts(error),
+            'stage': stage,
+            'fixtureState': data.path,
+          }),
+        );
         try {
           final runs = handle == null
               ? <RunSummary>[]
@@ -999,14 +1030,22 @@ void main() {
         }
         rethrow;
       } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(platform, null);
-        await confirmedCleanup(handle, [
-          data,
-          ipc,
-          workspace,
-        ], retainFixtures: !uiCompleted);
+        try {
+          await cleanupAfter(primaryFailure, () async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+                .setMockMethodCallHandler(platform, null);
+          });
+        } finally {
+          await cleanupAfter(
+            primaryFailure,
+            () => confirmedCleanup(handle, [
+              data,
+              ipc,
+              workspace,
+            ], retainFixtures: !uiCompleted),
+          );
+        }
       }
     },
   );

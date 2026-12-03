@@ -43,7 +43,9 @@ def main():
     parser.add_argument('--live-download',action='store_true',help='Also fetch the fixed public GGUF to an empty disposable cache')
     parser.add_argument('--skills-only',action='store_true',help='Verify actual native template enablement, execution and source references')
     parser.add_argument("--checkpoint-ui",action="store_true",help="Drive saved checkpoints, stale-parent refusal and real model/tool transitions on macOS")
+    parser.add_argument("--schedule-ui",action="store_true",help="Also execute a real, explicitly enabled foreground summary across panel recreation")
     args=parser.parse_args()
+    if args.schedule_ui and not args.checkpoint_ui:parser.error("--schedule-ui requires --checkpoint-ui")
     if args.checkpoint_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"):
         parser.error("The desktop checkpoint test requires the pinned 0.5B GGUF")
     if args.checkpoint_ui and any((args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download)):
@@ -71,6 +73,7 @@ def main():
         verify_bundle(fixture)
         subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
+        if args.schedule_ui:command.append("--dart-define=ORANGE_LOCAL_SCHEDULE_UI=true")
         if args.checkpoint_ui:
             command+=['--dart-define=ORANGE_CHECKPOINT_UI=true','--plain-name','actual packaged model installs, survives idle heartbeat, fences instance stop and restores completed command history']
             result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
@@ -81,6 +84,7 @@ def main():
                 or 'CHECKPOINT_FORK_WINDOW historicalSource=true allocatedSteps=4 allocatedCalls=3 childReady=true modelCallsOnCreation=0' not in result.stdout
                 or 'DESKTOP_CHECKPOINT_REOPEN originalHead=true explicitAccess=true' not in result.stdout or 'All tests passed!' not in result.stdout):
                 raise RuntimeError("Native checkpoint lifecycle was not observed")
+            if args.schedule_ui and "DESKTOP_LOCAL_SUMMARY realTimer=true committedCalls=1 restoredPanel=true withdrawn=true" not in result.stdout:raise RuntimeError("Real desktop scheduled summary was not observed")
         elif args.skills_only:
             command[3]='integration_test/local_skills_test.dart'
             result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)

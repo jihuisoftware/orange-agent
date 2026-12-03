@@ -238,6 +238,21 @@
         "savedKnowledgeCleanupPending",
         "searchSelectedKnowledge"
       ]
+    },
+    "schedules": {
+      "classes": [
+        "DailySummaryRequest",
+        "LocalSummaryRow",
+        "LocalSummaryTick",
+        "ScheduleWorkspace"
+      ],
+      "functions": [
+        "activateLocalSummary",
+        "grantDailySummary",
+        "listLocalSummaries",
+        "tickLocalSummary",
+        "withdrawLocalSummary"
+      ]
     }
   }
 }

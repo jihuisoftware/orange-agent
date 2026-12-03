@@ -10,6 +10,7 @@ import 'api/account.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/memory.dart';
+import 'api/schedules.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -41,6 +42,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   CheckpointHistoryCursorView
   dco_decode_box_autoadd_checkpoint_history_cursor_view(dynamic raw);
+
+  @protected
+  DailySummaryRequest dco_decode_box_autoadd_daily_summary_request(dynamic raw);
 
   @protected
   ExportObservedFileView dco_decode_box_autoadd_export_observed_file_view(
@@ -86,6 +90,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ScheduleWorkspace dco_decode_box_autoadd_schedule_workspace(dynamic raw);
+
+  @protected
   TaskMemorySelection dco_decode_box_autoadd_task_memory_selection(dynamic raw);
 
   @protected
@@ -111,6 +118,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreationAccessView dco_decode_creation_access_view(dynamic raw);
+
+  @protected
+  DailySummaryRequest dco_decode_daily_summary_request(dynamic raw);
 
   @protected
   EditPreviewView dco_decode_edit_preview_view(dynamic raw);
@@ -240,6 +250,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LocalSummaryRow> dco_decode_list_local_summary_row(dynamic raw);
+
+  @protected
   List<MemoryMemberView> dco_decode_list_memory_member_view(dynamic raw);
 
   @protected
@@ -299,6 +312,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSourceReference dco_decode_local_source_reference(dynamic raw);
+
+  @protected
+  LocalSummaryRow dco_decode_local_summary_row(dynamic raw);
+
+  @protected
+  LocalSummaryTick dco_decode_local_summary_tick(dynamic raw);
 
   @protected
   MemoryAccessView dco_decode_memory_access_view(dynamic raw);
@@ -469,6 +488,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RunSummary dco_decode_run_summary(dynamic raw);
 
   @protected
+  ScheduleWorkspace dco_decode_schedule_workspace(dynamic raw);
+
+  @protected
   TaskMemoryRequirement dco_decode_task_memory_requirement(dynamic raw);
 
   @protected
@@ -522,6 +544,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   CheckpointHistoryCursorView
   sse_decode_box_autoadd_checkpoint_history_cursor_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DailySummaryRequest sse_decode_box_autoadd_daily_summary_request(
     SseDeserializer deserializer,
   );
 
@@ -587,6 +614,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ScheduleWorkspace sse_decode_box_autoadd_schedule_workspace(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TaskMemorySelection sse_decode_box_autoadd_task_memory_selection(
     SseDeserializer deserializer,
   );
@@ -614,6 +646,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreationAccessView sse_decode_creation_access_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DailySummaryRequest sse_decode_daily_summary_request(
     SseDeserializer deserializer,
   );
 
@@ -767,6 +804,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LocalSummaryRow> sse_decode_list_local_summary_row(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<MemoryMemberView> sse_decode_list_memory_member_view(
     SseDeserializer deserializer,
   );
@@ -852,6 +894,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalSourceReference sse_decode_local_source_reference(
     SseDeserializer deserializer,
   );
+
+  @protected
+  LocalSummaryRow sse_decode_local_summary_row(SseDeserializer deserializer);
+
+  @protected
+  LocalSummaryTick sse_decode_local_summary_tick(SseDeserializer deserializer);
 
   @protected
   MemoryAccessView sse_decode_memory_access_view(SseDeserializer deserializer);
@@ -1056,6 +1104,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RunSummary sse_decode_run_summary(SseDeserializer deserializer);
 
   @protected
+  ScheduleWorkspace sse_decode_schedule_workspace(SseDeserializer deserializer);
+
+  @protected
   TaskMemoryRequirement sse_decode_task_memory_requirement(
     SseDeserializer deserializer,
   );
@@ -1120,6 +1171,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_checkpoint_history_cursor_view(
     CheckpointHistoryCursorView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_daily_summary_request(
+    DailySummaryRequest self,
     SseSerializer serializer,
   );
 
@@ -1202,6 +1259,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_schedule_workspace(
+    ScheduleWorkspace self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_task_memory_selection(
     TaskMemorySelection self,
     SseSerializer serializer,
@@ -1234,6 +1297,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_creation_access_view(
     CreationAccessView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_daily_summary_request(
+    DailySummaryRequest self,
     SseSerializer serializer,
   );
 
@@ -1433,6 +1502,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_local_summary_row(
+    List<LocalSummaryRow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_memory_member_view(
     List<MemoryMemberView> self,
     SseSerializer serializer,
@@ -1543,6 +1618,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_local_source_reference(
     LocalSourceReference self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_summary_row(
+    LocalSummaryRow self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_summary_tick(
+    LocalSummaryTick self,
     SseSerializer serializer,
   );
 
@@ -1803,6 +1890,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_run_summary(RunSummary self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_schedule_workspace(
+    ScheduleWorkspace self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_task_memory_requirement(

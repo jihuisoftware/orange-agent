@@ -17,6 +17,7 @@ def exercise(tools,env,library):
     print(out.stdout,flush=True);out.check_returncode()
     assert "FORK_CANCEL_RETRY_BRIDGE originalReason=true siblingReady=true modelCallsOnRetry=0" in out.stdout
     assert "FORK_FAMILY_BRIDGE depthRejected=true parentCancelled=true reopenedChildDispatches=0 retainedChildren=2" in out.stdout
+    assert "DESKTOP_SCHEDULE_BRIDGE emptyInventory=true staleWorkspaceDenied=true unmanagedModelDenied=true runs=0" in out.stdout
     assert "CHECKPOINT_FORK_BRIDGE childReady=true originalRetry=true staleHeadDenied=true sourceRevocationDenied=true" in out.stdout
     assert "CHECKPOINT_HISTORY_BRIDGE superseded_save_recovered=true anchored_page=true unauthorized_history_denied=true" in out.stdout
     assert "INSTALLED_CHECKPOINT_BRIDGE depth=5 model_protocol_fixture=true committed_read=1 revoked_hidden=true" in out.stdout and "All tests passed!" in out.stdout

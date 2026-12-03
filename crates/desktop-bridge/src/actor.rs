@@ -18,6 +18,8 @@ use std::{
 use tokio::sync::{oneshot, watch};
 
 mod creation;
+mod schedules;
+pub(crate) use schedules::schedule_permit;
 #[cfg(target_vendor = "apple")]
 mod editing;
 #[cfg(target_vendor = "apple")]
@@ -104,6 +106,7 @@ pub(crate) enum ModelTransferSource {
 
 #[derive(Default)]
 pub(crate) struct Signals {
+    schedules: HashMap<(String, String), schedules::ScheduleControl>,
     pub workspaces: HashMap<String, WorkspaceSignal>,
     pub runs: HashMap<String, RunSignal>,
     pub closed_selections: HashSet<String>,

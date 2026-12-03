@@ -62,6 +62,7 @@ pub(crate) use retention::{
 #[cfg(target_vendor = "apple")]
 pub(crate) use retention::{inspect_retention_outcome, list_retained_edits};
 mod managed;
+pub(crate) mod schedules;
 pub(crate) use creation::{
     authorize_creation_access, list_creation_access, revoke_creation_access,
     suspend_creation_selection,
@@ -729,7 +730,7 @@ mod tests {
         assert!(registry.inspect("another-handle").is_err());
         assert_eq!(
             first.runtime_source_commit,
-            "52b96ddd6753a3145d4fbb4d5b26cc1624ed95c2"
+            "beef3f02b841db4a74dd7f15191eac37f0b46862"
         );
         assert_eq!(
             registry

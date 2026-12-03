@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
 import 'run_checkpoint_panel.dart';
+import 'local_summary_panel.dart';
 import 'run_phase.dart';
 export 'run_phase.dart' show phaseLabel;
 import 'local_skill_picker.dart';
@@ -201,6 +202,27 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                   padding: EdgeInsets.only(top: 8),
                   child: Text('请先选择文件夹，恢复本次只读访问。'),
                 ),
+              if (controller.commands case NativeAgentCommands native)
+                if (available
+                        .where(
+                          (w) =>
+                              w.workspaceId == selectedId &&
+                              w.sessionToken != null,
+                        )
+                        .firstOrNull
+                    case final WorkspaceView workspace)
+                  LocalSummaryPanel(
+                    key: ValueKey(
+                      'summary:${native.handle}:${workspace.workspaceId}:${workspace.permissionVersion}:${workspace.sessionToken}',
+                    ),
+                    handle: native.handle,
+                    workspace: workspace,
+                    model: controller.model,
+                    skill: controller.skills
+                        .where((s) => s.skillId == 'orange.text-summary')
+                        .firstOrNull,
+                    openRun: controller.load,
+                  ),
               const SizedBox(height: 12),
               TextField(
                 controller: prompt,

@@ -1,6 +1,8 @@
 """Fixed development model-service bundle inventory; no downloads or implicit peer source reads."""
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path, PurePosixPath
 import plistlib
 import re
@@ -9,6 +11,28 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 STAGED = ROOT / '.local/model-bundle'
 HELPER_ENTITLEMENTS = {'com.apple.security.app-sandbox': True, 'com.apple.security.inherit': True}
+
+
+def hook_input(local, fingerprint=None):
+    """Track first bundle publication even if a previous Native Assets build saw no bundle."""
+    local.mkdir(exist_ok=True, mode=0o700)
+    stamp=local/'model-hook-input'
+    if stamp.is_symlink():
+        raise RuntimeError('Linked model hook input')
+    if fingerprint is None:
+        try:
+            with stamp.open('xb') as stream:
+                stream.write(b'not-packaged\n')
+        except FileExistsError:
+            regular(stamp)
+        return
+    if not re.fullmatch(r'[0-9a-f]{64}',fingerprint):
+        raise ValueError('Invalid bundle digest')
+    if stamp.exists():
+        regular(stamp)
+    with tempfile.NamedTemporaryFile(dir=local, delete=False) as pending:
+        pending.write((fingerprint+'\n').encode())
+    os.replace(pending.name,stamp)
 
 
 def digest(path):

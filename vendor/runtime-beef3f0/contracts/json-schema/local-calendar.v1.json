@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orange:local-calendar:v1",
+  "$defs": {
+    "CalendarRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "time_zone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "default": "Asia/Shanghai"
+        },
+        "weekdays": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          }
+        },
+        "first_minute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1439
+        },
+        "last_minute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1439
+        },
+        "every_minutes": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 1440
+        }
+      },
+      "required": [
+        "weekdays",
+        "first_minute",
+        "last_minute",
+        "every_minutes"
+      ]
+    },
+    "CalendarSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scheduled_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "local_time": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00$"
+        },
+        "utc_offset_seconds": {
+          "type": "integer",
+          "minimum": -93599,
+          "maximum": 93599
+        },
+        "first_of_fold": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scheduled_utc",
+        "local_time",
+        "utc_offset_seconds",
+        "first_of_fold"
+      ]
+    },
+    "ForecastOccurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "occurrence_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "slot": {
+          "$ref": "#/$defs/CalendarSlot"
+        }
+      },
+      "required": [
+        "occurrence_id",
+        "slot"
+      ]
+    },
+    "ForecastCalendar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_id",
+        "schedule_id",
+        "rule",
+        "as_of_utc",
+        "limit"
+      ],
+      "properties": {
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "schedule_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "rule": {
+          "$ref": "#/$defs/CalendarRule"
+        },
+        "as_of_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        }
+      }
+    },
+    "ForecastSlots": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_id",
+        "schedule_id",
+        "as_of_utc",
+        "time_zone",
+        "tzdb_version",
+        "upcoming"
+      ],
+      "properties": {
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "schedule_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "as_of_utc": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "time_zone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "tzdb_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "upcoming": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/ForecastOccurrence"
+          }
+        }
+      }
+    }
+  }
+}

@@ -8,7 +8,7 @@ def main():
     env,tools=tool_environment()
     subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=APP,env=env,check=True)
     cases=[
-        (['test/run_checkpoint_panel_test.dart','test/checkpoint_history_panel_test.dart','test/checkpoint_fork_panel_test.dart'],'All tests passed!'),
+        (['test/run_checkpoint_panel_test.dart','test/checkpoint_history_panel_test.dart','test/checkpoint_fork_panel_test.dart','test/local_summary_test.dart'],'All tests passed!'),
         (['-d','macos','integration_test/checkpoint_protocol_test.dart'],'MACOS_CHECKPOINT_PROTOCOL controls=true native_bridge=true fixture_model_calls=2')
     ]
     for args,marker in cases:

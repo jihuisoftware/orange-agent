@@ -36,7 +36,11 @@ void main(List<String> args) async {
     }
     final fingerprint = await Process.run('python3', [
       File.fromUri(fingerprintTool).path,
+      '--hook-input',
     ]);
+    output.dependencies.add(
+      input.packageRoot.resolve('../../.local/model-hook-input'),
+    );
     final digest = (fingerprint.stdout as String).trim();
     if (fingerprint.exitCode != 0 ||
         !(digest == 'not-packaged' ||

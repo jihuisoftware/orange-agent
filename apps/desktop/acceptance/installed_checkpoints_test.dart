@@ -5,6 +5,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/schedules.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 import '../integration_test/local_model_fixture.dart';
@@ -33,6 +34,70 @@ void main() {
       await connectLocalModel(
         handle: host.handle,
         selectedDirectory: model.root.path,
+      );
+      final selected = ScheduleWorkspace(
+        workspaceId: grant.workspaceId,
+        permissionVersion: grant.permissionVersion,
+        sessionToken: grant.sessionToken!,
+      );
+      expect(
+        await listLocalSummaries(handle: host.handle, workspace: selected),
+        isEmpty,
+      );
+      await expectLater(
+        listLocalSummaries(
+          handle: host.handle,
+          workspace: ScheduleWorkspace(
+            workspaceId: grant.workspaceId,
+            permissionVersion: grant.permissionVersion,
+            sessionToken: 'expired',
+          ),
+        ),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'WORKSPACE_SESSION_ACCESS_REQUIRED',
+          ),
+        ),
+      );
+      await expectLater(
+        grantDailySummary(
+          handle: host.handle,
+          workspace: selected,
+          request: const DailySummaryRequest(
+            scheduleId: 'd756f36b-4381-49e7-8c72-292aa91fc415',
+            grantId: '4ef94fd0-8899-4acf-b850-a992f224ba72',
+            instruction: 'Fixture input',
+            timeZone: 'UTC',
+            minuteOfDay: 480,
+            modelId: 'fixture',
+            templateDigest: 'fixture',
+            templateRevision: '1',
+          ),
+        ),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'MODEL_SERVICE_UNAVAILABLE',
+          ),
+        ),
+      );
+      expect(
+        await listLocalSummaries(handle: host.handle, workspace: selected),
+        isEmpty,
+      );
+      expect(
+        (await listRuns(
+          handle: host.handle,
+          workspaceId: grant.workspaceId,
+          limit: 1,
+        )).runs,
+        isEmpty,
+      );
+      stdout.writeln(
+        'DESKTOP_SCHEDULE_BRIDGE emptyInventory=true staleWorkspaceDenied=true unmanagedModelDenied=true runs=0',
       );
       var run = await startRun(
         handle: host.handle,

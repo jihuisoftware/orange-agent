@@ -59,6 +59,7 @@ async fn advance_base(
     Ok(())
 }
 pub(super) struct ModelConnection {
+    pub identity: Option<orange_protocol::local_model::LocalModelIdentity>,
     pub view: ModelConnectionView,
     pub gateway: Box<dyn ModelGateway>,
 }
@@ -433,19 +434,21 @@ impl HostRegistry {
             if latest != record || latest["instance_id"] != instance {
                 return Err(failure("MODEL_SERVICE_CHANGED"));
             }
-            let id = format!(
-                "local-{}",
-                orange_protocol::request_digest(
-                    "desktop-model-v1",
-                    &(
-                        alias.clone(),
-                        context,
-                        &profile["model_sha256"],
-                        &profile["executable_sha256"]
-                    )
-                )
-                .map_err(|_| failure("INVALID_MODEL_SERVICE"))?
-            );
+            let identity = orange_protocol::local_model::LocalModelIdentity {
+                alias: alias.clone(),
+                context_tokens: context,
+                model_sha256: profile["model_sha256"]
+                    .as_str()
+                    .ok_or_else(|| failure("INVALID_MODEL_SERVICE"))?
+                    .to_owned(),
+                executable_sha256: profile["executable_sha256"]
+                    .as_str()
+                    .ok_or_else(|| failure("INVALID_MODEL_SERVICE"))?
+                    .to_owned(),
+            };
+            let id = identity
+                .connection_id()
+                .map_err(|_| failure("INVALID_MODEL_SERVICE"))?;
             let view = ModelConnectionView {
                 model_id: id.clone(),
                 display_name: alias.clone(),
@@ -453,6 +456,7 @@ impl HostRegistry {
                 verification: "local-development-configuration".into(),
             };
             host.model = Some(ModelConnection {
+                identity: Some(identity),
                 view: view.clone(),
                 gateway: Box::new(LocalGateway { id, alias, client }),
             });
@@ -991,7 +995,7 @@ impl HostRegistry {
         )
     }
 }
-struct GatewayRef<'a>(&'a dyn ModelGateway);
+pub(super) struct GatewayRef<'a>(pub(super) &'a dyn ModelGateway);
 impl ModelGateway for GatewayRef<'_> {
     fn generate<'a>(&'a self, r: &'a GenerateRequest, c: watch::Receiver<bool>) -> ModelFuture<'a> {
         self.0.generate(r, c)
