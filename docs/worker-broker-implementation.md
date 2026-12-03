@@ -39,3 +39,9 @@ Broker使用私有SQLite/WAL/FULL和独占文件锁，存储固定设备/审核p
 测试明确使用 OS 身份、云授权、设备探针替身。当前真实证据只有本机 Rust/SQLite/文件系统行为；Windows Named Pipe/DACL、SID/进程创建时间核验、Job Object/WSL 监督、NVML、GPU 型号映射、真实驱动重置和清理仍未认证。纯 CPU 任务不需要这个 GPU Broker。
 
 实际mTLS控制会话/世代、节点命令/接收日志和版本2本机策略授权已实现。后续仍需公开注册/CSR、常驻Worker Host、两阶段用户态监督器、平台安全IPC、真实设备探针、原命令核对及恢复后的配置/profile升级。库级策略接线不代表E08整个工程或实际设备清理完成。
+
+### 同机 GPU 拓扑观察
+
+`orange-worker probe-gpu-topology` 只读取本机驱动。需要检查指定的 2 卡或 4 卡组合时，可在命令后传入对应物理 GPU 的规范 UUID。返回值含各卡 PCI 地址、驱动版本、单卡总显存、卡间连接类型及整组 SHA-256。卡的枚举顺序和瞬时空闲显存不进入摘要。在采集矩阵的前后会两次核对索引与物理卡的对应关系，缺行、非对称矩阵或采集中发生的驱动与设备变化会产生失败状态。
+
+Worker 优先查询 GPU 间矩阵；旧驱动查询失败时再读取 GPU/NIC 矩阵的 GPU 列。调用方只能选择成员，驱动程序的位置、参数、进程回收与输出上限由 Worker 控制。单卡库存继续使用现有的 `probe-gpu`。多卡原子预留、模型适配、驱动回收和 2/4 卡真实认证分别验收。[NVIDIA System Management Interface](https://docs.nvidia.com/deploy/nvidia-smi/index.html)

@@ -3,6 +3,7 @@
 pub mod broker;
 pub mod control;
 pub mod gpu_inventory;
+pub mod gpu_topology;
 pub mod node_journal;
 mod probe_command;
 pub mod wsl_inventory;

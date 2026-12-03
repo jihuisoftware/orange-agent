@@ -2335,6 +2335,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
  "hex",
+ "jsonschema",
  "libc",
  "orange-domain",
  "orange-model-runtime",

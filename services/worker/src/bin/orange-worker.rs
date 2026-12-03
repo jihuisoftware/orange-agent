@@ -97,6 +97,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("probe-gpu-topology")) {
+        let ids = args
+            .map(|v| v.into_string().map_err(|_| "invalid GPU UUID"))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !orange_worker::gpu_topology::valid_selection(&ids) {
+            return Err(
+                "usage: orange-worker probe-gpu-topology [GPU-UUID GPU-UUID [GPU-UUID GPU-UUID]]"
+                    .into(),
+            );
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let report = runtime.block_on(orange_worker::gpu_topology::observe(&ids));
+        serde_json::to_writer(std::io::stdout().lock(), &report)?;
+        println!();
+        if report.status != orange_worker::gpu_inventory::InventoryStatus::Observed {
+            std::process::exit(2);
+        }
+        return Ok(());
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("probe-gpu")) {
         if args.next().is_some() {
             return Err("usage: orange-worker probe-gpu".into());

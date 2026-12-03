@@ -8,7 +8,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_DEVICES: usize = 64;
+pub(super) const MAX_DEVICES: usize = 64;
 const QUERY: &str = "--query-gpu=uuid,pci.bus_id,driver_version,memory.total,memory.free,name";
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub enum InventoryStatus {
     TimedOut,
     InvalidDriverOutput,
     ProbeCleanupUnconfirmed,
+    TopologyChanged,
+    RequestedDevicesUnavailable,
 }
 
 #[derive(Debug, Serialize)]
@@ -84,7 +86,7 @@ fn bus_id(value: &str) -> Result<Option<String>, InventoryStatus> {
     Ok(Some(value.to_ascii_lowercase()))
 }
 
-fn decode(bytes: &[u8]) -> Result<Vec<GpuObservation>, InventoryStatus> {
+pub(super) fn decode(bytes: &[u8]) -> Result<Vec<GpuObservation>, InventoryStatus> {
     use InventoryStatus::InvalidDriverOutput as Invalid;
     if bytes.len() > MAX_OUTPUT {
         return Err(Invalid);
@@ -153,7 +155,7 @@ fn decode(bytes: &[u8]) -> Result<Vec<GpuObservation>, InventoryStatus> {
     Ok(devices)
 }
 
-fn system_tools() -> Vec<PathBuf> {
+pub(super) fn system_tools() -> Vec<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         vec![
@@ -188,16 +190,22 @@ fn system_tools() -> Vec<PathBuf> {
     }
 }
 
-async fn query(tool: &Path, timeout: Duration) -> Result<Vec<GpuObservation>, InventoryStatus> {
+pub(super) async fn fixed_query(
+    tool: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, InventoryStatus> {
     use crate::probe_command::{ProbeError, read};
-    let bytes = read(tool, &[QUERY, "--format=csv,noheader,nounits"], timeout)
-        .await
-        .map_err(|e| match e {
-            ProbeError::Process => InventoryStatus::DriverQueryFailed,
-            ProbeError::Output => InventoryStatus::InvalidDriverOutput,
-            ProbeError::Timeout => InventoryStatus::TimedOut,
-            ProbeError::Cleanup => InventoryStatus::ProbeCleanupUnconfirmed,
-        })?;
+    read(tool, args, timeout).await.map_err(|e| match e {
+        ProbeError::Process => InventoryStatus::DriverQueryFailed,
+        ProbeError::Output => InventoryStatus::InvalidDriverOutput,
+        ProbeError::Timeout => InventoryStatus::TimedOut,
+        ProbeError::Cleanup => InventoryStatus::ProbeCleanupUnconfirmed,
+    })
+}
+
+async fn query(tool: &Path, timeout: Duration) -> Result<Vec<GpuObservation>, InventoryStatus> {
+    let bytes = fixed_query(tool, &[QUERY, "--format=csv,noheader,nounits"], timeout).await?;
     decode(&bytes)
 }
 
