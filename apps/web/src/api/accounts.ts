@@ -36,7 +36,7 @@ export function decodeAccount<K extends keyof Values>(kind: K, value: unknown): 
       if (amounts.has(key) && (typeof field !== 'string' || !/^(0|[1-9][0-9]*)$/.test(field) || BigInt(field) > maximum)) throw new Error('INVALID_ACCOUNT_MONEY');
       if (typeof field === 'object') check(field);
     }
-    if (object !== null && typeof object === 'object' && 'root_budget_id' in object) {
+    if (object !== null && typeof object === 'object' && 'root_budget_id' in object && 'limit' in object) {
       const budget = object as Budget;
       if (BigInt(budget.spent) + BigInt(budget.reserved) > BigInt(budget.limit)) throw new Error('INVALID_BUDGET_TOTAL');
     }
