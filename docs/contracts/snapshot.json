@@ -98,6 +98,14 @@
     "schedule-drafts.openapi.json": {
       "source": "contracts/openapi/schedule-drafts.v1.json",
       "sha256": "623be6b9c0b5c44b84c184731f62e3951ad7d10bc67dcb9908cfb3583116913b"
+    },
+    "team-governance.schema.json": {
+      "source": "contracts/json-schema/team-governance.schema.json",
+      "sha256": "f85f5249b4eb43190922e66b735f6c17e549eba7b3ae33166bbf53a2e1a41737"
+    },
+    "team-governance.openapi.json": {
+      "source": "contracts/openapi/team-governance.v1.json",
+      "sha256": "227759db5345c760ce0f90bcfd70c6cf7967d18a32a2c7c3f2e4040d13fd8395"
     }
   }
 }
