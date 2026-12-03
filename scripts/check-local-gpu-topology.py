@@ -32,7 +32,7 @@ def main():
     if args.binary:exe=args.binary.resolve(strict=True)
     else:
         cargo=shutil.which("cargo") or "/opt/homebrew/opt/rustup/bin/cargo"
-        c=[cargo,"test","--locked","--offline","-p","orange-worker","--lib","gpu_topology::tests"]
+        c=[cargo,"test","--locked","--offline","-p","orange-worker","--lib","gpu_topology"]
         subprocess.run(c,cwd=ROOT,check=True)
         subprocess.run([cargo,"build","--locked","--offline","-p","orange-worker","--bin","orange-worker"],cwd=ROOT,check=True)
         meta=json.loads(subprocess.check_output([cargo,"metadata","--locked","--offline","--no-deps","--format-version","1"],cwd=ROOT))
