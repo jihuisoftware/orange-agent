@@ -44,7 +44,7 @@ def main():
             ref={k:cp[k] for k in ("checkpoint_id","record_hash")}
             return dict(schema_version=1,parent_run=root,source=ref,expected_head=ref)
         first=branch_origin("root-a");call(old,"fork",run="existing",body=first)
-        call(old,"cancel")
+        call(old,"cancel");call(old,"cancel")
         large=branch_origin("root-large")
         for i in range(9):assert call(old,"fork",run=f"legacy-{i}",body=large)["phase"]=="ready"
         def read(sql,source=db):
@@ -64,6 +64,13 @@ def main():
         call(new,"status",run="root-large")
         family=call(new,"fork-family",run="root-large")
         assert family==dict(schema_version=1,root_run="root-large",depth=0,children=9,occupied=1,quarantined=True,maximum_depth=2,maximum_children=8,maximum_occupied=4,remaining_steps=22,remaining_invocations=12),family
+        old_cancels=read("SELECT seq,kind FROM events WHERE run_id='root-a' AND kind='run.cancelled' ORDER BY seq")
+        assert len(old_cancels)==2
+        call(new,"cancel",run="root-a");call(new,"cancel",run="root-a")
+        assert read("SELECT seq,kind FROM events WHERE run_id='root-a' AND kind='run.cancelled' ORDER BY seq")==old_cancels
+        sealed=read("SELECT seq,kind FROM events WHERE run_id='existing' ORDER BY seq")
+        call(new,"cancel",run="existing")
+        assert read("SELECT seq,kind FROM events WHERE run_id='existing' ORDER BY seq")==sealed
         assert call(new,"show",run="existing")["phase"]=="cancelled"
         assert read("SELECT count(*) FROM runtime_fork_fences")==[(10,)] and read("SELECT count(*) FROM runtime_forks")==[(10,)]
         assert read("SELECT state FROM runtime_invocations WHERE invocation='pending'")==[("unknown",)]
@@ -91,5 +98,5 @@ def main():
         raced=call(new,"fork-family",run="root-race",database=race)
         assert raced["children"]==raced["occupied"]==4 and raced["remaining_steps"]==32 and raced["remaining_invocations"]==22
         print(json.dumps(dict(prior=PRIOR,schema_before=38,schema_after=39,old_revocation_propagated=True,legacy_quarantine=True,
-                              original_forks=10,unknown_occupied=1,rollback_preserved=True,old_host_refused=True,concurrent_slot_winners=1,winning_retry_idempotent=True)))
+                              original_forks=10,unknown_occupied=1,rollback_preserved=True,old_host_refused=True,concurrent_slot_winners=1,winning_retry_idempotent=True,legacy_duplicate_cancels_retained=2,new_duplicate_cancels=0)))
 if __name__=="__main__":main()

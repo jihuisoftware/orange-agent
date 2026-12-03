@@ -636,3 +636,98 @@ async fn damaged_family_position_refuses_startup_without_changing_interrupted_wo
         epoch
     );
 }
+
+#[tokio::test]
+async fn stale_child_retries_preserve_the_shared_read_grant_and_the_sibling_can_still_run() {
+    let f = Fixture::new();
+    let mut j = f.open();
+    f.start(&mut j);
+    let root = family_origin(&mut j, "run-1", "base");
+    for run in ["branch", "sibling"] {
+        j.fork_agent(
+            &child_config(&f, run, 4, 3),
+            &root,
+            "new task".into(),
+            &f.grant,
+        )
+        .await
+        .unwrap();
+    }
+    let branch = family_origin(&mut j, "branch", "branch-base");
+    j.fork_agent(
+        &child_config(&f, "leaf", 1, 1),
+        &branch,
+        "child".into(),
+        &f.grant,
+    )
+    .await
+    .unwrap();
+    j.cancel_agent_run("alice", "branch").unwrap();
+    let watermark: i64 = j
+        .connection
+        .query_row("SELECT max(seq) FROM events WHERE run_id='leaf'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let model = ScriptedModel::new(vec![final_response()]);
+    let (_tx, rx) = watch::channel(false);
+    for _ in 0..2 {
+        assert_eq!(
+            j.advance_agent("alice", "leaf", &f.grant, &model, rx.clone())
+                .await
+                .unwrap()
+                .phase,
+            Phase::Cancelled
+        );
+        j.cancel_agent_run("alice", "leaf").unwrap();
+        j.cancel_agent("alice", "leaf", &f.grant).unwrap();
+    }
+    assert!(
+        !f.grant.is_revoked(),
+        "a fenced leaf must not revoke a live sibling's read grant"
+    );
+    let after: i64 = j
+        .connection
+        .query_row("SELECT max(seq) FROM events WHERE run_id='leaf'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(
+        watermark, after,
+        "a stale retry cannot append another cancellation receipt"
+    );
+    assert_eq!(
+        j.advance_agent("alice", "sibling", &f.grant, &model, rx)
+            .await
+            .unwrap()
+            .phase,
+        Phase::Completed
+    );
+    assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn direct_cancel_retry_after_reopen_keeps_one_receipt_and_checks_owner() {
+    let f = Fixture::new();
+    let mut j = f.open();
+    f.start(&mut j);
+    j.cancel_agent_run("alice", "run-1").unwrap();
+    drop(j);
+    let mut j = f.open();
+    assert!(j.cancel_agent_run("outsider", "run-1").is_err());
+    assert_eq!(
+        j.cancel_agent("alice", "run-1", &f.grant).unwrap().phase,
+        Phase::Cancelled
+    );
+    assert!(!f.grant.is_revoked());
+    assert_eq!(
+        j.connection
+            .query_row(
+                "SELECT count(*) FROM events WHERE run_id='run-1' AND kind='run.cancelled'",
+                [],
+                |r| r.get::<_, u32>(0)
+            )
+            .unwrap(),
+        1
+    );
+}

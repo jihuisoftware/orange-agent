@@ -49,8 +49,14 @@ def verify_fork(invoke, write, path, config, checkpoint, anchor, sentinel, paren
             assert db.execute("SELECT count(*) FROM runtime_invocations WHERE run_id=?",(second["run"]["run_id"],)).fetchone()==(0,)
             assert db.execute("SELECT count(*) FROM runtime_fork_fences").fetchone()==(2,)
             assert db.execute("SELECT count(*) FROM operations WHERE run_id=? AND result_json IS NOT NULL",(child_id,)).fetchone()==(1,)
+        def last_event():
+            with sqlite3.connect(config["journal"]) as db:
+                return db.execute("SELECT max(seq),count(*) FROM events WHERE run_id=?",(second["run"]["run_id"],)).fetchone()
+        before_retry=last_event()
+        assert invoke("cancel")["phase"]=="cancelled" and invoke("cancel")["phase"]=="cancelled"
+        assert last_event()==before_retry
         return dict(child_run=child_id,independent_operation=True,fresh_approval=True,committed_child_reads=1,
                     reopened_without_replay=True,allocated_steps=4,allocated_invocations=3,parent_cancel_blocked_sibling=True,
-                    sibling_model_dispatches_after_cancel=0,confirmed_child_result_retained=True)
+                    sibling_model_dispatches_after_cancel=0,confirmed_child_result_retained=True,cancellation_receipt_stable=True)
     finally:
         write(path,config)
