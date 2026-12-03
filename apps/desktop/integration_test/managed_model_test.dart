@@ -1,3 +1,5 @@
+import 'package:orange_desktop/model_activity.dart';
+
 import 'checkpoint_model_ui.dart';
 import 'local_summary_window.dart';
 import 'owned_model_fixture.dart';
@@ -284,7 +286,7 @@ void main() {
           operationId: 'managed-import-1',
         );
         expect(service.installed, isTrue);
-        service = await startModelService(
+        service = await startOwnedModel(
           handle: host.handle,
           requestId: 'managed-start-1',
         );
@@ -297,14 +299,14 @@ void main() {
         await Future<void>.delayed(const Duration(seconds: 35));
         expect((await inspectModelService(handle: host.handle)).phase, 'ready');
         expect(
-          (await startModelService(
+          (await startOwnedModel(
             handle: host.handle,
             requestId: 'managed-start-1',
           )).instanceId,
           activeInstance,
         );
         await expectLater(
-          stopModelService(handle: host.handle, instanceId: 'wrong-instance'),
+          stopOwnedModel(handle: host.handle, instanceId: 'wrong-instance'),
           throwsA(
             isA<BridgeError>().having(
               (e) => e.code,
@@ -397,7 +399,7 @@ void main() {
         expect(approvals, greaterThan(0));
         Future<void> stopCurrent() async {
           expect(
-            (await stopModelService(
+            (await stopOwnedModel(
               handle: host.handle,
               instanceId: activeInstance!,
             )).phase,
@@ -419,7 +421,7 @@ void main() {
         final first = activeInstance;
         activeInstance = null;
         service =
-            await startModelService(
+            await startOwnedModel(
               handle: host.handle,
               requestId: 'managed-start-2',
             ).onError<BridgeError>((error, stack) async {
@@ -501,7 +503,7 @@ void main() {
         expect(service.phase, 'stopped');
         expect(service.installed, isTrue);
         expect(
-          (await startModelService(
+          (await startOwnedModel(
             handle: host.handle,
             requestId: 'managed-start-2',
           )).phase,
@@ -513,7 +515,7 @@ void main() {
           requestId: 'cancel-before-start',
         );
         await expectLater(
-          startModelService(
+          startOwnedModel(
             handle: host.handle,
             requestId: 'cancel-before-start',
           ),
@@ -537,7 +539,7 @@ void main() {
         service = await configure();
         expect(service.phase, 'recovery_required');
         await expectLater(
-          startModelService(
+          startOwnedModel(
             handle: host.handle,
             requestId: 'unowned-must-not-start',
           ),
@@ -550,10 +552,7 @@ void main() {
           ),
         );
         await expectLater(
-          stopModelService(
-            handle: host.handle,
-            instanceId: service.instanceId!,
-          ),
+          stopOwnedModel(handle: host.handle, instanceId: service.instanceId!),
           throwsA(
             isA<BridgeError>().having(
               (e) => e.code,
@@ -572,7 +571,7 @@ void main() {
         service = await configure();
         expect(service.phase, 'stopped');
         await expectLater(
-          startModelService(
+          startOwnedModel(
             handle: host.handle,
             requestId: 'cancel-before-start',
           ),

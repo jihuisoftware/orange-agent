@@ -5,8 +5,11 @@ import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow {
   private var platformChannel: FlutterMethodChannel?
+  private var modelActivityChannel: FlutterMethodChannel?
   private var selections: [String: (URL, Bool, String)] = [:]
   private var pickerActive = false
+  private var modelActivities: [String: NSObjectProtocol] = [:]
+
   // The installation probe loads only the signed bridge from this app.
   // It runs before the Flutter engine, workspace store and user preferences.
   private func verifyInstallation() -> Never {
@@ -35,6 +38,32 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    modelActivityChannel = FlutterMethodChannel(name: "orange_agent/model_activity", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    modelActivityChannel?.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
+      if call.method == "beginModelActivity" {
+        guard modelActivities.count < 32 else {
+          result(FlutterError(code: "MODEL_ACTIVITY_LIMIT", message: nil, details: nil))
+          return
+        }
+        let token = UUID().uuidString
+        modelActivities[token] = ProcessInfo.processInfo.beginActivity(
+          options: [.userInitiatedAllowingIdleSystemSleep], reason: "Run the user-selected local Orange Agent model")
+        result(token)
+        return
+      }
+      if call.method == "endModelActivity" {
+        guard let args = call.arguments as? [String: Any], let token = args["token"] as? String else {
+          result(FlutterError(code: "INVALID_MODEL_ACTIVITY", message: nil, details: nil))
+          return
+        }
+        if let activity = modelActivities.removeValue(forKey: token) { ProcessInfo.processInfo.endActivity(activity) }
+        result(nil)
+        return
+      }
+      result(FlutterMethodNotImplemented)
+    }
 
     platformChannel = FlutterMethodChannel(
       name: "orange_agent/platform",
@@ -140,6 +169,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   deinit {
+    for activity in modelActivities.values { ProcessInfo.processInfo.endActivity(activity) }
     for (_, (url, scoped, _)) in selections where scoped { url.stopAccessingSecurityScopedResource() }
   }
 }

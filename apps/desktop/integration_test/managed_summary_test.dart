@@ -1,3 +1,5 @@
+import 'package:orange_desktop/model_activity.dart';
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -43,7 +45,7 @@ void main() {
         );
         expect(installed.installed, isTrue);
         await closeModelImport(handle: handle, operationId: importId);
-        final model = await startModelService(
+        final model = await startOwnedModel(
           handle: handle,
           requestId: 'summary-owned-first',
         );
@@ -59,7 +61,7 @@ void main() {
           workspace,
           () async {
             expect(
-              (await stopModelService(
+              (await stopOwnedModel(
                 handle: host.handle,
                 instanceId: model.instanceId!,
               )).phase,
@@ -67,7 +69,7 @@ void main() {
             );
           },
         );
-        final restarted = await startModelService(
+        final restarted = await startOwnedModel(
           handle: handle,
           requestId: 'summary-owned-second',
         );
@@ -75,7 +77,7 @@ void main() {
         expect(restarted.instanceId, isNot(model.instanceId));
         await check();
         expect(
-          (await stopModelService(
+          (await stopOwnedModel(
             handle: handle,
             instanceId: restarted.instanceId!,
           )).phase,

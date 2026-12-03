@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'model_activity.dart';
+
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -334,7 +337,7 @@ class ModelController extends ChangeNotifier {
     startUnconfirmed = true;
     changed();
     try {
-      final result = await api.startModelService(
+      final result = await startOwnedModel(
         handle: handle,
         requestId: _startId!,
       );
@@ -380,7 +383,7 @@ class ModelController extends ChangeNotifier {
     try {
       final result = request != null
           ? await api.cancelModelStart(handle: handle, requestId: request)
-          : await api.stopModelService(handle: handle, instanceId: instance!);
+          : await stopOwnedModel(handle: handle, instanceId: instance!);
       if (current(epoch)) {
         publish(result);
         notice = {'idle', 'stopped'}.contains(result.phase)
@@ -421,10 +424,7 @@ class ModelController extends ChangeNotifier {
           await api.cancelModelStart(handle: handle, requestId: _startId!);
         } else if (_lastInstance != null &&
             (view == null || !{'idle', 'stopped'}.contains(view!.phase))) {
-          await api.stopModelService(
-            handle: handle,
-            instanceId: _lastInstance!,
-          );
+          await stopOwnedModel(handle: handle, instanceId: _lastInstance!);
         }
       } on api.BridgeError catch (error) {
         if (!{
@@ -441,7 +441,7 @@ class ModelController extends ChangeNotifier {
       }
     }
 
-    unawaited(finish());
+    unawaited(finish().whenComplete(() => releaseHostActivities(handle)));
     super.dispose();
   }
 }

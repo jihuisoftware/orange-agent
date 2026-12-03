@@ -1,3 +1,5 @@
+import 'package:orange_desktop/model_activity.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -56,7 +58,7 @@ Future<void> confirmedCleanup(
         var state = await inspectModelService(handle: handle);
         if (state.instanceId != null &&
             !{'idle', 'stopped'}.contains(state.phase)) {
-          state = await stopModelService(
+          state = await stopOwnedModel(
             handle: handle,
             instanceId: state.instanceId!,
           );
@@ -83,7 +85,13 @@ Future<void> confirmedCleanup(
       }
     }
   } finally {
-    if (handle != null) await closeHost(handle: handle);
+    if (handle != null) {
+      try {
+        await closeHost(handle: handle);
+      } finally {
+        await releaseHostActivities(handle);
+      }
+    }
     if (confirmed && !retainFixtures) {
       for (final directory in directories) {
         await directory.delete(recursive: true);
