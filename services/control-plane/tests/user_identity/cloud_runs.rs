@@ -262,12 +262,33 @@ async fn platform_only_admission_fences_old_leases_and_holds_capacity_until_clea
         .0,
         StatusCode::GONE
     );
-    let (a, b) = tokio::join!(
-        request(&f, "POST", API, Some(body.clone()), keyed(&f, "same")),
-        request(&f, "POST", API, Some(body.clone()), keyed(&f, "same"))
-    );
+    // Hold the same row lock as an in-flight heartbeat on the sole eligible Host.
+    let mut heartbeat = f.pool.begin().await.expect("heartbeat transaction");
+    let blocker:i32=sqlx::query_scalar("UPDATE cloud_pool_hosts SET accepting=accepting WHERE host_instance_id=$1 RETURNING pg_backend_pid()")
+        .bind(&host_id).fetch_one(&mut *heartbeat).await.expect("heartbeat owns Host row");
+    let submissions = async {
+        tokio::join!(
+            request(&f, "POST", API, Some(body.clone()), keyed(&f, "same")),
+            request(&f, "POST", API, Some(body.clone()), keyed(&f, "same"))
+        )
+    };
+    tokio::pin!(submissions);
+    tokio::select! {
+        early=&mut submissions=>panic!("admission returned {:?}/{:?} while the live Host heartbeat held its row",early.0.0,early.1.0),
+        observed=tokio::time::timeout(Duration::from_secs(4),async {
+            loop {
+                let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))")
+                    .bind(blocker).fetch_one(&f.pool).await.expect("observe actual PostgreSQL Host wait");
+                if waiting {break;}
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })=>observed.expect("admission waited for the actual heartbeat"),
+    }
+    heartbeat.commit().await.expect("heartbeat complete");
+    let (a, b) = submissions.await;
     assert_eq!(a.0, StatusCode::CREATED, "{}", a.1);
     assert_eq!(a, b);
+    println!("host_heartbeat_contention: actual_row_wait=1 identical_requests=2 committed_runs=1");
     let run = a.1["run_id"].as_str().expect("run");
     let endpoint = format!("{API}/{run}");
     assert_eq!(a.1["status"], "queued");
