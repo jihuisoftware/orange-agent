@@ -129,6 +129,7 @@ def live(commands,payload,*,legacy_server=False):
         for vs in (["2"],["1","1"],["1, 2"]):
             status,versions,denied=version_probe(wallet,vs)
             assert status==406 and not versions and denied["code"]=="UNSUPPORTED_ACCOUNT_VERSION" and "gift" not in denied
+    assert version_probe(budget,["2"])[0]==403
     view=invoke(wallet,"wallet")["value"];assert view["user_id"]==view["owner_id"]==user and view["gift"]=="9007199254740993"
     scopes=set();after=None;roots=set()
     for page_number in range(2):
