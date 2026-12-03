@@ -37,6 +37,11 @@ CREATE TRIGGER finish_original_budget AFTER UPDATE OF execution_state,settlement
 FOR EACH ROW WHEN(job_admission_open(OLD.execution_state,OLD.settlement_state) AND NOT job_admission_open(NEW.execution_state,NEW.settlement_state))
 EXECUTE FUNCTION budget_closure_after_job();
 
+-- A settlement importer may publish the terminal Job before adjusting the root balance.
+CREATE TRIGGER finish_zero_budget_balance AFTER UPDATE OF reserved ON budget_roots
+FOR EACH ROW WHEN(NEW.state='closing' AND NEW.reserved=0 AND OLD.reserved<>NEW.reserved)
+EXECUTE FUNCTION budget_closure_after_job();
+
 CREATE FUNCTION require_open_job_budget() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM 1 FROM budget_roots WHERE root_budget_id=NEW.root_budget_id AND owner_id=NEW.owner_id AND state='active' FOR SHARE;

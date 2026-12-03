@@ -57,6 +57,11 @@ class BudgetCloseCase:
             time.sleep(.1)
         raise AssertionError(("unreconciled root",self.status(api),wanted))
 
+    def seed_legacy(self,legacy):
+        self.paid_order=self.order(self.org,7)
+        self.paid=self.job(legacy,self.paid_order)
+        self.zero=self.job(legacy,self.order(self.org,0))
+
     def start(self,first,second,legacy):
         p=f"/api/v1/owners/{self.member}/budgets/{self.personal}/closure"
         self.http(first,"GET",p,self.auth[self.manager],status=403)
@@ -68,8 +73,6 @@ class BudgetCloseCase:
         self.http(first,"POST",self.path,{"Cookie":self.auth[self.manager]["Cookie"],"Idempotency-Key":uid()},self.reason,status=403)
         self.post(first,self.manager,uid(),dict(reason="cancelled",force=True),422)
         self.post(first,self.manager,uid(),dict(reason="complete"),422)
-        paid,zero=self.order(self.org,7),self.order(self.org,0)
-        self.paid,self.zero=self.job(legacy,paid),self.job(second,zero)
         self.sql(f"""CREATE TABLE fixture_deferred_budget_stop(job_id text PRIMARY KEY);
             INSERT INTO fixture_deferred_budget_stop VALUES('{self.zero['job_id']}');
             CREATE FUNCTION fixture_refuse_stop() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -88,7 +91,7 @@ class BudgetCloseCase:
         assert self.job(second,late,409)["code"]=="BUDGET_CLOSING"
         assert self.job(legacy,late,409)["code"]=="JOB_SUBMISSION_REJECTED"
         held=self.until(first,dict(state="closing",reserved="0",open_jobs="1"))
-        assert held["closure_id"]==self.receipt["closure_id"] and self.job(second,paid)["job_id"]==self.paid["job_id"]
+        assert held["closure_id"]==self.receipt["closure_id"] and self.job(second,self.paid_order)["job_id"]==self.paid["job_id"]
         assert self.sql(f"SELECT count(*) FROM budget_closure_job_stops WHERE root_budget_id='{self.root}'")=="1"
         assert self.sql(f"SELECT count(*) FROM jobs WHERE root_budget_id='{self.root}'")=="2"
         assert self.sql(f"SELECT gift,reserved_gift FROM wallets WHERE owner_id='{self.org}'")=="10000|0"
@@ -101,7 +104,7 @@ class BudgetCloseCase:
         assert self.sql(f"SELECT count(*) FROM budget_closure_job_stops WHERE root_budget_id='{self.root}'")=="0"
         assert self.sql(f"SELECT count(*) FROM ledger_transactions WHERE owner_id='{self.org}' AND business_key LIKE 'release:%'")=="2"
         assert self.sql(f"SELECT count(*) FROM outbox WHERE owner_id='{self.org}' AND entity_id='{self.root}' AND event_type='budget.closure_requested'")=="1"
-        print(json.dumps(dict(closure_requests=1,queued_released=7,pending_free_job_preserved=True,original_reply_recovered=True,
+        print(json.dumps(dict(closure_requests=1,imported_queued_jobs=2,queued_released=7,pending_free_job_preserved=True,original_reply_recovered=True,
                               restarted_service=True,released_once_per_job=True,old_writer_denied=True,new_jobs_after_closure=0)),flush=True)
 
     def browser(self,web,site,api,session):

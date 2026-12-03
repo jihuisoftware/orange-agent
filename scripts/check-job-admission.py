@@ -128,6 +128,10 @@ def main():
             from organization_usage_month import MonthCase,original_dates
             original_dates(sql,historic)
         existing=[submit(old,hs[a],o)[1] for o in historic]
+        if args.close_budgets:
+            from budget_close_acceptance import BudgetCloseCase
+            closing=BudgetCloseCase(sql,request,session,roots,order,(a,b,c))
+            closing.seed_legacy(old)
         before=facts(team);assert before[:4]==[9979,21,21,3]
         with listening(current/"orange-user-api",envs[1],"User API") as api1,listening(current/"orange-user-api",envs[2],"User API") as api2:
             expected_schema=max(int(p.name.split("_",1)[0]) for p in (ROOT/"services/control-plane/migrations").glob("*.sql"))
@@ -181,8 +185,6 @@ def main():
             inventory()
             if args.usage_month:month.incomplete()
             if args.close_budgets:
-                from budget_close_acceptance import BudgetCloseCase
-                closing=BudgetCloseCase(sql,request,session,roots,order,(a,b,c))
                 closing.start(api1,api2,old)
             # A pre-95 writer is fenced by SQLx migration compatibility at startup.
             out=subprocess.run([previous/"orange-user-api","--migrate-development"],env=env,capture_output=True,timeout=20)
