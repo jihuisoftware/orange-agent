@@ -42,18 +42,32 @@ def call(origin,method,path,headers=None,body=None):
     finally:client.close()
 
 
-def partial(origin,method,path,headers,prefix,length):
+def partial(origin,method,path,headers,prefix,length,*,wait_for_continue=False):
     client=connection(origin)
     client.putrequest(method,path)
     for k,v in {**headers,"Content-Length":str(length)}.items():client.putheader(k,v)
-    client.endheaders(prefix)
+    if wait_for_continue:
+        # The final response must not race ahead of this slow request. HTTP 100 is
+        # emitted when the admitted handler polls its body, before the body arrives.
+        client.putheader("Expect","100-continue")
+        client.endheaders()
+        interim=b""
+        while b"\r\n\r\n" not in interim:
+            chunk=client.sock.recv(1024-len(interim))
+            if not chunk:raise RuntimeError("No continue response for admitted body")
+            interim+=chunk
+            if len(interim)>=1024:raise ValueError("Unexpected interim header size")
+        assert interim.split(b"\r\n",1)[0].lower()==b"http/1.1 100 continue",interim[:50]
+        client.send(prefix)
+    else:
+        client.endheaders(prefix)
     return client
 
 
 def refusal(result,status,code):
     actual,headers,body=result
     assert actual==status and headers.get("cache-control")=="no-store",(actual,status,body[:180])
-    data=json.loads(body);assert data["code"]==code and data["request_id"]
+    data=json.loads(body);assert data["code"]==code and data["request_id"],(data.get("code"),code)
     retry="query_original" if status==408 else "backoff"
     assert data["retry_class"]==headers.get("x-orange-retry-class")==retry
     if status!=408:assert headers.get("retry-after")=="1"
@@ -156,13 +170,8 @@ def main():
                     time.sleep(.02)
                 refusal(call(server,"PUT",path+"/"+b+"/content",bh,blob),429,"HTTP_PEER_BUSY")
                 assert sql(f"SELECT count(*) FROM artifact_transfers WHERE artifact_id='{bid}'")=="0"
-                second=partial(server,"POST","/api/v1/agent/schedules/preview-calendar",{**two,"Idempotency-Key":"calendar"},b"{",2)
-                until=time.monotonic()+1
-                while True:
-                    r=call(server,"GET","/api/v1/session",two)
-                    if r[0]==429:refusal(r,429,"HTTP_PEER_BUSY");break
-                    assert r[0]==200
-                    if time.monotonic()>until:raise TimeoutError("Expected both in-flight permits")
+                second=partial(server,"POST","/api/v1/agent/schedules/preview-calendar",{**two,"Idempotency-Key":"calendar"},b"{",2,wait_for_continue=True)
+                refusal(call(server,"GET","/api/v1/session",two),429,"HTTP_PEER_BUSY")
                 assert call(server,"GET","/readyz")[0]==204
                 refusal(received(slow),408,"HTTP_BODY_TIMEOUT")
                 refusal(received(second),408,"HTTP_BODY_TIMEOUT")
