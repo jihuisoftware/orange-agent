@@ -19,6 +19,9 @@ def verify_current_journal(db):
     if expected >= 36:
         required.update({("table","saved_knowledge_collections"),("index","saved_knowledge_pending"),
                          ("trigger","retire_workspace_saved_knowledge")})
+    if expected >= 37:
+        required.update({("table","runtime_checkpoint_format"),("table","runtime_checkpoints"),("table","runtime_checkpoint_heads"),("trigger","advance_checkpoint_head"),("trigger","checkpoint_predecessor"),
+                         ("trigger","immutable_runtime_checkpoint"),("trigger","retain_runtime_checkpoint")})
     objects = set(db.execute("SELECT type, name FROM sqlite_schema"))
     assert required <= objects, required - objects
     return actual

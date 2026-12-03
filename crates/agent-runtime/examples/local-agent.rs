@@ -187,7 +187,12 @@ fn private_read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let command=args.get(2).map(String::as_str).ok_or("usage: local-agent PRIVATE_CONFIG COMMAND; editing requires separate authorize-edit, preview-edit and approve-edit")?;
+    let checked_step = command == "step-from-checkpoint";
     let expected = match command {
+        "checkpoint-head" => 3,
+        "checkpoint-save" if args.len() == 4 => 4,
+        "checkpoint-save" => 5,
+        "step-from-checkpoint" | "checkpoint-verify" => 4,
         "skills" | "skill-binding" | "review-skill" | "model-observation" => 3,
         "install-skill" | "uninstall-skill" => 5,
         "enable-skill" | "disable-skill" => 4,
@@ -205,6 +210,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let config: Config = serde_json::from_slice(&private_read(Path::new(&args[1]))?)?;
+    if matches!(
+        command,
+        "checkpoint-head" | "checkpoint-save" | "checkpoint-verify"
+    ) {
+        let mut journal = Journal::open(&config.journal)?;
+        let owner = &config.run.owner;
+        let run = &config.run.run_id;
+        let view = match command {
+            "checkpoint-head" => journal.latest_checkpoint(owner, run)?,
+            "checkpoint-save" => Some(journal.save_checkpoint(
+                owner,
+                run,
+                &args[3],
+                args.get(4).map(String::as_str),
+            )?),
+            _ => Some(journal.verify_checkpoint_resume(owner, run, &args[3])?),
+        };
+        println!("{}", serde_json::to_string_pretty(&view)?);
+        return Ok(());
+    }
+    let command = if checked_step { "step" } else { command };
     if matches!(
         command,
         "skills"
@@ -386,6 +412,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     let mut journal = Journal::open(&config.journal)?;
+    if checked_step {
+        journal.verify_checkpoint_resume(&config.run.owner, &config.run.run_id, &args[3])?;
+    }
     // Configured exclusions may include readonly model assets, not writable
     // private state namespaces. WorkspaceGrant already rejects overlap with
     // every exclusion; creation must match that independently checked resource.

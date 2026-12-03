@@ -220,7 +220,7 @@ mod tests {
         drop(j);
         // Reconstruct the direct predecessor on a test-owned database. v36 adds exactly this table and trigger.
         let connection = Connection::open(&f.db)?;
-        connection.execute_batch("DROP TRIGGER retire_workspace_saved_knowledge; DROP TABLE saved_knowledge_collections; PRAGMA user_version=35;")?;
+        connection.execute_batch(crate::checkpoints::historical_fixture_sql!("DROP TRIGGER retire_workspace_saved_knowledge; DROP TABLE saved_knowledge_collections; PRAGMA user_version=35;"))?;
         drop(connection);
         let mut j = Journal::open(&f.db)?;
         let after = j.workspace("owner", &f.id)?;

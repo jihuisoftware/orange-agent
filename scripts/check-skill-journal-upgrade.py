@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sqlite3
 import tempfile
 import time
 
@@ -17,6 +18,7 @@ if not __debug__:
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIOR = {
+    36: "8044fca9db7b3615c1e935350895edbb089fa8c5",
     35: "f86310a8b5075fb5d71c544ebe9fc603c8dc9348",
     34: "2a82e8e018b696adc32e5bb66f1f39e73d558982",
     33: "7876359b73b86c54292e6231da32179556994299",
@@ -91,6 +93,23 @@ def verify(base, prior, old, new):
     version, before = snapshot()
     assert version == prior and before
 
+    if prior==36:
+        # Deliberately conflict partway through the new DDL in a private copy. No changes are made to the original.
+        broken=base/"interrupted";broken.mkdir()
+        clone=broken/"journal.sqlite"
+        with sqlite3.connect(database) as src,sqlite3.connect(clone) as dst:src.backup(dst)
+        with sqlite3.connect(clone) as dst:
+            dst.execute("CREATE TABLE runtime_checkpoint_heads(fixture text)")
+            dst.execute("INSERT INTO runtime_checkpoint_heads VALUES('old-copy-sentinel')")
+        cfg=broken/"config.json";cfg.write_text(json.dumps({**config,"journal":str(clone),"private_roots":[str(state),str(broken)]}));cfg.chmod(0o600)
+        failed=subprocess.run([new,cfg,"status"],capture_output=True,text=True)
+        assert failed.returncode!=0 and "runtime_checkpoint_heads" in failed.stderr,failed.stderr[:400]
+        with sqlite3.connect(clone) as dst:
+            assert dst.execute("PRAGMA user_version").fetchone()==(36,)
+            assert dst.execute("SELECT * FROM runtime_checkpoint_heads").fetchall()==[("old-copy-sentinel",)]
+            assert dst.execute("SELECT count(*) FROM sqlite_schema WHERE name IN ('runtime_checkpoints','runtime_checkpoint_format','advance_checkpoint_head')").fetchone()==(0,)
+            assert dst.execute("SELECT config_digest,messages FROM runtime_runs WHERE run_id='old-run'").fetchone() is not None
+        print("PASS failed schema-37 DDL rolled back on an actual populated schema-36 copy")
     registry = run(new, "skills")
     template = next(x for x in registry if x["pin"]["id"] == "orange.text-summary")
     assert {x["pin"]["id"] for x in registry if x["enabled"]} == ({old_pin["id"]} if old_pin else set())
@@ -114,6 +133,10 @@ def verify(base, prior, old, new):
                 for p in (database, database.with_name(database.name + "-wal"), database.with_name(database.name + "-journal"))
                 if p.exists()}
 
+    if prior == 36:
+        assert run(new,"checkpoint-head") is None
+        cp=run(new,"checkpoint-save","first-post-upgrade")
+        assert cp==run(new,"checkpoint-verify","first-post-upgrade") and cp["depth"]==1 and cp["parent_checkpoint_id"] is None
     fingerprint = durable_fingerprint()
     refused = subprocess.run([old, file, "status"], capture_output=True, text=True)
     assert refused.returncode != 0 and "Unsupported" in refused.stderr, (refused.returncode, refused.stderr)

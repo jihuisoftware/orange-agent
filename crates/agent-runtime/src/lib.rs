@@ -1,6 +1,7 @@
 //! Durable local operation boundary and controlled, local-only model/tool host.
 pub mod agent_request;
 pub mod catalog;
+pub mod checkpoints;
 mod effect_guard;
 pub mod engine;
 pub mod memory;
@@ -14,7 +15,7 @@ use orange_protocol::{valid_digest, valid_id};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-const JOURNAL_SCHEMA_VERSION: i64 = 36;
+const JOURNAL_SCHEMA_VERSION: i64 = 37;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -89,6 +90,9 @@ impl Journal {
         let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if !(0..=JOURNAL_SCHEMA_VERSION).contains(&version) {
             return Err(JournalError::UnsupportedVersion);
+        }
+        if version >= 37 {
+            checkpoints::preflight(&connection).map_err(|_| JournalError::UnsupportedVersion)?;
         }
         if version >= 25 {
             let policy = connection.query_row(
@@ -337,6 +341,12 @@ impl Journal {
             let tx =
                 connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(include_str!("schema_v36.sql"))?;
+            tx.commit()?;
+        }
+        if version < 37 {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute_batch(include_str!("schema_v37.sql"))?;
             tx.commit()?;
         }
         connection.execute_batch("BEGIN IMMEDIATE;

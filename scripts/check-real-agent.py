@@ -33,7 +33,14 @@ parser.add_argument('--verify-code-review',action='store_true',help='Review a se
 parser.add_argument('--review-model-7b',type=Path,help='Explicit separately supplied SHA-pinned 7B code-review qualification weight')
 parser.add_argument('--verify-patch-skill',type=Path,help='Verify the explicit official edit template with the supplied SHA-pinned 7B model')
 parser.add_argument('--verify-weight-admission',action='store_true',help='Run a real small model using a 7B alias and reject the persisted qualified template before inference')
+parser.add_argument('--checkpoint-lineage',action='store_true',help='Perform the bounded read through versioned original-checkpoint CLI resumes')
+parser.add_argument('--checkpoint-archive',type=Path,help='Build the checkpoint CLI and model supervisor from the selected immutable shared-runtime source archive')
+parser.add_argument('--checkpoint-sha256')
 args=parser.parse_args()
+if bool(args.checkpoint_archive)!=bool(args.checkpoint_sha256) or (args.checkpoint_archive and not args.checkpoint_lineage):
+    parser.error('The source archive and digest must be used together for the checkpoint qualification')
+if args.checkpoint_lineage and (args.required_tool!='read_file' or args.verify_skills or args.verify_local_package or args.verify_code_review or args.review_model_7b or args.verify_patch_skill or args.verify_weight_admission):
+    parser.error('The checkpoint qualification uses the fixed 0.5B read-file test')
 if args.verify_weight_admission and (args.verify_patch_skill or args.verify_code_review or args.verify_skills or args.verify_local_package or args.required_tool!='read_file'):
     parser.error('Weight admission uses an independent small-model fixture')
 if args.verify_patch_skill and (args.verify_code_review or args.review_model_7b or args.verify_skills or args.verify_local_package or args.required_tool!='read_file'):
@@ -49,7 +56,7 @@ if args.verify_code_review:REPORT=ROOT/'.local'/('real-agent-code-review-7b' if 
 if args.verify_patch_skill:REPORT=ROOT/'.local'/'real-agent-patch-skill'
 if args.verify_skills:REPORT=ROOT/'.local'/('real-agent-local-package' if args.verify_local_package else 'real-agent-skills')
 if args.verify_weight_admission:REPORT=ROOT/'.local'/'real-agent-mismatched-weight'
-target=Path(os.environ.get('CARGO_TARGET_DIR',ROOT/'target')).resolve()
+default_target=Path(os.environ.get('CARGO_TARGET_DIR',ROOT/'target')).resolve()
 
 def digest(path):
     value=hashlib.sha256()
@@ -66,6 +73,13 @@ def main(stack):
     os.umask(0o077)
     test_run_id=uuid.uuid4().hex
     write(REPORT/'last-report.json',{'passed':False,'phase':'preparing','test_run_id':test_run_id})
+    source=ROOT;target=default_target
+    if args.checkpoint_archive:
+        from checkpoint_runtime_source import unpack_runtime
+        temp=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='oa-checkpoint-release-')))
+        source=unpack_runtime(args.checkpoint_archive,args.checkpoint_sha256,temp/'source',ROOT)
+        target=temp/'build'
+        assert (source/'config/local-model.lock.json').read_bytes()==(ROOT/'config/local-model.lock.json').read_bytes()
     lock=json.loads((ROOT/'config/local-model.lock.json').read_text())
     build=json.loads((PRIVATE/'build.json').read_text())
     backend=PRIVATE/'build/bin/llama-server';model=PRIVATE/(lock['model']['sha256']+'.gguf')
@@ -80,9 +94,9 @@ def main(stack):
     check_budget(lock['model'])
     rustup=shutil.which('rustup') or '/opt/homebrew/opt/rustup/bin/rustup'
     cargo=Path(subprocess.check_output([rustup,'which','--toolchain','stable','cargo'],text=True).strip())
-    env=os.environ.copy();env['PATH']=str(cargo.parent)+os.pathsep+env.get('PATH','')
-    subprocess.run([str(cargo),'build','-p','orange-agent-runtime','--example','local-agent','--locked'],cwd=ROOT,env=env,check=True)
-    subprocess.run([str(cargo),'build','-p','orange-model-runtime','--bin','orange-model-host','--locked'],cwd=ROOT,env=env,check=True)
+    env=os.environ.copy();env['PATH']=str(cargo.parent)+os.pathsep+env.get('PATH','');env['CARGO_TARGET_DIR']=str(target)
+    subprocess.run([str(cargo),'build','-p','orange-agent-runtime','--example','local-agent','--locked'],cwd=source,env=env,check=True)
+    subprocess.run([str(cargo),'build','-p','orange-model-runtime','--bin','orange-model-host','--locked'],cwd=source,env=env,check=True)
     REPORT.mkdir(parents=True,exist_ok=True,mode=0o700)
     result={'scope':'actual pinned CPU model, isolated local file, explicit test-owner approvals and SQLite recovery; not hosted Agent, public identity, charges or GPU',
             'model_sha256':lock['model']['sha256'],'backend_commit':lock['backend']['commit'],'phases':[],'approved_operations':0,'passed':False,'test_run_id':test_run_id,'model_protocol':args.model_protocol,'required_tool':args.required_tool,'observed_tools':[]}
@@ -259,6 +273,22 @@ def main(stack):
                     invoke('enable-skill','0')
                     result['skills']={'actual_summary':True,'summary_pin':summary['pin'],'qa_pin':qa['pin'],'summary_tools':0,'day_and_quantity_preserved':True}
                 view=invoke('start');result['phases'].append(view['phase'])
+                current_checkpoint=None
+                def capture_checkpoint():
+                    nonlocal current_checkpoint
+                    previous=current_checkpoint
+                    key=str(uuid.uuid4());parent=[previous["checkpoint_id"]] if previous else []
+                    saved=invoke("checkpoint-save",key,*parent)
+                    assert saved==invoke("checkpoint-save",key,*parent)==invoke("checkpoint-head")
+                    assert saved["parent_checkpoint_id"]==(previous["checkpoint_id"] if previous else None)
+                    assert saved["depth"]==(previous["depth"]+1 if previous else 1)
+                    assert saved["snapshot"]["schema_version"]==1 and saved["snapshot"]["projection_version"]==1
+                    assert saved["snapshot"]["journal_schema_version"]>=37 and len(saved["snapshot"]["template_hash"])==64
+                    assert saved==invoke("checkpoint-verify",key)
+                    current_checkpoint=saved
+                if args.checkpoint_lineage:
+                    assert invoke("checkpoint-head") is None
+                    capture_checkpoint()
                 def committed_tool_results(tool):
                     database=sqlite3.connect(state/'journal.sqlite')
                     try:
@@ -287,7 +317,9 @@ def main(stack):
                     pending=view.get('pending',[])
                     if pending:
                         if not negative:
-                            invoke('step',expect_error=True);negative=True
+                            if args.checkpoint_lineage:invoke('step-from-checkpoint',current_checkpoint["checkpoint_id"],expect_error=True)
+                            else:invoke('step',expect_error=True)
+                            negative=True
                         for item in pending:
                             request=item['request'];tool=request['tool'];arguments=request['arguments']
                             if tool=='read_file':
@@ -302,7 +334,19 @@ def main(stack):
                             else:raise RuntimeError('Unexpected capability; approval refused')
                             if item['operation_id'] not in seen:
                                 invoke('approve',item['operation_id']);seen.add(item['operation_id']);result['approved_operations']+=1;result['observed_tools'].append(tool)
-                    view=invoke('step');result['phases'].append(view['phase'])
+                        if args.checkpoint_lineage:
+                            unapproved=current_checkpoint
+                            invoke("checkpoint-verify",unapproved["checkpoint_id"],expected_denial="Stale")
+                            capture_checkpoint()
+                            assert unapproved["snapshot"]["steps"]==current_checkpoint["snapshot"]["steps"]
+                            assert unapproved["snapshot"]["invocations"]==current_checkpoint["snapshot"]["invocations"]
+                            assert [p["operation_id"] for p in unapproved["snapshot"]["pending_approvals"]]==[p["operation_id"] for p in current_checkpoint["snapshot"]["pending_approvals"]]
+                            assert all(p["approval_recorded"] for p in current_checkpoint["snapshot"]["pending_approvals"])
+                            invoke('step-from-checkpoint',unapproved["checkpoint_id"],expected_denial='Conflict')
+                    if args.checkpoint_lineage:
+                        view=invoke('step-from-checkpoint',current_checkpoint["checkpoint_id"]);capture_checkpoint()
+                    else:view=invoke('step')
+                    result['phases'].append(view['phase'])
                 result['final_phase']=view['phase'];result['sentinel_matched']=sentinel in (view.get('final_text') or '')
                 if view['phase']!='completed' or not result['sentinel_matched'] or not negative or not seen or args.required_tool not in result['observed_tools']:raise RuntimeError('Real model/tool/file evidence did not complete; no substitute response used')
                 if args.verify_skills:
@@ -339,6 +383,10 @@ def main(stack):
                         expected=hashlib.sha256((sentinel+'\n').encode()).hexdigest()
                         if data['truncated'] or len(matches)!=1 or matches[0]['path']!='proof.txt' or matches[0]['sha256']!=expected or matches[0]['excerpt']!=sentinel:raise RuntimeError('Text search did not return the actual versioned fixture line')
                 result['required_tool_result_verified']=True
+                if args.checkpoint_lineage:
+                    assert current_checkpoint["snapshot"]["phase"]=="completed"
+                    result["checkpoint_lineage"]={"head":current_checkpoint["checkpoint_id"],"depth":current_checkpoint["depth"],
+                            "source_archive_sha256":args.checkpoint_sha256,"same_iteration_approval":True,"old_parent_refused":True,"format":current_checkpoint["snapshot"]["schema_version"]}
                 def evidence_counts():
                     db=sqlite3.connect(state/'journal.sqlite')
                     try:
