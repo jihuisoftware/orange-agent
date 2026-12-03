@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import runpy
 import secrets
+import selectors
 import shutil
 import subprocess
 import tempfile
@@ -73,7 +74,10 @@ def main():
             with subprocess.Popen(psql,env=pg,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1) as conn:
                 try:
                     conn.stdin.write(f"BEGIN;UPDATE cloud_pool_hosts SET {assignment} WHERE host_instance_id='{id}' RETURNING pg_backend_pid();\n");conn.stdin.flush()
-                    pid=int(conn.stdout.readline().strip())
+                    with selectors.DefaultSelector() as ready:
+                        ready.register(conn.stdout,selectors.EVENT_READ)
+                        if not ready.select(8):raise TimeoutError("Private Host row lock not acquired")
+                        pid=int(conn.stdout.readline().strip())
                     def release():
                         conn.stdin.write("COMMIT;\n");conn.stdin.flush()
                     yield pid,release
