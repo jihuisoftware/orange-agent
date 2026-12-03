@@ -32,6 +32,7 @@ pub enum Error {
 pub struct AccountClient {
     origin: Url,
     authorization: HeaderValue,
+    require_version: bool,
     http: Client,
 }
 const PREFIX: &str = "/api/v1/automation/account/";
@@ -72,9 +73,16 @@ impl AccountClient {
         Ok(Self {
             origin,
             authorization,
+            require_version: false,
             http,
         })
     }
+    /// Require the service to acknowledge v1. By default an older service may omit the version.
+    pub fn require_version(mut self) -> Self {
+        self.require_version = true;
+        self
+    }
+
     fn endpoint(&self, path: &str) -> Url {
         let mut url = self.origin.clone();
         url.set_path(&format!("{PREFIX}{path}"));
@@ -85,6 +93,7 @@ impl AccountClient {
             .http
             .get(url)
             .header(ACCEPT, "application/json")
+            .header("orange-account-version", "1")
             .header(AUTHORIZATION, self.authorization.clone())
             .send()
             .await
@@ -96,6 +105,14 @@ impl AccountClient {
                 code: "REDIRECT_REFUSED".into(),
                 request_id: String::new(),
             });
+        }
+        if status == 200 {
+            let mut values = response.headers().get_all("orange-account-version").iter();
+            match (values.next(), values.next()) {
+                (Some(v), None) if v.as_bytes() == b"1" => (),
+                (None, None) if !self.require_version => (),
+                _ => return Err(Error::InvalidResponse),
+            }
         }
         let json = response
             .headers()

@@ -3,7 +3,7 @@ import { AccountClient, ApiFailure, InvalidResponse } from '@orange-agent/sdk';
 const raw=readFileSync(0);if(raw.length>8192) process.exit(2);
 const q=JSON.parse(raw);
 try {
-  const client=new AccountClient(q.origin,q.token);
+  const client=new AccountClient(q.origin,q.token,{requireVersion:q.strict});
   const value=q.op==='wallet'?await client.wallet():q.op==='budgets'?await client.budgets({after:q.after,limit:q.limit}):await client.budgetClosure(q.root);
   console.log(JSON.stringify({value}));
 } catch(e) {

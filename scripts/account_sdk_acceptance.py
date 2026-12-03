@@ -1,6 +1,8 @@
 """Cross-language boundary fixtures and the subprocess entry point used by the real User API test."""
 from contextlib import contextmanager
 import json
+import http.client
+from urllib.parse import urlsplit
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
@@ -27,11 +29,13 @@ class Clients:
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests.append((self.path,self.headers.get("Authorization")==("Bearer "+TOKEN),self.headers.get("Cookie") is None))
+        self.server.versions.append(self.headers.get_all("Orange-Account-Version",[]))
         status,kind,body,location=self.server.reply
         self.send_response(status)
         self.send_header("Content-Type",kind)
         self.send_header("Content-Length",str(len(body)))
         if location:self.send_header("Location",location)
+        for v in self.server.acknowledge:self.send_header("Orange-Account-Version",v)
         self.end_headers()
         try:self.wfile.write(body)
         except (ConnectionResetError,BrokenPipeError):pass
@@ -39,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
 
 @contextmanager
 def peer():
-    server=ThreadingHTTPServer(("127.0.0.1",0),Handler);server.requests=[]
+    server=ThreadingHTTPServer(("127.0.0.1",0),Handler);server.requests=[];server.versions=[];server.acknowledge=[]
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:yield server,"http://127.0.0.1:"+str(server.server_port)
     finally:server.shutdown();server.server_close();thread.join(timeout=3)
@@ -57,6 +61,12 @@ def golden(commands):
             server.reply=(200,"application/json",payload(response) if not isinstance(response,bytes) else response,None)
             result=clients.call(dict(origin=origin,token=TOKEN,op=op,**kwargs));assert result==expected,name;completed.append(name)
         exercise("exact_balances",wallet,{"value":wallet})
+        exercise("strict_requires_ack",wallet,{"error":"response"},strict=True)
+        for values,name in [(["1"],"version_one"),(["2"],"unknown_version"),(["1","1"],"duplicate_version"),(["1, 2"],"ambiguous_version")]:
+            server.acknowledge=values
+            for policy in (True,False):
+                exercise(name+("_strict" if policy else "_compatible"),wallet,{"value":wallet} if values==["1"] else {"error":"response"},strict=policy)
+        server.acknowledge=[]
         for label,bad in [("numeric",10),("overflow","9223372036854775808"),("leading_zero","00"),("signed","-1"),("fraction","1.0")]:
             exercise(label,{**wallet,"gift":bad},{"error":"response"})
         exercise("extra_field",{**wallet,"approval":True},{"error":"response"})
@@ -85,16 +95,33 @@ def golden(commands):
             server.reply=(307,"application/json",b"{}",location)
             assert clients.call(dict(origin=origin,token=TOKEN,op="wallet"))=={"error":"api","status":307,"code":"REDIRECT_REFUSED"}
         assert not trap.requests and all(p.startswith(PREFIX) and bearer and cookieless for p,bearer,cookieless in server.requests)
-        return dict(packaged_languages=sorted(commands),wire_cases=completed,rejected_before_request=8,redirects_refused=2,foreign_requests=0)
+        assert all(version==["1"] for version in server.versions)
+        return dict(legacy_read=True,strict_missing_rejected=True,duplicate_ack_rejected=True,all_outbound_versioned=True,packaged_languages=sorted(commands),wire_cases=completed,rejected_before_request=8,redirects_refused=2,foreign_requests=0)
 
 def live(commands,payload):
     clients=Clients(commands)
     url=payload["origin"];user=payload["user"];wallet=payload["wallet"];budget=payload["budget"]
-    def invoke(key,op,**args):return clients.call(dict(origin=url,token=key,op=op,**args))
+    def invoke(key,op,**args):return clients.call(dict(origin=url,token=key,op=op,strict=True,**args))
+    origin=urlsplit(url)
+    assert origin.scheme=="http" and origin.hostname=="127.0.0.1"
+    def version_probe(key, versions):
+        conn=http.client.HTTPConnection(origin.hostname,origin.port,timeout=10)
+        try:
+            conn.putrequest("GET",PREFIX+"wallet");conn.putheader("Authorization","Bearer "+key)
+            for v in versions:conn.putheader("Orange-Account-Version",v)
+            conn.endheaders();r=conn.getresponse();return r.status,r.headers.get_all("Orange-Account-Version",[]),json.loads(r.read(1048576))
+        finally:conn.close()
     if payload["revoked"]:
         for key,op in [(wallet,"wallet"),(budget,"budgets")]:
             res=invoke(key,op);assert res["error"]=="api" and res["status"]==401
+        assert version_probe(wallet,["2"])[0]==401
         return dict(revoked=True,languages=sorted(commands))
+    status,versions,old=version_probe(wallet,[])
+    assert status==200 and versions==["1"] and old["user_id"]==user
+    for vs in (["2"],["1","1"],["1, 2"]):
+        status,versions,denied=version_probe(wallet,vs)
+        assert status==406 and not versions and denied["code"]=="UNSUPPORTED_ACCOUNT_VERSION" and "gift" not in denied
+    assert version_probe(budget,["2"])[0]==403
     view=invoke(wallet,"wallet")["value"];assert view["user_id"]==view["owner_id"]==user and view["gift"]=="9007199254740993"
     scopes=set();after=None;roots=set()
     for page_number in range(2):
@@ -109,8 +136,14 @@ def live(commands,payload):
     assert len(roots)==2 and scopes=={"sdk-first","sdk-second"}
     for wrong,op in [(wallet,"budgets"),(budget,"wallet")]:
         res=invoke(wrong,op);assert res["error"]=="api" and res["status"]==403
-    return dict(exact_money=True,personal_budget_pages=2,closed_or_active_reads=2,scope_denied=2,languages=sorted(commands))
+    return dict(negotiated_v1=True,old_requests_supported=True,unknown_or_repeated_refused=True,exact_money=True,personal_budget_pages=2,closed_or_active_reads=2,scope_denied=2,languages=sorted(commands))
 
 if __name__=="__main__":
     commands=json.loads(Path(sys.argv[1]).read_bytes())
-    print(json.dumps(live(commands,json.load(sys.stdin))))
+    payload=json.load(sys.stdin)
+    report=live(commands["current"],payload)
+    if "previous" in commands:
+        prior=live(commands["previous"],payload)
+        assert prior["languages"]==report["languages"]
+        report["prior_clients"]=prior["languages"]
+    print(json.dumps(report))

@@ -82,7 +82,10 @@ async function body(response:Response):Promise<unknown> {
 export class AccountClient {
   readonly #origin:string;
   readonly #token:string;
-  constructor(origin:string,token:string) {
+  readonly #requireVersion:boolean;
+  constructor(origin:string,token:string,options:{requireVersion?:boolean}={}) {
+    if(options.requireVersion!==undefined && typeof options.requireVersion!=='boolean') throw new TypeError('Expected a boolean version policy');
+    this.#requireVersion=options.requireVersion===true;
     if(typeof token!=="string" || !bearer.test(token)) throw new TypeError('Invalid personal automation credential');
     if(typeof origin!=="string" || /[\\?#@\s\x00-\x1f]/u.test(origin) || !/^https?:\/\/[^/]+\/?$/u.test(origin))
       throw new TypeError('Expected an HTTP(S) origin');
@@ -95,10 +98,14 @@ export class AccountClient {
     const timeout=AbortSignal.timeout(15000);
     const response=await fetch(this.#origin+'/api/v1/automation/account/'+path,{
       method:'GET',redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',
-      headers:{Accept:'application/json',Authorization:'Bearer '+this.#token},signal:signal?AbortSignal.any([signal,timeout]):timeout,
+      headers:{Accept:'application/json',Authorization:'Bearer '+this.#token,'Orange-Account-Version':'1'},signal:signal?AbortSignal.any([signal,timeout]):timeout,
     });
     if(response.type==='opaqueredirect' || (response.status>=300 && response.status<400)){
       await response.body?.cancel();throw new ApiFailure(response.status,'REDIRECT_REFUSED','');
+    }
+    const version=response.headers.get('orange-account-version');
+    if(response.status===200 && version!=='1' && (version!==null || this.#requireVersion)){
+      await response.body?.cancel();throw new InvalidResponse('Unconfirmed account version');
     }
     if(response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json'){
       await response.body?.cancel();throw new InvalidResponse('Expected a JSON response');

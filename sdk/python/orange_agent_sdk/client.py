@@ -50,7 +50,10 @@ def _object(pairs):
     return out
 
 class AccountClient:
-    def __init__(self, origin: str, token: str):
+    def __init__(self, origin: str, token: str, *, require_version: bool=False):
+        if type(require_version) is not bool:
+            raise ValueError("Expected a boolean version policy")
+        self._require_version = require_version
         if not isinstance(token,str) or not _TOKEN.fullmatch(token):
             raise ValueError("Invalid personal automation credential")
         if not isinstance(origin,str) or any(ord(c)<=32 or c in "\\?#@" for c in origin):
@@ -66,11 +69,15 @@ class AccountClient:
         cls=http.client.HTTPSConnection if self._tls else http.client.HTTPConnection
         conn=cls(self._host,self._port,timeout=15)
         try:
-            conn.request("GET",_BASE+path,headers={"Authorization":"Bearer "+self._token,"Accept":"application/json"})
+            conn.request("GET",_BASE+path,headers={"Authorization":"Bearer "+self._token,"Accept":"application/json","Orange-Account-Version":"1"})
             response=conn.getresponse()
             status=response.status
             if 300<=status<400:
                 raise ApiFailure(status,"REDIRECT_REFUSED","")
+            if status==200:
+                versions=response.headers.get_all("Orange-Account-Version",[])
+                if versions!=["1"] and (versions or self._require_version):
+                    raise InvalidResponse("Unconfirmed account version")
             if response.getheader("Content-Type","").split(";")[0].strip().lower()!="application/json":
                 raise InvalidResponse("Expected a JSON response")
             lengths=response.headers.get_all("Content-Length",[])

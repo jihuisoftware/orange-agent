@@ -23,7 +23,11 @@ def main():
     parser.add_argument("--npm-cache",required=True,type=Path)
     parser.add_argument("--wheelhouse",required=True,type=Path)
     parser.add_argument("--environment",type=Path,help="Enable the real local PostgreSQL / User API fixture")
+    parser.add_argument("--prior-release",type=Path,help="Install the previous three SDK archives for an actual N-1 client check on the live User API")
+    parser.add_argument("--prior-sha256",help="Expected previous release manifest digest")
     args=parser.parse_args()
+    if bool(args.prior_release)!=bool(args.prior_sha256) or (args.prior_release and not args.environment):
+        parser.error("The previous manifest and its digest require the real local environment")
     if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT):
         raise ValueError("SDK qualification requires the committed source")
     commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
@@ -75,29 +79,49 @@ def main():
         if not release.exists():
             pending=tmp/"manifest.json";pending.write_bytes(manifest_data);os.link(pending,release)
         manifest_hash=hashlib.sha256(manifest_data).hexdigest()
-        verify_release(release,manifest_hash)
+        current=verify_release(release,manifest_hash)
         rejected=json.loads(subprocess.check_output([sys.executable,ROOT/"scripts/check-sdk-receipt-errors.py","--manifest",release,"--sha256",manifest_hash],env=env))
-        install=tmp/"installed";install.mkdir()
-        with tarfile.open(next(base.glob("*.crate"))) as c:c.extractall(install,filter="data")
-        rust=install/"driver";(rust/"src").mkdir(parents=True)
-        for file,dest in [("rust-client.rs","src/main.rs"),("rust-client.lock","Cargo.lock"),("rust-client.toml","Cargo.toml")]:
-            shutil.copy2(ROOT/"sdk/fixtures"/file,rust/dest)
-        target=Path(env.get("CARGO_TARGET_DIR",base.parent/"driver-target")).resolve()
-        run([cargo,"build","--offline","--locked","--target-dir",target],rust)
-        exe=install/"rust-client";shutil.copy2(target/"debug/orange-sdk-acceptance",exe)
-        run([uv,"venv","--offline","--no-python-downloads","--python",sys.executable,install/"venv"],install)
-        python=install/("venv/Scripts/python.exe" if os.name=="nt" else "venv/bin/python")
-        run([uv,"pip","install","--offline","--no-index","--no-deps","--python",python,next(base.glob("*.whl"))],install)
-        run([npm,"install","--offline","--no-package-lock","--ignore-scripts",next(base.glob("*.tgz"))],install)
-        ts=install/"typescript-client.mjs";shutil.copyfile(ROOT/"sdk/fixtures/typescript-client.mjs",ts)
-        commands=dict(rust=[str(exe)],python=[str(python),"-I",str(ROOT/"sdk/fixtures/python_client.py")],typescript=[str(node),str(ts)])
+        def installed_clients(archives,receipt,fixtures,install):
+            install.mkdir()
+            owned={}
+            for language,spec in receipt["artifacts"].items():
+                pinned=install/spec["filename"]
+                shutil.copyfile(archives/spec["filename"],pinned)
+                if sha(pinned)!=spec["sha256"]:raise ValueError("SDK archive changed before installation")
+                owned[language]=pinned
+            with tarfile.open(owned["rust"]) as c:c.extractall(install,filter="data")
+            rust=install/"driver";(rust/"src").mkdir(parents=True)
+            for file,dest in [("rust-client.rs","src/main.rs"),("rust-client.lock","Cargo.lock"),("rust-client.toml","Cargo.toml")]:
+                shutil.copy2(fixtures/file,rust/dest)
+            target=Path(env.get("CARGO_TARGET_DIR",base.parent/"driver-target")).resolve()
+            run([cargo,"build","--offline","--locked","--target-dir",target],rust)
+            exe=install/"rust-client";shutil.copy2(target/"debug/orange-sdk-acceptance",exe)
+            run([uv,"venv","--offline","--no-python-downloads","--python",sys.executable,install/"venv"],install)
+            python=install/("venv/Scripts/python.exe" if os.name=="nt" else "venv/bin/python")
+            run([uv,"pip","install","--offline","--no-index","--no-deps","--python",python,owned["python"]],install)
+            run([npm,"install","--offline","--no-package-lock","--ignore-scripts",owned["typescript"]],install)
+            ts=install/"typescript-client.mjs";shutil.copyfile(fixtures/"typescript-client.mjs",ts)
+            return dict(rust=[str(exe)],python=[str(python),"-I",str(fixtures/"python_client.py")],typescript=[str(node),str(ts)])
+        install=tmp/"installed"
+        commands=installed_clients(base,current,ROOT/"sdk/fixtures",install)
         report=golden(commands)
         report["receipt_checks"]=rejected
         print(json.dumps(dict(installed_sdk_checks=report)),flush=True)
         (base/"installed-clients.json").write_text(json.dumps(dict(source=commit,archives=built[0],qualification=report),indent=2)+"\n")
         if args.environment:
             private=args.environment.resolve(strict=True)
-            cfg=install/"driver.json";cfg.write_text(json.dumps(commands))
+            drivers={"current":commands}
+            if args.prior_release:
+                previous=args.prior_release.resolve(strict=True)
+                prior=verify_release(previous,args.prior_sha256)
+                assert prior["version"]=="0.1.0" and prior["source"]!=commit
+                subprocess.run(["git","merge-base","--is-ancestor",prior["source"],commit],cwd=ROOT,check=True)
+                fixtures=tmp/"previous-fixtures";fixtures.mkdir()
+                for name in ["rust-client.rs","rust-client.toml","rust-client.lock","typescript-client.mjs","python_client.py"]:
+                    data=subprocess.check_output(["git","show",prior["source"]+":sdk/fixtures/"+name],cwd=ROOT)
+                    (fixtures/name).write_bytes(data)
+                drivers["previous"]=installed_clients(previous.parent,prior,fixtures,tmp/"prior-installed")
+            cfg=install/"driver.json";cfg.write_text(json.dumps(drivers))
             with database(private/"database-url","orange_sdk_") as (_,url):
                 env.update(ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_DATABASE_URL=url,
                            ORANGE_SDK_DRIVER_CONFIG=str(cfg),ORANGE_SDK_PYTHON=sys.executable)
@@ -108,6 +132,8 @@ def main():
                 outcome.check_returncode()
                 assert case+" ... ok" in outcome.stdout and "1 passed; 0 failed" in outcome.stdout
             report["real_user_api"]=True
+            if args.prior_release:
+                report["previous_sdk"]={"version":prior["version"],"manifest_sha256":args.prior_sha256,"languages":sorted(drivers["previous"]),"live_reads_and_revocation":True}
         print(json.dumps(dict(source=commit,archives=built[0],identical_builds=2,release_manifest=release.name,release_sha256=manifest_hash,contract=json.loads((ROOT/"sdk/contracts.lock.json").read_bytes()),qualification=report)),flush=True)
 
 if __name__=="__main__":main()

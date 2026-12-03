@@ -745,7 +745,20 @@
             "PersonalAutomationKey": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "Orange-Account-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "When omitted, use version 1. A supplied version must match exactly once."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Requires wallet:read. Browser cookies are refused.",
@@ -755,10 +768,32 @@
                   "$ref": "#/components/schemas/WalletView"
                 }
               }
+            },
+            "headers": {
+              "Orange-Account-Version": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                },
+                "description": "The account representation returned by this service."
+              }
             }
           },
           "default": {
             "description": "Current authority or transaction rejected. Retry a mutation only with its original key and body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The authenticated caller requested an unsupported or repeated account version.",
             "content": {
               "application/json": {
                 "schema": {
@@ -798,6 +833,18 @@
               "maximum": 100,
               "default": 50
             }
+          },
+          {
+            "name": "Orange-Account-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "When omitted, use version 1. A supplied version must match exactly once."
           }
         ],
         "responses": {
@@ -809,10 +856,32 @@
                   "$ref": "#/components/schemas/PersonalBudgetList"
                 }
               }
+            },
+            "headers": {
+              "Orange-Account-Version": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                },
+                "description": "The account representation returned by this service."
+              }
             }
           },
           "default": {
             "description": "Current authority or transaction rejected. Retry a mutation only with its original key and body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The authenticated caller requested an unsupported or repeated account version.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1078,6 +1147,18 @@
               "pattern": "^[A-Za-z0-9_.:-]+$"
             },
             "in": "path"
+          },
+          {
+            "name": "Orange-Account-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "When omitted, use version 1. A supplied version must match exactly once."
           }
         ],
         "responses": {
@@ -1089,10 +1170,32 @@
                   "$ref": "#/components/schemas/PersonalBudgetClosureView"
                 }
               }
+            },
+            "headers": {
+              "Orange-Account-Version": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                },
+                "description": "The account representation returned by this service."
+              }
             }
           },
           "default": {
             "description": "Current authority or transaction rejected. Retry a mutation only with its original key and body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The authenticated caller requested an unsupported or repeated account version.",
             "content": {
               "application/json": {
                 "schema": {

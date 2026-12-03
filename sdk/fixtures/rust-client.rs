@@ -7,6 +7,7 @@ async fn invoke(input: &Value) -> Result<Value, Error> {
         input["origin"].as_str().ok_or(Error::InvalidInput)?,
         input["token"].as_str().ok_or(Error::InvalidInput)?,
     )?;
+    let client=if input["strict"].as_bool().unwrap_or(false) {client.require_version()} else {client};
     match input["op"].as_str() {
         Some("wallet") => Ok(json!(client.wallet().await?)),
         Some("budgets") => {

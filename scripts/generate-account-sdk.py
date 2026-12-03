@@ -73,7 +73,7 @@ def make():
                 rs.append('    #[serde(deserialize_with = "super::codec::'+fun+'")]')
             rs.append("    pub "+field+": "+spelling(kind,"rs")+",")
         ts.append("}");rs.append("}")
-    return {"contracts.lock.json":json.dumps(dict(version="0.1.0",operations=list(OPS.values()),contract_sha256=digest),indent=2)+"\n",
+    return {"contracts.lock.json":json.dumps(dict(version="0.2.0",operations=list(OPS.values()),contract_sha256=digest),indent=2)+"\n",
         "typescript/src/wire.ts":"\n".join(ts)+"\n","python/orange_agent_sdk/wire.py":"\n".join(py)+"\n","rust/src/wire.rs":"\n".join(rs)+"\n"}
 
 if __name__=="__main__":

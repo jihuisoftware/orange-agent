@@ -1,11 +1,8 @@
 //! Browser sessions manage credentials; only the automation routes accept them.
 use super::*;
 use crate::store::Store;
-use orange_protocol::{
-    account::{PersonalBudgetList, WalletView},
-    personal_keys::{
-        AUDIENCE, KeyStatus, PersonalKeyPage, PersonalKeyView, ReadScope, RegisterPersonalKey,
-    },
+use orange_protocol::personal_keys::{
+    AUDIENCE, KeyStatus, PersonalKeyPage, PersonalKeyView, ReadScope, RegisterPersonalKey,
 };
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
@@ -266,23 +263,45 @@ impl KeyRead {
 #[serde(deny_unknown_fields)]
 pub(super) struct WalletQuery {}
 
+const ACCOUNT_VERSION_HEADER: &str = "orange-account-version";
+fn negotiate_account(headers: &HeaderMap) -> Result<(), UserApiError> {
+    let mut values = headers.get_all(ACCOUNT_VERSION_HEADER).iter();
+    match (values.next(), values.next()) {
+        (None, None) => Ok(()),
+        (Some(v), None) if v.as_bytes() == b"1" => Ok(()),
+        _ => Err(UserApiError(
+            StatusCode::NOT_ACCEPTABLE,
+            "UNSUPPORTED_ACCOUNT_VERSION",
+        )),
+    }
+}
+fn account_response<T: serde::Serialize>(body: T) -> Response {
+    let mut response = Json(body).into_response();
+    response
+        .headers_mut()
+        .insert(ACCOUNT_VERSION_HEADER, HeaderValue::from_static("1"));
+    response
+}
+
 pub(super) async fn wallet(
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
     query: Result<Query<WalletQuery>, QueryRejection>,
-) -> Result<Json<WalletView>, UserApiError> {
+) -> Result<Response, UserApiError> {
     let mut key = KeyRead::authorize(&identity, &headers, ReadScope::Wallet).await?;
+    negotiate_account(&headers)?;
     query.map_err(|_| AuthError::Invalid)?;
     let result = Store::wallet_for_owner(&mut key.tx, &key.user, &key.owner).await?;
     key.finish().await?;
-    Ok(Json(result))
+    Ok(account_response(result))
 }
 pub(super) async fn budgets(
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
     query: Result<Query<PageQuery>, QueryRejection>,
-) -> Result<Json<PersonalBudgetList>, UserApiError> {
+) -> Result<Response, UserApiError> {
     let mut key = KeyRead::authorize(&identity, &headers, ReadScope::Budgets).await?;
+    negotiate_account(&headers)?;
     let Query(q) = query.map_err(|_| AuthError::Invalid)?;
     let result = Store::budgets_for_owner(
         &mut key.tx,
@@ -293,7 +312,7 @@ pub(super) async fn budgets(
     )
     .await?;
     key.finish().await?;
-    Ok(Json(result))
+    Ok(account_response(result))
 }
 
 pub(super) async fn budget_closure(
@@ -301,13 +320,14 @@ pub(super) async fn budget_closure(
     Path(root): Path<String>,
     headers: HeaderMap,
     q: axum::extract::RawQuery,
-) -> Result<Json<serde_json::Value>, UserApiError> {
+) -> Result<Response, UserApiError> {
     let mut key = KeyRead::authorize(&identity, &headers, ReadScope::Budgets).await?;
+    negotiate_account(&headers)?;
     if q.0.is_some() || !orange_protocol::valid_id(&root) {
         return Err(AuthError::Invalid.into());
     }
     let view = super::budget_closures::scoped_status(&mut key.tx, &key.owner, &root).await?;
     let data = serde_json::json!({"user_id":key.user,"budget":view});
     key.finish().await?;
-    Ok(Json(data))
+    Ok(account_response(data))
 }

@@ -766,6 +766,9 @@ async fn released_clients_read_scoped_accounts_and_observe_revocation() {
         if revoked {
             assert_eq!(proof["revoked"], true);
         } else {
+            assert_eq!(proof["negotiated_v1"], true);
+            assert_eq!(proof["old_requests_supported"], true);
+            assert_eq!(proof["unknown_or_repeated_refused"], true);
             assert_eq!(proof["exact_money"], true);
             assert_eq!(proof["personal_budget_pages"], 2);
             assert_eq!(proof["scope_denied"], 2);

@@ -5,7 +5,7 @@ from orange_agent_sdk import AccountClient, ApiFailure, InvalidResponse
 
 def run(request):
     try:
-        client=AccountClient(request["origin"],request["token"])
+        client=AccountClient(request["origin"],request["token"],require_version=request.get("strict",False))
         if request["op"]=="wallet":value=client.wallet()
         elif request["op"]=="budgets":value=client.budgets(**{k:request[k] for k in ("after","limit") if k in request})
         else:value=client.budget_closure(request["root"])

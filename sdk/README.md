@@ -1,6 +1,6 @@
 # 个人账户 SDK
 
-服务端仓库维护三个独立开发包。Rust 包名为 `orange-agent-sdk`，TypeScript 包名为 `@orange-agent/sdk`，Python 包名为 `orange-agent-sdk`，导入名为 `orange_agent_sdk`。当前版本为 0.1.0，使用服务端的个人自动化密钥。发行验收在本地生成并安装三个归档。
+服务端仓库维护三个独立开发包。Rust 包名为 `orange-agent-sdk`，TypeScript 包名为 `@orange-agent/sdk`，Python 包名为 `orange-agent-sdk`，导入名为 `orange_agent_sdk`。当前版本为 0.2.0，使用服务端的个人自动化密钥。发行验收在本地生成并安装三个归档。
 
 | 能力 | Rust | TypeScript | Python | 凭据范围 |
 |---|---|---|---|---|
@@ -15,3 +15,14 @@
 运行 `python3.12 scripts/generate-account-sdk.py --check` 可核对三语言类型与服务端契约。运行 `python3.12 scripts/check-account-sdk.py --npm-cache <已准备的 npm 缓存> --wheelhouse <构建轮包目录>` 可比较两次独立打包的结果，安装每个制品并运行跨语言边界测试。附加 `--environment <本地开发环境目录>` 可验证真实 PostgreSQL、用户 API、个人密钥授权范围和撤销。模型流式调用、写入操作、企业权限和公开包注册仍在后续交付范围内。
 
 三个包共同交付 `orange-sdk-release.v1.json`，其中记录服务端提交、SDK 子树、契约摘要，以及每个包的名称、版本、文件长度和 SHA-256。把该文件与三个制品放在同一目录，使用验证报告独立提供的摘要执行 `python3.12 scripts/sdk_release.py --manifest <发行清单> --sha256 <发行清单摘要>`。验证器从归档内部读取 Rust、npm 和 wheel 的包标识。运行 `python3.12 scripts/check-workspace-architecture.py --section inventory` 可核对四仓库 11 个核心工程和这三个独立 SDK 包的归属。
+
+
+### 账户响应版本
+
+三个客户端都会发送 `Orange-Account-Version: 1`。服务端对授权成功的读取返回同名响应头。默认兼容模式也能读取旧服务端省略该头的响应，仍逐项验证 v1 载荷。严格模式要求成功响应恰好确认一次 v1。两种模式均拒绝未知或重复的响应版本。客户端继续呈现鉴权及撤权的原始 HTTP 错误。
+
+- Rust 使用 `AccountClient::new(origin, token)?.require_version()`。
+- TypeScript 使用 `new AccountClient(origin, token, {requireVersion: true})`。
+- Python 使用 `AccountClient(origin, token, require_version=True)`。
+
+旧客户端可以省略请求版本。已验证凭据后，服务端对未知或重复的版本请求返回 HTTP 406 和 `UNSUPPORTED_ACCOUNT_VERSION`。此约定覆盖个人自动化账户的三个只读操作。
