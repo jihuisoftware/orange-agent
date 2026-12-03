@@ -178,17 +178,15 @@ async fn lock_quota(tx: &mut Transaction<'_, Postgres>, owner: &str) -> Result<i
         .await
         .map_err(db)
 }
-const ELIGIBLE_HOST_FOR_UPDATE: &str = "SELECT host_instance_id FROM cloud_pool_hosts h WHERE enabled AND input_protocol_version=1 AND accepting AND profile_id=$1 AND (NOT $2 OR runstore_version=1)
-            AND live_until>clock_timestamp() AND credential_expires_at>clock_timestamp()
-            AND (SELECT count(*) FROM cloud_workspaces w WHERE w.host_instance_id=h.host_instance_id AND w.status!='deleted')<max_workspaces
-            ORDER BY host_instance_id LIMIT 1 FOR UPDATE";
+const ELIGIBLE_HOST_FOR_UPDATE: &str = include_str!("eligible_cloud_host.sql");
+const UNLOCKED_ELIGIBLE_HOST: &str =
+    concat!(include_str!("eligible_cloud_host.sql"), " SKIP LOCKED");
 
 async fn reserve_host_row(
     tx: &mut Transaction<'_, Postgres>,
     needs_model: bool,
 ) -> Result<String, UserApiError> {
-    let fast = format!("{ELIGIBLE_HOST_FOR_UPDATE} SKIP LOCKED");
-    if let Some(host) = sqlx::query_scalar(&fast)
+    if let Some(host) = sqlx::query_scalar(UNLOCKED_ELIGIBLE_HOST)
         .bind(PROFILE)
         .bind(needs_model)
         .fetch_optional(&mut **tx)
