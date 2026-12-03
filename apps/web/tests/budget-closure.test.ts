@@ -12,3 +12,10 @@ it('rejects wrong identity, inconsistent closure state and a closed budget still
   await expect(new UserClient(async()=>new Response(JSON.stringify({...row,...bad}))).budgetClosure('owner','budget')).rejects.toThrow();
  }
 });
+it('supports legacy identifier segments while rejecting a path traversal segment before fetching',async()=>{
+ const fetcher=vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({...row,root_budget_id:'-legacy-root',owner_id:'_legacy-owner'})));
+ const api=new UserClient(fetcher);
+ expect((await api.budgetClosure('_legacy-owner','-legacy-root')).root_budget_id).toBe('-legacy-root');
+ await expect(api.budgetClosure('_legacy-owner','..')).rejects.toThrow();
+ expect(fetcher).toHaveBeenCalledTimes(1);
+});
