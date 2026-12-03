@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<ModelCacheView> inspectModelCache({required String handle}) =>
     RustLib.instance.api.crateApiHostInspectModelCache(handle: handle);
@@ -228,6 +228,14 @@ Future<AgentRunView> approveTool({
   runId: runId,
   operationId: operationId,
   expectedDigest: expectedDigest,
+);
+
+Future<AgentRunView> forkRunAtCheckpoint({
+  required String handle,
+  required ForkRunRequest request,
+}) => RustLib.instance.api.crateApiHostForkRunAtCheckpoint(
+  handle: handle,
+  request: request,
 );
 
 Future<RunCheckpointView?> readRunCheckpoint({
@@ -1908,6 +1916,50 @@ class ExportReviewView {
           artifactBytes == other.artifactBytes &&
           artifactSha256 == other.artifactSha256 &&
           expiresAt == other.expiresAt;
+}
+
+/// The request ID becomes the new Run identity. A retry must retain all reviewed fields.
+class ForkRunRequest {
+  final String parentRunId;
+  final String sourceCheckpointId;
+  final String reviewedHeadId;
+  final String childRunId;
+  final String instruction;
+  final int maxSteps;
+  final int maxInvocations;
+
+  const ForkRunRequest({
+    required this.parentRunId,
+    required this.sourceCheckpointId,
+    required this.reviewedHeadId,
+    required this.childRunId,
+    required this.instruction,
+    required this.maxSteps,
+    required this.maxInvocations,
+  });
+
+  @override
+  int get hashCode =>
+      parentRunId.hashCode ^
+      sourceCheckpointId.hashCode ^
+      reviewedHeadId.hashCode ^
+      childRunId.hashCode ^
+      instruction.hashCode ^
+      maxSteps.hashCode ^
+      maxInvocations.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ForkRunRequest &&
+          runtimeType == other.runtimeType &&
+          parentRunId == other.parentRunId &&
+          sourceCheckpointId == other.sourceCheckpointId &&
+          reviewedHeadId == other.reviewedHeadId &&
+          childRunId == other.childRunId &&
+          instruction == other.instruction &&
+          maxSteps == other.maxSteps &&
+          maxInvocations == other.maxInvocations;
 }
 
 class HostView {

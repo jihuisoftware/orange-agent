@@ -50,6 +50,7 @@ void main() {
         expected,
         connection: connection,
       );
+      await exerciseForkWindow(tester, handle, result.run);
       expect(result.approvals, 1);
       expect(result.run.runId, run.runId);
       expect(model.calls, 2);

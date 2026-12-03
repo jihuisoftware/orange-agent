@@ -342,6 +342,24 @@ pub struct CheckpointHistoryPageView {
     pub next_cursor: Option<CheckpointHistoryCursorView>,
 }
 
+/// The request ID becomes the new Run identity. A retry must retain all reviewed fields.
+#[derive(Debug, Clone)]
+pub struct ForkRunRequest {
+    pub parent_run_id: String,
+    pub source_checkpoint_id: String,
+    pub reviewed_head_id: String,
+    pub child_run_id: String,
+    pub instruction: String,
+    pub max_steps: u32,
+    pub max_invocations: u32,
+}
+pub async fn fork_run_at_checkpoint(
+    handle: String,
+    request: ForkRunRequest,
+) -> Result<AgentRunView, BridgeError> {
+    crate::host::fork_run_at_checkpoint(handle, request).await
+}
+
 pub async fn read_run_checkpoint(
     handle: String,
     run_id: String,

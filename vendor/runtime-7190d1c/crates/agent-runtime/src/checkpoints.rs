@@ -24,14 +24,14 @@ pub enum CheckpointError {
     Storage(#[from] rusqlite::Error),
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PendingDecision {
     pub operation_id: String,
     pub approval_recorded: bool,
     pub binding_hash: String,
 }
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
     pub schema_version: u32,
@@ -122,6 +122,26 @@ fn owner_live(db: &Connection, owner: &str, run: &str) -> Result<()> {
         return Err(CheckpointError::Forbidden);
     }
     Ok(())
+}
+
+pub(crate) fn fork_source(
+    db: &Connection,
+    owner: &str,
+    run: &str,
+    source: &CheckpointRef,
+    expected: &CheckpointRef,
+    replay: bool,
+) -> Result<Checkpoint> {
+    owner_live(db, owner, run)?;
+    let latest = head(db, run)?.ok_or(CheckpointError::Conflict)?;
+    if !replay && CheckpointRef::from(&latest) != *expected {
+        return Err(CheckpointError::Conflict);
+    }
+    let selected = record(db, run, &source.checkpoint_id)?.ok_or(CheckpointError::Conflict)?;
+    if CheckpointRef::from(&selected) != *source {
+        return Err(CheckpointError::Conflict);
+    }
+    Ok(selected)
 }
 
 fn bound_template_hash(db: &Connection, run: &str) -> Result<String> {
@@ -223,6 +243,13 @@ fn snapshot(db: &Connection, run: &str) -> Result<Snapshot> {
         unresolved_effects: unresolved,
         state_hash: private_hash,
     })
+}
+
+// The journal container changed in v38. Both versions use exactly the same snapshot projection.
+fn equivalent_snapshot(a: &Snapshot, b: &Snapshot) -> bool {
+    let mut normalized = a.clone();
+    normalized.journal_schema_version = b.journal_schema_version;
+    normalized == *b
 }
 
 fn fingerprint(
@@ -358,7 +385,7 @@ fn head(db: &Connection, run: &str) -> Result<Option<Checkpoint>> {
 // Older-schema fixtures remove all later objects before reopening the journal.
 #[cfg(test)]
 macro_rules! historical_fixture_sql {
-    ($sql:literal)=>{concat!("DROP TABLE runtime_checkpoint_heads; DROP TABLE runtime_checkpoints; DROP TABLE runtime_checkpoint_format; ",$sql)};
+    ($sql:literal)=>{concat!("DROP INDEX runtime_fork_events; DROP TABLE runtime_forks; DROP TABLE runtime_checkpoint_heads; DROP TABLE runtime_checkpoints; DROP TABLE runtime_checkpoint_format; ",$sql)};
 }
 #[cfg(test)]
 pub(crate) use historical_fixture_sql;
@@ -378,7 +405,7 @@ impl CheckpointReader {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         let version = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version != crate::JOURNAL_SCHEMA_VERSION {
+        if !(37..=crate::JOURNAL_SCHEMA_VERSION).contains(&version) {
             return Err(crate::JournalError::UnsupportedVersion);
         }
         crate::validate_runtime_policies(&connection, version)?;
@@ -539,7 +566,10 @@ impl Journal {
             return Err(CheckpointError::Conflict);
         }
         let state = snapshot(&tx, run)?;
-        if before.as_ref().is_some_and(|p| p.snapshot == state) {
+        if before
+            .as_ref()
+            .is_some_and(|p| equivalent_snapshot(&state, &p.snapshot))
+        {
             return Err(CheckpointError::Conflict);
         }
         let depth = before
@@ -576,7 +606,7 @@ impl Journal {
         if current.checkpoint_id != expected {
             return Err(CheckpointError::Conflict);
         }
-        if snapshot(&tx, run)? != current.snapshot {
+        if !equivalent_snapshot(&snapshot(&tx, run)?, &current.snapshot) {
             return Err(CheckpointError::Stale);
         }
         if current.snapshot.unresolved_effects

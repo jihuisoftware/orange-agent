@@ -50,7 +50,8 @@
     "ModelCacheView",
     "RunCheckpointView",
     "CheckpointHistoryPageView",
-    "CheckpointHistoryCursorView"
+    "CheckpointHistoryCursorView",
+    "ForkRunRequest"
   ],
   "public_functions": [
     "advanceRun",
@@ -145,7 +146,8 @@
     "saveRunCheckpoint",
     "advanceRunFromCheckpoint",
     "readRunCheckpoint",
-    "listRunCheckpoints"
+    "listRunCheckpoints",
+    "forkRunAtCheckpoint"
   ],
   "additional_public_modules": {
     "memory": {

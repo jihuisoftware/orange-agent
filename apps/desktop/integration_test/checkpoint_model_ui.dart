@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/agent_controller.dart';
 import 'package:orange_desktop/agent_panel.dart';
+import 'package:orange_desktop/run_checkpoint_panel.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 
 Future<({AgentRunView run, int approvals, String head})>
@@ -228,6 +229,113 @@ exerciseCheckpointPanel(
         : 'DESKTOP_CHECKPOINT_PROTOCOL_PANEL';
     debugPrint('$kind $report');
     return (run: controller.view!, approvals: 1, head: completed.checkpointId);
+  } finally {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    controller.dispose();
+  }
+}
+
+Future<void> exerciseForkWindow(
+  WidgetTester tester,
+  String handle,
+  AgentRunView parent,
+) async {
+  final controller = AgentController(
+    NativeAgentCommands(handle),
+    serviceDirectory: () async =>
+        throw StateError('No model connection is needed to allocate a fork'),
+  );
+  await controller.load(parent.runId);
+  final page = await listRunCheckpoints(
+    handle: handle,
+    runId: parent.runId,
+    limit: 5,
+  );
+  final prior = page.checkpoints.singleWhere((r) => r.depth == '2');
+  final originalHead = page.anchorCheckpointId;
+  Future<void> until(bool Function() test, String label) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (!test()) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail('Fork window timed out at $label, ${controller.error}');
+      }
+      await tester.pump(const Duration(milliseconds: 80));
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+    }
+  }
+
+  Future<void> reveal(Finder finder) async {
+    await until(() => finder.evaluate().isNotEmpty, 'visible control');
+    await Scrollable.ensureVisible(finder.evaluate().single, alignment: 0.45);
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  Future<void> tap(String label) async {
+    final finder = find.text(label);
+    await reveal(finder);
+    await until(() => finder.hitTestable().evaluate().isNotEmpty, label);
+    await tester.tap(finder);
+    await tester.pump();
+  }
+
+  try {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: RunCheckpointPanel(controller: controller, run: parent),
+          ),
+        ),
+      ),
+    );
+    await tap('运行检查点');
+    await tap('创建分叉会话');
+    final source = find.byKey(const ValueKey('fork-source')),
+        instruction = find.byKey(const ValueKey('fork-instruction'));
+    await reveal(source);
+    await tester.enterText(source, prior.checkpointId);
+    await reveal(instruction);
+    await tester.enterText(
+      instruction,
+      'Read proof.txt only if approved separately.',
+    );
+    await tap('核对分叉来源和额度');
+    await until(
+      () => find
+          .text('来源 ${prior.checkpointId} · 已核对的最新记录 $originalHead')
+          .evaluate()
+          .isNotEmpty,
+      'reviewed immutable source',
+    );
+    expect(controller.view?.runId, parent.runId);
+    await tap('划拨额度并创建');
+    await tap('打开分叉会话');
+    await until(
+      () =>
+          !controller.busy &&
+          controller.view?.runId != null &&
+          controller.view?.runId != parent.runId,
+      'new child selection',
+    );
+    final child = controller.view!;
+    expect(child.phase, 'ready');
+    expect(child.steps, 0);
+    expect(child.invocations, 0);
+    expect(child.pending, isEmpty);
+    final head = await inspectRunCheckpoint(
+      handle: handle,
+      runId: parent.runId,
+    );
+    expect(head?.checkpointId, originalHead);
+    expect(head?.resumeStatus, 'stale');
+    expect(
+      (await inspectRun(handle: handle, runId: child.runId)).runId,
+      child.runId,
+    );
+    debugPrint(
+      'CHECKPOINT_FORK_WINDOW historicalSource=true allocatedSteps=4 allocatedCalls=3 childReady=true modelCallsOnCreation=0',
+    );
   } finally {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();

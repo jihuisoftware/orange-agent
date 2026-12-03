@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'agent_controller.dart';
 import 'run_phase.dart';
 import 'checkpoint_history_panel.dart';
+import 'checkpoint_fork_panel.dart';
 import 'src/rust/api/host.dart' as api;
 
 class RunCheckpointPanel extends StatefulWidget {
@@ -201,6 +202,15 @@ class _RunCheckpointPanelState extends State<RunCheckpointPanel> {
           ],
         ),
         if (_request != null) SelectableText('待核对的保存编号 $_request'),
+        if (_open &&
+            widget.controller.commands is ForkRunCommands &&
+            widget.controller.commands is CheckpointHistoryCommands)
+          CheckpointForkPanel(
+            key: ValueKey(widget.run.runId),
+            controller: widget.controller,
+            run: widget.run,
+            disabled: disabled,
+          ),
         if (_open && widget.controller.commands is CheckpointHistoryCommands)
           CheckpointHistoryPanel(
             commands: widget.controller.commands as CheckpointHistoryCommands,

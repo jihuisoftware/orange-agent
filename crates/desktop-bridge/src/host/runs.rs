@@ -1209,6 +1209,69 @@ pub(crate) async fn inspect_run_checkpoint(
     })
     .await
 }
+pub(crate) async fn fork_run_at_checkpoint(
+    handle: String,
+    request: crate::api::host::ForkRunRequest,
+) -> Result<AgentRunView, BridgeError> {
+    use orange_agent_runtime::{checkpoints::CheckpointRef, engine::ForkOrigin};
+    if ![
+        &request.parent_run_id,
+        &request.child_run_id,
+        &request.source_checkpoint_id,
+        &request.reviewed_head_id,
+    ]
+    .into_iter()
+    .all(|s| orange_protocol::valid_id(s))
+        || request.instruction.trim().is_empty()
+        || request.instruction.len() > 64 * 1024
+    {
+        return Err(failure("INVALID_RUN_REQUEST"));
+    }
+    crate::actor::call(handle.clone(), move |host, rt| {
+        // Check current source authority before exposing or allocating a derived Run.
+        rt.block_on(host.inspect_run(&handle, &request.parent_run_id))?;
+        let (workspace, parent, _, _) = host.run_context(&handle, &request.parent_run_id)?;
+        let active = host.current(&handle)?;
+        if !active.run_grants.contains_key(&request.child_run_id) && active.run_grants.len() >= 256
+        {
+            return Err(failure("RUN_SESSION_LIMIT"));
+        }
+        let checkpoint_ref = |id: &str| {
+            active
+                .journal
+                .read_checkpoint(LOCAL_OWNER, &parent.run_id, id)
+                .map_err(checkpoint_error)?
+                .as_ref()
+                .map(CheckpointRef::from)
+                .ok_or_else(|| failure("CHECKPOINT_HEAD_CHANGED"))
+        };
+        let origin = ForkOrigin {
+            schema_version: 1,
+            parent_run: parent.run_id.clone(),
+            source: checkpoint_ref(&request.source_checkpoint_id)?,
+            expected_head: checkpoint_ref(&request.reviewed_head_id)?,
+        };
+        let child = RunConfig {
+            run_id: request.child_run_id,
+            max_steps: request.max_steps,
+            max_invocations: request.max_invocations,
+            ..parent
+        };
+        let grant = active
+            .journal
+            .open_workspace(LOCAL_OWNER, &workspace)
+            .map_err(workspace_error)?;
+        rt.block_on(
+            active
+                .journal
+                .fork_agent(&child, &origin, request.instruction, &grant),
+        )
+        .map_err(engine_error)?;
+        rt.block_on(host.inspect_run(&handle, &child.run_id))
+    })
+    .await
+}
+
 pub(crate) async fn read_run_checkpoint(
     handle: String,
     run: String,

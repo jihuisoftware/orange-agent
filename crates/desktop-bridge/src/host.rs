@@ -81,10 +81,10 @@ pub(crate) use managed::{
 };
 pub(crate) use runs::{
     advance_run, advance_run_from_checkpoint, answer_user_question, approve_creation_tool,
-    approve_tool, cancel_run, connect_local_model, disconnect_local_model, inspect_run,
-    inspect_run_checkpoint, list_local_skills, list_run_checkpoints, read_run_checkpoint,
-    save_run_checkpoint, set_local_skill_enabled, start_creation_run, start_interactive_run,
-    start_local_skill_run, start_run,
+    approve_tool, cancel_run, connect_local_model, disconnect_local_model, fork_run_at_checkpoint,
+    inspect_run, inspect_run_checkpoint, list_local_skills, list_run_checkpoints,
+    read_run_checkpoint, save_run_checkpoint, set_local_skill_enabled, start_creation_run,
+    start_interactive_run, start_local_skill_run, start_run,
 };
 
 pub(crate) fn failure(code: &str) -> BridgeError {
@@ -729,7 +729,7 @@ mod tests {
         assert!(registry.inspect("another-handle").is_err());
         assert_eq!(
             first.runtime_source_commit,
-            "44ec478d26a14937b56aa593757272c162c837d0"
+            "7190d1cfc63c73fb9257ff92588c7f9ef052ab8b"
         );
         assert_eq!(
             registry

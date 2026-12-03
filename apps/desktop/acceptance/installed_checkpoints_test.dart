@@ -227,6 +227,52 @@ void main() {
         isNull,
       );
       expect(run.steps, 3);
+      ForkRunRequest branch(
+        String id, {
+        String head = 'complete',
+        int steps = 4,
+      }) => ForkRunRequest(
+        parentRunId: run.runId,
+        sourceCheckpointId: 'pending',
+        reviewedHeadId: head,
+        childRunId: id,
+        instruction: 'Read proof.txt only on a separate approval.',
+        maxSteps: steps,
+        maxInvocations: 2,
+      );
+      final born = await forkRunAtCheckpoint(
+        handle: host.handle,
+        request: branch('child'),
+      );
+      expect(born.phase, 'ready');
+      expect(born.steps, 0);
+      expect(born.invocations, 0);
+      expect(born.pending, isEmpty);
+      final allocated = await save('allocated', 'complete');
+      expect(allocated.depth, '6');
+      expect(
+        (await forkRunAtCheckpoint(
+          handle: host.handle,
+          request: branch('child'),
+        )).runId,
+        'child',
+      );
+      await expectLater(
+        forkRunAtCheckpoint(
+          handle: host.handle,
+          request: branch('child', steps: 5),
+        ),
+        throwsA(
+          isA<BridgeError>().having((e) => e.code, 'code', 'RUN_CONFLICT'),
+        ),
+      );
+      await expectLater(
+        forkRunAtCheckpoint(handle: host.handle, request: branch('other')),
+        throwsA(
+          isA<BridgeError>().having((e) => e.code, 'code', 'RUN_CONFLICT'),
+        ),
+      );
+      expect(model.calls, 2);
       await File('${ws.path}/proof.txt').delete();
       await expectLater(
         inspectRunCheckpoint(handle: host.handle, runId: run.runId),
@@ -245,6 +291,16 @@ void main() {
           limit: 1,
           cursor: history.nextCursor,
         ),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'RUN_SOURCE_UNAVAILABLE',
+          ),
+        ),
+      );
+      await expectLater(
+        forkRunAtCheckpoint(handle: host.handle, request: branch('child')),
         throwsA(
           isA<BridgeError>().having(
             (e) => e.code,
@@ -281,6 +337,19 @@ void main() {
             'WORKSPACE_SESSION_ACCESS_REQUIRED',
           ),
         ),
+      );
+      await expectLater(
+        inspectRun(handle: host.handle, runId: 'child'),
+        throwsA(
+          isA<BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'WORKSPACE_SESSION_ACCESS_REQUIRED',
+          ),
+        ),
+      );
+      stdout.writeln(
+        'CHECKPOINT_FORK_BRIDGE childReady=true originalRetry=true staleHeadDenied=true sourceRevocationDenied=true',
       );
       stdout.writeln(
         'CHECKPOINT_HISTORY_BRIDGE superseded_save_recovered=true anchored_page=true unauthorized_history_denied=true',

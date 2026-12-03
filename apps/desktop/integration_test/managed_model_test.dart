@@ -528,6 +528,7 @@ void main() {
           debugPrint(
             'DESKTOP_CHECKPOINT_REOPEN originalHead=true explicitAccess=true',
           );
+          await exerciseForkWindow(tester, host.handle, run);
         }
         service = await configure();
         expect(service.phase, 'stopped');

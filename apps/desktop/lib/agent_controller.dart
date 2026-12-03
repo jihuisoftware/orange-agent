@@ -6,6 +6,11 @@ import 'package:flutter/foundation.dart';
 import 'src/rust/api/host.dart' as api;
 import 'src/rust/api/memory.dart' as mem;
 
+String newLocalRunId() {
+  final random = Random.secure();
+  return 'run-${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+}
+
 /// UI scheduling only. Authorization, approval, limits, effects and recovery
 /// remain in Rust. Implementations used by tests live only under test/.
 abstract interface class AgentCommands {
@@ -48,6 +53,10 @@ abstract interface class CheckpointAgentCommands {
     String checkpoint,
     String revision,
   );
+}
+
+abstract interface class ForkRunCommands {
+  Future<api.AgentRunView> createFork(api.ForkRunRequest request);
 }
 
 abstract interface class CheckpointHistoryCommands {
@@ -132,6 +141,7 @@ class NativeAgentCommands
         AgentCommands,
         CheckpointAgentCommands,
         CheckpointHistoryCommands,
+        ForkRunCommands,
         LocalSkillCommands,
         LocalPackageCommands,
         EditingAgentCommands,
@@ -367,6 +377,10 @@ class NativeAgentCommands
     answers: answers,
   );
   @override
+  Future<api.AgentRunView> createFork(api.ForkRunRequest request) =>
+      api.forkRunAtCheckpoint(handle: handle, request: request);
+
+  @override
   Future<api.RunCheckpointView?> readCheckpointReceipt(
     String run,
     String checkpoint,
@@ -528,6 +542,17 @@ class AgentController extends ChangeNotifier {
     mem.TaskMemorySelection? memory,
   })?
   _submission;
+  // Keep the exact pending request across panel recreation for the lifetime of this host session.
+  final _pendingForks = <String, api.ForkRunRequest>{};
+  api.ForkRunRequest? pendingFork(String parent) => _pendingForks[parent];
+  bool rememberFork(api.ForkRunRequest request) =>
+      _pendingForks.putIfAbsent(request.parentRunId, () => request) == request;
+  void forgetFork(api.ForkRunRequest request) {
+    if (_pendingForks[request.parentRunId] == request) {
+      _pendingForks.remove(request.parentRunId);
+    }
+  }
+
   bool get startUnconfirmed => _submission != null;
   bool get active =>
       runId != null &&
@@ -836,9 +861,7 @@ class AgentController extends ChangeNotifier {
         prompt.trim().isEmpty) {
       return;
     }
-    final random = Random.secure();
-    final id =
-        'run-${List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+    final id = newLocalRunId();
     if (skill != null) {
       if (!supportsSkills ||
           !skills.any(
@@ -1230,6 +1253,7 @@ class AgentController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _pendingForks.clear();
     _alive = false;
     _epoch++;
     // Workspace scope ownership cancels in-flight work before native access is
