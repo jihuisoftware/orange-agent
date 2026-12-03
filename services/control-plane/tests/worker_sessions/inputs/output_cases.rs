@@ -679,7 +679,7 @@ async fn quota_output_server(f: &mut InputFixture) -> Running {
                 f.objects
                     .status(&f.actor, &f.owner, &f.upload.upload_id)
                     .await,
-                Err(orange_control_plane::artifacts::ArtifactError::NotFound)
+                Err(orange_control_plane::artifacts::ArtifactError::StoragePolicy)
             ),
             "a different root cannot serve this input"
         );

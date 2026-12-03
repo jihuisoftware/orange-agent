@@ -11,6 +11,9 @@ rustup = shutil.which('rustup') or '/opt/homebrew/opt/rustup/bin/rustup'
 channel = os.environ.get('ORANGE_RUST_TOOLCHAIN', 'stable')
 cargo = Path(subprocess.check_output([rustup, 'which', '--toolchain', channel, 'cargo'], text=True).strip())
 environment = os.environ.copy()
+# Keep acceptance output separate from the disposable interactive Cargo target. An
+# explicit target directory still controls every child command in this invocation.
+environment.setdefault('CARGO_TARGET_DIR',str(ROOT/'.local/acceptance-targets/workspace-check'))
 environment['PATH'] = str(cargo.parent) + os.pathsep + environment.get('PATH', '')
 version = subprocess.check_output([str(cargo.parent/'rustc'), '--version'], env=environment, text=True)
 if not version.startswith('rustc 1.97.1 '):
