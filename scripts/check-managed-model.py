@@ -38,6 +38,11 @@ def main():
         regular(args.model)
         if args.model.stat().st_size!=original['model']['bytes'] or digest(args.model)!=original['model']['sha256']:
             raise RuntimeError('Explicit fixed test model differs from catalog')
+    environment,tools=tool_environment()
+    # Release builds and fresh checkouts may not have the integration-test package graph.
+    # Resolve the committed lock before touching the staged model or starting a download.
+    subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],
+                   cwd=APP,env=environment,check=True)
     temporary=Path(tempfile.mkdtemp(prefix='managed-model-bundle-',dir=ROOT/'.local'))
     backup=temporary/'original';fixture=temporary/'fixture'
     shutil.copytree(STAGED,fixture)
@@ -50,7 +55,6 @@ def main():
     verify_bundle(fixture);expected=digest(fixture/'manifest.json')
     os.replace(STAGED,backup);os.replace(fixture,STAGED);invalidate_hook()
     try:
-        environment,tools=tool_environment()
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
         if args.skills_only:
             command[3]='integration_test/local_skills_test.dart'
