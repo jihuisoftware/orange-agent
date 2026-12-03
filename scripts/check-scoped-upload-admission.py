@@ -126,7 +126,9 @@ def main():
         base=sql("SELECT json_build_array((SELECT count(*) FROM jobs),(SELECT count(*) FROM ledger_transactions))")
         original=new(historic,a,team);old_conn=start_put(original);resources.callback(old_conn.close);wait_writing([original[4]])
         api1,api2=server(current),server(current)
-        assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="97"
+        current_schema=max(int(m.name.split("_",1)[0]) for m in (ROOT/"services/control-plane/migrations").glob("*.sql"))
+        assert current_schema>=97 and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(current_schema)
+        assert sql("SELECT count(*) FROM _sqlx_migrations WHERE success AND version=97")=="1"
         old_facts=sql(f"SELECT admission_owner FROM artifact_transfers WHERE artifact_id='{original[4]}' AND requesting_user IS NULL AND admission_node IS NULL AND state='writing'")
         assert old_facts==team
         limit('owner',team,1)

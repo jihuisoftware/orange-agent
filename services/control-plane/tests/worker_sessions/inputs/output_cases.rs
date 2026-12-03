@@ -658,7 +658,7 @@ async fn database_refuses_cross_artifact_version_in_response_commit() {
 
 #[cfg(feature = "scoped-upload-tests")]
 #[tokio::test]
-async fn node_output_uses_only_its_verified_node_slot_and_committed_replay_is_free() {
+async fn scoped_upload_node_output_uses_only_its_verified_node_slot_and_committed_replay_is_free() {
     let f = setup("client-output-quota").await;
     bind(&f).await;
     let server = Running::start_with_output(&f.d.store, f.objects.clone()).await;
@@ -730,4 +730,100 @@ async fn node_output_uses_only_its_verified_node_slot_and_committed_replay_is_fr
     println!(
         "node_upload_quota: refused_commits=0 payer_slots_used=0 accepted_commits=1 replay_extra_commits=0"
     );
+}
+
+#[cfg(feature = "scoped-upload-tests")]
+#[tokio::test]
+async fn scoped_upload_old_snapshot_cannot_start_a_second_writer_after_real_admission() {
+    let f = setup("client-upload-snapshot").await;
+    let pool = f.d.store.pool();
+    sqlx::query(
+        "UPDATE artifact_upload_limits SET limit_override=1 WHERE owner_id=$1 OR user_id=$2",
+    )
+    .bind(&f.owner)
+    .bind(&f.user)
+    .execute(pool)
+    .await
+    .expect("one new transfer per scope");
+    let data = b"upload concurrency";
+    let intent = || CreateUpload {
+        upload_id: Uuid::new_v4().to_string(),
+        sha256: hex::encode(Sha256::digest(data)),
+        size_bytes: data.len().to_string(),
+        media_type: "text/plain".into(),
+    };
+    let a = intent();
+    let b = intent();
+    let first = f
+        .objects
+        .begin_upload(&f.actor, &f.owner, &a)
+        .await
+        .expect("first staging intent");
+    let second = f
+        .objects
+        .begin_upload(&f.actor, &f.owner, &b)
+        .await
+        .expect("second staging intent");
+    let mut stale = pool.begin().await.expect("stale transaction");
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *stale)
+        .await
+        .expect("fixed snapshot");
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outstanding_artifact_uploads WHERE requesting_user=$1",
+    )
+    .bind(&f.user)
+    .fetch_one(&mut *stale)
+    .await
+    .expect("old availability");
+    assert_eq!(count, 0);
+    let (send, recv) = mpsc::channel(1);
+    let objects = f.objects.clone();
+    let actor = f.actor.clone();
+    let owner = f.owner.clone();
+    let pending = tokio::spawn(async move {
+        objects
+            .put(
+                actor,
+                owner,
+                a.upload_id,
+                tokio_stream::wrappers::ReceiverStream::new(recv),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5),async{
+        loop{
+            let ready:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM artifact_transfers WHERE artifact_id=$1 AND state='writing')")
+                .bind(&first.artifact_id).fetch_one(pool).await.expect("real writer state");
+            if ready{break;}
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    }).await.expect("observe pending authorized bytes");
+    let err=sqlx::query("INSERT INTO artifact_transfers(transfer_id,artifact_id,stage_key,published_key,reserved_bytes,state,expires_at,requesting_user)
+        VALUES($1,$2,$3,$4,0,'writing',clock_timestamp()+interval '30 seconds',$5)").bind(Uuid::new_v4().to_string()).bind(&second.artifact_id)
+        .bind(format!("staging-{}",Uuid::new_v4())).bind(format!("published-{}",Uuid::new_v4())).bind(&f.user)
+        .execute(&mut *stale).await.expect_err("concurrent guard update must supersede the old snapshot");
+    assert_eq!(
+        err.as_database_error().and_then(|e| e.code()).as_deref(),
+        Some("40001")
+    );
+    stale.rollback().await.expect("discard stale request");
+    send.send(Ok(opendal::Buffer::from(data.to_vec())))
+        .await
+        .expect("complete original upload");
+    drop(send);
+    let stored = pending
+        .await
+        .expect("owned writer")
+        .expect("publish original bytes");
+    assert_eq!(stored.sha256, first.sha256);
+    let failed: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM artifact_transfers WHERE artifact_id=$1")
+            .bind(&second.artifact_id)
+            .fetch_one(pool)
+            .await
+            .expect("failed insert left no allocation");
+    assert_eq!(failed, 0);
+    f.objects.drain().await.expect("drain storage");
+    println!("upload_snapshot: superseded=40001 duplicate_writers=0 original_published=1");
 }
