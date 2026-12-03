@@ -45,6 +45,7 @@ struct Layer {
     diagnostic_log: Option<String>,
     bind: Option<String>,
     metrics_bind: Option<String>,
+    http_edge_file: Option<String>,
     region: Option<String>,
     identity_file: Option<String>,
     database_url_file: Option<String>,
@@ -184,6 +185,7 @@ pub struct ApiSettings {
     pub bind: SocketAddr,
     pub diagnostic_log: bool,
     pub metrics_bind: Option<SocketAddr>,
+    pub http_edge: crate::http_edge::Limits,
     pub database_url: String,
     identity_path: PathBuf,
     sources: BTreeMap<&'static str, &'static str>,
@@ -326,7 +328,29 @@ impl ApiSettings {
             Some("off") => false,
             _ => return Err(error("CONFIG_VALUE_INVALID", "diagnostic_log", log.source)),
         };
+        let edge_file = Setting::resolve(
+            None,
+            file.http_edge_file,
+            variable("ORANGE_HTTP_EDGE_FILE", "http_edge")?,
+            cli.layer.http_edge_file,
+        );
+        let http_edge = if let Some(val) = edge_file.value.as_deref() {
+            let path = resolve_path(val, edge_file.source);
+            serde_json::from_slice::<crate::http_edge::Limits>(&read_bytes(
+                &path,
+                "http_edge",
+                edge_file.source,
+                8192,
+            )?)
+            .map_err(|_| error("CONFIG_FILE_INVALID", "http_edge", edge_file.source))?
+        } else {
+            crate::http_edge::Limits::default()
+        };
+        if !http_edge.valid() {
+            return Err(error("CONFIG_VALUE_INVALID", "http_edge", edge_file.source));
+        }
         let sources = BTreeMap::from([
+            ("http_edge", edge_file.source),
             ("diagnostic_log", log.source),
             ("config", file_choice.source),
             ("environment", environment.source),
@@ -337,6 +361,7 @@ impl ApiSettings {
             ("database", db_source),
         ]);
         Ok(Self {
+            http_edge,
             diagnostic_log,
             bind,
             metrics_bind,
@@ -378,7 +403,7 @@ impl ApiSettings {
         Ok(())
     }
     pub fn report(&self) -> Value {
-        json!({"role":self.role.name(),"environment":"development","region":self.region,"bind":self.bind,"metrics_bind":self.metrics_bind,"diagnostic_log":self.diagnostic_log,"sources":self.sources})
+        json!({"role":self.role.name(),"environment":"development","region":self.region,"bind":self.bind,"metrics_bind":self.metrics_bind,"http_edge":self.http_edge,"diagnostic_log":self.diagnostic_log,"sources":self.sources})
     }
     pub fn describe(&self) -> bool {
         if self.describe {

@@ -92,6 +92,10 @@ name = "worker_sessions"
 required-features = ["integration-tests"]
 
 [dependencies]
+http-body = "=1.1.0"
+hyper = { version = "=1.12.0", features = ["server","http1","http2"] }
+hyper-util = { version = "=0.1.21", features = ["server-auto","server-graceful","tokio"] }
+tower.workspace = true
 jiff = { version = "=0.2.39", default-features = false, features = ["std"] }
 jiff-tzdb = "=0.1.9"
 ring = "=0.17.14"
@@ -144,7 +148,6 @@ jsonschema.workspace = true
 orange-model-runtime.workspace = true
 tempfile.workspace = true
 rusqlite.workspace = true
-tower.workspace = true
 orange-worker = { path = "../worker", version = "=0.1.0" }
 
 [target.'cfg(unix)'.dev-dependencies]

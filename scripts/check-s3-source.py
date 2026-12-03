@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
     port = ports["s3.port"]
     endpoint = f"http://127.0.0.1:{port}"
 
-    def call(identity, method, path, data=None):
+    def signed_call(identity,method,path,data=None,output=None,max_bytes=None):
         c = identity["credentials"][0]
         options = [
             shutil.which("curl") or "curl",
@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
             "--connect-timeout",
             "2",
             "--max-time",
-            "30",
+            "90" if output is not None or data is not None and data.stat().st_size>1024*1024 else "30",
             "--aws-sigv4",
             "aws:amz:us-east-1:s3",
             "--config",
@@ -165,10 +165,12 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
             "-X",
             method,
             "--output",
-            os.devnull,
+            str(output) if output is not None else os.devnull,
             "--write-out",
             "%{http_code}",
         ]
+        if max_bytes is not None:
+            options += ["--fail","--max-filesize",str(max_bytes)]
         if data is not None:
             options += ["--upload-file", str(data)]
         r = subprocess.run(
@@ -177,7 +179,11 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
             capture_output=True,
             text=True,
         )
-        return int(r.stdout or 0) if r.returncode == 0 else 0
+        return r.returncode,int(r.stdout or 0)
+
+    def call(identity,method,path,data=None):
+        transport,status=signed_call(identity,method,path,data)
+        return status if transport==0 else 0
 
     service_args = [
         weed,
@@ -295,9 +301,11 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
                     if name == "../private.txt"
                     else bucket + "/team/approved/" + name
                 )
-                code = call(owner, "PUT", path, data)
-                if code != 200:
-                    raise RuntimeError(f"Owned object upload failed: {code}")
+                from s3_fixture_seed import seed
+                seed(data,folder/"seed-readback",
+                     lambda:signed_call(owner,"PUT",path,data),
+                     lambda output,limit:signed_call(owner,"GET",path,output=output,max_bytes=limit))
+            print("Verified seven private S3 seed objects by content digest",flush=True)
             if call(reader, "PUT", bucket + "/team/approved/disallowed", data) != 403:
                 raise RuntimeError("S3 source role must deny writes")
             creds = reader["credentials"][0]

@@ -1,0 +1,14 @@
+{
+  "connections": 256,
+  "connections_per_peer": 64,
+  "peer_entries": 4096,
+  "requests": 128,
+  "requests_per_peer": 32,
+  "uploads": 8,
+  "uploads_per_peer": 4,
+  "burst": 240,
+  "requests_per_second": 60,
+  "header_seconds": 15,
+  "body_idle_seconds": 30,
+  "body_total_seconds": 300
+}

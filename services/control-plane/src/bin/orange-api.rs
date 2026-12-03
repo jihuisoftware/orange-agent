@@ -22,6 +22,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let store = Store::connect_development(&settings.database_url).await?;
     store.migrate().await?;
     let app = router(ApiState::development(store, identities)?);
+    let edge = orange_control_plane::http_edge::HttpEdge::new(settings.http_edge);
+    let app = edge.protect(app);
     let (app, _metrics) =
         telemetry::configure_listener(app, ApiRole::Development, settings.metrics_bind).await?;
     let app = orange_control_plane::diagnostics::observe(
@@ -34,10 +36,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         "Orange development API listening on {}; no production or payment routes enabled",
         listener.local_addr()?
     );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    edge.serve(listener, app, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
     Ok(())
 }

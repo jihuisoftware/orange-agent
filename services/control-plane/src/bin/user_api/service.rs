@@ -241,6 +241,8 @@ async fn serve(
         ));
     }
     let app = app.merge(orange_control_plane::health::router(store.pool().clone()));
+    let edge = orange_control_plane::http_edge::HttpEdge::new(settings.http_edge);
+    let app = edge.protect(app);
     let (app, _metrics) =
         telemetry::configure_listener(app, ApiRole::User, settings.metrics_bind).await?;
     let app =
@@ -393,8 +395,8 @@ async fn serve(
         let _ = tokio::signal::ctrl_c().await;
         let _ = signal_stop.send(true);
     });
-    let serving = axum::serve(api_listener, app)
-        .with_graceful_shutdown(async move {
+    let serving = edge
+        .serve(api_listener, app, async move {
             let _ = http_stopped.changed().await;
         })
         .await;

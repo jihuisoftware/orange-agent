@@ -35,3 +35,5 @@ pub mod telemetry;
 pub mod worker;
 
 pub mod schedule_calendar;
+
+pub mod http_edge;

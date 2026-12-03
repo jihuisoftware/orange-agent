@@ -44,8 +44,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     {
         identity = identity.with_support_reader(reader);
     }
+    let edge = orange_control_plane::http_edge::HttpEdge::new(settings.http_edge);
     let (app, _metrics) = telemetry::configure_admin_listener(
-        routes::router(identity).merge(orange_control_plane::health::router(store.pool().clone())),
+        edge.protect(
+            routes::router(identity)
+                .merge(orange_control_plane::health::router(store.pool().clone())),
+        ),
         settings.metrics_bind,
         store.pool().clone(),
     )
@@ -57,10 +61,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
         "Development Admin API listening on {}; node intents/approvals enabled, device completion remains separate",
         listener.local_addr()?
     );
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
+    edge.serve(listener, app, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await?;
     Ok(())
 }
