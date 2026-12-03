@@ -1,5 +1,6 @@
 import {expect} from '@playwright/test';
 import {createHash,randomUUID} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 
 export async function exerciseUploadRate(page,fixture,origin){
@@ -7,8 +8,9 @@ export async function exerciseUploadRate(page,fixture,origin){
   await page.getByText('核对已存图像',{exact:true}).click();
   const uploadId=randomUUID(),path='/api/v1/owners/'+encodeURIComponent(fixture.alice)+'/uploads';
   await page.getByLabel('图像上传记录 ID').fill(uploadId);
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQUDAAAACkAGE0Zn1yAAAAAElFTkSuQmCC','base64');
-  await page.getByLabel('选择图像文件').setInputFiles({name:'one-pixel.png',mimeType:'image/png',buffer:png});
+  const png=readFileSync(fixture.png);
+  expect(createHash('sha256').update(png).digest('hex')).toBe(fixture.png_sha256);
+  await page.getByLabel('选择图像文件').setInputFiles({name:'rate-input.png',mimeType:'image/png',buffer:png});
   const sum=createHash('sha256').update('{}').digest('hex');
   async function warm(){
     const id=randomUUID();
@@ -37,6 +39,7 @@ export async function exerciseUploadRate(page,fixture,origin){
   await delay(wait*1000);
   const ok=await submit();expect(ok.status()).toBe(200);
   const receipt=await ok.json();expect(receipt.upload_id).toBe(uploadId);
-  await expect(page.getByLabel('图像校验结果')).toContainText(receipt.version_id);
+  const facts=page.getByLabel('图像校验结果');
+  await expect(facts).toContainText(receipt.version_id);await expect(facts).toContainText(fixture.png_sha256);
   return {index:fixture.index_sha256,refused:429,wait_seconds:wait,retried_original:true,png_verified:true};
 }
