@@ -1,3 +1,4 @@
+import {TeamComputeUsage} from './TeamComputeUsage';
 import UploadCapacityPanel from './UploadCapacityPanel';
 import {useEffect,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
@@ -92,6 +93,7 @@ function Team({org,session}:{org:string;session:UserSession}){
         <Button disabled={w.disabled||!editable.some(m=>m.user_id===member)} onClick={()=>void w.submit({op:'change',org,key:crypto.randomUUID(),body:{user_id:member,role:newRole==='remove'?null:newRole,expected_policy_version:roster.policy_version}})}>确认成员变更</Button></details></>:<p>正在核对成员权限。</p>}
       {!sent.error&&sent.data?.data.map(i=><p key={i.invitation_id}>{i.recipient_id} · {labels[i.role]} · {({pending:'待领取',accepted:'已接受',declined:'已拒绝',expired:'已过期',revoked:'已撤回'})[i.state]} {i.state==='pending'&&authorizedRoles.includes(i.role)&&<Button disabled={w.disabled} onClick={()=>void w.submit({op:'revoke',org,key:i.invitation_id,target:i.invitation_id,body:{}})}>撤回邀请</Button>}</p>)}
       <Pages pages={ip} set={setIp} next={sent.data?.next_cursor}/></Card>}
+    {(managed||me.role==='billing')&&<TeamComputeUsage key={session.session_id+':'+org} org={org} sessionId={session.session_id}/>}
     {(managed||me.role==='billing')&&<Card title="团队硬预算">{protectedPolicy?<><p>当前硬上限 {protectedPolicy.hard_limit??'未设置'} · 已分配 {protectedPolicy.allocated} 微积分</p>
       {managed&&<><label>生效硬上限（微积分）<Input value={hard} onChange={e=>setHard(e.target.value)}/></label>
         {me.role==='owner'&&<label>所有者允许的最高上限（微积分）<Input value={ceiling} onChange={e=>setCeiling(e.target.value)} placeholder={protectedPolicy.owner_ceiling??''}/></label>}

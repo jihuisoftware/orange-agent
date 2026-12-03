@@ -10,10 +10,12 @@ export type Invite={invitation_id:string;organization_id:string;organization_nam
 type Invites={organization_id:string|null;user_id:string;data:Invite[];next_cursor:string|null};
 export type Policy={organization_id:string;owner_ceiling:string|null;hard_limit:string|null;allocated:string;version:string};
 export type Budget={organization_id:string;root_budget_id:string;member_id:string|null;limit:string;spent:string;reserved:string;state:'active'|'closing'|'closed';allow_submit:boolean;version:string|null};
+export type ComputeUsageMonth={organization_id:string;period:string;pending_jobs:string;closed_jobs:string;reserved_microcredits:string;spent_microcredits:string};
 type Budgets={organization_id:string;data:Budget[];next_cursor:string|null};
 type Change={organization_id:string;user_id:string;role:TeamRole|null;policy_version:string};
 const ajv=new Ajv2020({strict:false});ajv.addSchema(schema);
 const validate=<T,>(name:string)=>ajv.compile<T>({$ref:schema.$id+'#/$defs/'+name});
+const validateUsageMonth=validate<ComputeUsageMonth>('ComputeUsageMonth');
 const validateMembers=validate<Membership>('TeamMembers'),validateInvite=validate<Invite>('Invitation'),validateInvites=validate<Invites>('Invitations'),validatePolicy=validate<Policy>('BudgetPolicy'),validateBudget=validate<Budget>('MemberBudget'),validateBudgets=validate<Budgets>('MemberBudgets'),validateChange=validate<Change>('MembershipReceipt');
 export type Operation='invite'|'revoke'|'accept'|'decline'|'change'|'policy'|'allocate'|'adjust';
 export type Intent={op:Operation;org:string;key:string;target?:string;body:Record<string,unknown>};
@@ -64,6 +66,14 @@ export class TeamClient extends UserClient{
   async invitations(s:UserSession,org:string|null,after:string|undefined,signal:AbortSignal){
     const v=await this.call((org?root(org)+'/invitations':'/api/v1/me/team-invitations')+page(after),{signal});
     if(!validateInvites(v)||v.user_id!==s.user_id||v.organization_id!==org||v.data.some(i=>org?i.organization_id!==org:i.recipient_id!==s.user_id||i.state!=='pending'))throw Error('UNCONFIRMED_INVITES');return v;
+  }
+  async computeUsageMonth(org:string,period:string|undefined,signal:AbortSignal){
+    if(period!==undefined&&!/^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$/.test(period))throw Error('INVALID_PERIOD');
+    const query=period?'?'+new URLSearchParams({period}):'';
+    const v=await this.call(root(org)+'/compute-usage'+query,{signal});
+    if(!validateUsageMonth(v)||v.organization_id!==org||(period!==undefined&&v.period!==period)||
+       (v.pending_jobs==='0'&&v.reserved_microcredits!=='0')||(v.closed_jobs==='0'&&v.spent_microcredits!=='0'))throw Error('UNCONFIRMED_MONTHLY_USAGE');
+    return v;
   }
   async policy(org:string,signal:AbortSignal){
     const v=await this.call(root(org)+'/budget-policy',{signal});if(!validatePolicy(v)||v.organization_id!==org||(v.hard_limit===null)!==(v.owner_ceiling===null)||v.hard_limit!==null&&(BigInt(v.hard_limit)>BigInt(v.owner_ceiling!)||BigInt(v.allocated)>BigInt(v.hard_limit)))throw Error('UNCONFIRMED_TEAM_LIMIT');return v;
