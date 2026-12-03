@@ -35,7 +35,8 @@ class PolicyCase:
     def create(self,body,h=None,key=None,status=201):
         return self.call("POST","/admin/v1/actions",h or self.mh,body,key or str(uuid4()),status=status)
 
-    def mutate(self,doc,operation,h,key=None,status=200):
+    def mutate(self,doc,operation,h,key=None,status=None):
+        if status is None:status=202 if operation=="execute" else 200
         body={k:doc[k] for k in ("payload_digest","policy_version")}
         if operation=="approvals":body.update(decision="approve",reason="Reviewed original output writer limit")
         return self.call("POST","/admin/v1/actions/"+doc["action_id"]+"/"+operation,h,body,key or str(uuid4()),doc["version"],status)
@@ -91,12 +92,12 @@ class PolicyCase:
             path="/admin/v1/actions/"+doc["action_id"]+"/execute"
             body={k:doc[k] for k in ("policy_version","payload_digest")}
             return self.request(self.api,path,"POST",{**self.mh,"Idempotency-Key":str(uuid4()),"If-Match":'"'+doc["version"]+'"'},body)[0]
-        with ThreadPoolExecutor(max_workers=2) as workers:assert sorted(workers.map(execute,pair))==[200,412]
+        with ThreadPoolExecutor(max_workers=2) as workers:assert sorted(workers.map(execute,pair))==[202,412]
         assert self.receipt_count()==count+1
         original=self.mutate(self.approve(dict(mode="default")),"execute",self.mh)
         assert original["state"]=="succeeded" and self.policy()["effective_limit"]==2 and self.policy()["limit_override"] is None
         self.create(self.draft(dict(mode="default")),status=409)
         assert self.receipt_count()==5
         assert sql("SELECT count(*) FROM admin_node_commands")=="0"
-        assert sql(f"SELECT count(*) FROM admin_audit e JOIN node_output_policy_changes c ON e.action_id=c.action_id WHERE c.node_id='{self.node}' AND e.event_type='action.execute'")=="5"
+        assert sql(f"SELECT count(*) FROM admin_audit e JOIN node_output_policy_changes c ON e.entity_id=c.action_id AND e.principal_id=c.maker_id WHERE c.node_id='{self.node}' AND e.event_type='action.execute'")=="5"
 

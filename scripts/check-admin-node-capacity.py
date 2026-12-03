@@ -20,7 +20,7 @@ import uuid
 from acceptance_origins import reserve_origins
 from owned_postgres import database
 from platform_package_smoke import listening
-from verified_platform_archive import binaries
+from verified_platform_archive import binaries, unpack_archive
 
 ROOT=Path(__file__).resolve().parents[1]
 request=runpy.run_path(str(ROOT/"scripts/check-api-readiness.py"))["request"]
@@ -32,7 +32,11 @@ def main():
     cli.add_argument("--admin-repo",type=Path)
     cli.add_argument("--static-site",type=Path)
     cli.add_argument("--govern-output",action="store_true",help="Also govern an in-flight node writer limit through independent approvals")
+    cli.add_argument("--prior",type=Path,help="Verify migration from the packaged schema-97 Admin service")
+    cli.add_argument("--prior-sha256")
     args=cli.parse_args()
+    if bool(args.prior)!=bool(args.prior_sha256) or (args.prior and not args.govern_output):
+        cli.error("--prior and --prior-sha256 require --govern-output and each other")
     if args.static_site and not args.admin_repo:cli.error("--static-site requires --admin-repo")
     private=args.environment.resolve(strict=True);cfg=private/"identity/admin-config.json"
     if args.admin_repo:
@@ -49,6 +53,15 @@ def main():
             return subprocess.check_output([shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql","-w","-X","-Atq","-v","ON_ERROR_STOP=1"],
                 env=pg,input=q,text=True,timeout=10).strip()
         env=dict(PATH=os.defpath,DATABASE_URL=url,ORANGE_ENV="development",ORANGE_ADMIN_BIND="127.0.0.1:0",ORANGE_ADMIN_CONFIG_FILE=str(cfg))
+        if args.prior:
+            old=stack.enter_context(unpack_archive(args.prior.resolve(strict=True),args.prior_sha256))
+            historic=stack.enter_context(listening(old/"bin/orange-admin-api",env,"Admin API"))
+            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="97"
+            historical_node,historical_owner=str(uuid.uuid4()),str(uuid.uuid4())
+            sql(f"""INSERT INTO owners(owner_id) VALUES('{historical_owner}');
+                INSERT INTO nodes(node_id,owner_id,environment,region_id,state)
+                VALUES('{historical_node}','{historical_owner}','dev','jp','offline');
+                UPDATE artifact_upload_limits SET limit_override=7,fence=9 WHERE node_id='{historical_node}'""")
         api=stack.enter_context(listening(programs/"orange-admin-api",env,"Admin API"))
         def principal():
             who=str(uuid.uuid4());token=secrets.token_hex(32);csrf=secrets.token_hex(32)
@@ -58,6 +71,17 @@ def main():
             return who,{"Cookie":"__Host-orange-admin="+token}
         def grant(who,kind,scope):
             sql(f"INSERT INTO admin_grants(principal_id,role,environment,scope_kind,scope_id,expires_at) SELECT '{who}','compute_operator','dev','{kind}','{scope}',extract(epoch FROM now())::bigint+900")
+        if args.prior:
+            from node_output_policy_acceptance import PolicyCase
+            migrated=PolicyCase(api,json.loads(cfg.read_bytes())["admin_origin"],historical_node,sql,principal,grant,request)
+            assert migrated.policy()==dict(scope=migrated.scope,node_id=historical_node,limit_override=7,effective_limit=7,target_version="output-limit-v1-7")
+            assert migrated.receipt_count()==0
+            assert sql(f"SELECT fence FROM artifact_upload_limits WHERE node_id='{historical_node}'")=="9"
+            historical_status,_,raw=request(historic,f"/admin/v1/nodes/{historical_node}/capacity?"+migrated.query,"GET",migrated.mh,None)
+            assert historical_status==200 and json.loads(raw)["output_limit"]==7
+            sql(f"UPDATE artifact_upload_limits SET fence=fence+1 WHERE node_id='{historical_node}'")
+            assert migrated.policy()["target_version"]=="output-limit-v1-7"
+            print(json.dumps(dict(prior_schema=97,preserved_override=7,preserved_fence=9,old_reader=True,imported_receipts=0)),flush=True)
         who,auth=principal();other,foreign=principal()
         env={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","STRIPE_"))}
         env.update(CARGO_NET_OFFLINE="true",ORANGE_TEST_DATABASE_URL=url,ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),
