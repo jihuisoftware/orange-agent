@@ -23,11 +23,13 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
   final _steps = TextEditingController(text: '4'),
       _calls = TextEditingController(text: '3');
   api.ForkRunRequest? _review;
+  api.ForkFamilyView? _family;
   String? _child, _error;
   bool _busy = false, _submitted = false;
   int _epoch = 0;
 
   void _restorePending() {
+    _family = null;
     _review = widget.controller.pendingFork(widget.run.runId);
     final request = _review;
     _submitted = request != null;
@@ -59,6 +61,7 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
       _epoch++;
       _busy = false;
       _submitted = false;
+      _family = null;
       _review = null;
       _error = null;
       _child = null;
@@ -66,6 +69,7 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
     } else if (old.run.revision != widget.run.revision && !_submitted) {
       _epoch++;
       _busy = false;
+      _family = null;
       _review = null;
       _error = null;
     }
@@ -93,6 +97,7 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
     setState(() {
       _busy = true;
       _error = null;
+      _family = null;
       _review = null;
     });
     try {
@@ -114,6 +119,25 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
         setState(() => _error = '此会话没有对应的来源检查点。');
         return;
       }
+      final family = await (transport as ForkRunCommands).inspectFamily(run);
+      if (!_live(epoch)) return;
+      if (family.runId != run) throw StateError('Unexpected family receipt');
+      final reason = family.quarantined
+          ? '旧会话树已隔离，无法继续分配子会话。'
+          : family.depth >= family.maximumDepth
+          ? '此会话已达到分叉深度上限。'
+          : family.children >= family.maximumChildren
+          ? '这棵会话树已达到累计子会话上限。'
+          : family.occupied >= family.maximumOccupied
+          ? '子会话名额已全部占用，请核对运行中和结果未知的会话。'
+          : steps > family.remainingSteps || calls > family.remainingInvocations
+          ? '所选额度超过父会话剩余可分配额度。'
+          : null;
+      setState(() {
+        _family = family;
+        _error = reason;
+      });
+      if (reason != null) return;
       setState(
         () => _review = api.ForkRunRequest(
           parentRunId: run,
@@ -164,6 +188,7 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
       setState(() {
         widget.controller.forgetFork(request);
         _child = result.runId;
+        _family = null;
         _review = null;
         _instruction.clear();
       });
@@ -179,6 +204,7 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
               'WORKSPACE_REVOKED',
               'STALE_HOST_HANDLE',
             }.contains(e.code)) {
+          _family = null;
           _review = null;
           _submitted = false;
           widget.controller.forgetFork(request);
@@ -187,14 +213,21 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
           _error = describeAgentError(e);
         } else if (e is api.BridgeError &&
             {
+              'FORK_DEPTH_LIMIT',
+              'FORK_LIFETIME_LIMIT',
+              'FORK_OCCUPIED_LIMIT',
+              'FORK_FAMILY_QUARANTINED',
               'RUN_CONFLICT',
               'CHECKPOINT_HEAD_CHANGED',
               'INVALID_RUN_REQUEST',
             }.contains(e.code)) {
+          _family = null;
           _review = null;
           _submitted = false;
           widget.controller.forgetFork(request);
-          _error = '创建请求发生冲突，请核对最新检查点和剩余额度。';
+          _error = e.code.startsWith('FORK_')
+              ? describeAgentError(e)
+              : '创建请求发生冲突，请核对最新检查点和剩余额度。';
         } else {
           _error = describeAgentError(e);
         }
@@ -252,6 +285,12 @@ class _CheckpointForkPanelState extends State<CheckpointForkPanel> {
               onPressed: editable && eligible ? _inspect : null,
               child: const Text('核对分叉来源和额度'),
             ),
+          if (_family case final f?) ...[
+            Text(
+              '分叉深度 ${f.depth}/${f.maximumDepth} · 累计子会话 ${f.children}/${f.maximumChildren} · 占用名额 ${f.occupied}/${f.maximumOccupied}',
+            ),
+            Text('可分配 ${f.remainingSteps} 步、${f.remainingInvocations} 次模型调用'),
+          ],
           if (review != null) ...[
             SelectableText(
               '来源 ${review.sourceCheckpointId} · 已核对的最新记录 ${review.reviewedHeadId}',

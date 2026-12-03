@@ -465,10 +465,23 @@ void main() {
         );
         final first = activeInstance;
         activeInstance = null;
-        service = await startModelService(
-          handle: host.handle,
-          requestId: 'managed-start-2',
-        );
+        service =
+            await startModelService(
+              handle: host.handle,
+              requestId: 'managed-start-2',
+            ).onError<BridgeError>((error, stack) async {
+              await checkpointServiceFacts(
+                host.handle,
+                data,
+                'second_model_start_refused',
+              );
+              Error.throwWithStackTrace(
+                StateError(
+                  'Second managed model start rejected: ${error.code}',
+                ),
+                stack,
+              );
+            });
         activeInstance = service.instanceId;
         expect(service.phase, 'ready');
         expect(activeInstance, isNot(first));

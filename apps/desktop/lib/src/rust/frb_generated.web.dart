@@ -182,6 +182,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExportReviewView dco_decode_export_review_view(dynamic raw);
 
   @protected
+  ForkFamilyView dco_decode_fork_family_view(dynamic raw);
+
+  @protected
   ForkRunRequest dco_decode_fork_run_request(dynamic raw);
 
   @protected
@@ -690,6 +693,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportReviewView sse_decode_export_review_view(SseDeserializer deserializer);
+
+  @protected
+  ForkFamilyView sse_decode_fork_family_view(SseDeserializer deserializer);
 
   @protected
   ForkRunRequest sse_decode_fork_run_request(SseDeserializer deserializer);
@@ -1330,6 +1336,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_export_review_view(
     ExportReviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_fork_family_view(
+    ForkFamilyView self,
     SseSerializer serializer,
   );
 

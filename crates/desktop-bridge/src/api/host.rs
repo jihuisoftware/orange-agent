@@ -353,6 +353,26 @@ pub struct ForkRunRequest {
     pub max_steps: u32,
     pub max_invocations: u32,
 }
+#[derive(Debug, Clone)]
+pub struct ForkFamilyView {
+    pub run_id: String,
+    pub root_run_id: String,
+    pub depth: u32,
+    pub children: u32,
+    pub occupied: u32,
+    pub maximum_depth: u32,
+    pub maximum_children: u32,
+    pub maximum_occupied: u32,
+    pub remaining_steps: u32,
+    pub remaining_invocations: u32,
+    pub quarantined: bool,
+}
+pub async fn inspect_fork_family(
+    handle: String,
+    run_id: String,
+) -> Result<ForkFamilyView, BridgeError> {
+    crate::host::inspect_fork_family(handle, run_id).await
+}
 pub async fn fork_run_at_checkpoint(
     handle: String,
     request: ForkRunRequest,

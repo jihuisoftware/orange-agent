@@ -108,6 +108,12 @@ pub(super) fn now() -> Result<i64, BridgeError> {
 }
 pub(super) fn engine_error(error: EngineError) -> BridgeError {
     failure(match error {
+        EngineError::ForkLimit(limit) => match limit {
+            orange_agent_runtime::engine::ForkLimit::Depth => "FORK_DEPTH_LIMIT",
+            orange_agent_runtime::engine::ForkLimit::Lifetime => "FORK_LIFETIME_LIMIT",
+            orange_agent_runtime::engine::ForkLimit::Concurrent => "FORK_OCCUPIED_LIMIT",
+            orange_agent_runtime::engine::ForkLimit::Quarantined => "FORK_FAMILY_QUARANTINED",
+        },
         EngineError::Forbidden => "RUN_FORBIDDEN",
         EngineError::ExecutionEnvironmentUnavailable => "HOST_EXECUTION_ENVIRONMENT_UNAVAILABLE",
         EngineError::ApprovalRequired => "TOOL_APPROVAL_REQUIRED",
@@ -1209,6 +1215,34 @@ pub(crate) async fn inspect_run_checkpoint(
     })
     .await
 }
+pub(crate) async fn inspect_fork_family(
+    handle: String,
+    run: String,
+) -> Result<crate::api::host::ForkFamilyView, BridgeError> {
+    crate::actor::call(handle.clone(), move |host, rt| {
+        rt.block_on(host.inspect_run(&handle, &run))?;
+        let family = host
+            .current(&handle)?
+            .journal
+            .fork_family(LOCAL_OWNER, &run)
+            .map_err(engine_error)?;
+        Ok(crate::api::host::ForkFamilyView {
+            run_id: run,
+            root_run_id: family.root_run,
+            depth: family.depth,
+            children: family.children,
+            occupied: family.occupied,
+            maximum_depth: family.maximum_depth,
+            maximum_children: family.maximum_children,
+            maximum_occupied: family.maximum_occupied,
+            remaining_steps: family.remaining_steps,
+            remaining_invocations: family.remaining_invocations,
+            quarantined: family.quarantined,
+        })
+    })
+    .await
+}
+
 pub(crate) async fn fork_run_at_checkpoint(
     handle: String,
     request: crate::api::host::ForkRunRequest,

@@ -189,7 +189,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let command=args.get(2).map(String::as_str).ok_or("usage: local-agent PRIVATE_CONFIG COMMAND; editing requires separate authorize-edit, preview-edit and approve-edit")?;
     let checked_step = command == "step-from-checkpoint";
     let expected = match command {
-        "checkpoint-head" => 3,
+        "checkpoint-head" | "fork-family" => 3,
         "checkpoint-get" => 4,
         "checkpoint-history" if args.len() == 5 && args[4] == "--cursor" => 5,
         "checkpoint-history" => 4,
@@ -213,8 +213,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let config: Config = serde_json::from_slice(&private_read(Path::new(&args[1]))?)?;
-    if matches!(command, "checkpoint-get" | "checkpoint-history") {
+    if matches!(
+        command,
+        "checkpoint-get" | "checkpoint-history" | "fork-family"
+    ) {
         let journal = orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)?;
+        if command == "fork-family" {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &journal.fork_family(&config.run.owner, &config.run.run_id)?
+                )?
+            );
+            return Ok(());
+        }
         if command == "checkpoint-get" {
             let receipt =
                 journal.read_checkpoint(&config.run.owner, &config.run.run_id, &args[3])?;

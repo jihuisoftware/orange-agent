@@ -92,6 +92,8 @@ pub struct GatewayFailure;
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error(transparent)]
+    ForkLimit(#[from] ForkLimit),
+    #[error(transparent)]
     Journal(#[from] JournalError),
     #[error(transparent)]
     Storage(#[from] rusqlite::Error),
@@ -223,8 +225,8 @@ fn now() -> Result<i64, EngineError> {
 }
 
 mod forks;
-pub use forks::ForkOrigin;
-pub(crate) use forks::validate_fork_schema;
+pub use forks::{ForkFamily, ForkLimit, ForkOrigin};
+pub(crate) use forks::{family_for_owner, validate_fork_family, validate_fork_schema};
 
 enum StartBinding<'a> {
     Plain,
@@ -932,6 +934,22 @@ impl Journal {
         tx.commit()?;
         Ok(())
     }
+    fn cancellation_recorded(
+        db: &rusqlite::Connection,
+        owner: &str,
+        run: &str,
+    ) -> Result<bool, EngineError> {
+        db.query_row(
+            "SELECT active=0 AND (
+             EXISTS(SELECT 1 FROM runtime_fork_fences WHERE child_run=?1)
+             OR EXISTS(SELECT 1 FROM events WHERE run_id=?1 AND kind='run.cancelled'))
+             FROM runs WHERE run_id=?1 AND owner=?2",
+            params![run, owner],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(EngineError::Forbidden)
+    }
     pub fn cancel_agent(
         &mut self,
         owner: &str,
@@ -941,6 +959,11 @@ impl Journal {
         let stored = self.stored_run(owner, run)?;
         if grant.owner() != owner || grant.environment() != stored.config.environment {
             return Err(EngineError::Forbidden);
+        }
+        // A fresh grant supplied for a stale Run can also serve a live sibling.
+        // The durable cancellation already prevents every further dispatch.
+        if Self::cancellation_recorded(&self.connection, owner, run)? {
+            return self.agent_view(owner, run);
         }
         grant.request_revoke();
         self.cancel_agent_run(owner, run)
@@ -952,6 +975,10 @@ impl Journal {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if Self::cancellation_recorded(&tx, owner, run)? {
+            tx.commit()?;
+            return self.agent_view(owner, run);
+        }
         tx.execute("UPDATE runs SET active=0 WHERE run_id=?", [run])?;
         tx.execute("UPDATE memory_drafts SET state='invalidated',payload=NULL WHERE actor=? AND json_extract(body,'$.source_run')=? AND state='pending'",params![owner,run])?;
         tx.execute(

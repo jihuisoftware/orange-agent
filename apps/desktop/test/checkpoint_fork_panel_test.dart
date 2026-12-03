@@ -22,6 +22,21 @@ class _ForkCommands extends CheckpointTransport
     pendingQuestion: false,
     resumeStatus: 'superseded',
   );
+  int occupied = 0;
+  @override
+  Future<ForkFamilyView> inspectFamily(String run) async => ForkFamilyView(
+    runId: run,
+    rootRunId: run,
+    depth: 0,
+    children: occupied,
+    occupied: occupied,
+    maximumDepth: 2,
+    maximumChildren: 8,
+    maximumOccupied: 4,
+    remainingSteps: 20,
+    remainingInvocations: 12,
+    quarantined: false,
+  );
   @override
   Future<RunCheckpointView?> inspectCheckpoint(String run) async =>
       record(run, headId);
@@ -160,6 +175,18 @@ void main() {
       expect(find.text('private request'), findsNothing);
       expect(find.text('核对原分叉请求'), findsNothing);
       expect(api.submissions.length, 1);
+    },
+  );
+  testWidgets(
+    'a full tree displays its actual capacity and never offers a new allocation',
+    (t) async {
+      final api = _ForkCommands()..occupied = 4;
+      await mount(t, api);
+      await type(t, 'instruction', 'new child');
+      await tap(t, '核对分叉来源和额度');
+      expect(find.text('分叉深度 0/2 · 累计子会话 4/8 · 占用名额 4/4'), findsOneWidget);
+      expect(find.text('划拨额度并创建'), findsNothing);
+      expect(api.submissions, isEmpty);
     },
   );
 }

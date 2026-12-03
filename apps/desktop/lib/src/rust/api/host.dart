@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<ModelCacheView> inspectModelCache({required String handle}) =>
     RustLib.instance.api.crateApiHostInspectModelCache(handle: handle);
@@ -228,6 +228,14 @@ Future<AgentRunView> approveTool({
   runId: runId,
   operationId: operationId,
   expectedDigest: expectedDigest,
+);
+
+Future<ForkFamilyView> inspectForkFamily({
+  required String handle,
+  required String runId,
+}) => RustLib.instance.api.crateApiHostInspectForkFamily(
+  handle: handle,
+  runId: runId,
 );
 
 Future<AgentRunView> forkRunAtCheckpoint({
@@ -1916,6 +1924,65 @@ class ExportReviewView {
           artifactBytes == other.artifactBytes &&
           artifactSha256 == other.artifactSha256 &&
           expiresAt == other.expiresAt;
+}
+
+class ForkFamilyView {
+  final String runId;
+  final String rootRunId;
+  final int depth;
+  final int children;
+  final int occupied;
+  final int maximumDepth;
+  final int maximumChildren;
+  final int maximumOccupied;
+  final int remainingSteps;
+  final int remainingInvocations;
+  final bool quarantined;
+
+  const ForkFamilyView({
+    required this.runId,
+    required this.rootRunId,
+    required this.depth,
+    required this.children,
+    required this.occupied,
+    required this.maximumDepth,
+    required this.maximumChildren,
+    required this.maximumOccupied,
+    required this.remainingSteps,
+    required this.remainingInvocations,
+    required this.quarantined,
+  });
+
+  @override
+  int get hashCode =>
+      runId.hashCode ^
+      rootRunId.hashCode ^
+      depth.hashCode ^
+      children.hashCode ^
+      occupied.hashCode ^
+      maximumDepth.hashCode ^
+      maximumChildren.hashCode ^
+      maximumOccupied.hashCode ^
+      remainingSteps.hashCode ^
+      remainingInvocations.hashCode ^
+      quarantined.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ForkFamilyView &&
+          runtimeType == other.runtimeType &&
+          runId == other.runId &&
+          rootRunId == other.rootRunId &&
+          depth == other.depth &&
+          children == other.children &&
+          occupied == other.occupied &&
+          maximumDepth == other.maximumDepth &&
+          maximumChildren == other.maximumChildren &&
+          maximumOccupied == other.maximumOccupied &&
+          remainingSteps == other.remainingSteps &&
+          remainingInvocations == other.remainingInvocations &&
+          quarantined == other.quarantined;
 }
 
 /// The request ID becomes the new Run identity. A retry must retain all reviewed fields.

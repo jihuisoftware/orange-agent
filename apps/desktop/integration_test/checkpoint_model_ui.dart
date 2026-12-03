@@ -309,6 +309,17 @@ Future<void> exerciseForkWindow(
       'reviewed immutable source',
     );
     expect(controller.view?.runId, parent.runId);
+    expect(find.text('分叉深度 0/2 · 累计子会话 0/8 · 占用名额 0/4'), findsOneWidget);
+    final beforeFamily = await inspectForkFamily(
+      handle: handle,
+      runId: parent.runId,
+    );
+    expect(
+      find.text(
+        '可分配 ${beforeFamily.remainingSteps} 步、${beforeFamily.remainingInvocations} 次模型调用',
+      ),
+      findsOneWidget,
+    );
     await tap('划拨额度并创建');
     await tap('打开分叉会话');
     await until(
@@ -332,6 +343,15 @@ Future<void> exerciseForkWindow(
     expect(
       (await inspectRun(handle: handle, runId: child.runId)).runId,
       child.runId,
+    );
+    final family = await inspectForkFamily(handle: handle, runId: child.runId);
+    expect(
+      [family.rootRunId, family.depth, family.children, family.occupied],
+      [parent.runId, 1, 1, 1],
+    );
+    expect([family.remainingSteps, family.remainingInvocations], [4, 3]);
+    debugPrint(
+      'FORK_FAMILY_WINDOW reviewedDepth=2 lifetime=8 occupied=4 allocatedChild=1',
     );
     debugPrint(
       'CHECKPOINT_FORK_WINDOW historicalSource=true allocatedSteps=4 allocatedCalls=3 childReady=true modelCallsOnCreation=0',

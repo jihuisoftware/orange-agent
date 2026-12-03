@@ -273,6 +273,104 @@ void main() {
         ),
       );
       expect(model.calls, 2);
+      final family = await inspectForkFamily(
+        handle: host.handle,
+        runId: born.runId,
+      );
+      expect(
+        [family.rootRunId, family.depth, family.children, family.occupied],
+        [run.runId, 1, 1, 1],
+      );
+      final nestedOrigin = await saveRunCheckpoint(
+        handle: host.handle,
+        runId: born.runId,
+        checkpointId: 'child-first',
+        expectedRevision: born.revision,
+      );
+      ForkRunRequest nested(String parent, String source, String child) =>
+          ForkRunRequest(
+            parentRunId: parent,
+            sourceCheckpointId: source,
+            reviewedHeadId: source,
+            childRunId: child,
+            instruction: 'Independent child task',
+            maxSteps: 1,
+            maxInvocations: 1,
+          );
+      final leaf = await forkRunAtCheckpoint(
+        handle: host.handle,
+        request: nested(born.runId, nestedOrigin.checkpointId, 'grandchild'),
+      );
+      final leafCp = await saveRunCheckpoint(
+        handle: host.handle,
+        runId: leaf.runId,
+        checkpointId: 'leaf-first',
+        expectedRevision: leaf.revision,
+      );
+      await expectLater(
+        forkRunAtCheckpoint(
+          handle: host.handle,
+          request: nested(leaf.runId, leafCp.checkpointId, 'too-deep'),
+        ),
+        throwsA(
+          isA<BridgeError>().having((e) => e.code, 'code', 'FORK_DEPTH_LIMIT'),
+        ),
+      );
+      await cancelRun(handle: host.handle, runId: born.runId);
+      await closeHost(handle: host.handle);
+      handle = null;
+      host = await reopenHost(state.path);
+      handle = host.handle;
+      await restoreWorkspaceAccess(
+        handle: host.handle,
+        workspaceId: grant.workspaceId,
+      );
+      await connectLocalModel(
+        handle: host.handle,
+        selectedDirectory: model.root.path,
+      );
+      final fenced = await inspectRun(handle: host.handle, runId: leaf.runId);
+      expect(fenced.phase, 'cancelled');
+      expect(fenced.pending, isEmpty);
+      final redrive = await advanceRun(
+        handle: host.handle,
+        runId: leaf.runId,
+        expectedRevision: fenced.revision,
+      );
+      expect(redrive.invocations, 0);
+      expect(redrive.phase, 'cancelled');
+      expect(model.calls, 2);
+      final afterFence = await inspectForkFamily(
+        handle: host.handle,
+        runId: run.runId,
+      );
+      expect([afterFence.children, afterFence.occupied], [2, 0]);
+      stdout.writeln(
+        'FORK_FAMILY_BRIDGE depthRejected=true parentCancelled=true reopenedChildDispatches=0 retainedChildren=2',
+      );
+      for (var i = 0; i < 2; i++) {
+        final again = await cancelRun(handle: host.handle, runId: leaf.runId);
+        expect(again.phase, 'cancelled');
+        expect(again.failure, fenced.failure);
+        expect(again.invocations, 0);
+      }
+      expect(fenced.failure, 'parent_revoked');
+      final sibling = await forkRunAtCheckpoint(
+        handle: host.handle,
+        request: branch('surviving', head: 'allocated'),
+      );
+      expect(sibling.phase, 'ready');
+      expect(sibling.invocations, 0);
+      expect(
+        (await inspectForkFamily(
+          handle: host.handle,
+          runId: sibling.runId,
+        )).occupied,
+        1,
+      );
+      stdout.writeln(
+        'FORK_CANCEL_RETRY_BRIDGE originalReason=true siblingReady=true modelCallsOnRetry=0',
+      );
       await File('${ws.path}/proof.txt').delete();
       await expectLater(
         inspectRunCheckpoint(handle: host.handle, runId: run.runId),

@@ -56,6 +56,7 @@ abstract interface class CheckpointAgentCommands {
 }
 
 abstract interface class ForkRunCommands {
+  Future<api.ForkFamilyView> inspectFamily(String run);
   Future<api.AgentRunView> createFork(api.ForkRunRequest request);
 }
 
@@ -376,6 +377,9 @@ class NativeAgentCommands
     expectedDigest: digest,
     answers: answers,
   );
+  @override
+  Future<api.ForkFamilyView> inspectFamily(String run) =>
+      api.inspectForkFamily(handle: handle, runId: run);
   @override
   Future<api.AgentRunView> createFork(api.ForkRunRequest request) =>
       api.forkRunAtCheckpoint(handle: handle, request: request);
@@ -1289,6 +1293,10 @@ String describeAgentError(Object error) {
     'TOOL_APPROVAL_REQUIRED' => '工具尚未获得有效批准，请重新核对请求。',
     'HOST_BUSY' => '本地执行器暂忙，请稍后核对状态。',
     'STALE_HOST_HANDLE' => '本地连接已关闭，请重新打开应用。',
+    'FORK_DEPTH_LIMIT' => '此会话已达到分叉深度上限。',
+    'FORK_LIFETIME_LIMIT' => '这棵会话树已达到累计子会话上限。',
+    'FORK_OCCUPIED_LIMIT' => '子会话名额已全部占用，请核对运行中和结果未知的会话。',
+    'FORK_FAMILY_QUARANTINED' => '旧会话树已隔离，无法继续分配子会话。',
     'INVALID_RUN_REQUEST' => '输入不符合要求，请检查文本长度和内容。',
     _ => '操作未完成，请核对状态。错误编号：${error.code}',
   };

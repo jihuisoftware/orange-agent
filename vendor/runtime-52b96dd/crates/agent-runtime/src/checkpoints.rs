@@ -98,7 +98,7 @@ fn digest<T: Serialize>(kind: &str, value: &T) -> Result<String> {
     request_digest(kind, value).map_err(|_| CheckpointError::Incompatible)
 }
 
-fn owner_live(db: &Connection, owner: &str, run: &str) -> Result<()> {
+pub(crate) fn owner_live(db: &Connection, owner: &str, run: &str) -> Result<()> {
     let found:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM runs r JOIN runtime_runs USING(run_id) WHERE r.run_id=? AND r.owner=? AND r.active=1)",
         params![run,owner],|r|r.get(0))?;
     if !found {
@@ -385,7 +385,7 @@ fn head(db: &Connection, run: &str) -> Result<Option<Checkpoint>> {
 // Older-schema fixtures remove all later objects before reopening the journal.
 #[cfg(test)]
 macro_rules! historical_fixture_sql {
-    ($sql:literal)=>{concat!("DROP INDEX runtime_fork_events; DROP TABLE runtime_forks; DROP TABLE runtime_checkpoint_heads; DROP TABLE runtime_checkpoints; DROP TABLE runtime_checkpoint_format; ",$sql)};
+    ($sql:literal)=>{concat!("DROP TRIGGER propagate_fork_revocation; DROP TRIGGER guard_fork_capacity; DROP TRIGGER index_fork_position; DROP VIEW runtime_fork_capacity; DROP VIEW runtime_fork_occupied; DROP TABLE runtime_fork_fences; DROP TABLE runtime_fork_quarantines; DROP TABLE runtime_fork_positions; DROP INDEX runtime_fork_events; DROP TABLE runtime_forks; DROP TABLE runtime_checkpoint_heads; DROP TABLE runtime_checkpoints; DROP TABLE runtime_checkpoint_format; ",$sql)};
 }
 #[cfg(test)]
 pub(crate) use historical_fixture_sql;
@@ -413,6 +413,13 @@ impl CheckpointReader {
             connection,
             _lock: lock,
         })
+    }
+    pub fn fork_family(
+        &self,
+        owner: &str,
+        run: &str,
+    ) -> std::result::Result<crate::engine::ForkFamily, crate::engine::EngineError> {
+        crate::engine::family_for_owner(&self.connection, owner, run)
     }
     pub fn read_checkpoint(&self, owner: &str, run: &str, id: &str) -> Result<Option<Checkpoint>> {
         read_checkpoint(&self.connection, owner, run, id)

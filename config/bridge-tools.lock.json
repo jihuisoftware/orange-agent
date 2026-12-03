@@ -51,7 +51,8 @@
     "RunCheckpointView",
     "CheckpointHistoryPageView",
     "CheckpointHistoryCursorView",
-    "ForkRunRequest"
+    "ForkRunRequest",
+    "ForkFamilyView"
   ],
   "public_functions": [
     "advanceRun",
@@ -147,7 +148,8 @@
     "advanceRunFromCheckpoint",
     "readRunCheckpoint",
     "listRunCheckpoints",
-    "forkRunAtCheckpoint"
+    "forkRunAtCheckpoint",
+    "inspectForkFamily"
   ],
   "additional_public_modules": {
     "memory": {
