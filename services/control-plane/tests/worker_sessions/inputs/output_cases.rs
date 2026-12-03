@@ -911,14 +911,24 @@ async fn admin_observes_real_node_state_without_elevating_control() {
     let lease = offer.lease.expect("original lease");
     assert_eq!(lease.job_id, original);
     drop((sender, stream, outsider));
-    original_gateway.stop().await;
-    let state: String =
-        sqlx::query_scalar("SELECT state FROM worker_execution_attempts WHERE attempt_id=$1")
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let state: String = sqlx::query_scalar(
+                "SELECT state FROM worker_execution_attempts WHERE attempt_id=$1",
+            )
             .bind(&lease.attempt_id)
             .fetch_one(pool)
             .await
             .expect("durable disconnect");
-    assert_eq!(state, "unknown");
+            if state == "unknown" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("observe durable loss of the prior connection");
+    original_gateway.stop().await;
     let gw = Running::start_with_output(&f.d.store, f.objects.clone()).await;
     let (control, header, bytes) = begin(&f, &gw).await;
     let mut worker = gw
