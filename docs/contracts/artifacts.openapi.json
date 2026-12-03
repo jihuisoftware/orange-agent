@@ -2420,6 +2420,63 @@
           }
         }
       }
+    },
+    "/api/v1/owners/{owner}/jobs/{job}/execution-capacity": {
+      "get": {
+        "operationId": "readOwnedExecutionCapacity",
+        "description": "Read at most three original assignments under the current owner and submitting user. The recorded retry time is an earliest eligible time.",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Original submitter quota and effective payer limit at the observed instant. No queue position or estimated start time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobExecutionCapacity"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Current authorized metadata, not execution authority.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4591,6 +4648,60 @@
             "maxItems": 3,
             "items": {
               "$ref": "#/components/schemas/JobAttemptSummary"
+            }
+          }
+        }
+      },
+      "JobExecutionCapacity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "allocation",
+          "user_occupied",
+          "user_limit",
+          "payer_limit",
+          "blocked_by"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "allocation": {
+            "enum": [
+              "pending",
+              "offered",
+              "started",
+              "unknown",
+              "inactive"
+            ]
+          },
+          "user_occupied": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "user_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2
+          },
+          "payer_limit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1024
+          },
+          "blocked_by": {
+            "type": "array",
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "user",
+                "payer"
+              ]
             }
           }
         }

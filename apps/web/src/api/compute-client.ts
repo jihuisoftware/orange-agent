@@ -334,6 +334,17 @@ export class ComputeClient extends UserClient {
   if(job.job_id!==id) throw new ApiFailure(403,'ACTOR_MISMATCH');
   return {job,revision};
  }
+ async executionCapacity(session:UserSession,id:string,signal?:AbortSignal){
+  const result=decodeCompute('JobExecutionCapacity',await this.call(`${this.base(session)}/jobs/${pathId(id)}/execution-capacity`,{signal}));
+  if(result.job_id!==id)throw new ApiFailure(403,'ACTOR_MISMATCH');
+  const pending=result.allocation==='pending',used=BigInt(result.user_occupied);
+  if(used>9223372036854775807n || (!pending && result.blocked_by.length!==0) ||
+     result.blocked_by.includes('user')!==(pending && used>=BigInt(result.user_limit)) ||
+     (pending && result.payer_limit===0 && !result.blocked_by.includes('payer')) ||
+     (this.owner(session)!==session.personal_owner_id && result.payer_limit>10))
+    throw new ApiFailure(200,'UNCONFIRMED_RESPONSE');
+  return result;
+ }
  async placementReceipt(session: UserSession, id: string, signal?: AbortSignal) {
   const receipt = decodeCompute('JobPlacementReceipt',await this.call(`${this.base(session)}/jobs/${pathId(id)}/placement`,{signal}));
   if(receipt.job_id!==id) throw new ApiFailure(403,'ACTOR_MISMATCH');

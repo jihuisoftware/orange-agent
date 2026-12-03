@@ -229,3 +229,18 @@ describe('durable Job placement receipts',()=>{
       await expect(read(invalid)).rejects.toThrow();
  });
 });
+
+describe('active execution quotas',()=>{
+ const current={job_id:'job',allocation:'pending',user_occupied:'3',user_limit:2,payer_limit:10,blocked_by:['user']};
+ const read=(value:unknown)=>new ComputeClient(vi.fn<typeof fetch>().mockResolvedValue(json(value))).executionCapacity(session,'job');
+ it('supports historical excess and positively occupied unknown attempts',async()=>{
+   await expect(read(current)).resolves.toEqual(current);
+   const unknown={...current,allocation:'unknown',blocked_by:[]};
+   await expect(read(unknown)).resolves.toEqual(unknown);
+ });
+ it('rejects foreign jobs, fabricated capacity and unexpected private aggregate fields',async()=>{
+   for(const bad of [{...current,job_id:'other'},{...current,blocked_by:[]},{...current,user_occupied:'1'},{...current,allocation:'offered'},
+    {...current,payer_limit:0},{...current,user_occupied:'9223372036854775808'},{...current,other_users:3}])
+       await expect(read(bad)).rejects.toThrow();
+ });
+});

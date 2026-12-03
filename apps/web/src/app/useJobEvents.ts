@@ -34,7 +34,7 @@ export function useJobEvents(sessionId:string,owner:string,job:string|undefined,
     let timer:ReturnType<typeof setTimeout>|undefined;
     const key=(prefix:readonly unknown[])=>[...prefix,instance,revision.current];
     function retireProjection(){
-      const prior=[key(status),key(documentKey),key(attempts),key([...status,'placement'])];
+      const prior=[key(status),key(documentKey),key(attempts),key([...status,'placement']),key([...status,'capacity'])];
       revision.current++;
       if(!stopped) setGeneration(revision.current);
       for(const queryKey of prior){
@@ -109,5 +109,5 @@ export function useJobEvents(sessionId:string,owner:string,job:string|undefined,
       detach();retireProjection();
     };
   },[cache,instance,sessionId,owner,job,statusScope,resultScope]);
-  return {visible,placementKey:[...statusKey,'placement',instance,generation],attemptKey:[...statusKey,'attempts',instance,generation],statusKey:[...statusKey,instance,generation],resultKey:[...resultKey,instance,generation]};
+  return {visible,capacityKey:[...statusKey,'capacity',instance,generation],placementKey:[...statusKey,'placement',instance,generation],attemptKey:[...statusKey,'attempts',instance,generation],statusKey:[...statusKey,instance,generation],resultKey:[...resultKey,instance,generation]};
 }

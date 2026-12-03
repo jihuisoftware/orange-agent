@@ -2165,6 +2165,60 @@
           }
         }
       }
+    },
+    "JobExecutionCapacity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "allocation",
+        "user_occupied",
+        "user_limit",
+        "payer_limit",
+        "blocked_by"
+      ],
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "allocation": {
+          "enum": [
+            "pending",
+            "offered",
+            "started",
+            "unknown",
+            "inactive"
+          ]
+        },
+        "user_occupied": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "user_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "payer_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "blocked_by": {
+          "type": "array",
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "user",
+              "payer"
+            ]
+          }
+        }
+      }
     }
   }
 }
