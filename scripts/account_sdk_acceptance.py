@@ -98,10 +98,10 @@ def golden(commands):
         assert all(version==["1"] for version in server.versions)
         return dict(legacy_read=True,strict_missing_rejected=True,duplicate_ack_rejected=True,all_outbound_versioned=True,packaged_languages=sorted(commands),wire_cases=completed,rejected_before_request=8,redirects_refused=2,foreign_requests=0)
 
-def live(commands,payload):
+def live(commands,payload,*,legacy_server=False):
     clients=Clients(commands)
     url=payload["origin"];user=payload["user"];wallet=payload["wallet"];budget=payload["budget"]
-    def invoke(key,op,**args):return clients.call(dict(origin=url,token=key,op=op,strict=True,**args))
+    def invoke(key,op,*,strict=not legacy_server,**args):return clients.call(dict(origin=url,token=key,op=op,strict=strict,**args))
     origin=urlsplit(url)
     assert origin.scheme=="http" and origin.hostname=="127.0.0.1"
     def version_probe(key, versions):
@@ -115,13 +115,20 @@ def live(commands,payload):
         for key,op in [(wallet,"wallet"),(budget,"budgets")]:
             res=invoke(key,op);assert res["error"]=="api" and res["status"]==401
         assert version_probe(wallet,["2"])[0]==401
-        return dict(revoked=True,languages=sorted(commands))
+        if legacy_server:
+            assert invoke(wallet,"wallet",strict=True)["status"]==401
+        return dict(revoked=True,languages=sorted(commands),legacy_server=legacy_server)
     status,versions,old=version_probe(wallet,[])
-    assert status==200 and versions==["1"] and old["user_id"]==user
-    for vs in (["2"],["1","1"],["1, 2"]):
-        status,versions,denied=version_probe(wallet,vs)
-        assert status==406 and not versions and denied["code"]=="UNSUPPORTED_ACCOUNT_VERSION" and "gift" not in denied
-    assert version_probe(budget,["2"])[0]==403
+    assert status==200 and old["user_id"]==user
+    if legacy_server:
+        assert versions==[]
+        assert invoke(wallet,"wallet",strict=True)=={"error":"response"}
+        assert invoke(budget,"budgets",strict=True)=={"error":"response"}
+    else:
+        assert versions==["1"]
+        for vs in (["2"],["1","1"],["1, 2"]):
+            status,versions,denied=version_probe(wallet,vs)
+            assert status==406 and not versions and denied["code"]=="UNSUPPORTED_ACCOUNT_VERSION" and "gift" not in denied
     view=invoke(wallet,"wallet")["value"];assert view["user_id"]==view["owner_id"]==user and view["gift"]=="9007199254740993"
     scopes=set();after=None;roots=set()
     for page_number in range(2):
@@ -131,12 +138,13 @@ def live(commands,payload):
         assert page["owner_id"]==page["user_id"]==user and row["limit"]=="13"
         scopes.add(row["scope_id"]);roots.add(row["root_budget_id"]);after=page["next_cursor"]
         assert (after is not None)==(page_number==0)
+        if legacy_server:assert invoke(budget,"closure",root=row["root_budget_id"],strict=True)=={"error":"response"}
         closure=invoke(budget,"closure",root=row["root_budget_id"])["value"]
         assert closure["user_id"]==user and closure["budget"]["owner_id"]==user and closure["budget"]["state"]=="active" and closure["budget"]["open_jobs"]=="0"
     assert len(roots)==2 and scopes=={"sdk-first","sdk-second"}
     for wrong,op in [(wallet,"budgets"),(budget,"wallet")]:
         res=invoke(wrong,op);assert res["error"]=="api" and res["status"]==403
-    return dict(negotiated_v1=True,old_requests_supported=True,unknown_or_repeated_refused=True,exact_money=True,personal_budget_pages=2,closed_or_active_reads=2,scope_denied=2,languages=sorted(commands))
+    return dict(legacy_server=legacy_server,strict_legacy_successes_refused=legacy_server,negotiated_v1=not legacy_server,old_requests_supported=True,unknown_or_repeated_refused=not legacy_server,exact_money=True,personal_budget_pages=2,closed_or_active_reads=2,scope_denied=2,languages=sorted(commands))
 
 if __name__=="__main__":
     commands=json.loads(Path(sys.argv[1]).read_bytes())

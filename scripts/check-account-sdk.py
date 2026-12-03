@@ -25,7 +25,9 @@ def main():
     parser.add_argument("--environment",type=Path,help="Enable the real local PostgreSQL / User API fixture")
     parser.add_argument("--prior-release",type=Path,help="Install the previous three SDK archives for an actual N-1 client check on the live User API")
     parser.add_argument("--prior-sha256",help="Expected previous release manifest digest")
+    parser.add_argument("--legacy-server",action="store_true",help="Also build and exercise the unchanged service from the verified previous release")
     args=parser.parse_args()
+    if args.legacy_server and not args.prior_release:parser.error("A fixed prior release is required for the legacy server")
     if bool(args.prior_release)!=bool(args.prior_sha256) or (args.prior_release and not args.environment):
         parser.error("The previous manifest and its digest require the real local environment")
     if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT):
@@ -122,15 +124,31 @@ def main():
                     (fixtures/name).write_bytes(data)
                 drivers["previous"]=installed_clients(previous.parent,prior,fixtures,tmp/"prior-installed")
             cfg=install/"driver.json";cfg.write_text(json.dumps(drivers))
-            with database(private/"database-url","orange_sdk_") as (_,url):
-                env.update(ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_DATABASE_URL=url,
-                           ORANGE_SDK_DRIVER_CONFIG=str(cfg),ORANGE_SDK_PYTHON=sys.executable)
-                case="personal_key_cases::released_clients_read_scoped_accounts_and_observe_revocation"
-                cmd=[cargo,"test","--offline","--locked","-p","orange-control-plane","--features","account-sdk-tests","--test","user_identity",case,"--","--exact"]
-                outcome=subprocess.run(cmd,cwd=ROOT,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-                print(outcome.stdout,flush=True)
-                outcome.check_returncode()
-                assert case+" ... ok" in outcome.stdout and "1 passed; 0 failed" in outcome.stdout
+            case="personal_key_cases::released_clients_read_scoped_accounts_and_observe_revocation"
+            def test_service(source,driver):
+                with database(private/"database-url","orange_sdk_") as (_,url):
+                    owned_env=dict(env,ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_DATABASE_URL=url,
+                                   ORANGE_SDK_DRIVER_CONFIG=str(cfg),ORANGE_SDK_PYTHON=str(driver))
+                    cmd=[cargo,"test","--offline","--locked","-p","orange-control-plane","--features","account-sdk-tests","--test","user_identity",case,"--","--exact"]
+                    outcome=subprocess.run(cmd,cwd=source,env=owned_env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+                    print(outcome.stdout,flush=True)
+                    outcome.check_returncode()
+                    if case+" ... ok" not in outcome.stdout or "1 passed; 0 failed" not in outcome.stdout:
+                        raise ValueError("Missing live service compatibility evidence")
+            test_service(ROOT,sys.executable)
+            if args.legacy_server:
+                # Both sources and old distribution identities are fixed by the reviewed release manifest.
+                previous_source=tmp/"legacy-server"
+                previous_source.mkdir()
+                archive=tmp/"legacy-server.tar"
+                run(["git","archive","--format=tar","-o",archive,prior["source"]],ROOT)
+                with tarfile.open(archive) as tar:tar.extractall(previous_source,filter="data")
+                test_service(previous_source,ROOT/"scripts/sdk_legacy_service_driver.py")
+                active=json.loads((install/"legacy-authorized.json").read_bytes())
+                revoked=json.loads((install/"legacy-revoked.json").read_bytes())
+                assert active["legacy_server"] and active["strict_legacy_successes_refused"] and not active["negotiated_v1"]
+                assert active["languages"]==revoked["languages"]==sorted(commands) and revoked["legacy_server"] and revoked["revoked"]
+                report["legacy_service"]=dict(source=prior["source"],authorized=active,revoked=revoked)
             report["real_user_api"]=True
             if args.prior_release:
                 report["previous_sdk"]={"version":prior["version"],"manifest_sha256":args.prior_sha256,"languages":sorted(drivers["previous"]),"live_reads_and_revocation":True}
