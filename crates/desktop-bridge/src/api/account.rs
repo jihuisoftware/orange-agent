@@ -60,3 +60,32 @@ pub async fn read_personal_budgets(
     )
     .await
 }
+
+#[derive(Debug, Clone)]
+pub struct RemoteBudgetClosure {
+    pub root_budget_id: String,
+    pub state: String,
+    pub open_jobs: String,
+    pub reserved: String,
+    pub spent: String,
+    pub closure_id: Option<String>,
+}
+
+pub async fn read_personal_budget_closure(
+    handle: String,
+    credential: String,
+    local_certificate_pem: Option<String>,
+    root_budget_id: String,
+    expected_user_id: String,
+    expected_owner_id: String,
+) -> Result<RemoteBudgetClosure, BridgeError> {
+    crate::host::account::budget_closure(
+        &handle,
+        &credential,
+        local_certificate_pem.as_deref(),
+        &root_budget_id,
+        &expected_user_id,
+        &expected_owner_id,
+    )
+    .await
+}

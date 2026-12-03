@@ -56,6 +56,28 @@ Future<void> main() async {
     await d.waitFor(find.text('desktop-budget-two'), timeout: wait);
     await tap(find.text('清除密钥和结果'));
     await d.waitForAbsent(find.text('desktop-budget-one'), timeout: wait);
+    final closureFile = File('${dir.path}/budget-closure.json');
+    if (await closureFile.exists()) {
+      final facts =
+          jsonDecode(await closureFile.readAsString()) as Map<String, dynamic>;
+      await type('personal-account-key', fixture['budgets'] as String);
+      await tap(find.text('读取账户'));
+      await tap(find.byValueKey('budget-closure-a'));
+      await d.waitFor(find.text('关闭编号 ${facts['closed_id']}'), timeout: wait);
+      await d.waitFor(find.text('已关闭预算'), timeout: wait);
+      await tap(find.byValueKey('budget-closure-b'));
+      final receipt = find.text('关闭编号 ${facts['pending_id']}');
+      await d.waitFor(receipt, timeout: wait);
+      await d.waitFor(
+        find.text('未结束作业 1 笔 · 冻结 0 微积分 · 已消费 0 微积分'),
+        timeout: wait,
+      );
+      await File('${dir.path}/budget-read-complete')
+          .writeAsString('shown', flush: true);
+      await d.waitFor(find.text('密钥已失效，请在用户 Web 核对有效期或重新登记。'), timeout: wait);
+      await d.waitForAbsent(receipt, timeout: wait);
+      await d.waitForAbsent(find.text('desktop-budget-one'), timeout: wait);
+    }
     stdout.writeln('NATIVE_ACCOUNT_WINDOW_CONFIRMED');
   } finally {
     try {

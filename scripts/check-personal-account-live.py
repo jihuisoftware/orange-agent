@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import secrets
 import shutil
 import socket
@@ -37,13 +38,15 @@ def api_request(origin,path,method,headers,body=None):
 
 @contextlib.contextmanager
 def proxy(origin,tls):
-    counts={"wallet":0,"budgets":0}
+    counts={"wallet":0,"budgets":0,"closure":0}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
         def do_GET(self):
             parsed=urlsplit(self.path)
             resource=parsed.path.rsplit("/",1)[-1]
-            if parsed.scheme or parsed.netloc or parsed.path!="/api/v1/automation/account/"+resource or resource not in counts:
+            ordinary=resource in ("wallet","budgets") and parsed.path=="/api/v1/automation/account/"+resource
+            closed=not parsed.query and re.fullmatch(r"/api/v1/automation/account/budgets/[a-zA-Z0-9_.:-]{1,128}/closure",parsed.path)
+            if parsed.scheme or parsed.netloc or not (ordinary or closed):
                 self.send_error(404);return
             counts[resource]+=1
             status,media,body=api_request(origin,self.path,"GET",{"Authorization":self.headers.get("Authorization","")})
@@ -65,6 +68,7 @@ def main():
     cli.add_argument("--environment",type=Path,required=True)
     cli.add_argument("--native-app",action="store_true",help="Launch the native macOS Flutter application and drive its real controls")
     cli.add_argument("--bridge",type=Path,help="Framework executable extracted from this desktop commit")
+    cli.add_argument("--budget-closure",action="store_true",help="Check personally scoped closure details, live revocation and view clearing")
     args=cli.parse_args();private=args.environment.resolve();binary=args.server_binary.resolve(strict=True)
     sys.path.insert(0,str(args.server_repo.resolve()/"scripts"))
     from acceptance_origins import reserve_origins
@@ -115,6 +119,12 @@ def main():
                     raise RuntimeError("Could not issue the scoped fixture")
                 return kid,value
             wallet,wkey=issue("wallet:read");budget,bkey=issue("budgets:read")
+            if args.budget_closure:
+                from personal_budget_closure_fixture import setup
+                def run_sql(query):
+                    subprocess.run([psql,"-X","-w","-q","-v","ON_ERROR_STOP=1"],input=query.encode(),env=penv,check=True)
+                closure=setup(api_request,origin,uid,cookie,site,csrf,bkey,wkey,run_sql)
+                (tmp/"budget-closure.json").write_text(json.dumps(closure))
             runtime=dict(env,ORANGE_TEST_ACCOUNT_DIRECTORY=str(tmp))
             if args.native_app:
                 # Only the host-side driver opens this private, one-use file. No tokens in
@@ -131,22 +141,27 @@ def main():
                 marker="All tests passed!"
             with tempfile.TemporaryFile() as output:
                 child=subprocess.Popen(command,cwd=APP,env=runtime,stdout=output,stderr=subprocess.STDOUT)
-                revoked=False
+                revoked=False;budget_revoked=False
                 try:
                     deadline=time.monotonic()+900
                     while child.poll() is None:
                         if not revoked and (tmp/"read-complete").is_file():
                             if manage(wallet,"DELETE")!=204:raise RuntimeError("Original credential withdrawal failed")
                             (tmp/"revoked").touch();revoked=True
+                        if args.budget_closure and not budget_revoked and (tmp/"budget-read-complete").is_file():
+                            if not budget_revoked and manage(budget,"DELETE")!=204:raise RuntimeError("Budget credential withdrawal failed")
+                            (tmp/"budget-revoked").touch();budget_revoked=True
                         if time.monotonic()>deadline:raise RuntimeError("Desktop qualification timeout")
                         time.sleep(.05)
                     output.seek(0);log=output.read().decode(errors="replace")
                     print(log.replace(wkey,"[redacted]").replace(bkey,"[redacted]").replace(cookie,"[redacted]").replace(csrf,"[redacted]"),flush=True)
+                    if args.budget_closure and (not budget_revoked or counts["closure"]<3):raise RuntimeError("Unconfirmed budget closure revocation")
                     if child.returncode or not revoked or marker not in log or counts["budgets"]<(1 if args.native_app else 3) or counts["wallet"]<(2 if args.native_app else 3):
                         raise RuntimeError("Incomplete native/Flutter qualification")
                 finally:
                     if child.poll() is None:child.terminate();child.wait(timeout=15)
-            if manage(budget,"DELETE")!=204:raise RuntimeError("Budget credential cleanup failed")
+            if not budget_revoked and manage(budget,"DELETE")!=204:raise RuntimeError("Budget credential cleanup failed")
+            if args.budget_closure:print(json.dumps(dict(personal_closure_surface="macos" if args.native_app else "flutter",closed=True,zero_pending=True,foreign_denied=True,team_denied=True,budget_revoked=True,fields_cleared=True)),flush=True)
             if args.native_app:print("PASS actual macOS application, native controls, exact live wallet, post-revocation denial and read-only budgets")
             else:print("PASS actual Flutter panel, Rust bridge, validated local TLS, exact wallet and paged budgets, scope denial, live revocation and view clearing")
 if __name__=="__main__":

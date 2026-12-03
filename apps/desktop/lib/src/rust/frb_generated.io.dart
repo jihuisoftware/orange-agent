@@ -390,6 +390,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecoveryWriteAccessView dco_decode_recovery_write_access_view(dynamic raw);
 
   @protected
+  RemoteBudgetClosure dco_decode_remote_budget_closure(dynamic raw);
+
+  @protected
   RemoteBudgetPage dco_decode_remote_budget_page(dynamic raw);
 
   @protected
@@ -907,6 +910,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecoveryWriteAccessView sse_decode_recovery_write_access_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RemoteBudgetClosure sse_decode_remote_budget_closure(
     SseDeserializer deserializer,
   );
 
@@ -1571,6 +1579,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_recovery_write_access_view(
     RecoveryWriteAccessView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remote_budget_closure(
+    RemoteBudgetClosure self,
     SseSerializer serializer,
   );
 

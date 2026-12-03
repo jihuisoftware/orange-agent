@@ -19,3 +19,5 @@ Wallet 密钥访问 GET /api/v1/automation/account/wallet，Budgets 密钥访问
 ```sh
 python3.12 scripts/check-installed-personal-account.py --server-repo ../orange-agent-server --environment ../orange-agent-server/.local --native-app
 ```
+
+在“个人预算”中可核对每笔预算的关闭状态。面板按原预算编号显示未结束作业数、冻结、已消费的整数微积分和已登记的关闭编号。零费用作业也可能尚未结算。打开详情时，应用每五秒向固定的个人账户服务复核；更换密钥、折叠面板、切换应用或撤销密钥后会清除相关结果。此入口使用现有的 `budgets:read` 权限。

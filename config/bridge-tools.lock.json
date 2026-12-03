@@ -196,12 +196,14 @@
     "account": {
       "classes": [
         "PersonalApiEndpoint",
+        "RemoteBudgetClosure",
         "RemoteBudgetPage",
         "RemoteBudgetView",
         "RemoteWalletView"
       ],
       "functions": [
         "personalApiEndpoint",
+        "readPersonalBudgetClosure",
         "readPersonalBudgets",
         "readPersonalWallet"
       ]

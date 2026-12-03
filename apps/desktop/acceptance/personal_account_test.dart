@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -182,6 +183,36 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(find.text('desktop-budget-two'), findsNothing);
+      final closureFile = File('${root.path}/budget-closure.json');
+      if (closureFile.existsSync()) {
+        final facts =
+            jsonDecode(closureFile.readAsStringSync()) as Map<String, dynamic>;
+        await tester.enterText(input('个人只读密钥'), budgetKey);
+        final read = find.text('读取账户');
+        await tester.ensureVisible(read);
+        await tester.tap(read);
+        await visible(find.text('desktop-budget-one'));
+        Future<void> inspect(String id) async {
+          final button = find.byKey(ValueKey('budget-closure-$id'));
+          await tester.ensureVisible(button);
+          await tester.tap(button);
+        }
+
+        await inspect('a');
+        await visible(find.text('关闭编号 ${facts['closed_id']}'));
+        expect(find.text('已关闭预算'), findsOneWidget);
+        await inspect('b');
+        await visible(find.text('关闭编号 ${facts['pending_id']}'));
+        expect(find.text('未结束作业 1 笔 · 冻结 0 微积分 · 已消费 0 微积分'), findsOneWidget);
+        File('${root.path}/budget-read-complete').writeAsStringSync('shown');
+        await visible(find.text('密钥已失效，请在用户 Web 核对有效期或重新登记。'));
+        expect(find.text('关闭编号 ${facts['pending_id']}'), findsNothing);
+        expect(find.text('desktop-budget-one'), findsNothing);
+        expect(
+          tester.widget<TextField>(input('个人只读密钥')).controller!.text,
+          isEmpty,
+        );
+      }
     },
   );
 }

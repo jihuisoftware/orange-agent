@@ -250,6 +250,77 @@ pub(crate) async fn budgets(
     })
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClosureEnvelope {
+    user_id: String,
+    budget: ClosureRow,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClosureRow {
+    owner_id: String,
+    root_budget_id: String,
+    state: String,
+    open_jobs: String,
+    reserved: orange_protocol::Money,
+    spent: orange_protocol::Money,
+    #[serde(deserialize_with = "Option::deserialize")]
+    closure_id: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    reason: Option<String>,
+}
+fn checked_closure(
+    wire: ClosureEnvelope,
+    root: &str,
+    user: &str,
+    owner: &str,
+) -> Result<RemoteBudgetClosure, BridgeError> {
+    let b = wire.budget;
+    let count = b
+        .open_jobs
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n >= 0 && n.to_string() == b.open_jobs);
+    if wire.user_id != user
+        || b.owner_id != owner
+        || b.root_budget_id != root
+        || count.is_none()
+        || !matches!(b.state.as_str(), "active" | "closing" | "closed")
+        || b.closure_id.is_some() != b.reason.is_some()
+        || b.closure_id.as_ref().is_some_and(|id| !valid_id(id))
+        || b.reason.as_deref().is_some_and(|v| v != "cancelled")
+        || (b.state == "active" && b.closure_id.is_some())
+        || (b.state == "closed" && (count != Some(0) || b.reserved.0.units() != 0))
+    {
+        return Err(failure("ACCOUNT_RESPONSE_INVALID"));
+    }
+    Ok(RemoteBudgetClosure {
+        root_budget_id: b.root_budget_id,
+        state: b.state,
+        open_jobs: b.open_jobs,
+        reserved: b.reserved.into(),
+        spent: b.spent.into(),
+        closure_id: b.closure_id,
+    })
+}
+
+pub(crate) async fn budget_closure(
+    handle: &str,
+    credential: &str,
+    pem: Option<&str>,
+    root: &str,
+    user: &str,
+    owner: &str,
+) -> Result<RemoteBudgetClosure, BridgeError> {
+    if !valid_id(root) || matches!(root, "." | "..") || !valid_id(user) || !valid_id(owner) {
+        return Err(failure("ACCOUNT_BUDGET_INVALID"));
+    }
+    let path = format!("/api/v1/automation/account/budgets/{root}/closure");
+    let value: ClosureEnvelope = get(handle, credential, pem, &path, None).await?;
+    checked_closure(value, root, user, owner)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +349,44 @@ mod tests {
         assert!(authorization(&t).expect("scoped token").is_sensitive());
         for token in ["", "Bearer token", &format!("{t} "), &t.to_uppercase()] {
             assert!(authorization(token).is_err());
+        }
+    }
+    #[test]
+    fn closure_is_bound_to_actor_owner_budget_and_terminal_facts() {
+        let row = serde_json::json!({"user_id":"viewer","budget":{"owner_id":"personal","root_budget_id":"root","state":"closing","open_jobs":"1","spent":"9007199254740993","reserved":"0","closure_id":"receipt","reason":"cancelled"}});
+        let decode = |v| {
+            checked_closure(
+                serde_json::from_value(v).expect("valid envelope shape"),
+                "root",
+                "viewer",
+                "personal",
+            )
+        };
+        let valid = decode(row.clone()).expect("pending zero price job");
+        assert_eq!(valid.spent, "9007199254740993");
+        assert_eq!(valid.open_jobs, "1");
+        for (key, value) in [
+            ("state", "closed"),
+            ("state", "active"),
+            ("root_budget_id", "other"),
+            ("owner_id", "other"),
+            ("open_jobs", "01"),
+            ("reason", "unknown"),
+        ] {
+            let mut wrong = row.clone();
+            wrong["budget"][key] = value.into();
+            assert!(decode(wrong).is_err());
+        }
+        let mut another = row.clone();
+        another["user_id"] = "other".into();
+        assert!(decode(another).is_err());
+        for omitted in ["closure_id", "reason"] {
+            let mut wrong = row.clone();
+            wrong["budget"]
+                .as_object_mut()
+                .expect("object")
+                .remove(omitted);
+            assert!(serde_json::from_value::<ClosureEnvelope>(wrong).is_err());
         }
     }
 }

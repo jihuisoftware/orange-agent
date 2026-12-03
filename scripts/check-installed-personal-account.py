@@ -46,6 +46,7 @@ def main():
     parser.add_argument("--desktop-repo",type=Path,default=ROOT,help="Desktop checkout selected for the actual package")
     parser.add_argument("--desktop-receipt",type=Path,help="Retained two-build receipt for the selected source")
     parser.add_argument("--desktop-packages",type=Path,help="Content-addressed archive directory for that receipt")
+    parser.add_argument("--budget-closure",action="store_true")
     args = parser.parse_args()
     if bool(args.desktop_receipt)!=bool(args.desktop_packages):parser.error("Provide both the desktop receipt and package directory")
     desktop_repo=args.desktop_repo.resolve(strict=True)
@@ -67,6 +68,7 @@ def main():
             raise ValueError("Extracted installation probe differs from build")
         command = [sys.executable, desktop_repo / "scripts/check-personal-account-live.py",
                    "--server-repo", server, "--server-binary", binary, "--environment", args.environment.resolve()]
+        if args.budget_closure:command.append("--budget-closure")
         subprocess.run([*command, "--bridge", bridge], check=True)
         if args.native_app:
             subprocess.run([*command, "--native-app"], check=True)

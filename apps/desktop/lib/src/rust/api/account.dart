@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<PersonalApiEndpoint> personalApiEndpoint({required String handle}) =>
     RustLib.instance.api.crateApiAccountPersonalApiEndpoint(handle: handle);
@@ -37,6 +37,22 @@ Future<RemoteBudgetPage> readPersonalBudgets({
   limit: limit,
 );
 
+Future<RemoteBudgetClosure> readPersonalBudgetClosure({
+  required String handle,
+  required String credential,
+  String? localCertificatePem,
+  required String rootBudgetId,
+  required String expectedUserId,
+  required String expectedOwnerId,
+}) => RustLib.instance.api.crateApiAccountReadPersonalBudgetClosure(
+  handle: handle,
+  credential: credential,
+  localCertificatePem: localCertificatePem,
+  rootBudgetId: rootBudgetId,
+  expectedUserId: expectedUserId,
+  expectedOwnerId: expectedOwnerId,
+);
+
 class PersonalApiEndpoint {
   final String origin;
   final bool allowLocalDevelopmentCertificate;
@@ -58,6 +74,45 @@ class PersonalApiEndpoint {
           origin == other.origin &&
           allowLocalDevelopmentCertificate ==
               other.allowLocalDevelopmentCertificate;
+}
+
+class RemoteBudgetClosure {
+  final String rootBudgetId;
+  final String state;
+  final String openJobs;
+  final String reserved;
+  final String spent;
+  final String? closureId;
+
+  const RemoteBudgetClosure({
+    required this.rootBudgetId,
+    required this.state,
+    required this.openJobs,
+    required this.reserved,
+    required this.spent,
+    this.closureId,
+  });
+
+  @override
+  int get hashCode =>
+      rootBudgetId.hashCode ^
+      state.hashCode ^
+      openJobs.hashCode ^
+      reserved.hashCode ^
+      spent.hashCode ^
+      closureId.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemoteBudgetClosure &&
+          runtimeType == other.runtimeType &&
+          rootBudgetId == other.rootBudgetId &&
+          state == other.state &&
+          openJobs == other.openJobs &&
+          reserved == other.reserved &&
+          spent == other.spent &&
+          closureId == other.closureId;
 }
 
 class RemoteBudgetPage {

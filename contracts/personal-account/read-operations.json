@@ -86,6 +86,51 @@
           }
         }
       }
+    },
+    "/api/v1/automation/account/budgets/{root}/closure": {
+      "get": {
+        "operationId": "readAutomationBudgetClosure",
+        "security": [
+          {
+            "PersonalAutomationKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "root",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requires budgets:read. The credential determines the personal owner. Returns the open job count and original closure status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalBudgetClosureView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Current authority or transaction rejected. Retry a mutation only with its original key and body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -268,6 +313,101 @@
               "closing",
               "closed"
             ]
+          }
+        }
+      },
+      "BudgetClosureStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "closing",
+              "closed"
+            ]
+          },
+          "spent": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical microcredits. Checked Rust money also rejects values above 9223372036854775807. Never a JS number."
+          },
+          "reserved": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical microcredits. Checked Rust money also rejects values above 9223372036854775807. Never a JS number."
+          },
+          "open_jobs": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "closure_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cancelled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "owner_id",
+          "root_budget_id",
+          "state",
+          "spent",
+          "reserved",
+          "open_jobs",
+          "closure_id",
+          "reason"
+        ]
+      },
+      "PersonalBudgetClosureView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "budget"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/BudgetClosureStatus"
           }
         }
       }

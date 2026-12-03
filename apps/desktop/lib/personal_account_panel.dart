@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'src/rust/api/account.dart' as api;
@@ -19,6 +21,8 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   api.PersonalApiEndpoint? _endpoint;
   api.RemoteWalletView? _wallet;
   api.RemoteBudgetPage? _budgets;
+  api.RemoteBudgetClosure? _closure;
+  Timer? _refreshClosure;
   String? _issue;
   String _scope = 'wallet';
   int _generation = 0;
@@ -33,6 +37,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   @override
   void dispose() {
     _generation++;
+    _refreshClosure?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _keyText.dispose();
     _certificate.dispose();
@@ -60,6 +65,8 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   }
 
   void _clear() {
+    _refreshClosure?.cancel();
+    _closure = null;
     _generation++;
     _wallet = null;
     _budgets = null;
@@ -90,20 +97,43 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
     }
   }
 
-  Future<void> _read({String? cursor, bool previous = false}) async {
+  Future<void> _read({
+    String? cursor,
+    bool previous = false,
+    String? root,
+  }) async {
     if (!_open || _busy || _endpoint == null || _keyText.text.isEmpty) return;
     final prior = _budgets;
+    if (root != null &&
+        (prior == null || !prior.data.any((item) => item.rootBudgetId == root)))
+      return;
+    _refreshClosure?.cancel();
     final priorCursor = _cursor;
     final ticket = ++_generation;
     final pem = _certificate.text.trim();
     setState(() {
       _busy = true;
       _wallet = null;
-      _budgets = null;
+      if (root == null) _budgets = null;
+      _closure = null;
       _issue = null;
     });
     try {
-      if (_scope == 'wallet') {
+      if (root != null && prior != null) {
+        final status = await api.readPersonalBudgetClosure(
+          handle: widget.handle,
+          credential: _keyText.text,
+          localCertificatePem: pem.isEmpty ? null : pem,
+          rootBudgetId: root,
+          expectedUserId: prior.userId,
+          expectedOwnerId: prior.ownerId,
+        );
+        if (!mounted || ticket != _generation || !_open) return;
+        setState(() => _closure = status);
+        _refreshClosure = Timer(const Duration(seconds: 5), () {
+          if (mounted && ticket == _generation && _open) _read(root: root);
+        });
+      } else if (_scope == 'wallet') {
         final wallet = await api.readPersonalWallet(
           handle: widget.handle,
           credential: _keyText.text,
@@ -142,6 +172,8 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
       final code = e is BridgeError ? e.code : '';
       setState(() {
         _cursor = null;
+        _budgets = null;
+        _closure = null;
         _history.clear();
         if (code == 'ACCOUNT_KEY_INACTIVE') _keyText.clear();
         _issue = switch (code) {
@@ -164,6 +196,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   Widget build(BuildContext context) {
     final w = _wallet;
     final page = _budgets;
+    final closure = _closure;
     return Card(
       child: ExpansionTile(
         title: const Text('个人平台账户'),
@@ -256,10 +289,29 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
             for (final item in page.data)
               ListTile(
                 title: Text(item.scopeId),
+                trailing: TextButton(
+                  key: ValueKey('budget-closure-${item.rootBudgetId}'),
+                  onPressed: _busy
+                      ? null
+                      : () => _read(root: item.rootBudgetId),
+                  child: const Text('核对关闭状态'),
+                ),
                 subtitle: Text(
                   '上限 ${item.limit} · 已用 ${item.spent} · 预留 ${item.reserved}（微积分）',
                 ),
               ),
+            if (closure != null) ...[
+              SelectableText('预算 ${closure.rootBudgetId}'),
+              Text(switch (closure.state) {
+                'closing' => '等待原作业结束和结算',
+                'closed' => '已关闭预算',
+                _ => '预算可用',
+              }),
+              Text(
+                '未结束作业 ${closure.openJobs} 笔 · 冻结 ${closure.reserved} 微积分 · 已消费 ${closure.spent} 微积分',
+              ),
+              if (closure.closureId case final id?) SelectableText('关闭编号 $id'),
+            ],
             Wrap(
               spacing: 8,
               children: [
