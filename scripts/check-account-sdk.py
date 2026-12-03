@@ -67,6 +67,7 @@ def main():
             artifact=base/name
             if artifact.exists() and sha(artifact)!=digest:raise ValueError("Retained SDK archive changed")
             if not artifact.exists():os.link(tmp/"0/dist"/name,artifact)
+        (base/"reproducible-builds.json").write_text(json.dumps(dict(source=commit,builds=built,toolchain=lock),indent=2)+"\n")
         install=tmp/"installed";install.mkdir()
         with tarfile.open(next(base.glob("*.crate"))) as c:c.extractall(install,filter="data")
         rust=install/"driver";(rust/"src").mkdir(parents=True)
@@ -82,6 +83,8 @@ def main():
         ts=install/"typescript-client.mjs";shutil.copyfile(ROOT/"sdk/fixtures/typescript-client.mjs",ts)
         commands=dict(rust=[str(exe)],python=[str(python),"-I",str(ROOT/"sdk/fixtures/python_client.py")],typescript=[str(node),str(ts)])
         report=golden(commands)
+        print(json.dumps(dict(installed_sdk_checks=report)),flush=True)
+        (base/"installed-clients.json").write_text(json.dumps(dict(source=commit,archives=built[0],qualification=report),indent=2)+"\n")
         if args.environment:
             private=args.environment.resolve(strict=True)
             cfg=install/"driver.json";cfg.write_text(json.dumps(commands))
@@ -90,8 +93,9 @@ def main():
                            ORANGE_SDK_DRIVER_CONFIG=str(cfg),ORANGE_SDK_PYTHON=sys.executable)
                 case="personal_key_cases::released_clients_read_scoped_accounts_and_observe_revocation"
                 cmd=[cargo,"test","--offline","--locked","-p","orange-control-plane","--features","account-sdk-tests","--test","user_identity",case,"--","--exact"]
-                outcome=subprocess.run(cmd,cwd=ROOT,env=env,text=True,stdout=subprocess.PIPE,check=True)
+                outcome=subprocess.run(cmd,cwd=ROOT,env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
                 print(outcome.stdout,flush=True)
+                outcome.check_returncode()
                 assert case+" ... ok" in outcome.stdout and "1 passed; 0 failed" in outcome.stdout
             report["real_user_api"]=True
         print(json.dumps(dict(source=commit,archives=built[0],identical_builds=2,contract=json.loads((ROOT/"sdk/contracts.lock.json").read_bytes()),qualification=report)),flush=True)

@@ -676,15 +676,27 @@ async fn released_clients_read_scoped_accounts_and_observe_revocation() {
         .await
         .expect("development fixture balance");
     for scope in ["sdk-first", "sdk-second"] {
+        let budget = json!({"scope_id":scope,"limit":"13"});
+        if scope == "sdk-second" {
+            let conflict = request(
+                &f,
+                "POST",
+                "/api/v1/account/budgets",
+                Some(budget.clone()),
+                management(&f, "sdk-first"),
+            )
+            .await;
+            assert_eq!(conflict.0, StatusCode::CONFLICT);
+        }
         let reply = request(
             &f,
             "POST",
             "/api/v1/account/budgets",
-            Some(json!({"scope_id":scope,"limit":"13"})),
-            headers(&f),
+            Some(budget),
+            management(&f, scope),
         )
         .await;
-        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(reply.0, StatusCode::OK, "unique SDK fixture budget intent");
     }
     let (wallet_id, wallet) = credential();
     let (budget_id, budget) = credential();
