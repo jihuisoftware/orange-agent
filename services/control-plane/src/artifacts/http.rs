@@ -427,6 +427,9 @@ impl From<ArtifactError> for Error {
             ArtifactError::PlacementCeilingExceeded => {
                 Self(StatusCode::CONFLICT, "PLACEMENT_CEILING_EXCEEDED")
             }
+            ArtifactError::UploadIntentRate => {
+                Self(StatusCode::TOO_MANY_REQUESTS, "UPLOAD_INTENT_RATE")
+            }
             ArtifactError::UploadLimit => {
                 Self(StatusCode::TOO_MANY_REQUESTS, "UPLOAD_ADMISSION_LIMIT")
             }
@@ -476,7 +479,10 @@ impl IntoResponse for Error {
                 code: self.1.into(),
                 message: self.1.into(),
                 request_id: id(),
-                retry_class: if matches!(self.1, "OPEN_JOB_LIMIT" | "UPLOAD_ADMISSION_LIMIT") {
+                retry_class: if matches!(
+                    self.1,
+                    "OPEN_JOB_LIMIT" | "UPLOAD_ADMISSION_LIMIT" | "UPLOAD_INTENT_RATE"
+                ) {
                     "backoff"
                 } else if self.0 == StatusCode::UNAUTHORIZED {
                     "after_reauth"

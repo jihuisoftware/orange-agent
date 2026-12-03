@@ -136,13 +136,14 @@ pub(crate) fn typed_failure(
     use axum::response::IntoResponse;
     let admission_limited = matches!(
         error.code.as_str(),
-        "OPEN_JOB_LIMIT" | "UPLOAD_ADMISSION_LIMIT"
+        "OPEN_JOB_LIMIT" | "UPLOAD_ADMISSION_LIMIT" | "UPLOAD_INTENT_RATE"
     ) && status == axum::http::StatusCode::TOO_MANY_REQUESTS;
     let override_class = match error.code.as_str() {
         "INSUFFICIENT_BALANCE"
         | "BUDGET_EXCEEDED"
         | "STORAGE_CAPACITY"
         | "OPEN_JOB_LIMIT"
+        | "UPLOAD_INTENT_RATE"
         | "UPLOAD_ADMISSION_LIMIT" => Some("quota"),
         "SPENDING_PAUSED" => Some("permission"),
         _ => None,

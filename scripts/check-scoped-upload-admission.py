@@ -61,6 +61,7 @@ def main():
     cli.add_argument("--prior-sha256")
     cli.add_argument("--web-repo",type=Path)
     cli.add_argument("--static-site",type=Path)
+    cli.add_argument("--intent-rate",action="store_true",help="Exercise the cumulative user and payer rate of new upload intents")
     args=cli.parse_args()
     if args.static_site and not args.web_repo:cli.error("--static-site requires --web-repo")
     if args.web_repo:
@@ -91,13 +92,14 @@ def main():
         historic=server(old);assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="96"
         team,a,b,c=[uid() for _ in range(4)];sessions={}
         sql(f"INSERT INTO owners(owner_id) VALUES('{team}');INSERT INTO organizations(organization_id,name) VALUES('{team}','Scoped upload fixture');")
-        for u in (a,b,c):
+        def create_user(u,org):
             token,csrf=secrets.token_hex(32),secrets.token_hex(32)
             sql(f"""INSERT INTO owners(owner_id) VALUES('{u}');INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('{u}','upload-fixture','{u}','{u}');
-                INSERT INTO memberships(organization_id,user_id,role) VALUES('{team}','{u}','member');
+                INSERT INTO memberships(organization_id,user_id,role) VALUES('{org}','{u}','member');
                 INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at)
                 SELECT '{hashlib.sha256(token.encode()).hexdigest()}','{uid()}','{u}','{csrf}',t,t+900,t+1800 FROM (SELECT EXTRACT(epoch FROM now())::bigint t) clk;""")
             sessions[u]={"Cookie":"__Host-orange-user="+token,"X-CSRF-Token":csrf,"Origin":origin,"Content-Type":"application/json"}
+        for u in (a,b,c):create_user(u,team)
         def new(origin,user,owner):
             key=uid();data=json.dumps({"synthetic":key}).encode();path=f"/api/v1/owners/{owner}/uploads";h={**sessions[user],"Idempotency-Key":key}
             code,_,v=call(origin,"POST",path,h,dict(upload_id=key,sha256=hashlib.sha256(data).hexdigest(),size_bytes=str(len(data)),media_type="application/json"))
@@ -174,6 +176,7 @@ def main():
             assert origin=="https://127.0.0.1:43122"
             f=dict(api=api1,site=str(site),index_sha256=hashlib.sha256((site/"index.html").read_bytes()).hexdigest(),alice=a,bob=b,team=team,
                    a_cookie=sessions[a]["Cookie"],b_cookie=sessions[b]["Cookie"],signal=str(scratch/"observed"))
+            if args.intent_rate:f["user_csrf"]=sessions[a]["X-CSRF-Token"]
             log=scratch/"browser.log"
             with log.open("w") as stream:
                 browser=subprocess.Popen([node,web/"apps/web/scripts/real-upload-capacity.mjs"],cwd=web,stdin=subprocess.PIPE,stdout=stream,stderr=subprocess.STDOUT,text=True)
@@ -188,13 +191,21 @@ def main():
                     if browser.wait(timeout=35):raise RuntimeError("Browser failed: "+log.read_text()[-1600:])
                 finally:
                     if browser.poll() is None:browser.kill();browser.wait()
-            marker=json.loads(log.read_text().splitlines()[-1])
+            lines=log.read_text().splitlines()
+            if args.intent_rate:
+                ui,=[json.loads(line) for line in lines if line.startswith('{"upload_rate_ui"')]
+                assert ui["upload_rate_ui"]==dict(index=f["index_sha256"],refused=429,wait_seconds=5,retried_original=True,png_verified=True)
+                print(json.dumps(ui),flush=True)
+            marker=json.loads(lines[-1])
             assert marker==dict(upload_index=f["index_sha256"],own_count=True,other_counts_hidden=True,revoked_hidden=True)
             print(json.dumps(marker),flush=True)
         else:
             sql(f"UPDATE memberships SET role='viewer' WHERE organization_id='{team}' AND user_id='{b}'")
         assert call(api1,"GET",route,sessions[b])[0]==403
         finish(conn,held)
+        if args.intent_rate:
+            from upload_intent_rate_acceptance import verify_intents
+            verify_intents([api1,api2],historic,sql,call,sessions,create_user)
         assert sql("SELECT json_build_array((SELECT count(*) FROM jobs),(SELECT count(*) FROM ledger_transactions))")==base
     print(json.dumps(dict(historical_schema=96,upload_schema=97,unknown_historic_actor_preserved=True,old_writer_fenced=True,
                           owner_winners=1,user_winners=1,unrelated_completed=True,delegate_accounted=True,replay_new_transfers=0,financial_facts_unchanged=True,scope_revocation=True,browser=bool(args.web_repo))))

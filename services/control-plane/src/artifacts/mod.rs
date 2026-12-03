@@ -77,6 +77,8 @@ pub enum ArtifactError {
     OpenJobLimit,
     #[error("scoped upload capacity exhausted")]
     UploadLimit,
+    #[error("new upload intent creation rate exceeded")]
+    UploadIntentRate,
     #[error("original placement ceiling exceeded")]
     PlacementCeilingExceeded,
     #[error("approved pricing or trusted metering is unavailable")]
@@ -101,15 +103,14 @@ pub enum ArtifactError {
     Io(#[from] std::io::Error),
 }
 fn upload_admission_error(error: sqlx::Error) -> ArtifactError {
-    if error
+    match error
         .as_database_error()
         .and_then(|db| db.code())
         .as_deref()
-        == Some("OA097")
     {
-        ArtifactError::UploadLimit
-    } else {
-        ArtifactError::Database(error)
+        Some("OA097") => ArtifactError::UploadLimit,
+        Some("OA099") => ArtifactError::UploadIntentRate,
+        _ => ArtifactError::Database(error),
     }
 }
 

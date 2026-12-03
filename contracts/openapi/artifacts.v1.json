@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange private artifact API",
-    "version": "0.1.12",
+    "version": "0.1.13",
     "description": "Current user sessions and independent artifact/source content ACLs. Includes committed Worker response references. Model execution success does not imply settlement or resource cleanup. Native usage is never a billing grant."
   },
   "paths": {
@@ -68,6 +68,33 @@
           },
           "default": {
             "description": "Current authorized result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "UPLOAD_INTENT_RATE. Wait at least five seconds before retrying with the original upload ID. Successful replay returns the original object. The rate applies to newly created user upload intents across all API processes.",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested minimum delay in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "x-orange-retry-class": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "backoff"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

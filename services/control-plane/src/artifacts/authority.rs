@@ -116,7 +116,7 @@ pub(crate) async fn finish(mut tx: Tx<'_>, actor: &ArtifactActor) -> Result<(), 
     if !live {
         return Err(ArtifactError::Forbidden);
     }
-    tx.commit().await?;
+    tx.commit().await.map_err(upload_admission_error)?;
     Ok(())
 }
 
