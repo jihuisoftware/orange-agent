@@ -48,7 +48,22 @@ def main():
             selected=probe(exe,*[c["uuid"] for c in cards[:count]])
             if selected["status"]!="observed":raise RuntimeError("Physical topology changed or became unavailable during selection")
             subsets.append(dict(members=count,digest=selected["topology"]["topology_sha256"]))
+    def assess(req):
+        return subprocess.run([exe,"assess-gpu-group"],input=json.dumps(req),capture_output=True,text=True,timeout=35)
+    ids=["GPU-31000000-0000-4000-8000-000000000001","GPU-31000000-0000-4000-8000-000000000002"]
+    declared={"version":1,"model_sha256":"a"*64,"execution_digest":"b"*64,"topology_sha256":"c"*64,
+              "ranks":[{"rank":i,"uuid":u,"required_mib":"1"} for i,u in enumerate(ids)]}
+    bad=assess({**declared,"execute":True});assert bad.returncode and not bad.stdout
+    if subsets:
+        group=probe(exe,*[c["uuid"] for c in actual["topology"]["cards"][:2]])["topology"]
+        declared["topology_sha256"]=group["topology_sha256"]
+        for rank,card in zip(declared["ranks"],group["cards"]):rank["uuid"]=card["uuid"]
+    result=assess(declared);assessment=json.loads(result.stdout)
+    if assessment["decision"]=="fits":
+        assert result.returncode==0 and len(assessment["ranks"])==2 and all(r["decision"]=="fits" for r in assessment["ranks"])
+    else:assert result.returncode==2
+    if actual["status"]!="observed":assert assessment["decision"]=="probe_unavailable" and not assessment["ranks"]
     print(json.dumps(dict(os=actual["os"],architecture=actual["architecture"],actual_driver_status=actual["status"],
         physical_cards=len((actual["topology"] or {}).get("cards",[])),observed_subsets=subsets,caller_executable_refused=True,
-        hardware_allocation_tested=False,models_launched=0)),flush=True)
+        rank_assessment=assessment["decision"],hardware_allocation_tested=False,models_launched=0)),flush=True)
 if __name__=="__main__":main()

@@ -1,0 +1,344 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orange:local-gpu-rank-assessment:v1",
+  "$defs": {
+    "Requirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "model_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "execution_digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "topology_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "ranks": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "oneOf": [
+            {
+              "maxItems": 2
+            },
+            {
+              "minItems": 4
+            }
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "rank": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3
+              },
+              "uuid": {
+                "type": "string",
+                "pattern": "^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "required_mib": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,19}$"
+              }
+            },
+            "required": [
+              "rank",
+              "uuid",
+              "required_mib"
+            ]
+          }
+        }
+      },
+      "required": [
+        "version",
+        "model_sha256",
+        "execution_digest",
+        "topology_sha256",
+        "ranks"
+      ]
+    },
+    "Assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "requirements_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "expected_topology_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "observed_topology_sha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "probe_status": {
+          "enum": [
+            "observed",
+            "no_devices_observed",
+            "unsupported_platform",
+            "driver_tool_unavailable",
+            "driver_query_failed",
+            "timed_out",
+            "invalid_driver_output",
+            "probe_cleanup_unconfirmed",
+            "topology_changed",
+            "requested_devices_unavailable"
+          ]
+        },
+        "decision": {
+          "enum": [
+            "fits",
+            "below_required_capacity",
+            "available_memory_unknown",
+            "below_required_free",
+            "topology_mismatch",
+            "probe_unavailable"
+          ]
+        },
+        "ranks": {
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 0
+            },
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "oneOf": [
+                {
+                  "maxItems": 2
+                },
+                {
+                  "minItems": 4
+                }
+              ],
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "rank": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "uuid": {
+                    "type": "string",
+                    "pattern": "^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  "required_mib": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,19}$"
+                  },
+                  "total_mib": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,19}$"
+                  },
+                  "lower_observed_free_mib": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,19})$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "decision": {
+                    "enum": [
+                      "fits",
+                      "below_required_capacity",
+                      "available_memory_unknown",
+                      "below_required_free"
+                    ]
+                  }
+                },
+                "required": [
+                  "rank",
+                  "uuid",
+                  "required_mib",
+                  "total_mib",
+                  "lower_observed_free_mib",
+                  "decision"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "version",
+        "requirements_sha256",
+        "expected_topology_sha256",
+        "observed_topology_sha256",
+        "probe_status",
+        "decision",
+        "ranks"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "enum": [
+                  "fits",
+                  "below_required_capacity",
+                  "available_memory_unknown",
+                  "below_required_free"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "ranks": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "oneOf": [
+                  {
+                    "maxItems": 2
+                  },
+                  {
+                    "minItems": 4
+                  }
+                ],
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "rank": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "uuid": {
+                      "type": "string",
+                      "pattern": "^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "required_mib": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,19}$"
+                    },
+                    "total_mib": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,19}$"
+                    },
+                    "lower_observed_free_mib": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(0|[1-9][0-9]{0,19})$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "decision": {
+                      "enum": [
+                        "fits",
+                        "below_required_capacity",
+                        "available_memory_unknown",
+                        "below_required_free"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "rank",
+                    "uuid",
+                    "required_mib",
+                    "total_mib",
+                    "lower_observed_free_mib",
+                    "decision"
+                  ]
+                }
+              },
+              "probe_status": {
+                "const": "observed"
+              },
+              "observed_topology_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "ranks": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "const": "probe_unavailable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "observed_topology_sha256": {
+                "type": "null"
+              },
+              "probe_status": {
+                "not": {
+                  "const": "observed"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "const": "topology_mismatch"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "observed_topology_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "probe_status": {
+                "const": "observed"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

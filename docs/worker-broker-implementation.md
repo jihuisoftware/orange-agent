@@ -45,3 +45,5 @@ Broker使用私有SQLite/WAL/FULL和独占文件锁，存储固定设备/审核p
 `orange-worker probe-gpu-topology` 只读取本机驱动。需要检查指定的 2 卡或 4 卡组合时，可在命令后传入对应物理 GPU 的规范 UUID。返回值含各卡 PCI 地址、驱动版本、单卡总显存、卡间连接类型及整组 SHA-256。卡的枚举顺序和瞬时空闲显存不进入摘要。在采集矩阵的前后会两次核对索引与物理卡的对应关系，缺行、非对称矩阵或采集中发生的驱动与设备变化会产生失败状态。
 
 Worker 优先查询 GPU 间矩阵；旧驱动查询失败时再读取 GPU/NIC 矩阵的 GPU 列。调用方只能选择成员，驱动程序的位置、参数、进程回收与输出上限由 Worker 控制。单卡库存继续使用现有的 `probe-gpu`。多卡原子预留、模型适配、驱动回收和 2/4 卡真实认证分别验收。[NVIDIA System Management Interface](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
+
+`orange-worker assess-gpu-group < requirements.json` 比较固定的模型摘要、执行 profile、拓扑摘要以及每一张卡的显存需求。输入按 rank 0 开始列出 2 或 4 个物理 UUID，容量以正整数 MiB 字符串表示。需求摘要区分 rank 的顺序。驱动两次读取中较低的空闲值用于比较；任一张卡不足、数据未知或拓扑不符，整组均无法取得 `fits`。该命令用于本机可行性预览，原子预留、开始执行和回收使用独立的授权与回执。

@@ -10,6 +10,8 @@ use std::{
 };
 use uuid::Uuid;
 
+pub mod requirements;
+
 const INDEXED: &str =
     "--query-gpu=index,uuid,pci.bus_id,driver_version,memory.total,memory.free,name";
 const INVALID: InventoryStatus = InventoryStatus::InvalidDriverOutput;
@@ -53,11 +55,16 @@ pub fn valid_selection(ids: &[String]) -> bool {
         && ids.iter().all(|v| uuid(v))
         && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
 }
-fn indexed(data: &[u8]) -> Result<BTreeMap<u16, Card>, InventoryStatus> {
+struct Indexed {
+    cards: BTreeMap<u16, Card>,
+    free: BTreeMap<String, Option<String>>,
+}
+fn indexed(data: &[u8]) -> Result<Indexed, InventoryStatus> {
     if data.len() > MAX_OUTPUT {
         return Err(INVALID);
     }
     let mut cards = BTreeMap::new();
+    let mut free = BTreeMap::new();
     let mut uuids = BTreeSet::new();
     let mut buses = BTreeSet::new();
     for line in std::str::from_utf8(data).map_err(|_| INVALID)?.lines() {
@@ -78,6 +85,7 @@ fn indexed(data: &[u8]) -> Result<BTreeMap<u16, Card>, InventoryStatus> {
         if !uuids.insert(device.uuid.clone()) || !buses.insert(bus.clone()) {
             return Err(INVALID);
         }
+        free.insert(device.uuid.clone(), device.free_mib);
         let card = Card {
             uuid: device.uuid,
             pci_bus_id: bus,
@@ -89,7 +97,7 @@ fn indexed(data: &[u8]) -> Result<BTreeMap<u16, Card>, InventoryStatus> {
             return Err(INVALID);
         }
     }
-    Ok(cards)
+    Ok(Indexed { cards, free })
 }
 
 fn gpu_index(label: &str) -> Option<u16> {
@@ -215,17 +223,24 @@ fn matrix(bytes: &[u8], cards: &BTreeMap<u16, Card>) -> Result<Vec<Link>, Invent
     Ok(links)
 }
 
-fn topology(
+struct Sample {
+    topology: Topology,
+    free: BTreeMap<String, Option<u64>>,
+}
+
+fn sampled(
     before: &[u8],
     links: &[u8],
     after: &[u8],
     ids: &[String],
-) -> Result<Topology, InventoryStatus> {
+) -> Result<Sample, InventoryStatus> {
     if !valid_selection(ids) {
         return Err(INVALID);
     }
-    let cards = indexed(before)?;
-    if cards != indexed(after)? {
+    let before = indexed(before)?;
+    let after = indexed(after)?;
+    let cards = before.cards;
+    if cards != after.cards {
         return Err(InventoryStatus::TopologyChanged);
     }
     if cards.is_empty() {
@@ -247,20 +262,42 @@ fn topology(
     let topology_sha256 =
         orange_protocol::request_digest("worker.local.physical-topology.v1", &(&cards, &links))
             .map_err(|_| INVALID)?;
-    Ok(Topology {
-        cards,
-        links,
-        topology_sha256,
+    let mut free = BTreeMap::new();
+    for card in &cards {
+        let first = before.free[&card.uuid]
+            .as_deref()
+            .and_then(|v| v.parse::<u64>().ok());
+        let second = after.free[&card.uuid]
+            .as_deref()
+            .and_then(|v| v.parse::<u64>().ok());
+        free.insert(card.uuid.clone(), first.zip(second).map(|(a, b)| a.min(b)));
+    }
+    Ok(Sample {
+        free,
+        topology: Topology {
+            cards,
+            links,
+            topology_sha256,
+        },
     })
 }
 
+#[cfg(test)]
+fn topology(
+    before: &[u8],
+    links: &[u8],
+    after: &[u8],
+    ids: &[String],
+) -> Result<Topology, InventoryStatus> {
+    Ok(sampled(before, links, after, ids)?.topology)
+}
 async fn observe_tool(
     tool: &Path,
     ids: &[String],
     timeout: Duration,
-) -> Result<Topology, InventoryStatus> {
+) -> Result<Sample, InventoryStatus> {
     let before = fixed_query(tool, &[INDEXED, "--format=csv,noheader,nounits"], timeout).await?;
-    if indexed(&before)?.is_empty() {
+    if indexed(&before)?.cards.is_empty() {
         return Err(InventoryStatus::NoDevicesObserved);
     }
     let links = match fixed_query(tool, &["topo", "-gpu"], timeout).await {
@@ -270,10 +307,10 @@ async fn observe_tool(
         other => other?,
     };
     let after = fixed_query(tool, &[INDEXED, "--format=csv,noheader,nounits"], timeout).await?;
-    topology(&before, &links, &after, ids)
+    sampled(&before, &links, &after, ids)
 }
-pub async fn observe(ids: &[String]) -> Observation {
-    let result = if !valid_selection(ids) {
+async fn observe_sample(ids: &[String]) -> Result<Sample, InventoryStatus> {
+    if !valid_selection(ids) {
         Err(INVALID)
     } else if !cfg!(any(target_os = "linux", target_os = "windows")) {
         Err(InventoryStatus::UnsupportedPlatform)
@@ -284,9 +321,11 @@ pub async fn observe(ids: &[String]) -> Observation {
         observe_tool(&tool, ids, Duration::from_secs(5)).await
     } else {
         Err(InventoryStatus::DriverToolUnavailable)
-    };
-    let (status, topology) = match result {
-        Ok(t) => (InventoryStatus::Observed, Some(t)),
+    }
+}
+pub async fn observe(ids: &[String]) -> Observation {
+    let (status, topology) = match observe_sample(ids).await {
+        Ok(t) => (InventoryStatus::Observed, Some(t.topology)),
         Err(e) => (e, None),
     };
     Observation {
@@ -413,7 +452,7 @@ mod tests {
             "GPU0 GPU1\nGPU0 X NV4 unrecognized\nGPU1 NV4 X",
             "GPU0 GPU1 CPU NewMetric\nGPU0 X NV4 0\nGPU1 NV4 X 0",
         ] {
-            assert!(matrix(bad.as_bytes(), &cards).is_err(), "{bad}");
+            assert!(matrix(bad.as_bytes(), &cards.cards).is_err(), "{bad}");
         }
         let duplicate = raw.replace("00000000:02:00.0", "0000:01:00.0");
         assert!(indexed(duplicate.as_bytes()).is_err());
@@ -435,7 +474,7 @@ mod tests {
         let got = observe_tool(&tool, &[id(1), id(2)], Duration::from_secs(2))
             .await
             .expect("bounded fixed-argument query");
-        assert_eq!(got.links[0].path, "PXB");
+        assert_eq!(got.topology.links[0].path, "PXB");
         assert_eq!(
             std::fs::read_to_string(base.path().join("count"))
                 .expect("query count")

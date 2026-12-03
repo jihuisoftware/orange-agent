@@ -97,6 +97,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("assess-gpu-group")) {
+        if args.next().is_some() {
+            return Err("usage: orange-worker assess-gpu-group < requirements.json".into());
+        }
+        use std::io::Read;
+        let mut input = Vec::new();
+        std::io::stdin().take(8193).read_to_end(&mut input)?;
+        let request = orange_worker::gpu_topology::requirements::Requirements::parse(&input)?;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let report = rt.block_on(request.assess())?;
+        serde_json::to_writer(std::io::stdout().lock(), &report)?;
+        println!();
+        if !report.matches() {
+            std::process::exit(2)
+        }
+        return Ok(());
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("probe-gpu-topology")) {
         let ids = args
             .map(|v| v.into_string().map_err(|_| "invalid GPU UUID"))
