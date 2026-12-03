@@ -162,8 +162,7 @@ impl HistoricalGateway {
                 }
                 if let Some(value) = line
                     .strip_prefix(ready_prefix)
-                    .and_then(|s| s.split_once(';'))
-                    .map(|v| v.0)
+                    .and_then(|address| address.split(';').next())
                 {
                     let address: SocketAddr = value.parse().expect("gateway address");
                     assert!(address.ip().is_loopback() && address.port() != 0);
