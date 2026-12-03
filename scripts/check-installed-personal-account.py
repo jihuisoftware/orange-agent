@@ -11,7 +11,7 @@ import tarfile
 import tempfile
 
 from environment import ROOT
-from desktop_release_receipts import for_source
+from desktop_release_receipts import for_source,verified_variants
 
 
 def digest(path):
@@ -53,21 +53,26 @@ def main():
     with tempfile.TemporaryDirectory() as workspace:
         tmp = Path(workspace)
         api = unpack(server, "platform", tmp / "api")
-        desktop = unpack(desktop_repo, "desktop", tmp / "desktop", args.desktop_receipt,args.desktop_packages)
-        app, = (tmp / "desktop").glob("*.app")
-        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         binary = tmp / "api/orange-platform/bin/orange-user-api"
         if any(build["orange-user-api"] != digest(binary) for build in api["two_native_builds"]):
-            raise ValueError("Extracted user API differs from its two inspected builds")
-        bridge = app / "Contents/Frameworks/orange_desktop_bridge.framework/Versions/A/orange_desktop_bridge"
-        if not bridge.resolve(strict=True).is_relative_to(app.resolve(strict=True)):
-            raise ValueError("Desktop framework outside extracted application")
-        installed = json.loads(subprocess.check_output([app / "Contents/MacOS/orange_desktop", "--verify-installation"]))
-        if installed != desktop["verification"]["bridge_probe"]:
-            raise ValueError("Extracted installation probe differs from build")
-        command = [sys.executable, desktop_repo / "scripts/check-personal-account-live.py",
-                   "--server-repo", server, "--server-binary", binary, "--environment", args.environment.resolve()]
-        subprocess.run([*command, "--bridge", bridge], check=True)
+            raise ValueError("Installed user API differs from a clean build")
+        source=subprocess.check_output(["git","rev-parse","HEAD"],cwd=desktop_repo,text=True).strip()
+        directory=args.desktop_packages or desktop_repo/".local/desktop-distributions"
+        candidates=verified_variants(directory,source,args.desktop_receipt)
+        command=[sys.executable,desktop_repo/"scripts/check-personal-account-live.py","--server-repo",server,"--server-binary",binary,"--environment",args.environment.resolve()]
+        observed=[]
+        for index,(proof,selected) in enumerate(candidates):
+            folder=tmp/("desktop-"+str(index))
+            desktop=unpack(desktop_repo,"desktop",folder,proof,directory)
+            if desktop!=selected:raise ValueError("Selected receipt changed during verification")
+            app,=folder.glob("*.app")
+            subprocess.run(["codesign","--verify","--deep","--strict",app],check=True)
+            bridge=app/"Contents/Frameworks/orange_desktop_bridge.framework/Versions/A/orange_desktop_bridge"
+            probe=json.loads(subprocess.check_output([app/"Contents/MacOS/orange_desktop","--verify-installation"]))
+            if probe!=desktop["verification"]["bridge_probe"]:raise ValueError("Extracted installation probe differs from build")
+            subprocess.run([*command,"--bridge",bridge],check=True)
+            observed.append(dict(archive_sha256=desktop["sha256"],model_manifest_sha256=digest(app/"Contents/Resources/OrangeModelService/manifest.json"),bridge_sha256=digest(bridge)))
+        print(json.dumps(dict(tested_desktop_source=source,installed_variants=observed)),flush=True)
         if args.native_app:
             subprocess.run([*command, "--native-app"], check=True)
         print("PASS installed account framework and installed user API with real PostgreSQL")

@@ -29,13 +29,22 @@ def publish(directory, record):
         finally:tmp.unlink(missing_ok=True)
 
 
+def verified_variants(directory,source,exact=None):
+    if not re.fullmatch("[a-f0-9]{40}",source):raise ValueError("Invalid release source")
+    paths=[exact] if exact is not None else [p for folder in (directory/"by-source"/source,directory) for p in sorted(folder.glob("*.tar.json"))]
+    variants={}
+    for path in paths:
+        entry=json.loads(path.read_bytes())
+        if entry["source"]!=source:continue
+        digest=entry["sha256"]
+        if not re.fullmatch("[a-f0-9]{64}",digest):raise ValueError("Invalid release artifact digest")
+        if digest in variants and variants[digest][1]!=entry:raise ValueError("Conflicting receipts for the same source and artifact")
+        variants.setdefault(digest,(path,entry))
+    if not variants:raise ValueError("No verified receipt for the requested source")
+    return [variants[key] for key in sorted(variants)]
+
+
 def for_source(directory,source,exact=None):
-    if exact is not None:
-        entries=[json.loads(exact.read_bytes())]
-    else:
-        indexed=directory/"by-source"/source
-        entries=[json.loads(p.read_bytes()) for folder in (indexed,directory) for p in folder.glob("*.tar.json")]
-    matching=[entry for entry in entries if entry["source"]==source]
-    if not matching or any(x!=matching[0] for x in matching):
-        raise ValueError("A unique verified receipt for the requested source is required")
-    return matching[0]
+    entries=verified_variants(directory,source,exact)
+    if len(entries)!=1:raise ValueError("A unique verified receipt for the requested source is required")
+    return entries[0][1]

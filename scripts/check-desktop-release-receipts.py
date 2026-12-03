@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 import tempfile
-from desktop_release_receipts import for_source,publish
+from desktop_release_receipts import verified_variants,for_source,publish
 
 
 def rejected(fn):
@@ -29,6 +29,12 @@ def main():
         different=dict(second,sha256=third_digest,archive="orange-desktop-macos-arm64-"+third_digest[:16]+".tar.gz")
         publish(root,different)
         rejected(lambda:for_source(root,second["source"]))
+        rows=verified_variants(root,second["source"])
+        assert [entry for _,entry in rows]==[second,different]
+        conflict=root/different["archive"].replace(".tar.gz",".tar.json")
+        conflict.write_text(json.dumps(dict(different,bytes=4)))
+        rejected(lambda:verified_variants(root,second["source"]))
+        conflict.unlink()
         selected=root/"by-source"/second["source"]/native.name
         assert for_source(root,second["source"],selected)==second
     print("PASS same-byte desktop versions, legacy lookup, conflicting receipts, explicit selection and foreign-source refusal")
