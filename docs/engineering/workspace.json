@@ -26,6 +26,23 @@
     "orange-control-plane": ["orange-worker","orange-model-runtime"],
     "orange-agent-runtime": ["orange-model-runtime"]
   },
+  "sdk_packages": {
+    "rust": {
+      "manifest": "sdk/rust/Cargo.toml",
+      "name": "orange-agent-sdk",
+      "lock": "sdk/rust/Cargo.lock"
+    },
+    "typescript": {
+      "manifest": "sdk/typescript/package.json",
+      "name": "@orange-agent/sdk",
+      "lock": "sdk/typescript/package-lock.json"
+    },
+    "python": {
+      "manifest": "sdk/python/pyproject.toml",
+      "name": "orange-agent-sdk",
+      "lock": "sdk/toolchain.lock.json"
+    }
+  },
   "processes": {
     "orange-knowledge": ["orange-agent-runtime","owner-scoped local knowledge inspection and maintenance CLI"],
     "orange-model-manifest": ["orange-model-runtime","offline validation and measurement of versioned model artifacts"],

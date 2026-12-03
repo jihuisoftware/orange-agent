@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 from account_sdk_acceptance import golden
 from owned_postgres import database
+from sdk_release import create as release_manifest, verify as verify_release
 
 ROOT=Path(__file__).resolve().parents[1]
 def sha(path):
@@ -68,6 +69,14 @@ def main():
             if artifact.exists() and sha(artifact)!=digest:raise ValueError("Retained SDK archive changed")
             if not artifact.exists():os.link(tmp/"0/dist"/name,artifact)
         (base/"reproducible-builds.json").write_text(json.dumps(dict(source=commit,builds=built,toolchain=lock),indent=2)+"\n")
+        release=base/"orange-sdk-release.v1.json"
+        manifest_data=release_manifest(ROOT,base,commit,built)
+        if release.exists() and release.read_bytes()!=manifest_data:raise ValueError("Existing source release manifest differs")
+        if not release.exists():
+            pending=tmp/"manifest.json";pending.write_bytes(manifest_data);os.link(pending,release)
+        manifest_hash=hashlib.sha256(manifest_data).hexdigest()
+        verify_release(release,manifest_hash)
+        rejected=json.loads(subprocess.check_output([sys.executable,ROOT/"scripts/check-sdk-receipt-errors.py","--manifest",release,"--sha256",manifest_hash],env=env))
         install=tmp/"installed";install.mkdir()
         with tarfile.open(next(base.glob("*.crate"))) as c:c.extractall(install,filter="data")
         rust=install/"driver";(rust/"src").mkdir(parents=True)
@@ -83,6 +92,7 @@ def main():
         ts=install/"typescript-client.mjs";shutil.copyfile(ROOT/"sdk/fixtures/typescript-client.mjs",ts)
         commands=dict(rust=[str(exe)],python=[str(python),"-I",str(ROOT/"sdk/fixtures/python_client.py")],typescript=[str(node),str(ts)])
         report=golden(commands)
+        report["receipt_checks"]=rejected
         print(json.dumps(dict(installed_sdk_checks=report)),flush=True)
         (base/"installed-clients.json").write_text(json.dumps(dict(source=commit,archives=built[0],qualification=report),indent=2)+"\n")
         if args.environment:
@@ -98,6 +108,6 @@ def main():
                 outcome.check_returncode()
                 assert case+" ... ok" in outcome.stdout and "1 passed; 0 failed" in outcome.stdout
             report["real_user_api"]=True
-        print(json.dumps(dict(source=commit,archives=built[0],identical_builds=2,contract=json.loads((ROOT/"sdk/contracts.lock.json").read_bytes()),qualification=report)),flush=True)
+        print(json.dumps(dict(source=commit,archives=built[0],identical_builds=2,release_manifest=release.name,release_sha256=manifest_hash,contract=json.loads((ROOT/"sdk/contracts.lock.json").read_bytes()),qualification=report)),flush=True)
 
 if __name__=="__main__":main()

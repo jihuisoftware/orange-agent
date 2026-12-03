@@ -13,3 +13,5 @@
 余额、额度和金额均以规范十进制字符串返回，微积分上限为 9223372036854775807。TypeScript 可以用 `BigInt` 进行精确运算。使用者可以读取 API 错误的 HTTP 状态、错误码和请求编号。TypeScript 支持传入 `AbortSignal`，Rust 可以取消等待中的 future。Python 提供同步读取和网络超时。
 
 运行 `python3.12 scripts/generate-account-sdk.py --check` 可核对三语言类型与服务端契约。运行 `python3.12 scripts/check-account-sdk.py --npm-cache <已准备的 npm 缓存> --wheelhouse <构建轮包目录>` 可比较两次独立打包的结果，安装每个制品并运行跨语言边界测试。附加 `--environment <本地开发环境目录>` 可验证真实 PostgreSQL、用户 API、个人密钥授权范围和撤销。模型流式调用、写入操作、企业权限和公开包注册仍在后续交付范围内。
+
+三个包共同交付 `orange-sdk-release.v1.json`，其中记录服务端提交、SDK 子树、契约摘要，以及每个包的名称、版本、文件长度和 SHA-256。把该文件与三个制品放在同一目录，使用验证报告独立提供的摘要执行 `python3.12 scripts/sdk_release.py --manifest <发行清单> --sha256 <发行清单摘要>`。验证器从归档内部读取 Rust、npm 和 wheel 的包标识。运行 `python3.12 scripts/check-workspace-architecture.py --section inventory` 可核对四仓库 11 个核心工程和这三个独立 SDK 包的归属。

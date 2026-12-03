@@ -14,6 +14,7 @@ import sys
 import tomllib
 
 from owned_postgres import database
+from sdk_release import inventory as sdk_inventory
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY = json.loads((ROOT / "docs/engineering/workspace.json").read_bytes())
@@ -58,6 +59,8 @@ def server_inventory(packages):
     require(backend["name"] == projects["E09"][2] and (ROOT / "backends/uv.lock").is_file(), "E09 lock or name differs")
     bins = {t["name"]:p["name"] for p in packages for t in p["targets"] if "bin" in t["kind"]}
     require(bins == {k:v[0] for k,v in POLICY["processes"].items()}, "Missing or unexpected process entry point")
+    sdk=sdk_inventory(ROOT)
+    print("PASS 11 core projects (2/7/1/1) and 3 standalone SDK packages:", json.dumps(sdk["files"],sort_keys=True),flush=True)
 
 
 def check_edges(packages):
