@@ -222,6 +222,21 @@ fn now() -> Result<i64, EngineError> {
     .map_err(|_| EngineError::Invalid)
 }
 
+mod forks;
+pub use forks::ForkOrigin;
+pub(crate) use forks::validate_fork_schema;
+
+enum StartBinding<'a> {
+    Plain,
+    Skill(
+        &'a crate::skills::SkillPin,
+        &'a crate::skills::SkillTemplate,
+        i64,
+        Option<&'a str>,
+    ),
+    Fork(&'a ForkOrigin),
+}
+
 impl Journal {
     /// Registration never grants filesystem access. The independent grant must
     /// already have been created by the trusted interactive layer.
@@ -249,7 +264,14 @@ impl Journal {
         authority: AgentAuthority<'_>,
         user_questions: bool,
     ) -> Result<RunView, EngineError> {
-        self.start_agent_protocol(config, messages, authority, user_questions, 1, None)
+        self.start_agent_protocol(
+            config,
+            messages,
+            authority,
+            user_questions,
+            1,
+            StartBinding::Plain,
+        )
     }
     pub fn start_agent_skill(
         &mut self,
@@ -379,7 +401,7 @@ impl Journal {
             authority,
             false,
             1,
-            Some((pin, &template, revision, verbatim)),
+            StartBinding::Skill(pin, &template, revision, verbatim),
         )
     }
     fn start_agent_protocol(
@@ -389,15 +411,15 @@ impl Journal {
         authority: AgentAuthority<'_>,
         user_questions: bool,
         memory_read_version: u8,
-        skill: Option<(
-            &crate::skills::SkillPin,
-            &crate::skills::SkillTemplate,
-            i64,
-            Option<&str>,
-        )>,
+        binding: StartBinding<'_>,
     ) -> Result<RunView, EngineError> {
-        let verbatim = skill.and_then(|(_, _, _, path)| path);
-        let skill = skill.map(|(p, t, r, _)| (p, t, r));
+        let (skill, verbatim, fork) = match binding {
+            StartBinding::Plain => (None, None, None),
+            StartBinding::Skill(pin, template, revision, path) => {
+                (Some((pin, template, revision)), path, None)
+            }
+            StartBinding::Fork(origin) => (None, None, Some(origin)),
+        };
         if !matches!(memory_read_version, 1 | 2)
             || (memory_read_version == 2 && authority.memories.is_empty())
         {
@@ -509,6 +531,10 @@ impl Journal {
             Some((pin, _, _)) => digest("run-config-skill-v1", &(&config_digest, pin))?,
             None => config_digest,
         };
+        let config_digest = match fork {
+            Some(origin) => digest("run-config-fork-v1", &(&config_digest, origin))?,
+            None => config_digest,
+        };
         let mut request = make_request_mode(
             config,
             "validation",
@@ -542,6 +568,9 @@ impl Journal {
                 |r| r.get(0),
             )
             .optional()?;
+        if let Some(origin) = fork {
+            forks::authorize(&tx, config, origin, grant, old.is_some())?;
+        }
         if let Some(old) = old {
             if skill.is_some()
                 && !crate::skills::for_run(&tx, &config.run_id)?.is_some_and(|s| s.current)
@@ -637,6 +666,9 @@ impl Journal {
             "INSERT INTO events(run_id,kind) VALUES(?,'run.started')",
             [&config.run_id],
         )?;
+        if let Some(origin) = fork {
+            forks::record(&tx, config, origin)?;
+        }
         tx.commit()?;
         self.agent_view(&config.owner, &config.run_id)
     }
@@ -1081,9 +1113,8 @@ impl Journal {
             grant.request_revoke();
             return self.agent_view(owner, run);
         }
-        if stored.steps >= stored.config.max_steps
-            || stored.invocations >= stored.config.max_invocations
-        {
+        let (steps, calls) = forks::effective_limits(&self.connection, &stored.config)?;
+        if stored.steps >= steps || stored.invocations >= calls {
             self.stop_agent(run, "limited", "execution_budget")?;
             return self.agent_view(owner, run);
         }
@@ -1523,7 +1554,7 @@ impl Journal {
         if matches!(op.state.as_str(), "succeeded" | "failed") {
             return self.apply_tool_context(&stored, op);
         }
-        if stored.steps >= c.max_steps {
+        if stored.steps >= forks::effective_limits(&self.connection, c)?.0 {
             self.stop_agent(&c.run_id, "limited", "execution_budget")?;
             return Ok(());
         }

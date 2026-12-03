@@ -1,3 +1,4 @@
+mod checkpoint_forks;
 #[path = "tests/checkpoint_history.rs"]
 mod checkpoint_history;
 #[path = "tests/checkpoints.rs"]

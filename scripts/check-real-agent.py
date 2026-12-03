@@ -33,10 +33,12 @@ parser.add_argument('--verify-code-review',action='store_true',help='Review a se
 parser.add_argument('--review-model-7b',type=Path,help='Explicit separately supplied SHA-pinned 7B code-review qualification weight')
 parser.add_argument('--verify-patch-skill',type=Path,help='Verify the explicit official edit template with the supplied SHA-pinned 7B model')
 parser.add_argument('--verify-weight-admission',action='store_true',help='Run a real small model using a 7B alias and reject the persisted qualified template before inference')
+parser.add_argument('--checkpoint-fork',action='store_true',help='Fork a retained checkpoint and verify a separate approved 0.5B file read')
 parser.add_argument('--checkpoint-lineage',action='store_true',help='Perform the bounded read through versioned original-checkpoint CLI resumes')
 parser.add_argument('--checkpoint-archive',type=Path,help='Build the checkpoint CLI and model supervisor from the selected immutable shared-runtime source archive')
 parser.add_argument('--checkpoint-sha256')
 args=parser.parse_args()
+if args.checkpoint_fork and not args.checkpoint_lineage:parser.error("Fork qualification requires checkpoint lineage")
 if bool(args.checkpoint_archive)!=bool(args.checkpoint_sha256) or (args.checkpoint_archive and not args.checkpoint_lineage):
     parser.error('The source archive and digest must be used together for the checkpoint qualification')
 if args.checkpoint_lineage and (args.required_tool!='read_file' or args.verify_skills or args.verify_local_package or args.verify_code_review or args.review_model_7b or args.verify_patch_skill or args.verify_weight_admission):
@@ -417,7 +419,11 @@ def main(stack):
                     finally:db.close()
                 before=evidence_counts();restored=invoke('show');again=invoke('step');after=evidence_counts()
                 if restored!=view or again!=view or before!=after or before['committed_results']<1:raise RuntimeError('Completed recovery changed effects or lost committed evidence')
-                result.update(before);result['preapproval_rejected']=True;result['reopen_no_replay']=True;result['passed']=True
+                result.update(before);result['preapproval_rejected']=True;result['reopen_no_replay']=True
+                if args.checkpoint_fork:
+                    from checkpoint_fork_acceptance import verify_fork
+                    result['checkpoint_fork']=verify_fork(invoke,write,path,config,unapproved,anchor,sentinel,seen)
+                result['passed']=True
             except Exception as error:
                 result['failure']=str(error)[:1600]
                 if (state/'journal.sqlite').is_file():

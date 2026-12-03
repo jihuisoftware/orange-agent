@@ -18,6 +18,7 @@ if not __debug__:
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIOR = {
+    37: "793f42c495adfad5eaa362fba301c171731f86e0",
     36: "8044fca9db7b3615c1e935350895edbb089fa8c5",
     35: "f86310a8b5075fb5d71c544ebe9fc603c8dc9348",
     34: "2a82e8e018b696adc32e5bb66f1f39e73d558982",
@@ -93,6 +94,22 @@ def verify(base, prior, old, new):
     version, before = snapshot()
     assert version == prior and before
 
+    if prior==37:
+        receipt=run(old,"checkpoint-save","before-fork-upgrade")
+        broken=base/"conflicting-fork";broken.mkdir()
+        clone=broken/"journal.sqlite"
+        with sqlite3.connect(database) as src,sqlite3.connect(clone) as dst:
+            src.backup(dst)
+            dst.execute("CREATE TABLE runtime_forks(legacy TEXT)")
+            dst.execute("INSERT INTO runtime_forks VALUES('must survive')")
+        cfg=broken/"config.json";cfg.write_text(json.dumps({**config,"journal":str(clone)}));cfg.chmod(0o600)
+        failed=subprocess.run([new,cfg,"status"],capture_output=True,text=True)
+        assert failed.returncode and "runtime_forks" in failed.stderr
+        with inspect_closed_journal(clone) as db:
+            assert db.execute("PRAGMA user_version").fetchone()==(37,)
+            assert db.execute("SELECT * FROM runtime_forks").fetchall()==[("must survive",)]
+        assert run(new,"checkpoint-get","before-fork-upgrade")==receipt
+        assert snapshot()==(37,before)
     if prior==36:
         # Deliberately conflict partway through the new DDL in a private copy. No changes are made to the original.
         broken=base/"interrupted";broken.mkdir()
@@ -133,6 +150,11 @@ def verify(base, prior, old, new):
                 for p in (database, database.with_name(database.name + "-wal"), database.with_name(database.name + "-journal"))
                 if p.exists()}
 
+    if prior==37:
+        assert run(new,"checkpoint-verify","before-fork-upgrade")==receipt
+        with inspect_closed_journal(database) as db:
+            assert db.execute("SELECT count(*) FROM runtime_forks").fetchone()==(0,)
+        print("PASS rolled-back fork DDL, original checkpoint usable in both schemas, zero invented forks")
     if prior == 36:
         assert run(new,"checkpoint-head") is None
         cp=run(new,"checkpoint-save","first-post-upgrade")

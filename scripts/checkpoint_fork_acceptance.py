@@ -1,0 +1,41 @@
+"""Exercise an independent child and its exact approval using the already running local 0.5B model."""
+import sqlite3
+import uuid
+
+def verify_fork(invoke, write, path, config, checkpoint, anchor, sentinel, parent_operations):
+    origin = {
+        "schema_version": 1, "parent_run": config["run"]["run_id"],
+        "source": {k: checkpoint[k] for k in ("checkpoint_id","record_hash")},
+        "expected_head": anchor,
+    }
+    child_id=uuid.uuid4().hex
+    child = {**config, "run": {**config["run"], "run_id":child_id, "max_steps":4, "max_invocations":3}}
+    write(path, child)
+    try:
+        view=invoke("fork", input_json=origin)
+        assert view["phase"]=="ready" and view["steps"]==view["invocations"]==0 and not view["pending"]
+        assert invoke("fork",input_json=origin)==view
+        pending=invoke("step")
+        item,=pending["pending"]
+        request=item["request"]
+        assert pending["phase"]=="tools_pending" and request["tool"]=="read_file"
+        args={k:v for k,v in request["arguments"].items() if v is not None}
+        assert args=={"path":"proof.txt"}, "Only an exact unbounded fixture read may be approved"
+        assert item["operation_id"] not in parent_operations
+        invoke("step",expected_denial="ApprovalRequired")
+        invoke("approve",item["operation_id"])
+        assert invoke("step")["phase"]=="ready"
+        done=invoke("step")
+        assert done["phase"]=="completed" and sentinel in done["final_text"]
+        assert invoke("fork",input_json=origin)==done
+        assert invoke("step")==done
+        with sqlite3.connect(config["journal"]) as db:
+            db.execute("PRAGMA query_only=ON")
+            row=db.execute("SELECT parent_run,source_id,reviewed_head_id,reserved_steps,reserved_invocations FROM runtime_forks WHERE child_run=?",(child_id,)).fetchone()
+            assert row==(origin["parent_run"],checkpoint["checkpoint_id"],anchor["checkpoint_id"],4,3)
+            assert db.execute("SELECT count(*),sum(result_json IS NOT NULL) FROM operations WHERE run_id=?",(child_id,)).fetchone()==(1,1)
+            assert db.execute("SELECT count(*) FROM approvals JOIN operations USING(operation_id) WHERE run_id=?",(child_id,)).fetchone()==(1,)
+        return dict(child_run=child_id,independent_operation=True,fresh_approval=True,committed_child_reads=1,
+                    reopened_without_replay=True,allocated_steps=4,allocated_invocations=3)
+    finally:
+        write(path,config)
