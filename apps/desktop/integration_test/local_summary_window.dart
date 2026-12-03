@@ -4,10 +4,11 @@ import 'package:orange_desktop/local_summary_panel.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/schedules.dart';
 
-Future<void> exerciseLocalSummaryWindow(
+Future<Future<void> Function()> exerciseLocalSummaryWindow(
   WidgetTester tester,
   String handle,
   WorkspaceView grant,
+  Future<void> Function() stopCurrent,
 ) async {
   final workspace = ScheduleWorkspace(
     workspaceId: grant.workspaceId,
@@ -56,7 +57,7 @@ Future<void> exerciseLocalSummaryWindow(
   }
   final model = await currentModelConnection(handle: handle);
   String? opened;
-  Future<void> panel() async {
+  Future<void> panel({bool connected = true}) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -65,7 +66,7 @@ Future<void> exerciseLocalSummaryWindow(
               handle: handle,
               workspace: grant,
               skill: summary,
-              model: model,
+              model: connected ? model : null,
               openRun: (id) async {
                 opened = id;
               },
@@ -166,6 +167,25 @@ Future<void> exerciseLocalSummaryWindow(
   );
   expect(again.runId, isNull);
   expect(again.scheduledUtc, isNull);
+  await stopCurrent();
+  expect((await inspectModelService(handle: handle)).phase, 'stopped');
+  final restored = (await listLocalSummaries(
+    handle: handle,
+    workspace: workspace,
+  )).single.latest!;
+  expect(restored.runId, opened);
+  expect(restored.occurrenceId, matches(RegExp(r'^[0-9a-f]{64}$')));
+  opened = null;
+  await tester.pumpWidget(const SizedBox.shrink());
+  await panel(connected: false);
+  await tap('查看会话');
+  expect(opened, restored.runId);
+  final reopened = await inspectRun(handle: handle, runId: opened!);
+  expect(reopened.invocations, 1);
+  expect(reopened.finalText, run.finalText);
+  debugPrint(
+    'DESKTOP_SCHEDULE_RECEIPT restoredUtc=true sameRun=true readInvocations=1 modelStopped=true',
+  );
   await tap('撤销');
   final deadline = DateTime.now().add(const Duration(seconds: 10));
   while ((await listLocalSummaries(
@@ -179,16 +199,6 @@ Future<void> exerciseLocalSummaryWindow(
     await listLocalSummaries(handle: handle, workspace: workspace),
     isEmpty,
   );
-  await expectLater(
-    tickLocalSummary(
-      handle: handle,
-      workspace: workspace,
-      scheduleId: schedule,
-      grantId: id,
-      activationId: active.activationId!,
-    ),
-    throwsA(isA<BridgeError>().having((e) => e.code, 'code', 'RUN_FORBIDDEN')),
-  );
   expect(
     (await listRuns(
       handle: handle,
@@ -201,4 +211,18 @@ Future<void> exerciseLocalSummaryWindow(
   debugPrint(
     'DESKTOP_LOCAL_SUMMARY realTimer=true committedCalls=1 restoredPanel=true withdrawn=true scheduledUtc=${slot.toIso8601String()}',
   );
+  return () async {
+    await expectLater(
+      tickLocalSummary(
+        handle: handle,
+        workspace: workspace,
+        scheduleId: schedule,
+        grantId: id,
+        activationId: active.activationId!,
+      ),
+      throwsA(
+        isA<BridgeError>().having((e) => e.code, 'code', 'RUN_FORBIDDEN'),
+      ),
+    );
+  };
 }

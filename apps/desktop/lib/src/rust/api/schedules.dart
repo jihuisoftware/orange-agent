@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<LocalSummaryRow>> listLocalSummaries({
   required String handle,
@@ -113,7 +113,39 @@ class DailySummaryRequest {
           templateRevision == other.templateRevision;
 }
 
+class LocalSummaryReceipt {
+  final String occurrenceId;
+  final String scheduledUtc;
+  final String? runId;
+  final String? skipReason;
+
+  const LocalSummaryReceipt({
+    required this.occurrenceId,
+    required this.scheduledUtc,
+    this.runId,
+    this.skipReason,
+  });
+
+  @override
+  int get hashCode =>
+      occurrenceId.hashCode ^
+      scheduledUtc.hashCode ^
+      runId.hashCode ^
+      skipReason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalSummaryReceipt &&
+          runtimeType == other.runtimeType &&
+          occurrenceId == other.occurrenceId &&
+          scheduledUtc == other.scheduledUtc &&
+          runId == other.runId &&
+          skipReason == other.skipReason;
+}
+
 class LocalSummaryRow {
+  final LocalSummaryReceipt? latest;
   final String scheduleId;
   final String grantId;
   final String? activationId;
@@ -126,6 +158,7 @@ class LocalSummaryRow {
   final String modelId;
 
   const LocalSummaryRow({
+    this.latest,
     required this.scheduleId,
     required this.grantId,
     this.activationId,
@@ -140,6 +173,7 @@ class LocalSummaryRow {
 
   @override
   int get hashCode =>
+      latest.hashCode ^
       scheduleId.hashCode ^
       grantId.hashCode ^
       activationId.hashCode ^
@@ -156,6 +190,7 @@ class LocalSummaryRow {
       identical(this, other) ||
       other is LocalSummaryRow &&
           runtimeType == other.runtimeType &&
+          latest == other.latest &&
           scheduleId == other.scheduleId &&
           grantId == other.grantId &&
           activationId == other.activationId &&

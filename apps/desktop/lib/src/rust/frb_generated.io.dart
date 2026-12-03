@@ -62,6 +62,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalSkillSelection dco_decode_box_autoadd_local_skill_selection(dynamic raw);
 
   @protected
+  LocalSummaryReceipt dco_decode_box_autoadd_local_summary_receipt(dynamic raw);
+
+  @protected
   MemoryEdit dco_decode_box_autoadd_memory_edit(dynamic raw);
 
   @protected
@@ -312,6 +315,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalSourceReference dco_decode_local_source_reference(dynamic raw);
 
   @protected
+  LocalSummaryReceipt dco_decode_local_summary_receipt(dynamic raw);
+
+  @protected
   LocalSummaryRow dco_decode_local_summary_row(dynamic raw);
 
   @protected
@@ -382,6 +388,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportOutcomeView? dco_decode_opt_box_autoadd_export_outcome_view(
+    dynamic raw,
+  );
+
+  @protected
+  LocalSummaryReceipt? dco_decode_opt_box_autoadd_local_summary_receipt(
     dynamic raw,
   );
 
@@ -572,6 +583,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSkillSelection sse_decode_box_autoadd_local_skill_selection(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LocalSummaryReceipt sse_decode_box_autoadd_local_summary_receipt(
     SseDeserializer deserializer,
   );
 
@@ -894,6 +910,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LocalSummaryReceipt sse_decode_local_summary_receipt(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LocalSummaryRow sse_decode_local_summary_row(SseDeserializer deserializer);
 
   @protected
@@ -968,6 +989,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportOutcomeView? sse_decode_opt_box_autoadd_export_outcome_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LocalSummaryReceipt? sse_decode_opt_box_autoadd_local_summary_receipt(
     SseDeserializer deserializer,
   );
 
@@ -1205,6 +1231,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_local_skill_selection(
     LocalSkillSelection self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_local_summary_receipt(
+    LocalSummaryReceipt self,
     SseSerializer serializer,
   );
 
@@ -1620,6 +1652,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_local_summary_receipt(
+    LocalSummaryReceipt self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_local_summary_row(
     LocalSummaryRow self,
     SseSerializer serializer,
@@ -1727,6 +1765,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_export_outcome_view(
     ExportOutcomeView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_local_summary_receipt(
+    LocalSummaryReceipt? self,
     SseSerializer serializer,
   );
 

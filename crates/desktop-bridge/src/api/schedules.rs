@@ -21,7 +21,16 @@ pub struct DailySummaryRequest {
 }
 
 #[derive(Clone, Debug)]
+pub struct LocalSummaryReceipt {
+    pub occurrence_id: String,
+    pub scheduled_utc: String,
+    pub run_id: Option<String>,
+    pub skip_reason: Option<String>,
+}
+
+#[derive(Clone, Debug)]
 pub struct LocalSummaryRow {
+    pub latest: Option<LocalSummaryReceipt>,
     pub schedule_id: String,
     pub grant_id: String,
     pub activation_id: Option<String>,

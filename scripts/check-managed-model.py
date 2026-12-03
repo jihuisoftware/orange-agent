@@ -44,7 +44,10 @@ def main():
     parser.add_argument('--skills-only',action='store_true',help='Verify actual native template enablement, execution and source references')
     parser.add_argument("--checkpoint-ui",action="store_true",help="Drive saved checkpoints, stale-parent refusal and real model/tool transitions on macOS")
     parser.add_argument("--schedule-ui",action="store_true",help="Also execute a real, explicitly enabled foreground summary across panel recreation")
+    parser.add_argument("--summary-only",action="store_true",help="Run just the native real-clock summary and stopped-model history case")
     args=parser.parse_args()
+    if args.summary_only and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
+        parser.error("The standalone scheduled summary requires just the fixed 0.5B model")
     if args.schedule_ui and not args.checkpoint_ui:parser.error("--schedule-ui requires --checkpoint-ui")
     if args.checkpoint_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"):
         parser.error("The desktop checkpoint test requires the pinned 0.5B GGUF")
@@ -74,7 +77,14 @@ def main():
         subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
         if args.schedule_ui:command.append("--dart-define=ORANGE_LOCAL_SCHEDULE_UI=true")
-        if args.checkpoint_ui:
+        if args.summary_only:
+            command[3]="integration_test/managed_summary_test.dart"
+            result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
+            print(result.stdout,flush=True);result.check_returncode()
+            markers=("DESKTOP_SCHEDULE_RECEIPT restoredUtc=true sameRun=true readInvocations=1 modelStopped=true",
+                     "DESKTOP_LOCAL_SUMMARY realTimer=true committedCalls=1 restoredPanel=true withdrawn=true","SUMMARY_RESTART withdrawalEnforced=true","All tests passed!")
+            if not all(marker in result.stdout for marker in markers):raise RuntimeError("Incomplete standalone native summary coverage")
+        elif args.checkpoint_ui:
             command+=['--dart-define=ORANGE_CHECKPOINT_UI=true','--plain-name','actual packaged model installs, survives idle heartbeat, fences instance stop and restores completed command history']
             result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
             print(result.stdout,end='',flush=True);result.check_returncode()
@@ -84,6 +94,8 @@ def main():
                 or 'CHECKPOINT_FORK_WINDOW historicalSource=true allocatedSteps=4 allocatedCalls=3 childReady=true modelCallsOnCreation=0' not in result.stdout
                 or 'DESKTOP_CHECKPOINT_REOPEN originalHead=true explicitAccess=true' not in result.stdout or 'All tests passed!' not in result.stdout):
                 raise RuntimeError("Native checkpoint lifecycle was not observed")
+            if args.schedule_ui and "DESKTOP_SCHEDULE_RECEIPT restoredUtc=true sameRun=true readInvocations=1 modelStopped=true" not in result.stdout:
+                raise RuntimeError("Missing actual stopped-model receipt restoration")
             if args.schedule_ui and "DESKTOP_LOCAL_SUMMARY realTimer=true committedCalls=1 restoredPanel=true withdrawn=true" not in result.stdout:raise RuntimeError("Real desktop scheduled summary was not observed")
         elif args.skills_only:
             command[3]='integration_test/local_skills_test.dart'
@@ -112,7 +124,9 @@ def main():
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
             subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)
-    if args.checkpoint_ui:
+    if args.summary_only:
+        print("PASS standalone foreground summary with 0.5B, stopped-model history and restart fence",flush=True)
+    elif args.checkpoint_ui:
         print("PASS native checkpoint UI with a 0.5B model, one approved file read and durable original head",flush=True)
     elif args.skills_only:
         print("PASS real macOS Flutter template selection, activation, scoped inference, read approval and checked local source",flush=True)

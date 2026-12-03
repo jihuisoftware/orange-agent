@@ -118,7 +118,13 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
         ready = true;
         error = null;
         final current = next.map((row) => row.grantId).toSet();
-        results.removeWhere((id, _) => !current.contains(id));
+        results.removeWhere((id, seen) {
+          final row = next.where((r) => r.grantId == id).firstOrNull;
+          if (row == null) return true;
+          final durable = row.latest;
+          if (durable == null || seen.scheduledUtc == null) return false;
+          return durable.scheduledUtc.compareTo(seen.scheduledUtc!) > 0;
+        });
         activations.removeWhere((id, _) => !current.contains(id));
         if (pending != null && current.contains(pending!.grantId)) {
           pending = null;
@@ -244,6 +250,22 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
     }
   }
 
+  api.LocalSummaryTick? resultFor(api.LocalSummaryRow row) {
+    final received = results[row.grantId];
+    if (received != null &&
+        (received.scheduledUtc != null || received.runId != null)) {
+      return received;
+    }
+    final latest = row.latest;
+    if (latest == null) return received;
+    return api.LocalSummaryTick(
+      scheduledUtc: latest.scheduledUtc,
+      runId: latest.runId,
+      skipReason: latest.skipReason,
+      reconciliationRequired: received?.reconciliationRequired ?? false,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final canSave =
@@ -314,59 +336,60 @@ class _LocalSummaryPanelState extends State<LocalSummaryPanel>
             child: const Text('保存本机授权'),
           ),
         ],
-        for (final row in rows)
-          ListTile(
-            title: Text(
-              '${row.timeZone} · ${_clock(row.firstMinute)}${row.lastMinute == row.firstMinute ? '' : '–${_clock(row.lastMinute)} / ${row.intervalMinutes} 分钟'}',
-            ),
-            subtitle: Text(
-              [
-                '周 ${row.weekdays.join("、")} · ${row.activationId == null ? '已授权，待启用' : '已启用'}',
-                if (results[row.grantId]?.reconciliationRequired == true)
-                  '上次执行需要核对',
-                if (results[row.grantId]?.skipReason == 'manual_priority')
-                  '本次已让位给手动会话',
-                if (results[row.grantId]?.skipReason == 'auto_in_flight')
-                  '上一任务仍在执行',
-                if (results[row.grantId]?.phase != null)
-                  '最近结果：${results[row.grantId]!.phase}',
-              ].join('\n'),
-            ),
-            trailing: Wrap(
-              children: [
-                if (row.activationId == null)
-                  TextButton(
-                    onPressed: busy || widget.model?.modelId != row.modelId
-                        ? null
-                        : () => mutate(
-                            () => api.activateLocalSummary(
-                              handle: widget.handle,
-                              workspace: workspace,
-                              scheduleId: row.scheduleId,
-                              grantId: row.grantId,
-                              activationId: activations.putIfAbsent(
-                                row.grantId,
-                                _newId,
-                              ),
-                            ),
-                          ),
-                    child: const Text('启用'),
-                  ),
-                if (results[row.grantId]?.runId case final String id)
-                  TextButton(
-                    onPressed: () => widget.openRun(id),
-                    child: const Text('查看结果'),
-                  ),
-                TextButton(
-                  onPressed: withdrawing.contains(row.grantId)
-                      ? null
-                      : () => withdraw(row),
-                  child: const Text('撤销'),
-                ),
-              ],
-            ),
-          ),
+        for (final row in rows) summaryTile(row),
       ],
+    );
+  }
+
+  Widget summaryTile(api.LocalSummaryRow row) {
+    final last = resultFor(row);
+    return ListTile(
+      title: Text(
+        '${row.timeZone} · ${_clock(row.firstMinute)}${row.lastMinute == row.firstMinute ? '' : '–${_clock(row.lastMinute)} / ${row.intervalMinutes} 分钟'}',
+      ),
+      subtitle: Text(
+        [
+          '周 ${row.weekdays.join("、")} · ${row.activationId == null ? '已授权，待启用' : '已启用'}',
+          if (last?.scheduledUtc case final String utc) '最近触发 $utc',
+          if (last?.reconciliationRequired == true) '上次执行需要核对',
+          if (last?.skipReason == 'manual_priority') '本次已让位给手动会话',
+          if (last?.skipReason == 'auto_in_flight') '上一任务仍在执行',
+          if (last?.phase != null) '最近结果：${last!.phase}',
+        ].join('\n'),
+      ),
+      trailing: Wrap(
+        children: [
+          if (row.activationId == null)
+            TextButton(
+              onPressed: busy || widget.model?.modelId != row.modelId
+                  ? null
+                  : () => mutate(
+                      () => api.activateLocalSummary(
+                        handle: widget.handle,
+                        workspace: workspace,
+                        scheduleId: row.scheduleId,
+                        grantId: row.grantId,
+                        activationId: activations.putIfAbsent(
+                          row.grantId,
+                          _newId,
+                        ),
+                      ),
+                    ),
+              child: const Text('启用'),
+            ),
+          if (last?.runId case final String id)
+            TextButton(
+              onPressed: () => widget.openRun(id),
+              child: Text(last?.phase == 'completed' ? '查看结果' : '查看会话'),
+            ),
+          TextButton(
+            onPressed: withdrawing.contains(row.grantId)
+                ? null
+                : () => withdraw(row),
+            child: const Text('撤销'),
+          ),
+        ],
+      ),
     );
   }
 }

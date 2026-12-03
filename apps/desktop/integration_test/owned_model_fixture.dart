@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 
@@ -40,4 +41,72 @@ Future<void> cleanupAfter(
     );
     if (primary == null) rethrow;
   }
+}
+
+Future<void> confirmedCleanup(
+  String? handle,
+  List<Directory> directories, {
+  bool noHandleStopped = true,
+  bool retainFixtures = false,
+}) async {
+  var confirmed = handle == null && noHandleStopped;
+  try {
+    if (handle != null) {
+      try {
+        var state = await inspectModelService(handle: handle);
+        if (state.instanceId != null &&
+            !{'idle', 'stopped'}.contains(state.phase)) {
+          state = await stopModelService(
+            handle: handle,
+            instanceId: state.instanceId!,
+          );
+        }
+        confirmed = {'idle', 'stopped'}.contains(state.phase);
+      } on BridgeError catch (error) {
+        if (error.code == 'MODEL_SERVICE_NOT_CONFIGURED') {
+          final record = File('${directories.first.path}/m/process.json');
+          final history = File('${directories.first.path}/m/manager.json');
+          final entries = await history.exists()
+              ? (jsonDecode(await history.readAsString())
+                        as Map<String, dynamic>)['entries']
+                    as List<dynamic>
+              : <dynamic>[];
+          confirmed =
+              entries.every((entry) => entry['phase'] == 'stopped') &&
+              (!await record.exists() ||
+                  (jsonDecode(await record.readAsString())
+                          as Map<String, dynamic>)['phase'] ==
+                      'stopped');
+        } else {
+          rethrow;
+        }
+      }
+    }
+  } finally {
+    if (handle != null) await closeHost(handle: handle);
+    if (confirmed && !retainFixtures) {
+      for (final directory in directories) {
+        await directory.delete(recursive: true);
+      }
+    } else if (confirmed) {
+      debugPrint(
+        jsonEncode({
+          'managedFailureFixtures': directories.map((d) => d.path).toList(),
+          'modelStopped': true,
+        }),
+      );
+    } else {
+      debugPrint(
+        jsonEncode({
+          'managedFailureFixtures': directories.map((d) => d.path).toList(),
+          'modelStopped': false,
+        }),
+      );
+    }
+  }
+  expect(
+    confirmed,
+    isTrue,
+    reason: 'temporary state is removed only after confirmed process cleanup',
+  );
 }

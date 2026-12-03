@@ -6561,6 +6561,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LocalSummaryReceipt dco_decode_box_autoadd_local_summary_receipt(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_local_summary_receipt(raw);
+  }
+
+  @protected
   MemoryEdit dco_decode_box_autoadd_memory_edit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_memory_edit(raw);
@@ -7384,22 +7392,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LocalSummaryReceipt dco_decode_local_summary_receipt(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return LocalSummaryReceipt(
+      occurrenceId: dco_decode_String(arr[0]),
+      scheduledUtc: dco_decode_String(arr[1]),
+      runId: dco_decode_opt_String(arr[2]),
+      skipReason: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
   LocalSummaryRow dco_decode_local_summary_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return LocalSummaryRow(
-      scheduleId: dco_decode_String(arr[0]),
-      grantId: dco_decode_String(arr[1]),
-      activationId: dco_decode_opt_String(arr[2]),
-      timeZone: dco_decode_String(arr[3]),
-      weekdays: dco_decode_list_prim_u_8_strict(arr[4]),
-      firstMinute: dco_decode_u_16(arr[5]),
-      lastMinute: dco_decode_u_16(arr[6]),
-      intervalMinutes: dco_decode_u_16(arr[7]),
-      expiresUnix: dco_decode_String(arr[8]),
-      modelId: dco_decode_String(arr[9]),
+      latest: dco_decode_opt_box_autoadd_local_summary_receipt(arr[0]),
+      scheduleId: dco_decode_String(arr[1]),
+      grantId: dco_decode_String(arr[2]),
+      activationId: dco_decode_opt_String(arr[3]),
+      timeZone: dco_decode_String(arr[4]),
+      weekdays: dco_decode_list_prim_u_8_strict(arr[5]),
+      firstMinute: dco_decode_u_16(arr[6]),
+      lastMinute: dco_decode_u_16(arr[7]),
+      intervalMinutes: dco_decode_u_16(arr[8]),
+      expiresUnix: dco_decode_String(arr[9]),
+      modelId: dco_decode_String(arr[10]),
     );
   }
 
@@ -7705,6 +7728,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_export_outcome_view(raw);
+  }
+
+  @protected
+  LocalSummaryReceipt? dco_decode_opt_box_autoadd_local_summary_receipt(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null
+        ? null
+        : dco_decode_box_autoadd_local_summary_receipt(raw);
   }
 
   @protected
@@ -8383,6 +8416,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_local_skill_selection(deserializer));
+  }
+
+  @protected
+  LocalSummaryReceipt sse_decode_box_autoadd_local_summary_receipt(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_local_summary_receipt(deserializer));
   }
 
   @protected
@@ -9530,8 +9571,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LocalSummaryReceipt sse_decode_local_summary_receipt(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_occurrenceId = sse_decode_String(deserializer);
+    var var_scheduledUtc = sse_decode_String(deserializer);
+    var var_runId = sse_decode_opt_String(deserializer);
+    var var_skipReason = sse_decode_opt_String(deserializer);
+    return LocalSummaryReceipt(
+      occurrenceId: var_occurrenceId,
+      scheduledUtc: var_scheduledUtc,
+      runId: var_runId,
+      skipReason: var_skipReason,
+    );
+  }
+
+  @protected
   LocalSummaryRow sse_decode_local_summary_row(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_latest = sse_decode_opt_box_autoadd_local_summary_receipt(
+      deserializer,
+    );
     var var_scheduleId = sse_decode_String(deserializer);
     var var_grantId = sse_decode_String(deserializer);
     var var_activationId = sse_decode_opt_String(deserializer);
@@ -9543,6 +9604,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_expiresUnix = sse_decode_String(deserializer);
     var var_modelId = sse_decode_String(deserializer);
     return LocalSummaryRow(
+      latest: var_latest,
       scheduleId: var_scheduleId,
       grantId: var_grantId,
       activationId: var_activationId,
@@ -9920,6 +9982,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_export_outcome_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  LocalSummaryReceipt? sse_decode_opt_box_autoadd_local_summary_receipt(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_local_summary_receipt(deserializer));
     } else {
       return null;
     }
@@ -10746,6 +10821,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_local_skill_selection(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_local_summary_receipt(
+    LocalSummaryReceipt self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_local_summary_receipt(self, serializer);
   }
 
   @protected
@@ -11636,11 +11720,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_local_summary_receipt(
+    LocalSummaryReceipt self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.occurrenceId, serializer);
+    sse_encode_String(self.scheduledUtc, serializer);
+    sse_encode_opt_String(self.runId, serializer);
+    sse_encode_opt_String(self.skipReason, serializer);
+  }
+
+  @protected
   void sse_encode_local_summary_row(
     LocalSummaryRow self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_local_summary_receipt(self.latest, serializer);
     sse_encode_String(self.scheduleId, serializer);
     sse_encode_String(self.grantId, serializer);
     sse_encode_opt_String(self.activationId, serializer);
@@ -11919,6 +12016,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_export_outcome_view(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_local_summary_receipt(
+    LocalSummaryReceipt? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_local_summary_receipt(self, serializer);
     }
   }
 

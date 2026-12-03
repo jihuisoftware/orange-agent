@@ -7159,9 +7159,27 @@ impl SseDecode for crate::api::host::LocalSourceReference {
     }
 }
 
+impl SseDecode for crate::api::schedules::LocalSummaryReceipt {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_occurrenceId = <String>::sse_decode(deserializer);
+        let mut var_scheduledUtc = <String>::sse_decode(deserializer);
+        let mut var_runId = <Option<String>>::sse_decode(deserializer);
+        let mut var_skipReason = <Option<String>>::sse_decode(deserializer);
+        return crate::api::schedules::LocalSummaryReceipt {
+            occurrence_id: var_occurrenceId,
+            scheduled_utc: var_scheduledUtc,
+            run_id: var_runId,
+            skip_reason: var_skipReason,
+        };
+    }
+}
+
 impl SseDecode for crate::api::schedules::LocalSummaryRow {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_latest =
+            <Option<crate::api::schedules::LocalSummaryReceipt>>::sse_decode(deserializer);
         let mut var_scheduleId = <String>::sse_decode(deserializer);
         let mut var_grantId = <String>::sse_decode(deserializer);
         let mut var_activationId = <Option<String>>::sse_decode(deserializer);
@@ -7173,6 +7191,7 @@ impl SseDecode for crate::api::schedules::LocalSummaryRow {
         let mut var_expiresUnix = <String>::sse_decode(deserializer);
         let mut var_modelId = <String>::sse_decode(deserializer);
         return crate::api::schedules::LocalSummaryRow {
+            latest: var_latest,
             schedule_id: var_scheduleId,
             grant_id: var_grantId,
             activation_id: var_activationId,
@@ -7566,6 +7585,19 @@ impl SseDecode for Option<crate::api::host::ExportOutcomeView> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::host::ExportOutcomeView>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::schedules::LocalSummaryReceipt> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::schedules::LocalSummaryReceipt>::sse_decode(
                 deserializer,
             ));
         } else {
@@ -9589,9 +9621,33 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::host::LocalSourceReference>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::schedules::LocalSummaryReceipt {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.occurrence_id.into_into_dart().into_dart(),
+            self.scheduled_utc.into_into_dart().into_dart(),
+            self.run_id.into_into_dart().into_dart(),
+            self.skip_reason.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::schedules::LocalSummaryReceipt
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::schedules::LocalSummaryReceipt>
+    for crate::api::schedules::LocalSummaryReceipt
+{
+    fn into_into_dart(self) -> crate::api::schedules::LocalSummaryReceipt {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::schedules::LocalSummaryRow {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.latest.into_into_dart().into_dart(),
             self.schedule_id.into_into_dart().into_dart(),
             self.grant_id.into_into_dart().into_dart(),
             self.activation_id.into_into_dart().into_dart(),
@@ -11503,9 +11559,20 @@ impl SseEncode for crate::api::host::LocalSourceReference {
     }
 }
 
+impl SseEncode for crate::api::schedules::LocalSummaryReceipt {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.occurrence_id, serializer);
+        <String>::sse_encode(self.scheduled_utc, serializer);
+        <Option<String>>::sse_encode(self.run_id, serializer);
+        <Option<String>>::sse_encode(self.skip_reason, serializer);
+    }
+}
+
 impl SseEncode for crate::api::schedules::LocalSummaryRow {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::schedules::LocalSummaryReceipt>>::sse_encode(self.latest, serializer);
         <String>::sse_encode(self.schedule_id, serializer);
         <String>::sse_encode(self.grant_id, serializer);
         <Option<String>>::sse_encode(self.activation_id, serializer);
@@ -11762,6 +11829,16 @@ impl SseEncode for Option<crate::api::host::ExportOutcomeView> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::host::ExportOutcomeView>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::schedules::LocalSummaryReceipt> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::schedules::LocalSummaryReceipt>::sse_encode(value, serializer);
         }
     }
 }

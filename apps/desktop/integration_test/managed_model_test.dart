@@ -1,6 +1,7 @@
 import 'checkpoint_model_ui.dart';
 import 'local_summary_window.dart';
 import 'owned_model_fixture.dart';
+export 'owned_model_fixture.dart' show confirmedCleanup;
 
 import 'package:orange_desktop/agent_panel.dart';
 
@@ -72,74 +73,6 @@ Future<HostView> reopen(String root) async {
     }
   }
   throw StateError('Host did not release its owned journal');
-}
-
-Future<void> confirmedCleanup(
-  String? handle,
-  List<Directory> directories, {
-  bool noHandleStopped = true,
-  bool retainFixtures = false,
-}) async {
-  var confirmed = handle == null && noHandleStopped;
-  try {
-    if (handle != null) {
-      try {
-        var state = await inspectModelService(handle: handle);
-        if (state.instanceId != null &&
-            !{'idle', 'stopped'}.contains(state.phase)) {
-          state = await stopModelService(
-            handle: handle,
-            instanceId: state.instanceId!,
-          );
-        }
-        confirmed = {'idle', 'stopped'}.contains(state.phase);
-      } on BridgeError catch (error) {
-        if (error.code == 'MODEL_SERVICE_NOT_CONFIGURED') {
-          final record = File('${directories.first.path}/m/process.json');
-          final history = File('${directories.first.path}/m/manager.json');
-          final entries = await history.exists()
-              ? (jsonDecode(await history.readAsString())
-                        as Map<String, dynamic>)['entries']
-                    as List<dynamic>
-              : <dynamic>[];
-          confirmed =
-              entries.every((entry) => entry['phase'] == 'stopped') &&
-              (!await record.exists() ||
-                  (jsonDecode(await record.readAsString())
-                          as Map<String, dynamic>)['phase'] ==
-                      'stopped');
-        } else {
-          rethrow;
-        }
-      }
-    }
-  } finally {
-    if (handle != null) await closeHost(handle: handle);
-    if (confirmed && !retainFixtures) {
-      for (final directory in directories) {
-        await directory.delete(recursive: true);
-      }
-    } else if (confirmed) {
-      debugPrint(
-        jsonEncode({
-          'managedFailureFixtures': directories.map((d) => d.path).toList(),
-          'modelStopped': true,
-        }),
-      );
-    } else {
-      debugPrint(
-        jsonEncode({
-          'managedFailureFixtures': directories.map((d) => d.path).toList(),
-          'modelStopped': false,
-        }),
-      );
-    }
-  }
-  expect(
-    confirmed,
-    isTrue,
-    reason: 'temporary state is removed only after confirmed process cleanup',
-  );
 }
 
 Future<void> until(
@@ -462,16 +395,27 @@ void main() {
         expect(run.phase, 'completed');
         expect(run.finalText, contains(sentinel));
         expect(approvals, greaterThan(0));
-        if (const bool.fromEnvironment('ORANGE_LOCAL_SCHEDULE_UI')) {
-          await exerciseLocalSummaryWindow(tester, host.handle, grant);
+        Future<void> stopCurrent() async {
+          expect(
+            (await stopModelService(
+              handle: host.handle,
+              instanceId: activeInstance!,
+            )).phase,
+            'stopped',
+          );
         }
-        expect(
-          (await stopModelService(
-            handle: host.handle,
-            instanceId: activeInstance!,
-          )).phase,
-          'stopped',
-        );
+
+        Future<void> Function()? verifyWithdrawal;
+        if (const bool.fromEnvironment('ORANGE_LOCAL_SCHEDULE_UI')) {
+          verifyWithdrawal = await exerciseLocalSummaryWindow(
+            tester,
+            host.handle,
+            grant,
+            stopCurrent,
+          );
+        } else {
+          await stopCurrent();
+        }
         final first = activeInstance;
         activeInstance = null;
         service =
@@ -494,6 +438,7 @@ void main() {
         activeInstance = service.instanceId;
         expect(service.phase, 'ready');
         expect(activeInstance, isNot(first));
+        if (verifyWithdrawal != null) await verifyWithdrawal();
         expect(
           (await cancelModelStart(
             handle: host.handle,

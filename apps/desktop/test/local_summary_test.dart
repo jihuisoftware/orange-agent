@@ -7,7 +7,12 @@ import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/schedules.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
-LocalSummaryRow row(String id, {String? activation}) => LocalSummaryRow(
+LocalSummaryRow row(
+  String id, {
+  String? activation,
+  LocalSummaryReceipt? latest,
+}) => LocalSummaryRow(
+  latest: latest,
   scheduleId: 'schedule-$id',
   grantId: id,
   activationId: activation,
@@ -71,7 +76,11 @@ class SchedulePeer implements RustLibApi {
 }
 
 void main() {
-  Future<void> show(WidgetTester tester, SchedulePeer peer) async {
+  Future<void> show(
+    WidgetTester tester,
+    SchedulePeer peer, {
+    bool connected = true,
+  }) async {
     RustLib.initMock(api: peer);
     addTearDown(RustLib.dispose);
     await tester.pumpWidget(
@@ -99,12 +108,14 @@ void main() {
                 enabled: true,
                 revision: '2',
               ),
-              model: const ModelConnectionView(
-                modelId: 'model',
-                displayName: 'Model',
-                contextTokens: 4096,
-                verification: 'test',
-              ),
+              model: connected
+                  ? const ModelConnectionView(
+                      modelId: 'model',
+                      displayName: 'Model',
+                      contextTokens: 4096,
+                      verification: 'test',
+                    )
+                  : null,
               openRun: (id) async {},
             ),
           ),
@@ -161,6 +172,28 @@ void main() {
       expect(find.text('查看结果'), findsNothing);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'an offline workspace restores a retained occurrence without a tick or disclosure of prompt text',
+    (tester) async {
+      const receipt = LocalSummaryReceipt(
+        occurrenceId: 'record',
+        scheduledUtc: '2026-01-20T09:00:00Z',
+        runId: 'old-summary',
+      );
+      final peer = SchedulePeer()
+        ..rows = [row('prior', activation: 'active', latest: receipt)];
+      await show(tester, peer, connected: false);
+      expect(find.textContaining('2026-01-20T09:00:00Z'), findsOneWidget);
+      expect(find.text('查看会话'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 15));
+      expect(peer.calls, isEmpty);
+      peer.rows = [];
+      await tester.tap(find.text('刷新定时任务'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看会话'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

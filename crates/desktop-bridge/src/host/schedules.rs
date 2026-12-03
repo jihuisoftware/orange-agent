@@ -56,9 +56,23 @@ pub(crate) async fn list(
             .journal
             .local_schedule_inventory(LOCAL_OWNER, &workspace.workspace_id, &grant)
             .map_err(runs::engine_error)?;
-        Ok(rows
-            .into_iter()
-            .map(|r| LocalSummaryRow {
+        let mut summaries = Vec::with_capacity(rows.len());
+        for r in rows {
+            let latest = if let Some(id) = &r.activation_id {
+                h.journal
+                    .latest_local_occurrence(LOCAL_OWNER, &r.schedule_id, id)
+                    .map_err(runs::engine_error)?
+                    .map(|o| LocalSummaryReceipt {
+                        occurrence_id: o.occurrence_id,
+                        scheduled_utc: o.scheduled_utc,
+                        run_id: o.run_id,
+                        skip_reason: o.skip_reason,
+                    })
+            } else {
+                None
+            };
+            summaries.push(LocalSummaryRow {
+                latest,
                 schedule_id: r.schedule_id,
                 grant_id: r.grant_id,
                 activation_id: r.activation_id,
@@ -69,8 +83,12 @@ pub(crate) async fn list(
                 interval_minutes: r.rule.every_minutes,
                 expires_unix: r.expires_unix,
                 model_id: r.model_version,
-            })
-            .collect())
+            });
+        }
+        if grant.is_revoked() {
+            return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
+        }
+        Ok(summaries)
     })
     .await
 }

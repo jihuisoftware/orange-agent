@@ -13,7 +13,10 @@ def main():
     cli.add_argument("--server-repo",type=Path,required=True)
     cli.add_argument("--model-runtime-root",type=Path,required=True)
     cli.add_argument("--schedule-ui",action="store_true",help="Include restored foreground scheduled summaries")
-    args=cli.parse_args();server=args.server_repo.resolve(strict=True)
+    cli.add_argument("--summary-only",action="store_true")
+    args=cli.parse_args()
+    if args.summary_only and args.schedule_ui:cli.error("Choose a combined or standalone acceptance")
+    server=args.server_repo.resolve(strict=True)
     lock=json.loads((ROOT/"config/runtime.lock.json").read_bytes())
     raw=subprocess.check_output(["git","show",lock["origin_commit"]+":config/local-model.lock.json"],cwd=server)
     model=json.loads(raw)["model"]
@@ -23,5 +26,5 @@ def main():
     sys.path.insert(0,str(server/"scripts"))
     from local_test_model_memory import weight_slot
     with weight_slot(weight,model):
-        subprocess.run([sys.executable,"scripts/check-managed-model.py","--model",weight,"--checkpoint-ui",*(["--schedule-ui"] if args.schedule_ui else [])],cwd=ROOT,check=True)
+        subprocess.run([sys.executable,"scripts/check-managed-model.py","--model",weight,*(["--summary-only"] if args.summary_only else ["--checkpoint-ui"]),*(["--schedule-ui"] if args.schedule_ui else [])],cwd=ROOT,check=True)
 if __name__=="__main__":main()
