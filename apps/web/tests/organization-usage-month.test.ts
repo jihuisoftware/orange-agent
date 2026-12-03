@@ -15,3 +15,14 @@ it('rejects incorrect organization, month, incomplete counts and unexpected fina
  const fetcher=vi.fn<typeof fetch>();await expect(new TeamClient(fetcher).computeUsageMonth('test-team','2025-13',token)).rejects.toThrow();
  expect(fetcher).not.toHaveBeenCalled();
 });
+it('binds the live cap and its consumed amount to one UTC month and organization',async()=>{
+ const active={organization_id:'test-team',period:'2024-12',version:'1',limit_microcredits:'200',consumed_microcredits:'50'};
+ const client=(v:unknown)=>new TeamClient(async()=>new Response(JSON.stringify(v)));
+ expect(await client(active).periodCap('test-team','2024-12',token)).toEqual(active);
+ const absent={...active,version:'0',limit_microcredits:null,consumed_microcredits:null};
+ expect(await client(absent).periodCap('test-team','2024-12',token)).toEqual(absent);
+ for(const wrong of [{period:'2025-01'},{organization_id:'elsewhere'},{version:'0'},{consumed_microcredits:null},
+    {consumed_microcredits:'201'},{limit_microcredits:'9223372036854775808'}]){
+   await expect(client({...active,...wrong}).periodCap('test-team','2024-12',token)).rejects.toThrow();
+ }
+});

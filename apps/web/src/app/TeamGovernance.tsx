@@ -14,7 +14,7 @@ const amount=(v:string)=>/^(0|[1-9][0-9]{0,18})$/.test(v)&&BigInt(v)<=9223372036
 function errorLabel(e:unknown){
   if(e instanceof ApiFailure){
     if(e.status===0||e.status>=500||e.status>=200&&e.status<300)return '尚未确认本次操作，请核对后以原编号重试。';
-    const known:Record<string,string>={TEAM_BUDGET_EXCEEDED:'团队总上限不足，请核对已分配额度。',TEAM_BUDGET_NOT_CONFIGURED:'请先由所有者设置团队预算上限。',BUDGET_ALREADY_COMMITTED:'额度低于已消费及冻结之和。',VERSION_CONFLICT:'团队资料已经变更，请依据最新资料重试。',LAST_OWNER_REQUIRED:'团队需要保留一位所有者。',CAPACITY_EXCEEDED:'团队成员数已达到上限。',FORBIDDEN:'当前身份无权执行这项操作。'};
+    const known:Record<string,string>={PERIOD_LIMIT_BELOW_USAGE:'已有消费与冻结超过所填上限。',PERIOD_CLOSED:'该 UTC 月份已经结束。',TEAM_BUDGET_EXCEEDED:'团队总上限不足，请核对已分配额度。',TEAM_BUDGET_NOT_CONFIGURED:'请先由所有者设置团队预算上限。',BUDGET_ALREADY_COMMITTED:'额度低于已消费及冻结之和。',VERSION_CONFLICT:'团队资料已经变更，请依据最新资料重试。',LAST_OWNER_REQUIRED:'团队需要保留一位所有者。',CAPACITY_EXCEEDED:'团队成员数已达到上限。',FORBIDDEN:'当前身份无权执行这项操作。'};
     return known[e.code]??'服务端已拒绝本次团队操作。';
   }return '尚未确认本次操作，可用原编号重试。';
 }
@@ -93,7 +93,7 @@ function Team({org,session}:{org:string;session:UserSession}){
         <Button disabled={w.disabled||!editable.some(m=>m.user_id===member)} onClick={()=>void w.submit({op:'change',org,key:crypto.randomUUID(),body:{user_id:member,role:newRole==='remove'?null:newRole,expected_policy_version:roster.policy_version}})}>确认成员变更</Button></details></>:<p>正在核对成员权限。</p>}
       {!sent.error&&sent.data?.data.map(i=><p key={i.invitation_id}>{i.recipient_id} · {labels[i.role]} · {({pending:'待领取',accepted:'已接受',declined:'已拒绝',expired:'已过期',revoked:'已撤回'})[i.state]} {i.state==='pending'&&authorizedRoles.includes(i.role)&&<Button disabled={w.disabled} onClick={()=>void w.submit({op:'revoke',org,key:i.invitation_id,target:i.invitation_id,body:{}})}>撤回邀请</Button>}</p>)}
       <Pages pages={ip} set={setIp} next={sent.data?.next_cursor}/></Card>}
-    {(managed||me.role==='billing')&&<TeamComputeUsage key={session.session_id+':'+org} org={org} sessionId={session.session_id}/>}
+    {(managed||me.role==='billing')&&<TeamComputeUsage key={session.session_id+':'+org} org={org} sessionId={session.session_id} manager={managed} isOwner={me.role==='owner'} ceiling={protectedPolicy?.owner_ceiling??null} submit={w.submit} disabled={w.disabled}/>}
     {(managed||me.role==='billing')&&<Card title="团队硬预算">{protectedPolicy?<><p>当前硬上限 {protectedPolicy.hard_limit??'未设置'} · 已分配 {protectedPolicy.allocated} 微积分</p>
       {managed&&<><label>生效硬上限（微积分）<Input value={hard} onChange={e=>setHard(e.target.value)}/></label>
         {me.role==='owner'&&<label>所有者允许的最高上限（微积分）<Input value={ceiling} onChange={e=>setCeiling(e.target.value)} placeholder={protectedPolicy.owner_ceiling??''}/></label>}
