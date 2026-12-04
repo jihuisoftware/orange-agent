@@ -71,7 +71,12 @@ def main():
     cli.add_argument("--asset-root",type=Path,default=ROOT/".local",help="Existing version-locked local model caches")
     cli.add_argument("--capabilities-only",action="store_true",help="Check reference profiles and their HTTP permissions without accessing any model cache")
     cli.add_argument("--node",type=Path,default=shutil.which("node"))
+    cli.add_argument("--web-repo",type=Path)
+    cli.add_argument("--npm-cache",type=Path)
+    cli.add_argument("--static-site",type=Path)
+    cli.add_argument("--static-index-sha256")
     args=cli.parse_args()
+    if (args.npm_cache or args.static_site or args.static_index_sha256) and not args.web_repo:cli.error("An explicit Web repository is required")
     subprocess.run([sys.executable,ROOT/"scripts/generate-model-manifests.py"],cwd=ROOT,check=True)
     programs=build()
     tool=programs/"orange-model-manifest"
@@ -116,7 +121,8 @@ def main():
     permitted=output("validate",data=json.dumps(external).encode())
     require(permitted["manifest"]==external,"Immutable OCI descriptor rejected")
     private=args.environment.resolve()
-    with database(private/"database-url","orange_model_spec_") as (_,url):
+    from model_capability_browser_acceptance import prepare
+    with prepare(args) as browser, database(private/"database-url","orange_model_spec_") as (_,url):
         parsed=urlsplit(url)
         pg=dict(os.environ,PGHOST=parsed.hostname,PGPORT=str(parsed.port or 5432),PGUSER=unquote(parsed.username),PGPASSWORD=unquote(parsed.password),PGDATABASE=parsed.path[1:])
         psql=shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
@@ -147,7 +153,9 @@ def main():
                 http("/qwen-local-test-v1/capabilities",401,False);http("/absent/capabilities",401,False)
                 for version,r in capabilities.items():require(http("/"+version+"/capabilities",200)==r,"HTTP capability differs from locked CLI")
                 http("/absent/capabilities",404);http("/qwen-local-test-v1/capabilities?token=other",422);http("/qwen-local-test-v1/capabilities",405,method="POST")
-            sql(f"UPDATE user_sessions SET revoked=true WHERE session_id='{sid}'")
+            def revoke():sql(f"UPDATE user_sessions SET revoked=true WHERE session_id='{sid}'")
+            if browser:profile_facts["browser"]=browser(origin,token,capabilities,revoke)
+            else:revoke()
             http("/qwen-local-test-v1",401)
             if args.capabilities_only:http("/qwen-local-test-v1/capabilities",401)
             require(sql(counts)==before,"Manifest inspection changed admission, quote or Job state")
