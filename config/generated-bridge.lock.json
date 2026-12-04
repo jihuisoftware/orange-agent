@@ -9,7 +9,7 @@
     "crates/desktop-bridge/Cargo.toml": "56ac1498b27b6007540fb2f88918bd959bbaf826b3a3438b2abc8612bf455ee1",
     "crates/desktop-bridge/rust-toolchain.toml": "3855acb0e4bf2e1d78cd8c4a5223d3f628e0a6f193de415a7a5ef94daae953c1",
     "crates/desktop-bridge/src/lib.rs": "8a5b5974984b34364f44ef94da46d1ccd87fe900056715286c706281e4710b9c",
-    "crates/desktop-bridge/src/host.rs": "e394b549f2c21147ea1af7d5493bb53c1e47cb27db87a76b9fd8c974ec8797a6",
+    "crates/desktop-bridge/src/host.rs": "5a060056aeae8e61d5815fe830ca2e22a4d55f8457dcddf90386e6bfb0540568",
     "crates/desktop-bridge/src/actor.rs": "7e30ac11514511be93132e0cd39038fa2511f4707a72ea50f64e4bc4a3b33218",
     "crates/desktop-bridge/src/host/runs.rs": "d7f8c50b783cc1166a1f70fd5ffced99626b3e654bdc5c8c301f858348348f56",
     "crates/desktop-bridge/src/api/mod.rs": "77e23dab97a487b0c716b433f2ba34d237dd865a2b31c7c9ce29d8e8d9dd2629",
