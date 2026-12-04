@@ -1093,7 +1093,20 @@ void main() {
           ),
           'alpha.txt\nbeta.txt',
         );
-        await tester.tap(find.text('开始引用'));
+        await tester.pumpAndSettle();
+        final submitQuote = find.widgetWithText(FilledButton, '开始引用');
+        expect(
+          tester.widget<FilledButton>(submitQuote).onPressed,
+          isNotNull,
+          reason: 'valid ordered paths enable the explicit dialog action',
+        );
+        await tester.ensureVisible(submitQuote);
+        await tester.tap(submitQuote);
+        await until(
+          tester,
+          () => find.byType(AlertDialog).evaluate().isEmpty,
+          handle: host.handle,
+        );
         final quoteController = tester
             .widget<AgentPanel>(find.byType(AgentPanel))
             .controller;
