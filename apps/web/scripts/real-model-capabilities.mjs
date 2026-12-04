@@ -31,6 +31,9 @@ try{
   const observations=[];
   for(const [id,record] of Object.entries(f.receipts)){
     await select.selectOption(id);
+    await expect(checked.getByText(record.capability_sha256,{exact:true})).toBeAttached();
+    const details=checked.locator('details');
+    if(!await details.evaluate(el=>el.open))await details.locator('summary').click();
     await expect(checked.getByText(record.capability_sha256,{exact:true})).toBeVisible();
     const rows=checked.getByRole('row');
     await expect(rows).toHaveCount(record.descriptor.protocols.length+1);
