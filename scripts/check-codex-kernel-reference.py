@@ -30,16 +30,22 @@ def main():
     with tempfile.TemporaryDirectory(dir=private) as tmp,tarfile.open(a.archive) as archive:
         package=json.load(archive.extractfile("package/package.json"))
         if package["version"]!="0.173.0-linux-arm64":raise ValueError("Unexpected platform package")
-        choices=[m for m in archive if m.isfile() and m.name.endswith("/codex/codex")]
-        if len(choices)!=1:raise ValueError("Expected one release binary")
-        binary=Path(tmp)/"codex"
-        with archive.extractfile(choices[0]) as src,binary.open("xb") as dest:shutil.copyfileobj(src,dest)
-        os.chmod(binary,0o555)
+        directory="package/vendor/aarch64-unknown-linux-musl/"
+        release=Path(tmp)/"dist";release.mkdir()
+        for member in archive.getmembers():
+            if not member.name.startswith(directory):continue
+            relative=Path(member.name.removeprefix(directory))
+            if not member.isfile() or relative.is_absolute() or ".." in relative.parts:
+                raise ValueError("Unexpected member in the fixed distribution")
+            file=release/relative;file.parent.mkdir(parents=True,exist_ok=True)
+            with archive.extractfile(member) as src,file.open("xb") as dest:shutil.copyfileobj(src,dest)
+            os.chmod(file,0o555 if member.mode & 0o111 else 0o444)
+        binary=release/"bin/codex"
         with binary.open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()
         entry=ROOT/"scripts/fixtures/kernel-references/codex_catalogue.py"
         args=[*docker,"run","--rm","--pull=never","--platform","linux/arm64","--network","none","--read-only","--cap-drop","ALL",
               "--security-opt","no-new-privileges","--pids-limit","128","--memory","768m","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777,size=96m",
-              "--tmpfs","/root:rw,nosuid,nodev,mode=0700,size=64m","--mount",f"type=bind,source={binary},target=/opt/codex-ref,readonly",
+              "--tmpfs","/root:rw,nosuid,nodev,mode=0700,size=64m","--mount",f"type=bind,source={release},target=/opt/reference-dist,readonly",
               "--mount",f"type=bind,source={entry},target=/opt/reference.py,readonly","--entrypoint","python3",image,"-B","/opt/reference.py"]
         run=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180);print(run.stdout,flush=True);run.check_returncode()
         observed=json.loads(run.stdout.splitlines()[-1])
