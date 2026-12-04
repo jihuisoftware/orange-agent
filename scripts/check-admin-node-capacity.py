@@ -45,6 +45,9 @@ def main():
         reserve_origins(43112);subprocess.run([sys.executable,admin/"scripts/local-tls.py"],cwd=admin,check=True)
         for name,path in (("admin.schema.json","contracts/json-schema/admin.schema.json"),("admin.openapi.json","contracts/openapi/admin.v1.json")):
             assert json.loads((admin/"docs/contracts"/name).read_bytes())==json.loads((ROOT/path).read_bytes())
+    from worker_fixture_build import prepare_admin_capacity
+    prepared=prepare_admin_capacity(ROOT)
+    print(json.dumps(prepared),flush=True)
     with ExitStack() as stack:
         programs=stack.enter_context(binaries(args.bin_directory));_,url=stack.enter_context(database(private/"database-url","orange_node_capacity_"))
         storage=Path(stack.enter_context(tempfile.TemporaryDirectory()));d=urlsplit(url)
@@ -140,6 +143,15 @@ def main():
         assert rc==0 and "1 passed; 0 failed" in raw and "node_capacity_observed: lost_assignment=unknown streaming_outputs=1 recovered_outputs=0" in raw
         assert read(busy,"region","jp",auth)["output_writers"]=="0"
         if args.govern_output:case.after_release()
+        if args.govern_output:
+            expired=PolicyCase(api,json.loads(cfg.read_bytes())["admin_origin"],busy,sql,principal,grant,request)
+            # Start with a valid, scoped maker. Age only this separate fixture session to exercise the actual guard.
+            draft=expired.draft({"mode":"inherit"})
+            count=sql("SELECT count(*) FROM admin_actions")
+            sql(f"UPDATE admin_sessions SET auth_time=auth_time-901 WHERE principal_id='{expired.maker}'")
+            rejection=expired.call("POST","/admin/v1/actions",expired.mh,draft,str(uuid.uuid4()),status=403)
+            assert rejection["code"]=="STEP_UP_REQUIRED" and sql("SELECT count(*) FROM admin_actions")==count
+            print(json.dumps({"expired_step_up_denied":True,"new_admin_actions_after_denial":0,"separate_test_maker":True}),flush=True)
         if args.admin_repo:
             index=hashlib.sha256((site/"index.html").read_bytes()).hexdigest();blog=storage/"browser.log"
             fixture=dict(api=api,origin="https://127.0.0.1:43112",site=str(site),index=index,node=lost,cookie=foreign["Cookie"],ready=str(storage/"browsed"))

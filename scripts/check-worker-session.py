@@ -5,6 +5,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from worker_fixture_build import CAPACITY_FEATURE,worker_tests,worker_gateway
 import secrets
 import shutil
 import subprocess
@@ -87,7 +88,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     elif environment.get('ORANGE_BUDGET_CLOSURE_TEST'):
         features='budget-closure-tests'
     elif environment.get('ORANGE_ADMIN_NODE_CAPACITY_TEST'):
-        features='admin-node-capacity-tests'
+        features=CAPACITY_FEATURE
     elif environment.get('ORANGE_SCOPED_OUTPUT_TEST'):
         features='scoped-upload-tests'
     elif environment.get('ORANGE_OWNED_ATTEMPTS_TEST'):
@@ -102,7 +103,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         features='transcription-observation-tests'
     if environment.get("ORANGE_JOB_REVISION_BROWSER_TEST"): features="job-revision-browser-tests"
     if environment.get('ORANGE_SUBMIT_CRASH_TEST'):features='submit-crash-tests'
-    command=[str(cargo),'test','-p','orange-control-plane','--features',features,'--test','worker_sessions','--locked']
+    command=worker_tests(cargo,features)
     historical_only=environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY")
     if historical_only:
         cases={"50":("ORANGE_TRANSCRIPTION_OBSERVATION_TESTS","transcription_observation::populated_schema_50_keeps_its_live_worker_and_does_not_invent_observations"),
@@ -194,7 +195,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
             code=process.wait()
         if code:raise SystemExit(code)
         if not passed:raise SystemExit('No actual selected Worker tests passed; refusing an empty-filter success')
-    subprocess.run([str(cargo),'build','-p','orange-control-plane','--bin','orange-worker-gateway','--locked'],cwd=ROOT,env=environment,check=True)
+    subprocess.run(worker_gateway(cargo),cwd=ROOT,env=environment,check=True)
 if environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY"):print("PASS real historical gateway control session across migration from schema "+historical_only)
 elif environment.get('ORANGE_BUYER_DISPATCH_TEST'):print('PASS revoked buyer authority, tenant queue isolation and restoration on mTLS')
 elif environment.get('ORANGE_MODEL_EXECUTION_LIMIT_TEST'):print('PASS actual model concurrency authority, legacy subjects and migration')
