@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory(dir=dest,prefix=".verify-") as tmp:
     record={"archive":published.name,"sha256":digest,"bytes":len(data),"source":commit,"target":"static-"+app.name,
             "identical_archives":2,"clean_offline_npm_installs":2,"server_contract_source":manifest["server_contract_source"],
             "files":len(manifest["sha256"]),"smoke":smoke}
-    contract_sources=json.loads((ROOT/"docs/contracts/snapshot.json").read_bytes())
+    contract_sources=json.loads(subprocess.check_output(["git","show",commit+":docs/contracts/snapshot.json"],cwd=ROOT))
     record["server_contract_sources"]=sorted({contract_sources["source_commit"],*(item.get("source_commit",contract_sources["source_commit"]) for item in contract_sources["files"].values())})
     published.with_suffix(".json").write_text(json.dumps(record,indent=2)+"\n")
     print(json.dumps(record))
