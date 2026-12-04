@@ -17,7 +17,7 @@ def main():
     p.add_argument("--environment",type=Path,default=ROOT/".local")
     p.add_argument("--npm-cache",type=Path)
     p.add_argument("--live-team",action="store_true")
-    a=p.parse_args();web=a.web_repo.resolve(strict=True);env_root=a.environment.resolve(strict=True)
+    a=p.parse_args();web=a.web_repo.resolve(strict=True)
     commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=web,text=True).strip()
     npm=(a.npm_cache or web/".local/npm-cache").resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="unbuilt-compute-source-") as raw:
@@ -29,7 +29,7 @@ def main():
         command=[sys.executable,ROOT/"scripts/check-web-compute.py","--web-repo",src,"--npm-cache",npm]
         env=dict(os.environ)
         if a.live_team:
-            runtime=env_root/"model-runtime";model=json.loads((ROOT/"config/local-model.lock.json").read_bytes())["model"]
+            env_root=a.environment.resolve(strict=True);runtime=env_root/"model-runtime";model=json.loads((ROOT/"config/local-model.lock.json").read_bytes())["model"]
             assert model["sha256"]=="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
             env.update(ORANGE_TEST_MODEL_RUNTIME_ROOT=str(runtime),ORANGE_TEST_USER_CONFIG_FILE=str(env_root/"identity/user-config.json"),
                        ORANGE_TEST_OIDC_CONFIG_FILE=str(env_root/"identity/admin-config.json"))

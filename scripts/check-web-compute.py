@@ -27,6 +27,7 @@ parser.add_argument("--admission-backoff",action="store_true",help="Require an a
 parser.add_argument("--npm-cache",type=Path,help="Override the offline npm cache for the explicitly selected Web source")
 parser.add_argument("--prepare-web-only",action="store_true",help="Build and verify only the private Web site, without starting a model or database")
 args=parser.parse_args()
+if args.prepare_web_only and any((args.team_text,args.admission_backoff,args.privacy_capture,args.installed_platform_bin)):parser.error("Choose build-only or a live compute check")
 if args.observe_text_latency and not args.privacy_capture:parser.error("--observe-text-latency requires --privacy-capture")
 if args.installed_platform_bin and not args.privacy_capture:parser.error("Use the installed platform option with --privacy-capture")
 port=int(os.environ.get('ORANGE_WEB_COMPUTE_QA_PORT','43127'))

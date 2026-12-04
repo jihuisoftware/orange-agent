@@ -11,3 +11,5 @@ Cargo特性`web-compute-tests`明确启用浏览器组合用例，默认Worker/�
 这是CPU开发链路证据，不能替代Windows/GPU、多区域、企业试点、真实支付或完整Web Agent认证。当前客户端未知提交的确定性撤回仍未完成；对应状态必须保持待核对。
 
 正式源码组合验收、web-compute-tests严格Clippy与全部关联回归通过，WEB-MODEL-REAL-001已单独记DONE。首次浏览器结果超时已只读核对数据库，后端实际succeeded/settled/closed；客户端专用MIME适配修复后重新通过，未改账本或重跑原任务。
+
+Web 算力验收会从明确选定的 Web 源码复制锁文件、应用源码与对应契约，在私有临时目录执行离线 npm 安装和构建。源仓库无需预先生成 `dist`。测试驱动和本机 TLS 夹具也留在临时目录。可用 `python3.12 scripts/check-clean-web-compute.py --web-repo <Web检出> --environment <已有开发环境> --live-team` 验证空构建目录上的完整团队算力路径；省略 `--live-team` 只核对干净源码构建。
