@@ -144,6 +144,27 @@ pub(super) async fn exercise(handle: &str, parent: &Path) {
     let h = handle.to_owned();
     let active = tokio::spawn(async move { step(&h, &run).await });
     bounded(waiting.started.notified()).await;
+    let enqueue = json!({"type":"queue_input","target":target,"input_id":"mid-model","text":"new user instruction"});
+    let receipt = bounded(wire(handle, Some(&scope), enqueue.clone())).await;
+    assert_eq!(receipt["receipt"]["state"], "queued");
+    assert_eq!(
+        bounded(wire(handle, Some(&scope), enqueue.clone())).await,
+        receipt
+    );
+    assert_eq!(
+        bounded(wire(handle, Some(&stale), enqueue.clone())).await["code"],
+        "forbidden"
+    );
+    let mut wrong_thread = enqueue.clone();
+    wrong_thread["target"]["thread_id"] = "thread:alpha".into();
+    assert_eq!(
+        bounded(wire(handle, Some(&scope), wrong_thread)).await["code"],
+        "forbidden"
+    );
+    assert!(
+        !active.is_finished(),
+        "in-flight model must stay active during durable user input"
+    );
     let wrong = wire(
         handle,
         None,
@@ -161,5 +182,20 @@ pub(super) async fn exercise(handle: &str, parent: &Path) {
     assert_eq!(wrong["code"], "forbidden");
     assert_eq!(right["phase"], "cancelled");
     let _ = bounded(active).await.expect("waiting task terminated");
+    let receipt = wire(
+        handle,
+        Some(&scope),
+        json!({"type":"input_status","target":target,"input_id":"mid-model"}),
+    )
+    .await;
+    assert_eq!(receipt["receipt"]["state"], "discarded");
+    assert_eq!(receipt["receipt"]["terminal_phase"], "cancelled");
+    let control = wire(
+        handle,
+        Some(&scope),
+        json!({"type":"run_control","target":target}),
+    )
+    .await;
+    assert_eq!(control["snapshot"]["queued_inputs"], 0);
     assert_eq!(waiting.calls.load(Ordering::SeqCst), 1);
 }

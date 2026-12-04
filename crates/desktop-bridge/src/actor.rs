@@ -83,6 +83,7 @@ impl CreationSignal {
     }
 }
 pub(crate) struct RunSignal {
+    pub input: Option<Arc<orange_agent_runtime::engine::input_queue::InputSender>>,
     pub thread_id: orange_protocol::agent_host::ThreadId,
     pub memories: Vec<orange_agent_runtime::memory::MemoryGrant>,
     pub creation_id: Option<String>,
@@ -493,6 +494,40 @@ where
         return Err(failure("STALE_HOST_HANDLE"));
     }
     result?
+}
+/// Return an already-issued sender without waiting for the model's actor turn.
+pub(crate) fn session_input(
+    handle: &str,
+    scope: &crate::api::host::HostWorkspaceRef,
+    target: &orange_protocol::agent_host::RunRef,
+) -> Result<Option<Arc<orange_agent_runtime::engine::input_queue::InputSender>>, BridgeError> {
+    let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+    let session = registry
+        .as_ref()
+        .filter(|s| s.view.handle == handle && !s.closed.load(Ordering::Acquire))
+        .ok_or_else(|| failure("STALE_HOST_HANDLE"))?;
+    let signals = session
+        .signals
+        .lock()
+        .map_err(|_| failure("HOST_INTERNAL"))?;
+    let ws = signals.workspaces.get(&scope.workspace_id).filter(|w| {
+        w.version == scope.permission_version
+            && w.session_token == scope.session_token
+            && !w.grant.is_revoked()
+    });
+    if ws.is_none() {
+        return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
+    }
+    let Some(run) = signals.runs.get(target.run_id.as_str()) else {
+        return Ok(None);
+    };
+    if run.thread_id != target.thread_id
+        || run.workspace != scope.workspace_id
+        || run.grant.is_revoked()
+    {
+        return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
+    }
+    Ok(run.input.clone())
 }
 pub(crate) fn signal_cancel(handle: &str, run: &str) -> Result<(), BridgeError> {
     signal_thread_cancel(handle, run, None)

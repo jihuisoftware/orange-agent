@@ -344,6 +344,20 @@ impl HostRegistry {
             .get(run)
             .ok_or_else(|| failure("RUN_CONTEXT_UNAVAILABLE"))?
             .clone();
+        let memories = host
+            .task_memory
+            .get(run)
+            .map(|task| task.grants())
+            .unwrap_or_default();
+        {
+            let mut live = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+            if let Some(control) = live.runs.get_mut(run) {
+                control.memories = memories;
+                return Ok((workspace, config, grant, control.cancel.subscribe()));
+            }
+        }
+        // The cancellation and withdrawal paths also take the signal lock.
+        // Perform SQLite reads and open the single input channel before taking it again.
         let creation_id = host
             .journal
             .agent_creation_requirement(LOCAL_OWNER, run)
@@ -355,13 +369,26 @@ impl HostRegistry {
             .map_err(engine_error)?
             .map(|r| r.consent_id);
         let target = super::kernel::locate(&mut host.journal, &grant, run)?;
-        let mut signals = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
-        let control = signals
+        let input = if target.thread_id.as_str().starts_with("thread:") {
+            Some(Arc::new(
+                host.journal
+                    .input_sender(LOCAL_OWNER, &target, &grant)
+                    .map_err(|_| failure("RUN_CONTEXT_UNAVAILABLE"))?,
+            ))
+        } else {
+            None
+        };
+        let mut live = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+        if grant.is_revoked() {
+            return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
+        }
+        let control = live
             .runs
             .entry(run.into())
             .or_insert_with(|| crate::actor::RunSignal {
-                memories: Vec::new(),
                 thread_id: target.thread_id,
+                input,
+                memories,
                 workspace: workspace.clone(),
                 creation_id,
                 editing_id,
@@ -370,11 +397,6 @@ impl HostRegistry {
                 cancel: watch::channel(false).0,
                 grant: grant.clone(),
             });
-        control.memories = host
-            .task_memory
-            .get(run)
-            .map(|task| task.grants())
-            .unwrap_or_default();
         Ok((workspace, config, grant, control.cancel.subscribe()))
     }
     pub(super) async fn connect_model(

@@ -1,0 +1,974 @@
+use super::*;
+use orange_protocol::agent_host::{
+    Command, EventClass, HostCode, HostPhase, HostRequest, OperationId, Outcome, RunId, RunRef,
+    ThreadId,
+};
+fn thread(name: &str) -> ThreadId {
+    ThreadId::try_from(format!("thread:{name}")).expect("explicit thread")
+}
+fn target(t: &ThreadId, id: &str) -> RunRef {
+    RunRef {
+        thread_id: t.clone(),
+        run_id: RunId::try_from(id.to_owned()).expect("run identifier"),
+    }
+}
+fn command(c: Command) -> HostRequest {
+    HostRequest {
+        schema_version: 1,
+        command: c,
+    }
+}
+fn create(j: &mut Journal, cfg: &RunConfig, t: &ThreadId) {
+    j.host_request(
+        &cfg.owner,
+        Some(cfg),
+        None,
+        &command(Command::CreateThread {
+            thread_id: t.clone(),
+        }),
+    )
+    .expect("create named thread");
+}
+fn start(j: &mut Journal, cfg: &RunConfig, g: &WorkspaceGrant, r: &RunRef) {
+    let outcome = j
+        .host_request(
+            &cfg.owner,
+            Some(cfg),
+            Some(g),
+            &command(Command::StartRun {
+                target: r.clone(),
+                instruction: "Read note.txt".into(),
+            }),
+        )
+        .expect("bound Run");
+    assert!(matches!(
+        outcome,
+        Outcome::RunReceipt {
+            phase: HostPhase::Ready,
+            ..
+        }
+    ));
+}
+#[tokio::test]
+async fn reviewed_tool_is_bound_to_thread_run_step_invocation_arguments_environment_and_policy() {
+    let f = Fixture::new();
+    let mut j = f.open();
+    let a = thread("one");
+    let b = thread("two");
+    create(&mut j, &f.config, &a);
+    create(&mut j, &f.config, &b);
+    create(&mut j, &f.config, &a);
+    let r = target(&a, &f.config.run_id);
+    start(&mut j, &f.config, &f.grant, &r);
+    start(&mut j, &f.config, &f.grant, &r);
+    let second = RunConfig {
+        run_id: "second".into(),
+        ..f.config.clone()
+    };
+    let s = target(&a, "second");
+    start(&mut j, &second, &f.grant, &s);
+    let other = RunConfig {
+        run_id: "third".into(),
+        ..f.config.clone()
+    };
+    let foreign = target(&b, "third");
+    start(&mut j, &other, &f.grant, &foreign);
+    let different = target(&b, &f.config.run_id);
+    assert!(matches!(
+        j.host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &command(Command::StartRun {
+                target: different.clone(),
+                instruction: "Read note.txt".into()
+            })
+        ),
+        Err(HostCode::Conflict)
+    ));
+    let model = ScriptedModel::new(vec![
+        tools(vec![call("c", "read_file", json!({"path":"note.txt"}))]),
+        final_response(),
+    ]);
+    let (_stop, rx) = watch::channel(false);
+    let pending = j
+        .advance_agent("alice", &f.config.run_id, &f.grant, &model, rx.clone())
+        .await
+        .expect("model proposed one file read");
+    let op = OperationId::try_from(pending.pending[0].operation_id.clone())
+        .expect("actual durable operation");
+    let review = j
+        .host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &command(Command::ReviewTool {
+                target: r.clone(),
+                operation_id: op,
+            }),
+        )
+        .expect("read the actual proposal");
+    let Outcome::ToolReview { binding, arguments } = review else {
+        panic!("tool review required")
+    };
+    assert_eq!(binding.tool_name, "read_file");
+    assert_eq!(arguments["path"], "note.txt");
+    let expiry = (f.config.deadline_unix - 1).to_string();
+    let approve = |binding| {
+        command(Command::ApproveTool {
+            binding,
+            expires_unix: expiry.clone(),
+        })
+    };
+    for which in 0..8 {
+        let mut wrong = binding.clone();
+        match which {
+            0 => wrong.target = different.clone(),
+            1 => wrong.target = s.clone(),
+            2 => {
+                wrong.invocation_id = "different"
+                    .to_owned()
+                    .try_into()
+                    .expect("fixture invocation")
+            }
+            3 => {
+                wrong.step_id = format!("step-{}", "f".repeat(64))
+                    .try_into()
+                    .expect("fixture step")
+            }
+            4 => wrong.argument_sha256 = "d".repeat(64),
+            5 => wrong.environment = "elsewhere".into(),
+            6 => wrong.policy_id = "different".into(),
+            _ => wrong.tool_execution_sha256 = "c".repeat(64),
+        }
+        assert!(
+            j.host_request(
+                &f.config.owner,
+                Some(&f.config),
+                Some(&f.grant),
+                &approve(wrong)
+            )
+            .is_err(),
+            "altered binding {which}"
+        );
+    }
+    assert!(
+        j.host_request(
+            &other.owner,
+            Some(&other),
+            None,
+            &command(Command::CancelRun { target: different })
+        )
+        .is_err()
+    );
+    assert_eq!(
+        j.connection
+            .query_row("SELECT count(*) FROM approvals", [], |r| r.get::<_, i64>(0))
+            .expect("no cross-thread approval"),
+        0
+    );
+    j.host_request(
+        &f.config.owner,
+        Some(&f.config),
+        Some(&f.grant),
+        &approve(binding.clone()),
+    )
+    .expect("explicit matching approval");
+    j.host_request(
+        &f.config.owner,
+        Some(&f.config),
+        Some(&f.grant),
+        &approve(binding),
+    )
+    .expect("same approval receipt");
+    j.advance_agent("alice", &f.config.run_id, &f.grant, &model, rx.clone())
+        .await
+        .expect("one approved file read");
+    let done = j
+        .advance_agent("alice", &f.config.run_id, &f.grant, &model, rx)
+        .await
+        .expect("final response");
+    assert_eq!(done.phase, Phase::Completed);
+    assert_eq!(
+        j.connection
+            .query_row(
+                "SELECT count(*) FROM operations WHERE state='succeeded'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .expect("one read"),
+        1
+    );
+    let Outcome::Events { page } = j
+        .host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &command(Command::Reconnect {
+                target: r.clone(),
+                cursor: None,
+                limit: 100,
+            }),
+        )
+        .expect("replay linked steps")
+    else {
+        panic!("event page")
+    };
+    let model_events: Vec<_> = page
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.event_name.as_str(),
+                "model.dispatched" | "model.committed"
+            )
+        })
+        .collect();
+    assert_eq!(model_events.len(), 4);
+    for pair in model_events.chunks_exact(2) {
+        assert_eq!(pair[0].invocation_id, pair[1].invocation_id);
+        assert_eq!(pair[0].step_id, pair[1].step_id);
+        assert!(pair[0].step_id.is_some());
+    }
+    assert_ne!(model_events[0].step_id, model_events[2].step_id);
+    let stop = command(Command::CancelRun {
+        target: foreign.clone(),
+    });
+    for _ in 0..2 {
+        assert!(matches!(
+            j.host_request(&other.owner, Some(&other), None, &stop),
+            Ok(Outcome::CancellationRecorded {
+                phase: HostPhase::Cancelled,
+                ..
+            })
+        ))
+    }
+    assert_eq!(
+        j.connection
+            .query_row(
+                "SELECT count(*) FROM events WHERE run_id='third' AND kind='run.cancelled'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .expect("one cancel event"),
+        1
+    );
+}
+
+#[test]
+fn reconnect_cursor_is_scoped_freezes_the_page_and_skips_no_later_unknown_event() {
+    let f = Fixture::new();
+    let mut j = f.open();
+    f.start(&mut j);
+    let r = RunRef::legacy(f.config.run_id.clone().try_into().expect("legacy run"));
+    let cmd = |target: RunRef, cursor, limit| {
+        command(Command::Reconnect {
+            target,
+            cursor,
+            limit,
+        })
+    };
+    j.connection
+        .execute(
+            "INSERT INTO events(run_id,kind) VALUES(?,'future.observed')",
+            [r.run_id.as_str()],
+        )
+        .expect("future event");
+    let Outcome::Events { page: first } = j
+        .host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &cmd(r.clone(), None, 1),
+        )
+        .expect("first page")
+    else {
+        panic!("page")
+    };
+    let next = first.next_page.expect("existing second event");
+    j.connection
+        .execute(
+            "INSERT INTO events(run_id,kind) VALUES(?,'future.appended')",
+            [r.run_id.as_str()],
+        )
+        .expect("after anchor");
+    let Outcome::Events { page: fixed } = j
+        .host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &cmd(r.clone(), Some(next.clone()), 100),
+        )
+        .expect("bounded page")
+    else {
+        panic!("page")
+    };
+    assert!(fixed.next_page.is_none());
+    assert_eq!(
+        fixed.events.last().expect("anchored event").event_name,
+        "future.observed"
+    );
+    let Outcome::Events { page: resume } = j
+        .host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &cmd(r.clone(), Some(fixed.resume), 100),
+        )
+        .expect("reconnect")
+    else {
+        panic!("page")
+    };
+    assert_eq!(resume.events.len(), 1);
+    assert_eq!(resume.events[0].class, EventClass::Unrecognized);
+    assert_eq!(resume.events[0].event_name, "future.appended");
+    let mut bad = next.clone();
+    bad.target = target(&thread("other"), r.run_id.as_str());
+    assert!(matches!(
+        j.host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &cmd(r.clone(), Some(bad), 1)
+        ),
+        Err(HostCode::InvalidCursor)
+    ));
+    let mut bad = next;
+    bad.through = Some("9223372036854775807".into());
+    assert!(matches!(
+        j.host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &cmd(r.clone(), Some(bad), 1)
+        ),
+        Err(HostCode::InvalidCursor)
+    ));
+    f.grant.request_revoke();
+    assert!(matches!(
+        j.host_request(
+            &f.config.owner,
+            Some(&f.config),
+            Some(&f.grant),
+            &cmd(r, None, 1)
+        ),
+        Err(HostCode::Forbidden)
+    ));
+}
+
+#[test]
+fn published_wire_inputs_bind_cross_language_ids_and_distinguish_version_and_cursor_errors() {
+    use orange_protocol::agent_host::{HostReply, InvocationId};
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../contracts/fixtures/agent-host.v1.json"
+    ))
+    .expect("wire fixture");
+    let mut schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../contracts/json-schema/agent-host.v1.json"
+    ))
+    .expect("wire contract");
+    schema["$ref"] = "#/$defs/HostRequest".into();
+    let requests = jsonschema::validator_for(&schema).expect("request schema");
+    for v in fixture["valid"].as_array().expect("requests") {
+        assert!(requests.is_valid(v));
+        let typed = HostRequest::decode(&serde_json::to_vec(v).expect("request bytes"))
+            .expect("typed request");
+        assert_eq!(serde_json::to_value(typed).expect("wire roundtrip"), *v);
+    }
+    for v in fixture["rejected"].as_array().expect("negative requests") {
+        let code = HostRequest::decode(&serde_json::to_vec(&v["payload"]).expect("negative bytes"))
+            .expect_err("denied command");
+        assert_eq!(serde_json::to_value(code).expect("code"), v["code"]);
+    }
+    let request = HostRequest::decode(&serde_json::to_vec(&fixture["valid"][4]).expect("binding"))
+        .expect("approval");
+    let Command::ApproveTool { binding, .. } = request.command else {
+        panic!("approval")
+    };
+    let owner = fixture["owner"].as_str().expect("owner");
+    assert_eq!(
+        binding
+            .target
+            .operation_step(owner, &binding.invocation_id, &binding.operation_id)
+            .expect("operation step"),
+        binding.step_id
+    );
+    assert_eq!(
+        binding
+            .target
+            .model_step(
+                owner,
+                &InvocationId::try_from("inv-1".to_string()).expect("invocation")
+            )
+            .expect("model step")
+            .as_str(),
+        fixture["model_step"].as_str().expect("independent hash")
+    );
+    schema["$ref"] = "#/$defs/HostReply".into();
+    let replies = jsonschema::validator_for(&schema).expect("reply schema");
+    let mut data =
+        serde_json::to_value(HostReply::new(Outcome::ToolApproved { binding })).expect("reply");
+    assert!(replies.is_valid(&data));
+    data["result"]["dispatch_now"] = true.into();
+    assert!(!replies.is_valid(&data));
+}
+
+#[test]
+fn missing_new_model_identity_fails_before_boot_and_legacy_thread_attachment_is_immutable() {
+    let f = Fixture::new();
+    let mut j = f.open();
+    f.start(&mut j);
+    assert!(
+        j.connection
+            .execute(
+                "UPDATE agent_thread_runs SET thread_id='thread:different' WHERE run_id=?",
+                [&f.config.run_id]
+            )
+            .is_err()
+    );
+    assert!(
+        j.connection
+            .execute(
+                "UPDATE runs SET owner='other' WHERE run_id=?",
+                [&f.config.run_id]
+            )
+            .is_err()
+    );
+    let epoch = j
+        .connection
+        .query_row("SELECT epoch FROM runtime_host", [], |r| r.get::<_, i64>(0))
+        .expect("epoch");
+    j.connection
+        .execute(
+            "INSERT INTO events(run_id,kind) VALUES(?,'model.dispatched')",
+            [&f.config.run_id],
+        )
+        .expect("unlinked corrupt event fixture");
+    drop(j);
+    let path = f.private.path().join("journal.sqlite");
+    assert!(matches!(
+        Journal::open(&path),
+        Err(JournalError::UnsupportedVersion)
+    ));
+    let db = rusqlite::Connection::open(&path).expect("inspect rejected snapshot");
+    assert_eq!(
+        db.query_row("SELECT epoch FROM runtime_host", [], |r| r.get::<_, i64>(0))
+            .expect("no boot"),
+        epoch
+    );
+}
+
+#[test]
+fn kernel_locates_only_the_current_owners_authorized_run_across_active_and_closed_hosts() {
+    use crate::{
+        checkpoints::CheckpointReader,
+        kernel::{AgentKernel, HostContext},
+    };
+    let f = Fixture::new();
+    let mut journal = f.open();
+    let thread = thread("durable");
+    let r = target(&thread, &f.config.run_id);
+    create(&mut journal, &f.config, &thread);
+    start(&mut journal, &f.config, &f.grant, &r);
+    let locate = command(Command::LocateRun {
+        run_id: r.run_id.clone(),
+    });
+    let context = HostContext {
+        owner: &f.config.owner,
+        new_run: None,
+        workspace: Some(&f.grant),
+    };
+    let verify = |kernel: &mut dyn AgentKernel| {
+        assert!(
+            matches!(kernel.execute(context,&locate),Ok(Outcome::RunReceipt{target,phase:HostPhase::Ready}) if target==r)
+        );
+        assert_eq!(
+            kernel
+                .execute(
+                    HostContext {
+                        owner: "other",
+                        ..context
+                    },
+                    &locate
+                )
+                .expect_err("different owner"),
+            HostCode::Forbidden
+        );
+        assert_eq!(
+            kernel
+                .execute(
+                    HostContext {
+                        workspace: None,
+                        ..context
+                    },
+                    &locate
+                )
+                .expect_err("missing grant"),
+            HostCode::Forbidden
+        );
+    };
+    verify(&mut journal);
+    drop(journal);
+    let mut closed = CheckpointReader::open(&f.private.path().join("journal.sqlite"))
+        .expect("reopen without acquiring writer authority");
+    verify(&mut closed);
+    assert_eq!(
+        closed
+            .execute(context, &command(Command::CancelRun { target: r }))
+            .expect_err("closed reader rejects mutation"),
+        HostCode::UnsupportedAction
+    );
+}
+
+mod input_tests {
+    use super::*;
+    use orange_protocol::agent_host::{InputId, InputState};
+    fn input(s: &str) -> InputId {
+        s.to_owned().try_into().expect("input id")
+    }
+    fn snapshot(
+        j: &mut Journal,
+        f: &Fixture,
+        r: &RunRef,
+    ) -> orange_protocol::agent_host::RunControl {
+        match j
+            .host_request(
+                &f.config.owner,
+                None,
+                Some(&f.grant),
+                &command(Command::RunControl { target: r.clone() }),
+            )
+            .expect("authorized control snapshot")
+        {
+            Outcome::Control { snapshot } => snapshot,
+            _ => panic!("control snapshot required"),
+        }
+    }
+    #[tokio::test]
+    async fn input_during_model_dispatch_is_fenced_persisted_and_applied_to_the_next_step_once() {
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("input");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let sender = j
+            .input_sender(&f.config.owner, &r, &f.grant)
+            .expect("separate writer capability");
+        let other = target(&thread("elsewhere"), &f.config.run_id);
+        assert!(matches!(
+            j.input_sender(&f.config.owner, &other, &f.grant),
+            Err(HostCode::Forbidden)
+        ));
+        struct SubmitDuringModel {
+            sender: input_queue::InputSender,
+        }
+        impl ModelGateway for SubmitDuringModel {
+            fn generate<'a>(
+                &'a self,
+                req: &'a GenerateRequest,
+                _: watch::Receiver<bool>,
+            ) -> ModelFuture<'a> {
+                Box::pin(async move {
+                    assert!(!req.messages.iter().any(|m| m.content.contains("late goal")));
+                    std::thread::scope(|s| {
+                        s.spawn(|| {
+                            let id = input("late");
+                            let first = self
+                                .sender
+                                .queue(&id, "late goal")
+                                .expect("queue on another connection during generation");
+                            assert_eq!(first.state, InputState::Queued);
+                            assert_eq!(
+                                self.sender
+                                    .queue(&id, "late goal")
+                                    .expect("lost reply")
+                                    .state,
+                                InputState::Queued
+                            );
+                            assert_eq!(
+                                self.sender
+                                    .queue(&id, "another goal")
+                                    .expect_err("changed replay"),
+                                HostCode::Conflict
+                            );
+                        })
+                        .join()
+                        .expect("queue thread")
+                    });
+                    Ok(final_response())
+                })
+            }
+        }
+        let model = SubmitDuringModel { sender };
+        let (_stop, rx) = watch::channel(false);
+        let step = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &model, rx.clone())
+            .await
+            .expect("first response committed");
+        assert_eq!(step.phase, Phase::Ready);
+        assert!(step.final_text.is_none());
+        let state = snapshot(&mut j, &f, &r);
+        assert_eq!(
+            (
+                state.queued_inputs,
+                state.model_invocations,
+                state.committed_model_responses
+            ),
+            (1, 1, 1)
+        );
+        assert!(state.stop_reason.is_none());
+        drop(j);
+        assert_eq!(
+            model
+                .sender
+                .queue(&input("fresh"), "after host close")
+                .expect_err("stale writer"),
+            HostCode::Forbidden
+        );
+        let mut j = f.open();
+        let next = ScriptedModel::new(vec![final_response()]);
+        let done = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &next, rx)
+            .await
+            .expect("second invocation");
+        assert_eq!(done.phase, Phase::Completed);
+        assert_eq!(
+            next.requests.lock().expect("requests")[0]
+                .messages
+                .iter()
+                .filter(|m| m.role == Role::User && m.content == "late goal")
+                .count(),
+            1
+        );
+        let again = j
+            .input_sender("alice", &r, &f.grant)
+            .expect("receipt retry endpoint");
+        let receipt = again
+            .queue(&input("late"), "late goal")
+            .expect("terminal exact replay");
+        assert_eq!(receipt.state, InputState::Applied);
+        assert!(receipt.invocation_id.is_some());
+        assert_eq!(
+            again
+                .queue(&input("other"), "fresh")
+                .expect_err("new in closed run"),
+            HostCode::RunClosed
+        );
+        let state = snapshot(&mut j, &f, &r);
+        assert_eq!(state.committed_model_responses, 2);
+        assert_eq!(state.queued_inputs, 0);
+        assert_eq!(state.stop_reason.as_deref(), Some("completed"));
+        let counts:(i64,i64,i64)=j.connection.query_row("SELECT count(*),count(body),(SELECT count(*) FROM events WHERE kind='input.applied') FROM agent_run_inputs",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).expect("input storage");
+        assert_eq!(counts, (1, 0, 1));
+    }
+    #[test]
+    fn pending_input_limits_and_revocation_scrub_the_body_without_leaking_receipts() {
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("limits");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let sender = j
+            .input_sender("alice", &r, &f.grant)
+            .expect("authorized writer");
+        assert_eq!(
+            sender
+                .queue(&input("unicode"), &"界".repeat(2731))
+                .expect_err("UTF-8 bound"),
+            HostCode::InvalidRequest
+        );
+        for n in 0..8 {
+            sender
+                .queue(&input(&format!("i{n}")), "private goal")
+                .expect("bounded queue");
+        }
+        assert_eq!(
+            sender.queue(&input("extra"), "one more").expect_err("full"),
+            HostCode::QueueFull
+        );
+        let state = snapshot(&mut j, &f, &r);
+        assert_eq!(state.queued_inputs, 8);
+        assert_eq!(state.max_steps, f.config.max_steps);
+        let q = command(Command::InputStatus {
+            target: r.clone(),
+            input_id: input("i0"),
+        });
+        assert_eq!(
+            j.host_request("another", None, Some(&f.grant), &q)
+                .expect_err("different owner"),
+            HostCode::Forbidden
+        );
+        j.host_request(
+            "alice",
+            None,
+            None,
+            &command(Command::CancelRun { target: r.clone() }),
+        )
+        .expect("cancel");
+        let count:i64=j.connection.query_row("SELECT count(*) FROM agent_run_inputs WHERE state='discarded' AND body IS NULL AND disposition='cancelled'",[],|r|r.get(0)).expect("scrub");
+        assert_eq!(count, 8);
+        let receipt = sender
+            .queue(&input("i0"), "private goal")
+            .expect("replay original discarded input");
+        assert_eq!(receipt.state, InputState::Discarded);
+        f.grant.request_revoke();
+        assert_eq!(
+            sender
+                .queue(&input("i0"), "private goal")
+                .expect_err("revoked"),
+            HostCode::Forbidden
+        );
+        assert_eq!(
+            j.host_request("alice", None, Some(&f.grant), &q)
+                .expect_err("revoked receipt"),
+            HostCode::Forbidden
+        );
+    }
+
+    #[tokio::test]
+    async fn a_changed_queued_body_or_an_exhausted_budget_never_reaches_the_model() {
+        for damaged in [false, true] {
+            let mut f = Fixture::new();
+            f.config.max_invocations = 1;
+            let mut j = f.open();
+            let t = thread("stale");
+            let r = target(&t, &f.config.run_id);
+            create(&mut j, &f.config, &t);
+            start(&mut j, &f.config, &f.grant, &r);
+            let sender = j.input_sender("alice", &r, &f.grant).expect("sender");
+            let (_stop, rx) = watch::channel(false);
+            if !damaged {
+                let first = ScriptedModel::new(vec![tools(vec![call(
+                    "first",
+                    "read_file",
+                    json!({"path":"note.txt"}),
+                )])]);
+                let v = j
+                    .advance_agent("alice", &f.config.run_id, &f.grant, &first, rx.clone())
+                    .await
+                    .expect("one model invocation");
+                let op = &v.pending[0].operation_id;
+                j.approve_agent_tool(
+                    "alice",
+                    &f.config.run_id,
+                    op,
+                    f.config.deadline_unix - 1,
+                    &f.grant,
+                )
+                .expect("one authorized read");
+                j.advance_agent("alice", &f.config.run_id, &f.grant, &first, rx.clone())
+                    .await
+                    .expect("apply read without another model invocation");
+            }
+            sender
+                .queue(&input("protected"), "original user instruction")
+                .expect("accepted");
+            if damaged {
+                // Simulate an inconsistent restored row with a different body but its original digest.
+                let trigger: String = j
+                    .connection
+                    .query_row(
+                        "SELECT sql FROM sqlite_schema WHERE name='transition_agent_input'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .expect("trigger");
+                j.connection.execute_batch("DROP TRIGGER transition_agent_input;UPDATE agent_run_inputs SET body='changed'").expect("corrupt fixture");
+                j.connection
+                    .execute_batch(&trigger)
+                    .expect("restore schema");
+            }
+            let never = ScriptedModel::new(vec![]);
+            let result = j
+                .advance_agent("alice", &f.config.run_id, &f.grant, &never, rx)
+                .await;
+            if damaged {
+                assert!(matches!(result, Err(EngineError::RecoveryRequired)));
+                let control = snapshot(&mut j, &f, &r);
+                assert_eq!(control.stop_reason.as_deref(), Some("recovery_required"));
+                assert_eq!(control.queued_inputs, 0);
+            } else {
+                assert_eq!(result.expect("budget boundary").phase, Phase::Limited);
+                assert_eq!(
+                    snapshot(&mut j, &f, &r).stop_reason.as_deref(),
+                    Some("execution_budget")
+                );
+                assert_eq!(
+                    sender
+                        .queue(&input("protected"), "original user instruction")
+                        .expect("receipt")
+                        .state,
+                    InputState::Discarded
+                );
+            }
+            assert_eq!(never.calls.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[test]
+    fn durable_workspace_withdrawal_invalidates_live_sender_and_scrubs_pending_text() {
+        let mut f = Fixture::new();
+        let mut j = f.open();
+        let ws = j
+            .authorize_workspace("alice", "input-scope", f.workspace.path(), &f.config.policy)
+            .expect("registered workspace");
+        let grant = j
+            .open_workspace("alice", &ws.workspace_id)
+            .expect("authorized scope");
+        f.config.environment = grant.environment().to_owned();
+        let t = thread("registered");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &grant, &r);
+        let sender = j.input_sender("alice", &r, &grant).expect("sender");
+        sender
+            .queue(&input("selected"), "private pending update")
+            .expect("queue input");
+        j.revoke_workspace("alice", &ws.workspace_id, &ws.version)
+            .expect("durable withdrawal");
+        assert_eq!(
+            sender
+                .queue(&input("selected"), "private pending update")
+                .expect_err("withdrawal"),
+            HostCode::Forbidden
+        );
+        let summary: (String, Option<String>) = j
+            .connection
+            .query_row(
+                "SELECT state,body FROM agent_run_inputs WHERE input_id='selected'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("retained receipt");
+        assert_eq!(summary, ("discarded".to_owned(), None));
+    }
+
+    #[test]
+    fn input_history_reopens_without_text_or_writer_epoch_and_keeps_old_pages_stable() {
+        use crate::{
+            checkpoints::CheckpointReader,
+            kernel::{AgentKernel, HostContext},
+        };
+        use orange_protocol::agent_host::{InputHistoryCursor, InputHistoryPage};
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("history");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let sender = j.input_sender("alice", &r, &f.grant).expect("sender");
+        let enqueue = |id: &str| {
+            sender
+                .queue(&input(id), "private user amendment")
+                .expect("queue")
+        };
+        for name in ["a", "b", "c"] {
+            enqueue(name);
+        }
+        let read_page = |kernel: &mut dyn AgentKernel,
+                         cursor: Option<InputHistoryCursor>|
+         -> InputHistoryPage {
+            let ctx = HostContext {
+                owner: "alice",
+                new_run: None,
+                workspace: Some(&f.grant),
+            };
+            let req = command(Command::InputHistory {
+                target: r.clone(),
+                cursor,
+                limit: 2,
+            });
+            let Outcome::InputHistory { page } = kernel.execute(ctx, &req).expect("scoped history")
+            else {
+                panic!("expected receipts")
+            };
+            assert!(
+                !serde_json::to_string(&page)
+                    .expect("serialize")
+                    .contains("private user amendment")
+            );
+            page
+        };
+        let page = read_page(&mut j, None);
+        assert_eq!(
+            page.receipts
+                .iter()
+                .map(|x| x.input_id.as_str())
+                .collect::<Vec<_>>(),
+            ["c", "b"]
+        );
+        let cursor = page.next.expect("one older input");
+        enqueue("d");
+        let end = read_page(&mut j, Some(cursor.clone()));
+        assert_eq!(end.receipts.len(), 1);
+        assert_eq!(end.receipts[0].input_id.as_str(), "a");
+        assert!(end.next.is_none());
+        let wrong = command(Command::InputHistory {
+            target: r.clone(),
+            cursor: Some(InputHistoryCursor {
+                target: target(&thread("foreign"), r.run_id.as_str()),
+                ..cursor.clone()
+            }),
+            limit: 2,
+        });
+        assert_eq!(
+            j.host_request("alice", None, Some(&f.grant), &wrong)
+                .expect_err("cursor scope"),
+            HostCode::InvalidCursor
+        );
+        let unknown = command(Command::InputHistory {
+            target: r.clone(),
+            cursor: Some(InputHistoryCursor {
+                before: input("absent"),
+                ..cursor
+            }),
+            limit: 2,
+        });
+        assert_eq!(
+            j.host_request("alice", None, Some(&f.grant), &unknown)
+                .expect_err("unknown position"),
+            HostCode::InvalidCursor
+        );
+        j.host_request(
+            "alice",
+            None,
+            None,
+            &command(Command::CancelRun { target: r.clone() }),
+        )
+        .expect("cancel");
+        let epoch: i64 = j
+            .connection
+            .query_row("SELECT epoch FROM runtime_host", [], |row| row.get(0))
+            .expect("epoch");
+        drop(j);
+        let path = f.private.path().join("journal.sqlite");
+        let mut closed = CheckpointReader::open(&path).expect("closed host");
+        let saved = read_page(&mut closed, None);
+        assert_eq!(
+            saved
+                .receipts
+                .iter()
+                .map(|x| x.input_id.as_str())
+                .collect::<Vec<_>>(),
+            ["d", "c"]
+        );
+        assert!(
+            saved
+                .receipts
+                .iter()
+                .all(|x| x.state == InputState::Discarded)
+        );
+        drop(closed);
+        let db =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .expect("inspect");
+        assert_eq!(
+            db.query_row("SELECT epoch FROM runtime_host", [], |row| row
+                .get::<_, i64>(0))
+                .expect("epoch"),
+            epoch
+        );
+    }
+}

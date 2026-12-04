@@ -534,6 +534,20 @@ class AgentController extends ChangeNotifier {
   api.ModelConnectionView? model;
   api.AgentRunView? _view;
   String? _confirmedTerminalRun;
+  ({String run, String thread, String workspace, String version, String token})?
+  _named;
+  String? knownThread(api.HostWorkspaceRef scope, String run) {
+    final saved = _named;
+    if (saved == null ||
+        saved.run != run ||
+        saved.workspace != scope.workspaceId ||
+        saved.token != scope.sessionToken ||
+        saved.version != scope.permissionVersion) {
+      return null;
+    }
+    return saved.thread;
+  }
+
   api.AgentRunView? get view => _view;
   set view(api.AgentRunView? value) {
     _view = value;
@@ -1011,6 +1025,16 @@ class AgentController extends ChangeNotifier {
         );
       }
       if (!_current(epoch)) return;
+      final scope = submission.threadWorkspace;
+      _named = scope == null
+          ? null
+          : (
+              run: submission.id,
+              thread: submission.thread ?? 'thread:${submission.id}',
+              workspace: scope.workspaceId,
+              version: scope.permissionVersion,
+              token: scope.sessionToken,
+            );
       _submission = null;
       view = created;
       _changed();

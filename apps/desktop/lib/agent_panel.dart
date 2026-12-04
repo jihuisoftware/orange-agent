@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
 import 'thread_choice.dart';
+import 'run_input_panel.dart';
 import 'thread_commands.dart';
 import 'run_checkpoint_panel.dart';
 import 'local_summary_panel.dart';
@@ -143,19 +144,21 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
           .where((v) => v.workspaceId == selectedId)
           .firstOrNull;
       final threadCommands = controller.commands;
+      final selectedScope = currentWorkspace?.sessionToken == null
+          ? null
+          : HostWorkspaceRef(
+              workspaceId: currentWorkspace!.workspaceId,
+              permissionVersion: currentWorkspace.permissionVersion,
+              sessionToken: currentWorkspace.sessionToken!,
+            );
       final threadScope =
-          currentWorkspace?.sessionToken != null &&
-              threadCommands is ThreadCommands &&
+          threadCommands is ThreadCommands &&
               !templateSelected &&
               !allowQuestions &&
               !allowCreation &&
               !allowEditing &&
               !allowMemory
-          ? HostWorkspaceRef(
-              workspaceId: currentWorkspace!.workspaceId,
-              permissionVersion: currentWorkspace.permissionVersion,
-              sessionToken: currentWorkspace.sessionToken!,
-            )
+          ? selectedScope
           : null;
       final canContinue =
           run != null &&
@@ -535,6 +538,24 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Text(controller.notice!),
+                ),
+              if (run != null &&
+                  selectedScope != null &&
+                  selectedScope.workspaceId == run.workspaceId &&
+                  threadCommands is RunInputCommands)
+                RunInputPanel(
+                  key: ValueKey((
+                    controller,
+                    run.runId,
+                    selectedScope.workspaceId,
+                    selectedScope.permissionVersion,
+                    selectedScope.sessionToken,
+                  )),
+                  commands: threadCommands as RunInputCommands,
+                  scope: selectedScope,
+                  run: run.runId,
+                  phase: run.phase,
+                  knownThread: controller.knownThread(selectedScope, run.runId),
                 ),
               if (run != null) ...[
                 const Divider(height: 28),

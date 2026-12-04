@@ -187,6 +187,20 @@ void main() {
         }))['code'],
         'forbidden',
       );
+      final addition = {
+        'type': 'queue_input',
+        'target': target,
+        'input_id': 'installed-input',
+        'text': 'pending private user input',
+      };
+      final queued = await kernel(addition, scope: scope);
+      expect(queued['receipt']['state'], 'queued');
+      expect(await kernel(addition, scope: scope), queued);
+      final control = await kernel({
+        'type': 'run_control',
+        'target': target,
+      }, scope: scope);
+      expect(control['snapshot']['queued_inputs'], 1);
       expect(
         (await kernel({'type': 'cancel_run', 'target': target}))['phase'],
         'cancelled',
@@ -197,6 +211,16 @@ void main() {
           runId: 'installed-kernel-run',
         )).invocations,
         0,
+      );
+      final page = await kernel({
+        'type': 'input_history',
+        'target': target,
+        'limit': 8,
+      }, scope: scope);
+      expect(page['page']['receipts'].single['state'], 'discarded');
+      expect(jsonEncode(page), isNot(contains('pending private user input')));
+      stdout.writeln(
+        'INSTALLED_RUN_INPUT duplicateQueuedOnce=true cancelledDiscarded=true historyTextAbsent=true',
       );
       stdout.writeln(
         'INSTALLED_AGENT_KERNEL versionRejected=true namedRun=true staleSessionDenied=true crossThreadDenied=true cancelledModelCalls=0',

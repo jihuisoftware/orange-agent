@@ -101,6 +101,38 @@ pub(crate) async fn dispatch(
         Ok(r) => r,
         Err(e) => return encode(Err(e)),
     };
+    if let Command::QueueInput {
+        target,
+        input_id,
+        text,
+    } = &request.command
+    {
+        let Some(scope) = workspace.as_ref() else {
+            return encode(Err(HostCode::Forbidden));
+        };
+        let sender = match crate::actor::session_input(&handle, scope, target) {
+            Ok(sender) => sender,
+            Err(e) if e.code == "WORKSPACE_SESSION_ACCESS_REQUIRED" => {
+                return encode(Err(HostCode::Forbidden));
+            }
+            Err(e) => return Err(e),
+        };
+        if let Some(sender) = sender {
+            static WRITERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+            let Ok(permit) = WRITERS.try_acquire() else {
+                return encode(Err(HostCode::Busy));
+            };
+            let id = input_id.clone();
+            let text = text.clone();
+            let receipt = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                sender.queue(&id, &text)
+            })
+            .await
+            .map_err(|_| failure("HOST_INTERNAL"))?;
+            return encode(receipt.map(|receipt| Outcome::Input { receipt }));
+        }
+    }
     if let Command::CancelRun { target } = &request.command {
         crate::actor::signal_thread_cancel(
             &handle,

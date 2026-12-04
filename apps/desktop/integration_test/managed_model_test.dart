@@ -785,10 +785,40 @@ void main() {
           handle: host.handle,
         );
         expect(find.textContaining(sentinel), findsNothing);
+        await tester.ensureVisible(find.text('追加运行指令'));
+        await tester.tap(find.text('追加运行指令'));
+        await tester.pumpAndSettle();
+        final addition = find.widgetWithText(TextField, '下一步指令');
+        await tester.ensureVisible(addition);
+        await tester.enterText(
+          addition,
+          'The preceding tool result contains the answer. Reply now with its exact text. Do not call any more tools.',
+        );
+        await tester.ensureVisible(find.text('加入队列'));
+        await tester.tap(find.text('加入队列'));
+        await until(
+          tester,
+          () => find.text('已排队').evaluate().isNotEmpty,
+          handle: host.handle,
+        );
+        expect(find.text('批准这一次读取'), findsOneWidget);
+        await tester.ensureVisible(find.text('追加运行指令'));
+        await tester.tap(find.text('追加运行指令'));
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('批准这一次读取'));
         await tester.tap(find.text('批准这一次读取'));
         stage = 'await-read-result';
         await untilVisibleResult(tester, host.handle, sentinel);
+        await tester.ensureVisible(find.text('运行指令回执'));
+        await tester.tap(find.text('运行指令回执'));
+        await until(
+          tester,
+          () => find.text('已进入模型步骤').evaluate().isNotEmpty,
+          handle: host.handle,
+        );
+        await tester.ensureVisible(find.text('运行指令回执'));
+        await tester.tap(find.text('运行指令回执'));
+        await tester.pumpAndSettle();
         final currentScope =
             (await listWorkspaces(
               handle: host.handle,
@@ -1013,6 +1043,7 @@ void main() {
           jsonEncode({
             'managedUiAcceptance': true,
             'sharedKernelNamedThreads': true,
+            'queuedInputAppliedNextStep': true,
             'crossThreadApprovalDenied': true,
             'cancelledContinuationModelCalls': 0,
             'actualWeights': true,
