@@ -48,6 +48,9 @@ def main():
          'model_providers.orange_qa.requires_openai_auth=false','model_providers.orange_qa.supports_websockets=false',
          'model_providers.orange_qa.request_max_retries=0','model_providers.orange_qa.stream_max_retries=0',
          'approval_policy="on-request"','sandbox_mode="read-only"','features.shell_tool=false','web_search="disabled"']
+    if os.environ.get("ORANGE_REFERENCE_PROFILE")=="single-tool":
+        for name in ("multi_agent","goals","view_image","default_mode_request_user_input"):
+            cfg.append("features."+name+"=false")
     cmd=[executable]
     for setting in cfg:cmd.extend(["-c",setting])
     cmd.extend(["app-server","--listen","stdio://"])

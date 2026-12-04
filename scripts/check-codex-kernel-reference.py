@@ -19,6 +19,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--archive",required=True,type=Path)
     p.add_argument("--context",default="colima-orange-agent")
+    p.add_argument("--profile",choices=["read-only","single-tool"],default="read-only")
     a=p.parse_args()
     source=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT):raise ValueError("Uncommitted comparison")
@@ -63,13 +64,13 @@ def main():
             args=[*docker,"run","--rm","--pull=never","--platform","linux/arm64","--network","none","--read-only","--cap-drop","ALL",
                   "--security-opt","no-new-privileges","--pids-limit","128","--memory","768m","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777,size=96m",
                   "--tmpfs","/root:rw,nosuid,nodev,mode=0700,size=64m","--mount","type=volume,source="+volume+",target=/opt/reference,readonly",
-                  "--entrypoint","python3",image,"-B","/opt/reference/reference.py"]
+                  "--env","ORANGE_REFERENCE_PROFILE="+a.profile,"--entrypoint","python3",image,"-B","/opt/reference/reference.py"]
             run=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180)
             print(run.stdout,flush=True);run.check_returncode()
         finally:
             subprocess.run([*docker,"volume","rm",volume],stdout=subprocess.DEVNULL,check=True)
         observed=json.loads(run.stdout.splitlines()[-1])
         assert observed["denied_before_model"] and observed["executed_tools"]==0
-        print(json.dumps(dict(server=source,version=package["version"],artifact_sri=SRI,reference_exe_sha256=digest,oci_image=image,network="none",
+        print(json.dumps(dict(server=source,profile=a.profile,version=package["version"],artifact_sri=SRI,reference_exe_sha256=digest,oci_image=image,network="none",
                               credential_mounts=0,workspace_mounts=0,observed=observed)),flush=True)
 if __name__=="__main__":main()
