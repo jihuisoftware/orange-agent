@@ -39,9 +39,28 @@ pub(super) async fn get_one(
     if !orange_protocol::valid_id(&version) {
         return Err(AuthError::Invalid.into());
     }
-    let item = manifest::find(&version).map_err(|err| match err {
+    let item = manifest::find(&version).map_err(metadata_error)?;
+    Ok(Json(item.receipt()).into_response())
+}
+
+fn metadata_error(error: ManifestError) -> UserApiError {
+    match error {
         ManifestError::NotFound => UserApiError(StatusCode::NOT_FOUND, "NOT_FOUND"),
         _ => UserApiError(StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE"),
-    })?;
-    Ok(Json(item.receipt()).into_response())
+    }
+}
+pub(super) async fn capabilities(
+    State(identity): State<Arc<UserIdentity>>,
+    Path(version): Path<String>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Result<Response, UserApiError> {
+    authenticate(&identity, &headers, query.as_deref()).await?;
+    if !orange_protocol::valid_id(&version) {
+        return Err(AuthError::Invalid.into());
+    }
+    Ok(
+        Json(orange_model_runtime::capabilities::bundled(&version).map_err(metadata_error)?)
+            .into_response(),
+    )
 }

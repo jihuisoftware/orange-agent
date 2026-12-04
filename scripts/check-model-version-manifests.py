@@ -69,6 +69,8 @@ def main():
     cli=argparse.ArgumentParser()
     cli.add_argument("--environment",type=Path,default=ROOT/".local",help="Existing local DB and development identity settings")
     cli.add_argument("--asset-root",type=Path,default=ROOT/".local",help="Existing version-locked local model caches")
+    cli.add_argument("--capabilities-only",action="store_true",help="Check reference profiles and their HTTP permissions without accessing any model cache")
+    cli.add_argument("--node",type=Path,default=shutil.which("node"))
     args=cli.parse_args()
     subprocess.run([sys.executable,ROOT/"scripts/generate-model-manifests.py"],cwd=ROOT,check=True)
     programs=build()
@@ -83,16 +85,24 @@ def main():
         canonical=json.dumps(doc,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
         require(hashlib.sha256(canonical).hexdigest()==sha==r["manifest_sha256"],"Independent canonical digest differs")
         require(output("validate",data=canonical)==r,"CLI validation changed the descriptor")
-        seen=output("verify",model,args.asset_root.resolve()/CACHES[kind])
-        require(seen=={"model_version":model,"manifest_sha256":sha,"verified_bytes":doc["resources"]["artifact_bytes"],"verified_files":len(doc["artifacts"])},"Incorrect asset measurements")
-        changed=copy.deepcopy(doc)
-        original=changed["artifacts"][0]["sha256"]
-        changed["artifacts"][0]["sha256"]=("a" if original[0]!="a" else "b")+original[1:]
-        mismatch=subprocess.run([tool,"verify-proposed",str(args.asset_root.resolve()/CACHES[kind])],input=json.dumps(changed).encode(),
-                                capture_output=True,timeout=360)
-        require(mismatch.returncode!=0 and not mismatch.stdout and b"Integrity" in mismatch.stderr,"Tampered manifest measured successfully: "+kind)
-        receipts[model]=r;measured[kind]=seen
-    require(set(measured)==set(CACHES),"Missing model modality")
+        receipts[model]=r
+        if not args.capabilities_only:
+            seen=output("verify",model,args.asset_root.resolve()/CACHES[kind])
+            require(seen=={"model_version":model,"manifest_sha256":sha,"verified_bytes":doc["resources"]["artifact_bytes"],"verified_files":len(doc["artifacts"])},"Incorrect asset measurements")
+            changed=copy.deepcopy(doc)
+            original=changed["artifacts"][0]["sha256"]
+            changed["artifacts"][0]["sha256"]=("a" if original[0]!="a" else "b")+original[1:]
+            mismatch=subprocess.run([tool,"verify-proposed",str(args.asset_root.resolve()/CACHES[kind])],input=json.dumps(changed).encode(),
+                                    capture_output=True,timeout=360)
+            require(mismatch.returncode!=0 and not mismatch.stdout and b"Integrity" in mismatch.stderr,"Tampered manifest measured successfully: "+kind)
+            measured[kind]=seen
+    require({v["manifest"]["interface"]["modality"] for v in receipts.values()}==set(CACHES),"Missing model modality")
+    if not args.capabilities_only:require(set(measured)==set(CACHES),"Unmeasured existing fixture")
+    capabilities={};profile_facts={}
+    if args.capabilities_only:
+        from model_capability_acceptance import verify
+        if not args.node:raise ValueError("Pinned Node required")
+        capabilities,profile_facts=verify(tool,output,receipts,args.node,ROOT)
     base=receipts["qwen-local-test-v1"]["manifest"]
     invalid=[json.dumps(v).encode() for v in mutants(base)]
     invalid.append(json.dumps(base).encode().replace(b'"schema_version": 1',b'"schema_version": 4,"schema_version": 1',1))
@@ -133,9 +143,19 @@ def main():
             require(http("",200)=={"items":[{"model_version":k,"manifest_sha256":v} for k,v in catalogue]},"HTTP list differs from CLI")
             for model,r in receipts.items():require(http("/"+model,200)==r,"HTTP descriptor differs from CLI")
             http("/"+external["model_version"],404);http("?command=run",422);http("/qwen-local-test-v1?url=other",422);http("",405,method="POST")
+            if args.capabilities_only:
+                http("/qwen-local-test-v1/capabilities",401,False);http("/absent/capabilities",401,False)
+                for version,r in capabilities.items():require(http("/"+version+"/capabilities",200)==r,"HTTP capability differs from locked CLI")
+                http("/absent/capabilities",404);http("/qwen-local-test-v1/capabilities?token=other",422);http("/qwen-local-test-v1/capabilities",405,method="POST")
             sql(f"UPDATE user_sessions SET revoked=true WHERE session_id='{sid}'")
             http("/qwen-local-test-v1",401)
+            if args.capabilities_only:http("/qwen-local-test-v1/capabilities",401)
             require(sql(counts)==before,"Manifest inspection changed admission, quote or Job state")
+    if args.capabilities_only:
+        print(json.dumps(dict(source=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),**profile_facts,
+              authenticated_http_profiles=len(capabilities),session_revocation_enforced=True,measured_market_table_changes=0,
+              capability_sha256={k:v["capability_sha256"] for k,v in capabilities.items()},loaded_models=0)),flush=True)
+        return
     print(json.dumps({"measured":measured,"invalid_descriptors_refused":len(invalid),"tampered_modality_digests_refused":4,"authenticated_http_records":4,
                       "session_revocation_enforced":True,"market_state_mutations":0}),flush=True)
     print("PASS original ML-001.01 real pinned model assets, immutable reference contract and authenticated catalogue",flush=True)

@@ -126,6 +126,10 @@ pub fn router(identity: UserIdentity) -> Router {
         )
         .route("/api/v1/model-manifests", get(model_manifests::list))
         .route(
+            "/api/v1/model-manifests/{version}/capabilities",
+            get(model_manifests::capabilities),
+        )
+        .route(
             "/api/v1/model-manifests/{version}",
             get(model_manifests::get_one),
         )

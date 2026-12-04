@@ -41,11 +41,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let adapter = orange_model_runtime::adapter_contract::LocalAdapterSpec::bundled(id)?;
             json!({"model_version":id,"manifest_sha256":manifest.manifest_sha256,"runtime":manifest.manifest.runtime,"adapter":adapter})
         }
+        [op,id] if op=="verify-capabilities" => {
+            let mut input=Vec::new();io::stdin().lock().take(65537).read_to_end(&mut input)?;
+            if input.len()>65536{return Err("oversize capability receipt".into());}
+            let wire:orange_protocol::model_capabilities::CapabilityReceipt=serde_json::from_slice(&input)?;
+            let expected=orange_model_runtime::capabilities::bundled(id)?;
+            wire.verify_pinned(manifest::find(id)?.receipt(),&expected.capability_sha256)?;
+            json!({"model_version":id,"verified_capability_sha256":expected.capability_sha256})
+        }
+        [op,id] if op=="capabilities" => serde_json::to_value(orange_model_runtime::capabilities::bundled(id)?)?,
         [op, id] if op == "show" => serde_json::to_value(manifest::find(id)?.receipt())?,
         [op] if op == "validate" => serde_json::to_value(proposed_manifest()?.receipt())?,
         [op, id, cache] if op == "verify" => measured(manifest::find(id)?, cache)?,
         [op, cache] if op == "verify-proposed" => measured(&proposed_manifest()?, cache)?,
-        _ => return Err("usage: orange-model-manifest list | show VERSION | adapter VERSION | validate < FILE | verify VERSION CACHE | verify-proposed CACHE < FILE".into())
+        _ => return Err("usage: orange-model-manifest list | capabilities VERSION | verify-capabilities VERSION < FILE | show VERSION | adapter VERSION | validate < FILE | verify VERSION CACHE | verify-proposed CACHE < FILE".into())
     };
     serde_json::to_writer(io::stdout().lock(), &output)?;
     println!();

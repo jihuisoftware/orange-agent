@@ -164,6 +164,74 @@
           }
         }
       }
+    },
+    "/api/v1/model-manifests/{version}/capabilities": {
+      "get": {
+        "operationId": "getBundledModelCapabilities",
+        "summary": "Read the immutable protocol, limits and template profile for a bundled reference model",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "../json-schema/model-version.v1.json#/$defs/id"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "A current user session is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../json-schema/user.schema.json#/$defs/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported query or invalid version identifier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../json-schema/user.schema.json#/$defs/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Bundled catalogue unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../json-schema/user.schema.json#/$defs/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No shipped release has this identifier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../json-schema/user.schema.json#/$defs/Error"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Capability digest bound to the immutable manifest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../json-schema/model-capabilities.v1.json"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

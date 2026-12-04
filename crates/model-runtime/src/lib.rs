@@ -1,6 +1,7 @@
 //! Model adapters produce uncommitted candidates. Only the owning host may commit a response.
 pub mod adapter_contract;
 pub mod cache;
+pub mod capabilities;
 pub mod embeddings;
 #[cfg(feature = "image-artifact")]
 pub mod image_artifact;

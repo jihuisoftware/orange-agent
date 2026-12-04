@@ -51,14 +51,17 @@ pub struct GenerateRequest {
     pub tools: Vec<ToolDefinition>,
     pub max_output_tokens: u32,
 }
+pub const MAX_GENERATION_MESSAGES: usize = 128;
+pub const MAX_TOOL_DEFINITIONS: usize = 80;
+pub const MAX_GENERATED_TOKENS: u32 = 4096;
 impl GenerateRequest {
     pub fn validate(&self) -> Result<(), ModelRequestError> {
         if !crate::valid_id(&self.invocation_id)
             || !crate::valid_id(&self.model_version)
             || self.messages.is_empty()
-            || self.messages.len() > 128
-            || self.tools.len() > 80
-            || !(1..=4096).contains(&self.max_output_tokens)
+            || self.messages.len() > MAX_GENERATION_MESSAGES
+            || self.tools.len() > MAX_TOOL_DEFINITIONS
+            || !(1..=MAX_GENERATED_TOKENS).contains(&self.max_output_tokens)
         {
             return Err(ModelRequestError::Invalid);
         }
