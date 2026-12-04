@@ -10,7 +10,7 @@ import 'thread_transport_test.dart' show ThreadFixture, selected;
 
 class InputFixture extends ThreadFixture implements RunInputCommands {
   bool lose = true, denied = false;
-  String state = 'queued';
+  String receiptState = 'queued';
   Completer<RunInputPage>? delayed;
   final sent = <({String id, String text})>[];
   @override
@@ -32,7 +32,7 @@ class InputFixture extends ThreadFixture implements RunInputCommands {
       lose = false;
       throw StateError('lost after commit');
     }
-    return RunInputReceipt(id, state);
+    return RunInputReceipt(id, receiptState);
   }
 
   @override
@@ -52,7 +52,7 @@ class InputFixture extends ThreadFixture implements RunInputCommands {
       );
     }
     return RunInputPage(
-      sent.isEmpty ? [] : [RunInputReceipt(sent.first.id, state)],
+      sent.isEmpty ? [] : [RunInputReceipt(sent.first.id, receiptState)],
       null,
     );
   }
@@ -104,7 +104,7 @@ void main() {
       expect(cmd.sent, hasLength(2));
       expect(cmd.sent[0], cmd.sent[1]);
       expect(find.text('已排队'), findsOneWidget);
-      cmd.state = 'applied';
+      cmd.receiptState = 'applied';
       await panel(tester, cmd, phase: 'completed');
       expect(find.text('已进入模型步骤'), findsOneWidget);
       expect(find.text('my private update'), findsNothing);

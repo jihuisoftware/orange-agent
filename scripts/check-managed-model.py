@@ -135,7 +135,7 @@ def main():
             command+=['--plain-name','production model buttons import and start a real packaged model before explicit Agent tool approval']
             result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
             print(result.stdout,end='',flush=True);result.check_returncode()
-            if '"actualTextSearch":true' not in result.stdout or '"deletedSearchSourceCleared":true' not in result.stdout or 'All tests passed!' not in result.stdout:
+            if not all(marker in result.stdout for marker in ('"actualTextSearch":true','"deletedSearchSourceCleared":true','"queuedInputAppliedNextStep":true','All tests passed!')):
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
             subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)
