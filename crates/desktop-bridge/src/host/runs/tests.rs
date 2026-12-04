@@ -5,6 +5,7 @@ mod export_inspection;
 mod export_restoration;
 #[cfg(target_vendor = "apple")]
 mod export_retirement;
+mod kernel_transport;
 mod memory_management;
 #[cfg(target_vendor = "apple")]
 mod recovery_inspection;
@@ -662,6 +663,7 @@ async fn actor_approval_cancellation_revocation_close_and_recovery() {
             .iter()
             .all(|g| !g.session_access)
     );
+    kernel_transport::exercise(&reopened.handle, temporary.path()).await;
     memory_management::exercise(&reopened.handle).await;
     task_memory::exercise(&reopened.handle, temporary.path()).await;
     exercise_creation_actor(&reopened.handle, temporary.path()).await;

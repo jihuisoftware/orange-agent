@@ -1,0 +1,165 @@
+//! Real desktop actor, SQLite and file tools. The deterministic gateway is test-only.
+use super::*;
+use serde_json::{Value, json};
+
+async fn wire(handle: &str, scope: Option<&api::HostWorkspaceRef>, command: Value) -> Value {
+    let payload = json!({"schema_version":1,"command":command}).to_string();
+    let raw = api::host_request_v1(handle.to_owned(), scope.cloned(), payload)
+        .await
+        .expect("desktop transport");
+    let reply: Value = serde_json::from_str(&raw).expect("typed JSON reply");
+    assert_eq!(reply["schema_version"], 1);
+    reply["result"].clone()
+}
+
+pub(super) async fn exercise(handle: &str, parent: &Path) {
+    let path = parent.join("kernel-workspace");
+    fs::create_dir(&path).expect("new workspace");
+    fs::write(path.join("note.txt"), "actual fixture data").expect("authorized content");
+    let workspace = api::authorize_workspace(
+        handle.into(),
+        "kernel-workspace".into(),
+        path.display().to_string(),
+    )
+    .await
+    .expect("OS grant");
+    let scope = api::HostWorkspaceRef {
+        workspace_id: workspace.workspace_id,
+        permission_version: workspace.permission_version,
+        session_token: workspace.session_token.expect("live session"),
+    };
+    let stale = api::HostWorkspaceRef {
+        session_token: "expired".into(),
+        ..scope.clone()
+    };
+    let target = json!({"thread_id":"thread:alpha","run_id":"kernel-read"});
+    let foreign = json!({"thread_id":"thread:beta","run_id":"kernel-read"});
+    let model = install(handle, false).await;
+    for name in ["thread:alpha", "thread:beta"] {
+        assert_eq!(
+            wire(
+                handle,
+                None,
+                json!({"type":"create_thread","thread_id":name})
+            )
+            .await,
+            json!({"type":"thread_created","thread_id":name})
+        );
+    }
+    let start = json!({"type":"start_run","target":target,"instruction":"Read note.txt"});
+    assert_eq!(
+        wire(handle, Some(&stale), start.clone()).await["code"],
+        "forbidden"
+    );
+    let accepted = wire(handle, Some(&scope), start.clone()).await;
+    assert_eq!(accepted["phase"], "ready");
+    assert_eq!(accepted, wire(handle, Some(&scope), start).await);
+    let locate = json!({"type":"locate_run","run_id":"kernel-read"});
+    assert_eq!(wire(handle, Some(&scope), locate.clone()).await, accepted);
+    assert_eq!(
+        wire(handle, Some(&stale), locate).await["code"],
+        "forbidden"
+    );
+    let run = api::inspect_run(handle.into(), "kernel-read".into())
+        .await
+        .expect("authorized run");
+    let pending = step(handle, &run).await.expect("model proposes read");
+    let op = &pending.pending[0].operation_id;
+    let review = wire(
+        handle,
+        Some(&scope),
+        json!({"type":"review_tool","target":target,"operation_id":op}),
+    )
+    .await;
+    assert_eq!(review["arguments"]["path"], "note.txt");
+    assert_eq!(
+        wire(
+            handle,
+            Some(&scope),
+            json!({"type":"review_tool","target":foreign,"operation_id":op})
+        )
+        .await["code"],
+        "forbidden"
+    );
+    let mut binding = review["binding"].clone();
+    binding["target"] = foreign.clone();
+    let expiry = (now().expect("clock") + 120).to_string();
+    assert_eq!(
+        wire(
+            handle,
+            Some(&scope),
+            json!({"type":"approve_tool","binding":binding,"expires_unix":expiry})
+        )
+        .await["code"],
+        "forbidden"
+    );
+    assert_eq!(
+        wire(
+            handle,
+            Some(&scope),
+            json!({"type":"approve_tool","binding":review["binding"],"expires_unix":expiry})
+        )
+        .await["type"],
+        "tool_approved"
+    );
+    let mut run = api::inspect_run(handle.into(), "kernel-read".into())
+        .await
+        .expect("authorized pending run");
+    for _ in 0..3 {
+        if run.phase == "completed" {
+            break;
+        }
+        run = step(handle, &run)
+            .await
+            .expect("commit approved read and final response");
+    }
+    assert_eq!(run.phase, "completed");
+    assert_eq!(model.calls.load(Ordering::SeqCst), 2);
+    let events = wire(
+        handle,
+        Some(&scope),
+        json!({"type":"reconnect","target":target,"limit":100}),
+    )
+    .await;
+    assert_eq!(events["page"]["target"], target);
+    assert_eq!(
+        fs::read_to_string(path.join("note.txt")).expect("original"),
+        "actual fixture data"
+    );
+
+    let waiting = install(handle, true).await;
+    let target = json!({"thread_id":"thread:beta","run_id":"kernel-wait"});
+    assert_eq!(
+        wire(
+            handle,
+            Some(&scope),
+            json!({"type":"start_run","target":target,"instruction":"Wait"})
+        )
+        .await["phase"],
+        "ready"
+    );
+    let run = api::inspect_run(handle.into(), "kernel-wait".into())
+        .await
+        .expect("waiting run");
+    let h = handle.to_owned();
+    let active = tokio::spawn(async move { step(&h, &run).await });
+    bounded(waiting.started.notified()).await;
+    let wrong = wire(
+        handle,
+        None,
+        json!({"type":"cancel_run","target":{"thread_id":"thread:alpha","run_id":"kernel-wait"}}),
+    );
+    tokio::pin!(wrong);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(75), &mut wrong)
+            .await
+            .is_err(),
+        "wrong thread must not interrupt the model"
+    );
+    let right = wire(handle, None, json!({"type":"cancel_run","target":target}));
+    let (wrong, right) = bounded(async { tokio::join!(wrong, right) }).await;
+    assert_eq!(wrong["code"], "forbidden");
+    assert_eq!(right["phase"], "cancelled");
+    let _ = bounded(active).await.expect("waiting task terminated");
+    assert_eq!(waiting.calls.load(Ordering::SeqCst), 1);
+}

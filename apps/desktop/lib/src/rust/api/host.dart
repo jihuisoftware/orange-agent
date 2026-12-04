@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<ModelCacheView> inspectModelCache({required String handle}) =>
     RustLib.instance.api.crateApiHostInspectModelCache(handle: handle);
@@ -998,6 +998,17 @@ Future<void> suspendExportRestoration({
 }) => RustLib.instance.api.crateApiHostSuspendExportRestoration(
   handle: handle,
   requestId: requestId,
+);
+
+/// One versioned E02 command. The native host supplies identity, credentials and compute limits.
+Future<String> hostRequestV1({
+  required String handle,
+  HostWorkspaceRef? workspace,
+  required String request,
+}) => RustLib.instance.api.crateApiHostHostRequestV1(
+  handle: handle,
+  workspace: workspace,
+  request: request,
 );
 
 class AgentRunView {
@@ -2066,6 +2077,32 @@ class HostView {
           runtimeSourceCommit == other.runtimeSourceCommit &&
           availableReadTools == other.availableReadTools &&
           availableEditTools == other.availableEditTools;
+}
+
+/// OS authorization presented by the current desktop session.
+class HostWorkspaceRef {
+  final String workspaceId;
+  final String permissionVersion;
+  final String sessionToken;
+
+  const HostWorkspaceRef({
+    required this.workspaceId,
+    required this.permissionVersion,
+    required this.sessionToken,
+  });
+
+  @override
+  int get hashCode =>
+      workspaceId.hashCode ^ permissionVersion.hashCode ^ sessionToken.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostWorkspaceRef &&
+          runtimeType == other.runtimeType &&
+          workspaceId == other.workspaceId &&
+          permissionVersion == other.permissionVersion &&
+          sessionToken == other.sessionToken;
 }
 
 class LocalPackageReview {

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'src/rust/api/host.dart' as api;
+import 'thread_commands.dart';
 import 'src/rust/api/memory.dart' as mem;
 
 String newLocalRunId() {
@@ -138,6 +139,7 @@ abstract interface class MemoryRecoveryCommands {
 }
 
 class NativeAgentCommands
+    with NativeThreadCommands
     implements
         AgentCommands,
         CheckpointAgentCommands,
@@ -149,6 +151,7 @@ class NativeAgentCommands
         MemoryAgentCommands,
         MemoryRecoveryCommands {
   NativeAgentCommands(this.handle);
+  @override
   final String handle;
   @override
   Future<api.LocalPackageReview> reviewPackage(String manifest) =>
@@ -558,6 +561,8 @@ class AgentController extends ChangeNotifier {
     String id,
     String prompt,
     bool allowQuestions,
+    api.HostWorkspaceRef? threadWorkspace,
+    String? thread,
     api.LocalSkillChoice? skill,
     api.CreationAccessView? creation,
     api.EditingAccessView? editing,
@@ -877,6 +882,8 @@ class AgentController extends ChangeNotifier {
     String workspace,
     String prompt, {
     bool allowQuestions = false,
+    api.HostWorkspaceRef? threadWorkspace,
+    String? thread,
     api.LocalSkillChoice? skill,
     api.CreationAccessView? creation,
     api.EditingAccessView? editing,
@@ -888,6 +895,20 @@ class AgentController extends ChangeNotifier {
         active ||
         model == null ||
         prompt.trim().isEmpty) {
+      return;
+    }
+    if (threadWorkspace != null &&
+        (commands is! ThreadCommands ||
+            threadWorkspace.workspaceId != workspace ||
+            skill != null ||
+            allowQuestions ||
+            creation != null ||
+            editing != null ||
+            memory != null)) {
+      return;
+    }
+    if (thread != null &&
+        (threadWorkspace == null || !thread.startsWith('thread:'))) {
       return;
     }
     final id = newLocalRunId();
@@ -909,6 +930,8 @@ class AgentController extends ChangeNotifier {
     memoryRequirements = [];
     usesMemory = memory != null;
     _submission = (
+      threadWorkspace: threadWorkspace,
+      thread: thread,
       skill: skill,
       memory: memory,
       workspace: workspace,
@@ -970,6 +993,13 @@ class AgentController extends ChangeNotifier {
           editing: submission.editing!,
           creation: submission.creation,
           allowQuestions: submission.allowQuestions,
+        );
+      } else if (submission.threadWorkspace != null) {
+        created = await (commands as ThreadCommands).startThreadRun(
+          submission.threadWorkspace!,
+          submission.thread,
+          submission.id,
+          submission.prompt,
         );
       } else {
         created = await commands.start(

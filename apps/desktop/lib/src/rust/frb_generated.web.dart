@@ -58,6 +58,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest dco_decode_box_autoadd_fork_run_request(dynamic raw);
 
   @protected
+  HostWorkspaceRef dco_decode_box_autoadd_host_workspace_ref(dynamic raw);
+
+  @protected
   KnowledgeSelection dco_decode_box_autoadd_knowledge_selection(dynamic raw);
 
   @protected
@@ -202,6 +205,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HostView dco_decode_host_view(dynamic raw);
+
+  @protected
+  HostWorkspaceRef dco_decode_host_workspace_ref(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
@@ -400,6 +406,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  HostWorkspaceRef? dco_decode_opt_box_autoadd_host_workspace_ref(dynamic raw);
+
+  @protected
   LocalSummaryReceipt? dco_decode_opt_box_autoadd_local_summary_receipt(
     dynamic raw,
   );
@@ -585,6 +594,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  HostWorkspaceRef sse_decode_box_autoadd_host_workspace_ref(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   KnowledgeSelection sse_decode_box_autoadd_knowledge_selection(
     SseDeserializer deserializer,
   );
@@ -761,6 +775,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HostView sse_decode_host_view(SseDeserializer deserializer);
+
+  @protected
+  HostWorkspaceRef sse_decode_host_workspace_ref(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
@@ -1011,6 +1028,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  HostWorkspaceRef? sse_decode_opt_box_autoadd_host_workspace_ref(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LocalSummaryReceipt? sse_decode_opt_box_autoadd_local_summary_receipt(
     SseDeserializer deserializer,
   );
@@ -1237,6 +1259,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_fork_run_request(
     ForkRunRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_host_workspace_ref(
+    HostWorkspaceRef self,
     SseSerializer serializer,
   );
 
@@ -1470,6 +1498,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_host_view(HostView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_host_workspace_ref(
+    HostWorkspaceRef self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
@@ -1795,6 +1829,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_export_outcome_view(
     ExportOutcomeView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_host_workspace_ref(
+    HostWorkspaceRef? self,
     SseSerializer serializer,
   );
 

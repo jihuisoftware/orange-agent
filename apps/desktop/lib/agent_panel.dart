@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
+import 'thread_choice.dart';
+import 'thread_commands.dart';
 import 'run_checkpoint_panel.dart';
 import 'local_summary_panel.dart';
 import 'run_phase.dart';
@@ -36,6 +38,7 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
   final prompt = TextEditingController();
   String? selected;
   String? selectedSkillDigest;
+  ({String run, String token, String thread})? continuation;
   bool allowMemory = false, writeMemory = false;
   bool allowQuestions = false, allowCreation = false, allowEditing = false;
   AgentController get controller => widget.controller;
@@ -136,6 +139,37 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
           .where((v) => v.digest == selectedSkillDigest)
           .firstOrNull;
       final templateSelected = selectedSkillDigest != null;
+      final currentWorkspace = available
+          .where((v) => v.workspaceId == selectedId)
+          .firstOrNull;
+      final threadCommands = controller.commands;
+      final threadScope =
+          currentWorkspace?.sessionToken != null &&
+              threadCommands is ThreadCommands &&
+              !templateSelected &&
+              !allowQuestions &&
+              !allowCreation &&
+              !allowEditing &&
+              !allowMemory
+          ? HostWorkspaceRef(
+              workspaceId: currentWorkspace!.workspaceId,
+              permissionVersion: currentWorkspace.permissionVersion,
+              sessionToken: currentWorkspace.sessionToken!,
+            )
+          : null;
+      final canContinue =
+          run != null &&
+          run.workspaceId == selectedId &&
+          !controller.active &&
+          !busy &&
+          !controller.startUnconfirmed;
+      final sameThread =
+          canContinue &&
+              threadScope != null &&
+              continuation?.run == run.runId &&
+              continuation?.token == threadScope.sessionToken
+          ? continuation?.thread
+          : null;
       final pending = run?.pending ?? const <ToolApprovalView>[];
       return Card(
         child: Padding(
@@ -318,6 +352,29 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                 ],
               ],
               const SizedBox(height: 12),
+              if (threadScope != null && canContinue)
+                ThreadChoice(
+                  key: ValueKey((
+                    controller,
+                    threadScope.workspaceId,
+                    threadScope.permissionVersion,
+                    threadScope.sessionToken,
+                    run.runId,
+                  )),
+                  commands: threadCommands as ThreadCommands,
+                  scope: threadScope,
+                  run: run.runId,
+                  selected: sameThread,
+                  onChange: (thread) => setState(
+                    () => continuation = thread == null
+                        ? null
+                        : (
+                            run: run.runId,
+                            token: threadScope.sessionToken,
+                            thread: thread,
+                          ),
+                  ),
+                ),
               Wrap(
                 spacing: 10,
                 runSpacing: 8,
@@ -337,6 +394,8 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                         : () => controller.start(
                             selectedId,
                             prompt.text,
+                            threadWorkspace: threadScope,
+                            thread: sameThread,
                             skill: chosenSkill,
                             allowQuestions: allowQuestions,
                             memory: allowMemory && widget.memory != null

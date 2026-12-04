@@ -789,6 +789,52 @@ void main() {
         await tester.tap(find.text('批准这一次读取'));
         stage = 'await-read-result';
         await untilVisibleResult(tester, host.handle, sentinel);
+        final currentScope =
+            (await listWorkspaces(
+              handle: host.handle,
+              includeRevoked: false,
+            )).singleWhere(
+              (row) => row.sessionAccess && row.displayPath == workspace.path,
+            );
+        final selectedScope = HostWorkspaceRef(
+          workspaceId: currentScope.workspaceId,
+          permissionVersion: currentScope.permissionVersion,
+          sessionToken: currentScope.sessionToken!,
+        );
+        Future<Map<String, dynamic>> wire(
+          Map<String, dynamic> command, {
+          HostWorkspaceRef? scope,
+        }) async {
+          final raw = await hostRequestV1(
+            handle: host.handle,
+            workspace: scope,
+            request: jsonEncode({'schema_version': 1, 'command': command}),
+          );
+          final reply = jsonDecode(raw) as Map<String, dynamic>;
+          expect(reply['schema_version'], 1);
+          return reply['result'] as Map<String, dynamic>;
+        }
+
+        await until(
+          tester,
+          () => find.text('在同一线程中开始下一次运行').evaluate().isNotEmpty,
+          handle: host.handle,
+        );
+        await tester.ensureVisible(find.text('在同一线程中开始下一次运行'));
+        await tester.tap(find.text('在同一线程中开始下一次运行'));
+        await tester.pump();
+        final firstId = tester
+            .widget<AgentPanel>(find.byType(AgentPanel))
+            .controller
+            .runId!;
+        final firstTarget = (await wire({
+          'type': 'locate_run',
+          'run_id': firstId,
+        }, scope: selectedScope))['target'];
+        expect(firstTarget, {
+          'thread_id': 'thread:$firstId',
+          'run_id': firstId,
+        });
         stage = 'prepare-second-search';
         final searchSentinel =
             'ORANGE_EVIDENCE_${DateTime.now().microsecondsSinceEpoch}';
@@ -862,6 +908,36 @@ void main() {
           handle: host.handle,
           runId: searchRun.runId,
         );
+        final searchTarget = (await wire({
+          'type': 'locate_run',
+          'run_id': searchRun.runId,
+        }, scope: selectedScope))['target'];
+        expect(searchTarget, {
+          'thread_id': 'thread:${searchRun.runId}',
+          'run_id': searchRun.runId,
+        });
+        final proposed = await wire({
+          'type': 'review_tool',
+          'target': searchTarget,
+          'operation_id': searchPreview.pending.single.operationId,
+        }, scope: selectedScope);
+        expect(proposed['type'], 'tool_review');
+        final wrongBinding = {
+          ...proposed['binding'] as Map<String, dynamic>,
+          'target': {
+            'thread_id': firstTarget['thread_id'],
+            'run_id': searchRun.runId,
+          },
+        };
+        expect(
+          (await wire({
+            'type': 'approve_tool',
+            'binding': wrongBinding,
+            'expires_unix': (DateTime.now().millisecondsSinceEpoch ~/ 1000 + 60)
+                .toString(),
+          }, scope: selectedScope))['code'],
+          'forbidden',
+        );
         expect(searchPreview.pending.length, 1);
         expect(searchPreview.pending.single.toolName, 'search_text');
         final searchArguments = jsonDecode(
@@ -880,6 +956,33 @@ void main() {
             runId: searchRun.runId,
           )).finalText,
           contains(searchSentinel),
+        );
+        final followup = {
+          'thread_id': searchTarget['thread_id'],
+          'run_id': 'ui-thread-continuation',
+        };
+        final request = {
+          'type': 'start_run',
+          'target': followup,
+          'instruction': 'Wait for explicit advance',
+        };
+        final receipt = await wire(request, scope: selectedScope);
+        expect(receipt, {
+          'type': 'run_receipt',
+          'target': followup,
+          'phase': 'ready',
+        });
+        expect(await wire(request, scope: selectedScope), receipt);
+        expect(
+          (await wire({'type': 'cancel_run', 'target': followup}))['phase'],
+          'cancelled',
+        );
+        expect(
+          (await inspectRun(
+            handle: host.handle,
+            runId: 'ui-thread-continuation',
+          )).invocations,
+          0,
         );
         stage = 'source-deletion-refresh';
         await File('${workspace.path}/proof.txt').delete();
@@ -909,6 +1012,9 @@ void main() {
         debugPrint(
           jsonEncode({
             'managedUiAcceptance': true,
+            'sharedKernelNamedThreads': true,
+            'crossThreadApprovalDenied': true,
+            'cancelledContinuationModelCalls': 0,
             'actualWeights': true,
             'actualModel': true,
             'explicitToolApproval': true,

@@ -83,6 +83,7 @@ impl CreationSignal {
     }
 }
 pub(crate) struct RunSignal {
+    pub thread_id: orange_protocol::agent_host::ThreadId,
     pub memories: Vec<orange_agent_runtime::memory::MemoryGrant>,
     pub creation_id: Option<String>,
     pub editing_id: Option<String>,
@@ -494,6 +495,13 @@ where
     result?
 }
 pub(crate) fn signal_cancel(handle: &str, run: &str) -> Result<(), BridgeError> {
+    signal_thread_cancel(handle, run, None)
+}
+pub(crate) fn signal_thread_cancel(
+    handle: &str,
+    run: &str,
+    expected_thread: Option<&orange_protocol::agent_host::ThreadId>,
+) -> Result<(), BridgeError> {
     let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
     let session = registry
         .as_ref()
@@ -504,6 +512,9 @@ pub(crate) fn signal_cancel(handle: &str, run: &str) -> Result<(), BridgeError> 
         .lock()
         .map_err(|_| failure("HOST_INTERNAL"))?;
     if let Some(run) = signals.runs.get(run) {
+        if expected_thread.is_some_and(|t| t != &run.thread_id) {
+            return Ok(());
+        }
         for memory in &run.memories {
             memory.request_revoke();
         }

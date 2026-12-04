@@ -1708,3 +1708,20 @@ pub async fn suspend_export_restoration(
         Err(crate::host::failure("EDITING_UNAVAILABLE_ON_TARGET"))
     }
 }
+
+/// OS authorization presented by the current desktop session.
+#[derive(Clone, Debug)]
+pub struct HostWorkspaceRef {
+    pub workspace_id: String,
+    pub permission_version: String,
+    pub session_token: String,
+}
+
+/// One versioned E02 command. The native host supplies identity, credentials and compute limits.
+pub async fn host_request_v1(
+    handle: String,
+    workspace: Option<HostWorkspaceRef>,
+    request: String,
+) -> Result<String, BridgeError> {
+    crate::host::kernel::dispatch(handle, workspace, request).await
+}

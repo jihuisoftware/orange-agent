@@ -68,6 +68,7 @@ pub(crate) use creation::{
     suspend_creation_selection,
 };
 pub(crate) use managed::{discard_model_staging, inspect_model_cache};
+pub(crate) mod kernel;
 mod llama_memory;
 mod runs;
 mod skill_packages;
@@ -93,6 +94,28 @@ pub(crate) fn failure(code: &str) -> BridgeError {
         code: code.into(),
         correlation_id: Uuid::new_v4().to_string(),
     }
+}
+fn selected_workspace_grant(
+    host: &Host,
+    workspace_id: &str,
+    version: &str,
+    session_token: &str,
+) -> Result<workspace::WorkspaceGrant, BridgeError> {
+    if host.access_tokens.get(workspace_id).map(String::as_str) != Some(session_token) {
+        return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
+    }
+    let w = host
+        .journal
+        .workspace(LOCAL_OWNER, workspace_id)
+        .map_err(workspace_error)?;
+    if !w.active || w.version != version {
+        return Err(failure("WORKSPACE_PERMISSION_CHANGED"));
+    }
+    host.grants
+        .get(workspace_id)
+        .filter(|g| !g.is_revoked())
+        .cloned()
+        .ok_or_else(|| failure("WORKSPACE_SESSION_ACCESS_REQUIRED"))
 }
 struct Host {
     root: PathBuf,
@@ -730,7 +753,7 @@ mod tests {
         assert!(registry.inspect("another-handle").is_err());
         assert_eq!(
             first.runtime_source_commit,
-            "beef3f02b841db4a74dd7f15191eac37f0b46862"
+            "9374b5e0b1df621d2f48f3a6bb0d51912048145b"
         );
         assert_eq!(
             registry

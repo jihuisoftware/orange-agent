@@ -23,6 +23,61 @@ pub(super) struct WriteSelection<'a> {
     pub creation: Option<(&'a str, &'a str)>,
     pub editing: Option<(&'a str, &'a str)>,
 }
+pub(super) fn prepare_run(
+    host: &mut Host,
+    workspace: &str,
+    id: &str,
+) -> Result<(RunConfig, workspace::WorkspaceGrant), BridgeError> {
+    if !host.run_grants.contains_key(id) && host.run_grants.len() >= 256 {
+        return Err(failure("RUN_SESSION_LIMIT"));
+    }
+    if host.model.is_some()
+        && host
+            .service
+            .as_ref()
+            .is_some_and(|service| !service.ready())
+    {
+        return Err(failure("MODEL_SERVICE_UNAVAILABLE"));
+    }
+    if !host.grants.get(workspace).is_some_and(|g| !g.is_revoked()) {
+        return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
+    }
+    let model = host
+        .model
+        .as_ref()
+        .ok_or_else(|| failure("MODEL_NOT_CONFIGURED"))?;
+    let grant = host
+        .journal
+        .open_workspace(LOCAL_OWNER, workspace)
+        .map_err(workspace_error)?;
+    let config = match host.journal.agent_config(LOCAL_OWNER, id) {
+        Ok(config) => {
+            if host
+                .journal
+                .agent_workspace_id(LOCAL_OWNER, id)
+                .map_err(engine_error)?
+                .as_deref()
+                != Some(workspace)
+            {
+                return Err(failure("RUN_CONFLICT"));
+            }
+            config
+        }
+        Err(EngineError::Forbidden) => RunConfig {
+            owner: LOCAL_OWNER.into(),
+            run_id: id.into(),
+            policy: READ_POLICY.into(),
+            environment: grant.environment().into(),
+            model_version: model.view.model_id.clone(),
+            max_steps: 30,
+            max_invocations: 20,
+            max_output_tokens: 256,
+            deadline_unix: now()? + 900,
+        },
+        Err(error) => return Err(engine_error(error)),
+    };
+    Ok((config, grant))
+}
 fn start_base(
     j: &mut Journal,
     c: &RunConfig,
@@ -299,12 +354,14 @@ impl HostRegistry {
             .agent_edit_requirement(LOCAL_OWNER, run)
             .map_err(engine_error)?
             .map(|r| r.consent_id);
+        let target = super::kernel::locate(&mut host.journal, &grant, run)?;
         let mut signals = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
         let control = signals
             .runs
             .entry(run.into())
             .or_insert_with(|| crate::actor::RunSignal {
                 memories: Vec::new(),
+                thread_id: target.thread_id,
                 workspace: workspace.clone(),
                 creation_id,
                 editing_id,
@@ -494,54 +551,7 @@ impl HostRegistry {
             return Err(failure("INVALID_RUN_REQUEST"));
         }
         let host = self.current(handle)?;
-        if !host.run_grants.contains_key(id) && host.run_grants.len() >= 256 {
-            return Err(failure("RUN_SESSION_LIMIT"));
-        }
-        if host.model.is_some()
-            && host
-                .service
-                .as_ref()
-                .is_some_and(|service| !service.ready())
-        {
-            return Err(failure("MODEL_SERVICE_UNAVAILABLE"));
-        }
-        if !host.grants.get(workspace).is_some_and(|g| !g.is_revoked()) {
-            return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
-        }
-        let model = host
-            .model
-            .as_ref()
-            .ok_or_else(|| failure("MODEL_NOT_CONFIGURED"))?;
-        let grant = host
-            .journal
-            .open_workspace(LOCAL_OWNER, workspace)
-            .map_err(workspace_error)?;
-        let config = match host.journal.agent_config(LOCAL_OWNER, id) {
-            Ok(config) => {
-                if host
-                    .journal
-                    .agent_workspace_id(LOCAL_OWNER, id)
-                    .map_err(engine_error)?
-                    .as_deref()
-                    != Some(workspace)
-                {
-                    return Err(failure("RUN_CONFLICT"));
-                }
-                config
-            }
-            Err(EngineError::Forbidden) => RunConfig {
-                owner: LOCAL_OWNER.into(),
-                run_id: id.into(),
-                policy: READ_POLICY.into(),
-                environment: grant.environment().into(),
-                model_version: model.view.model_id.clone(),
-                max_steps: 30,
-                max_invocations: 20,
-                max_output_tokens: 256,
-                deadline_unix: now()? + 900,
-            },
-            Err(error) => return Err(engine_error(error)),
-        };
+        let (config, grant) = prepare_run(host, workspace, id)?;
         let mut messages = Vec::new();
         if selection.memory.is_some() {
             messages.push(Message::plain(Role::System, llama_memory::guide()));

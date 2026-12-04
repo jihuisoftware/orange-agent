@@ -113,6 +113,94 @@ void main() {
             expectedParent: parent,
             expectedRevision: run.revision,
           );
+      final scope = HostWorkspaceRef(
+        workspaceId: grant.workspaceId,
+        permissionVersion: grant.permissionVersion,
+        sessionToken: grant.sessionToken!,
+      );
+      Future<Map<String, dynamic>> kernel(
+        Map<String, dynamic> cmd, {
+        HostWorkspaceRef? scope,
+        int version = 1,
+      }) async {
+        final response = jsonDecode(
+          await hostRequestV1(
+            handle: host.handle,
+            workspace: scope,
+            request: jsonEncode({'schema_version': version, 'command': cmd}),
+          ),
+        );
+        expect(response['schema_version'], 1);
+        return response['result'] as Map<String, dynamic>;
+      }
+
+      const bornThread = 'thread:installed';
+      const target = {
+        'thread_id': bornThread,
+        'run_id': 'installed-kernel-run',
+      };
+      expect(
+        (await kernel({'type': 'unknown'}, version: 2))['code'],
+        'unsupported_version',
+      );
+      expect(
+        (await kernel({
+          'type': 'create_thread',
+          'thread_id': bornThread,
+        }))['thread_id'],
+        bornThread,
+      );
+      final startCommand = {
+        'type': 'start_run',
+        'target': target,
+        'instruction': 'Wait for explicit model advance',
+      };
+      final accepted = await kernel(startCommand, scope: scope);
+      expect(accepted, {
+        'type': 'run_receipt',
+        'target': target,
+        'phase': 'ready',
+      });
+      expect(await kernel(startCommand, scope: scope), accepted);
+      expect(
+        await kernel({
+          'type': 'locate_run',
+          'run_id': target['run_id'],
+        }, scope: scope),
+        accepted,
+      );
+      expect(
+        (await kernel(
+          {'type': 'status', 'target': target},
+          scope: HostWorkspaceRef(
+            workspaceId: scope.workspaceId,
+            permissionVersion: scope.permissionVersion,
+            sessionToken: 'closed',
+          ),
+        ))['code'],
+        'forbidden',
+      );
+      expect(
+        (await kernel({
+          'type': 'cancel_run',
+          'target': {...target, 'thread_id': 'thread:other'},
+        }))['code'],
+        'forbidden',
+      );
+      expect(
+        (await kernel({'type': 'cancel_run', 'target': target}))['phase'],
+        'cancelled',
+      );
+      expect(
+        (await inspectRun(
+          handle: host.handle,
+          runId: 'installed-kernel-run',
+        )).invocations,
+        0,
+      );
+      stdout.writeln(
+        'INSTALLED_AGENT_KERNEL versionRejected=true namedRun=true staleSessionDenied=true crossThreadDenied=true cancelledModelCalls=0',
+      );
       final first = await save('initial', null);
       run = await advanceRunFromCheckpoint(
         handle: host.handle,

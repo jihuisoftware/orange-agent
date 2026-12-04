@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orange:local-schedule-consent:v1",
+  "$defs": {
+    "CalendarRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "time_zone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "default": "Asia/Shanghai"
+        },
+        "weekdays": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 7
+          }
+        },
+        "first_minute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1439
+        },
+        "last_minute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1439
+        },
+        "every_minutes": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 1440
+        }
+      },
+      "required": [
+        "weekdays",
+        "first_minute",
+        "last_minute",
+        "every_minutes"
+      ]
+    },
+    "SummaryTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "const": "orange.text-summary"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "digest"
+      ]
+    },
+    "SummaryConsent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schedule_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "previous_grant_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "workspace_revision": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "template": {
+          "$ref": "#/$defs/SummaryTemplate"
+        },
+        "template_revision": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "model_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+        },
+        "rule": {
+          "$ref": "#/$defs/CalendarRule"
+        },
+        "instruction": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "ttl_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90,
+          "default": 30
+        },
+        "run_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "default": 10
+        },
+        "per_run_limit": {
+          "const": "0"
+        },
+        "daily_limit": {
+          "const": "0"
+        }
+      },
+      "required": [
+        "schedule_id",
+        "grant_id",
+        "workspace_id",
+        "workspace_revision",
+        "template",
+        "template_revision",
+        "model_version",
+        "rule",
+        "instruction",
+        "per_run_limit",
+        "daily_limit"
+      ]
+    },
+    "ConsentReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schedule_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "current": {
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "granted",
+            "owner_withdrawn",
+            "replaced",
+            "workspace_revoked",
+            "skill_changed",
+            "expired"
+          ]
+        },
+        "authorized_unix": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "expires_unix": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        }
+      },
+      "required": [
+        "schedule_id",
+        "grant_id",
+        "revision",
+        "current",
+        "state",
+        "authorized_unix",
+        "expires_unix"
+      ]
+    }
+  }
+}

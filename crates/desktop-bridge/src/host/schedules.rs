@@ -8,21 +8,12 @@ fn access(
     host: &Host,
     selection: &ScheduleWorkspace,
 ) -> Result<workspace::WorkspaceGrant, BridgeError> {
-    if host.access_tokens.get(&selection.workspace_id) != Some(&selection.session_token) {
-        return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
-    }
-    let w = host
-        .journal
-        .workspace(LOCAL_OWNER, &selection.workspace_id)
-        .map_err(workspace_error)?;
-    if !w.active || w.version != selection.permission_version {
-        return Err(failure("WORKSPACE_PERMISSION_CHANGED"));
-    }
-    host.grants
-        .get(&selection.workspace_id)
-        .filter(|g| !g.is_revoked())
-        .cloned()
-        .ok_or_else(|| failure("WORKSPACE_SESSION_ACCESS_REQUIRED"))
+    selected_workspace_grant(
+        host,
+        &selection.workspace_id,
+        &selection.permission_version,
+        &selection.session_token,
+    )
 }
 fn model(host: &Host) -> Result<(LocalModelIdentity, String), BridgeError> {
     if !host.service.as_ref().is_some_and(|s| s.ready()) {
