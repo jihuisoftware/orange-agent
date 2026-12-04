@@ -48,7 +48,9 @@ parser.add_argument('--host-tool-view',action='store_true',help='Change the next
 parser.add_argument('--host-pause',action='store_true')
 parser.add_argument('--loop-matrix',action='store_true',help='Run additional local tasks against the same 0.5B model')
 parser.add_argument('--loop-corpus',type=Path)
+parser.add_argument('--keep-pair-tool-view',action='store_true',help='A/B control retaining the original two-file model tool schema')
 args=parser.parse_args()
+if args.keep_pair_tool_view and not args.loop_matrix:parser.error('The pair profile belongs to the loop matrix')
 if args.loop_corpus and not args.loop_matrix:parser.error('The comparison corpus belongs to the loop task suite')
 loop_corpus=None
 if args.loop_corpus:
@@ -471,7 +473,7 @@ def main(stack):
                 if args.loop_matrix:
                     from loop_model_tasks import exercise,TaskFailures
                     try:
-                        result["loop_matrix"]=exercise(config,write,path,invoke,target/"debug/examples/local-agent",Path(config["workspace"]),loop_corpus)
+                        result["loop_matrix"]=exercise(config,write,path,invoke,target/"debug/examples/local-agent",Path(config["workspace"]),loop_corpus,args.keep_pair_tool_view)
                     except TaskFailures as error:
                         result["loop_matrix_observed"]=error.cases
                         raise
