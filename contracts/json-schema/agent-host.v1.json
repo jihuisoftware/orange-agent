@@ -658,6 +658,26 @@
                   "$ref": "#/$defs/RunRef"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "invocation_id"
+              ],
+              "properties": {
+                "type": {
+                  "const": "invocation_attribution"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "invocation_id": {
+                  "$ref": "#/$defs/InvocationId"
+                }
+              }
             }
           ]
         }
@@ -1109,6 +1129,26 @@
                   ]
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "invocation_attribution"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "receipt": {
+                  "$ref": "#/$defs/InvocationAttribution"
+                }
+              },
+              "required": [
+                "type",
+                "target",
+                "receipt"
+              ]
             }
           ]
         }
@@ -1549,6 +1589,109 @@
           }
         }
       }
+    },
+    "InvocationAttribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "root_run": {
+          "$ref": "#/$defs/RunId"
+        },
+        "run_id": {
+          "$ref": "#/$defs/RunId"
+        },
+        "invocation_id": {
+          "$ref": "#/$defs/InvocationId"
+        },
+        "owner": {
+          "$ref": "#/$defs/RunId"
+        },
+        "attempt": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "segment": {
+          "const": "0"
+        },
+        "purpose": {
+          "enum": [
+            "primary",
+            "continuation",
+            "summary",
+            "memory",
+            "title"
+          ]
+        },
+        "state": {
+          "enum": [
+            "intended",
+            "dispatched",
+            "committed",
+            "failed",
+            "unknown"
+          ]
+        },
+        "price_version": {
+          "type": "null"
+        },
+        "billing_basis": {
+          "enum": [
+            "private_local",
+            "unpriced_by_runtime"
+          ]
+        },
+        "usage": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "fact_id": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "sequence": {
+                  "const": "0"
+                },
+                "aggregation": {
+                  "const": "final_cumulative"
+                },
+                "input_tokens": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$"
+                },
+                "output_tokens": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,19})$"
+                }
+              },
+              "required": [
+                "fact_id",
+                "sequence",
+                "aggregation",
+                "input_tokens",
+                "output_tokens"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "root_run",
+        "run_id",
+        "invocation_id",
+        "owner",
+        "attempt",
+        "segment",
+        "purpose",
+        "state",
+        "price_version",
+        "billing_basis",
+        "usage"
+      ]
     }
   }
 }

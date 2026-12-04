@@ -173,6 +173,7 @@ pub(super) fn authorize(
     origin: &ForkOrigin,
     grant: &WorkspaceGrant,
     replay: bool,
+    derived: bool,
 ) -> Result<(), EngineError> {
     crate::checkpoints::fork_source(
         db,
@@ -205,8 +206,8 @@ pub(super) fn authorize(
     let privileged: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM runtime_memory_capabilities WHERE run_id=?1
         UNION ALL SELECT 1 FROM runtime_creation_capabilities WHERE run_id=?1 UNION ALL SELECT 1 FROM runtime_edit_capabilities WHERE run_id=?1
-        UNION ALL SELECT 1 FROM runtime_skill_bindings WHERE run_id=?1 UNION ALL SELECT 1 FROM local_run_skills WHERE run_id=?1 UNION ALL SELECT 1 FROM runtime_runs WHERE run_id=?1 AND model_route IS NOT NULL)",
-        [&parent.run_id],
+        UNION ALL SELECT 1 FROM runtime_skill_bindings WHERE run_id=?1 UNION ALL SELECT 1 FROM local_run_skills WHERE run_id=?1 UNION ALL SELECT 1 FROM runtime_runs WHERE run_id=?1 AND model_route IS NOT NULL AND NOT ?2)",
+        params![parent.run_id,derived],
         |r| r.get(0),
     )?;
     if privileged || verbatim.is_some() || super::quoted::paths(db, &parent.run_id)?.is_some() {

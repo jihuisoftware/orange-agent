@@ -403,8 +403,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "enable-skill" | "disable-skill" => 4,
         "pending-edits" if args.len() == 4 => 4,
         "pending-edits" => 3,
-        "fork" | "start" | "show" | "status" | "step" | "answer" | "cancel" | "grant-info"
-        | "local-route" => 3,
+        "derive" | "fork" | "start" | "show" | "status" | "step" | "answer" | "cancel"
+        | "grant-info" | "local-route" => 3,
         "approve" | "authorize-create" | "revoke-create" | "authorize-edit" | "revoke-edit"
         | "preview-edit" | "inspect-edit" => 4,
         "approve-create" | "approve-edit" => 5,
@@ -795,7 +795,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    if command == "fork" {
+    if command == "fork" || command == "derive" {
         if config.skill.is_some()
             || config.skill_activation_revision.is_some()
             || config.user_questions
@@ -810,11 +810,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if bytes.len() > 4096 {
             return Err("fork request exceeds limit".into());
         }
-        let origin = serde_json::from_slice(&bytes)?;
         let mut journal = Journal::open(&config.journal)?;
-        let view = journal
-            .fork_agent(&config.run, &origin, config.prompt, &grant)
-            .await?;
+        let view = if command == "derive" {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Request {
+                origin: orange_agent_runtime::engine::ForkOrigin,
+                purpose: orange_protocol::agent_host::DerivedPurpose,
+            }
+            let r: Request = serde_json::from_slice(&bytes)?;
+            journal
+                .derive_local_answer(&config.run, &r.origin, r.purpose, &grant)
+                .await?
+        } else {
+            let origin = serde_json::from_slice(&bytes)?;
+            journal
+                .fork_agent(&config.run, &origin, config.prompt, &grant)
+                .await?
+        };
         println!("{}", serde_json::to_string_pretty(&view)?);
         return Ok(());
     }

@@ -10,6 +10,7 @@ pub(crate) mod authority;
 mod backend;
 mod cloud_followup;
 mod cloud_turn;
+mod cloud_usage;
 mod connector_proposal;
 mod delivery;
 pub mod http;

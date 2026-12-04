@@ -56,6 +56,7 @@ pub fn build_router(
             axum::routing::post(cloud_continuation),
         )
         .route("/api/v1/agent/runs/{run}/model/history", get(cloud_history))
+        .route("/api/v1/agent/runs/{run}/model/usage", get(cloud_usage))
         .route(
             "/api/v1/owners/{owner}/uploads/{upload}/upload-authorizations",
             get(latest_upload).post(authorize_upload),
@@ -1166,6 +1167,21 @@ async fn cloud_continuation(
                 .await?,
         )
         .into_response(),
+    ))
+}
+
+async fn cloud_usage(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Path(run): Path<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Result<Response, Error> {
+    if query.is_some() {
+        return Err(ArtifactError::Invalid.into());
+    }
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    Ok(private(
+        Json(api.store.cloud_usage(&actor, &run).await?).into_response(),
     ))
 }
 

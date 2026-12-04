@@ -139,7 +139,7 @@ pub(super) async fn exercise(c: Setup<'_>, driver: &str) {
         std::env::var("ORANGE_WEB_COMPUTE_QA_PORT").unwrap_or_else(|_| "43127".into())
     );
     let packet = json!({"api":format!("http://{}/",c.api),"origin":web_origin,"cookie":c.cookie,"user":c.user,"owner":c.owner,"budget":c.budget,"price":c.price,"model":profile().model_version,
-        "verify_provider_route":std::env::var_os("ORANGE_TEST_HOSTED_PROVIDER_ROUTE").is_some(),"expiry_operation":expiry_op,"expiry_locked":expiry_locked,"connector_case":connector_case,"repository_provider":repository,"connector_screenshot":evidence.join("actual-model-connector.png"),"continuation_case":continuing,"continuation_screenshot":evidence.join("actual-tool-continuation.png"),"directory_cases":tool_cases,"tool_screenshot":evidence.join("actual-approved-directory.png"),"gate_quote":gate_quote,"gate_locked":gate_locked,"gate_release":gate_release,"oracle_input":input_file,"oracle_output":output_file,"screenshot":evidence.join("actual-hosted-model.png")});
+        "verify_hosted_usage":std::env::var_os("ORANGE_TEST_HOSTED_USAGE").is_some(),"verify_provider_route":std::env::var_os("ORANGE_TEST_HOSTED_PROVIDER_ROUTE").is_some(),"expiry_operation":expiry_op,"expiry_locked":expiry_locked,"connector_case":connector_case,"repository_provider":repository,"connector_screenshot":evidence.join("actual-model-connector.png"),"continuation_case":continuing,"continuation_screenshot":evidence.join("actual-tool-continuation.png"),"directory_cases":tool_cases,"tool_screenshot":evidence.join("actual-approved-directory.png"),"gate_quote":gate_quote,"gate_locked":gate_locked,"gate_release":gate_release,"oracle_input":input_file,"oracle_output":output_file,"screenshot":evidence.join("actual-hosted-model.png")});
     let mut fd = browser.stdin.take().expect("private stdin");
     fd.write_all(&serde_json::to_vec(&packet).expect("packet"))
         .await
@@ -579,6 +579,20 @@ pub(super) async fn exercise(c: Setup<'_>, driver: &str) {
         result["provider_route"] = stored;
         result["denied_route_runs"] = json!(denied);
         assert_eq!(result["route_denials"], 5);
+    }
+    if std::env::var_os("ORANGE_TEST_HOSTED_USAGE").is_some() {
+        let fact = &result["hosted_usage"]["entry"];
+        let row=sqlx::query("SELECT j.invocation_id,s.transaction_id FROM jobs j JOIN job_settlements s USING(job_id) WHERE j.job_id=$1").bind(result["job_id"].as_str().expect("real Job")).fetch_one(c.pool).await.expect("real charge");
+        assert_eq!(fact["invocation_id"], row.get::<String, _>("invocation_id"));
+        assert_eq!(fact["price_version"], c.price);
+        assert_eq!(fact["usage"]["input_units"], input_units.to_string());
+        assert_eq!(fact["usage"]["output_units"], output_units.to_string());
+        assert_eq!(fact["settlement"]["microcredits"], charge.to_string());
+        assert_eq!(
+            fact["settlement"]["transaction_id"],
+            row.get::<String, _>("transaction_id")
+        );
+        result["hosted_usage"]["committed_fact_matched"] = json!(true);
     }
     result["cloud_workspace"] = json!("deleted");
     result["platform_host_cleanup"] = receipt;

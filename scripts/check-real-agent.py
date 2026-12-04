@@ -48,11 +48,12 @@ parser.add_argument('--host-tool-view',action='store_true',help='Change the next
 parser.add_argument('--host-pause',action='store_true')
 parser.add_argument('--loop-matrix',action='store_true',help='Run additional local tasks against the same 0.5B model')
 parser.add_argument('--loop-corpus',type=Path)
+parser.add_argument('--invocation-attribution',action='store_true',help='Exercise three local auxiliary purposes charged to the original invocation budget')
 parser.add_argument('--provider-route',action='store_true',help='Test a pinned LocalOnly 0.5B provider with an actual egress witness')
 parser.add_argument('--ordered-quote-corpus',type=Path,help='Test a distinct explicit quotation contract using the fixed two-file comparison corpus')
 parser.add_argument('--keep-pair-tool-view',action='store_true',help='A/B control retaining the original two-file model tool schema')
 args=parser.parse_args()
-if (args.ordered_quote_corpus or args.provider_route) and any(vars(args)[name] for name in ('loop_matrix','review_model_7b','verify_patch_skill','verify_code_review','verify_weight_admission','verify_skills','verify_local_package','checkpoint_lineage','host_protocol','scheduled_summary')):
+if (args.ordered_quote_corpus or args.provider_route or args.invocation_attribution) and any(vars(args)[name] for name in ('loop_matrix','review_model_7b','verify_patch_skill','verify_code_review','verify_weight_admission','verify_skills','verify_local_package','checkpoint_lineage','host_protocol','scheduled_summary')):
     parser.error("Explicit ordered quotations use the independent 0.5B fixture")
 if args.keep_pair_tool_view and not args.loop_matrix:parser.error('The pair profile belongs to the loop matrix')
 if args.loop_corpus and not args.loop_matrix:parser.error('The comparison corpus belongs to the loop task suite')
@@ -93,7 +94,8 @@ if args.verify_code_review:REPORT=ROOT/'.local'/('real-agent-code-review-7b' if 
 if args.verify_patch_skill:REPORT=ROOT/'.local'/'real-agent-patch-skill'
 if args.verify_skills:REPORT=ROOT/'.local'/('real-agent-local-package' if args.verify_local_package else 'real-agent-skills')
 if args.verify_weight_admission:REPORT=ROOT/'.local'/'real-agent-mismatched-weight'
-if args.provider_route and args.ordered_quote_corpus:parser.error('Select a single model fixture')
+if sum(bool(x) for x in (args.provider_route,args.ordered_quote_corpus,args.invocation_attribution))>1:parser.error('Select a single model fixture')
+if args.invocation_attribution:REPORT=ROOT/'.local'/('real-agent-invocation-attribution-'+args.model_protocol)
 if args.provider_route:REPORT=ROOT/'.local'/('real-agent-provider-route-'+args.model_protocol)
 if args.ordered_quote_corpus:REPORT=ROOT/'.local'/("real-agent-ordered-quote-"+args.model_protocol)
 default_target=Path(os.environ.get('CARGO_TARGET_DIR',ROOT/'target')).resolve()
@@ -124,7 +126,7 @@ def main(stack):
     build=json.loads((PRIVATE/'build.json').read_text())
     backend=PRIVATE/'build/bin/llama-server';model=PRIVATE/(lock['model']['sha256']+'.gguf')
     model_version='qwen7b-reviewed-cpu-v1' if args.verify_weight_admission else 'qwen-agent-test-v1'
-    if args.provider_route:model_version='qwen-local-test-v1'
+    if args.provider_route or args.invocation_attribution:model_version='qwen-local-test-v1'
     context_tokens=8192 if args.verify_weight_admission else 4096
     if args.review_model_7b or args.verify_patch_skill:
         lock['model']=json.loads((ROOT/'config/local-code-review-model.lock.json').read_text())
@@ -216,6 +218,13 @@ def main(stack):
                     finally:
                         if child.poll() is None:child.kill();child.wait()
                 config['run']['environment']=invoke('grant-info')['environment'];write(path,config)
+                if args.invocation_attribution:
+                    from local_invocation_acceptance import exercise
+                    config['run']['deadline_unix']=int(time.time())+900
+                    write(path,config)
+                    result['attribution']=exercise(config,lambda cfg:write(path,cfg),invoke,workspace)
+                    result.update(passed=True,model_invocations=5,approved_operations=1)
+                    return result
                 if args.provider_route:
                     from local_route_acceptance import exercise
                     result['local_route']=exercise(config,lambda cfg:write(path,cfg),invoke)

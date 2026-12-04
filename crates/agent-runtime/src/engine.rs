@@ -17,6 +17,8 @@ pub(crate) use editing::HistoryAccess;
 #[cfg(target_vendor = "apple")]
 pub use editing::{EditingApproval, EditingAuthority, PatchRecoveryOutcome, ResolvedPatchDecision};
 pub use model_observation::ModelObservation;
+pub(crate) mod attribution;
+mod derived;
 mod questions;
 pub(crate) mod quoted;
 pub(crate) mod routing;
@@ -178,6 +180,7 @@ enum SkillStart<'a> {
 }
 
 struct StoredRun {
+    derived: bool,
     verbatim_read_path: Option<String>,
     quoted_paths: Option<Vec<String>>,
     skill: Option<crate::skills::BoundSkill>,
@@ -247,6 +250,7 @@ pub mod pause;
 pub(crate) mod tool_views;
 
 enum StartBinding<'a> {
+    Derived(&'a derived::DerivedSource<'a>),
     RoutedThread(&'a orange_protocol::agent_host::ThreadId, &'a ProviderRoute),
     Thread(
         &'a orange_protocol::agent_host::ThreadId,
@@ -471,12 +475,18 @@ impl Journal {
         memory_read_version: u8,
         binding: StartBinding<'_>,
     ) -> Result<RunView, EngineError> {
+        let derived = match &binding {
+            StartBinding::Derived(v) => Some(*v),
+            _ => None,
+        };
         let (thread, quoted_paths) = match &binding {
+            StartBinding::Derived(v) => (Some(v.thread), None),
             StartBinding::Thread(id, paths) => (Some(*id), *paths),
             StartBinding::RoutedThread(id, _) => (Some(*id), None),
             _ => (None, None),
         };
         let model_route = match &binding {
+            StartBinding::Derived(v) => Some(v.route),
             StartBinding::RoutedThread(_, route) => {
                 routing::validate(route, &config.model_version)?;
                 Some(*route)
@@ -490,6 +500,7 @@ impl Journal {
             StartBinding::Skill(pin, template, revision, path) => {
                 (Some((pin, template, revision)), path, None, None)
             }
+            StartBinding::Derived(v) => (None, None, Some(v.origin), None),
             StartBinding::Fork(origin) => (None, None, Some(origin), None),
             StartBinding::Scheduled(pin, template, revision, claim) => {
                 (Some((pin, template, revision)), None, None, Some(claim))
@@ -602,6 +613,13 @@ impl Journal {
         } else {
             config_digest
         };
+        let config_digest = match derived {
+            Some(v) => digest(
+                "run-config-derived.v1",
+                &(&config_digest, v.purpose, &v.invocation, &v.answer_sha256),
+            )?,
+            None => config_digest,
+        };
         let config_digest = match model_route {
             Some(route) => digest("run-config-model-route.v1", &(&config_digest, route))?,
             None => config_digest,
@@ -668,7 +686,7 @@ impl Journal {
             )
             .optional()?;
         if let Some(origin) = fork {
-            forks::authorize(&tx, config, origin, grant, old.is_some())?;
+            forks::authorize(&tx, config, origin, grant, old.is_some(), derived.is_some())?;
         }
         if scheduled.is_some() && old.is_some() {
             return Err(JournalError::Conflict.into());
@@ -783,6 +801,17 @@ impl Journal {
         }
         if let Some(origin) = fork {
             forks::record(&tx, config, origin)?;
+            if let Some(v) = derived {
+                tx.execute(
+                    "INSERT INTO agent_derived_runs VALUES(?,?,?,?)",
+                    params![
+                        config.run_id,
+                        v.invocation,
+                        v.purpose.as_str(),
+                        v.answer_sha256
+                    ],
+                )?;
+            }
         }
         tx.commit()?;
         self.agent_view(&config.owner, &config.run_id)
@@ -809,6 +838,11 @@ impl Journal {
             row.ok_or(EngineError::Forbidden)?;
         let (config, verbatim_read_path) = verbatim::decode_config(&config)?;
         Ok(StoredRun {
+            derived: self.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_derived_runs WHERE run_id=?)",
+                [run],
+                |r| r.get(0),
+            )?,
             verbatim_read_path,
             quoted_paths: quoted::paths(&self.connection, run)?,
             skill: crate::skills::for_run(&self.connection, run)?,
@@ -873,7 +907,11 @@ impl Journal {
     /// Legacy/metadata access cannot expose content from a memory-capable Run.
     pub fn agent_view(&self, owner: &str, run: &str) -> Result<RunView, EngineError> {
         let mut view = self.agent_view_internal(owner, run)?;
-        if !self.memory_bindings(run)?.is_empty()
+        if self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_derived_runs WHERE run_id=?)",
+            [run],
+            |r| r.get::<_, bool>(0),
+        )? || !self.memory_bindings(run)?.is_empty()
             || crate::skills::for_run(&self.connection, run)?.is_some()
             || quoted::paths(&self.connection, run)?.is_some()
         {
@@ -1250,6 +1288,7 @@ impl Journal {
         ) {
             let view = self.agent_view(owner, run)?;
             if stored.skill.is_some()
+                || stored.derived
                 || stored.quoted_paths.is_some()
                 || view.final_text.is_some()
                 || !view.pending.is_empty()
@@ -1349,7 +1388,7 @@ impl Journal {
         if stored.quoted_paths.is_some() {
             catalog = quoted::read_catalog(catalog)?;
         }
-        if quote.is_some() || set.is_some() {
+        if stored.derived || quote.is_some() || set.is_some() {
             catalog = crate::catalog::ToolCatalog::new(Vec::new())
                 .map_err(|_| EngineError::RecoveryRequired)?;
         }
@@ -1379,6 +1418,7 @@ impl Journal {
             },
         );
         if stored.skill.is_some()
+            || stored.derived
             || stored.quoted_paths.is_some()
             || view_revision.is_some_and(|v| v > 0)
         {
@@ -1515,7 +1555,7 @@ impl Journal {
                 observation("call_time_limit", None),
             )?,
         }
-        if stored.skill.is_some() || stored.quoted_paths.is_some() {
+        if stored.skill.is_some() || stored.derived || stored.quoted_paths.is_some() {
             self.agent_view_authorized(owner, run, grant).await
         } else {
             self.agent_view(owner, run)
@@ -1986,6 +2026,18 @@ impl Journal {
         Ok(())
     }
     async fn revalidate_sources_authority(
+        &self,
+        c: &RunConfig,
+        authority: creation::Authority<'_>,
+    ) -> Result<memory::SourceProof, EngineError> {
+        if let Some(run) = derived::parent_for_read(&self.connection, &c.owner, &c.run_id)? {
+            self.check_registered_run_root(c, authority.read)?;
+            let parent = self.agent_config(&c.owner, &run)?;
+            return self.revalidate_own_sources(&parent, authority).await;
+        }
+        self.revalidate_own_sources(c, authority).await
+    }
+    async fn revalidate_own_sources(
         &self,
         c: &RunConfig,
         authority: AgentAuthority<'_>,

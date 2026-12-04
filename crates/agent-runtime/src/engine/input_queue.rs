@@ -264,6 +264,20 @@ pub(super) fn history(
 }
 
 pub(super) fn require_open(tx: &Connection, owner: &str, run: &str) -> Result<(), HostCode> {
+    let format: i64 = tx
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(storage)?;
+    if format >= 48
+        && tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_derived_runs WHERE run_id=?)",
+                [run],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(storage)?
+    {
+        return Err(HostCode::UnsupportedAction);
+    }
     let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM runs r JOIN runtime_runs rr USING(run_id) WHERE r.run_id=? AND r.owner=? AND r.active=1 AND rr.phase IN('ready','model_pending','tools_pending','awaiting_user') AND json_extract(rr.config,'$.deadline_unix')>unixepoch())",params![run,owner],|r|r.get(0)).map_err(storage)?;
     if !active {
         return Err(HostCode::RunClosed);

@@ -464,6 +464,18 @@ pub(crate) fn read_request(
                     };
                 status(&tx, owner, &target, g)?
             }
+            Command::InvocationAttribution {
+                target,
+                invocation_id,
+            } => {
+                access(&tx, owner, target, g)?;
+                let receipt =
+                    attribution::read(&tx, owner, target.run_id.as_str(), invocation_id.as_str())?;
+                Outcome::InvocationAttribution {
+                    target: target.clone(),
+                    receipt,
+                }
+            }
             Command::ModelRoute { target } => {
                 access(&tx, owner, target, g)?;
                 let version: i64 = tx
@@ -644,6 +656,7 @@ impl Journal {
             | Command::InputStatus { .. }
             | Command::RunControl { .. }
             | Command::LocateRun { .. }
+            | Command::InvocationAttribution { .. }
             | Command::ModelRoute { .. }
             | Command::QuoteProof { .. }
             | Command::Status { .. }

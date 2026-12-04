@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 import threading
 
-def exercise(old,new,state,cfg,run,query,db,schema_after):
+def exercise(old,new,state,cfg,run,query,db,schema_after,*,attribution=False):
     def host(binary,cmd,deny=None,config=None):
         p=run(binary,"host-request",input_data={"schema_version":1,"command":cmd},cfg_in=config)
         answer=json.loads(p.stdout)["result"]
@@ -46,6 +46,27 @@ def exercise(old,new,state,cfg,run,query,db,schema_after):
             finally:backend.shutdown();thread_server.join(timeout=5)
         # Keep the same private roots and socket location until both readers finish.
         inv,=query(db,"SELECT invocation FROM runtime_invocations WHERE run_id=?",(ref["run_id"],))[0]
+        if attribution:
+            before=facts(db);assert before[0]==[(47,)] and len(first_model)==1
+            trace=dict(type="invocation_attribution",target=ref,invocation_id=inv)
+            host(new,trace,"unsupported_version")
+            assert facts(db)==before
+            damaged=state/"damaged-attribution.sqlite";damaged.touch(mode=0o600)
+            with closing(sqlite3.connect(db)) as previous,closing(sqlite3.connect(damaged)) as dest,dest:
+                previous.backup(dest);dest.execute("CREATE TABLE agent_derived_runs(original INTEGER)");dest.execute("INSERT INTO agent_derived_runs VALUES(47)")
+            create=dict(type="create_thread",thread_id="thread:new-attribution")
+            saved=facts(damaged);host(new,create,"storage_unavailable",{**cfg,"journal":str(damaged)})
+            assert facts(damaged)==saved and query(damaged,"SELECT original FROM agent_derived_runs")==[(47,)]
+            assert query(damaged,"SELECT count(*) FROM sqlite_schema WHERE name='agent_invocation_baseline'")==[(0,)]
+            host(new,create)
+            current=facts(db);assert current[0]==[(schema_after,)]
+            host(new,trace,"unsupported_version")
+            assert host(new,dict(type="status",target=ref))["phase"]=="completed"
+            host(old,dict(type="status",target=ref),"unsupported_version")
+            assert facts(db)==current and query(db,"SELECT count(*) FROM agent_invocation_attributions")==[(0,)]
+            assert query(db,"SELECT state FROM runtime_invocations WHERE invocation=?",(inv,))==[("committed",)]
+            return dict(schema_before=47,schema_after=schema_after,old_writer_model_fixture_calls=1,synthetic_transport=True,
+                        historical_attributions=0,original_response_retained=True,prior_reader_refused=True,rollback=True,closed_epoch_preserved=True)
         captured=dict(type="invocation_tool_view",target=ref,invocation_id=inv)
         before=facts(db);assert before[0]==[(43,)] and len(first_model)==1 and len(first_model[0])==4
         old_view=host(new,captured)["view"];assert old_view["selection_revision"] is None and len(old_view["tools"])==4

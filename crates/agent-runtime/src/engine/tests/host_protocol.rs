@@ -1777,3 +1777,153 @@ async fn model_route_binding_survives_reopen_and_rejects_substitution_before_dis
         Phase::Completed
     );
 }
+
+#[tokio::test]
+async fn auxiliary_work_reserves_the_original_budget_and_missing_usage_is_not_synthesized() {
+    use orange_protocol::{
+        agent_host::DerivedPurpose,
+        model_capabilities::ModelProtocol,
+        provider_route::{ModelEndpoint, ProviderRoute, RoutingPolicy},
+    };
+    let mut f = Fixture::new();
+    f.config.max_invocations = 2;
+    let mut j = f.open();
+    let t = thread("aux");
+    let root = target(&t, &f.config.run_id);
+    create(&mut j, &f.config, &t);
+    let pinned = ProviderRoute {
+        schema_version: 1,
+        policy: RoutingPolicy::LocalOnly,
+        model_version: f.config.model_version.clone(),
+        capability_sha256: "a".repeat(64),
+        protocol: ModelProtocol::Responses,
+        endpoint: ModelEndpoint::LocalModelHost {
+            connection_id: format!("local-{}", "b".repeat(64)),
+            endpoint_sha256: "c".repeat(64),
+            credential_scope_sha256: "d".repeat(64),
+        },
+    };
+    struct Bound(ProviderRoute, ScriptedModel);
+    impl ModelGateway for Bound {
+        fn observed_route(&self) -> Option<&ProviderRoute> {
+            Some(&self.0)
+        }
+        fn generate<'a>(
+            &'a self,
+            r: &'a GenerateRequest,
+            c: watch::Receiver<bool>,
+        ) -> ModelFuture<'a> {
+            self.1.generate(r, c)
+        }
+    }
+    let model = Bound(
+        pinned.clone(),
+        ScriptedModel::new(vec![final_response(), final_response()]),
+    );
+    j.host_request(
+        "alice",
+        Some(&f.config),
+        Some(&f.grant),
+        &command(Command::StartRoutedRun {
+            target: root,
+            instruction: "answer".into(),
+            route: pinned,
+        }),
+    )
+    .expect("owned Run");
+    let (_tx, rx) = watch::channel(false);
+    j.advance_agent("alice", "run-1", &f.grant, &model, rx.clone())
+        .await
+        .expect("parent completed");
+    let point = j
+        .save_checkpoint("alice", "run-1", "done", None)
+        .expect("terminal parent");
+    let origin = ForkOrigin {
+        schema_version: 1,
+        parent_run: "run-1".into(),
+        source: (&point).into(),
+        expected_head: (&point).into(),
+    };
+    let config = RunConfig {
+        run_id: "title".into(),
+        max_steps: 1,
+        max_invocations: 1,
+        ..f.config.clone()
+    };
+    j.derive_local_answer(&config, &origin, DerivedPurpose::Title, &f.grant)
+        .await
+        .expect("reserve one call");
+    drop(j);
+    let mut j = f.open();
+    j.derive_local_answer(&config, &origin, DerivedPurpose::Title, &f.grant)
+        .await
+        .expect("same allocation after restart");
+    assert!(
+        j.derive_local_answer(&config, &origin, DerivedPurpose::Memory, &f.grant)
+            .await
+            .is_err()
+    );
+    let other = RunConfig {
+        run_id: "second".into(),
+        ..config.clone()
+    };
+    assert!(
+        j.derive_local_answer(&other, &origin, DerivedPurpose::Summary, &f.grant)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        j.fork_family("alice", "run-1")
+            .expect("root limits")
+            .remaining_invocations,
+        0
+    );
+    let child = target(&t, "title");
+    let denied = j.host_request(
+        "alice",
+        None,
+        Some(&f.grant),
+        &command(Command::QueueInput {
+            target: child.clone(),
+            input_id: "extra".to_string().try_into().expect("id"),
+            text: "switch task".into(),
+        }),
+    );
+    assert!(matches!(denied, Err(HostCode::UnsupportedAction)));
+    assert_eq!(
+        j.advance_agent("alice", "title", &f.grant, &model, rx)
+            .await
+            .expect("one derived call")
+            .phase,
+        Phase::Completed
+    );
+    let inv: String = j
+        .connection
+        .query_row(
+            "SELECT invocation FROM runtime_invocations WHERE run_id='title'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("durable id");
+    let receipt = attribution::read(&j.connection, "alice", "title", &inv).expect("native trace");
+    assert_eq!(receipt.root_run, "run-1");
+    assert!(receipt.usage.is_none() && receipt.price_version.is_none());
+    assert_eq!(receipt.purpose, orange_protocol::InvocationPurpose::Title);
+    assert!(attribution::read(&j.connection, "alice", "run-1", &inv).is_err());
+    assert!(attribution::read(&j.connection, "bob", "title", &inv).is_err());
+    assert!(
+        j.agent_view("alice", "title")
+            .expect("metadata")
+            .final_text
+            .is_none()
+    );
+    j.cancel_agent_run("alice", "run-1").expect("revoke parent");
+    assert!(attribution::read(&j.connection, "alice", "title", &inv).is_err());
+    assert!(
+        j.agent_view_authorized("alice", "title", &f.grant)
+            .await
+            .expect("revoked terminal")
+            .final_text
+            .is_none()
+    );
+}

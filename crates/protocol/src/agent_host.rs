@@ -214,6 +214,10 @@ pub enum Command {
     LocateRun {
         run_id: RunId,
     },
+    InvocationAttribution {
+        target: RunRef,
+        invocation_id: InvocationId,
+    },
     ModelRoute {
         target: RunRef,
     },
@@ -251,6 +255,7 @@ impl Command {
             | Self::InputStatus { .. }
             | Self::RunControl { .. }
             | Self::LocateRun { .. }
+            | Self::InvocationAttribution { .. }
             | Self::ModelRoute { .. }
             | Self::QuoteProof { .. }
             | Self::Status { .. }
@@ -530,9 +535,51 @@ pub struct QuoteProof {
     pub sources_sha256: String,
     pub source_count: u8,
 }
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DerivedPurpose {
+    Summary,
+    Memory,
+    Title,
+}
+impl DerivedPurpose {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Summary => "summary",
+            Self::Memory => "memory",
+            Self::Title => "title",
+        }
+    }
+}
+#[derive(Debug, Serialize)]
+pub struct NativeUsageFact {
+    pub fact_id: String,
+    pub sequence: String,
+    pub aggregation: &'static str,
+    pub input_tokens: String,
+    pub output_tokens: String,
+}
+#[derive(Debug, Serialize)]
+pub struct InvocationAttribution {
+    pub root_run: String,
+    pub run_id: String,
+    pub invocation_id: String,
+    pub owner: String,
+    pub attempt: String,
+    pub segment: String,
+    pub purpose: crate::InvocationPurpose,
+    pub state: String,
+    pub price_version: Option<String>,
+    pub billing_basis: &'static str,
+    pub usage: Option<NativeUsageFact>,
+}
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
+    InvocationAttribution {
+        target: RunRef,
+        receipt: InvocationAttribution,
+    },
     ModelRoute {
         target: RunRef,
         route: Option<crate::provider_route::ProviderRoute>,
