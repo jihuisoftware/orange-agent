@@ -66,7 +66,7 @@ def prepare(args):
                         if msg.get("phase")=="profiles-reviewed":
                             assert not retracted and msg["versions"]==4
                             revoke();retracted=True
-                            child.stdin.write("revoked\n");child.stdin.flush()
+                            child.stdin.write("revoked\n");child.stdin.flush();child.stdin.close()
                         if "authenticated_versions" in msg:result=msg
                     if child.wait(timeout=10) or not retracted or not result:raise ValueError("Incomplete browser/real session proof")
                     assert result["session_withdrawal_denied"] and result["old_receipt_hidden"] and result["reload_denied"]
