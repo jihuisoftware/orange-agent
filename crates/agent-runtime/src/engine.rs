@@ -128,6 +128,8 @@ pub struct RunConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
+    PausePending,
+    Paused,
     Ready,
     ModelPending,
     ToolsPending,
@@ -232,6 +234,7 @@ pub(crate) use forks::{family_for_owner, validate_fork_family, validate_fork_sch
 
 pub(crate) mod host_protocol;
 pub mod input_queue;
+pub mod pause;
 pub(crate) mod tool_views;
 
 enum StartBinding<'a> {
@@ -875,8 +878,9 @@ impl Journal {
         } else {
             None
         };
-        let phase = serde_json::from_value(serde_json::Value::String(stored.phase))
+        let underlying = serde_json::from_value(serde_json::Value::String(stored.phase))
             .map_err(|_| EngineError::Invalid)?;
+        let phase = pause::display_phase(&self.connection, run, underlying)?;
         Ok(RunView {
             run_id: run.into(),
             phase,
@@ -1238,17 +1242,27 @@ impl Journal {
             self.stop_agent(run, "limited", "deadline")?;
             return self.agent_view(owner, run);
         }
+        if stored.phase == "model_pending" {
+            // The current host only leaves this state after a future is dropped.
+            self.stop_agent(run, "recovery_required", "interrupted_model")?;
+            grant.request_revoke();
+            return self.agent_view(owner, run);
+        }
+        if pause::held(&self.connection, run)? {
+            // Taking a second advance means the previous exclusive model/tool future is no longer running.
+            // A dropped, already-dispatched effect must enter recovery even if a pause was requested.
+            let interrupted:bool=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE run_id=? AND state IN('unknown','dispatching'))",[run],|r|r.get(0))?;
+            if interrupted {
+                self.stop_agent(run, "recovery_required", "interrupted_tool")?;
+                grant.request_revoke();
+            }
+            return self.agent_view(owner, run);
+        }
         if stored.phase == "awaiting_user" {
             return self.agent_view_authorized(owner, run, grant).await;
         }
         if stored.phase == "tools_pending" {
             self.advance_tool(stored, authority, cancellation).await?;
-            return self.agent_view(owner, run);
-        }
-        if stored.phase == "model_pending" {
-            // The current host only leaves this state after a future is dropped.
-            self.stop_agent(run, "recovery_required", "interrupted_model")?;
-            grant.request_revoke();
             return self.agent_view(owner, run);
         }
         let (steps, calls) = forks::effective_limits(&self.connection, &stored.config)?;
@@ -1339,6 +1353,10 @@ impl Journal {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if pause::held(&tx, run)? {
+            drop(tx);
+            return self.agent_view(owner, run);
+        }
         if let Some(pinned) = view_revision
             && pinned != tool_views::revision(&tx, run)?
         {
@@ -1761,14 +1779,15 @@ impl Journal {
             self.stop_agent(&c.run_id, "limited", "deadline")?;
             return Ok(());
         }
-        match self.claim(&op.operation(c), now()?) {
+        match self.claim_with_runtime_step(&op.operation(c), now()?, true) {
+            Err(JournalError::Paused) => return Ok(()),
+            Err(JournalError::Revoked) if now()? >= c.deadline_unix => {
+                self.stop_agent(&c.run_id, "limited", "deadline")?;
+                return Ok(());
+            }
             Err(JournalError::ApprovalRequired) => return Err(EngineError::ApprovalRequired),
             other => other?,
         }
-        self.connection.execute(
-            "UPDATE runtime_runs SET steps=steps+1 WHERE run_id=?",
-            [&c.run_id],
-        )?;
         let result = tokio::select! {
             _=cancellation.changed()=>{self.cancel_agent(&c.owner,&c.run_id,grant)?;return Ok(());}
             result=prepared.execute()=>result,

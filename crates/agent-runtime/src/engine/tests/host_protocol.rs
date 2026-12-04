@@ -1152,3 +1152,331 @@ mod tool_view_tests {
         }
     }
 }
+
+mod pause_tests {
+    use super::super::pause::PauseSender;
+    use super::*;
+    use orange_protocol::agent_host::{PauseId, PauseReceipt, PauseState};
+    fn key(s: &str) -> PauseId {
+        s.to_owned().try_into().expect("pause key")
+    }
+    fn send(j: &mut Journal, f: &Fixture, cmd: Command) -> Result<PauseReceipt, HostCode> {
+        match j.host_request(&f.config.owner, None, Some(&f.grant), &command(cmd))? {
+            Outcome::Pause { receipt } => Ok(receipt),
+            _ => panic!("pause receipt"),
+        }
+    }
+    fn paused(j: &mut Journal, f: &Fixture, target: &RunRef) -> Option<PauseReceipt> {
+        match j
+            .host_request(
+                &f.config.owner,
+                None,
+                Some(&f.grant),
+                &command(Command::ActivePause {
+                    target: target.clone(),
+                }),
+            )
+            .expect("authorized active pause")
+        {
+            Outcome::ActivePause { receipt, .. } => receipt,
+            _ => panic!("active pause"),
+        }
+    }
+    struct DuringModel {
+        sender: PauseSender,
+        entered: tokio::sync::Notify,
+        abandon: bool,
+    }
+    impl ModelGateway for DuringModel {
+        fn generate<'a>(
+            &'a self,
+            _: &'a GenerateRequest,
+            _: watch::Receiver<bool>,
+        ) -> ModelFuture<'a> {
+            Box::pin(async move {
+                let observed = std::thread::scope(|s| {
+                    s.spawn(|| self.sender.request(&key("held")).expect("concurrent pause"))
+                        .join()
+                        .expect("pause thread")
+                });
+                assert_eq!(observed.state, PauseState::Requested);
+                self.entered.notify_one();
+                if self.abandon {
+                    std::future::pending::<()>().await;
+                }
+                Ok(tools(vec![call(
+                    "pause-read",
+                    "read_file",
+                    json!({"path":"note.txt"}),
+                )]))
+            })
+        }
+    }
+    #[tokio::test]
+    async fn in_flight_pause_waits_for_real_boundary_and_replayed_resume_cannot_release_a_later_pause()
+     {
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("pauses");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let model = DuringModel {
+            sender: j.pause_sender("alice", &r, &f.grant).expect("pause handle"),
+            entered: Default::default(),
+            abandon: false,
+        };
+        let (_stop, rx) = watch::channel(false);
+        let v = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &model, rx.clone())
+            .await
+            .expect("model responded");
+        assert_eq!(v.phase, Phase::Paused);
+        assert_eq!(v.invocations, 1);
+        let receipt = paused(&mut j, &f, &r).expect("active");
+        assert_eq!(receipt.state, PauseState::Paused);
+        assert_eq!(receipt.pause_id, key("held"));
+        let conflict = send(
+            &mut j,
+            &f,
+            Command::PauseRun {
+                target: r.clone(),
+                pause_id: key("other"),
+            },
+        )
+        .expect_err("no competing pause");
+        assert_eq!(conflict, HostCode::Conflict);
+        let op = v.pending[0].operation_id.clone();
+        j.approve_agent_tool(
+            "alice",
+            &f.config.run_id,
+            &op,
+            f.config.deadline_unix - 1,
+            &f.grant,
+        )
+        .expect("approve once");
+        let next = ScriptedModel::new(vec![final_response()]);
+        let blocked = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &next, rx.clone())
+            .await
+            .expect("paused view");
+        assert_eq!(blocked.phase, Phase::Paused);
+        assert_eq!(
+            j.state("alice", &op).expect("state").as_deref(),
+            Some("intended")
+        );
+        drop(j);
+        assert_eq!(
+            model
+                .sender
+                .request(&key("stale"))
+                .expect_err("old writer handle"),
+            HostCode::Forbidden
+        );
+        let mut j = f.open();
+        assert_eq!(
+            paused(&mut j, &f, &r).expect("recovered pause").pause_id,
+            key("held")
+        );
+        let resume = |j: &mut Journal, id: &str| {
+            send(
+                j,
+                &f,
+                Command::ResumeRun {
+                    target: r.clone(),
+                    pause_id: key(id),
+                },
+            )
+        };
+        assert_eq!(
+            resume(&mut j, "held").expect("resume").state,
+            PauseState::Resumed
+        );
+        assert_eq!(
+            send(
+                &mut j,
+                &f,
+                Command::PauseRun {
+                    target: r.clone(),
+                    pause_id: key("later")
+                }
+            )
+            .expect("second pause")
+            .state,
+            PauseState::Paused
+        );
+        assert_eq!(
+            resume(&mut j, "held").expect("old replay").state,
+            PauseState::Resumed
+        );
+        assert_eq!(
+            paused(&mut j, &f, &r).expect("new pause").pause_id,
+            key("later")
+        );
+        resume(&mut j, "later").expect("resume current");
+        let read = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &next, rx.clone())
+            .await
+            .expect("one read");
+        assert_eq!(read.phase, Phase::Ready);
+        assert_eq!(
+            j.advance_agent("alice", &f.config.run_id, &f.grant, &next, rx)
+                .await
+                .expect("final")
+                .phase,
+            Phase::Completed
+        );
+        assert_eq!(next.calls.load(Ordering::SeqCst), 1);
+        let events: i64 = j
+            .connection
+            .query_row(
+                "SELECT count(*) FROM events WHERE kind='operation.dispatching' AND operation_id=?",
+                [&op],
+                |r| r.get(0),
+            )
+            .expect("effects");
+        assert_eq!(events, 1);
+    }
+    #[tokio::test]
+    async fn dropped_model_with_pending_pause_is_recovery_required_and_is_never_redispatched() {
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("unknown");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let model = DuringModel {
+            sender: j.pause_sender("alice", &r, &f.grant).expect("pause handle"),
+            entered: Default::default(),
+            abandon: true,
+        };
+        let (_stop, rx) = watch::channel(false);
+        {
+            let future = j.advance_agent("alice", &f.config.run_id, &f.grant, &model, rx.clone());
+            tokio::pin!(future);
+            tokio::select! {_=model.entered.notified()=>{},_=&mut future=>panic!("in-flight result unexpectedly returned")};
+        }
+        assert_eq!(
+            paused(&mut j, &f, &r).expect("not drained").state,
+            PauseState::Requested
+        );
+        assert_eq!(
+            send(
+                &mut j,
+                &f,
+                Command::ResumeRun {
+                    target: r.clone(),
+                    pause_id: key("held")
+                }
+            )
+            .expect_err("drain not confirmed"),
+            HostCode::Busy
+        );
+        let never = ScriptedModel::new(vec![]);
+        let next = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &never, rx)
+            .await
+            .expect("uncertain");
+        assert_eq!(next.phase, Phase::RecoveryRequired);
+        assert_eq!(never.calls.load(Ordering::SeqCst), 0);
+        let receipt = super::super::pause::receipt(&j.connection, &r, &key("held"))
+            .expect("retained disposition");
+        assert_eq!(receipt.state, PauseState::Ended);
+        assert_eq!(receipt.end_reason.as_deref(), Some("recovery_required"));
+    }
+    #[tokio::test]
+    async fn a_persisted_pause_never_extends_the_original_deadline() {
+        let mut f = Fixture::new();
+        let mut j = f.open();
+        f.config.deadline_unix = now().expect("clock") + 3;
+        let t = thread("deadline");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        send(
+            &mut j,
+            &f,
+            Command::PauseRun {
+                target: r.clone(),
+                pause_id: key("deadline"),
+            },
+        )
+        .expect("pause");
+        drop(j);
+        while now().expect("clock") < f.config.deadline_unix {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        let mut j = f.open();
+        let end = send(
+            &mut j,
+            &f,
+            Command::ResumeRun {
+                target: r.clone(),
+                pause_id: key("deadline"),
+            },
+        )
+        .expect("ended by deadline");
+        assert_eq!(end.state, PauseState::Ended);
+        assert_eq!(end.end_reason.as_deref(), Some("limited"));
+        let view = j.agent_view("alice", &f.config.run_id).expect("final");
+        assert_eq!(view.phase, Phase::Limited);
+        assert_eq!(view.invocations, 0);
+    }
+
+    #[test]
+    fn dispatching_file_read_is_not_acknowledged_as_paused_until_its_receipt_is_durable() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .expect("isolated runtime");
+        rt.block_on(async{
+            for abandon in [false,true] {
+                let f=Fixture::new();let mut j=f.open();let t=thread("file-pause");let r=target(&t,&f.config.run_id);
+                create(&mut j,&f.config,&t);start(&mut j,&f.config,&f.grant,&r);
+                let model=ScriptedModel::new(vec![tools(vec![call("file","read_file",json!({"path":"note.txt"}))]),final_response()]);
+                let (_stop,rx)=watch::channel(false);
+                let proposed=j.advance_agent("alice",&f.config.run_id,&f.grant,&model,rx.clone()).await.expect("proposal");
+                let op=&proposed.pending[0].operation_id;
+                j.approve_agent_tool("alice",&f.config.run_id,op,f.config.deadline_unix-1,&f.grant).expect("approved");
+                let sender=j.pause_sender("alice",&r,&f.grant).expect("external control");
+                let open=rusqlite::Connection::open_with_flags(f.private.path().join("journal.sqlite"),rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).expect("independent observer");
+                let (release,wait)=std::sync::mpsc::channel();let (started,started_rx)=std::sync::mpsc::channel();
+                let block=tokio::task::spawn_blocking(move||{started.send(()).expect("started");wait.recv_timeout(std::time::Duration::from_secs(12)).expect("release blocking worker");});
+                started_rx.recv_timeout(std::time::Duration::from_secs(4)).expect("exclusive worker occupied");
+                {
+                    let effect=j.advance_agent("alice",&f.config.run_id,&f.grant,&model,rx.clone());tokio::pin!(effect);
+                    let dispatched=async{
+                        loop {
+                            let state:String=open.query_row("SELECT state FROM operations WHERE operation_id=?",[op],|r|r.get(0)).expect("observe");
+                            if state=="dispatching"{break;}
+                            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        }
+                    };
+                    tokio::select!{ _=&mut effect=>panic!("read finished before worker release"),r=tokio::time::timeout(std::time::Duration::from_secs(5),dispatched)=>r.expect("durable barrier") }
+                    let held=sender.request(&key("actual-read")).expect("pause after dispatch");assert_eq!(held.state,PauseState::Requested);
+                    if !abandon {
+                        release.send(()).expect("allow real read");
+                        let view=effect.await.expect("read completed");assert_eq!(view.phase,Phase::Paused);
+                    }
+                }
+                if abandon {release.send(()).expect("allow worker cleanup");}
+                block.await.expect("blocking slot released");
+                tokio::task::spawn_blocking(||()).await.expect("original worker finished");
+                assert_eq!(model.calls.load(Ordering::SeqCst),1);
+                if abandon {
+                    drop(j);let j=f.open();assert_eq!(j.state("alice",op).expect("state").as_deref(),Some("unknown"));
+                    assert_eq!(j.agent_view("alice",&f.config.run_id).expect("run").phase,Phase::RecoveryRequired);
+                    let held=super::super::pause::receipt(&j.connection,&r,&key("actual-read")).expect("terminal pause");
+                    assert_eq!(held.end_reason.as_deref(),Some("recovery_required"));
+                }else{
+                    assert_eq!(paused(&mut j,&f,&r).expect("ack").state,PauseState::Paused);
+                    let text:String=open.query_row("SELECT model_result FROM operations WHERE operation_id=? AND state='succeeded'",[op],|r|r.get(0)).expect("durable result");
+                    assert!(text.contains("actual fixture data")||text.contains("allowed data"));
+                    assert_eq!(j.agent_view("alice",&f.config.run_id).expect("step count").steps,2);
+                }
+                assert_eq!(open.query_row("SELECT count(*) FROM events WHERE operation_id=? AND kind='operation.dispatching'",[op],|r|r.get::<_,i64>(0)).expect("dispatch count"),1);
+            }
+        });
+    }
+}

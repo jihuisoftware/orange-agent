@@ -23,10 +23,11 @@ def sqlite_fact(path,query,params=()):
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:return db.execute(query,params).fetchall()
 
 def main():
-    cli=argparse.ArgumentParser();cli.add_argument("--node",type=Path,default=shutil.which("node"));kind=cli.add_mutually_exclusive_group();kind.add_argument("--input-queue",action="store_true");kind.add_argument("--input-history",action="store_true");kind.add_argument("--tool-view",action="store_true");a=cli.parse_args()
+    cli=argparse.ArgumentParser();cli.add_argument("--node",type=Path,default=shutil.which("node"));kind=cli.add_mutually_exclusive_group();kind.add_argument("--input-queue",action="store_true");kind.add_argument("--input-history",action="store_true");kind.add_argument("--tool-view",action="store_true");kind.add_argument("--pause",action="store_true");a=cli.parse_args()
     prior_commit="9374b5e0b1df621d2f48f3a6bb0d51912048145b" if a.input_queue else PRIOR
     if a.input_history:prior_commit="0ce76b981ee76d0ea373baca9c8c3dea5d51a156"
     if a.tool_view:prior_commit="4b3292287d0b9bb3cee939db1634cdf14e26b2c5"
+    if a.pause:prior_commit="2034c145a10821ec69c77faa9fdf80111dfcfea4"
     if not a.node or subprocess.check_output([a.node,"--version"],text=True).strip()!="v22.23.2":raise RuntimeError("Use the locked Node 22.23.2")
     wire=json.loads(subprocess.check_output([a.node,"scripts/check-agent-host-wire.mjs"],cwd=ROOT));fixture=json.loads((ROOT/"contracts/fixtures/agent-host.v1.json").read_bytes())
     op=fixture["valid"][4]["command"]["binding"];data=[fixture["owner"],op["target"],op["invocation_id"],op["operation_id"]]
@@ -79,9 +80,14 @@ def main():
         assert not db.exists() and not list(state.glob("*.host-lock"))
         cfg["run"]["environment"]=json.loads(run(old,"grant-info").stdout)["environment"]
         w=json.loads(run(old,"workspace-consent","explicit-ws").stdout);cfg["grant_id"]=w["workspace_id"];cfg["run"]["environment"]=w["environment"]
+        if a.pause:
+            from host_pause_upgrade import exercise
+            actual=exercise(old,new,state,cfg,run,sqlite_fact,db,current_schema)
+            print(json.dumps(dict(source=commit,prior=prior_commit,archive=archive.name,archive_sha256=digest,identical_exports=2,cli_sha256=hashes,**actual)),flush=True)
+            return
         if a.tool_view:
             from host_tool_view_upgrade import exercise
-            actual=exercise(old,new,state,cfg,run,sqlite_fact,db)
+            actual=exercise(old,new,state,cfg,run,sqlite_fact,db,current_schema)
             print(json.dumps(dict(source=commit,prior=prior_commit,archive=archive.name,archive_sha256=digest,identical_exports=2,cli_sha256=hashes,**actual)),flush=True)
             return
         if a.input_history:

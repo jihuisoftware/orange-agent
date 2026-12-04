@@ -16,6 +16,8 @@ def verify_current_journal(db):
     required = {("table", "local_skill_packages"), ("table", "local_skill_selections"),
                 ("table", "local_run_skills"), ("trigger", "local_run_skill_owner"),
                 ("trigger", "immutable_local_run_skill"), ("view", "available_skill_versions")}
+    if expected>=45:
+        required.update({("table","agent_pause_receipts"),("view","agent_pause_busy_effects"),("trigger","pause_model_barrier"),("trigger","pause_effect_barrier")})
     if expected>=44:
         required.update({("table","agent_tool_view_changes"),("table","agent_tool_view_snapshots"),("trigger","validate_tool_view_snapshot")})
     if expected>=43:

@@ -10,7 +10,8 @@ from contextlib import closing
 from pathlib import Path
 
 class HostCase:
-    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None,peer=None,queue_input=False,tool_view=False):
+    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None,peer=None,queue_input=False,tool_view=False,pause=False):
+        self.verify_pause=pause;self.pause_proof=None
         self.tool_view=tool_view
         self.queue_input=queue_input
         self.update_text="The preceding tool result contains the answer. Reply now with its exact text. Do not call any more tools."
@@ -96,6 +97,23 @@ class HostCase:
         ans=self.send("approve_tool",binding=binding,expires_unix=expiration)
         assert ans==self.send("approve_tool",binding=binding,expires_unix=expiration) and ans["binding"]==binding
         assert self.counters()[1:3]==(before[1]+1,before[2])
+        if self.verify_pause:
+            key=dict(target=self.primary,pause_id="after-approval")
+            receipt=self.send("pause_run",**key)["receipt"]
+            assert receipt["state"]=="paused" and self.send("pause_run",**key)["receipt"]==receipt
+            reads=self.counters()
+            assert self.send("active_pause",target=self.primary)["receipt"]==receipt and self.send("status",target=self.primary)["phase"]=="paused"
+            assert self.counters()==reads
+            view=self.invoke("step")
+            assert view["phase"]=="paused" and self.counters()[1:]==reads[1:]
+            assert self.send("resume_run",**key)["receipt"]["state"]=="resumed"
+            later=dict(target=self.primary,pause_id="new-pause")
+            assert self.send("pause_run",**later)["receipt"]["state"]=="paused"
+            assert self.send("resume_run",**key)["receipt"]["state"]=="resumed"
+            assert self.send("active_pause",target=self.primary)["receipt"]["pause_id"]==later["pause_id"]
+            assert self.send("resume_run",**later)["receipt"]["state"]=="resumed"
+            assert self.send("active_pause",target=self.primary)["receipt"] is None
+            self.pause_proof=dict(approved_tool_waited=True,new_effects_while_paused=0,new_model_calls_while_paused=0,replayed_resume_kept_later_pause=True)
     def deliver_committed_result(self):
         if not self.binding or self.peer.result_sent:return
         with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
@@ -146,5 +164,5 @@ class HostCase:
             tool_proof=dict(snapshot_revisions=["0","1"],offered_counts=[4,0],unchanged_original_approval=True,
                             catalogue_documents=[v["document_sha256"] for v in captured],unoffered_effects=0)
         sidecar=self.peer.finish(self.invoke("show")["final_text"]) if self.peer else None
-        return dict(version=1,step_tool_views=tool_proof,queued_input=input_proof,codex_sidecar=sidecar,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
+        return dict(version=1,pause=self.pause_proof,step_tool_views=tool_proof,queued_input=input_proof,codex_sidecar=sidecar,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
                     cross_thread_approval_effects=0,readonly_epoch_preserved=True,cancelled_thread_model_calls=0)

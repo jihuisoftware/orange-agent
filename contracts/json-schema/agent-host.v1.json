@@ -468,6 +468,82 @@
                   "$ref": "#/$defs/InvocationId"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "pause_id"
+              ],
+              "properties": {
+                "type": {
+                  "const": "pause_run"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "pause_id": {
+                  "$ref": "#/$defs/PauseId"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "pause_id"
+              ],
+              "properties": {
+                "type": {
+                  "const": "pause_status"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "pause_id": {
+                  "$ref": "#/$defs/PauseId"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "pause_id"
+              ],
+              "properties": {
+                "type": {
+                  "const": "resume_run"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "pause_id": {
+                  "$ref": "#/$defs/PauseId"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target"
+              ],
+              "properties": {
+                "type": {
+                  "const": "active_pause"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                }
+              }
             }
           ]
         }
@@ -622,7 +698,9 @@
                     "cancelled",
                     "limited",
                     "failed",
-                    "recovery_required"
+                    "recovery_required",
+                    "pause_pending",
+                    "paused"
                   ]
                 }
               }
@@ -704,7 +782,9 @@
                     "cancelled",
                     "limited",
                     "failed",
-                    "recovery_required"
+                    "recovery_required",
+                    "pause_pending",
+                    "paused"
                   ]
                 }
               }
@@ -818,6 +898,49 @@
                   "$ref": "#/$defs/CapturedToolView"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "receipt"
+              ],
+              "properties": {
+                "type": {
+                  "const": "pause"
+                },
+                "receipt": {
+                  "$ref": "#/$defs/PauseReceipt"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "receipt"
+              ],
+              "properties": {
+                "type": {
+                  "const": "active_pause"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "receipt": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/PauseReceipt"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
             }
           ]
         }
@@ -873,7 +996,9 @@
                 "cancelled",
                 "limited",
                 "failed",
-                "recovery_required"
+                "recovery_required",
+                "pause_pending",
+                "paused"
               ]
             },
             {
@@ -912,7 +1037,9 @@
             "cancelled",
             "limited",
             "failed",
-            "recovery_required"
+            "recovery_required",
+            "pause_pending",
+            "paused"
           ]
         },
         "deadline_unix": {
@@ -1119,6 +1246,47 @@
           "items": {
             "$ref": "#/$defs/CapturedTool"
           }
+        }
+      }
+    },
+    "PauseId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+    },
+    "PauseReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "pause_id",
+        "state",
+        "end_reason"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/RunRef"
+        },
+        "pause_id": {
+          "$ref": "#/$defs/PauseId"
+        },
+        "state": {
+          "enum": [
+            "requested",
+            "paused",
+            "resumed",
+            "ended"
+          ]
+        },
+        "end_reason": {
+          "enum": [
+            null,
+            "authority_revoked",
+            "cancelled",
+            "completed",
+            "failed",
+            "limited",
+            "recovery_required"
+          ]
         }
       }
     }

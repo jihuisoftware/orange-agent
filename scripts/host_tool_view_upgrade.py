@@ -10,7 +10,7 @@ import sqlite3
 import tempfile
 import threading
 
-def exercise(old,new,state,cfg,run,query,db):
+def exercise(old,new,state,cfg,run,query,db,schema_after):
     def host(binary,cmd,deny=None,config=None):
         p=run(binary,"host-request",input_data={"schema_version":1,"command":cmd},cfg_in=config)
         answer=json.loads(p.stdout)["result"]
@@ -60,11 +60,11 @@ def exercise(old,new,state,cfg,run,query,db):
         assert facts(damaged)==old_facts and query(damaged,"SELECT previous FROM agent_tool_view_changes")==[(23,)]
         expected=host(new,select)["view"]
         assert expected["revision"]=="1" and expected["tools"]==["search_text"] and host(new,select)["view"]==expected
-        current=facts(db);assert current[0]==[(44,)]
+        current=facts(db);assert current[0]==[(schema_after,)]
         assert host(new,captured)["view"]==old_view and host(new,dict(type="read_tool_view",target=second))["view"]==expected
         host(new,{**select,"change_id":"other","tools":[]},"conflict");assert facts(db)==current
         host(old,dict(type="status",target=second),"unsupported_version")
         assert query(db,"SELECT count(*) FROM agent_tool_view_snapshots")==[(0,)]
         cfg.update(original)
-        return dict(schema_before=43,schema_after=44,old_writer_model_fixture_calls=1,old_catalogue_tools=4,historical_selection_revision=None,
+        return dict(schema_before=43,schema_after=schema_after,old_writer_model_fixture_calls=1,old_catalogue_tools=4,historical_selection_revision=None,
                     retained_document_sha256=old_view["document_sha256"],new_revisions=1,old_reader_refused=True,rollback=True,readonly_epoch_preserved=True,new_model_calls=0)

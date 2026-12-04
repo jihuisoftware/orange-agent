@@ -62,6 +62,8 @@ fn engine(e: EngineError) -> HostCode {
 }
 pub(super) fn phase(p: Phase) -> HostPhase {
     match p {
+        Phase::PausePending => HostPhase::PausePending,
+        Phase::Paused => HostPhase::Paused,
         Phase::Ready => HostPhase::Ready,
         Phase::ModelPending => HostPhase::ModelPending,
         Phase::ToolsPending => HostPhase::ToolsPending,
@@ -112,7 +114,11 @@ pub(super) fn access(
 }
 fn classify(s: &str) -> EventClass {
     match s {
-        "run.tool_view_changed"
+        "run.pause_requested"
+        | "run.pause_paused"
+        | "run.pause_ended"
+        | "run.pause_resumed"
+        | "run.tool_view_changed"
         | "input.queued"
         | "input.applied"
         | "run.started"
@@ -372,7 +378,7 @@ fn status(
         serde_json::from_value(raw.into()).map_err(|_| HostCode::RecoveryRequired)?;
     Ok(Outcome::RunReceipt {
         target: r.clone(),
-        phase: phase(current),
+        phase: pause::wire_phase(tx, r.run_id.as_str(), phase(current))?,
     })
 }
 pub(crate) fn read_request(
@@ -385,6 +391,19 @@ pub(crate) fn read_request(
     let tx = db.unchecked_transaction().map_err(store)?;
     let out =
         match &req.command {
+            Command::ActivePause { target } => {
+                access(&tx, owner, target, g)?;
+                Outcome::ActivePause {
+                    target: target.clone(),
+                    receipt: pause::current(&tx, target)?,
+                }
+            }
+            Command::PauseStatus { target, pause_id } => {
+                access(&tx, owner, target, g)?;
+                Outcome::Pause {
+                    receipt: pause::receipt(&tx, target, pause_id)?,
+                }
+            }
             Command::ReadToolView { target } => {
                 access(&tx, owner, target, g)?;
                 Outcome::ToolView {
@@ -481,6 +500,16 @@ pub(crate) fn check_write(
     req.validate()?;
     let tx = db.unchecked_transaction().map_err(store)?;
     match &req.command {
+        Command::PauseRun { target, pause_id } | Command::ResumeRun { target, pause_id } => {
+            pause::check(
+                &tx,
+                owner,
+                target,
+                grant.ok_or(HostCode::Forbidden)?,
+                pause_id,
+                matches!(req.command, Command::ResumeRun { .. }),
+            )?;
+        }
         Command::SelectToolView {
             target,
             change_id,
@@ -573,7 +602,9 @@ impl Journal {
         }
         let required = || grant.ok_or(HostCode::Forbidden);
         match &req.command {
-            Command::ReadToolView { .. }
+            Command::ActivePause { .. }
+            | Command::PauseStatus { .. }
+            | Command::ReadToolView { .. }
             | Command::InvocationToolView { .. }
             | Command::InputHistory { .. }
             | Command::InputStatus { .. }
@@ -582,6 +613,19 @@ impl Journal {
             | Command::Status { .. }
             | Command::Reconnect { .. }
             | Command::ReviewTool { .. } => read_request(&self.connection, owner, required()?, req),
+            Command::PauseRun { target, pause_id } => pause::request(
+                &mut self.connection,
+                owner,
+                target,
+                required()?,
+                pause_id,
+                None,
+            )
+            .map(|receipt| Outcome::Pause { receipt }),
+            Command::ResumeRun { target, pause_id } => {
+                pause::resume(self, owner, target, required()?, pause_id)
+                    .map(|receipt| Outcome::Pause { receipt })
+            }
             Command::SelectToolView {
                 target,
                 change_id,

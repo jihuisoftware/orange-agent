@@ -21,7 +21,9 @@ def main():
     p.add_argument("--host-protocol",action="store_true",help="Verify actual scoped runtime protocol approval and reconnect")
     p.add_argument("--host-queued-input",action="store_true")
     p.add_argument("--host-tool-view",action="store_true")
+    p.add_argument("--host-pause",action="store_true")
     args=p.parse_args()
+    if args.host_pause and not args.host_protocol:p.error("Pause requires --host-protocol")
     if args.host_tool_view and not args.host_protocol:p.error("Tool view requires --host-protocol")
     if args.host_queued_input and not args.host_protocol:p.error("Queued input requires --host-protocol")
     if args.host_protocol and (not args.small_model or args.fork or args.scheduled_summary):p.error("--host-protocol requires its own small-model run")
@@ -35,7 +37,7 @@ def main():
         archive,digest=verified_exports(ROOT,rev,tmp,directory)
         if args.small_model:
             result=subprocess.run([sys.executable,"scripts/check-real-agent.py","--checkpoint-lineage","--model-protocol","responses","--model-runtime-root",args.model_runtime_root.resolve(strict=True),
-                                   *(["--checkpoint-fork"] if args.fork else []),*(["--scheduled-summary"] if args.scheduled_summary else []),*(["--host-protocol"] if args.host_protocol else []),*(["--host-queued-input"] if args.host_queued_input else []),*(["--host-tool-view"] if args.host_tool_view else []),"--checkpoint-archive",archive,"--checkpoint-sha256",digest],cwd=ROOT)
+                                   *(["--checkpoint-fork"] if args.fork else []),*(["--scheduled-summary"] if args.scheduled_summary else []),*(["--host-protocol"] if args.host_protocol else []),*(["--host-queued-input"] if args.host_queued_input else []),*(["--host-tool-view"] if args.host_tool_view else []),*(["--host-pause"] if args.host_pause else []),"--checkpoint-archive",archive,"--checkpoint-sha256",digest],cwd=ROOT)
             if result.returncode==77:raise SystemExit(77)
             result.check_returncode()
         else:
@@ -44,5 +46,5 @@ def main():
             env=dict(os.environ,CARGO_NET_OFFLINE="true",CARGO_TARGET_DIR=str(tmp/"target"),PATH=str(cargo.parent)+os.pathsep+os.environ["PATH"])
             subprocess.run([cargo,"test","--offline","--locked","-p","orange-agent-runtime","--lib","engine::tests::checkpoint"],cwd=extracted,env=env,check=True)
             subprocess.run([cargo,"build","--offline","--locked","-p","orange-agent-runtime","--example","local-agent"],cwd=extracted,env=env,check=True)
-        print(json.dumps(dict(runtime_source=rev,archive=archive.name,archive_sha256=digest,identical_sources=2,actual_small_model=args.small_model,fork_verified=args.fork,scheduled_summary_verified=args.scheduled_summary,host_protocol_verified=args.host_protocol,host_queued_input_verified=args.host_queued_input,tool_view_verified=args.host_tool_view)),flush=True)
+        print(json.dumps(dict(runtime_source=rev,archive=archive.name,archive_sha256=digest,identical_sources=2,actual_small_model=args.small_model,fork_verified=args.fork,scheduled_summary_verified=args.scheduled_summary,host_protocol_verified=args.host_protocol,host_queued_input_verified=args.host_queued_input,tool_view_verified=args.host_tool_view,host_pause_verified=args.host_pause)),flush=True)
 if __name__=="__main__":main()

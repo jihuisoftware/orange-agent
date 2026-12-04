@@ -382,7 +382,7 @@ impl Journal {
             self.workspace(owner, id)?;
         }
         let before = before.map(parse_counter).transpose()?.unwrap_or(i64::MAX);
-        let mut query=self.connection.prepare("SELECT rr.rowid,rr.run_id,rw.workspace_id,rr.phase,rr.steps,rr.invocations,r.active FROM runtime_runs rr JOIN runs r USING(run_id) LEFT JOIN run_workspaces rw USING(run_id) WHERE r.owner=?1 AND rr.rowid<?2 AND (?3 IS NULL OR rw.workspace_id=?3) ORDER BY rr.rowid DESC LIMIT ?4")?;
+        let mut query=self.connection.prepare("SELECT rr.rowid,rr.run_id,rw.workspace_id,CASE WHEN p.state='requested' THEN 'pause_pending' WHEN p.state='paused' THEN 'paused' ELSE rr.phase END,rr.steps,rr.invocations,r.active FROM runtime_runs rr JOIN runs r USING(run_id) LEFT JOIN run_workspaces rw USING(run_id) LEFT JOIN agent_pause_receipts p ON p.run_id=rr.run_id AND p.state IN('requested','paused') WHERE r.owner=?1 AND rr.rowid<?2 AND (?3 IS NULL OR rw.workspace_id=?3) ORDER BY rr.rowid DESC LIMIT ?4")?;
         let mut rows = query
             .query_map(
                 params![owner, before, workspace_id, u32::from(limit) + 1],

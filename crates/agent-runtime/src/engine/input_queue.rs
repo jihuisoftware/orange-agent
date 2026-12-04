@@ -29,7 +29,8 @@ impl Drop for WriterLifetime {
 }
 
 /// A live, already-authorized local sender. No journal ownership or model execution is acquired.
-pub struct InputSender {
+pub struct InputSender(ScopedWriter);
+pub(super) struct ScopedWriter {
     connection: Weak<Mutex<Connection>>,
     lifetime: Weak<RwLock<bool>>,
     writer_nonce: String,
@@ -39,6 +40,22 @@ pub struct InputSender {
 }
 impl InputSender {
     pub fn queue(&self, id: &InputId, text: &str) -> Result<InputReceipt, HostCode> {
+        self.0.write(|db, owner, target, grant, nonce| {
+            enqueue(db, owner, target, grant, id, text, Some(nonce))
+        })
+    }
+}
+impl ScopedWriter {
+    pub(super) fn write<T>(
+        &self,
+        action: impl FnOnce(
+            &mut Connection,
+            &str,
+            &RunRef,
+            &WorkspaceGrant,
+            &str,
+        ) -> Result<T, HostCode>,
+    ) -> Result<T, HostCode> {
         let life = self.lifetime.upgrade().ok_or(HostCode::Forbidden)?;
         let live = life.read().map_err(|_| HostCode::StorageUnavailable)?;
         if !*live {
@@ -48,14 +65,12 @@ impl InputSender {
         let mut db = connection
             .lock()
             .map_err(|_| HostCode::StorageUnavailable)?;
-        enqueue(
+        action(
             &mut db,
             &self.owner,
             &self.target,
             &self.grant,
-            id,
-            text,
-            Some(&self.writer_nonce),
+            &self.writer_nonce,
         )
     }
 }
@@ -66,6 +81,14 @@ impl Journal {
         target: &RunRef,
         grant: &WorkspaceGrant,
     ) -> Result<InputSender, HostCode> {
+        Ok(InputSender(self.scoped_writer(owner, target, grant)?))
+    }
+    pub(super) fn scoped_writer(
+        &self,
+        owner: &str,
+        target: &RunRef,
+        grant: &WorkspaceGrant,
+    ) -> Result<ScopedWriter, HostCode> {
         if !target.thread_id.as_str().starts_with("thread:") {
             return Err(HostCode::UnsupportedAction);
         }
@@ -90,7 +113,7 @@ impl Journal {
                 .map_err(|_| HostCode::StorageUnavailable)?;
         }
         let connection = channel.get().ok_or(HostCode::StorageUnavailable)?;
-        Ok(InputSender {
+        Ok(ScopedWriter {
             connection: Arc::downgrade(connection),
             lifetime: Arc::downgrade(&self.input_lifetime.active),
             writer_nonce: nonce,
@@ -133,7 +156,7 @@ fn supported(db: &Connection) -> Result<(), HostCode> {
     }
     Ok(())
 }
-fn writer_nonce(db: &Connection) -> Result<String, HostCode> {
+pub(super) fn writer_nonce(db: &Connection) -> Result<String, HostCode> {
     db.query_row(
         "SELECT writer_nonce FROM agent_input_host WHERE singleton=1",
         [],
@@ -415,7 +438,7 @@ pub(super) fn control(db: &Connection, target: &RunRef) -> Result<RunControl, Ho
     .map(str::to_owned);
     Ok(RunControl {
         target: target.clone(),
-        phase: phase(raw)?,
+        phase: super::pause::wire_phase(db, run, phase(raw)?)?,
         deadline_unix: cfg.deadline_unix.to_string(),
         steps,
         max_steps,

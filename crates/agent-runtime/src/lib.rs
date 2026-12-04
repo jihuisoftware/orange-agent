@@ -18,7 +18,7 @@ use orange_protocol::{valid_digest, valid_id};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-const JOURNAL_SCHEMA_VERSION: i64 = 44;
+const JOURNAL_SCHEMA_VERSION: i64 = 45;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -36,6 +36,8 @@ pub enum JournalError {
     ApprovalRequired,
     #[error("operation has already dispatched; reconcile before any retry")]
     AlreadyDispatched,
+    #[error("run dispatch paused")]
+    Paused,
     #[error("invalid operation transition")]
     Transition,
     #[error("unsupported journal format; refusing to alter existing data")]
@@ -84,6 +86,9 @@ pub struct Operation<'a> {
 }
 
 fn validate_runtime_policies(connection: &Connection, version: i64) -> Result<(), JournalError> {
+    if version >= 45 {
+        engine::pause::preflight(connection).map_err(|_| JournalError::UnsupportedVersion)?;
+    }
     if version >= 44 {
         engine::tool_views::preflight(connection).map_err(|_| JournalError::UnsupportedVersion)?;
     }
@@ -428,6 +433,13 @@ impl Journal {
             engine::tool_views::preflight(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
             tx.commit()?;
         }
+        if version < 45 {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute_batch(include_str!("schema_v45.sql"))?;
+            engine::pause::preflight(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
+            tx.commit()?;
+        }
         connection.execute_batch("BEGIN IMMEDIATE;
             UPDATE export_restorations SET state='unknown' WHERE state='dispatching';
             UPDATE export_retirements SET state='unknown' WHERE state='dispatching';
@@ -648,6 +660,9 @@ impl Journal {
         let tx = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if engine::pause::held(&tx, op.run)? {
+            return Err(JournalError::Paused);
+        }
         if op.requires_approval {
             let approved:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM approvals WHERE operation_id=? AND argument_digest=? AND environment=? AND policy=? AND expires_at>?)",params![op.id,op.argument_digest,op.environment,op.policy_version,now],|r|r.get(0))?;
             if !approved {

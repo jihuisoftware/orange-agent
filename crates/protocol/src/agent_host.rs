@@ -63,6 +63,7 @@ macro_rules! id {
 id!(ThreadId, thread_id);
 id!(RunId, valid_id);
 id!(InputId, valid_id);
+id!(PauseId, valid_id);
 id!(ToolViewChangeId, valid_id);
 id!(StepId, step_id);
 id!(InvocationId, valid_id);
@@ -155,6 +156,21 @@ pub enum Command {
         target: RunRef,
         instruction: String,
     },
+    PauseRun {
+        target: RunRef,
+        pause_id: PauseId,
+    },
+    ActivePause {
+        target: RunRef,
+    },
+    PauseStatus {
+        target: RunRef,
+        pause_id: PauseId,
+    },
+    ResumeRun {
+        target: RunRef,
+        pause_id: PauseId,
+    },
     ReadToolView {
         target: RunRef,
     },
@@ -211,7 +227,9 @@ pub enum Command {
 impl Command {
     pub fn is_read_only(&self) -> bool {
         match self {
-            Self::ReadToolView { .. }
+            Self::ActivePause { .. }
+            | Self::PauseStatus { .. }
+            | Self::ReadToolView { .. }
             | Self::InvocationToolView { .. }
             | Self::InputHistory { .. }
             | Self::InputStatus { .. }
@@ -220,7 +238,9 @@ impl Command {
             | Self::Status { .. }
             | Self::Reconnect { .. }
             | Self::ReviewTool { .. } => true,
-            Self::SelectToolView { .. }
+            Self::PauseRun { .. }
+            | Self::ResumeRun { .. }
+            | Self::SelectToolView { .. }
             | Self::QueueInput { .. }
             | Self::CreateThread { .. }
             | Self::StartRun { .. }
@@ -372,6 +392,8 @@ pub struct EventPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HostPhase {
+    PausePending,
+    Paused,
     Ready,
     ModelPending,
     ToolsPending,
@@ -408,6 +430,21 @@ pub struct InputReceipt {
     pub state: InputState,
     pub invocation_id: Option<InvocationId>,
     pub terminal_phase: Option<HostPhase>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseState {
+    Requested,
+    Paused,
+    Resumed,
+    Ended,
+}
+#[derive(Debug, Serialize)]
+pub struct PauseReceipt {
+    pub target: RunRef,
+    pub pause_id: PauseId,
+    pub state: PauseState,
+    pub end_reason: Option<String>,
 }
 #[derive(Debug, Serialize)]
 pub struct RunControl {
@@ -446,6 +483,13 @@ pub struct CapturedToolView {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
+    ActivePause {
+        target: RunRef,
+        receipt: Option<PauseReceipt>,
+    },
+    Pause {
+        receipt: PauseReceipt,
+    },
     ToolView {
         view: ToolView,
     },
