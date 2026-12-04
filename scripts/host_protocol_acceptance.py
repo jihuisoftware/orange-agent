@@ -10,7 +10,8 @@ from contextlib import closing
 from pathlib import Path
 
 class HostCase:
-    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None):
+    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None,peer=None):
+        self.peer=peer
         self.reference=reference;self.reference_sha=reference_sha;self.rig_projected=False
         self.invoke=invoke;self.config=config;self.path=path;self.write=write
         self.primary={"thread_id":"thread:"+str(uuid.uuid4()),"run_id":config["run"]["run_id"]}
@@ -46,6 +47,13 @@ class HostCase:
                                                          cwd=self.path.parent,env={"PATH":os.defpath}))
             assert projected=={**original,"paired_result_id":call} and self.counters()==before
             self.rig_projected=True
+        if self.peer:
+            with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                call,=db.execute("SELECT call_id FROM operations WHERE operation_id=? AND run_id=? AND invocation=? AND state='intended'",
+                                 (binding["operation_id"],self.primary["run_id"],binding["invocation_id"])).fetchone()
+            assert review["arguments"]=={"path":"proof.txt"}
+            self.peer.agree(call,review["arguments"])
+            assert self.counters()==before
         assert len(binding["tool_execution_sha256"])==64 and binding["target"]==self.primary
         expiration=str(self.config["run"]["deadline_unix"])
         for key in ["target","step_id","argument_sha256"]:
@@ -59,6 +67,12 @@ class HostCase:
         ans=self.send("approve_tool",binding=binding,expires_unix=expiration)
         assert ans==self.send("approve_tool",binding=binding,expires_unix=expiration) and ans["binding"]==binding
         assert self.counters()[1:3]==(before[1]+1,before[2])
+    def deliver_committed_result(self):
+        if not self.binding or self.peer.result_sent:return
+        with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            row=db.execute("SELECT model_result FROM operations WHERE operation_id=? AND run_id=? AND invocation=? AND state='succeeded' AND context_applied=1",
+                (self.binding["operation_id"],self.primary["run_id"],self.binding["invocation_id"])).fetchone()
+        if row:self.peer.deliver(row[0])
     def finish(self):
         before=self.counters();assert self.send("status",target=self.primary)["phase"]=="completed"
         page=self.send("reconnect",target=self.primary,cursor=None,limit=1)["page"]
@@ -83,5 +97,6 @@ class HostCase:
         finally:self.write(self.path,self.config)
         with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
             assert db.execute("SELECT count(*) FROM runtime_invocations WHERE run_id=?",[self.other["run_id"]]).fetchone()==(0,)
-        return dict(version=1,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
+        sidecar=self.peer.finish(self.invoke("show")["final_text"]) if self.peer else None
+        return dict(version=1,codex_sidecar=sidecar,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
                     cross_thread_approval_effects=0,readonly_epoch_preserved=True,cancelled_thread_model_calls=0)

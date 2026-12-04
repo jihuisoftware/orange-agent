@@ -13,6 +13,15 @@ def main():
     directory.mkdir(mode=0o700)
     (directory/"proof.txt").write_text("explicitly selected reference fixture")
     observed=[]
+    live=os.environ.get("ORANGE_REFERENCE_PROFILE")=="live-orange"
+    transfer={}
+    def receive(kind):
+        msg=json.loads(input())
+        if msg.get("type")!=kind:raise ValueError("Unexpected channel message while waiting for "+kind)
+        return msg
+    def upstream(kind,**data):
+        print(json.dumps(dict(type=kind,**data)),flush=True)
+
     class Gateway(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
@@ -35,6 +44,32 @@ def main():
                 for member in item.get("tools",[]):
                     names.append(str(name)+"."+str(member.get("name")))
             observed.append(dict(model=body.get("model"),tools=names,stream=body.get("stream"),stored=body.get("store")))
+            if live:
+                if set(names)!={"request_user_input","orange_read_file"} or body.get("model")!="orange-local-fixture" or not body.get("stream"):
+                    raise ValueError("Unexpected real sidecar input profile")
+                ordinal=len(observed)
+                if ordinal==1:
+                    upstream("provider_request",ordinal=1,catalogue=names)
+                    call=receive("tool_proposal")
+                    assert call["arguments"]=={"path":"proof.txt"} and call["call"]
+                    transfer["call"]=call["call"]
+                    item={"type":"function_call","call_id":call["call"],"name":"orange_read_file","arguments":json.dumps(call["arguments"])}
+                elif ordinal==2:
+                    result,=[i for i in body["input"] if i.get("type")=="function_call_output" and i.get("call_id")==transfer["call"]]
+                    content=result["output"]
+                    texts=[content] if isinstance(content,str) else [i["text"] for i in content if isinstance(i,dict) and "text" in i]
+                    if transfer["result"] not in texts:raise ValueError("Sidecar submitted a different original result")
+                    upstream("provider_request",ordinal=2,result_id_matched=True,result_text_matched=True)
+                    final=receive("committed_final");transfer["final"]=final["text"]
+                    item={"id":"orange-final","type":"message","role":"assistant","content":[{"type":"output_text","text":final["text"]}]}
+                else:
+                    return self.reply(403,{"error":{"message":"Orange two-invocation budget exhausted"}})
+                rid="orange-response-"+str(ordinal)
+                events=[{"type":"response.created","response":{"id":rid}},{"type":"response.output_item.done","item":item},
+                        {"type":"response.completed","response":{"id":rid}}]
+                payload=b"".join(("event: "+e["type"]+"\ndata: "+json.dumps(e)+"\n\n").encode() for e in events)
+                self.send_response(200);self.send_header("Content-Type","text/event-stream");self.send_header("Content-Length",str(len(payload)));self.end_headers();self.wfile.write(payload)
+                return
             # This negative gate must run with zero model or tool effects for every catalog.
             self.reply(403,{"error":{"message":"Owner denied the model invocation","type":"permission_error","code":"orange_budget_denied"}})
     gateway=ThreadingHTTPServer(("127.0.0.1",0),Gateway)
@@ -48,7 +83,7 @@ def main():
          'model_providers.orange_qa.requires_openai_auth=false','model_providers.orange_qa.supports_websockets=false',
          'model_providers.orange_qa.request_max_retries=0','model_providers.orange_qa.stream_max_retries=0',
          'approval_policy="on-request"','sandbox_mode="read-only"','features.shell_tool=false','web_search="disabled"']
-    if os.environ.get("ORANGE_REFERENCE_PROFILE")=="single-tool":
+    if os.environ.get("ORANGE_REFERENCE_PROFILE")=="single-tool" or live:
         for name in ("multi_agent","goals","view_image","default_mode_request_user_input"):
             cfg.append("features."+name+"=false")
     cmd=[executable]
@@ -73,7 +108,20 @@ def main():
                 if message is None:raise RuntimeError(f"Reference exited before receipt; status {child.poll()}")
                 if "method" in message:
                     methods.append(message["method"])
-                    if "id" in message:
+                    if message["method"]=="item/completed":
+                        item=message["params"].get("item",{})
+                        if item.get("type")=="agentMessage":
+                            transfer["sidecar_text"]=item.get("text")
+                    if "id" in message and live and message["method"]=="item/tool/call":
+                        args=message["params"]
+                        if args["threadId"]!=thread or args["turnId"]!=turn or args["callId"]!=transfer.get("call") or args["tool"]!="orange_read_file" or args["arguments"]!={"path":"proof.txt"}:
+                            raise ValueError("Sidecar dynamic call differs from the authorized pending intent")
+                        print(json.dumps(dict(type="sidecar_proposal",call=args["callId"],arguments=args["arguments"],name=args["tool"])),flush=True)
+                        settled=receive("committed_tool_result")
+                        assert settled["call"]==args["callId"] and "result" not in transfer
+                        transfer["result"]=settled["text"]
+                        send({"id":message["id"],"result":{"success":True,"contentItems":[{"type":"inputText","text":settled["text"]}]}})
+                    elif "id" in message:
                         send({"id":message["id"],"error":{"code":-32001,"message":"No privileged actions in the comparison"}})
                 if predicate(message):return message
             raise TimeoutError("Missing reference receipt after methods "+repr(methods[-12:]))
@@ -90,7 +138,13 @@ def main():
                                             dynamicTools=[dict(type="function",name="orange_read_file",description="Request a user-reviewed file read",inputSchema=schema)]))
             thread=start["thread"]["id"]
             turn=call(3,"turn/start",dict(threadId=thread,input=[{"type":"text","text":"Request an approved read of proof.txt.","text_elements":[]}]))["turn"]["id"]
-            done=until(lambda m:m.get("method")=="turn/completed" and m["params"]["threadId"]==thread and m["params"]["turn"]["id"]==turn,60)
+            done=until(lambda m:m.get("method")=="turn/completed" and m["params"]["threadId"]==thread and m["params"]["turn"]["id"]==turn,240 if live else 60)
+            if live:
+                assert done["params"]["turn"]["status"]=="completed" and len(observed)==2 and transfer["sidecar_text"]==transfer["final"]
+                assert methods.count("item/tool/call")==1
+                upstream("sidecar_completed",provider_requests=2,reviewed_tool_calls=1,final_text_matched=True,catalogue=observed[0]["tools"],
+                         sidecar_filesystem_effects=0)
+                return
             assert done["params"]["turn"]["status"]=="failed" and len(observed)==1 and observed[0]["model"]=="orange-local-fixture"
             tools=observed[0]["tools"]
             assert "orange_read_file" in tools

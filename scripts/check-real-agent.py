@@ -41,7 +41,11 @@ parser.add_argument('--checkpoint-archive',type=Path,help='Build the checkpoint 
 parser.add_argument('--checkpoint-sha256')
 parser.add_argument('--reference-rig-binary',type=Path,help='Explicit isolated test-only Rig projection binary')
 parser.add_argument('--reference-rig-sha256')
+parser.add_argument('--reference-codex-volume')
+parser.add_argument('--reference-docker-context',default='colima-orange-agent')
 args=parser.parse_args()
+if args.reference_codex_volume and (not args.host_protocol or args.reference_rig_binary):
+    parser.error('Choose an independent local Host sidecar comparison')
 if bool(args.reference_rig_binary)!=bool(args.reference_rig_sha256) or (args.reference_rig_binary and not args.host_protocol):
     parser.error('A fixed Rig binary requires its digest and the Host protocol scenario')
 if args.host_protocol and (not args.checkpoint_lineage or args.scheduled_summary or args.checkpoint_fork):parser.error("Choose the typed Host checkpoint scenario independently")
@@ -289,7 +293,12 @@ def main(stack):
                 host_case=None
                 if args.host_protocol:
                     from host_protocol_acceptance import HostCase
-                    host_case=HostCase(invoke,config,path,write,reference=args.reference_rig_binary,reference_sha=args.reference_rig_sha256);view=host_case.begin()
+                    from codex_reference_peer import LiveReference
+                    peer=LiveReference(ROOT,args.reference_codex_volume,args.reference_docker_context) if args.reference_codex_volume else None
+                    if peer:stack.callback(peer.close)
+                    host_case=HostCase(invoke,config,path,write,reference=args.reference_rig_binary,reference_sha=args.reference_rig_sha256,peer=peer)
+                    view=host_case.begin()
+                    if peer:peer.begin()
                 else:view=invoke('start')
                 result['phases'].append(view['phase'])
                 current_checkpoint=None
@@ -374,6 +383,8 @@ def main(stack):
                     if args.checkpoint_lineage:
                         view=invoke('step-from-checkpoint',current_checkpoint["checkpoint_id"]);capture_checkpoint()
                     else:view=invoke('step')
+                    if host_case and host_case.peer:host_case.deliver_committed_result()
+
                     result['phases'].append(view['phase'])
                 result['final_phase']=view['phase'];result['sentinel_matched']=sentinel in (view.get('final_text') or '')
                 if view['phase']!='completed' or not result['sentinel_matched'] or not negative or not seen or args.required_tool not in result['observed_tools']:raise RuntimeError('Real model/tool/file evidence did not complete; no substitute response used')

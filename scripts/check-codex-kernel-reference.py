@@ -12,6 +12,8 @@ import tarfile
 import tempfile
 import uuid
 from linux_platform_inputs import local_image_id
+from codex_reference_peer import container_args
+import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 SRI="sha512-OBxW5N8u2/HvI7NPfcZbT7xivaOZhaM53CYtbzsK/V4iSAKd9YndG72gZNuP9hUFm9bDyj5Zk+uUALxaV/NB7g=="
@@ -20,6 +22,7 @@ def main():
     p.add_argument("--archive",required=True,type=Path)
     p.add_argument("--context",default="colima-orange-agent")
     p.add_argument("--profile",choices=["read-only","single-tool"],default="read-only")
+    p.add_argument("--live-model-runtime",type=Path,help="Forward only committed Orange model and tool receipts to the reference sidecar")
     a=p.parse_args()
     source=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT):raise ValueError("Uncommitted comparison")
@@ -61,16 +64,22 @@ def main():
                     if staging.wait(timeout=90):raise ValueError("Failed to seed the owned volume")
                 finally:
                     if staging.poll() is None:staging.kill();staging.wait()
-            args=[*docker,"run","--rm","--pull=never","--platform","linux/arm64","--network","none","--read-only","--cap-drop","ALL",
-                  "--security-opt","no-new-privileges","--pids-limit","128","--memory","768m","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777,size=96m",
-                  "--tmpfs","/root:rw,nosuid,nodev,mode=0700,size=64m","--mount","type=volume,source="+volume+",target=/opt/reference,readonly",
-                  "--env","ORANGE_REFERENCE_PROFILE="+a.profile,"--entrypoint","python3",image,"-B","/opt/reference/reference.py"]
-            run=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180)
-            print(run.stdout,flush=True);run.check_returncode()
+            if a.live_model_runtime:
+                args=[sys.executable,"scripts/check-real-agent.py","--model-runtime-root",a.live_model_runtime.resolve(strict=True),
+                      "--model-protocol","responses","--checkpoint-lineage","--host-protocol","--reference-codex-volume",volume,
+                      "--reference-docker-context",a.context]
+            else:
+                args=container_args(docker,image,volume,a.profile)
+            run=subprocess.run(args,cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1800 if a.live_model_runtime else 180)
+            print(run.stdout,flush=True)
+            if run.returncode==77:raise SystemExit(77)
+            run.check_returncode()
         finally:
             subprocess.run([*docker,"volume","rm",volume],stdout=subprocess.DEVNULL,check=True)
         observed=json.loads(run.stdout.splitlines()[-1])
-        assert observed["denied_before_model"] and observed["executed_tools"]==0
-        print(json.dumps(dict(server=source,profile=a.profile,version=package["version"],artifact_sri=SRI,reference_exe_sha256=digest,oci_image=image,network="none",
+        if a.live_model_runtime:
+            assert observed["host_protocol"]["codex_sidecar"]["final_text_matched"] and observed["approved_operations"]==1 and observed["model_invocations"]==2 and observed["model_stopped"]
+        else:assert observed["denied_before_model"] and observed["executed_tools"]==0
+        print(json.dumps(dict(server=source,profile="live-orange" if a.live_model_runtime else a.profile,version=package["version"],artifact_sri=SRI,reference_exe_sha256=digest,oci_image=image,network="none",
                               credential_mounts=0,workspace_mounts=0,observed=observed)),flush=True)
 if __name__=="__main__":main()
