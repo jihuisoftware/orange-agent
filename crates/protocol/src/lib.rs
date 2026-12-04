@@ -1,4 +1,5 @@
 pub mod account;
+pub mod agent_host;
 pub mod artifacts;
 pub mod canonical;
 #[cfg(feature = "grpc")]

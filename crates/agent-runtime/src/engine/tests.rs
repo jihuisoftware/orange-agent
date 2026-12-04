@@ -6,6 +6,8 @@ mod checkpoints;
 mod contracts;
 #[cfg(target_vendor = "apple")]
 mod editing;
+#[path = "tests/host_protocol.rs"]
+mod host_protocol_tests;
 mod memory;
 mod memory_discovery;
 mod memory_effects;

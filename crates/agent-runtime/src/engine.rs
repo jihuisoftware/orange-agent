@@ -230,7 +230,10 @@ mod forks;
 pub use forks::{ForkFamily, ForkLimit, ForkOrigin};
 pub(crate) use forks::{family_for_owner, validate_fork_family, validate_fork_schema};
 
+pub(crate) mod host_protocol;
+
 enum StartBinding<'a> {
+    Thread(&'a orange_protocol::agent_host::ThreadId),
     Plain,
     Skill(
         &'a crate::skills::SkillPin,
@@ -450,8 +453,12 @@ impl Journal {
         memory_read_version: u8,
         binding: StartBinding<'_>,
     ) -> Result<RunView, EngineError> {
+        let thread = match &binding {
+            StartBinding::Thread(id) => Some(*id),
+            _ => None,
+        };
         let (skill, verbatim, fork, scheduled) = match binding {
-            StartBinding::Plain => (None, None, None, None),
+            StartBinding::Plain | StartBinding::Thread(_) => (None, None, None, None),
             StartBinding::Skill(pin, template, revision, path) => {
                 (Some((pin, template, revision)), path, None, None)
             }
@@ -583,6 +590,14 @@ impl Journal {
         } else {
             config_digest
         };
+        let config_digest = if let Some(id) = thread {
+            digest(
+                "run-config-explicit-thread.v1",
+                &(&config_digest, id.as_str()),
+            )?
+        } else {
+            config_digest
+        };
         let mut request = make_request_mode(
             config,
             "validation",
@@ -648,6 +663,16 @@ impl Journal {
             && crate::workspaces::quarantined(&tx, &config.owner, grant.resource_identity())?
         {
             return Err(EngineError::RecoveryRequired);
+        }
+        if let Some(id) = thread {
+            let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_threads WHERE owner=? AND thread_id=? AND origin='explicit')",params![config.owner,id.as_str()],|r|r.get(0))?;
+            if !exists {
+                return Err(EngineError::Forbidden);
+            }
+            tx.execute(
+                "INSERT INTO agent_thread_runs(run_id,owner,thread_id) VALUES(?,?,?)",
+                params![config.run_id, config.owner, id.as_str()],
+            )?;
         }
         tx.execute(
             "INSERT INTO runs(run_id,owner,policy,active) VALUES(?,?,?,1)",
@@ -1302,10 +1327,7 @@ impl Journal {
         tx.execute("INSERT INTO runtime_invocations(invocation,run_id,ordinal,request,request_digest,state,epoch,fencing,attempt) VALUES(?,?,?,?,?,'dispatched',?,?,1)",params![invocation,run,stored.invocations+1,encode(&request)?,digest("model-request-v1",&request)?,epoch,stored.invocations+1])?;
         contracts::capture(&tx, &invocation, &request, &catalog)?;
         tx.execute("UPDATE runtime_runs SET phase='model_pending',active_invocation=?,invocations=invocations+1,steps=steps+1 WHERE run_id=? AND phase='ready'",params![invocation,run])?;
-        tx.execute(
-            "INSERT INTO events(run_id,kind) VALUES(?,'model.dispatched')",
-            [run],
-        )?;
+        host_protocol::model_event(&tx, run, &invocation, "model.dispatched")?;
         if correction.is_some() {
             tx.execute(
                 "INSERT INTO events(run_id,kind) VALUES(?,'model.quotation_retry_dispatched')",
@@ -1630,10 +1652,7 @@ impl Journal {
                 c.run_id
             ],
         )?;
-        tx.execute(
-            "INSERT INTO events(run_id,kind) VALUES(?,'model.committed')",
-            [&c.run_id],
-        )?;
+        host_protocol::model_event(&tx, &c.run_id, invocation, "model.committed")?;
         crate::memory::check_execution_grants(
             &tx,
             authority.memories,

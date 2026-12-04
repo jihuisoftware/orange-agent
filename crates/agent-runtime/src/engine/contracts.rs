@@ -138,44 +138,7 @@ impl Journal {
         op: &StoredOperation,
     ) -> Result<(ToolCatalog, ToolPin), EngineError> {
         let (catalog, pin) = self.checked_tool_pin(c, &op.invocation, op.request.name())?;
-        if pin.tool_version != op.version || op.request.digest()? != op.digest {
-            return Err(EngineError::RecoveryRequired);
-        }
-        let valid:bool=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE operation_id=? AND owner=? AND run_id=? AND invocation=? AND tool_version=? AND argument_digest=? AND environment=? AND policy=? AND requires_approval=1)",params![op.id,c.owner,c.run_id,op.invocation,op.version,op.digest,op.environment,c.policy],|r|r.get(0))?;
-        if !valid
-            || !catalog
-                .describe(&pin.name)
-                .ok_or(EngineError::RecoveryRequired)?
-                .needs_approval()
-        {
-            return Err(EngineError::RecoveryRequired);
-        }
-        let row:Option<(String,String)>=self.connection.query_row("SELECT p.body,p.digest FROM responses p JOIN runtime_invocations i USING(invocation) WHERE p.invocation=? AND p.run_id=? AND i.run_id=p.run_id AND i.state='committed' AND p.attempt=i.attempt AND i.attempt=1",params![op.invocation,c.run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        let (raw, expected) = row.ok_or(EngineError::RecoveryRequired)?;
-        let response: ResponseCandidate =
-            serde_json::from_str(&raw).map_err(|_| EngineError::RecoveryRequired)?;
-        if digest("model-response-v1", &response)? != expected
-            || response.finish_reason != "tool_calls"
-        {
-            return Err(EngineError::RecoveryRequired);
-        }
-        let calls: Vec<_> = response
-            .tool_calls
-            .iter()
-            .filter(|call| call.id == op.call_id)
-            .collect();
-        let call = match calls.as_slice() {
-            [call] => call,
-            _ => return Err(EngineError::RecoveryRequired),
-        };
-        if call.name != op.request.name()
-            || AgentRequest::parse(&call.name, &call.arguments)?.digest()? != op.digest
-        {
-            return Err(EngineError::RecoveryRequired);
-        }
-        catalog
-            .validate_input(&pin, &call.arguments)
-            .map_err(incompatible)?;
+        verify_recorded_intent(&self.connection, c, op, &catalog, &pin)?;
         Ok((catalog, pin))
     }
     pub(super) fn record_tool_approval_pin(
@@ -404,4 +367,51 @@ impl Journal {
         self.validate_tool_output(c, op, &cached, OutputChannel::Model)?;
         Ok(cached)
     }
+}
+
+pub(super) fn verify_recorded_intent(
+    connection: &rusqlite::Connection,
+    c: &RunConfig,
+    op: &StoredOperation,
+    catalog: &ToolCatalog,
+    pin: &ToolPin,
+) -> Result<(), EngineError> {
+    if pin.tool_version != op.version || op.request.digest()? != op.digest {
+        return Err(EngineError::RecoveryRequired);
+    }
+    let valid:bool=connection.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE operation_id=? AND owner=? AND run_id=? AND invocation=? AND tool_version=? AND argument_digest=? AND environment=? AND policy=? AND requires_approval=1)",params![op.id,c.owner,c.run_id,op.invocation,op.version,op.digest,op.environment,c.policy],|r|r.get(0))?;
+    if !valid
+        || !catalog
+            .describe(&pin.name)
+            .ok_or(EngineError::RecoveryRequired)?
+            .needs_approval()
+    {
+        return Err(EngineError::RecoveryRequired);
+    }
+    let row:Option<(String,String)>=connection.query_row("SELECT p.body,p.digest FROM responses p JOIN runtime_invocations i USING(invocation) WHERE p.invocation=? AND p.run_id=? AND i.run_id=p.run_id AND i.state='committed' AND p.attempt=i.attempt AND i.attempt=1",params![op.invocation,c.run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let (raw, expected) = row.ok_or(EngineError::RecoveryRequired)?;
+    let response: ResponseCandidate =
+        serde_json::from_str(&raw).map_err(|_| EngineError::RecoveryRequired)?;
+    if digest("model-response-v1", &response)? != expected || response.finish_reason != "tool_calls"
+    {
+        return Err(EngineError::RecoveryRequired);
+    }
+    let calls: Vec<_> = response
+        .tool_calls
+        .iter()
+        .filter(|call| call.id == op.call_id)
+        .collect();
+    let call = match calls.as_slice() {
+        [call] => call,
+        _ => return Err(EngineError::RecoveryRequired),
+    };
+    if call.name != op.request.name()
+        || AgentRequest::parse(&call.name, &call.arguments)?.digest()? != op.digest
+    {
+        return Err(EngineError::RecoveryRequired);
+    }
+    catalog
+        .validate_input(pin, &call.arguments)
+        .map_err(incompatible)?;
+    Ok(())
 }

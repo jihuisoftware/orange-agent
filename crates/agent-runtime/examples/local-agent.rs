@@ -183,9 +183,117 @@ fn private_read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     }
     Ok(bytes)
 }
+fn host_open_error(e: orange_agent_runtime::JournalError) -> orange_protocol::agent_host::HostCode {
+    use orange_agent_runtime::JournalError;
+    use orange_protocol::agent_host::HostCode;
+    match e {
+        JournalError::UnsupportedVersion => HostCode::UnsupportedVersion,
+        JournalError::Busy => HostCode::Busy,
+        JournalError::Revoked => HostCode::Forbidden,
+        _ => HostCode::StorageUnavailable,
+    }
+}
+fn emit_host(
+    result: Result<orange_protocol::agent_host::Outcome, orange_protocol::agent_host::HostCode>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use orange_protocol::agent_host::{HostReply, Outcome};
+    let refused = result.is_err();
+    let body = result.unwrap_or_else(|code| Outcome::Error { code });
+    println!("{}", serde_json::to_string(&HostReply::new(body))?);
+    if refused {
+        return Err("host request refused; see structured stdout".into());
+    }
+    Ok(())
+}
+fn drive_host(
+    path: &Path,
+) -> Result<orange_protocol::agent_host::Outcome, orange_protocol::agent_host::HostCode> {
+    use orange_protocol::agent_host::{Command, HostCode, HostRequest};
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .map_err(|_| HostCode::InvalidRequest)?;
+    let req = HostRequest::decode(&bytes)?;
+    let config: Config =
+        serde_json::from_slice(&private_read(path).map_err(|_| HostCode::Forbidden)?)
+            .map_err(|_| HostCode::InvalidRequest)?;
+    if !orange_protocol::valid_id(&config.run.owner) {
+        return Err(HostCode::Forbidden);
+    }
+    if matches!(
+        req.command,
+        Command::CreateThread { .. } | Command::CancelRun { .. }
+    ) {
+        return host_write(&config, None, &req);
+    }
+    let mut roots = config.private_roots.clone();
+    roots.push(
+        config
+            .journal
+            .parent()
+            .ok_or(HostCode::InvalidRequest)?
+            .into(),
+    );
+    roots.push(
+        config
+            .model_key_file
+            .parent()
+            .ok_or(HostCode::InvalidRequest)?
+            .into(),
+    );
+    let grant = WorkspaceGrant::open(
+        &config.run.owner,
+        &config.grant_id,
+        &config.run.policy,
+        &config.workspace,
+        &roots,
+    )
+    .map_err(|_| HostCode::Forbidden)?;
+    if config.run.environment != grant.environment() {
+        return Err(HostCode::Forbidden);
+    }
+    if matches!(
+        req.command,
+        Command::Status { .. } | Command::Reconnect { .. } | Command::ReviewTool { .. }
+    ) {
+        let reader = orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)
+            .map_err(host_open_error)?;
+        return reader.read_host_request(&config.run.owner, &grant, &req);
+    }
+    host_write(&config, Some(&grant), &req)
+}
+fn host_write(
+    config: &Config,
+    grant: Option<&WorkspaceGrant>,
+    request: &orange_protocol::agent_host::HostRequest,
+) -> Result<orange_protocol::agent_host::Outcome, orange_protocol::agent_host::HostCode> {
+    use orange_protocol::agent_host::{Command, HostCode};
+    if let Command::StartRun { target, .. } = &request.command
+        && config.run.run_id != target.run_id.as_str()
+    {
+        return Err(HostCode::Forbidden);
+    }
+    if !matches!(request.command, Command::CreateThread { .. }) {
+        if !config.journal.is_file() {
+            return Err(HostCode::Forbidden);
+        }
+        let reader = orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)
+            .map_err(host_open_error)?;
+        reader.check_host_write(&config.run.owner, grant, request)?;
+    }
+    let mut journal = Journal::open(&config.journal).map_err(host_open_error)?;
+    journal.host_request(&config.run.owner, Some(&config.run), grant, request)
+}
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(2).map(String::as_str) == Some("host-request") {
+        if args.len() != 3 {
+            return emit_host(Err(orange_protocol::agent_host::HostCode::InvalidRequest));
+        }
+        return emit_host(drive_host(Path::new(&args[1])));
+    }
     if let [_, mode] = args.as_slice()
         && matches!(mode.as_str(), "calendar-preview" | "calendar-forecast")
     {
@@ -211,7 +319,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let expected = match command {
         "checkpoint-head" | "fork-family" => 3,
         "workspace-consent" => 4,
-        "schedule-consent" | "schedule-list" => 3,
+        "schedule-consent" | "schedule-list" | "host-request" => 3,
         "schedule-activate" | "schedule-tick" => 6,
         "schedule-latest" => 5,
         "schedule-consent-status" | "schedule-consent-withdraw" => 5,

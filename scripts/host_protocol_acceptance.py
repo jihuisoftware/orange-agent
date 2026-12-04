@@ -1,0 +1,73 @@
+"""Drive the typed local Host with actual model-proposed operation IDs; no model-supplied privileged commands."""
+import copy
+import json
+import sqlite3
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+class HostCase:
+    def __init__(self,invoke,config,path,write):
+        self.invoke=invoke;self.config=config;self.path=path;self.write=write
+        self.primary={"thread_id":"thread:"+str(uuid.uuid4()),"run_id":config["run"]["run_id"]}
+        self.other={"thread_id":"thread:"+str(uuid.uuid4()),"run_id":"protocol-"+uuid.uuid4().hex}
+        self.binding=None
+    def send(self,kind,*,error=None,**values):
+        answer=self.invoke("host-request",input_json={"schema_version":1,"command":{"type":kind,**values}},expected_host_code=error)
+        if error:return None
+        assert answer["schema_version"]==1 and answer["result"]["type"]!="error"
+        return answer["result"]
+    def counters(self):
+        with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            return db.execute("SELECT epoch,(SELECT count(*) FROM approvals),(SELECT count(*) FROM operations WHERE state='succeeded'),(SELECT count(*) FROM events) FROM runtime_host").fetchone()
+    def begin(self):
+        for r in [self.primary,self.other]:
+            assert self.send("create_thread",thread_id=r["thread_id"])=={"type":"thread_created","thread_id":r["thread_id"]}
+        receipt=self.send("start_run",target=self.primary,instruction=self.config["prompt"])
+        assert receipt==self.send("start_run",target=self.primary,instruction=self.config["prompt"]) and receipt["phase"]=="ready"
+        return self.invoke("show")
+    def authorize(self,item):
+        before=self.counters()
+        review=self.send("review_tool",target=self.primary,operation_id=item["operation_id"])
+        binding=review["binding"];self.binding=binding
+        assert review["arguments"]==item["request"]["arguments"] and binding["argument_sha256"]==item["argument_digest"]
+        assert binding["tool_version"]==item["tool_version"] and binding["tool_name"]=="read_file"
+        assert len(binding["tool_execution_sha256"])==64 and binding["target"]==self.primary
+        expiration=str(self.config["run"]["deadline_unix"])
+        for key in ["target","step_id","argument_sha256"]:
+            wrong=copy.deepcopy(binding)
+            if key=="target":wrong[key]["thread_id"]=self.other["thread_id"]
+            elif key=="step_id":wrong[key]="step-"+"f"*64
+            else:wrong[key]="d"*64
+            self.send("approve_tool",binding=wrong,expires_unix=expiration,error="forbidden")
+        self.send("cancel_run",target={**self.primary,"thread_id":self.other["thread_id"]},error="forbidden")
+        assert self.counters()==before
+        ans=self.send("approve_tool",binding=binding,expires_unix=expiration)
+        assert ans==self.send("approve_tool",binding=binding,expires_unix=expiration) and ans["binding"]==binding
+        assert self.counters()[1:3]==(before[1]+1,before[2])
+    def finish(self):
+        before=self.counters();assert self.send("status",target=self.primary)["phase"]=="completed"
+        page=self.send("reconnect",target=self.primary,cursor=None,limit=1)["page"]
+        rows=list(page["events"]);pages=1
+        while page["next_page"] is not None:
+            assert pages<=128
+            page=self.send("reconnect",target=self.primary,cursor=page["next_page"],limit=2)["page"]
+            rows.extend(page["events"]);pages+=1
+        assert self.send("reconnect",target=self.primary,cursor=page["resume"],limit=5)["page"]["events"]==[]
+        seq=[int(e["seq"]) for e in rows];assert seq==sorted(set(seq)) and pages>1
+        models=[e for e in rows if e["event_name"]=="model.committed"]
+        assert len(models)==2 and all(e["invocation_id"] and e["step_id"] and not e["operation_id"] for e in models)
+        succeeded,=[e for e in rows if e["event_name"]=="operation.succeeded"]
+        assert all(succeeded[k]==self.binding[k] for k in ["step_id","invocation_id","operation_id"])
+        assert self.counters()==before
+        # Cancel a different explicitly owned Run without issuing a model request.
+        alternate=copy.deepcopy(self.config);alternate["run"]["run_id"]=self.other["run_id"]
+        self.write(self.path,alternate)
+        try:
+            self.send("start_run",target=self.other,instruction="This request will be cancelled before dispatch")
+            receipt=self.send("cancel_run",target=self.other);assert receipt==self.send("cancel_run",target=self.other) and receipt["phase"]=="cancelled"
+        finally:self.write(self.path,self.config)
+        with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+            assert db.execute("SELECT count(*) FROM runtime_invocations WHERE run_id=?",[self.other["run_id"]]).fetchone()==(0,)
+        return dict(version=1,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
+                    cross_thread_approval_effects=0,readonly_epoch_preserved=True,cancelled_thread_model_calls=0)

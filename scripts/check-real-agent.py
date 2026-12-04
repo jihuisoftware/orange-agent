@@ -33,12 +33,14 @@ parser.add_argument('--verify-code-review',action='store_true',help='Review a se
 parser.add_argument('--review-model-7b',type=Path,help='Explicit separately supplied SHA-pinned 7B code-review qualification weight')
 parser.add_argument('--verify-patch-skill',type=Path,help='Verify the explicit official edit template with the supplied SHA-pinned 7B model')
 parser.add_argument('--verify-weight-admission',action='store_true',help='Run a real small model using a 7B alias and reject the persisted qualified template before inference')
+parser.add_argument('--host-protocol',action='store_true',help='Use versioned thread creation, scoped approval, event replay and cancellation')
 parser.add_argument('--scheduled-summary',action='store_true',help='Run one actually due zero-credit local schedule through the foreground watcher')
 parser.add_argument('--checkpoint-fork',action='store_true',help='Fork a retained checkpoint and verify a separate approved 0.5B file read')
 parser.add_argument('--checkpoint-lineage',action='store_true',help='Perform the bounded read through versioned original-checkpoint CLI resumes')
 parser.add_argument('--checkpoint-archive',type=Path,help='Build the checkpoint CLI and model supervisor from the selected immutable shared-runtime source archive')
 parser.add_argument('--checkpoint-sha256')
 args=parser.parse_args()
+if args.host_protocol and (not args.checkpoint_lineage or args.scheduled_summary or args.checkpoint_fork):parser.error("Choose the typed Host checkpoint scenario independently")
 if args.scheduled_summary and not args.checkpoint_lineage:parser.error("Scheduled verification requires the fixed checkpoint read profile")
 if args.checkpoint_fork and not args.checkpoint_lineage:parser.error("Fork qualification requires checkpoint lineage")
 if bool(args.checkpoint_archive)!=bool(args.checkpoint_sha256) or (args.checkpoint_archive and not args.checkpoint_lineage):
@@ -151,7 +153,7 @@ def main(stack):
                     config['user_questions']=True
                     config['prompt']='First call ask_user with exactly these arguments: {"questions":[{"prompt":"Which file should I read?"}]}. Wait for the user answer. Do not call any filesystem tool before that answer. After receiving the answers array, your next response must call read_file with path equal to the answered filename. Do not produce prose or merely repeat the filename. Only after receiving the read_file result may you return the exact file content. The task is not complete until the file content is returned.'
                 path=state/'agent.json';write(path,config)
-                def invoke(operation,*arguments,expect_error=False,input_json=None,expected_denial=None):
+                def invoke(operation,*arguments,expect_error=False,input_json=None,expected_denial=None,expected_host_code=None):
                     started=time.monotonic()
                     child=subprocess.Popen([str(target/'debug/examples/local-agent'),str(path),operation,*arguments],cwd=ROOT,env={'PATH':'/usr/bin:/bin'},stdin=subprocess.PIPE if input_json is not None else subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
                     try:
@@ -164,6 +166,10 @@ def main(stack):
                                       if line.startswith('model_gateway_rejected kind=') and line.split('=',1)[1] in
                                       ('Unavailable','Limit','Protocol','Incomplete','Invalid','Cancelled')]
                             result.setdefault('cli_transitions',[]).append({'command':operation,'seconds':round(time.monotonic()-started,2),'gateway_errors':variants})
+                        if expected_host_code is not None:
+                            expected={"schema_version":1,"result":{"type":"error","code":expected_host_code}}
+                            if child.returncode==0 or json.loads(out)!=expected:raise RuntimeError("Incorrect typed denial: "+out[:180])
+                            return None
                         if expected_denial:
                             if child.returncode==0 or expected_denial not in error:raise RuntimeError('Expected '+operation+' refusal: '+error[:500])
                             return None
@@ -276,7 +282,12 @@ def main(stack):
                     config=original;config['skill']=qa['pin'];config['verbatim_read_path']='proof.txt';write(path,config)
                     invoke('enable-skill','0')
                     result['skills']={'actual_summary':True,'summary_pin':summary['pin'],'qa_pin':qa['pin'],'summary_tools':0,'day_and_quantity_preserved':True}
-                view=invoke('start');result['phases'].append(view['phase'])
+                host_case=None
+                if args.host_protocol:
+                    from host_protocol_acceptance import HostCase
+                    host_case=HostCase(invoke,config,path,write);view=host_case.begin()
+                else:view=invoke('start')
+                result['phases'].append(view['phase'])
                 current_checkpoint=None
                 def capture_checkpoint():
                     nonlocal current_checkpoint
@@ -337,7 +348,9 @@ def main(stack):
                                 if arguments.get('path')!='.' or arguments.get('query')!='ORANGE_EVIDENCE_' or arguments.get('regular_expression',False):raise RuntimeError('Unexpected text search scope; approval refused')
                             else:raise RuntimeError('Unexpected capability; approval refused')
                             if item['operation_id'] not in seen:
-                                invoke('approve',item['operation_id']);seen.add(item['operation_id']);result['approved_operations']+=1;result['observed_tools'].append(tool)
+                                if host_case:host_case.authorize(item)
+                                else:invoke('approve',item['operation_id'])
+                                seen.add(item['operation_id']);result['approved_operations']+=1;result['observed_tools'].append(tool)
                         if args.checkpoint_lineage:
                             unapproved=current_checkpoint
                             before_append=invoke("checkpoint-history","1")
@@ -422,6 +435,7 @@ def main(stack):
                 before=evidence_counts();restored=invoke('show');again=invoke('step');after=evidence_counts()
                 if restored!=view or again!=view or before!=after or before['committed_results']<1:raise RuntimeError('Completed recovery changed effects or lost committed evidence')
                 result.update(before);result['preapproval_rejected']=True;result['reopen_no_replay']=True
+                if host_case:result["host_protocol"]=host_case.finish()
                 if args.checkpoint_fork:
                     from checkpoint_fork_acceptance import verify_fork
                     result['checkpoint_fork']=verify_fork(invoke,write,path,config,unapproved,anchor,sentinel,seen)

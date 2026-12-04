@@ -385,7 +385,7 @@ fn head(db: &Connection, run: &str) -> Result<Option<Checkpoint>> {
 // Older-schema fixtures remove all later objects before reopening the journal.
 #[cfg(test)]
 macro_rules! historical_fixture_sql {
-    ($sql:literal)=>{concat!("DROP INDEX local_schedule_linked_events; DROP TRIGGER fence_retired_schedule_runs; DROP VIEW local_schedule_manual_priority; DROP VIEW local_schedule_in_flight; DROP TABLE local_schedule_occurrences; DROP TABLE local_schedule_activations; DROP VIEW local_active_schedule_grants; DROP TRIGGER revoke_workspace_schedules; DROP TRIGGER change_skill_schedules; DROP TRIGGER remove_skill_schedules; DROP TABLE local_schedule_inputs; DROP TABLE local_schedule_heads; DROP TABLE local_schedule_consents; DROP TABLE local_schedule_clock; DROP TRIGGER propagate_fork_revocation; DROP TRIGGER guard_fork_capacity; DROP TRIGGER index_fork_position; DROP VIEW runtime_fork_capacity; DROP VIEW runtime_fork_occupied; DROP TABLE runtime_fork_fences; DROP TABLE runtime_fork_quarantines; DROP TABLE runtime_fork_positions; DROP INDEX runtime_fork_events; DROP TABLE runtime_forks; DROP TABLE runtime_checkpoint_heads; DROP TABLE runtime_checkpoints; DROP TABLE runtime_checkpoint_format; ",$sql)};
+    ($sql:literal)=>{concat!("DROP INDEX agent_host_model_anchors; DROP TRIGGER retain_agent_event_baseline; DROP TRIGGER keep_agent_event_baseline; DROP TRIGGER retain_agent_model_link; DROP TRIGGER keep_agent_model_link; DROP TRIGGER guard_agent_model_event_link; DROP TABLE agent_model_event_links; DROP TABLE agent_host_event_baseline; DROP TRIGGER retain_thread_owner; DROP TRIGGER retain_thread_run; DROP TRIGGER keep_thread_run; DROP TRIGGER retain_agent_thread; DROP TRIGGER keep_agent_thread; DROP TRIGGER bind_legacy_run; DROP TRIGGER guard_thread_binding; DROP TABLE agent_thread_runs; DROP TABLE agent_threads; DROP INDEX local_schedule_linked_events; DROP TRIGGER fence_retired_schedule_runs; DROP VIEW local_schedule_manual_priority; DROP VIEW local_schedule_in_flight; DROP TABLE local_schedule_occurrences; DROP TABLE local_schedule_activations; DROP VIEW local_active_schedule_grants; DROP TRIGGER revoke_workspace_schedules; DROP TRIGGER change_skill_schedules; DROP TRIGGER remove_skill_schedules; DROP TABLE local_schedule_inputs; DROP TABLE local_schedule_heads; DROP TABLE local_schedule_consents; DROP TABLE local_schedule_clock; DROP TRIGGER propagate_fork_revocation; DROP TRIGGER guard_fork_capacity; DROP TRIGGER index_fork_position; DROP VIEW runtime_fork_capacity; DROP VIEW runtime_fork_occupied; DROP TABLE runtime_fork_fences; DROP TABLE runtime_fork_quarantines; DROP TABLE runtime_fork_positions; DROP INDEX runtime_fork_events; DROP TABLE runtime_forks; DROP TABLE runtime_checkpoint_heads; DROP TABLE runtime_checkpoints; DROP TABLE runtime_checkpoint_format; ",$sql)};
 }
 #[cfg(test)]
 pub(crate) use historical_fixture_sql;
@@ -413,6 +413,25 @@ impl CheckpointReader {
             connection,
             _lock: lock,
         })
+    }
+    pub fn check_host_write(
+        &self,
+        owner: &str,
+        grant: Option<&crate::workspace::WorkspaceGrant>,
+        request: &orange_protocol::agent_host::HostRequest,
+    ) -> std::result::Result<(), orange_protocol::agent_host::HostCode> {
+        crate::engine::host_protocol::check_write(&self.connection, owner, grant, request)
+    }
+    pub fn read_host_request(
+        &self,
+        owner: &str,
+        grant: &crate::workspace::WorkspaceGrant,
+        request: &orange_protocol::agent_host::HostRequest,
+    ) -> std::result::Result<
+        orange_protocol::agent_host::Outcome,
+        orange_protocol::agent_host::HostCode,
+    > {
+        crate::engine::host_protocol::read_request(&self.connection, owner, grant, request)
     }
     pub fn local_schedule_inventory(
         &self,
