@@ -451,3 +451,11 @@ button:focus-visible,a:focus-visible {
 .capacity-picker { border: 1px solid var(--border, #69736e); border-radius: .5rem; padding: .8rem; min-width: 0; }
 .capacity-picker legend { padding-inline: .3rem; font-weight: 600; }
 .placement-terms { overflow-wrap: anywhere; }
+
+.model-capability-detail { margin-block: 1.5rem; max-width: 58rem; }
+.model-capability-detail dl { display: grid; grid-template-columns: minmax(7rem, auto) minmax(0, 1fr); gap: .55rem 1.25rem; }
+.model-capability-detail dd { margin: 0; overflow-wrap: anywhere; }
+.model-capability-detail th, .model-capability-detail td { text-align: start; padding: .65rem .8rem .65rem 0; vertical-align: top; }
+.model-capability-detail table { width: 100%; border-collapse: collapse; }
+.model-capability-detail tr { border-bottom: 1px solid #ced5db; }
+.model-capability-detail details { margin-block-start: 1rem; }

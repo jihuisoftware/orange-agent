@@ -12,6 +12,14 @@ if (snapshot.source_repository !== 'orange-agent-server' || !/^[0-9a-f]{40}$/.te
 for (const [name,source] of Object.entries({'team-governance.schema.json':'contracts/json-schema/team-governance.schema.json','team-governance.openapi.json':'contracts/openapi/team-governance.v1.json'})) {
   if(snapshot.files[name]?.source!==source)throw new Error('Missing pinned team governance contract: '+name);
 }
+for(const [name,source] of Object.entries({
+  'model-capabilities.schema.json':'contracts/json-schema/model-capabilities.v1.json',
+  'model-capabilities.pins.json':'crates/model-runtime/capability-pins/bundled.v1.json',
+  'model-manifests.openapi.json':'contracts/openapi/model-manifests.v1.json',
+  'model-version.v1.json':'contracts/json-schema/model-version.v1.json',
+})){
+  if(snapshot.files[name]?.source!==source||!/^[a-f0-9]{40}$/.test(snapshot.files[name]?.source_commit??''))throw Error('Missing fixed model capability input '+name);
+}
 for (const [name, entry] of Object.entries(snapshot.files)) {
   const digest = createHash('sha256').update(readFileSync(path.join(contracts, name))).digest('hex');
   if (digest !== entry.sha256) throw new Error(`Contract snapshot changed: ${name}`);

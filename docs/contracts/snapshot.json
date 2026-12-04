@@ -1,5 +1,5 @@
 {
-  "version": "0.25.1",
+  "version": "0.26.0",
   "source_repository": "orange-agent-server",
   "source_commit": "1d3edb1429b03e1ea0eae53f07c7c029e3fa3a73",
   "files": {
@@ -106,6 +106,26 @@
     "team-governance.openapi.json": {
       "source": "contracts/openapi/team-governance.v1.json",
       "sha256": "3dc0e1c08259f966ba36a1b0246b465bf50413f8a2a7151bb132e6ffc40918cf"
+    },
+    "model-capabilities.schema.json": {
+      "source": "contracts/json-schema/model-capabilities.v1.json",
+      "sha256": "20af8abf769e994a1a11ec965dccf47f8284ec7493849ada1432b4fcbbf7885a",
+      "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f"
+    },
+    "model-manifests.openapi.json": {
+      "source": "contracts/openapi/model-manifests.v1.json",
+      "sha256": "5e1fbeb99a077587647b95a3ea13f29dd6f976d5a9c51afaa6121152ca4dbf32",
+      "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f"
+    },
+    "model-capabilities.pins.json": {
+      "source": "crates/model-runtime/capability-pins/bundled.v1.json",
+      "sha256": "2e4d1763c87e8f83c7470ff85843135b1a02542821fd5997c6e881da06242884",
+      "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f"
+    },
+    "model-version.v1.json": {
+      "source": "contracts/json-schema/model-version.v1.json",
+      "sha256": "716d2ab2960c3c975a6dd09ed1c111fce984cdf4fe8b2595f06bacd65f71464a",
+      "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f"
     }
   }
 }
