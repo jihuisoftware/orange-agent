@@ -467,8 +467,9 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                                         w.permissionVersion ==
                                             threadScope.permissionVersion &&
                                         w.sessionAccess,
-                                  ))
+                                  )) {
                                 return;
+                              }
                               await controller.start(
                                 threadScope.workspaceId,
                                 prompt.text.trim().isEmpty

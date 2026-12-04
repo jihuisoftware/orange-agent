@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../lib/ordered_quote_dialog.dart';
+import 'package:orange_desktop/ordered_quote_dialog.dart';
 
 void main() {
   testWidgets(

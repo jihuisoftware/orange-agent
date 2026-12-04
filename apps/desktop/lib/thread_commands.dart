@@ -404,7 +404,7 @@ mixin NativeThreadCommands
     }
     final receipt = await _command(scope, {
       'type': paths == null ? 'start_run' : 'start_quoted_run',
-      if (paths != null) 'paths': paths,
+      'paths': ?paths,
       'target': {'thread_id': id, 'run_id': run},
       'instruction': prompt,
     }, 'run_receipt');

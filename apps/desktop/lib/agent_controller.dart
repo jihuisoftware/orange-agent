@@ -918,8 +918,9 @@ class AgentController extends ChangeNotifier {
             threadWorkspace == null ||
             quotedPaths.isEmpty ||
             quotedPaths.length > 4 ||
-            quotedPaths.toSet().length != quotedPaths.length))
+            quotedPaths.toSet().length != quotedPaths.length)) {
       return;
+    }
     if (threadWorkspace != null &&
         (commands is! ThreadCommands ||
             threadWorkspace.workspaceId != workspace ||
