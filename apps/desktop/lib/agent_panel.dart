@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'agent_controller.dart';
 import 'thread_choice.dart';
 import 'run_input_panel.dart';
+import 'run_controls_panel.dart';
 import 'thread_commands.dart';
 import 'run_checkpoint_panel.dart';
 import 'local_summary_panel.dart';
@@ -135,6 +136,12 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
           )
           .firstOrNull;
       final run = controller.view;
+      final controlId =
+          run?.runId ??
+          (controller.busy && !controller.startUnconfirmed
+              ? controller.runId
+              : null);
+      final controlWorkspace = run?.workspaceId ?? controller.workspaceId;
       final busy = controller.busy || controller.cancelling;
       final chosenSkill = controller.skills
           .where((v) => v.digest == selectedSkillDigest)
@@ -538,6 +545,32 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Text(controller.notice!),
+                ),
+              if (controlId != null &&
+                  selectedScope != null &&
+                  selectedScope.workspaceId == controlWorkspace &&
+                  threadCommands is RunControlCommands)
+                RunControlsPanel(
+                  key: ValueKey((
+                    'controls',
+                    controller,
+                    controlId,
+                    selectedScope.workspaceId,
+                    selectedScope.permissionVersion,
+                    selectedScope.sessionToken,
+                  )),
+                  commands: threadCommands as RunControlCommands,
+                  scope: selectedScope,
+                  run: controlId,
+                  phase: run?.phase ?? 'unknown',
+                  knownThread: controller.knownThread(selectedScope, controlId),
+                  onReviewed: () async {
+                    if (controller.runId == controlId &&
+                        !controller.busy &&
+                        !controller.cancelling) {
+                      await controller.load(controlId);
+                    }
+                  },
                 ),
               if (run != null &&
                   selectedScope != null &&

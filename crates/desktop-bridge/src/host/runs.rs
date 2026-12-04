@@ -369,12 +369,19 @@ impl HostRegistry {
             .map_err(engine_error)?
             .map(|r| r.consent_id);
         let target = super::kernel::locate(&mut host.journal, &grant, run)?;
-        let input = if target.thread_id.as_str().starts_with("thread:") {
-            Some(Arc::new(
-                host.journal
-                    .input_sender(LOCAL_OWNER, &target, &grant)
-                    .map_err(|_| failure("RUN_CONTEXT_UNAVAILABLE"))?,
-            ))
+        let controls = if target.thread_id.as_str().starts_with("thread:") {
+            Some(crate::actor::RunControls {
+                input: Arc::new(
+                    host.journal
+                        .input_sender(LOCAL_OWNER, &target, &grant)
+                        .map_err(|_| failure("RUN_CONTEXT_UNAVAILABLE"))?,
+                ),
+                pause: Arc::new(
+                    host.journal
+                        .pause_sender(LOCAL_OWNER, &target, &grant)
+                        .map_err(|_| failure("RUN_CONTEXT_UNAVAILABLE"))?,
+                ),
+            })
         } else {
             None
         };
@@ -387,7 +394,7 @@ impl HostRegistry {
             .entry(run.into())
             .or_insert_with(|| crate::actor::RunSignal {
                 thread_id: target.thread_id,
-                input,
+                controls,
                 memories,
                 workspace: workspace.clone(),
                 creation_id,

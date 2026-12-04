@@ -15,6 +15,7 @@ def exercise(tools,env,library):
     out=subprocess.run([tools["flutter"],"--suppress-analytics","test","--no-pub","--reporter","expanded","acceptance/installed_checkpoints_test.dart"],
                        cwd=APP,env=test_env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=400)
     print(out.stdout,flush=True);out.check_returncode()
+    assert "INSTALLED_RUN_CONTROL exactPauseResumed=true emptyNextView=true modelCalls=0" in out.stdout
     assert "INSTALLED_RUN_INPUT duplicateQueuedOnce=true cancelledDiscarded=true historyTextAbsent=true" in out.stdout
     assert "INSTALLED_AGENT_KERNEL versionRejected=true namedRun=true staleSessionDenied=true crossThreadDenied=true cancelledModelCalls=0" in out.stdout
     assert "FORK_CANCEL_RETRY_BRIDGE originalReason=true siblingReady=true modelCallsOnRetry=0" in out.stdout

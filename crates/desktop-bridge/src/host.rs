@@ -753,7 +753,7 @@ mod tests {
         assert!(registry.inspect("another-handle").is_err());
         assert_eq!(
             first.runtime_source_commit,
-            "4b3292287d0b9bb3cee939db1634cdf14e26b2c5"
+            "7e7cb0ee15984676e8e21ad04adb32e8eb6e5706"
         );
         assert_eq!(
             registry

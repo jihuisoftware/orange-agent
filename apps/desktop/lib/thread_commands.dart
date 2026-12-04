@@ -53,7 +53,56 @@ abstract interface class RunInputCommands implements ThreadCommands {
   });
 }
 
-mixin NativeThreadCommands implements RunInputCommands {
+const readToolNames = <String, String>{
+  'list_directory': '列举目录',
+  'read_file': '读取文件',
+  'search_files': '搜索文件名',
+  'search_text': '搜索文本',
+};
+typedef ModelToolView = ({String revision, Set<String> tools});
+typedef PauseDecision = ({String id, String state, String? reason});
+typedef RunLimits = ({
+  int steps,
+  int maxSteps,
+  int calls,
+  int maxCalls,
+  String deadline,
+});
+
+abstract interface class RunControlCommands implements ThreadCommands {
+  Future<PauseDecision?> activePause(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+  );
+  Future<PauseDecision> pauseCommand(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id, {
+    required bool resume,
+  });
+  Future<ModelToolView> toolView(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+  );
+  Future<ModelToolView> setToolView(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
+    String expected,
+    Set<String> selected,
+  );
+  Future<RunLimits> runLimits(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+  );
+}
+
+mixin NativeThreadCommands implements RunInputCommands, RunControlCommands {
   String get handle;
 
   Future<Map<String, dynamic>> _command(
@@ -82,6 +131,149 @@ mixin NativeThreadCommands implements RunInputCommands {
     }
     if (result['type'] != expected) throw const FormatException('Host 回执类型不匹配');
     return result;
+  }
+
+  bool _target(dynamic row, String thread, String run) =>
+      row is Map &&
+      row['target'] is Map &&
+      row['target']['thread_id'] == thread &&
+      row['target']['run_id'] == run;
+  PauseDecision _pause(dynamic row, String thread, String run) {
+    if (!_target(row, thread, run) ||
+        row['pause_id'] is! String ||
+        !{'requested', 'paused', 'resumed', 'ended'}.contains(row['state']) ||
+        ((row['state'] == 'ended') != (row['end_reason'] is String))) {
+      throw const FormatException('暂停回执不匹配');
+    }
+    return (
+      id: row['pause_id'] as String,
+      state: row['state'] as String,
+      reason: row['end_reason'] as String?,
+    );
+  }
+
+  @override
+  Future<PauseDecision?> activePause(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+  ) async {
+    final r = await _command(scope, {
+      'type': 'active_pause',
+      'target': {'thread_id': thread, 'run_id': run},
+    }, 'active_pause');
+    if (!_target(r, thread, run)) {
+      throw const FormatException('暂停记录不属于当前运行');
+    }
+    return r['receipt'] == null ? null : _pause(r['receipt'], thread, run);
+  }
+
+  @override
+  Future<PauseDecision> pauseCommand(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id, {
+    required bool resume,
+  }) async {
+    final r = await _command(scope, {
+      'type': resume ? 'resume_run' : 'pause_run',
+      'target': {'thread_id': thread, 'run_id': run},
+      'pause_id': id,
+    }, 'pause');
+    final value = _pause(r['receipt'], thread, run);
+    if (value.id != id) {
+      throw const FormatException('收到不同暂停请求的回执');
+    }
+    return value;
+  }
+
+  ModelToolView _toolView(dynamic v, String thread, String run) {
+    if (!_target(v, thread, run) ||
+        v['revision'] is! String ||
+        !RegExp(r'^(0|[1-9][0-9]*)$').hasMatch(v['revision'] as String) ||
+        v['tools'] is! List) {
+      throw const FormatException('工具视图格式不匹配');
+    }
+    final raw = v['tools'] as List;
+    if (raw.length > 4 ||
+        !raw.every(readToolNames.containsKey) ||
+        raw.toSet().length != raw.length) {
+      throw const FormatException('工具视图包含未知工具');
+    }
+    return (
+      revision: v['revision'] as String,
+      tools: raw.cast<String>().toSet(),
+    );
+  }
+
+  @override
+  Future<ModelToolView> toolView(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+  ) async {
+    final r = await _command(scope, {
+      'type': 'read_tool_view',
+      'target': {'thread_id': thread, 'run_id': run},
+    }, 'tool_view');
+    return _toolView(r['view'], thread, run);
+  }
+
+  @override
+  Future<ModelToolView> setToolView(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
+    String expected,
+    Set<String> selected,
+  ) async {
+    final names = selected.toList()..sort();
+    final r = await _command(scope, {
+      'type': 'select_tool_view',
+      'target': {'thread_id': thread, 'run_id': run},
+      'change_id': id,
+      'expected_revision': expected,
+      'tools': names,
+    }, 'tool_view');
+    final v = _toolView(r['view'], thread, run);
+    if (v.tools.length != selected.length ||
+        !v.tools.containsAll(selected) ||
+        BigInt.parse(v.revision) != BigInt.parse(expected) + BigInt.one) {
+      throw const FormatException('已保存的工具修订不匹配');
+    }
+    return v;
+  }
+
+  @override
+  Future<RunLimits> runLimits(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+  ) async {
+    final result = await _command(scope, {
+      'type': 'run_control',
+      'target': {'thread_id': thread, 'run_id': run},
+    }, 'control');
+    final v = result['snapshot'];
+    if (!_target(v, thread, run) ||
+        [
+          'steps',
+          'max_steps',
+          'model_invocations',
+          'max_model_invocations',
+        ].any((k) => v[k] is! int || (v[k] as int) < 0) ||
+        v['deadline_unix'] is! String) {
+      throw const FormatException('运行限额格式不匹配');
+    }
+    return (
+      steps: v['steps'] as int,
+      maxSteps: v['max_steps'] as int,
+      calls: v['model_invocations'] as int,
+      maxCalls: v['max_model_invocations'] as int,
+      deadline: v['deadline_unix'] as String,
+    );
   }
 
   @override

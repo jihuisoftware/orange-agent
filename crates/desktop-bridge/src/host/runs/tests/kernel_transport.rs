@@ -81,6 +81,45 @@ pub(super) async fn exercise(handle: &str, parent: &Path) {
         .await["code"],
         "forbidden"
     );
+    let clipped = json!({"type":"select_tool_view","target":target,"change_id":"one","expected_revision":"0","tools":[]});
+    assert_eq!(
+        wire(handle, Some(&scope), clipped.clone()).await["view"]["revision"],
+        "1"
+    );
+    assert_eq!(
+        wire(handle, Some(&scope), clipped).await["view"]["tools"],
+        json!([])
+    );
+    let pause = json!({"type":"pause_run","target":target,"pause_id":"review"});
+    assert_eq!(
+        wire(handle, Some(&scope), pause.clone()).await["receipt"]["state"],
+        "paused"
+    );
+    assert_eq!(
+        wire(
+            handle,
+            Some(&scope),
+            json!({"type":"active_pause","target":target})
+        )
+        .await["receipt"]["pause_id"],
+        "review"
+    );
+    assert_eq!(
+        api::inspect_run(handle.into(), "kernel-read".into())
+            .await
+            .expect("held run")
+            .phase,
+        "paused"
+    );
+    assert_eq!(
+        wire(
+            handle,
+            Some(&scope),
+            json!({"type":"resume_run","target":target,"pause_id":"review"})
+        )
+        .await["receipt"]["state"],
+        "resumed"
+    );
     let mut binding = review["binding"].clone();
     binding["target"] = foreign.clone();
     let expiry = (now().expect("clock") + 120).to_string();
@@ -165,6 +204,25 @@ pub(super) async fn exercise(handle: &str, parent: &Path) {
         !active.is_finished(),
         "in-flight model must stay active during durable user input"
     );
+    let pause = json!({"type":"pause_run","target":target,"pause_id":"in-flight"});
+    assert_eq!(
+        bounded(wire(handle, Some(&scope), pause.clone())).await["receipt"]["state"],
+        "requested"
+    );
+    assert_eq!(
+        bounded(wire(handle, Some(&scope), pause.clone())).await["receipt"]["state"],
+        "requested"
+    );
+    let mut wrong_pause = pause;
+    wrong_pause["target"]["thread_id"] = "thread:alpha".into();
+    assert_eq!(
+        bounded(wire(handle, Some(&scope), wrong_pause)).await["code"],
+        "forbidden"
+    );
+    assert!(
+        !active.is_finished(),
+        "a pending pause must not kill a running inference"
+    );
     let wrong = wire(
         handle,
         None,
@@ -197,5 +255,12 @@ pub(super) async fn exercise(handle: &str, parent: &Path) {
     )
     .await;
     assert_eq!(control["snapshot"]["queued_inputs"], 0);
+    let pause = wire(
+        handle,
+        Some(&scope),
+        json!({"type":"pause_status","target":target,"pause_id":"in-flight"}),
+    )
+    .await;
+    assert_eq!(pause["receipt"]["state"], "ended");
     assert_eq!(waiting.calls.load(Ordering::SeqCst), 1);
 }

@@ -805,6 +805,53 @@ void main() {
         await tester.ensureVisible(find.text('追加运行指令'));
         await tester.tap(find.text('追加运行指令'));
         await tester.pumpAndSettle();
+        final controls = find.text('运行控制');
+        await tester.ensureVisible(controls);
+        await tester.tap(controls);
+        await tester.pumpAndSettle();
+        await until(
+          tester,
+          () => find.text('下一步的读取工具 · 修订 0').evaluate().isNotEmpty,
+          handle: host.handle,
+        );
+        await tester.ensureVisible(find.text('请求暂停'));
+        await tester.tap(find.text('请求暂停'));
+        await until(
+          tester,
+          () => find.text('宿主已确认暂停。').evaluate().isNotEmpty,
+          handle: host.handle,
+        );
+        final pausedRun = tester
+            .widget<AgentPanel>(find.byType(AgentPanel))
+            .controller
+            .runId!;
+        final held = await inspectRun(handle: host.handle, runId: pausedRun);
+        expect(held.phase, 'paused');
+        expect(held.invocations, 1);
+        expect(held.pending, hasLength(1));
+        for (final label in ['读取文件', '列举目录', '搜索文件名', '搜索文本']) {
+          final chip = find.widgetWithText(FilterChip, label);
+          await tester.ensureVisible(chip);
+          await tester.tap(chip);
+          await tester.pumpAndSettle();
+        }
+        await tester.ensureVisible(find.text('应用到下一步'));
+        await tester.tap(find.text('应用到下一步'));
+        await until(
+          tester,
+          () => find.text('下一步的读取工具 · 修订 1').evaluate().isNotEmpty,
+          handle: host.handle,
+        );
+        await tester.ensureVisible(find.text('解除当前暂停'));
+        await tester.tap(find.text('解除当前暂停'));
+        await until(
+          tester,
+          () => find.text('请求暂停').evaluate().isNotEmpty,
+          handle: host.handle,
+        );
+        await tester.ensureVisible(controls);
+        await tester.tap(controls);
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('批准这一次读取'));
         await tester.tap(find.text('批准这一次读取'));
         stage = 'await-read-result';
@@ -1044,6 +1091,8 @@ void main() {
             'managedUiAcceptance': true,
             'sharedKernelNamedThreads': true,
             'queuedInputAppliedNextStep': true,
+            'pauseConfirmedBeforeTool': true,
+            'emptyNextToolView': true,
             'crossThreadApprovalDenied': true,
             'cancelledContinuationModelCalls': 0,
             'actualWeights': true,

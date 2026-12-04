@@ -1,4 +1,6 @@
 String phaseLabel(String phase) => switch (phase) {
+  'paused' => '已暂停',
+  'pause_pending' => '等待当前步骤结束',
   'ready' => '等待继续',
   'model_pending' => '模型处理中',
   'tools_pending' => '工具请求待处理',

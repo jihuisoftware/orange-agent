@@ -45,6 +45,8 @@ class _RunInputPanelState extends State<RunInputPanel> {
   List<RunInputReceipt> receipts = [];
   bool get active => {
     'ready',
+    'paused',
+    'pause_pending',
     'model_pending',
     'tools_pending',
     'awaiting_user',

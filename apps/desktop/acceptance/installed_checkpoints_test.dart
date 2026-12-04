@@ -187,6 +187,44 @@ void main() {
         }))['code'],
         'forbidden',
       );
+      final setTools = {
+        'type': 'select_tool_view',
+        'target': target,
+        'change_id': 'installed-view',
+        'expected_revision': '0',
+        'tools': <String>[],
+      };
+      expect((await kernel(setTools, scope: scope))['view']['revision'], '1');
+      final hold = {
+        'type': 'pause_run',
+        'target': target,
+        'pause_id': 'installed-pause',
+      };
+      expect((await kernel(hold, scope: scope))['receipt']['state'], 'paused');
+      expect(
+        (await kernel({
+          'type': 'active_pause',
+          'target': target,
+        }, scope: scope))['receipt']['pause_id'],
+        'installed-pause',
+      );
+      expect(
+        (await kernel({
+          ...hold,
+          'type': 'resume_run',
+        }, scope: scope))['receipt']['state'],
+        'resumed',
+      );
+      expect(
+        (await kernel({
+          'type': 'read_tool_view',
+          'target': target,
+        }, scope: scope))['view']['tools'],
+        isEmpty,
+      );
+      stdout.writeln(
+        'INSTALLED_RUN_CONTROL exactPauseResumed=true emptyNextView=true modelCalls=0',
+      );
       final addition = {
         'type': 'queue_input',
         'target': target,

@@ -82,8 +82,13 @@ impl CreationSignal {
         self.grant.request_revoke();
     }
 }
+#[derive(Clone)]
+pub(crate) struct RunControls {
+    pub input: Arc<orange_agent_runtime::engine::input_queue::InputSender>,
+    pub pause: Arc<orange_agent_runtime::engine::pause::PauseSender>,
+}
 pub(crate) struct RunSignal {
-    pub input: Option<Arc<orange_agent_runtime::engine::input_queue::InputSender>>,
+    pub controls: Option<RunControls>,
     pub thread_id: orange_protocol::agent_host::ThreadId,
     pub memories: Vec<orange_agent_runtime::memory::MemoryGrant>,
     pub creation_id: Option<String>,
@@ -496,11 +501,11 @@ where
     result?
 }
 /// Return an already-issued sender without waiting for the model's actor turn.
-pub(crate) fn session_input(
+pub(crate) fn session_controls(
     handle: &str,
     scope: &crate::api::host::HostWorkspaceRef,
     target: &orange_protocol::agent_host::RunRef,
-) -> Result<Option<Arc<orange_agent_runtime::engine::input_queue::InputSender>>, BridgeError> {
+) -> Result<Option<RunControls>, BridgeError> {
     let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
     let session = registry
         .as_ref()
@@ -527,7 +532,7 @@ pub(crate) fn session_input(
     {
         return Err(failure("WORKSPACE_SESSION_ACCESS_REQUIRED"));
     }
-    Ok(run.input.clone())
+    Ok(run.controls.clone())
 }
 pub(crate) fn signal_cancel(handle: &str, run: &str) -> Result<(), BridgeError> {
     signal_thread_cancel(handle, run, None)

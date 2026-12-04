@@ -101,36 +101,49 @@ pub(crate) async fn dispatch(
         Ok(r) => r,
         Err(e) => return encode(Err(e)),
     };
-    if let Command::QueueInput {
-        target,
-        input_id,
-        text,
-    } = &request.command
-    {
+    let target = match &request.command {
+        Command::QueueInput { target, .. } | Command::PauseRun { target, .. } => Some(target),
+        _ => None,
+    };
+    if let Some(target) = target {
         let Some(scope) = workspace.as_ref() else {
             return encode(Err(HostCode::Forbidden));
         };
-        let sender = match crate::actor::session_input(&handle, scope, target) {
-            Ok(sender) => sender,
+        let controls = match crate::actor::session_controls(&handle, scope, target) {
+            Ok(c) => c,
             Err(e) if e.code == "WORKSPACE_SESSION_ACCESS_REQUIRED" => {
                 return encode(Err(HostCode::Forbidden));
             }
             Err(e) => return Err(e),
         };
-        if let Some(sender) = sender {
-            static WRITERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
-            let Ok(permit) = WRITERS.try_acquire() else {
+        if let Some(controls) = controls {
+            static INPUT_WRITERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+            static PAUSE_WRITERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+            let slots = if matches!(&request.command, Command::PauseRun { .. }) {
+                &PAUSE_WRITERS
+            } else {
+                &INPUT_WRITERS
+            };
+            let Ok(permit) = slots.try_acquire() else {
                 return encode(Err(HostCode::Busy));
             };
-            let id = input_id.clone();
-            let text = text.clone();
-            let receipt = tokio::task::spawn_blocking(move || {
+            let outcome = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                sender.queue(&id, &text)
+                match request.command {
+                    Command::QueueInput { input_id, text, .. } => controls
+                        .input
+                        .queue(&input_id, &text)
+                        .map(|receipt| Outcome::Input { receipt }),
+                    Command::PauseRun { pause_id, .. } => controls
+                        .pause
+                        .request(&pause_id)
+                        .map(|receipt| Outcome::Pause { receipt }),
+                    _ => Err(HostCode::UnsupportedAction),
+                }
             })
             .await
             .map_err(|_| failure("HOST_INTERNAL"))?;
-            return encode(receipt.map(|receipt| Outcome::Input { receipt }));
+            return encode(outcome);
         }
     }
     if let Command::CancelRun { target } = &request.command {
