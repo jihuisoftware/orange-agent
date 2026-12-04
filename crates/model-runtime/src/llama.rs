@@ -51,12 +51,9 @@ impl LlamaClient {
         self.protocol = protocol;
         self
     }
-    /// Local Chat Completions sampling constraint for a span already authorized by the host.
+    /// Local llama.cpp sampling constraint for a span already authorized by the host.
     /// Caller-provided text is encoded as literal Unicode scalars, never parsed as grammar syntax.
     pub fn for_verbatim_retry(&self, text: &str) -> Result<Option<Self>, ModelError> {
-        if !matches!(self.protocol, LocalTextProtocol::ChatCompletions) {
-            return Ok(None);
-        }
         if text.is_empty() || text.len() > 65536 {
             return Err(ModelError::Limit);
         }
@@ -209,7 +206,16 @@ impl LlamaClient {
             return Err(ModelError::Invalid);
         }
         if matches!(self.protocol, LocalTextProtocol::Responses) {
-            return Ok(crate::responses::request_body(request, stream));
+            let mut body = crate::responses::request_body(request, stream);
+            if stream && let Some(grammar) = &self.quotation_grammar {
+                if !request.tools.is_empty() {
+                    return Err(ModelError::Invalid);
+                }
+                // The pinned llama.cpp Responses endpoint merges its own extra_params.
+                // Keep the native input, output items and token-count endpoint on MP-01.
+                body["extra_params"] = json!({"grammar":grammar});
+            }
+            return Ok(body);
         }
         let messages: Vec<Value> = request.messages.iter().map(|message| {
             let mut value=json!({"role":message.role,"content":message.content});
@@ -529,11 +535,35 @@ mod tests {
         );
         assert!(client.quotation_grammar.is_none());
         assert!(client.for_verbatim_retry(&"x".repeat(65537)).is_err());
+        let responses = client.with_protocol(LocalTextProtocol::Responses);
+        let restricted = responses
+            .for_verbatim_retry("x")
+            .expect("literal grammar")
+            .expect("pinned local backend");
+        let request = GenerateRequest {
+            invocation_id: "inv".into(),
+            model_version: "model".into(),
+            max_output_tokens: 16,
+            tools: vec![],
+            messages: vec![Message::plain(Role::User, "quote".into())],
+        };
+        let body = restricted
+            .request(&request, true)
+            .expect("Responses request");
+        assert_eq!(body["extra_params"]["grammar"], r#"root ::= "\u0078""#);
+        assert!(body.get("messages").is_none() && body.get("input").is_some());
         assert!(
-            client
-                .with_protocol(LocalTextProtocol::Responses)
-                .for_verbatim_retry("x")
-                .expect("validation fallback")
+            responses
+                .request(&request, true)
+                .expect("normal request")
+                .get("extra_params")
+                .is_none()
+        );
+        assert!(
+            restricted
+                .request(&request, false)
+                .expect("count projection")
+                .get("extra_params")
                 .is_none()
         );
     }
