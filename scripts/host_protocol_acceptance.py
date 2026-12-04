@@ -1,13 +1,17 @@
 """Drive the typed local Host with actual model-proposed operation IDs; no model-supplied privileged commands."""
 import copy
 import json
+import hashlib
+import os
+import subprocess
 import sqlite3
 import uuid
 from contextlib import closing
 from pathlib import Path
 
 class HostCase:
-    def __init__(self,invoke,config,path,write):
+    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None):
+        self.reference=reference;self.reference_sha=reference_sha;self.rig_projected=False
         self.invoke=invoke;self.config=config;self.path=path;self.write=write
         self.primary={"thread_id":"thread:"+str(uuid.uuid4()),"run_id":config["run"]["run_id"]}
         self.other={"thread_id":"thread:"+str(uuid.uuid4()),"run_id":"protocol-"+uuid.uuid4().hex}
@@ -32,6 +36,16 @@ class HostCase:
         binding=review["binding"];self.binding=binding
         assert review["arguments"]==item["request"]["arguments"] and binding["argument_sha256"]==item["argument_digest"]
         assert binding["tool_version"]==item["tool_version"] and binding["tool_name"]=="read_file"
+        if self.reference:
+            with Path(self.reference).open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==self.reference_sha
+            with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                call,=db.execute("SELECT call_id FROM operations WHERE operation_id=? AND run_id=? AND invocation=?",
+                                 (item["operation_id"],self.primary["run_id"],binding["invocation_id"])).fetchone()
+            original={"id":call,"tool":binding["tool_name"],"arguments":review["arguments"]}
+            projected=json.loads(subprocess.check_output([self.reference],input=json.dumps(original),text=True,timeout=5,
+                                                         cwd=self.path.parent,env={"PATH":os.defpath}))
+            assert projected=={**original,"paired_result_id":call} and self.counters()==before
+            self.rig_projected=True
         assert len(binding["tool_execution_sha256"])==64 and binding["target"]==self.primary
         expiration=str(self.config["run"]["deadline_unix"])
         for key in ["target","step_id","argument_sha256"]:
@@ -69,5 +83,5 @@ class HostCase:
         finally:self.write(self.path,self.config)
         with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
             assert db.execute("SELECT count(*) FROM runtime_invocations WHERE run_id=?",[self.other["run_id"]]).fetchone()==(0,)
-        return dict(version=1,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
+        return dict(version=1,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
                     cross_thread_approval_effects=0,readonly_epoch_preserved=True,cancelled_thread_model_calls=0)

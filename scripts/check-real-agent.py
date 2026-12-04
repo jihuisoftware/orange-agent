@@ -39,7 +39,11 @@ parser.add_argument('--checkpoint-fork',action='store_true',help='Fork a retaine
 parser.add_argument('--checkpoint-lineage',action='store_true',help='Perform the bounded read through versioned original-checkpoint CLI resumes')
 parser.add_argument('--checkpoint-archive',type=Path,help='Build the checkpoint CLI and model supervisor from the selected immutable shared-runtime source archive')
 parser.add_argument('--checkpoint-sha256')
+parser.add_argument('--reference-rig-binary',type=Path,help='Explicit isolated test-only Rig projection binary')
+parser.add_argument('--reference-rig-sha256')
 args=parser.parse_args()
+if bool(args.reference_rig_binary)!=bool(args.reference_rig_sha256) or (args.reference_rig_binary and not args.host_protocol):
+    parser.error('A fixed Rig binary requires its digest and the Host protocol scenario')
 if args.host_protocol and (not args.checkpoint_lineage or args.scheduled_summary or args.checkpoint_fork):parser.error("Choose the typed Host checkpoint scenario independently")
 if args.scheduled_summary and not args.checkpoint_lineage:parser.error("Scheduled verification requires the fixed checkpoint read profile")
 if args.checkpoint_fork and not args.checkpoint_lineage:parser.error("Fork qualification requires checkpoint lineage")
@@ -285,7 +289,7 @@ def main(stack):
                 host_case=None
                 if args.host_protocol:
                     from host_protocol_acceptance import HostCase
-                    host_case=HostCase(invoke,config,path,write);view=host_case.begin()
+                    host_case=HostCase(invoke,config,path,write,reference=args.reference_rig_binary,reference_sha=args.reference_rig_sha256);view=host_case.begin()
                 else:view=invoke('start')
                 result['phases'].append(view['phase'])
                 current_checkpoint=None
