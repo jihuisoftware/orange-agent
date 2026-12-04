@@ -96,10 +96,14 @@ async fn terminated_submit_transactions_and_a_lost_http_reply_preserve_one_reser
     .execute(pool)
     .await
     .expect("owned fault trigger");
+    let mut rollback_facts = Vec::new();
     for (timing, operation, table) in [
         ("BEFORE", "UPDATE", "wallets"),
         ("AFTER", "UPDATE", "wallets"),
+        ("AFTER", "UPDATE", "budget_roots"),
         ("AFTER", "INSERT", "jobs"),
+        ("AFTER", "INSERT", "ledger_transactions"),
+        ("AFTER", "INSERT", "idempotency"),
         ("AFTER", "INSERT", "outbox"),
     ] {
         let mut lock = pool.begin().await.expect("fault barrier");
@@ -136,16 +140,14 @@ async fn terminated_submit_transactions_and_a_lost_http_reply_preserve_one_reser
             .bind(owner_pid).fetch_all(pool).await.expect("terminate blocked test connection");
         assert_eq!(terminated, vec![true]);
         lock.rollback().await.expect("release barrier");
-        let result = response.await;
+        let status = response.await.expect("HTTP rejected transaction").status();
+        assert_eq!(status, reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        let after_rollback = snapshot(pool, &f.owner).await;
         assert_eq!(
-            result.expect("HTTP rejected transaction").status(),
-            reqwest::StatusCode::SERVICE_UNAVAILABLE
-        );
-        assert_eq!(
-            snapshot(pool, &f.owner).await,
-            baseline,
+            after_rollback, baseline,
             "partial write at {timing} {operation} {table}"
         );
+        rollback_facts.push(serde_json::json!({"timing":timing,"action":operation,"table":table,"terminated":terminated.len(),"http_status":status.as_u16(),"account_digest":after_rollback}));
         let ddl = format!("DROP TRIGGER suspend_submit ON {table}");
         sqlx::raw_sql(sqlx::AssertSqlSafe(ddl))
             .execute(pool)
@@ -264,6 +266,23 @@ async fn terminated_submit_transactions_and_a_lost_http_reply_preserve_one_reser
     println!(
         "PASS a fresh outbox relay recovered the queued Job once without an in-process notification"
     );
+    if let Some(path) = std::env::var_os("ORANGE_SUBMIT_CRASH_RECEIPT") {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(path)
+            .expect("new private QA receipt");
+        let proof = serde_json::json!({"schema_version":1,"baseline_sha256":baseline,"rollback_facts":rollback_facts,
+            "committed_sha256":effects,"jobs":counts.0,"reserve_transactions":counts.1,"queued_events":counts.2,
+            "request_keys":counts.3,"wallet_reserved":counts.4.to_string(),"budget_reserved":counts.5.to_string(),
+            "replayed_execution_state":replay.execution_state,"recovered_queue_deliveries":matching,
+            "changed_payload_status":conflict.status().as_u16()});
+        file.write_all(&serde_json::to_vec(&proof).expect("structured observations"))
+            .expect("write receipt");
+        file.sync_all()
+            .expect("keep receipt before fixture cleanup");
+    }
     let _ = stop.send(());
     server.await.expect("server task").expect("server shutdown");
     f.objects.drain().await.expect("drain");
