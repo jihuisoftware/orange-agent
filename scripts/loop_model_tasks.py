@@ -11,7 +11,12 @@ import subprocess
 import time
 import uuid
 
-def exercise(config,write,path,invoke,binary,workspace):
+class TaskFailures(RuntimeError):
+    def __init__(self,cases):
+        self.cases=cases
+        super().__init__("Incomplete real loop cases: "+", ".join(k for k,v in cases.items() if v.get("status")=="failed"))
+
+def exercise(config,write,path,invoke,binary,workspace,corpus=None):
     db=Path(config["journal"]).resolve()
     def rows(sql,params=()):
         with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,timeout=2)) as c:return c.execute(sql,params).fetchall()
@@ -41,17 +46,20 @@ def exercise(config,write,path,invoke,binary,workspace):
         return dict(calls=rows("SELECT count(*) FROM runtime_invocations WHERE run_id=?",(r,))[0][0],
                     committed=rows("SELECT count(*) FROM runtime_invocations WHERE run_id=? AND state='committed'",(r,))[0][0],
                     operations=dict(rows("SELECT state,count(*) FROM operations WHERE run_id=? GROUP BY state",(r,))))
-    try:
+    def no_tools_case():
         simple=start("empty","Reply with the word orange. Answer directly.",[],1)
         done=invoke("step");assert done["phase"]=="completed" and "orange" in done["final_text"].lower()
         no_tools=counts(simple);assert no_tools=={"calls":1,"committed":1,"operations":{}}
         assert invoke("step")["final_text"]==done["final_text"] and counts(simple)==no_tools
 
+        return no_tools
+
+    def pair_case():
         # Create two real, independently identifiable sources before asking the model for them.
-        codes={key:"ORANGE"+secrets.token_hex(3).upper() for key in ["alpha.txt","beta.txt"]}
+        codes=corpus["file_codes"] if corpus else {key:"ORANGE"+secrets.token_hex(3).upper() for key in ["alpha.txt","beta.txt"]}
         for key,code in codes.items():
             with (workspace/key).open("x") as source:source.write(code+"\n")
-        pair=start("two-files",'Use read_file on both selected files alpha.txt and beta.txt. Call read_file separately for each path. After both results, answer with both file codes.',["read_file"],4)
+        pair=start("two-files",'Call read_file twice. Use exactly {"path":"alpha.txt"} for the first call and exactly {"path":"beta.txt"} for the other. Do not add optional fields. Read the whole files. After both results, answer with both exact codes.',["read_file"],4)
         seen=set();by_turn=[]
         while seen!=set(codes):
             view=invoke("step")
@@ -67,7 +75,7 @@ def exercise(config,write,path,invoke,binary,workspace):
             remaining=set(codes)-seen
             if remaining:
                 only,=remaining
-                send("queue_input",target=pair,input_id="next-file",text=f'Now call read_file on the remaining file {only}. Use the exact relative path.')
+                send("queue_input",target=pair,input_id="next-file",text='Now call read_file with exactly these arguments: '+json.dumps({'path':only})+'. Do not add optional fields.')
         send("select_tool_view",target=pair,change_id="answer",expected_revision="1",tools=[])
         send("queue_input",target=pair,input_id="answer",text="Return the two exact codes already supplied by the file tool. Do not call more tools.")
         view=invoke("step");assert view["phase"]=="completed" and all(code in view["final_text"] for code in codes.values())
@@ -75,7 +83,10 @@ def exercise(config,write,path,invoke,binary,workspace):
         pair_facts.update(calls_proposed_per_turn=by_turn,both_distinct_sources_verified=True)
         assert counts(pair)=={k:pair_facts[k] for k in ["operations","calls","committed"]}
 
-        missing=start("missing",'Call read_file on the exact path missing-proof.txt. The user wants the actual tool response.',["read_file"],2)
+        return pair_facts
+
+    def errors_case():
+        missing=start("missing",'Call read_file with exactly these arguments: {"path":"missing-proof.txt"}. Do not add any optional fields. Wait for the tool result.',["read_file"],2)
         for n in range(2):
             if n:send("queue_input",target=missing,input_id="second-attempt",text='I explicitly request a second read_file call on missing-proof.txt. Use exactly {"path":"missing-proof.txt"}.')
             view=invoke("step")
@@ -86,6 +97,9 @@ def exercise(config,write,path,invoke,binary,workspace):
         failure=counts(missing);assert failure=={"calls":2,"committed":2,"operations":{"failed":2}}
         assert send("run_control",target=missing)["snapshot"]["stop_reason"]=="execution_budget"
 
+        return failure
+
+    def cancel_case():
         stop=start("cancel","Write a long fictional account of sorting a box of postcards. Continue for at least one hundred sentences.",[],1)
         child=subprocess.Popen([binary,path,"step"],cwd=workspace,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,env={"PATH":os.defpath})
         try:
@@ -100,6 +114,14 @@ def exercise(config,write,path,invoke,binary,workspace):
             if child.poll() is None:child.kill();child.wait()
         stopped=counts(stop);assert stopped=={"calls":1,"committed":0,"operations":{}}
         assert send("status",target=stop)["phase"]=="cancelled" and counts(stop)==stopped
-        return dict(no_tool=no_tools,two_files=pair_facts,repeated_error=failure,cancellation=stopped,
-                    signal_after_durable_dispatch=True,real_model_tokens_before_cancellation_unmeasured=True)
-    finally:write(path,config)
+        return {**stopped,"signal_after_durable_dispatch":True,"real_model_tokens_before_cancellation_unmeasured":True}
+    results={}
+    for key,case in (("no_tool",no_tools_case),("two_files",pair_case),("repeated_error",errors_case),("cancellation",cancel_case)):
+        try:
+            results[key]=case()
+        except (RuntimeError,AssertionError,ValueError,subprocess.SubprocessError) as error:
+            results[key]=dict(status="failed",error=type(error).__name__,detail=str(error)[:400])
+        finally:
+            write(path,config)
+    if any(v.get("status")=="failed" for v in results.values()):raise TaskFailures(results)
+    return results

@@ -47,7 +47,13 @@ parser.add_argument('--host-queued-input',action='store_true',help='Queue an act
 parser.add_argument('--host-tool-view',action='store_true',help='Change the next-step model catalogue after a real tool proposal')
 parser.add_argument('--host-pause',action='store_true')
 parser.add_argument('--loop-matrix',action='store_true',help='Run additional local tasks against the same 0.5B model')
+parser.add_argument('--loop-corpus',type=Path)
 args=parser.parse_args()
+if args.loop_corpus and not args.loop_matrix:parser.error('The comparison corpus belongs to the loop task suite')
+loop_corpus=None
+if args.loop_corpus:
+    from loop_test_corpus import load
+    loop_corpus=load(args.loop_corpus)
 if args.loop_matrix and not (args.host_protocol and args.host_pause and args.host_tool_view and args.host_queued_input):
     parser.error('The repeated loop suite includes all scoped Host controls')
 if args.host_pause and (not args.host_protocol or args.reference_rig_binary or args.reference_codex_volume):
@@ -133,7 +139,7 @@ def main(stack):
         result['durable_socket_path_bytes']=len(os.fsencode(runtime/'engine.sock'))
         result['actual_socket_path_bytes']=len(os.fsencode(ipc/'engine.sock'))
         if result['durable_socket_path_bytes']<=100 or result['actual_socket_path_bytes']>100:raise RuntimeError('Long-state/short-IPC regression not exercised')
-        sentinel='ORANGE_EVIDENCE_'+uuid.uuid4().hex
+        sentinel='ORANGE_EVIDENCE_'+(loop_corpus['proof_nonce'] if loop_corpus else uuid.uuid4().hex)
         (workspace/'proof.txt').write_text(sentinel+'\n')
         nonce=uuid.uuid4().hex+uuid.uuid4().hex;instance=uuid.uuid4().hex
         host_profile={'protocol':1,'runtime_directory':str(runtime),'socket_directory':str(ipc),'executable':str(backend),'executable_sha256':build['executable_sha256'],
@@ -463,8 +469,12 @@ def main(stack):
                 result.update(before);result['preapproval_rejected']=True;result['reopen_no_replay']=True
                 if host_case:result["host_protocol"]=host_case.finish()
                 if args.loop_matrix:
-                    from loop_model_tasks import exercise
-                    result["loop_matrix"]=exercise(config,write,path,invoke,target/"debug/examples/local-agent",Path(config["workspace"]))
+                    from loop_model_tasks import exercise,TaskFailures
+                    try:
+                        result["loop_matrix"]=exercise(config,write,path,invoke,target/"debug/examples/local-agent",Path(config["workspace"]),loop_corpus)
+                    except TaskFailures as error:
+                        result["loop_matrix_observed"]=error.cases
+                        raise
                 if args.checkpoint_fork:
                     from checkpoint_fork_acceptance import verify_fork
                     result['checkpoint_fork']=verify_fork(invoke,write,path,config,unapproved,anchor,sentinel,seen)
