@@ -25,19 +25,24 @@ mod tests {
     fn equivalent_utc_slot_has_one_owner_bound_identity() {
         let schedule = "00000000-0000-4000-8000-000000000001";
         let stamp = preview(&request("America/New_York", 90, "2025-11-02T05:00:00Z"))
-            .unwrap()
+            .expect("New York fallback fixture is valid")
             .upcoming[0]
             .scheduled_utc
             .clone();
         assert_eq!(stamp, "2025-11-02T05:30:00Z");
-        let id = occurrence_id("owner-a", schedule, &stamp).unwrap();
+        let id =
+            occurrence_id("owner-a", schedule, &stamp).expect("first owner occurrence is valid");
         assert_eq!(
             id,
             "bf7293efc0f1e89bdb6797e0640b85fd2643a4eb047ae77bc4327a27ee65482d"
         );
-        assert_ne!(occurrence_id("owner-b", schedule, &stamp).unwrap(), id);
         assert_ne!(
-            occurrence_id("owner-a", "00000000-0000-4000-8000-000000000002", &stamp).unwrap(),
+            occurrence_id("owner-b", schedule, &stamp).expect("second owner occurrence is valid"),
+            id
+        );
+        assert_ne!(
+            occurrence_id("owner-a", "00000000-0000-4000-8000-000000000002", &stamp)
+                .expect("canonical UTC occurrence is valid"),
             id
         );
         assert!(occurrence_id("owner-a", schedule, "2025-11-02T01:30:00-04:00").is_err());
