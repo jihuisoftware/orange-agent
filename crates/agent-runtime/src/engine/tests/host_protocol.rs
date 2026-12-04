@@ -1665,3 +1665,115 @@ async fn ordered_quotation_refuses_unselected_duplicate_or_missing_sources() {
         assert_eq!(op, 0);
     }
 }
+
+#[tokio::test]
+async fn model_route_binding_survives_reopen_and_rejects_substitution_before_dispatch() {
+    use orange_protocol::model_capabilities::ModelProtocol;
+    use orange_protocol::provider_route::{ModelEndpoint, ProviderRoute, RoutingPolicy};
+    let f = Fixture::new();
+    let mut j = f.open();
+    let t = thread("routes");
+    create(&mut j, &f.config, &t);
+    let target = target(&t, "run-1");
+    let route = ProviderRoute {
+        schema_version: 1,
+        policy: RoutingPolicy::LocalOnly,
+        model_version: f.config.model_version.clone(),
+        protocol: ModelProtocol::Responses,
+        capability_sha256: "a".repeat(64),
+        endpoint: ModelEndpoint::LocalModelHost {
+            connection_id: format!("local-{}", "b".repeat(64)),
+            endpoint_sha256: "c".repeat(64),
+            credential_scope_sha256: "d".repeat(64),
+        },
+    };
+    let start = |route| {
+        command(Command::StartRoutedRun {
+            target: target.clone(),
+            instruction: "Answer locally.".into(),
+            route,
+        })
+    };
+    j.host_request(
+        "alice",
+        Some(&f.config),
+        Some(&f.grant),
+        &start(route.clone()),
+    )
+    .expect("pinned local run");
+    let mut other = route.clone();
+    other.protocol = ModelProtocol::ChatCompletions;
+    assert!(matches!(
+        j.host_request(
+            "alice",
+            Some(&f.config),
+            Some(&f.grant),
+            &start(other.clone())
+        ),
+        Err(HostCode::Conflict)
+    ));
+    drop(j);
+    let mut j = f.open();
+    assert_eq!(
+        j.model_route("alice", "run-1").expect("read routing"),
+        Some(route.clone())
+    );
+    assert!(j.model_route("bob", "run-1").is_err());
+    struct Bound {
+        observed: ProviderRoute,
+        inner: ScriptedModel,
+    }
+    impl ModelGateway for Bound {
+        fn observed_route(&self) -> Option<&ProviderRoute> {
+            Some(&self.observed)
+        }
+        fn generate<'a>(
+            &'a self,
+            r: &'a GenerateRequest,
+            c: watch::Receiver<bool>,
+        ) -> ModelFuture<'a> {
+            self.inner.generate(r, c)
+        }
+    }
+    let (_s, rx) = watch::channel(false);
+    let mut gateway = Bound {
+        observed: other,
+        inner: ScriptedModel::new(vec![final_response()]),
+    };
+    assert!(
+        j.advance_agent("alice", "run-1", &f.grant, &gateway, rx.clone())
+            .await
+            .is_err()
+    );
+    gateway.observed = route.clone();
+    if let ModelEndpoint::LocalModelHost {
+        credential_scope_sha256,
+        ..
+    } = &mut gateway.observed.endpoint
+    {
+        *credential_scope_sha256 = "0".repeat(64);
+    }
+    assert!(
+        j.advance_agent("alice", "run-1", &f.grant, &gateway, rx.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        j.advance_agent("alice", "run-1", &f.grant, &gateway.inner, rx.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(gateway.inner.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        j.agent_view("alice", "run-1").expect("facts").invocations,
+        0
+    );
+    gateway.observed = route;
+    assert_eq!(
+        j.advance_agent("alice", "run-1", &f.grant, &gateway, rx)
+            .await
+            .expect("matched actual route")
+            .phase,
+        Phase::Completed
+    );
+}

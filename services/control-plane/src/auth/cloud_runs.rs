@@ -255,6 +255,12 @@ pub(super) async fn create(
         .map_err(|_| AuthError::Invalid)?;
     let owner = g.view().personal_owner_id.clone();
     let user = g.view().user_id.clone();
+    if c.model
+        .as_ref()
+        .is_some_and(|m| !m.route_matches(&owner, &user, &c.root_budget_id))
+    {
+        return Err(UserApiError(StatusCode::FORBIDDEN, "MODEL_ROUTE_FORBIDDEN"));
+    }
     let tx = g.transaction();
     let max = lock_quota(tx, &owner).await?;
     let withdrawn: bool = sqlx::query_scalar(

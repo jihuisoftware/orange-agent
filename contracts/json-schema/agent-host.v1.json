@@ -605,6 +605,43 @@
                   "$ref": "#/$defs/RunRef"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "instruction",
+                "route"
+              ],
+              "properties": {
+                "type": {
+                  "const": "start_routed_run"
+                },
+                "target": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/RunRef"
+                    },
+                    {
+                      "properties": {
+                        "thread_id": {
+                          "pattern": "^thread:"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "instruction": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32768
+                },
+                "route": {
+                  "$ref": "#/$defs/LocalProviderRoute"
+                }
+              }
             }
           ]
         }
@@ -1403,6 +1440,70 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 4
+        }
+      }
+    },
+    "LocalProviderRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "policy",
+        "model_version",
+        "capability_sha256",
+        "protocol",
+        "endpoint"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "policy": {
+          "enum": [
+            "local_only",
+            "cloud_allowed"
+          ]
+        },
+        "model_version": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+        },
+        "capability_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "protocol": {
+          "enum": [
+            "MP-01",
+            "MP-02"
+          ]
+        },
+        "endpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connection_id",
+            "endpoint_sha256",
+            "credential_scope_sha256"
+          ],
+          "properties": {
+            "kind": {
+              "const": "local_model_host"
+            },
+            "connection_id": {
+              "type": "string",
+              "pattern": "^local-[a-f0-9]{64}$"
+            },
+            "endpoint_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "credential_scope_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
         }
       }
     }

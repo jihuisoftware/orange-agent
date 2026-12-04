@@ -20,6 +20,7 @@ p.add_argument('--web-repo',required=True,type=Path)
 p.add_argument('--model-runtime-root',type=Path,default=root/'.local/model-runtime')
 p.add_argument('--node',type=Path,default=shutil.which('node'))
 p.add_argument('--directory-tools',action='store_true',help='Also qualify approved and rejected real model-requested directory operations')
+p.add_argument('--provider-route',action='store_true',help='Verify an explicit production-shaped provider route against the actual local development CPU pipeline')
 p.add_argument('--continuation',action='store_true',help='Also verify one funded model continuation from a committed tool result')
 args=p.parse_args()
 if args.continuation and not args.directory_tools:raise SystemExit('Continuation requires the directory tool acceptance')
@@ -39,6 +40,8 @@ with database(args.database_url_file,'orange_cloud_model_') as (name,url),tempfi
     env=dict(os.environ,ORANGE_TEST_DATABASE_URL=url,ORANGE_TEST_USER_CONFIG_FILE=str(args.identity_config.resolve()),
              ORANGE_TEST_MODEL_RUNTIME_ROOT=str(args.model_runtime_root.resolve()),ORANGE_CLOUD_MODEL_BROWSER=str(web/'apps/web/scripts/real-cloud-model.mjs'),
              ORANGE_CLOUD_MODEL_QA_DIR=str(tls),ORANGE_CLOUD_MODEL_EVIDENCE=str(evidence),ORANGE_CLOUD_QA_PYTHON=sys.executable)
+    env.pop('ORANGE_TEST_HOSTED_PROVIDER_ROUTE',None)
+    if args.provider_route:env['ORANGE_TEST_HOSTED_PROVIDER_ROUTE']='1'
     env.pop('ORANGE_CLOUD_CONTINUATION',None)
     if args.continuation:env.update(ORANGE_CLOUD_CONTINUATION='1',ORANGE_WEB_COMPUTE_QA_PORT='43128')
     env.pop('ORANGE_CLOUD_DIRECTORY_TOOLS',None)
@@ -48,6 +51,9 @@ with database(args.database_url_file,'orange_cloud_model_') as (name,url),tempfi
     if result.get('settlement_count')!=1 or not result.get('result_denied_after_delete') or result.get('cloud_workspace')!='deleted':
         raise SystemExit('Incomplete scoped model settlement and result evidence')
     print('PASS hosted model Run, actual CPU provider and development ledger. Evidence: '+str(evidence.relative_to(root)))
+    if args.provider_route:
+        assert result['route_denials']==5 and result['denied_route_runs']==0 and result['provider_route']['protocol']=='MP-04'
+        print(json.dumps({k:result[k] for k in ('provider_route','route_denials','denied_route_runs','settlement_count','charge_microcredits')}),flush=True)
     if args.directory_tools:
         tools=result.get('directory_runs',[])
         expected=[('approved','succeeded',1),('rejected','failed',0),('expired_after_dispatch','unknown',1)]

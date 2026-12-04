@@ -346,6 +346,9 @@
         "continue_after_tool": {
           "type": "boolean",
           "default": false
+        },
+        "provider_route": {
+          "$ref": "#/$defs/HostedProviderRoute"
         }
       },
       "required": [
@@ -1691,6 +1694,64 @@
           "additionalProperties": false
         }
       ]
+    },
+    "HostedProviderRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "policy",
+        "model_version",
+        "capability_sha256",
+        "protocol",
+        "endpoint"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "policy": {
+          "const": "cloud_allowed"
+        },
+        "model_version": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+        },
+        "capability_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "protocol": {
+          "const": "MP-04"
+        },
+        "endpoint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "owner_id",
+            "user_id",
+            "root_budget_id"
+          ],
+          "properties": {
+            "kind": {
+              "const": "orange_inference_job"
+            },
+            "owner_id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+            },
+            "user_id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+            },
+            "root_budget_id": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+            }
+          }
+        }
+      }
     }
   }
 }

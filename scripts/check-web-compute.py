@@ -40,6 +40,11 @@ def exercise(web):
         if probe.connect_ex(('127.0.0.1',port))==0:raise SystemExit(f'Isolated browser port {port} occupied; do not replace an unknown process')
     subprocess.run([sys.executable,web/'scripts/local-tls.py'],cwd=web,check=True)
     env=os.environ.copy()
+    if env.get('ORANGE_CLOUD_MODEL_BROWSER'):
+        # Serve the same private clean build used by the primary compute browser.
+        named=Path(env['ORANGE_CLOUD_MODEL_BROWSER']).name
+        if named=='real-cloud-model.mjs':
+            env['ORANGE_CLOUD_MODEL_BROWSER']=str(web/'apps/web/scripts'/named)
     env.pop('ORANGE_TEST_BOUND_WEB_PLACEMENT',None)
     env.pop('ORANGE_TEST_BROWSER_JOB_LIMIT',None)
     if args.admission_backoff:env['ORANGE_TEST_BROWSER_JOB_LIMIT']='1'

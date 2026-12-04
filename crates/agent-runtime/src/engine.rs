@@ -19,6 +19,8 @@ pub use editing::{EditingApproval, EditingAuthority, PatchRecoveryOutcome, Resol
 pub use model_observation::ModelObservation;
 mod questions;
 pub(crate) mod quoted;
+pub(crate) mod routing;
+use orange_protocol::provider_route::ProviderRoute;
 mod verbatim;
 use crate::workspace::creation::CreateFileGrant;
 pub use creation::{AgentAuthority, CreationApproval, CreationRequirement};
@@ -53,6 +55,11 @@ pub type ObservedModelFuture<'a> = Pin<
 >;
 /// Implemented only by trusted adapters. Implementations must never execute tools.
 pub trait ModelGateway {
+    /// Observed identity of the actual adapter and credential scope. Unbound legacy adapters cannot serve a route-pinned Run.
+    fn observed_route(&self) -> Option<&ProviderRoute> {
+        None
+    }
+
     fn generate<'a>(
         &'a self,
         request: &'a GenerateRequest,
@@ -240,6 +247,7 @@ pub mod pause;
 pub(crate) mod tool_views;
 
 enum StartBinding<'a> {
+    RoutedThread(&'a orange_protocol::agent_host::ThreadId, &'a ProviderRoute),
     Thread(
         &'a orange_protocol::agent_host::ThreadId,
         Option<&'a [String]>,
@@ -465,10 +473,20 @@ impl Journal {
     ) -> Result<RunView, EngineError> {
         let (thread, quoted_paths) = match &binding {
             StartBinding::Thread(id, paths) => (Some(*id), *paths),
+            StartBinding::RoutedThread(id, _) => (Some(*id), None),
             _ => (None, None),
         };
+        let model_route = match &binding {
+            StartBinding::RoutedThread(_, route) => {
+                routing::validate(route, &config.model_version)?;
+                Some(*route)
+            }
+            _ => None,
+        };
         let (skill, verbatim, fork, scheduled) = match binding {
-            StartBinding::Plain | StartBinding::Thread(..) => (None, None, None, None),
+            StartBinding::Plain | StartBinding::Thread(..) | StartBinding::RoutedThread(..) => {
+                (None, None, None, None)
+            }
             StartBinding::Skill(pin, template, revision, path) => {
                 (Some((pin, template, revision)), path, None, None)
             }
@@ -584,6 +602,10 @@ impl Journal {
         } else {
             config_digest
         };
+        let config_digest = match model_route {
+            Some(route) => digest("run-config-model-route.v1", &(&config_digest, route))?,
+            None => config_digest,
+        };
         let config_digest = match quoted_paths {
             Some(paths) => digest("run-config-ordered-quotations.v1", &(&config_digest, paths))?,
             None => config_digest,
@@ -692,7 +714,7 @@ impl Journal {
             "INSERT INTO runs(run_id,owner,policy,active) VALUES(?,?,?,1)",
             params![config.run_id, config.owner, config.policy],
         )?;
-        tx.execute("INSERT INTO runtime_runs(run_id,config,config_digest,environment,messages,phase,quoted_paths) VALUES(?,?,?,?,?,'ready',?)",params![config.run_id,config_json,config_digest,config.environment,encode(&messages)?,quoted_paths.map(serde_json::to_string).transpose().map_err(|_|EngineError::Invalid)?])?;
+        tx.execute("INSERT INTO runtime_runs(run_id,config,config_digest,environment,messages,phase,quoted_paths,model_route) VALUES(?,?,?,?,?,'ready',?,?)",params![config.run_id,config_json,config_digest,config.environment,encode(&messages)?,quoted_paths.map(serde_json::to_string).transpose().map_err(|_|EngineError::Invalid)?,model_route.map(encode).transpose()?])?;
         if let Some((pin, _, revision)) = skill {
             crate::skills::bind(&tx, &config.owner, &config.run_id, pin, revision)?;
         }
@@ -1283,6 +1305,11 @@ impl Journal {
                 return self.agent_view_authorized(owner, run, grant).await;
             }
             return self.agent_view(owner, run);
+        }
+        if let Some(required) = self.model_route(owner, run)?
+            && gateway.observed_route() != Some(&required)
+        {
+            return Err(EngineError::Forbidden);
         }
         let (steps, calls) = forks::effective_limits(&self.connection, &stored.config)?;
         if stored.steps >= steps || stored.invocations >= calls {

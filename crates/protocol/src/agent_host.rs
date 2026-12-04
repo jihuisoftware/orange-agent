@@ -156,6 +156,11 @@ pub enum Command {
         target: RunRef,
         instruction: String,
     },
+    StartRoutedRun {
+        target: RunRef,
+        instruction: String,
+        route: crate::provider_route::ProviderRoute,
+    },
     StartQuotedRun {
         target: RunRef,
         instruction: String,
@@ -253,6 +258,7 @@ impl Command {
             | Self::QueueInput { .. }
             | Self::CreateThread { .. }
             | Self::StartRun { .. }
+            | Self::StartRoutedRun { .. }
             | Self::StartQuotedRun { .. }
             | Self::ApproveTool { .. }
             | Self::CancelRun { .. } => false,
@@ -345,6 +351,11 @@ impl HostRequest {
             Command::StartRun {
                 target,
                 instruction,
+            }
+            | Command::StartRoutedRun {
+                target,
+                instruction,
+                ..
             }
             | Command::StartQuotedRun {
                 target,

@@ -32,7 +32,7 @@ fn profile() -> CpuProfile {
         model: p.model,
         model_sha256: p.model_sha256,
         model_bytes: p.model_bytes,
-        model_version: "model-test".into(),
+        model_version: fixture_model_version().into(),
         context_tokens: 4096,
         startup_timeout: Duration::from_secs(120),
     }

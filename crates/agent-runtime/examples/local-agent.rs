@@ -88,8 +88,14 @@ impl Config {
         )?)
     }
 }
-struct LocalModel(LlamaClient);
+struct LocalModel(
+    LlamaClient,
+    Option<orange_protocol::provider_route::ProviderRoute>,
+);
 impl ModelGateway for LocalModel {
+    fn observed_route(&self) -> Option<&orange_protocol::provider_route::ProviderRoute> {
+        self.1.as_ref()
+    }
     fn generate<'a>(
         &'a self,
         request: &'a GenerateRequest,
@@ -110,7 +116,11 @@ impl ModelGateway for LocalModel {
                 .for_verbatim_retry(source)
                 .map_err(orange_protocol::model::GatewayIssue::from)?
             {
-                Some(client) => LocalModel(client).generate_observed(request, cancel).await,
+                Some(client) => {
+                    LocalModel(client, self.1.clone())
+                        .generate_observed(request, cancel)
+                        .await
+                }
                 None => self.generate_observed(request, cancel).await,
             }
         })
@@ -312,8 +322,9 @@ fn host_write(
     request: &orange_protocol::agent_host::HostRequest,
 ) -> Result<orange_protocol::agent_host::Outcome, orange_protocol::agent_host::HostCode> {
     use orange_protocol::agent_host::{Command, HostCode};
-    if let Command::StartRun { target, .. } | Command::StartQuotedRun { target, .. } =
-        &request.command
+    if let Command::StartRoutedRun { target, .. }
+    | Command::StartRun { target, .. }
+    | Command::StartQuotedRun { target, .. } = &request.command
         && config.run.run_id != target.run_id.as_str()
     {
         return Err(HostCode::Forbidden);
@@ -386,7 +397,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "enable-skill" | "disable-skill" => 4,
         "pending-edits" if args.len() == 4 => 4,
         "pending-edits" => 3,
-        "fork" | "start" | "show" | "status" | "step" | "answer" | "cancel" | "grant-info" => 3,
+        "fork" | "start" | "show" | "status" | "step" | "answer" | "cancel" | "grant-info"
+        | "local-route" => 3,
         "approve" | "authorize-create" | "revoke-create" | "authorize-edit" | "revoke-edit"
         | "preview-edit" | "inspect-edit" => 4,
         "approve-create" | "approve-edit" => 5,
@@ -606,6 +618,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Exactly one local model transport is required".into());
     }
     let grant = config.workspace_grant(Path::new(&args[1]))?;
+    if command == "local-route" {
+        let route = verified_model::route(
+            &config,
+            orange_protocol::provider_route::RoutingPolicy::LocalOnly,
+        )?;
+        println!("{}", serde_json::to_string(&route)?);
+        return Ok(());
+    }
     if args[2] == "grant-info" {
         println!("{}", serde_json::json!({"environment":grant.environment()}));
         return Ok(());
@@ -673,7 +693,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )?;
                 let mut phase = None;
                 if let Some(run) = tick.runnable_run_id.as_deref() {
-                    let model = LocalModel(client.with_protocol(config.model_protocol));
+                    let model = LocalModel(client.with_protocol(config.model_protocol), None);
                     let (stop, rx) = watch::channel(false);
                     let interrupt = tokio::spawn(async move {
                         let _ = tokio::signal::ctrl_c().await;
@@ -1140,7 +1160,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )?,
                 _ => return Err("Local model transport unavailable on this target".into()),
             };
-            let model = LocalModel(client.with_protocol(config.model_protocol));
+            let observed = journal
+                .model_route(&config.run.owner, &config.run.run_id)?
+                .map(|bound| verified_model::route(&config, bound.policy))
+                .transpose()?;
+            let model = LocalModel(client.with_protocol(config.model_protocol), observed);
             let (sender, receiver) = watch::channel(false);
             let signal = tokio::spawn(async move {
                 let _ = tokio::signal::ctrl_c().await;

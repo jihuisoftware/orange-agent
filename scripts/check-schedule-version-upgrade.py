@@ -25,6 +25,7 @@ def main():
     cli.add_argument("--prior",type=Path,required=True);cli.add_argument("--prior-sha256",required=True)
     cli.add_argument("--environment",type=Path,default=ROOT/".local");cli.add_argument("--bin-directory",type=Path)
     args=cli.parse_args();private=args.environment.resolve(strict=True);config=private/"identity/user-config.json"
+    expected_schema=max(int(p.name.split('_',1)[0]) for p in (ROOT/'services/control-plane/migrations').glob('*.sql'))
     uid=lambda:str(uuid.uuid4())
     with unpack_archive(args.prior.resolve(strict=True),args.prior_sha256) as prior,binaries(args.bin_directory) as current,\
          database(private/"database-url","orange_schedule_versions_") as (_,url),tempfile.TemporaryDirectory() as temp:
@@ -69,7 +70,8 @@ def main():
             assert sql("SELECT revision,state,spec::text FROM agent_schedule_drafts")==before
             sql("DROP TABLE agent_schedule_draft_versions")
             with listening(current/"orange-user-api",new_env,"User API") as new:
-                assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="103"
+                assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(expected_schema)
+                assert sql("SELECT success FROM _sqlx_migrations WHERE version=103")=="t"
                 def page(cursor=None):return call(new,"GET",path+"/versions?limit=1"+("&cursor="+cursor if cursor else ""))
                 first=page();r,=first["versions"]
                 assert (first["first_retained_revision"],first["anchor_revision"],first["next_cursor"],first["earlier_versions_unavailable"])==("2","2",None,True)
@@ -84,7 +86,7 @@ def main():
                 assert all(x not in stored for x in ("secret-host-fixture","secret-resource-fixture","budget_root_id","requested_resources"))
                 for stmt in ["UPDATE agent_schedule_draft_versions SET state='draft'","DELETE FROM agent_schedule_draft_versions","TRUNCATE agent_schedule_draft_versions"]:sql(stmt,True)
                 assert sql("SELECT count(*) FROM agent_schedule_draft_versions")=="3" and sql(counts)==facts
-        print(json.dumps(dict(schema_before=102,schema_after=103,legacy_head_only=True,missing_revision_reported=True,rollback_preserved=True,
+        print(json.dumps(dict(schema_before=102,schema_after=expected_schema,verified_schedule_migration=103,legacy_head_only=True,missing_revision_reported=True,rollback_preserved=True,
                               old_online_writer_captured=True,anchored_after_cancel=True,old_receipt_no_new_version=True,immutable_operations_refused=3,
                               private_references_absent=True,side_effect_counts_unchanged=True)),flush=True)
 if __name__=="__main__":main()

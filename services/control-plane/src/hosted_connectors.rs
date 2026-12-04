@@ -338,6 +338,7 @@ mod tests {
         use orange_protocol::model::{GenerateRequest, Message, Role};
         for (_, name, _) in TOOLS {
             let mut selected = Selection {
+                provider_route: None,
                 model_version: "model-a".into(),
                 price_version: "price-a".into(),
                 invocation_id: "inv-a".into(),

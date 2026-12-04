@@ -137,6 +137,13 @@ async fn setup_model_meter(
     )
     .await
 }
+fn fixture_model_version() -> &'static str {
+    if std::env::var_os("ORANGE_TEST_HOSTED_PROVIDER_ROUTE").is_some() {
+        "qwen-local-test-v1"
+    } else {
+        "model-test"
+    }
+}
 struct InputAdmission {
     organization: bool,
     meter: Option<orange_model_runtime::meter_service::TrustedMeter>,
@@ -300,7 +307,7 @@ async fn setup_input_for_customer(
     .expect("real objects");
     let request = GenerateRequest {
         invocation_id: Uuid::new_v4().to_string(),
-        model_version: "model-test".into(),
+        model_version: fixture_model_version().into(),
         messages: vec![Message::plain(Role::User, prompt)],
         tools: vec![],
         max_output_tokens,
@@ -351,7 +358,7 @@ async fn setup_input_for_customer(
     let profile = Uuid::new_v4().to_string();
     let projection = request_digest("model-request-v1", &request).expect("projection");
     sqlx::query("INSERT INTO quotes(quote_id,owner_id,root_budget_id,invocation_id,projection_digest,price_version,max_amount,expires_at) VALUES($1,$2,$3,$4,$5,'input-fixture',100,clock_timestamp()+interval '1 hour')").bind(&quote).bind(&owner).bind(&budget.root_budget_id).bind(&request.invocation_id).bind(&projection).execute(pool).await.expect("price/quote fixture");
-    sqlx::query("WITH explicit_legacy_review AS (INSERT INTO model_legacy_profile_pins(execution_profile_id,model_version_id,model_sha256,execution_profile_digest) VALUES($1,'model-test',$2,$3) RETURNING execution_profile_id,model_version_id,model_sha256,execution_profile_digest) INSERT INTO reviewed_execution_profiles(execution_profile_id,model_version_id,model_sha256,execution_profile_digest) SELECT execution_profile_id,model_version_id,model_sha256,execution_profile_digest FROM explicit_legacy_review").bind(&profile).bind(model_sha).bind(execution_digest).execute(pool).await.expect("reviewed fixture");
+    sqlx::query("WITH explicit_legacy_review AS (INSERT INTO model_legacy_profile_pins(execution_profile_id,model_version_id,model_sha256,execution_profile_digest) VALUES($1,$4,$2,$3) RETURNING execution_profile_id,model_version_id,model_sha256,execution_profile_digest) INSERT INTO reviewed_execution_profiles(execution_profile_id,model_version_id,model_sha256,execution_profile_digest) SELECT execution_profile_id,model_version_id,model_sha256,execution_profile_digest FROM explicit_legacy_review").bind(&profile).bind(model_sha).bind(execution_digest).bind(fixture_model_version()).execute(pool).await.expect("reviewed fixture");
     sqlx::query("INSERT INTO quote_execution_plans(quote_id,target_node_id,execution_profile_id,request_projection_digest,job_deadline) VALUES($1,$2,$3,$4,date_trunc('second',clock_timestamp()+make_interval(secs=>$5)))").bind(&quote).bind(&d.node).bind(&profile).bind(&projection).bind(deadline_seconds as f64).execute(pool).await.expect("scheduler fixture");
     let submit = SubmitJob {
         root_budget_id: budget.root_budget_id,

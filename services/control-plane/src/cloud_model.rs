@@ -16,6 +16,12 @@ type Tx<'a> = Transaction<'a, Postgres>;
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Selection {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "route_choice"
+    )]
+    pub provider_route: Option<orange_protocol::provider_route::ProviderRoute>,
     pub price_version: String,
     pub model_version: String,
     pub invocation_id: String,
@@ -28,6 +34,11 @@ pub(crate) struct Selection {
     pub tool: Option<crate::cloud_tools::Choice>,
     #[serde(default, skip_serializing_if = "disabled")]
     pub continue_after_tool: bool,
+}
+fn route_choice<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<orange_protocol::provider_route::ProviderRoute>, D::Error> {
+    orange_protocol::provider_route::ProviderRoute::deserialize(d).map(Some)
 }
 fn tool_choice<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -56,6 +67,14 @@ impl Selection {
             && valid_id(&self.model_version)
             && valid_id(&self.invocation_id)
             && (1..=4096).contains(&self.output_limit)
+    }
+    pub(crate) fn route_matches(&self, owner: &str, user: &str, budget: &str) -> bool {
+        self.provider_route.as_ref().is_none_or(|route| {
+            route.model_version == self.model_version
+                && route.allows_hosted(owner, user, budget)
+                && orange_model_runtime::capabilities::bundled(&self.model_version)
+                    .is_ok_and(|caps| route.matches_release(&caps))
+        })
     }
     pub(crate) fn projection(&self, bytes: &[u8]) -> Result<String, ArtifactError> {
         let doc = orange_protocol::canonical::parse_tool_arguments(
@@ -113,16 +132,27 @@ pub(crate) async fn register(
     if used {
         return Err(StoreError::Conflict);
     }
-    let reviewed=sqlx::query("SELECT p.price_version FROM text_prices p JOIN reviewed_execution_profiles e USING(execution_profile_id)
+    let reviewed=sqlx::query("SELECT p.price_version,e.model_sha256 FROM text_prices p JOIN reviewed_execution_profiles e USING(execution_profile_id)
         JOIN trusted_meter_profiles m ON p.meter_profile_digest=m.profile_digest WHERE p.price_version=$1 AND p.enabled AND e.enabled
         AND m.enabled AND p.admission='development_only' AND e.model_version_id=$2 AND p.output_limit>=$3 FOR SHARE OF p,e,m")
         .bind(&s.price_version).bind(&s.model_version).bind(i64::from(s.output_limit)).fetch_optional(&mut **tx).await?;
-    if reviewed.is_none() {
-        return Err(StoreError::NotFound);
+    let reviewed = reviewed.ok_or(StoreError::NotFound)?;
+    if s.provider_route.is_some() {
+        let weight: String = reviewed.try_get("model_sha256")?;
+        let caps = orange_model_runtime::capabilities::bundled(&s.model_version)
+            .map_err(|_| StoreError::Forbidden)?;
+        if !caps
+            .descriptor
+            .chat_template
+            .is_some_and(|t| t.artifact_sha256 == weight)
+        {
+            return Err(StoreError::Forbidden);
+        }
     }
-    let inserted=sqlx::query("INSERT INTO cloud_model_plans(run_id,owner_id,invocation_id,price_version,model_version,output_limit,input_version_id)
-        VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING").bind(run).bind(owner).bind(&s.invocation_id).bind(&s.price_version)
-        .bind(&s.model_version).bind(s.output_limit as i32).bind(version).execute(&mut **tx).await?;
+
+    let inserted=sqlx::query("INSERT INTO cloud_model_plans(run_id,owner_id,invocation_id,price_version,model_version,output_limit,input_version_id,provider_route)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING").bind(run).bind(owner).bind(&s.invocation_id).bind(&s.price_version)
+        .bind(&s.model_version).bind(s.output_limit as i32).bind(version).bind(s.provider_route.as_ref().map(sqlx::types::Json)).execute(&mut **tx).await?;
     if inserted.rows_affected() != 1 {
         return Err(StoreError::Conflict);
     }
@@ -156,10 +186,13 @@ pub(crate) async fn selection(
     tx: &mut Tx<'_>,
     run: &str,
 ) -> Result<Option<Selection>, sqlx::Error> {
-    let row=sqlx::query("SELECT p.price_version,p.model_version,p.invocation_id,p.output_limit,COALESCE(c.execution_digest,cp.execution_digest) AS execution_digest,COALESCE(cp.tool_name,'list_directory') AS tool_name,EXISTS(SELECT 1 FROM cloud_continuation_options o WHERE o.run_id=p.run_id) AS followup FROM cloud_model_plans p LEFT JOIN cloud_directory_capabilities c USING(run_id) LEFT JOIN cloud_connector_plans cp USING(run_id) WHERE p.run_id=$1")
+    let row=sqlx::query("SELECT p.price_version,p.model_version,p.invocation_id,p.output_limit,p.provider_route,p.owner_id,r.user_id,r.root_budget_id,COALESCE(c.execution_digest,cp.execution_digest) AS execution_digest,COALESCE(cp.tool_name,'list_directory') AS tool_name,EXISTS(SELECT 1 FROM cloud_continuation_options o WHERE o.run_id=p.run_id) AS followup FROM cloud_model_plans p JOIN cloud_runs r USING(run_id,owner_id) LEFT JOIN cloud_directory_capabilities c USING(run_id) LEFT JOIN cloud_connector_plans cp USING(run_id) WHERE p.run_id=$1")
         .bind(run).fetch_optional(&mut **tx).await?;
     row.map(|r| {
-        Ok(Selection {
+        let plan = Selection {
+            provider_route: r
+                .try_get::<Option<sqlx::types::Json<_>>, _>("provider_route")?
+                .map(|v| v.0),
             price_version: r.try_get("price_version")?,
             model_version: r.try_get("model_version")?,
             invocation_id: r.try_get("invocation_id")?,
@@ -171,7 +204,17 @@ pub(crate) async fn selection(
                     execution_digest,
                 }),
             output_limit: r.try_get::<i32, _>("output_limit")? as u32,
-        })
+        };
+        if !plan.route_matches(
+            r.try_get("owner_id")?,
+            r.try_get("user_id")?,
+            r.try_get("root_budget_id")?,
+        ) {
+            return Err(sqlx::Error::Protocol(
+                "stored model route no longer permitted".into(),
+            ));
+        }
+        Ok(plan)
     })
     .transpose()
 }
@@ -181,7 +224,7 @@ pub(crate) async fn workspace_context(
     owner: &str,
     user: &str,
 ) -> Result<PgRow, ArtifactError> {
-    sqlx::query("SELECT p.*,r.user_id,r.root_budget_id,r.input_artifact_id,r.status,w.workspace_id,w.epoch,
+    let row=sqlx::query("SELECT p.*,r.user_id,r.root_budget_id,r.input_artifact_id,r.status,w.workspace_id,w.epoch,
         m.allocation_id,m.request_projection_digest,upl.upload_id FROM cloud_runs r JOIN cloud_model_plans p USING(run_id,owner_id)
         JOIN cloud_model_proposals m USING(run_id) JOIN cloud_workspaces w USING(run_id,owner_id)
         JOIN cloud_workspace_claims claim ON claim.allocation_id=m.allocation_id AND claim.workspace_id=w.workspace_id AND claim.epoch=w.epoch
@@ -194,7 +237,21 @@ pub(crate) async fn workspace_context(
         AND h.credential_expires_at>clock_timestamp() AND h.input_protocol_version=1 AND u.active AND u.personal_owner_id=r.owner_id
         AND o.state='active' AND b.state='active' AND a.state='available' AND orange_artifact_content_live(a.artifact_id) AND a.creator_id=r.user_id AND a.resource_id IS NULL
         AND a.media_type='application/json' FOR SHARE OF r,w,h,u,o,b,a").bind(run).bind(owner).bind(user)
-        .fetch_optional(&mut **tx).await?.ok_or(ArtifactError::NotReady)
+        .fetch_optional(&mut **tx).await?.ok_or(ArtifactError::NotReady)?;
+    if let Some(sqlx::types::Json(route)) = row.try_get::<Option<
+        sqlx::types::Json<orange_protocol::provider_route::ProviderRoute>,
+    >, _>("provider_route")?
+    {
+        let version: &str = row.try_get("model_version")?;
+        let caps = orange_model_runtime::capabilities::bundled(version)
+            .map_err(|_| ArtifactError::Forbidden)?;
+        if !route.allows_hosted(owner, user, row.try_get("root_budget_id")?)
+            || !route.matches_release(&caps)
+        {
+            return Err(ArtifactError::Forbidden);
+        }
+    }
+    Ok(row)
 }
 pub(crate) async fn live(
     tx: &mut Tx<'_>,

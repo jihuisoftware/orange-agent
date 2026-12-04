@@ -29,7 +29,14 @@ fn read_cpu(
     model_version: &str,
     context: u32,
     require_private_ipc: bool,
-) -> Result<(orange_protocol::local_model::LocalModelIdentity, u64), Box<dyn std::error::Error>> {
+) -> Result<
+    (
+        orange_protocol::local_model::LocalModelIdentity,
+        u64,
+        String,
+    ),
+    Box<dyn std::error::Error>,
+> {
     use orange_model_runtime::supervisor::ProcessRecord;
     use orange_protocol::local_model::LocalModelIdentity;
     use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -81,7 +88,7 @@ fn read_cpu(
         return Err(rejected.into());
     }
     facts.connection_id().map_err(|_| rejected)?;
-    Ok((facts, profile.model_bytes))
+    Ok((facts, profile.model_bytes, live.instance_id))
 }
 
 #[cfg(unix)]
@@ -91,7 +98,8 @@ pub(super) fn observed_cpu(
     model_version: &str,
     context: u32,
 ) -> Result<(orange_protocol::local_model::LocalModelIdentity, u64), Box<dyn std::error::Error>> {
-    read_cpu(key, socket, model_version, context, true)
+    let (facts, bytes, _) = read_cpu(key, socket, model_version, context, true)?;
+    Ok((facts, bytes))
 }
 
 #[cfg(unix)]
@@ -101,7 +109,7 @@ pub(super) fn check(
     model_version: &str,
     context: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (facts, bytes) = read_cpu(key, socket, model_version, context, false)?;
+    let (facts, bytes, _) = read_cpu(key, socket, model_version, context, false)?;
     let rejected = "qualified model process mismatch";
     if !facts.matches_local_7b().map_err(|_| rejected)?
         || bytes
@@ -122,4 +130,76 @@ pub(super) fn check(
     _: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
     Err("qualified local CPU model service is unavailable on this target".into())
+}
+
+#[cfg(unix)]
+pub(super) fn route(
+    config: &super::Config,
+    policy: orange_protocol::provider_route::RoutingPolicy,
+) -> Result<orange_protocol::provider_route::ProviderRoute, Box<dyn std::error::Error>> {
+    use orange_model_runtime::llama::LocalTextProtocol;
+    use orange_protocol::model_capabilities::ModelProtocol;
+    use orange_protocol::provider_route::{ModelEndpoint, ProviderRoute};
+    if config.model_endpoint.is_some() {
+        return Err("route-bound local Runs require a private model socket".into());
+    }
+    let socket = config
+        .model_socket
+        .as_deref()
+        .ok_or("missing private model socket")?;
+    let (facts, _, instance) = read_cpu(
+        &config.model_key_file,
+        Some(socket),
+        &config.run.model_version,
+        config.context_tokens,
+        true,
+    )?;
+    let caps = orange_model_runtime::capabilities::bundled(&config.run.model_version)?;
+    if !caps
+        .descriptor
+        .chat_template
+        .as_ref()
+        .is_some_and(|pin| pin.artifact_sha256 == facts.model_sha256)
+    {
+        return Err("running model differs from the selected capability release".into());
+    }
+    let connection_id = facts
+        .connection_id()
+        .map_err(|_| "invalid connection identity")?;
+    let pin = |purpose: &str, path: &Path| -> Result<String, Box<dyn std::error::Error>> {
+        let p = path.canonicalize()?;
+        orange_protocol::request_digest(
+            purpose,
+            &(
+                &config.run.owner,
+                &instance,
+                p.to_str().ok_or("non UTF-8 private path")?,
+            ),
+        )
+        .map_err(|_| "could not bind private endpoint".into())
+    };
+    let endpoint = ModelEndpoint::LocalModelHost {
+        connection_id,
+        endpoint_sha256: pin("model.route.private-socket.v1", socket)?,
+        credential_scope_sha256: pin("model.route.owner-credential.v1", &config.model_key_file)?,
+    };
+    Ok(ProviderRoute {
+        schema_version: 1,
+        policy,
+        endpoint,
+        protocol: match config.model_protocol {
+            LocalTextProtocol::Responses => ModelProtocol::Responses,
+            LocalTextProtocol::ChatCompletions => ModelProtocol::ChatCompletions,
+        },
+        model_version: config.run.model_version.clone(),
+        capability_sha256: caps.capability_sha256,
+    })
+}
+
+#[cfg(not(unix))]
+pub(super) fn route(
+    _: &super::Config,
+    _: orange_protocol::provider_route::RoutingPolicy,
+) -> Result<orange_protocol::provider_route::ProviderRoute, Box<dyn std::error::Error>> {
+    Err("private model endpoint observations are unavailable on this target".into())
 }

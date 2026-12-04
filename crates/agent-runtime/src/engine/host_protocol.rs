@@ -569,7 +569,9 @@ pub(crate) fn check_write(
                 return Err(HostCode::ApprovalRequired);
             }
         }
-        Command::StartRun { target: r, .. } | Command::StartQuotedRun { target: r, .. } => {
+        Command::StartRoutedRun { target: r, .. }
+        | Command::StartRun { target: r, .. }
+        | Command::StartQuotedRun { target: r, .. } => {
             let format: i64 = tx
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .map_err(store)?;
@@ -676,6 +678,11 @@ impl Journal {
                 target: r,
                 instruction,
             }
+            | Command::StartRoutedRun {
+                target: r,
+                instruction,
+                ..
+            }
             | Command::StartQuotedRun {
                 target: r,
                 instruction,
@@ -696,7 +703,12 @@ impl Journal {
                         AgentAuthority::read(required()?),
                         false,
                         1,
-                        StartBinding::Thread(&r.thread_id, paths),
+                        match &req.command {
+                            Command::StartRoutedRun { route, .. } => {
+                                StartBinding::RoutedThread(&r.thread_id, route)
+                            }
+                            _ => StartBinding::Thread(&r.thread_id, paths),
+                        },
                     )
                     .map_err(engine)?;
                 Ok(Outcome::RunReceipt {

@@ -386,6 +386,7 @@ fn head(db: &Connection, run: &str) -> Result<Option<Checkpoint>> {
 #[cfg(test)]
 macro_rules! historical_fixture_sql {
     ($sql:literal)=>{concat!(
+        "DROP TRIGGER keep_run_model_route; ALTER TABLE runtime_runs DROP COLUMN model_route; ",
         "DROP TABLE agent_quote_answers; DROP TRIGGER keep_quoted_paths; ALTER TABLE runtime_runs DROP COLUMN quoted_paths; ",
         "DROP TRIGGER pause_after_run_boundary; DROP TRIGGER pause_after_effect_receipt; DROP TRIGGER pause_on_revocation; DROP TRIGGER pause_model_barrier; DROP TRIGGER pause_effect_barrier; DROP TABLE agent_pause_receipts; DROP VIEW agent_pause_busy_effects; ",
         "DROP TABLE agent_tool_view_snapshots; DROP TABLE agent_tool_view_changes; DROP TABLE agent_tool_view_baseline; ",
