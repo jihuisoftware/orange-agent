@@ -48,8 +48,11 @@ parser.add_argument('--host-tool-view',action='store_true',help='Change the next
 parser.add_argument('--host-pause',action='store_true')
 parser.add_argument('--loop-matrix',action='store_true',help='Run additional local tasks against the same 0.5B model')
 parser.add_argument('--loop-corpus',type=Path)
+parser.add_argument('--ordered-quote-corpus',type=Path,help='Test a distinct explicit quotation contract using the fixed two-file comparison corpus')
 parser.add_argument('--keep-pair-tool-view',action='store_true',help='A/B control retaining the original two-file model tool schema')
 args=parser.parse_args()
+if args.ordered_quote_corpus and any(vars(args)[name] for name in ('loop_matrix','review_model_7b','verify_patch_skill','verify_code_review','verify_weight_admission','verify_skills','verify_local_package','checkpoint_lineage','host_protocol','scheduled_summary')):
+    parser.error("Explicit ordered quotations use the independent 0.5B fixture")
 if args.keep_pair_tool_view and not args.loop_matrix:parser.error('The pair profile belongs to the loop matrix')
 if args.loop_corpus and not args.loop_matrix:parser.error('The comparison corpus belongs to the loop task suite')
 loop_corpus=None
@@ -89,6 +92,7 @@ if args.verify_code_review:REPORT=ROOT/'.local'/('real-agent-code-review-7b' if 
 if args.verify_patch_skill:REPORT=ROOT/'.local'/'real-agent-patch-skill'
 if args.verify_skills:REPORT=ROOT/'.local'/('real-agent-local-package' if args.verify_local_package else 'real-agent-skills')
 if args.verify_weight_admission:REPORT=ROOT/'.local'/'real-agent-mismatched-weight'
+if args.ordered_quote_corpus:REPORT=ROOT/'.local'/("real-agent-ordered-quote-"+args.model_protocol)
 default_target=Path(os.environ.get('CARGO_TARGET_DIR',ROOT/'target')).resolve()
 
 def digest(path):
@@ -208,6 +212,16 @@ def main(stack):
                     finally:
                         if child.poll() is None:child.kill();child.wait()
                 config['run']['environment']=invoke('grant-info')['environment'];write(path,config)
+                if args.ordered_quote_corpus:
+                    from loop_test_corpus import load
+                    from ordered_quote_acceptance import verify
+                    config['run'].update(max_steps=12,max_invocations=4,deadline_unix=int(time.time())+900)
+                    write(path,config)
+                    result['corpus_sha256']=digest(args.ordered_quote_corpus)
+                    result['ordered_quotes']=verify(config,workspace,load(args.ordered_quote_corpus),invoke)
+                    case=result['ordered_quotes']
+                    result.update(approved_operations=case['approved_reads'],model_invocations=case['committed_model_calls'],observed_tools=['read_file'],passed=True)
+                    return result
                 if args.verify_weight_admission:
                     original=json.loads(json.dumps(config))
                     pin=next(s['pin'] for s in invoke('skills') if s['pin']['id']=='orange.code-review')
@@ -505,10 +519,10 @@ def main(stack):
                 write(REPORT/('report-'+test_run_id+'.json'),result)
                 write(REPORT/'last-report.json',result)
                 if not result['model_stopped']:raise RuntimeError('Actual model cleanup unconfirmed')
-    print(json.dumps(result))
+    return result
 
 if __name__=='__main__':
     REPORT.mkdir(parents=True,exist_ok=True,mode=0o700)
     with (REPORT/'acceptance.lock').open('a') as guard:
         fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        with ExitStack() as stack:main(stack)
+        with ExitStack() as stack:print(json.dumps(main(stack)))

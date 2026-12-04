@@ -209,7 +209,7 @@ pub(super) fn authorize(
         [&parent.run_id],
         |r| r.get(0),
     )?;
-    if privileged || verbatim.is_some() {
+    if privileged || verbatim.is_some() || super::quoted::paths(db, &parent.run_id)?.is_some() {
         return Err(EngineError::Forbidden);
     }
     let capacity = family(db, &origin.parent_run)?;

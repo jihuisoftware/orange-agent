@@ -464,6 +464,10 @@ pub(crate) fn read_request(
                     };
                 status(&tx, owner, &target, g)?
             }
+            Command::QuoteProof { target } => {
+                access(&tx, owner, target, g)?;
+                quoted::receipt(&tx, target)?
+            }
             Command::Status { target: r } => status(&tx, owner, r, g)?,
             Command::Reconnect {
                 target: r,
@@ -565,12 +569,17 @@ pub(crate) fn check_write(
                 return Err(HostCode::ApprovalRequired);
             }
         }
-        Command::StartRun { target: r, .. } => {
+        Command::StartRun { target: r, .. } | Command::StartQuotedRun { target: r, .. } => {
             let format: i64 = tx
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .map_err(store)?;
             if !(42..=crate::JOURNAL_SCHEMA_VERSION).contains(&format) {
                 return Err(HostCode::UnsupportedVersion);
+            }
+            if let Command::StartQuotedRun { paths, .. } = &req.command
+                && !quoted::valid(paths)
+            {
+                return Err(HostCode::InvalidRequest);
             }
             let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_threads WHERE owner=? AND thread_id=? AND origin='explicit')",
                 params![owner,r.thread_id.as_str()],|r|r.get(0)).map_err(store)?;
@@ -610,6 +619,7 @@ impl Journal {
             | Command::InputStatus { .. }
             | Command::RunControl { .. }
             | Command::LocateRun { .. }
+            | Command::QuoteProof { .. }
             | Command::Status { .. }
             | Command::Reconnect { .. }
             | Command::ReviewTool { .. } => read_request(&self.connection, owner, required()?, req),
@@ -665,19 +675,28 @@ impl Journal {
             Command::StartRun {
                 target: r,
                 instruction,
+            }
+            | Command::StartQuotedRun {
+                target: r,
+                instruction,
+                ..
             } => {
                 let config = new_run.ok_or(HostCode::InvalidRequest)?;
+                let paths = match &req.command {
+                    Command::StartQuotedRun { paths, .. } => Some(paths.as_slice()),
+                    _ => None,
+                };
                 if r.run_id.as_str() != config.run_id {
                     return Err(HostCode::Forbidden);
                 }
                 let result = self
                     .start_agent_protocol(
                         config,
-                        vec![Message::plain(Role::User, instruction.clone())],
+                        quoted::start_messages(instruction, paths).map_err(engine)?,
                         AgentAuthority::read(required()?),
                         false,
                         1,
-                        StartBinding::Thread(&r.thread_id),
+                        StartBinding::Thread(&r.thread_id, paths),
                     )
                     .map_err(engine)?;
                 Ok(Outcome::RunReceipt {

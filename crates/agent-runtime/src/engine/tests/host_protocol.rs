@@ -1480,3 +1480,188 @@ mod pause_tests {
         });
     }
 }
+
+fn ordered_start(j: &mut Journal, f: &Fixture, paths: &[&str]) -> Result<Outcome, HostCode> {
+    let t = thread("citations");
+    create(j, &f.config, &t);
+    j.host_request(
+        "alice",
+        Some(&f.config),
+        Some(&f.grant),
+        &command(Command::StartQuotedRun {
+            target: target(&t, &f.config.run_id),
+            instruction: "Quote the requested files.".into(),
+            paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+        }),
+    )
+}
+
+#[tokio::test]
+async fn ordered_quotation_requires_distinct_approved_reads_and_an_exact_model_response() {
+    for repeated_error in [false, true] {
+        let f = Fixture::new();
+        std::fs::write(f.workspace.path().join("other.txt"), "second code\r\n").expect("test file");
+        let mut j = f.open();
+        let paths = ["other.txt", "note.txt"];
+        ordered_start(&mut j, &f, &paths).expect("explicit quotation");
+        ordered_start(&mut j, &f, &paths).expect("same operation");
+        assert!(matches!(
+            ordered_start(&mut j, &f, &["note.txt", "other.txt"]),
+            Err(HostCode::Conflict)
+        ));
+        let expected = "second code\nallowed data";
+        let model = ScriptedModel::new(vec![
+            tools(vec![
+                call("first", "read_file", json!({"path":"note.txt"})),
+                call("second", "read_file", json!({"path":"other.txt"})),
+            ]),
+            ResponseCandidate {
+                text: "<tool_call>read_file</tool_call>".into(),
+                ..final_response()
+            },
+            ResponseCandidate {
+                text: if repeated_error {
+                    "still wrong"
+                } else {
+                    expected
+                }
+                .into(),
+                ..final_response()
+            },
+        ]);
+        let (_tx, rx) = watch::channel(false);
+        let proposed = f
+            .advance(&mut j, &model, rx.clone())
+            .await
+            .expect("ordered reads");
+        assert_eq!(proposed.pending.len(), 2);
+        assert!(f.advance(&mut j, &model, rx.clone()).await.is_err());
+        for p in proposed.pending {
+            j.approve_agent_tool(
+                "alice",
+                "run-1",
+                &p.operation_id,
+                f.config.deadline_unix,
+                &f.grant,
+            )
+            .expect("owner approval");
+            f.advance(&mut j, &model, rx.clone())
+                .await
+                .expect("approved read");
+        }
+        let first = f
+            .advance(&mut j, &model, rx.clone())
+            .await
+            .expect("reject incorrect answer");
+        assert_eq!(first.phase, Phase::Ready);
+        assert!(first.final_text.is_none());
+        drop(j);
+        let mut j = f.open();
+        let final_view = f
+            .advance(&mut j, &model, rx.clone())
+            .await
+            .expect("bounded correction");
+        let proof = command(Command::QuoteProof {
+            target: target(&thread("citations"), "run-1"),
+        });
+        let receipt = j
+            .host_request("alice", None, Some(&f.grant), &proof)
+            .expect("proof");
+        let Outcome::QuoteProof { receipt, .. } = receipt else {
+            panic!("quote proof")
+        };
+        if repeated_error {
+            assert_eq!(final_view.phase, Phase::Failed);
+            assert_eq!(
+                final_view.failure.as_deref(),
+                Some("ordered_quotation_mismatch")
+            );
+            assert!(receipt.is_none() && final_view.final_text.is_none());
+        } else {
+            assert_eq!(final_view.phase, Phase::Completed);
+            assert_eq!(final_view.final_text.as_deref(), Some(expected));
+            assert_eq!(receipt.expect("durable receipt").source_count, 2);
+            assert!(
+                j.agent_view("alice", "run-1")
+                    .expect("metadata")
+                    .final_text
+                    .is_none()
+            );
+            std::fs::write(f.workspace.path().join("note.txt"), "replaced")
+                .expect("change actual source");
+            assert!(
+                j.agent_view_authorized("alice", "run-1", &f.grant)
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(j.host_request("bob", None, Some(&f.grant), &proof).is_err());
+        f.grant.request_revoke();
+        assert!(
+            j.host_request("alice", None, Some(&f.grant), &proof)
+                .is_err()
+        );
+        let requests = model.requests.lock().expect("requests");
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            requests[0]
+                .tools
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            ["read_file"]
+        );
+        for req in &requests[1..] {
+            assert!(req.tools.is_empty());
+            assert!(
+                req.messages
+                    .iter()
+                    .filter(|m| m.role != Role::Tool)
+                    .all(|m| !m.content.contains("second code")
+                        && !m.content.contains("allowed data"))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn ordered_quotation_refuses_unselected_duplicate_or_missing_sources() {
+    for (paths, proposals) in [
+        (vec!["../bad"], vec![]),
+        (vec!["note.txt", "note.txt"], vec![]),
+        (vec!["note.txt"], vec!["outside.txt"]),
+        (vec!["note.txt"], vec!["note.txt", "note.txt"]),
+        (vec!["note.txt"], vec![]),
+    ] {
+        let f = Fixture::new();
+        let mut j = f.open();
+        if ordered_start(&mut j, &f, &paths).is_err() {
+            assert!(paths.len() == 2 || paths[0] == "../bad");
+            continue;
+        }
+        let candidate = if proposals.is_empty() {
+            final_response()
+        } else {
+            tools(
+                proposals
+                    .iter()
+                    .enumerate()
+                    .map(|(i, path)| call(&format!("read-{i}"), "read_file", json!({"path":path})))
+                    .collect(),
+            )
+        };
+        let model = ScriptedModel::new(vec![candidate]);
+        let (_tx, rx) = watch::channel(false);
+        let view = f.advance(&mut j, &model, rx).await;
+        if proposals.is_empty() {
+            assert_eq!(view.expect("no evidence, no answer").phase, Phase::Failed);
+        } else {
+            assert!(view.is_err());
+        }
+        let op: i64 = j
+            .connection
+            .query_row("SELECT count(*) FROM operations", [], |r| r.get(0))
+            .expect("effects");
+        assert_eq!(op, 0);
+    }
+}

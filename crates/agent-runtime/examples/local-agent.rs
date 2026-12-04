@@ -312,7 +312,8 @@ fn host_write(
     request: &orange_protocol::agent_host::HostRequest,
 ) -> Result<orange_protocol::agent_host::Outcome, orange_protocol::agent_host::HostCode> {
     use orange_protocol::agent_host::{Command, HostCode};
-    if let Command::StartRun { target, .. } = &request.command
+    if let Command::StartRun { target, .. } | Command::StartQuotedRun { target, .. } =
+        &request.command
         && config.run.run_id != target.run_id.as_str()
     {
         return Err(HostCode::Forbidden);

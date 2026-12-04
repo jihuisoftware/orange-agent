@@ -18,7 +18,7 @@ use orange_protocol::{valid_digest, valid_id};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-const JOURNAL_SCHEMA_VERSION: i64 = 45;
+const JOURNAL_SCHEMA_VERSION: i64 = 46;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -86,6 +86,9 @@ pub struct Operation<'a> {
 }
 
 fn validate_runtime_policies(connection: &Connection, version: i64) -> Result<(), JournalError> {
+    if version >= 46 {
+        engine::quoted::preflight(connection).map_err(|_| JournalError::UnsupportedVersion)?;
+    }
     if version >= 45 {
         engine::pause::preflight(connection).map_err(|_| JournalError::UnsupportedVersion)?;
     }
@@ -438,6 +441,13 @@ impl Journal {
                 connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(include_str!("schema_v45.sql"))?;
             engine::pause::preflight(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
+            tx.commit()?;
+        }
+        if version < 46 {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute_batch(include_str!("schema_v46.sql"))?;
+            engine::quoted::preflight(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
             tx.commit()?;
         }
         connection.execute_batch("BEGIN IMMEDIATE;

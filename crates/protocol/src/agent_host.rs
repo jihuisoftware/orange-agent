@@ -156,6 +156,11 @@ pub enum Command {
         target: RunRef,
         instruction: String,
     },
+    StartQuotedRun {
+        target: RunRef,
+        instruction: String,
+        paths: Vec<String>,
+    },
     PauseRun {
         target: RunRef,
         pause_id: PauseId,
@@ -204,6 +209,9 @@ pub enum Command {
     LocateRun {
         run_id: RunId,
     },
+    QuoteProof {
+        target: RunRef,
+    },
     Status {
         target: RunRef,
     },
@@ -235,6 +243,7 @@ impl Command {
             | Self::InputStatus { .. }
             | Self::RunControl { .. }
             | Self::LocateRun { .. }
+            | Self::QuoteProof { .. }
             | Self::Status { .. }
             | Self::Reconnect { .. }
             | Self::ReviewTool { .. } => true,
@@ -244,6 +253,7 @@ impl Command {
             | Self::QueueInput { .. }
             | Self::CreateThread { .. }
             | Self::StartRun { .. }
+            | Self::StartQuotedRun { .. }
             | Self::ApproveTool { .. }
             | Self::CancelRun { .. } => false,
         }
@@ -319,9 +329,27 @@ impl HostRequest {
             Command::CreateThread { thread_id } if !thread_id.as_str().starts_with("thread:") => {
                 Err(HostCode::InvalidRequest)
             }
+            Command::StartQuotedRun { paths, .. }
+                if !(1..=4).contains(&paths.len())
+                    || paths
+                        .iter()
+                        .any(|path| path.is_empty() || path.len() > 4096)
+                    || paths
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        != paths.len() =>
+            {
+                Err(HostCode::InvalidRequest)
+            }
             Command::StartRun {
                 target,
                 instruction,
+            }
+            | Command::StartQuotedRun {
+                target,
+                instruction,
+                ..
             } if !target.thread_id.as_str().starts_with("thread:")
                 || instruction.trim().is_empty()
                 || instruction.len() > 32768 =>
@@ -481,8 +509,19 @@ pub struct CapturedToolView {
     pub tools: Vec<CapturedTool>,
 }
 #[derive(Debug, Serialize)]
+pub struct QuoteProof {
+    pub invocation_id: String,
+    pub answer_sha256: String,
+    pub sources_sha256: String,
+    pub source_count: u8,
+}
+#[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
+    QuoteProof {
+        target: RunRef,
+        receipt: Option<QuoteProof>,
+    },
     ActivePause {
         target: RunRef,
         receipt: Option<PauseReceipt>,

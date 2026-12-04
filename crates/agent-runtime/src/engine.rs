@@ -18,6 +18,7 @@ pub(crate) use editing::HistoryAccess;
 pub use editing::{EditingApproval, EditingAuthority, PatchRecoveryOutcome, ResolvedPatchDecision};
 pub use model_observation::ModelObservation;
 mod questions;
+pub(crate) mod quoted;
 mod verbatim;
 use crate::workspace::creation::CreateFileGrant;
 pub use creation::{AgentAuthority, CreationApproval, CreationRequirement};
@@ -171,6 +172,7 @@ enum SkillStart<'a> {
 
 struct StoredRun {
     verbatim_read_path: Option<String>,
+    quoted_paths: Option<Vec<String>>,
     skill: Option<crate::skills::BoundSkill>,
     config: RunConfig,
     messages: Vec<Message>,
@@ -238,7 +240,10 @@ pub mod pause;
 pub(crate) mod tool_views;
 
 enum StartBinding<'a> {
-    Thread(&'a orange_protocol::agent_host::ThreadId),
+    Thread(
+        &'a orange_protocol::agent_host::ThreadId,
+        Option<&'a [String]>,
+    ),
     Plain,
     Skill(
         &'a crate::skills::SkillPin,
@@ -458,12 +463,12 @@ impl Journal {
         memory_read_version: u8,
         binding: StartBinding<'_>,
     ) -> Result<RunView, EngineError> {
-        let thread = match &binding {
-            StartBinding::Thread(id) => Some(*id),
-            _ => None,
+        let (thread, quoted_paths) = match &binding {
+            StartBinding::Thread(id, paths) => (Some(*id), *paths),
+            _ => (None, None),
         };
         let (skill, verbatim, fork, scheduled) = match binding {
-            StartBinding::Plain | StartBinding::Thread(_) => (None, None, None, None),
+            StartBinding::Plain | StartBinding::Thread(..) => (None, None, None, None),
             StartBinding::Skill(pin, template, revision, path) => {
                 (Some((pin, template, revision)), path, None, None)
             }
@@ -579,6 +584,10 @@ impl Journal {
         } else {
             config_digest
         };
+        let config_digest = match quoted_paths {
+            Some(paths) => digest("run-config-ordered-quotations.v1", &(&config_digest, paths))?,
+            None => config_digest,
+        };
         let config_digest = match skill {
             Some((pin, _, _)) => digest("run-config-skill-v1", &(&config_digest, pin))?,
             None => config_digest,
@@ -683,7 +692,7 @@ impl Journal {
             "INSERT INTO runs(run_id,owner,policy,active) VALUES(?,?,?,1)",
             params![config.run_id, config.owner, config.policy],
         )?;
-        tx.execute("INSERT INTO runtime_runs(run_id,config,config_digest,environment,messages,phase) VALUES(?,?,?,?,?,'ready')",params![config.run_id,config_json,config_digest,config.environment,encode(&messages)?])?;
+        tx.execute("INSERT INTO runtime_runs(run_id,config,config_digest,environment,messages,phase,quoted_paths) VALUES(?,?,?,?,?,'ready',?)",params![config.run_id,config_json,config_digest,config.environment,encode(&messages)?,quoted_paths.map(serde_json::to_string).transpose().map_err(|_|EngineError::Invalid)?])?;
         if let Some((pin, _, revision)) = skill {
             crate::skills::bind(&tx, &config.owner, &config.run_id, pin, revision)?;
         }
@@ -779,6 +788,7 @@ impl Journal {
         let (config, verbatim_read_path) = verbatim::decode_config(&config)?;
         Ok(StoredRun {
             verbatim_read_path,
+            quoted_paths: quoted::paths(&self.connection, run)?,
             skill: crate::skills::for_run(&self.connection, run)?,
             config,
             messages: serde_json::from_str(&messages).map_err(|_| EngineError::Invalid)?,
@@ -843,6 +853,7 @@ impl Journal {
         let mut view = self.agent_view_internal(owner, run)?;
         if !self.memory_bindings(run)?.is_empty()
             || crate::skills::for_run(&self.connection, run)?.is_some()
+            || quoted::paths(&self.connection, run)?.is_some()
         {
             view.pending.clear();
             view.final_text = None;
@@ -865,11 +876,14 @@ impl Journal {
                 environment: o.environment,
             })
             .collect();
-        let (final_text, failure, active) = self.connection.query_row(
+        let (final_text, failure, active):(Option<String>,Option<String>,bool) = self.connection.query_row(
             "SELECT final_text,failure,active FROM runtime_runs JOIN runs USING(run_id) WHERE run_id=?",
             [run],
             |r| Ok((r.get(0)?, r.get(1)?,r.get::<_,bool>(2)?)),
         )?;
+        if active && let (Some(paths), Some(text)) = (&stored.quoted_paths, &final_text) {
+            quoted::check_completed(&self.connection, run, paths, text)?;
+        }
         let user_question = if active && stored.phase == "awaiting_user" {
             Some(
                 self.pending_user_question(&stored)?
@@ -1214,6 +1228,7 @@ impl Journal {
         ) {
             let view = self.agent_view(owner, run)?;
             if stored.skill.is_some()
+                || stored.quoted_paths.is_some()
                 || view.final_text.is_some()
                 || !view.pending.is_empty()
                 || view.user_question.is_some()
@@ -1262,7 +1277,11 @@ impl Journal {
             return self.agent_view_authorized(owner, run, grant).await;
         }
         if stored.phase == "tools_pending" {
+            let quoted = stored.quoted_paths.is_some();
             self.advance_tool(stored, authority, cancellation).await?;
+            if quoted {
+                return self.agent_view_authorized(owner, run, grant).await;
+            }
             return self.agent_view(owner, run);
         }
         let (steps, calls) = forks::effective_limits(&self.connection, &stored.config)?;
@@ -1293,12 +1312,17 @@ impl Journal {
             return self.agent_view(owner, run);
         }
         let mut catalog = contracts::current(&stored)?;
+        let set = quoted::evidence(&self.connection, run, stored.quoted_paths.as_deref())?;
+        let ordered_text = set.as_deref().map(quoted::answer);
         let quote = verbatim::source(
             &self.connection,
             &stored.config.run_id,
             stored.verbatim_read_path.as_deref(),
         )?;
-        if quote.is_some() {
+        if stored.quoted_paths.is_some() {
+            catalog = quoted::read_catalog(catalog)?;
+        }
+        if quote.is_some() || set.is_some() {
             catalog = crate::catalog::ToolCatalog::new(Vec::new())
                 .map_err(|_| EngineError::RecoveryRequired)?;
         }
@@ -1327,7 +1351,10 @@ impl Journal {
                 version: stored.memory_read_version,
             },
         );
-        if stored.skill.is_some() || view_revision.is_some_and(|v| v > 0) {
+        if stored.skill.is_some()
+            || stored.quoted_paths.is_some()
+            || view_revision.is_some_and(|v| v > 0)
+        {
             request.tools = catalog
                 .definitions()
                 .map_err(|_| EngineError::RecoveryRequired)?;
@@ -1335,7 +1362,10 @@ impl Journal {
         if let (Some(source), Some(path)) = (&quote, &stored.verbatim_read_path) {
             verbatim::prepare(&mut request, path, source)?;
         }
-        let correction = if let Some(source) = quote.as_deref() {
+        if let Some(sources) = &set {
+            quoted::prepare(&mut request, sources)?;
+        }
+        let correction = if let Some(source) = quote.as_deref().or(ordered_text.as_deref()) {
             let missed:bool=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE run_id=? AND kind='model.quotation_mismatch')",[run],|r|r.get(0))?;
             missed.then_some(source)
         } else {
@@ -1458,7 +1488,7 @@ impl Journal {
                 observation("call_time_limit", None),
             )?,
         }
-        if stored.skill.is_some() {
+        if stored.skill.is_some() || stored.quoted_paths.is_some() {
             self.agent_view_authorized(owner, run, grant).await
         } else {
             self.agent_view(owner, run)
@@ -1493,6 +1523,7 @@ impl Journal {
         let mut ids = std::collections::BTreeSet::new();
         let mut requests = Vec::new();
         let mut question = None;
+        let mut quoted_proposals = std::collections::BTreeSet::new();
         for call in &candidate.tool_calls {
             if !valid_id(&call.id)
                 || !ids.insert(&call.id)
@@ -1520,6 +1551,15 @@ impl Journal {
                 );
             } else {
                 let request = AgentRequest::parse(&call.name, &call.arguments)?;
+                if let Some(paths) = &stored.quoted_paths {
+                    quoted::check_proposal(
+                        &self.connection,
+                        &stored.config.run_id,
+                        paths,
+                        &request,
+                        &mut quoted_proposals,
+                    )?;
+                }
                 if matches!(
                     request,
                     AgentRequest::Workspace(WorkspaceRequest::WriteFile(_))
@@ -1659,15 +1699,36 @@ impl Journal {
         } else {
             None
         };
-        let quote_missing = done && stored.verbatim_read_path.is_some() && expected.is_none();
+        let set = if done {
+            quoted::evidence(&tx, &c.run_id, stored.quoted_paths.as_deref())?
+        } else {
+            None
+        };
+        let quote_missing = done
+            && ((stored.verbatim_read_path.is_some() && expected.is_none())
+                || (stored.quoted_paths.is_some() && set.is_none()));
         let misquoted = expected
             .as_ref()
-            .is_some_and(|source| !verbatim::contains_quote(&candidate.text, source));
-        if let Some(source) = expected.as_ref().filter(|_| misquoted) {
-            messages.push(Message::plain(
-                Role::User,
-                verbatim::correction(&candidate.text, source),
-            ));
+            .is_some_and(|source| !verbatim::contains_quote(&candidate.text, source))
+            || set
+                .as_ref()
+                .is_some_and(|sources| candidate.text != quoted::answer(sources));
+        let mut retry_exhausted = false;
+        if misquoted {
+            if let Some(source) = expected.as_ref() {
+                messages.push(Message::plain(
+                    Role::User,
+                    verbatim::correction(&candidate.text, source),
+                ));
+            } else {
+                retry_exhausted=tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE run_id=? AND kind='model.quotation_retry_dispatched')",[&c.run_id],|r|r.get(0))?;
+                if !retry_exhausted {
+                    messages.push(Message::plain(
+                        Role::User,
+                        quoted::ANSWER_INSTRUCTION.into(),
+                    ));
+                }
+            }
             tx.execute(
                 "INSERT INTO events(run_id,kind) VALUES(?,'model.quotation_mismatch')",
                 [&c.run_id],
@@ -1683,7 +1744,7 @@ impl Journal {
             "UPDATE runtime_runs SET messages=?,phase=?,final_text=?,failure=?,active_invocation=CASE WHEN ? THEN NULL ELSE active_invocation END WHERE run_id=?",
             params![
                 encode(&messages)?,
-                if missing_source || missing_patch || quote_missing {
+                if missing_source || missing_patch || quote_missing || retry_exhausted {
                     "failed"
                 } else if misquoted || awaiting_input {
                     "ready"
@@ -1699,7 +1760,7 @@ impl Journal {
                 } else {
                     None
                 },
-                if quote_missing {
+                if retry_exhausted {Some("ordered_quotation_mismatch")} else if quote_missing {
                     Some("complete_verbatim_read_required")
                 } else if missing_patch {
                     Some("skill_patch_required")
@@ -1710,6 +1771,12 @@ impl Journal {
                 c.run_id
             ],
         )?;
+        if let Some(sources) = &set
+            && !misquoted
+            && !awaiting_input
+        {
+            quoted::save_receipt(&tx, &c.run_id, invocation, &candidate.text, sources)?;
+        }
         host_protocol::model_event(&tx, &c.run_id, invocation, "model.committed")?;
         crate::memory::check_execution_grants(
             &tx,

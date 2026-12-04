@@ -544,6 +544,67 @@
                   "$ref": "#/$defs/RunRef"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "instruction",
+                "paths"
+              ],
+              "properties": {
+                "type": {
+                  "const": "start_quoted_run"
+                },
+                "target": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/RunRef"
+                    },
+                    {
+                      "properties": {
+                        "thread_id": {
+                          "pattern": "^thread:"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "instruction": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32768
+                },
+                "paths": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 4,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target"
+              ],
+              "properties": {
+                "type": {
+                  "const": "quote_proof"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                }
+              }
             }
           ]
         }
@@ -941,6 +1002,33 @@
                   ]
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "receipt"
+              ],
+              "properties": {
+                "type": {
+                  "const": "quote_proof"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "receipt": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/$defs/QuoteProof"
+                    }
+                  ]
+                }
+              }
             }
           ]
         }
@@ -1287,6 +1375,34 @@
             "limited",
             "recovery_required"
           ]
+        }
+      }
+    },
+    "QuoteProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "invocation_id",
+        "answer_sha256",
+        "sources_sha256",
+        "source_count"
+      ],
+      "properties": {
+        "invocation_id": {
+          "$ref": "#/$defs/InvocationId"
+        },
+        "answer_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "sources_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
         }
       }
     }
