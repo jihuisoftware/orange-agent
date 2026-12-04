@@ -135,6 +135,11 @@ pub enum Command {
         input_id: InputId,
         text: String,
     },
+    InputHistory {
+        target: RunRef,
+        cursor: Option<InputHistoryCursor>,
+        limit: u16,
+    },
     InputStatus {
         target: RunRef,
         input_id: InputId,
@@ -168,7 +173,8 @@ pub enum Command {
 impl Command {
     pub fn is_read_only(&self) -> bool {
         match self {
-            Self::InputStatus { .. }
+            Self::InputHistory { .. }
+            | Self::InputStatus { .. }
             | Self::RunControl { .. }
             | Self::LocateRun { .. }
             | Self::Status { .. }
@@ -210,6 +216,19 @@ impl HostRequest {
             return Err(HostCode::UnsupportedVersion);
         }
         match &self.command {
+            Command::InputHistory {
+                target,
+                cursor,
+                limit,
+            } => {
+                if !(1..=32).contains(limit) {
+                    return Err(HostCode::InvalidRequest);
+                }
+                if cursor.as_ref().is_some_and(|c| &c.target != target) {
+                    return Err(HostCode::InvalidCursor);
+                }
+                Ok(())
+            }
             Command::QueueInput { target, text, .. }
                 if !target.thread_id.as_str().starts_with("thread:")
                     || text.trim().is_empty()
@@ -310,6 +329,18 @@ pub enum InputState {
     Applied,
     Discarded,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputHistoryCursor {
+    pub target: RunRef,
+    pub before: InputId,
+}
+#[derive(Debug, Serialize)]
+pub struct InputHistoryPage {
+    pub target: RunRef,
+    pub receipts: Vec<InputReceipt>,
+    pub next: Option<InputHistoryCursor>,
+}
 #[derive(Debug, Serialize)]
 pub struct InputReceipt {
     pub target: RunRef,
@@ -334,6 +365,9 @@ pub struct RunControl {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
+    InputHistory {
+        page: InputHistoryPage,
+    },
     Input {
         receipt: InputReceipt,
     },

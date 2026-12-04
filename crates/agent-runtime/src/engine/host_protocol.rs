@@ -384,6 +384,16 @@ pub(crate) fn read_request(
     let tx = db.unchecked_transaction().map_err(store)?;
     let out =
         match &req.command {
+            Command::InputHistory {
+                target,
+                cursor,
+                limit,
+            } => {
+                access(&tx, owner, target, g)?;
+                Outcome::InputHistory {
+                    page: input_queue::history(&tx, target, cursor.as_ref(), *limit)?,
+                }
+            }
             Command::InputStatus {
                 target: r,
                 input_id,
@@ -531,7 +541,8 @@ impl Journal {
         }
         let required = || grant.ok_or(HostCode::Forbidden);
         match &req.command {
-            Command::InputStatus { .. }
+            Command::InputHistory { .. }
+            | Command::InputStatus { .. }
             | Command::RunControl { .. }
             | Command::LocateRun { .. }
             | Command::Status { .. }

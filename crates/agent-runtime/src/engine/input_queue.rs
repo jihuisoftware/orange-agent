@@ -2,7 +2,8 @@
 use super::{EngineError, Phase, RunConfig, forks, host_protocol};
 use crate::{Journal, workspace::WorkspaceGrant};
 use orange_protocol::agent_host::{
-    HostCode, InputId, InputReceipt, InputState, InvocationId, RunControl, RunRef,
+    HostCode, InputHistoryCursor, InputHistoryPage, InputId, InputReceipt, InputState,
+    InvocationId, RunControl, RunRef,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -162,6 +163,69 @@ pub(super) fn read_receipt(
         state,
         invocation_id: inv.map(InvocationId::try_from).transpose()?,
         terminal_phase: terminal.map(phase).transpose()?,
+    })
+}
+
+pub(super) fn history(
+    db: &Connection,
+    target: &RunRef,
+    cursor: Option<&InputHistoryCursor>,
+    limit: u16,
+) -> Result<InputHistoryPage, HostCode> {
+    supported(db)?;
+    let before = match cursor {
+        Some(c) => Some(
+            db.query_row(
+                "SELECT seq FROM agent_run_inputs WHERE run_id=? AND thread_id=? AND input_id=?",
+                params![
+                    target.run_id.as_str(),
+                    target.thread_id.as_str(),
+                    c.before.as_str()
+                ],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()
+            .map_err(storage)?
+            .ok_or(HostCode::InvalidCursor)?,
+        ),
+        None => None,
+    };
+    let mut query=db.prepare("SELECT input_id FROM agent_run_inputs WHERE run_id=?1 AND thread_id=?2 AND (?3 IS NULL OR seq<?3) ORDER BY seq DESC LIMIT ?4").map_err(storage)?;
+    let mut ids = query
+        .query_map(
+            params![
+                target.run_id.as_str(),
+                target.thread_id.as_str(),
+                before,
+                u32::from(limit) + 1
+            ],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(storage)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(storage)?;
+    let more = ids.len() > usize::from(limit);
+    ids.truncate(usize::from(limit));
+    let receipts = ids
+        .into_iter()
+        .map(|id| read_receipt(db, target, &InputId::try_from(id)?))
+        .collect::<Result<Vec<_>, HostCode>>()?;
+    let next = if more {
+        Some(InputHistoryCursor {
+            target: target.clone(),
+            before: receipts
+                .last()
+                .ok_or(HostCode::RecoveryRequired)?
+                .input_id
+                .clone(),
+        })
+    } else {
+        None
+    };
+    Ok(InputHistoryPage {
+        target: target.clone(),
+        receipts,
+        next,
     })
 }
 

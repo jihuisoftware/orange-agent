@@ -844,4 +844,131 @@ mod input_tests {
             .expect("retained receipt");
         assert_eq!(summary, ("discarded".to_owned(), None));
     }
+
+    #[test]
+    fn input_history_reopens_without_text_or_writer_epoch_and_keeps_old_pages_stable() {
+        use crate::{
+            checkpoints::CheckpointReader,
+            kernel::{AgentKernel, HostContext},
+        };
+        use orange_protocol::agent_host::{InputHistoryCursor, InputHistoryPage};
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("history");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let sender = j.input_sender("alice", &r, &f.grant).expect("sender");
+        let enqueue = |id: &str| {
+            sender
+                .queue(&input(id), "private user amendment")
+                .expect("queue")
+        };
+        for name in ["a", "b", "c"] {
+            enqueue(name);
+        }
+        let read_page = |kernel: &mut dyn AgentKernel,
+                         cursor: Option<InputHistoryCursor>|
+         -> InputHistoryPage {
+            let ctx = HostContext {
+                owner: "alice",
+                new_run: None,
+                workspace: Some(&f.grant),
+            };
+            let req = command(Command::InputHistory {
+                target: r.clone(),
+                cursor,
+                limit: 2,
+            });
+            let Outcome::InputHistory { page } = kernel.execute(ctx, &req).expect("scoped history")
+            else {
+                panic!("expected receipts")
+            };
+            assert!(
+                !serde_json::to_string(&page)
+                    .expect("serialize")
+                    .contains("private user amendment")
+            );
+            page
+        };
+        let page = read_page(&mut j, None);
+        assert_eq!(
+            page.receipts
+                .iter()
+                .map(|x| x.input_id.as_str())
+                .collect::<Vec<_>>(),
+            ["c", "b"]
+        );
+        let cursor = page.next.expect("one older input");
+        enqueue("d");
+        let end = read_page(&mut j, Some(cursor.clone()));
+        assert_eq!(end.receipts.len(), 1);
+        assert_eq!(end.receipts[0].input_id.as_str(), "a");
+        assert!(end.next.is_none());
+        let wrong = command(Command::InputHistory {
+            target: r.clone(),
+            cursor: Some(InputHistoryCursor {
+                target: target(&thread("foreign"), r.run_id.as_str()),
+                ..cursor.clone()
+            }),
+            limit: 2,
+        });
+        assert_eq!(
+            j.host_request("alice", None, Some(&f.grant), &wrong)
+                .expect_err("cursor scope"),
+            HostCode::InvalidCursor
+        );
+        let unknown = command(Command::InputHistory {
+            target: r.clone(),
+            cursor: Some(InputHistoryCursor {
+                before: input("absent"),
+                ..cursor
+            }),
+            limit: 2,
+        });
+        assert_eq!(
+            j.host_request("alice", None, Some(&f.grant), &unknown)
+                .expect_err("unknown position"),
+            HostCode::InvalidCursor
+        );
+        j.host_request(
+            "alice",
+            None,
+            None,
+            &command(Command::CancelRun { target: r.clone() }),
+        )
+        .expect("cancel");
+        let epoch: i64 = j
+            .connection
+            .query_row("SELECT epoch FROM runtime_host", [], |row| row.get(0))
+            .expect("epoch");
+        drop(j);
+        let path = f.private.path().join("journal.sqlite");
+        let mut closed = CheckpointReader::open(&path).expect("closed host");
+        let saved = read_page(&mut closed, None);
+        assert_eq!(
+            saved
+                .receipts
+                .iter()
+                .map(|x| x.input_id.as_str())
+                .collect::<Vec<_>>(),
+            ["d", "c"]
+        );
+        assert!(
+            saved
+                .receipts
+                .iter()
+                .all(|x| x.state == InputState::Discarded)
+        );
+        drop(closed);
+        let db =
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .expect("inspect");
+        assert_eq!(
+            db.query_row("SELECT epoch FROM runtime_host", [], |row| row
+                .get::<_, i64>(0))
+                .expect("epoch"),
+            epoch
+        );
+    }
 }

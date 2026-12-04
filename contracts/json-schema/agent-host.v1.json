@@ -366,6 +366,38 @@
                   "$ref": "#/$defs/RunRef"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "limit"
+              ],
+              "properties": {
+                "type": {
+                  "const": "input_history"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "cursor": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/InputHistoryCursor"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "limit": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                }
+              }
             }
           ]
         }
@@ -668,6 +700,22 @@
                   "$ref": "#/$defs/RunControl"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "page"
+              ],
+              "properties": {
+                "type": {
+                  "const": "input_history"
+                },
+                "page": {
+                  "$ref": "#/$defs/InputHistoryPage"
+                }
+              }
             }
           ]
         }
@@ -812,6 +860,53 @@
                 "context_budget",
                 "resource_limit"
               ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "InputHistoryCursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "before"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/RunRef"
+        },
+        "before": {
+          "$ref": "#/$defs/InputId"
+        }
+      }
+    },
+    "InputHistoryPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "receipts",
+        "next"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/RunRef"
+        },
+        "receipts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InputReceipt"
+          },
+          "maxItems": 32
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InputHistoryCursor"
             },
             {
               "type": "null"
