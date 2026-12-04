@@ -1,7 +1,7 @@
 {
   "version": "0.26.0",
   "source_repository": "orange-agent-server",
-  "source_commit": "1d3edb1429b03e1ea0eae53f07c7c029e3fa3a73",
+  "source_commit": "8e8986d466ace29e418b6ce97e31c4767e25a89f",
   "files": {
     "user.schema.json": {
       "source": "contracts/json-schema/user.schema.json",
@@ -17,7 +17,8 @@
     },
     "account.openapi.json": {
       "source": "contracts/openapi/account.v1.json",
-      "sha256": "d257a06eedb487217be2289afb46619175610655e4bc2a033383530af3d5a15c"
+      "sha256": "d257a06eedb487217be2289afb46619175610655e4bc2a033383530af3d5a15c",
+      "source_commit": "1d3edb1429b03e1ea0eae53f07c7c029e3fa3a73"
     },
     "artifacts.schema.json": {
       "source": "contracts/json-schema/artifacts.schema.json",
