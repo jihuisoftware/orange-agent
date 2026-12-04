@@ -351,9 +351,7 @@ impl LlamaClient {
             .send()
             .await
             .map_err(|_| ModelError::Unavailable)?;
-        if !response.status().is_success() {
-            return Err(ModelError::Unavailable);
-        }
+        check_status(response.status())?;
         if !response
             .headers()
             .get("content-type")
@@ -416,10 +414,18 @@ impl LlamaClient {
         ))
     }
 }
-async fn bounded(mut response: Response) -> Result<Vec<u8>, ModelError> {
-    if !response.status().is_success() {
-        return Err(ModelError::Unavailable);
+fn check_status(status: reqwest::StatusCode) -> Result<(), ModelError> {
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(ModelError::RateLimited);
     }
+    if status.is_success() {
+        Ok(())
+    } else {
+        Err(ModelError::Unavailable)
+    }
+}
+async fn bounded(mut response: Response) -> Result<Vec<u8>, ModelError> {
+    check_status(response.status())?;
     const MAX: usize = 8 * 1024 * 1024;
     if response.content_length().is_some_and(|n| n > MAX as u64) {
         return Err(ModelError::Limit);

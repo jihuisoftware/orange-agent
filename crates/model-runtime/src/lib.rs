@@ -22,6 +22,8 @@ pub use orange_protocol::model::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
+    #[error("model provider rate limited this request")]
+    RateLimited,
     #[error("invalid model configuration or request")]
     Invalid,
     #[error("model backend unavailable; no automatic inference retry")]
@@ -50,6 +52,7 @@ impl From<ModelError> for orange_protocol::model::GatewayIssue {
         match error {
             ModelError::Invalid => Self::Invalid,
             ModelError::Unavailable => Self::Unavailable,
+            ModelError::RateLimited => Self::RateLimited,
             ModelError::Protocol => Self::Protocol,
             ModelError::Limit => Self::Limit,
             ModelError::Incomplete => Self::Incomplete,

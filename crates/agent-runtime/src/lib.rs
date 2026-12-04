@@ -18,7 +18,7 @@ use orange_protocol::{valid_digest, valid_id};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-const JOURNAL_SCHEMA_VERSION: i64 = 48;
+const JOURNAL_SCHEMA_VERSION: i64 = 49;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -468,6 +468,12 @@ impl Journal {
                 connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             tx.execute_batch(include_str!("schema_v48.sql"))?;
             engine::attribution::preflight(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
+            tx.commit()?;
+        }
+        if version < 49 {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute_batch(include_str!("schema_v49.sql"))?;
             tx.commit()?;
         }
         connection.execute_batch("BEGIN IMMEDIATE;

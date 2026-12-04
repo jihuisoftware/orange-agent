@@ -218,6 +218,7 @@ mod tests {
 /// Adapter observations contain only bounded categories. They never authorize replay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GatewayIssue {
+    RateLimited,
     Unclassified,
     IdentityChanged,
     Invalid,
@@ -230,6 +231,7 @@ pub enum GatewayIssue {
 impl GatewayIssue {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::RateLimited => "rate_limited",
             Self::Unclassified => "unclassified",
             Self::IdentityChanged => "identity_changed",
             Self::Invalid => "invalid",
