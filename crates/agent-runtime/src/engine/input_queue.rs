@@ -9,21 +9,27 @@ use rusqlite::{
 };
 use std::sync::{Arc, Mutex, RwLock, Weak};
 
-pub(crate) struct WriterLifetime(Arc<RwLock<bool>>);
+pub(crate) struct WriterLifetime {
+    active: Arc<RwLock<bool>>,
+    connection: std::cell::OnceCell<Arc<Mutex<Connection>>>,
+}
 impl Default for WriterLifetime {
     fn default() -> Self {
-        Self(Arc::new(RwLock::new(true)))
+        Self {
+            active: Arc::new(RwLock::new(true)),
+            connection: std::cell::OnceCell::new(),
+        }
     }
 }
 impl Drop for WriterLifetime {
     fn drop(&mut self) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = false;
+        *self.active.write().unwrap_or_else(|e| e.into_inner()) = false;
     }
 }
 
 /// A live, already-authorized local sender. No journal ownership or model execution is acquired.
 pub struct InputSender {
-    connection: Mutex<Connection>,
+    connection: Weak<Mutex<Connection>>,
     lifetime: Weak<RwLock<bool>>,
     writer_nonce: String,
     owner: String,
@@ -37,8 +43,8 @@ impl InputSender {
         if !*live {
             return Err(HostCode::Forbidden);
         }
-        let mut db = self
-            .connection
+        let connection = self.connection.upgrade().ok_or(HostCode::Forbidden)?;
+        let mut db = connection
             .lock()
             .map_err(|_| HostCode::StorageUnavailable)?;
         enqueue(
@@ -64,21 +70,28 @@ impl Journal {
         }
         host_protocol::access(&self.connection, owner, target, grant)?;
         let nonce = writer_nonce(&self.connection)?;
-        let db = Connection::open_with_flags(
-            self.connection.path().ok_or(HostCode::StorageUnavailable)?,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )
-        .map_err(storage)?;
-        db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;")
+        let channel = &self.input_lifetime.connection;
+        if channel.get().is_none() {
+            let db = Connection::open_with_flags(
+                self.connection.path().ok_or(HostCode::StorageUnavailable)?,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+            )
             .map_err(storage)?;
-        db.busy_timeout(std::time::Duration::from_secs(2))
-            .map_err(storage)?;
-        if writer_nonce(&db)? != nonce {
-            return Err(HostCode::Forbidden);
+            db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA synchronous=FULL;")
+                .map_err(storage)?;
+            db.busy_timeout(std::time::Duration::from_secs(2))
+                .map_err(storage)?;
+            if writer_nonce(&db)? != nonce {
+                return Err(HostCode::Forbidden);
+            }
+            channel
+                .set(Arc::new(Mutex::new(db)))
+                .map_err(|_| HostCode::StorageUnavailable)?;
         }
+        let connection = channel.get().ok_or(HostCode::StorageUnavailable)?;
         Ok(InputSender {
-            connection: Mutex::new(db),
-            lifetime: Arc::downgrade(&self.input_lifetime.0),
+            connection: Arc::downgrade(connection),
+            lifetime: Arc::downgrade(&self.input_lifetime.active),
             writer_nonce: nonce,
             owner: owner.to_owned(),
             target: target.clone(),
