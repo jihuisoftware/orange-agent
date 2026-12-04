@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "usage": "development comparison",
+  "production_kernel": "orange-agent-runtime",
+  "rig": {
+    "repo": "https://github.com/0xPlaygrounds/rig",
+    "commit": "125417d4d6a7891a25f60db537df4818effa4cca",
+    "version": "0.46.0",
+    "package": "rig-core",
+    "cargo_lock_sha256": "d5ac4b0f91791ee8c29491910f362cb93d67a643b2e06d9c0b451ac94394898e"
+  },
+  "codex": {
+    "repo": "https://github.com/openai/codex",
+    "survey_commit": "ac91c14443c11c4279a9305099354e443c6fa7d4",
+    "release_tag": "rust-v0.173.0",
+    "annotated_tag": "1920a2494b8717bb64337a9b49a3fac4af586109",
+    "release_commit": "fcff6f6317b59220fa4a928b10c8f75cc706960d",
+    "package": "@openai/codex",
+    "version": "0.173.0-linux-arm64",
+    "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.173.0-linux-arm64.tgz",
+    "sri": "sha512-OBxW5N8u2/HvI7NPfcZbT7xivaOZhaM53CYtbzsK/V4iSAKd9YndG72gZNuP9hUFm9bDyj5Zk+uUALxaV/NB7g==",
+    "executable_sha256": "873b852e63cd9f3b0fb7da3f7429c74ab5fd8a5b0fb84f8d227f517da031415a",
+    "oci_image": "sha256:6e957ef098dcc77d33e310261e4ed5843bb108d5c3b5dc2b476cbc8b6caf53fa"
+  }
+}
