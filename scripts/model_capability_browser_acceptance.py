@@ -46,7 +46,7 @@ def prepare(args):
         def verify(origin,token,receipts,revoke):
             driver=checkout/"apps/web/scripts/real-model-capabilities.mjs"
             with subprocess.Popen([args.node,driver],cwd=checkout/"apps/web",stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT,text=True,env=dict(os.environ,PATH=str(Path(args.node).parent)+os.pathsep+os.environ["PATH"])) as child:
+                                  stderr=subprocess.STDOUT,text=True,env=dict(os.environ,CI="true",PATH=str(Path(args.node).parent)+os.pathsep+os.environ["PATH"])) as child:
                 try:
                     fixture=dict(api=origin,site=str(site),index=index,cookie="__Host-orange-user="+token,receipts=receipts,
                                  template=receipts["qwen-local-test-v1"]["descriptor"]["chat_template"]["template_sha256"])
@@ -66,9 +66,13 @@ def prepare(args):
                         if msg.get("phase")=="profiles-reviewed":
                             assert not retracted and msg["versions"]==4
                             revoke();retracted=True
-                            child.stdin.write("revoked\n");child.stdin.flush();child.stdin.close()
-                        if "authenticated_versions" in msg:result=msg
-                    if child.wait(timeout=10) or not retracted or not result:raise ValueError("Incomplete browser/real session proof")
+                            child.stdin.write("revoked\n");child.stdin.flush()
+                        if "authenticated_versions" in msg:
+                            result=msg
+                            child.stdin.close()
+                    status=child.wait(timeout=10)
+                    if status or not retracted or not result:
+                        raise ValueError(f"Incomplete browser proof: exit={status}, revoked={retracted}, terminal_receipt={result is not None}")
                     assert result["session_withdrawal_denied"] and result["old_receipt_hidden"] and result["reload_denied"]
                     assert result["source_index"]==index and {m["version"] for m in result["authenticated_versions"]}==set(receipts)
                     return dict(web_source=source,site_index_sha256=index,installed_site=args.static_site is not None,verified_records=4,
