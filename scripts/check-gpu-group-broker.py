@@ -41,7 +41,13 @@ def compat(cargo,env,temp):
     with sqlite3.connect(db) as old,sqlite3.connect(sabotaged) as bad:
         old.backup(bad);bad.execute("CREATE TABLE gpu_group_members(legacy INTEGER)");bad.execute("INSERT INTO gpu_group_members VALUES(7)")
     original_epoch=one(sabotaged,"SELECT epoch FROM broker_meta")
-    assert "gpu_group_members" in call(exe[1],sabotaged,"inspect",False)
+    if os.name=="posix":
+        sabotaged.chmod(0o644)
+        refused=call(exe[1],sabotaged,"inspect",False)
+        assert "StoragePolicy" in refused,refused
+        sabotaged.chmod(0o600)
+    failure=call(exe[1],sabotaged,"inspect",False)
+    assert "gpu_group_members" in failure,failure
     assert one(sabotaged,"PRAGMA user_version")==2 and one(sabotaged,"SELECT epoch FROM broker_meta")==original_epoch and one(sabotaged,"SELECT legacy FROM gpu_group_members")==7
     assert one(sabotaged,"SELECT count(*) FROM sqlite_schema WHERE name='gpu_group_reservations'")==0
     current_slot=call(exe[1],db,"inspect");assert current_slot["state"]=="reconciling" and current_slot["grant"]==original
@@ -49,7 +55,7 @@ def compat(cargo,env,temp):
     assert one(db,"SELECT count(*) FROM gpu_group_reservations")==0 and one(db,"SELECT count(*) FROM broker_commands WHERE request_id='prior-local-reserve'")==1
     assert "StoragePolicy" in call(exe[0],db,"inspect",False)
     return dict(prior=PRIOR,current=current,old_version=2,new_version=3,original_grant_intact=True,prior_command_count=1,created_groups=0,
-                original_binary_refused_newer=True,migration_rollback=True)
+                original_binary_refused_newer=True,nonprivate_copy_rejected=(os.name=="posix"),migration_rollback=True)
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("--binary",type=Path,help="Only verify the installed operator program")
