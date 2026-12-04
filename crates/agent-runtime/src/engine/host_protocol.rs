@@ -464,6 +464,29 @@ pub(crate) fn read_request(
                     };
                 status(&tx, owner, &target, g)?
             }
+            Command::ModelRoute { target } => {
+                access(&tx, owner, target, g)?;
+                let version: i64 = tx
+                    .query_row("PRAGMA user_version", [], |r| r.get(0))
+                    .map_err(store)?;
+                if version < 47 {
+                    return Err(HostCode::UnsupportedVersion);
+                }
+                let active: bool = tx
+                    .query_row(
+                        "SELECT active FROM runs WHERE run_id=?",
+                        [target.run_id.as_str()],
+                        |r| r.get(0),
+                    )
+                    .map_err(store)?;
+                if !active {
+                    return Err(HostCode::Forbidden);
+                }
+                Outcome::ModelRoute {
+                    target: target.clone(),
+                    route: routing::load(&tx, owner, target.run_id.as_str()).map_err(engine)?,
+                }
+            }
             Command::QuoteProof { target } => {
                 access(&tx, owner, target, g)?;
                 quoted::receipt(&tx, target)?
@@ -621,6 +644,7 @@ impl Journal {
             | Command::InputStatus { .. }
             | Command::RunControl { .. }
             | Command::LocateRun { .. }
+            | Command::ModelRoute { .. }
             | Command::QuoteProof { .. }
             | Command::Status { .. }
             | Command::Reconnect { .. }

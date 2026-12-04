@@ -329,6 +329,12 @@ fn host_write(
     {
         return Err(HostCode::Forbidden);
     }
+    if let Command::StartRoutedRun { route, .. } = &request.command {
+        let live = verified_model::route(config, route.policy).map_err(|_| HostCode::Forbidden)?;
+        if &live != route {
+            return Err(HostCode::Forbidden);
+        }
+    }
     if !matches!(request.command, Command::CreateThread { .. }) {
         if !config.journal.is_file() {
             return Err(HostCode::Forbidden);

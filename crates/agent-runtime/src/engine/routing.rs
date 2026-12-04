@@ -22,16 +22,24 @@ impl Journal {
         owner: &str,
         run: &str,
     ) -> Result<Option<ProviderRoute>, EngineError> {
-        let (raw,model):(Option<String>,String)=self.connection.query_row(
+        load(&self.connection, owner, run)
+    }
+}
+
+pub(super) fn load(
+    db: &rusqlite::Connection,
+    owner: &str,
+    run: &str,
+) -> Result<Option<ProviderRoute>, EngineError> {
+    let (raw,model):(Option<String>,String)=db.query_row(
             "SELECT model_route,json_extract(config,'$.model_version') FROM runtime_runs rr JOIN runs r USING(run_id)
              WHERE rr.run_id=? AND r.owner=?",params![run,owner],|r|Ok((r.get(0)?,r.get(1)?)))
             .optional()?.ok_or(EngineError::Forbidden)?;
-        let Some(raw) = raw else { return Ok(None) };
-        let route: ProviderRoute =
-            serde_json::from_str(&raw).map_err(|_| EngineError::RecoveryRequired)?;
-        validate(&route, &model).map_err(|_| EngineError::RecoveryRequired)?;
-        Ok(Some(route))
-    }
+    let Some(raw) = raw else { return Ok(None) };
+    let route: ProviderRoute =
+        serde_json::from_str(&raw).map_err(|_| EngineError::RecoveryRequired)?;
+    validate(&route, &model).map_err(|_| EngineError::RecoveryRequired)?;
+    Ok(Some(route))
 }
 
 pub(crate) fn preflight(db: &rusqlite::Connection) -> rusqlite::Result<()> {

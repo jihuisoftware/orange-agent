@@ -214,6 +214,9 @@ pub enum Command {
     LocateRun {
         run_id: RunId,
     },
+    ModelRoute {
+        target: RunRef,
+    },
     QuoteProof {
         target: RunRef,
     },
@@ -248,6 +251,7 @@ impl Command {
             | Self::InputStatus { .. }
             | Self::RunControl { .. }
             | Self::LocateRun { .. }
+            | Self::ModelRoute { .. }
             | Self::QuoteProof { .. }
             | Self::Status { .. }
             | Self::Reconnect { .. }
@@ -529,6 +533,10 @@ pub struct QuoteProof {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
+    ModelRoute {
+        target: RunRef,
+        route: Option<crate::provider_route::ProviderRoute>,
+    },
     QuoteProof {
         target: RunRef,
         receipt: Option<QuoteProof>,

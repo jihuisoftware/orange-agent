@@ -642,6 +642,22 @@
                   "$ref": "#/$defs/LocalProviderRoute"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target"
+              ],
+              "properties": {
+                "type": {
+                  "const": "model_route"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                }
+              }
             }
           ]
         }
@@ -1062,6 +1078,33 @@
                     },
                     {
                       "$ref": "#/$defs/QuoteProof"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "route"
+              ],
+              "properties": {
+                "type": {
+                  "const": "model_route"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "route": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/$defs/LocalProviderRoute"
                     }
                   ]
                 }
