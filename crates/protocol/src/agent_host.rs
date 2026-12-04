@@ -63,6 +63,7 @@ macro_rules! id {
 id!(ThreadId, thread_id);
 id!(RunId, valid_id);
 id!(InputId, valid_id);
+id!(ToolViewChangeId, valid_id);
 id!(StepId, step_id);
 id!(InvocationId, valid_id);
 id!(OperationId, valid_id);
@@ -120,6 +121,30 @@ pub struct ApprovalBinding {
     pub environment: String,
     pub policy_id: String,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadTool {
+    ListDirectory,
+    ReadFile,
+    SearchFiles,
+    SearchText,
+}
+impl ReadTool {
+    pub const ALL: [Self; 4] = [
+        Self::ListDirectory,
+        Self::ReadFile,
+        Self::SearchFiles,
+        Self::SearchText,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ListDirectory => "list_directory",
+            Self::ReadFile => "read_file",
+            Self::SearchFiles => "search_files",
+            Self::SearchText => "search_text",
+        }
+    }
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -129,6 +154,19 @@ pub enum Command {
     StartRun {
         target: RunRef,
         instruction: String,
+    },
+    ReadToolView {
+        target: RunRef,
+    },
+    SelectToolView {
+        target: RunRef,
+        change_id: ToolViewChangeId,
+        expected_revision: String,
+        tools: Vec<ReadTool>,
+    },
+    InvocationToolView {
+        target: RunRef,
+        invocation_id: InvocationId,
     },
     QueueInput {
         target: RunRef,
@@ -173,14 +211,17 @@ pub enum Command {
 impl Command {
     pub fn is_read_only(&self) -> bool {
         match self {
-            Self::InputHistory { .. }
+            Self::ReadToolView { .. }
+            | Self::InvocationToolView { .. }
+            | Self::InputHistory { .. }
             | Self::InputStatus { .. }
             | Self::RunControl { .. }
             | Self::LocateRun { .. }
             | Self::Status { .. }
             | Self::Reconnect { .. }
             | Self::ReviewTool { .. } => true,
-            Self::QueueInput { .. }
+            Self::SelectToolView { .. }
+            | Self::QueueInput { .. }
             | Self::CreateThread { .. }
             | Self::StartRun { .. }
             | Self::ApproveTool { .. }
@@ -216,6 +257,25 @@ impl HostRequest {
             return Err(HostCode::UnsupportedVersion);
         }
         match &self.command {
+            Command::SelectToolView {
+                target,
+                expected_revision,
+                tools,
+                ..
+            } => {
+                if !target.thread_id.as_str().starts_with("thread:")
+                    || parse_cursor(expected_revision).is_none()
+                    || tools.len() > 4
+                    || tools
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        != tools.len()
+                {
+                    return Err(HostCode::InvalidRequest);
+                }
+                Ok(())
+            }
             Command::InputHistory {
                 target,
                 cursor,
@@ -363,8 +423,35 @@ pub struct RunControl {
     pub stop_reason: Option<String>,
 }
 #[derive(Debug, Serialize)]
+pub struct ToolView {
+    pub target: RunRef,
+    pub revision: String,
+    pub tools: Vec<ReadTool>,
+}
+#[derive(Debug, Serialize)]
+pub struct CapturedTool {
+    pub name: String,
+    pub version: String,
+    pub execution_sha256: String,
+}
+#[derive(Debug, Serialize)]
+pub struct CapturedToolView {
+    pub target: RunRef,
+    pub invocation_id: InvocationId,
+    pub selection_revision: Option<String>,
+    pub catalogue_revision: String,
+    pub document_sha256: String,
+    pub tools: Vec<CapturedTool>,
+}
+#[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
+    ToolView {
+        view: ToolView,
+    },
+    InvocationToolView {
+        view: CapturedToolView,
+    },
     InputHistory {
         page: InputHistoryPage,
     },

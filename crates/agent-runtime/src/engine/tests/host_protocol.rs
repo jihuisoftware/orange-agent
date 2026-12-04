@@ -972,3 +972,183 @@ mod input_tests {
         );
     }
 }
+
+mod tool_view_tests {
+    use super::*;
+    use orange_protocol::agent_host::{InvocationId, ReadTool, ToolViewChangeId};
+
+    fn change(r: &RunRef, key: &str, rev: &str, tools: Vec<ReadTool>) -> HostRequest {
+        command(Command::SelectToolView {
+            target: r.clone(),
+            change_id: ToolViewChangeId::try_from(key.to_owned()).expect("change"),
+            expected_revision: rev.into(),
+            tools,
+        })
+    }
+    fn invoke(j: &mut Journal, f: &Fixture, req: &HostRequest) -> Result<Outcome, HostCode> {
+        j.host_request(&f.config.owner, None, Some(&f.grant), req)
+    }
+    fn captured(
+        j: &mut Journal,
+        f: &Fixture,
+        r: &RunRef,
+        n: u32,
+    ) -> orange_protocol::agent_host::CapturedToolView {
+        let id: String = j
+            .connection
+            .query_row(
+                "SELECT invocation FROM runtime_invocations WHERE run_id=? AND ordinal=?",
+                params![r.run_id.as_str(), n],
+                |row| row.get(0),
+            )
+            .expect("model invocation");
+        match invoke(
+            j,
+            f,
+            &command(Command::InvocationToolView {
+                target: r.clone(),
+                invocation_id: InvocationId::try_from(id).expect("invocation"),
+            }),
+        )
+        .expect("frozen snapshot")
+        {
+            Outcome::InvocationToolView { view } => view,
+            _ => panic!("expected snapshot"),
+        }
+    }
+    #[tokio::test]
+    async fn tool_selection_applies_only_to_later_dispatch_and_retains_original_approval() {
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("tools");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let model = ScriptedModel::new(vec![
+            tools(vec![call(
+                "call-read",
+                "read_file",
+                json!({"path":"note.txt"}),
+            )]),
+            final_response(),
+        ]);
+        let (_stop, rx) = watch::channel(false);
+        let v = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &model, rx.clone())
+            .await
+            .expect("initial model");
+        let op: OperationId = v.pending[0]
+            .operation_id
+            .clone()
+            .try_into()
+            .expect("operation");
+        let review = command(Command::ReviewTool {
+            target: r.clone(),
+            operation_id: op,
+        });
+        let Outcome::ToolReview { binding, .. } =
+            invoke(&mut j, &f, &review).expect("frozen proposal")
+        else {
+            panic!("review")
+        };
+        let c = change(&r, "limit", "0", vec![ReadTool::SearchText]);
+        let Outcome::ToolView { view } = invoke(&mut j, &f, &c).expect("narrow next dispatch")
+        else {
+            panic!("view")
+        };
+        assert_eq!(view.revision, "1");
+        assert_eq!(view.tools, [ReadTool::SearchText]);
+        assert!(matches!(invoke(&mut j,&f,&c),Ok(Outcome::ToolView{view}) if view.revision=="1"));
+        assert_eq!(
+            invoke(&mut j, &f, &change(&r, "different", "0", vec![])).expect_err("stale CAS"),
+            HostCode::Conflict
+        );
+        assert_eq!(
+            invoke(
+                &mut j,
+                &f,
+                &change(&r, "limit", "0", vec![ReadTool::ReadFile])
+            )
+            .expect_err("key content changed"),
+            HostCode::Conflict
+        );
+        let old = captured(&mut j, &f, &r, 1);
+        assert_eq!(old.selection_revision.as_deref(), Some("0"));
+        assert!(old.tools.iter().any(|x| x.name == "read_file"));
+        let Outcome::ToolReview { binding: still, .. } =
+            invoke(&mut j, &f, &review).expect("same operation")
+        else {
+            panic!("review")
+        };
+        assert_eq!(binding, still);
+        invoke(
+            &mut j,
+            &f,
+            &command(Command::ApproveTool {
+                binding,
+                expires_unix: (f.config.deadline_unix - 1).to_string(),
+            }),
+        )
+        .expect("separate approval");
+        j.advance_agent("alice", &f.config.run_id, &f.grant, &model, rx.clone())
+            .await
+            .expect("read");
+        let done = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &model, rx)
+            .await
+            .expect("next model");
+        assert_eq!(done.phase, Phase::Completed);
+        let visible = captured(&mut j, &f, &r, 2);
+        assert_eq!(visible.selection_revision.as_deref(), Some("1"));
+        assert_eq!(visible.tools.len(), 1);
+        assert_eq!(visible.tools[0].name, "search_text");
+        assert_ne!(visible.document_sha256, old.document_sha256);
+        let requests = model.requests.lock().expect("requests");
+        assert_eq!(requests[1].tools.len(), 1);
+        assert_eq!(requests[1].tools[0].name, "search_text");
+        assert_eq!(
+            invoke(&mut j, &f, &change(&r, "late", "1", vec![])).expect_err("closed"),
+            HostCode::RunClosed
+        );
+    }
+    #[tokio::test]
+    async fn unadvertised_tools_and_revoked_workspace_have_no_effect() {
+        for revoked in [false, true] {
+            let f = Fixture::new();
+            let mut j = f.open();
+            let t = thread("deny");
+            let r = target(&t, &f.config.run_id);
+            create(&mut j, &f.config, &t);
+            start(&mut j, &f.config, &f.grant, &r);
+            let c = change(&r, "no-tools", "0", vec![]);
+            invoke(&mut j, &f, &c).expect("explicitly empty model view");
+            let model = ScriptedModel::new(vec![tools(vec![call(
+                "unoffered",
+                "read_file",
+                json!({"path":"note.txt"}),
+            )])]);
+            let (_stop, rx) = watch::channel(false);
+            if revoked {
+                f.grant.request_revoke();
+                assert_eq!(
+                    invoke(&mut j, &f, &c).expect_err("revoked replay"),
+                    HostCode::Forbidden
+                );
+            }
+            let _ = j
+                .advance_agent("alice", &f.config.run_id, &f.grant, &model, rx)
+                .await;
+            assert_eq!(
+                j.connection
+                    .query_row("SELECT count(*) FROM operations", [], |r| r
+                        .get::<_, i64>(0))
+                    .expect("effects"),
+                0
+            );
+            assert_eq!(model.calls.load(Ordering::SeqCst), usize::from(!revoked));
+            if !revoked {
+                assert!(model.requests.lock().expect("requests")[0].tools.is_empty());
+            }
+        }
+    }
+}

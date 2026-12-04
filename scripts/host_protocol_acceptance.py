@@ -10,7 +10,8 @@ from contextlib import closing
 from pathlib import Path
 
 class HostCase:
-    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None,peer=None,queue_input=False):
+    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None,peer=None,queue_input=False,tool_view=False):
+        self.tool_view=tool_view
         self.queue_input=queue_input
         self.update_text="The preceding tool result contains the answer. Reply now with its exact text. Do not call any more tools."
         self.peer=peer
@@ -43,6 +44,18 @@ class HostCase:
             before_denial=self.counters()
             self.send("queue_input",**{**queue,"text":"a different request"},error="conflict")
             assert self.counters()==before_denial
+        if self.tool_view:
+            proposed=self.send("review_tool",target=self.primary,operation_id=item["operation_id"])
+            original=self.send("invocation_tool_view",target=self.primary,invocation_id=proposed["binding"]["invocation_id"])["view"]
+            assert original["selection_revision"]=="0" and {t["name"] for t in original["tools"]}=={"read_file","list_directory","search_text","search_files"}
+            request=dict(target=self.primary,change_id="final-text-only",expected_revision="0",tools=[])
+            a=self.send("select_tool_view",**request)["view"]
+            assert a["revision"]=="1" and a["tools"]==[] and a==self.send("select_tool_view",**request)["view"]
+            frozen=self.send("review_tool",target=self.primary,operation_id=item["operation_id"])
+            assert frozen==proposed
+            denied=self.counters()
+            self.send("select_tool_view",**{**request,"change_id":"stale","tools":["read_file"]},error="conflict")
+            assert self.counters()==denied
         before=self.counters()
         review=self.send("review_tool",target=self.primary,operation_id=item["operation_id"])
         binding=review["binding"];self.binding=binding
@@ -124,6 +137,14 @@ class HostCase:
             assert counts==[0,1] and receipt["state"]=="applied" and receipt["invocation_id"]==requests[1][0] and retained==0
             assert control["phase"]=="completed" and control["stop_reason"]=="completed" and control["committed_model_responses"]==2 and control["queued_inputs"]==0
             input_proof=dict(per_step_occurrences=counts,original_tool_effects=1,retained_queue_bodies=retained,duplicate_dispatches=0,control=control)
+        tool_proof=None
+        if self.tool_view:
+            captured=[self.send("invocation_tool_view",target=self.primary,invocation_id=event["invocation_id"])["view"] for event in models]
+            assert [v["selection_revision"] for v in captured]==["0","1"] and len(captured[0]["tools"])==4 and captured[1]["tools"]==[]
+            assert captured[0]["document_sha256"]!=captured[1]["document_sha256"]
+            assert any(t["name"]==self.binding["tool_name"] and t["execution_sha256"]==self.binding["tool_execution_sha256"] for t in captured[0]["tools"])
+            tool_proof=dict(snapshot_revisions=["0","1"],offered_counts=[4,0],unchanged_original_approval=True,
+                            catalogue_documents=[v["document_sha256"] for v in captured],unoffered_effects=0)
         sidecar=self.peer.finish(self.invoke("show")["final_text"]) if self.peer else None
-        return dict(version=1,queued_input=input_proof,codex_sidecar=sidecar,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
+        return dict(version=1,step_tool_views=tool_proof,queued_input=input_proof,codex_sidecar=sidecar,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
                     cross_thread_approval_effects=0,readonly_epoch_preserved=True,cancelled_thread_model_calls=0)

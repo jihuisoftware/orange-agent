@@ -112,7 +112,8 @@ pub(super) fn access(
 }
 fn classify(s: &str) -> EventClass {
     match s {
-        "input.queued"
+        "run.tool_view_changed"
+        | "input.queued"
         | "input.applied"
         | "run.started"
         | "run.cancelled"
@@ -384,6 +385,21 @@ pub(crate) fn read_request(
     let tx = db.unchecked_transaction().map_err(store)?;
     let out =
         match &req.command {
+            Command::ReadToolView { target } => {
+                access(&tx, owner, target, g)?;
+                Outcome::ToolView {
+                    view: tool_views::current(&tx, target)?,
+                }
+            }
+            Command::InvocationToolView {
+                target,
+                invocation_id,
+            } => {
+                access(&tx, owner, target, g)?;
+                Outcome::InvocationToolView {
+                    view: tool_views::captured(&tx, owner, target, invocation_id)?,
+                }
+            }
             Command::InputHistory {
                 target,
                 cursor,
@@ -465,6 +481,22 @@ pub(crate) fn check_write(
     req.validate()?;
     let tx = db.unchecked_transaction().map_err(store)?;
     match &req.command {
+        Command::SelectToolView {
+            target,
+            change_id,
+            expected_revision,
+            tools,
+        } => {
+            tool_views::check(
+                &tx,
+                owner,
+                target,
+                grant.ok_or(HostCode::Forbidden)?,
+                change_id,
+                expected_revision,
+                tools,
+            )?;
+        }
         Command::QueueInput {
             target: r,
             input_id,
@@ -541,13 +573,30 @@ impl Journal {
         }
         let required = || grant.ok_or(HostCode::Forbidden);
         match &req.command {
-            Command::InputHistory { .. }
+            Command::ReadToolView { .. }
+            | Command::InvocationToolView { .. }
+            | Command::InputHistory { .. }
             | Command::InputStatus { .. }
             | Command::RunControl { .. }
             | Command::LocateRun { .. }
             | Command::Status { .. }
             | Command::Reconnect { .. }
             | Command::ReviewTool { .. } => read_request(&self.connection, owner, required()?, req),
+            Command::SelectToolView {
+                target,
+                change_id,
+                expected_revision,
+                tools,
+            } => tool_views::select(
+                &mut self.connection,
+                owner,
+                target,
+                required()?,
+                change_id,
+                expected_revision,
+                tools,
+            )
+            .map(|view| Outcome::ToolView { view }),
             Command::QueueInput {
                 target,
                 input_id,

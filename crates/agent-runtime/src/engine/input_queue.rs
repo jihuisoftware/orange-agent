@@ -128,7 +128,7 @@ fn supported(db: &Connection) -> Result<(), HostCode> {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(storage)?;
-    if version != 43 {
+    if !(43..=crate::JOURNAL_SCHEMA_VERSION).contains(&version) {
         return Err(HostCode::UnsupportedVersion);
     }
     Ok(())

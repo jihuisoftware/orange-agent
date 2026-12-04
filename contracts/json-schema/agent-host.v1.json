@@ -398,6 +398,76 @@
                   "maximum": 32
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target"
+              ],
+              "properties": {
+                "type": {
+                  "const": "read_tool_view"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "change_id",
+                "expected_revision",
+                "tools"
+              ],
+              "properties": {
+                "type": {
+                  "const": "select_tool_view"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "change_id": {
+                  "$ref": "#/$defs/ToolViewChangeId"
+                },
+                "expected_revision": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,18})$"
+                },
+                "tools": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ReadTool"
+                  },
+                  "uniqueItems": true,
+                  "maxItems": 4
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "invocation_id"
+              ],
+              "properties": {
+                "type": {
+                  "const": "invocation_tool_view"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "invocation_id": {
+                  "$ref": "#/$defs/InvocationId"
+                }
+              }
             }
           ]
         }
@@ -716,6 +786,38 @@
                   "$ref": "#/$defs/InputHistoryPage"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "view"
+              ],
+              "properties": {
+                "type": {
+                  "const": "tool_view"
+                },
+                "view": {
+                  "$ref": "#/$defs/ToolView"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "view"
+              ],
+              "properties": {
+                "type": {
+                  "const": "invocation_tool_view"
+                },
+                "view": {
+                  "$ref": "#/$defs/CapturedToolView"
+                }
+              }
             }
           ]
         }
@@ -912,6 +1014,111 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "ReadTool": {
+      "enum": [
+        "list_directory",
+        "read_file",
+        "search_files",
+        "search_text"
+      ]
+    },
+    "ToolViewChangeId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+    },
+    "ToolView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "revision",
+        "tools"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/RunRef"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReadTool"
+          },
+          "uniqueItems": true,
+          "maxItems": 4
+        }
+      }
+    },
+    "CapturedTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "execution_sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "execution_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "CapturedToolView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "invocation_id",
+        "selection_revision",
+        "catalogue_revision",
+        "document_sha256",
+        "tools"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/RunRef"
+        },
+        "invocation_id": {
+          "$ref": "#/$defs/InvocationId"
+        },
+        "selection_revision": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]{0,18})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "catalogue_revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "document_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "tools": {
+          "type": "array",
+          "maxItems": 80,
+          "items": {
+            "$ref": "#/$defs/CapturedTool"
+          }
         }
       }
     }

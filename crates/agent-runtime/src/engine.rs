@@ -232,6 +232,7 @@ pub(crate) use forks::{family_for_owner, validate_fork_family, validate_fork_sch
 
 pub(crate) mod host_protocol;
 pub mod input_queue;
+pub(crate) mod tool_views;
 
 enum StartBinding<'a> {
     Thread(&'a orange_protocol::agent_host::ThreadId),
@@ -1287,6 +1288,7 @@ impl Journal {
             catalog = crate::catalog::ToolCatalog::new(Vec::new())
                 .map_err(|_| EngineError::RecoveryRequired)?;
         }
+        let (view_revision, catalog) = tool_views::prepare(&self.connection, run, catalog)?;
         let inputs = match input_queue::pending(&self.connection, run, owner) {
             Err(EngineError::RecoveryRequired) => {
                 self.stop_agent(run, "recovery_required", "input_integrity")?;
@@ -1311,7 +1313,7 @@ impl Journal {
                 version: stored.memory_read_version,
             },
         );
-        if stored.skill.is_some() {
+        if stored.skill.is_some() || view_revision.is_some_and(|v| v > 0) {
             request.tools = catalog
                 .definitions()
                 .map_err(|_| EngineError::RecoveryRequired)?;
@@ -1337,7 +1339,19 @@ impl Journal {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(pinned) = view_revision
+            && pinned != tool_views::revision(&tx, run)?
+        {
+            drop(tx);
+            return self.agent_view(owner, run);
+        }
         tx.execute("INSERT INTO runtime_invocations(invocation,run_id,ordinal,request,request_digest,state,epoch,fencing,attempt) VALUES(?,?,?,?,?,'dispatched',?,?,1)",params![invocation,run,stored.invocations+1,encode(&request)?,digest("model-request-v1",&request)?,epoch,stored.invocations+1])?;
+        if let Some(pinned) = view_revision {
+            tx.execute(
+                "INSERT INTO agent_tool_view_snapshots VALUES(?,?,?)",
+                params![invocation, run, pinned],
+            )?;
+        }
         contracts::capture(&tx, &invocation, &request, &catalog)?;
         tx.execute("UPDATE runtime_runs SET phase='model_pending',active_invocation=?,invocations=invocations+1,steps=steps+1 WHERE run_id=? AND phase='ready'",params![invocation,run])?;
         if !inputs.is_empty() {

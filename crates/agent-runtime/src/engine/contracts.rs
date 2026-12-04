@@ -46,6 +46,46 @@ pub(super) fn capture(
     tx.execute("INSERT INTO runtime_tool_catalogs(invocation,revision,document_digest,document,origin) VALUES(?,?,?,?,'dispatch')",params![invocation,document.revision,document.document_digest,encode(&document)?])?;
     Ok(())
 }
+pub(super) fn frozen(
+    db: &rusqlite::Connection,
+    c: &RunConfig,
+    invocation: &str,
+) -> Result<(GenerateRequest, Option<ToolCatalog>), EngineError> {
+    let row:Option<(String,String)>=db.query_row("SELECT i.request,i.request_digest FROM runtime_invocations i JOIN runtime_runs rr USING(run_id) JOIN runs r USING(run_id) WHERE i.invocation=? AND i.run_id=? AND r.owner=?",params![invocation,c.run_id,c.owner],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let (encoded, expected) = row.ok_or(EngineError::RecoveryRequired)?;
+    if encoded.len() > 256 * 1024 {
+        return Err(EngineError::RecoveryRequired);
+    }
+    let request: GenerateRequest =
+        serde_json::from_str(&encoded).map_err(|_| EngineError::RecoveryRequired)?;
+    if request.invocation_id != invocation
+        || request.model_version != c.model_version
+        || digest("model-request-v1", &request)? != expected
+        || request.validate().is_err()
+    {
+        return Err(EngineError::RecoveryRequired);
+    }
+    let saved:Option<(String,String,String)>=db.query_row("SELECT revision,document_digest,document FROM runtime_tool_catalogs WHERE invocation=?",[invocation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+    let catalog = if let Some((revision, document_digest, raw)) = saved {
+        if raw.len() > 2 * 1024 * 1024 {
+            return Err(EngineError::RecoveryRequired);
+        }
+        let document: CatalogDocument =
+            serde_json::from_str(&raw).map_err(|_| EngineError::RecoveryRequired)?;
+        if document.revision != revision || document.document_digest != document_digest {
+            return Err(EngineError::RecoveryRequired);
+        }
+        Some(ToolCatalog::restore(document).map_err(incompatible)?)
+    } else {
+        None
+    };
+    if let Some(v) = &catalog
+        && encode(&v.definitions().map_err(incompatible)?)? != encode(&request.tools)?
+    {
+        return Err(EngineError::RecoveryRequired);
+    }
+    Ok((request, catalog))
+}
 impl Journal {
     /// Reconstruct only explicitly marked legacy builtin-v1 requests. The
     /// original model request and its checksum must still match; no new tools,
@@ -55,31 +95,9 @@ impl Journal {
         c: &RunConfig,
         invocation: &str,
     ) -> Result<ToolCatalog, EngineError> {
-        let row:Option<(String,String)>=self.connection.query_row("SELECT i.request,i.request_digest FROM runtime_invocations i JOIN runtime_runs rr USING(run_id) JOIN runs r USING(run_id) WHERE i.invocation=? AND i.run_id=? AND r.owner=?",params![invocation,c.run_id,c.owner],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        let (encoded, expected) = row.ok_or(EngineError::RecoveryRequired)?;
-        if encoded.len() > 256 * 1024 {
-            return Err(EngineError::RecoveryRequired);
-        }
-        let request: GenerateRequest =
-            serde_json::from_str(&encoded).map_err(|_| EngineError::RecoveryRequired)?;
-        if request.invocation_id != invocation
-            || request.model_version != c.model_version
-            || digest("model-request-v1", &request)? != expected
-            || request.validate().is_err()
-        {
-            return Err(EngineError::RecoveryRequired);
-        }
-        let saved:Option<(String,String,String)>=self.connection.query_row("SELECT revision,document_digest,document FROM runtime_tool_catalogs WHERE invocation=?",[invocation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-        let catalog = if let Some((revision, document_digest, raw)) = saved {
-            if raw.len() > 2 * 1024 * 1024 {
-                return Err(EngineError::RecoveryRequired);
-            }
-            let document: CatalogDocument =
-                serde_json::from_str(&raw).map_err(|_| EngineError::RecoveryRequired)?;
-            if document.revision != revision || document.document_digest != document_digest {
-                return Err(EngineError::RecoveryRequired);
-            }
-            ToolCatalog::restore(document).map_err(incompatible)?
+        let (request, saved) = frozen(&self.connection, c, invocation)?;
+        let catalog = if let Some(catalog) = saved {
+            return Ok(catalog);
         } else {
             let legacy: bool = self.connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runtime_catalog_legacy WHERE invocation=?)",

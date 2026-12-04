@@ -3,7 +3,7 @@ from contextlib import closing
 import json
 import sqlite3
 
-def exercise(old,new,state,cfg,run,query,db):
+def exercise(old,new,state,cfg,run,query,db,schema_after):
     def host(binary,cmd,code=None,config=None):
         p=run(binary,"host-request",input_data={"schema_version":1,"command":cmd},cfg_in=config)
         result=json.loads(p.stdout)["result"]
@@ -33,7 +33,7 @@ def exercise(old,new,state,cfg,run,query,db):
     assert receipt["state"]=="queued" and receipt["input_id"]=="first" and "private" not in json.dumps(receipt)
     assert host(new,queue)["receipt"]==receipt
     after=facts(db)
-    assert after[0]==[(43,)] and query(db,"SELECT count(*) FROM events WHERE kind='input.queued'")==[(1,)]
+    assert after[0]==[(schema_after,)] and query(db,"SELECT count(*) FROM events WHERE kind='input.queued'")==[(1,)]
     host(new,{**queue,"text":"different"},code="conflict")
     host(new,{**queue,"text":"界"*2731},code="invalid_request")
     snap=host(new,dict(type="run_control",target=ref))["snapshot"]
@@ -47,7 +47,7 @@ def exercise(old,new,state,cfg,run,query,db):
     assert query(db,"SELECT count(body) FROM agent_run_inputs")==[(0,)]
     closed=facts(db);host(new,{**queue,"input_id":"different"},code="run_closed")
     assert facts(db)==closed
-    return dict(schema_before=42,schema_after=43,authorized_legacy_named_run=True,rollback=True,unchanged_epoch_on_conflict=True,
+    return dict(schema_before=42,schema_after=schema_after,authorized_legacy_named_run=True,rollback=True,unchanged_epoch_on_conflict=True,
                 old_reader_refused=True,discarded_scrubbed=1,duplicate_queue_events=0,model_calls=0)
 
 def history(old,new,cfg,run,query,db):
