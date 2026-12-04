@@ -200,6 +200,9 @@ impl ModelGateway for LocalModel {
     }
 }
 fn private_read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err("private regular input file required".into());
+    }
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -207,8 +210,21 @@ fn private_read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT keeps the opened handle on a raced replacement link.
+        options.custom_flags(0x0020_0000);
+    }
     let file = options.open(path)?;
     let metadata = file.metadata()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err("private regular input file required".into());
+        }
+    }
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 256 * 1024 {
         return Err("private regular input file required".into());
     }

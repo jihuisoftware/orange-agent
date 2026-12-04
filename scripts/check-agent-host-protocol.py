@@ -84,6 +84,10 @@ def main():
         host(dict(type="locate_run",run_id="legacy"),code="forbidden")
         assert run(new,"grant-info").returncode!=0 and facts(db)==original
         cfgfile=saved
+        if os.name=="posix":
+            linked=state/"linked-config.json";linked.symlink_to(saved)
+            refused=subprocess.run([new,linked,"host-request"],input=json.dumps({"schema_version":1,"command":{"type":"locate_run","run_id":"legacy"}}),capture_output=True,text=True)
+            assert refused.returncode!=0 and json.loads(refused.stdout)["result"]["code"]=="forbidden" and facts(db)==original
         assert host(dict(type="locate_run",run_id="legacy"))==dict(type="run_receipt",target=first,phase="ready")
         assert facts(db)==original
         page=host(dict(type="reconnect",target=first,limit=3))
