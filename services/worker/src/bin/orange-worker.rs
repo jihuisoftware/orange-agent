@@ -97,6 +97,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("verify-gpu-group")) {
+        let directory = args.next().ok_or(
+            "usage: orange-worker verify-gpu-group PRIVATE_EVIDENCE_DIRECTORY < requirements.json",
+        )?;
+        if args.next().is_some() {
+            return Err("unexpected group verification argument".into());
+        }
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::io::stdin().take(8193).read_to_end(&mut bytes)?;
+        let req = orange_worker::gpu_topology::requirements::Requirements::parse(&bytes)?;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let (result, exercised) = rt.block_on(orange_worker::group_acceptance::verify(
+            std::path::Path::new(&directory),
+            &req,
+        ))?;
+        serde_json::to_writer(std::io::stdout().lock(), &result)?;
+        println!();
+        if !exercised {
+            std::process::exit(2)
+        }
+        return Ok(());
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("assess-gpu-group")) {
         if args.next().is_some() {
             return Err("usage: orange-worker assess-gpu-group < requirements.json".into());

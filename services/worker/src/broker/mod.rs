@@ -1,5 +1,7 @@
 //! Persistent arbitration core for trusted OS/transport adapters. This module
 //! does not authenticate Named Pipe peers or certify GPU cleanup by itself.
+mod groups;
+pub use groups::{ApprovedGpuGroup, GroupAcquire, GroupReservation};
 mod node_policy;
 pub(crate) mod storage;
 pub use node_policy::{AppliedNodePolicy, NodePolicyView};
@@ -25,6 +27,8 @@ pub enum BrokerError {
     StoragePolicy,
     #[error("unsupported user or stale supervisor registration")]
     Unauthorized,
+    #[error("resource belongs to a GPU group; use its collective lifecycle")]
+    GroupRequired,
     #[error("stale or expired resource authority")]
     Stale,
     #[error("request identity/content conflict")]
@@ -259,6 +263,7 @@ pub struct Broker {
     epoch: i64,
     started: Instant,
     config: BrokerConfig,
+    group_policies: Vec<ApprovedGpuGroup>,
 }
 type SlotRow = (String, i64, i64, Option<String>, bool, Option<String>);
 
@@ -271,8 +276,53 @@ fn digest<T: Serialize>(kind: &str, value: &T) -> Result<String, BrokerError> {
 fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T, BrokerError> {
     serde_json::from_str(value).map_err(|_| BrokerError::Invalid)
 }
+fn persist_reservation(
+    tx: &Connection,
+    grant: &Grant,
+    remote: Option<&RemoteBinding>,
+    expires: i64,
+) -> Result<(), BrokerError> {
+    tx.execute("INSERT INTO grants(grant_id,device_id,epoch,generation,supervisor,mode,profile_id,remote_binding,state,expires_ms) VALUES(?,?,?,?,?,?,?,?,'reserved',?)",
+        params![grant.grant_id,grant.device_id,grant.broker_epoch,grant.slot_generation,grant.supervisor_instance,grant.mode.as_str(),grant.profile_id,remote.map(json).transpose()?,expires])?;
+    if tx.execute("UPDATE slots SET state=?,epoch=?,generation=?,grant_id=?,local_pending=0,reason=NULL WHERE device_id=?",
+        params![if grant.mode==Holder::Local{"reserved_local"}else{"reserved_remote"},grant.broker_epoch,grant.slot_generation,grant.grant_id,grant.device_id])?!=1{return Err(BrokerError::Stale)}
+    tx.execute(
+        "INSERT INTO broker_events(device_id,grant_id,kind,details) VALUES(?,?,'grant.reserved',?)",
+        params![grant.device_id, grant.grant_id, json(grant)?],
+    )?;
+    Ok(())
+}
+async fn checked_probe<P: ResourceProbe>(
+    probe: &P,
+    challenge: &ProbeChallenge,
+) -> Result<ProbeObservation, BrokerError> {
+    let observation = tokio::time::timeout(Duration::from_secs(5), probe.inspect(challenge))
+        .await
+        .map_err(|_| BrokerError::EvidenceRequired)?
+        .map_err(|_| BrokerError::EvidenceRequired)?;
+    if observation.device_id != challenge.device_id
+        || observation.challenge_nonce != challenge.nonce
+        || observation.prior_grant_id != challenge.prior_grant.as_ref().map(|g| g.grant_id.clone())
+        || !valid_digest(&observation.evidence_digest)
+        || !(observation.all_managed_tasks_joined
+            && observation.all_managed_processes_exited
+            && observation.device_probe_available
+            && observation.device_healthy)
+    {
+        return Err(BrokerError::EvidenceRequired);
+    }
+    Ok(observation)
+}
 impl Broker {
     pub fn open(path: &Path, config: BrokerConfig) -> Result<Self, BrokerError> {
+        Self::open_with_gpu_groups(path, config, Vec::new())
+    }
+    pub fn open_with_gpu_groups(
+        path: &Path,
+        config: BrokerConfig,
+        group_policies: Vec<ApprovedGpuGroup>,
+    ) -> Result<Self, BrokerError> {
+        groups::validate_policies(&config, &group_policies)?;
         if !valid_id(&config.owner_identity)
             || config.devices.is_empty()
             || config.devices.len() > 64
@@ -299,7 +349,7 @@ impl Broker {
         }
         let (mut connection, lock) = storage::open(path)?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if !(0..=2).contains(&version) {
+        if !(0..=3).contains(&version) {
             return Err(BrokerError::StoragePolicy);
         }
         let config_digest = digest("broker-config-v1", &config)?;
@@ -349,6 +399,10 @@ impl Broker {
         if version <= 1 {
             tx.execute_batch(include_str!("schema-v2.sql"))?;
         }
+        if version <= 2 {
+            tx.execute_batch(include_str!("schema-v3.sql"))?;
+        }
+        groups::restore(&tx, &group_policies)?;
         let epoch: i64 = tx.query_row("SELECT epoch FROM broker_meta", [], |r| r.get(0))?;
         tx.execute(
             "INSERT INTO broker_events(kind,details) VALUES('broker.reconciling',?)",
@@ -361,6 +415,7 @@ impl Broker {
             epoch,
             started: Instant::now(),
             config,
+            group_policies,
         })
     }
     fn ticks(&self) -> Result<i64, BrokerError> {
@@ -433,6 +488,7 @@ impl Broker {
             "INSERT INTO broker_events(kind,details) VALUES('broker.invalidated',?)",
             [reason],
         )?;
+        tx.execute("UPDATE gpu_group_reservations SET state='quarantined' WHERE state IN ('reserved','draining')",[])?;
         tx.commit()?;
         self.epoch = epoch;
         Ok(())
@@ -551,6 +607,9 @@ impl Broker {
     }
     fn current(&self, supervisor: &Supervisor, grant: &Grant) -> Result<SlotView, BrokerError> {
         self.authenticate(supervisor)?;
+        if groups::active_group(&self.connection, &grant.device_id)?.is_some() {
+            return Err(BrokerError::GroupRequired);
+        }
         let slot = self.slot(&grant.device_id)?;
         if grant.broker_epoch != self.epoch
             || grant.supervisor_instance != supervisor.instance
@@ -577,6 +636,9 @@ impl Broker {
             || !self.config.devices.contains(&request.device_id)
         {
             return Err(BrokerError::Invalid);
+        }
+        if groups::restricted_profile(&self.connection, &request.profile_id)? {
+            return Err(BrokerError::ProfileRejected);
         }
         match (request.mode, &request.remote) {
             (Holder::Local, None) => {}
@@ -636,7 +698,8 @@ impl Broker {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut may_reserve = slot.state == "idle";
+        let grouped = groups::active_group(&tx, &request.device_id)?.is_some();
+        let mut may_reserve = slot.state == "idle" && !grouped;
         let mut result = if matches!(slot.state.as_str(), "quarantined" | "reconciling") {
             AcquireResult::RecoveryRequired
         } else {
@@ -644,7 +707,7 @@ impl Broker {
         };
         if request.mode == Holder::Local {
             tx.execute("UPDATE broker_meta SET remote_allowed=0", [])?;
-            if slot.state == "reserved_remote" {
+            if !grouped && slot.state == "reserved_remote" {
                 let prior = slot.grant.as_ref().ok_or(BrokerError::Invalid)?;
                 tx.execute(
                     "UPDATE grants SET state='revoked' WHERE grant_id=? AND state='reserved'",
@@ -652,7 +715,7 @@ impl Broker {
                 )?;
                 tx.execute("INSERT INTO broker_events(device_id,grant_id,kind,details) VALUES(?,?,'grant.preempted_before_start','{}')",params![request.device_id,prior.grant_id])?;
                 may_reserve = true;
-            } else if slot.state == "running_remote" || slot.state == "draining" {
+            } else if !grouped && (slot.state == "running_remote" || slot.state == "draining") {
                 let prior = slot.grant.as_ref().ok_or(BrokerError::Invalid)?;
                 tx.execute("UPDATE slots SET state='draining',local_pending=1,reason='local_priority' WHERE device_id=?",[&request.device_id])?;
                 tx.execute(
@@ -678,9 +741,12 @@ impl Broker {
                 mode: request.mode,
                 profile_id: request.profile_id.clone(),
             };
-            tx.execute("INSERT INTO grants(grant_id,device_id,epoch,generation,supervisor,mode,profile_id,remote_binding,state,expires_ms) VALUES(?,?,?,?,?,?,?,?,'reserved',?)",params![grant.grant_id,grant.device_id,grant.broker_epoch,grant.slot_generation,grant.supervisor_instance,request.mode.as_str(),grant.profile_id,request.remote.as_ref().map(json).transpose()?,time+15000])?;
-            tx.execute("UPDATE slots SET state=?,epoch=?,generation=?,grant_id=?,local_pending=0,reason=NULL WHERE device_id=?",params![if request.mode==Holder::Local{"reserved_local"}else{"reserved_remote"},self.epoch,generation,grant.grant_id,grant.device_id])?;
-            tx.execute("INSERT INTO broker_events(device_id,grant_id,kind,details) VALUES(?,?,'grant.reserved',?)",params![grant.device_id,grant.grant_id,json(&grant)?])?;
+            persist_reservation(
+                &tx,
+                &grant,
+                request.remote.as_ref(),
+                time.checked_add(15000).ok_or(BrokerError::Invalid)?,
+            )?;
             result = AcquireResult::Reserved { grant };
         }
         tx.execute("INSERT INTO broker_commands(request_id,supervisor,kind,digest,result) VALUES(?,?,'acquire',?,?)",params![request.request_id,supervisor.instance,hash,json(&result)?])?;
@@ -869,6 +935,9 @@ impl Broker {
         self.drain(grant, "requested")
     }
     fn drain(&mut self, grant: &Grant, reason: &str) -> Result<(), BrokerError> {
+        if let Some(group) = groups::active_group(&self.connection, &grant.device_id)? {
+            return self.drain_group(&group, reason);
+        }
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -919,6 +988,9 @@ impl Broker {
         device: &str,
         probe: &P,
     ) -> Result<(), BrokerError> {
+        if let Some(group) = groups::active_group(&self.connection, device)? {
+            return self.reconcile_gpu_group(&group, probe).await;
+        }
         let slot = self.slot(device)?;
         if !matches!(slot.state.as_str(), "reconciling" | "quarantined") {
             return Err(BrokerError::Stale);
@@ -957,23 +1029,7 @@ impl Broker {
             tx.execute("INSERT INTO broker_events(device_id,grant_id,kind,details) VALUES(?,?,'probe.started',?)",params![device,slot.grant.as_ref().map(|g|&g.grant_id),challenge.nonce])?;
             tx.commit()?;
         }
-        let observation =
-            tokio::time::timeout(Duration::from_secs(5), probe.inspect(&challenge)).await;
-        let observation = match observation {
-            Ok(Ok(value)) => value,
-            _ => return Err(BrokerError::EvidenceRequired),
-        };
-        if observation.device_id != device
-            || observation.challenge_nonce != challenge.nonce
-            || observation.prior_grant_id != slot.grant.as_ref().map(|g| g.grant_id.clone())
-            || !valid_digest(&observation.evidence_digest)
-            || !(observation.all_managed_tasks_joined
-                && observation.all_managed_processes_exited
-                && observation.device_probe_available
-                && observation.device_healthy)
-        {
-            return Err(BrokerError::EvidenceRequired);
-        }
+        let observation = checked_probe(probe, &challenge).await?;
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;

@@ -47,3 +47,11 @@ Broker使用私有SQLite/WAL/FULL和独占文件锁，存储固定设备/审核p
 Worker 优先查询 GPU 间矩阵；旧驱动查询失败时再读取 GPU/NIC 矩阵的 GPU 列。调用方只能选择成员，驱动程序的位置、参数、进程回收与输出上限由 Worker 控制。单卡库存继续使用现有的 `probe-gpu`。多卡原子预留、模型适配、驱动回收和 2/4 卡真实认证分别验收。[NVIDIA System Management Interface](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
 
 `orange-worker assess-gpu-group < requirements.json` 比较固定的模型摘要、执行 profile、拓扑摘要以及每一张卡的显存需求。输入按 rank 0 开始列出 2 或 4 个物理 UUID，容量以正整数 MiB 字符串表示。需求摘要区分 rank 的顺序。驱动两次读取中较低的空闲值用于比较；任一张卡不足、数据未知或拓扑不符，整组均无法取得 `fits`。该命令用于本机可行性预览，原子预留、开始执行和回收使用独立的授权与回执。
+
+### 本机资源组预留与回收
+
+`Broker::open_with_gpu_groups` 使用本机受信配置登记 profile 和逐卡需求的摘要。旧的 `Broker::open` 继续服务单卡，不会取得新的组预留权限。SQLite v3 在同一事务写入 2 或 4 个成员、各卡代次和原请求回执，任一成员忙或写入中断都不能留下部分预留。单卡接口不能启动或释放已入组的成员。组过期、宿主重开和探针结果未知时，成员持续占用。在同一轮挑战中，每一张卡的 nonce、epoch、代次和清理证据都核对后，整个组一起恢复空闲。
+
+Linux 操作者可以使用 `orange-worker verify-gpu-group /absolute/private/new-evidence-dir < requirements.json` 验证该路径。命令使用独立的新建验收日志，检查实际 NVIDIA 拓扑、显存、MIG 状态、恢复动作和计算进程，并保留 SQLite 回执。该验收只执行资源预留及回收，延续已有公共 Worker 的能力声明。同机组模型进程启动、云租约联动和计费仍需独立验证。
+
+`python3.12 scripts/check-gpu-group-broker.py` 从固定旧提交编译 v2 客户端，用真实 SQLite 文件验证旧预留和原命令保留、失效 epoch、旧版拒开及故障迁移回滚。硬件矩阵与回收失败位的测试使用显式夹具。[NVIDIA 查询与恢复状态](https://docs.nvidia.com/deploy/nvidia-smi/index.html)

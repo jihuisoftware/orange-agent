@@ -45,6 +45,12 @@ struct RankAssessment {
 }
 #[derive(Debug, Serialize)]
 pub struct Assessment {
+    #[serde(skip)]
+    observed_at: std::time::Instant,
+    #[serde(skip)]
+    model: String,
+    #[serde(skip)]
+    execution: String,
     version: u8,
     requirements_sha256: String,
     expected_topology_sha256: String,
@@ -53,7 +59,32 @@ pub struct Assessment {
     decision: Decision,
     ranks: Vec<RankAssessment>,
 }
+pub(crate) struct GroupFit<'a> {
+    pub digest: &'a str,
+    pub model: &'a str,
+    pub execution: &'a str,
+    pub devices: Vec<&'a str>,
+}
+
 impl Assessment {
+    pub(crate) fn current_fit(&self) -> bool {
+        self.matches() && self.observed_at.elapsed() <= std::time::Duration::from_secs(15)
+    }
+    #[cfg(test)]
+    pub(crate) fn age_fixture(&mut self) {
+        self.observed_at = std::time::Instant::now() - std::time::Duration::from_secs(16);
+    }
+    pub(crate) fn local_reservation(&self) -> Option<GroupFit<'_>> {
+        if !self.current_fit() {
+            return None;
+        }
+        Some(GroupFit {
+            digest: &self.requirements_sha256,
+            model: &self.model,
+            execution: &self.execution,
+            devices: self.ranks.iter().map(|r| r.uuid.as_str()).collect(),
+        })
+    }
     pub fn matches(&self) -> bool {
         self.decision == Decision::Fits
     }
@@ -96,18 +127,27 @@ impl Requirements {
     fn ids(&self) -> Vec<String> {
         self.ranks.iter().map(|r| r.uuid.clone()).collect()
     }
+    pub fn policy_digest(&self) -> Result<String, InvalidRequirements> {
+        self.validate()?;
+        request_digest("worker.local.gpu-ranks.v1", self).map_err(|_| InvalidRequirements)
+    }
     pub async fn assess(&self) -> Result<Assessment, InvalidRequirements> {
         self.validate()?;
-        self.assess_sample(observe_sample(&self.ids()).await)
+        let started = std::time::Instant::now();
+        let mut report = self.assess_sample(observe_sample(&self.ids()).await)?;
+        report.observed_at = started;
+        Ok(report)
     }
     fn assess_sample(
         &self,
         sample: Result<Sample, InventoryStatus>,
     ) -> Result<Assessment, InvalidRequirements> {
         let mut result = Assessment {
+            observed_at: std::time::Instant::now(),
+            model: self.model_sha256.clone(),
+            execution: self.execution_digest.clone(),
             version: 1,
-            requirements_sha256: request_digest("worker.local.gpu-ranks.v1", self)
-                .map_err(|_| InvalidRequirements)?,
+            requirements_sha256: self.policy_digest()?,
             expected_topology_sha256: self.topology_sha256.clone(),
             observed_topology_sha256: None,
             probe_status: InventoryStatus::Observed,
@@ -164,6 +204,66 @@ impl Requirements {
         }
         Ok(result)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn fit_fixture(devices: &[String]) -> (String, Assessment) {
+    // Declared matrix and memory observations go through the production parser and policy matcher.
+    let names = (0..devices.len())
+        .map(|i| format!("GPU{i}"))
+        .collect::<Vec<_>>();
+    let rows = devices
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            format!(
+                "{i}, {id}, 0000:{:02x}:00.0, 600.01, 100, 90, fixture",
+                i + 1
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        );
+    let matrix = std::iter::once(names.join(" "))
+        .chain(names.iter().enumerate().map(|(i, n)| {
+            format!(
+                "{n} {}",
+                (0..names.len())
+                    .map(|j| if i == j { "X" } else { "NV2" })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+        }))
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        );
+    let observation = super::sampled(rows.as_bytes(), matrix.as_bytes(), rows.as_bytes(), devices)
+        .expect("group driver fixture");
+    let request = Requirements {
+        version: 1,
+        model_sha256: "a".repeat(64),
+        execution_digest: "b".repeat(64),
+        topology_sha256: observation.topology.topology_sha256.clone(),
+        ranks: devices
+            .iter()
+            .enumerate()
+            .map(|(rank, uuid)| Rank {
+                rank: u8::try_from(rank).expect("2/4 ranks"),
+                uuid: uuid.to_owned(),
+                required_mib: "50".into(),
+            })
+            .collect(),
+    };
+    (
+        request.policy_digest().expect("bound policy"),
+        request
+            .assess_sample(Ok(observation))
+            .expect("per-rank capacity"),
+    )
 }
 
 #[cfg(test)]

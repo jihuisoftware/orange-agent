@@ -54,7 +54,7 @@ def context_archive(commit,lock,cache,destination):
                 with f.open("rb") as stream:
                     bundle.addfile(header("vendor/"+f.relative_to(vendor).as_posix(),f.stat().st_size,bool(f.stat().st_mode&0o111)),stream)
 
-COMMAND="""set -euo pipefail
+BUILD_SETUP="""set -euo pipefail
 cd /tmp
 mkdir -p orange-build/source
 cd orange-build
@@ -71,7 +71,8 @@ cargo -V >&2
 "$PROTOC" --version >&2
 test "$(rustc -V | cut -d' ' -f2)" = "$ORANGE_BUILD_RUST"
 test "$("$PROTOC" --version)" = 'libprotoc 36.2'
-if [[ "$ORANGE_BUILD_PROFILE" == knowledge ]]; then
+"""
+COMMAND=BUILD_SETUP+"""if [[ "$ORANGE_BUILD_PROFILE" == knowledge ]]; then
     packages=(-p orange-agent-runtime)
 else
     packages=(-p orange-control-plane -p orange-worker)

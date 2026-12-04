@@ -10,7 +10,7 @@ fn config() -> BrokerConfig {
         }],
     }
 }
-fn directory() -> tempfile::TempDir {
+pub(super) fn directory() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temp");
     #[cfg(unix)]
     {
@@ -334,7 +334,7 @@ fn broker_v1_migration_preserves_remote_history_and_requires_matching_enrollment
         .connection
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .expect("version");
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     assert_eq!(
         migrated
             .grant("legacy-grant")
