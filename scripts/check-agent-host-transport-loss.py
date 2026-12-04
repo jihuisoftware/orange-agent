@@ -110,14 +110,14 @@ def main():
             writer.execute("INSERT INTO events(run_id,kind) VALUES(?,?)",("fault-run","future.unknown"))
         resume=host({**message,"cursor":page["resume"]})["page"]
         event,=resume["events"]
-        assert event["kind"]=="future.unknown" and event["class"]=="unrecognized"
+        assert event["event_name"]=="future.unknown" and event["class"]=="unrecognized"
         cur=facts()
         host({"type":"unrecognized_write","target":target},expected_error="invalid_request")
         cli("host-request",data=wire(stop,version=0),expected_error="unsupported_version")
         assert facts()==cur and cur[:3]==(1,0,0) and query(db,"SELECT epoch FROM runtime_host")==epoch
         print(json.dumps(dict(server=rev,binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),committed_replies_lost=3,
                              signal="SIGKILL",original_binding_preserved=True,cancel_events=1,model_calls=0,tool_operations=0,
-                             replayed_page_equal=True,future_event_kind=event["kind"],unknown_writes=0,reads_preserved_epoch=True)),flush=True)
+                             replayed_page_equal=True,future_event_kind=event["event_name"],unknown_writes=0,reads_preserved_epoch=True)),flush=True)
 
 if __name__=="__main__":
     main()
