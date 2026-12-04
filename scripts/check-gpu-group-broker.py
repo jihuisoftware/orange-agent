@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.12
 """Exercise collective SQLite arbitration, actual v2/v3 format compatibility and the installed GPU verification boundary."""
 import argparse
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -35,10 +36,11 @@ def compat(cargo,env,temp):
             assert c.returncode!=0;return c.stderr
         c.check_returncode();return json.loads(c.stdout)
     def one(journal,sql):
-        with sqlite3.connect(journal.as_uri()+"?mode=ro",uri=True) as c:return c.execute(sql).fetchone()[0]
+        with closing(sqlite3.connect(journal.as_uri()+"?mode=ro",uri=True)) as c:return c.execute(sql).fetchone()[0]
     original=call(exe[0],db,"populate")["grant"];assert one(db,"PRAGMA user_version")==2
     sabotaged=directory/"interrupted.sqlite"
-    with sqlite3.connect(db) as old,sqlite3.connect(sabotaged) as bad:
+    sabotaged.touch(mode=0o600,exist_ok=False)
+    with closing(sqlite3.connect(db)) as old,closing(sqlite3.connect(sabotaged)) as bad,bad:
         old.backup(bad);bad.execute("CREATE TABLE gpu_group_members(legacy INTEGER)");bad.execute("INSERT INTO gpu_group_members VALUES(7)")
     original_epoch=one(sabotaged,"SELECT epoch FROM broker_meta")
     if os.name=="posix":
@@ -46,6 +48,8 @@ def compat(cargo,env,temp):
         refused=call(exe[1],sabotaged,"inspect",False)
         assert "StoragePolicy" in refused,refused
         sabotaged.chmod(0o600)
+    if os.name=="posix":
+        assert all((f.stat().st_mode&0o077)==0 for f in directory.glob("interrupted.sqlite*")), "closed private SQLite files required"
     failure=call(exe[1],sabotaged,"inspect",False)
     assert "gpu_group_members" in failure,failure
     assert one(sabotaged,"PRAGMA user_version")==2 and one(sabotaged,"SELECT epoch FROM broker_meta")==original_epoch and one(sabotaged,"SELECT legacy FROM gpu_group_members")==7
