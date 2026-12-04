@@ -155,6 +155,15 @@ pub(super) fn read_receipt(
     let (state,inv,terminal):(String,Option<String>,Option<String>)=db.query_row(
         "SELECT state,invocation,disposition FROM agent_run_inputs WHERE run_id=? AND thread_id=? AND input_id=?",
         params![target.run_id.as_str(),target.thread_id.as_str(),id.as_str()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(storage)?.ok_or(HostCode::NotFound)?;
+    decode_receipt(target, id, state, inv, terminal)
+}
+fn decode_receipt(
+    target: &RunRef,
+    id: &InputId,
+    state: String,
+    inv: Option<String>,
+    terminal: Option<String>,
+) -> Result<InputReceipt, HostCode> {
     let state: InputState =
         serde_json::from_value(state.into()).map_err(|_| HostCode::RecoveryRequired)?;
     Ok(InputReceipt {
@@ -190,26 +199,28 @@ pub(super) fn history(
         ),
         None => None,
     };
-    let mut query=db.prepare("SELECT input_id FROM agent_run_inputs WHERE run_id=?1 AND thread_id=?2 AND (?3 IS NULL OR seq<?3) ORDER BY seq DESC LIMIT ?4").map_err(storage)?;
-    let mut ids = query
-        .query_map(
-            params![
-                target.run_id.as_str(),
-                target.thread_id.as_str(),
-                before,
-                u32::from(limit) + 1
-            ],
-            |r| r.get::<_, String>(0),
-        )
-        .map_err(storage)?
-        .collect::<rusqlite::Result<Vec<_>>>()
+    let mut query=db.prepare("SELECT input_id,state,invocation,disposition FROM agent_run_inputs WHERE run_id=?1 AND thread_id=?2 AND (?3 IS NULL OR seq<?3) ORDER BY seq DESC LIMIT ?4").map_err(storage)?;
+    let mut rows = query
+        .query(params![
+            target.run_id.as_str(),
+            target.thread_id.as_str(),
+            before,
+            u32::from(limit) + 1
+        ])
         .map_err(storage)?;
-    let more = ids.len() > usize::from(limit);
-    ids.truncate(usize::from(limit));
-    let receipts = ids
-        .into_iter()
-        .map(|id| read_receipt(db, target, &InputId::try_from(id)?))
-        .collect::<Result<Vec<_>, HostCode>>()?;
+    let mut receipts = Vec::new();
+    while let Some(row) = rows.next().map_err(storage)? {
+        let id = InputId::try_from(row.get::<_, String>(0).map_err(storage)?)?;
+        receipts.push(decode_receipt(
+            target,
+            &id,
+            row.get(1).map_err(storage)?,
+            row.get(2).map_err(storage)?,
+            row.get(3).map_err(storage)?,
+        )?);
+    }
+    let more = receipts.len() > usize::from(limit);
+    receipts.truncate(usize::from(limit));
     let next = if more {
         Some(InputHistoryCursor {
             target: target.clone(),

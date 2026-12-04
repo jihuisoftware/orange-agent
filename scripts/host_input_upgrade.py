@@ -49,3 +49,32 @@ def exercise(old,new,state,cfg,run,query,db):
     assert facts(db)==closed
     return dict(schema_before=42,schema_after=43,authorized_legacy_named_run=True,rollback=True,unchanged_epoch_on_conflict=True,
                 old_reader_refused=True,discarded_scrubbed=1,duplicate_queue_events=0,model_calls=0)
+
+def history(old,new,cfg,run,query,db):
+    def host(exe,cmd,deny=None):
+        p=run(exe,"host-request",input_data={"schema_version":1,"command":cmd})
+        ans=json.loads(p.stdout)["result"]
+        if deny:assert ans=={"type":"error","code":deny} and p.returncode
+        else:p.check_returncode()
+        return ans
+    target=dict(thread_id="thread:source-43",run_id=cfg["run"]["run_id"])
+    host(old,dict(type="create_thread",thread_id=target["thread_id"]))
+    host(old,dict(type="start_run",target=target,instruction="initial request"))
+    def submit(name):host(old,dict(type="queue_input",target=target,input_id=name,text="hidden history body"))
+    for name in ("one","two","three"):submit(name)
+    req=dict(type="input_history",target=target,limit=2)
+    host(old,req,"invalid_request")
+    epoch=lambda:query(db,"SELECT epoch FROM runtime_host")
+    before=epoch();first=host(new,req)["page"]
+    assert [r["input_id"] for r in first["receipts"]]==["three","two"] and epoch()==before
+    submit("four");before=epoch()
+    rest=host(new,{**req,"cursor":first["next"]})["page"]
+    assert [r["input_id"] for r in rest["receipts"]]==["one"] and rest["next"] is None and epoch()==before
+    host(new,{**req,"cursor":{**first["next"],"before":"missing"}},"invalid_cursor");assert epoch()==before
+    host(old,dict(type="cancel_run",target=target));before=epoch()
+    full=host(new,{**req,"limit":32})["page"]
+    assert len(full["receipts"])==4 and all(r["state"]=="discarded" for r in full["receipts"])
+    assert "hidden history body" not in json.dumps(full) and "digest" not in json.dumps(full) and epoch()==before
+    assert query(db,"SELECT count(body) FROM agent_run_inputs")==[(0,)] and query(db,"PRAGMA user_version")==[(43,)]
+    return dict(schema_before=43,schema_after=43,old_writer_inputs=4,old_reader_refused=True,closed_epoch_preserved=True,
+                inserted_between_pages=True,older_page_ids=["one"],discarded_receipts=4,history_bodies=0,model_calls=0)
