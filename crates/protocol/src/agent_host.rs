@@ -16,6 +16,8 @@ pub enum HostCode {
     UnsupportedAction,
     StorageUnavailable,
     Busy,
+    QueueFull,
+    RunClosed,
 }
 impl std::fmt::Display for HostCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -60,6 +62,7 @@ macro_rules! id {
 }
 id!(ThreadId, thread_id);
 id!(RunId, valid_id);
+id!(InputId, valid_id);
 id!(StepId, step_id);
 id!(InvocationId, valid_id);
 id!(OperationId, valid_id);
@@ -127,6 +130,18 @@ pub enum Command {
         target: RunRef,
         instruction: String,
     },
+    QueueInput {
+        target: RunRef,
+        input_id: InputId,
+        text: String,
+    },
+    InputStatus {
+        target: RunRef,
+        input_id: InputId,
+    },
+    RunControl {
+        target: RunRef,
+    },
     LocateRun {
         run_id: RunId,
     },
@@ -153,11 +168,14 @@ pub enum Command {
 impl Command {
     pub fn is_read_only(&self) -> bool {
         match self {
-            Self::LocateRun { .. }
+            Self::InputStatus { .. }
+            | Self::RunControl { .. }
+            | Self::LocateRun { .. }
             | Self::Status { .. }
             | Self::Reconnect { .. }
             | Self::ReviewTool { .. } => true,
-            Self::CreateThread { .. }
+            Self::QueueInput { .. }
+            | Self::CreateThread { .. }
             | Self::StartRun { .. }
             | Self::ApproveTool { .. }
             | Self::CancelRun { .. } => false,
@@ -192,6 +210,13 @@ impl HostRequest {
             return Err(HostCode::UnsupportedVersion);
         }
         match &self.command {
+            Command::QueueInput { target, text, .. }
+                if !target.thread_id.as_str().starts_with("thread:")
+                    || text.trim().is_empty()
+                    || text.len() > 8192 =>
+            {
+                Err(HostCode::InvalidRequest)
+            }
             Command::CreateThread { thread_id } if !thread_id.as_str().starts_with("thread:") => {
                 Err(HostCode::InvalidRequest)
             }
@@ -278,9 +303,43 @@ pub enum HostPhase {
     Failed,
     RecoveryRequired,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputState {
+    Queued,
+    Applied,
+    Discarded,
+}
+#[derive(Debug, Serialize)]
+pub struct InputReceipt {
+    pub target: RunRef,
+    pub input_id: InputId,
+    pub state: InputState,
+    pub invocation_id: Option<InvocationId>,
+    pub terminal_phase: Option<HostPhase>,
+}
+#[derive(Debug, Serialize)]
+pub struct RunControl {
+    pub target: RunRef,
+    pub phase: HostPhase,
+    pub deadline_unix: String,
+    pub steps: u32,
+    pub max_steps: u32,
+    pub model_invocations: u32,
+    pub max_model_invocations: u32,
+    pub committed_model_responses: u32,
+    pub queued_inputs: u32,
+    pub stop_reason: Option<String>,
+}
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Outcome {
+    Input {
+        receipt: InputReceipt,
+    },
+    Control {
+        snapshot: RunControl,
+    },
     ThreadCreated {
         thread_id: ThreadId,
     },

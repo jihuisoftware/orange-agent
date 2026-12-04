@@ -231,6 +231,7 @@ pub use forks::{ForkFamily, ForkLimit, ForkOrigin};
 pub(crate) use forks::{family_for_owner, validate_fork_family, validate_fork_schema};
 
 pub(crate) mod host_protocol;
+pub mod input_queue;
 
 enum StartBinding<'a> {
     Thread(&'a orange_protocol::agent_host::ThreadId),
@@ -1190,7 +1191,7 @@ impl Journal {
         schedule_model: Option<&str>,
     ) -> Result<RunView, EngineError> {
         let grant = authority.read;
-        let stored = self.stored_run(owner, run)?;
+        let mut stored = self.stored_run(owner, run)?;
         self.check_registered_run_root(&stored.config, grant)?;
         if stored.skill.as_ref().is_some_and(|s| !s.current)
             && matches!(
@@ -1286,6 +1287,18 @@ impl Journal {
             catalog = crate::catalog::ToolCatalog::new(Vec::new())
                 .map_err(|_| EngineError::RecoveryRequired)?;
         }
+        let inputs = match input_queue::pending(&self.connection, run, owner) {
+            Err(EngineError::RecoveryRequired) => {
+                self.stop_agent(run, "recovery_required", "input_integrity")?;
+                return Err(EngineError::RecoveryRequired);
+            }
+            result => result?,
+        };
+        for (_, text) in &inputs {
+            stored
+                .messages
+                .push(Message::plain(Role::User, text.clone()));
+        }
         let mut request = make_request_mode(
             &stored.config,
             &invocation,
@@ -1327,6 +1340,13 @@ impl Journal {
         tx.execute("INSERT INTO runtime_invocations(invocation,run_id,ordinal,request,request_digest,state,epoch,fencing,attempt) VALUES(?,?,?,?,?,'dispatched',?,?,1)",params![invocation,run,stored.invocations+1,encode(&request)?,digest("model-request-v1",&request)?,epoch,stored.invocations+1])?;
         contracts::capture(&tx, &invocation, &request, &catalog)?;
         tx.execute("UPDATE runtime_runs SET phase='model_pending',active_invocation=?,invocations=invocations+1,steps=steps+1 WHERE run_id=? AND phase='ready'",params![invocation,run])?;
+        if !inputs.is_empty() {
+            tx.execute(
+                "UPDATE runtime_runs SET messages=? WHERE run_id=?",
+                params![encode(&stored.messages)?, run],
+            )?;
+            input_queue::consume(&tx, run, &invocation, &inputs)?;
+        }
         host_protocol::model_event(&tx, run, &invocation, "model.dispatched")?;
         if correction.is_some() {
             tx.execute(
@@ -1590,6 +1610,12 @@ impl Journal {
             )?;
         }
         let done = candidate.tool_calls.is_empty();
+        let awaiting_input = done
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_run_inputs WHERE run_id=? AND state='queued')",
+                [&c.run_id],
+                |r| r.get::<_, bool>(0),
+            )?;
         let missing_source = done
             && stored
                 .skill
@@ -1627,7 +1653,7 @@ impl Journal {
                 encode(&messages)?,
                 if missing_source || missing_patch || quote_missing {
                     "failed"
-                } else if misquoted {
+                } else if misquoted || awaiting_input {
                     "ready"
                 } else if done {
                     "completed"
@@ -1636,7 +1662,7 @@ impl Journal {
                 } else {
                     "tools_pending"
                 },
-                if done && !missing_source && !missing_patch && !quote_missing && !misquoted {
+                if done && !awaiting_input && !missing_source && !missing_patch && !quote_missing && !misquoted {
                     Some(&candidate.text)
                 } else {
                     None
@@ -1648,7 +1674,7 @@ impl Journal {
                 } else {
                     missing_source.then_some("skill_source_required")
                 },
-                misquoted,
+                misquoted || awaiting_input,
                 c.run_id
             ],
         )?;

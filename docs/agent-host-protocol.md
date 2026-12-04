@@ -29,3 +29,13 @@ E02 提供五种互不通用的 Rust 身份类型 `ThreadId`、`RunId`、`StepId
 Both live writers and closed SQLite readers implement the Rust `AgentKernel` interface. The host supplies the owner, an existing workspace grant and, for a new Run, its own bounded configuration. These fields are outside the JSON envelope. The CLI decodes the envelope before opening a journal. Read commands use the closed reader and preserve the host epoch. A closed reader refuses every mutating command.
 
 A host restoring an existing Run can submit `{"schema_version":1,"command":{"type":"locate_run","run_id":"run-1"}}`. The reply uses the same authorized Run receipt as a status read. The lookup requires the current workspace grant, even when the caller knows the Run ID. For journals at versions 37 through 41 the result uses the original legacy thread. Unknown IDs and unauthorized lookups return the same refusal. Older readers reject the additive command. The deterministic kernel used in transport tests is compiled only in the test target.
+
+### 在运行中追加输入
+
+schema 43 支持向显式创建的本地线程追加用户指令。`queue_input` 接收原线程与 Run、客户端生成并持久保存的 `input_id`，以及 1 至 8192 个 UTF-8 字节的文本。每个 Run 最多有八条待处理输入和 256 个输入编号。相同编号与内容重试返回原回执，改变内容会返回冲突。凭据和工具授权继续来自宿主。
+
+`input_status` 返回该编号的排队、已应用或已丢弃状态。已应用回执记录消费它的 InvocationId。取消、达到限额、失去工作区或进入未确定恢复状态会清空待用文本。队列回执不包含原文。`run_control` 回报持久化阶段、有效预算、截止时间、已提交响应数、待处理数和停止原因，供宿主区分一次响应完成与整次运行结束。
+
+每次模型派发只消费当前选定的一批输入，按入队顺序追加为用户消息。调用意图、实际模型请求和输入回执在一个 SQLite 事务中提交。派发后的新输入等待下一次派发。已承诺的文件操作仍需按原参数获批。在模型生成期间入队时，当前模型的无工具响应可以正常提交，Run 保持就绪以便处理后续指令。既有时间和调用限额继续生效。
+
+同进程宿主可从活动 Journal 取得只绑定一个用户、线程、Run 和工作区的 `InputSender`。它能够在另一个线程上等待短事务，不取得新的宿主代次。关闭原宿主、撤回工作区或切换写入代次后，旧发送者会拒绝请求。独立 CLI 对正在由其他进程拥有的日志沿用原有忙碌回执。

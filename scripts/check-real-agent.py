@@ -43,7 +43,9 @@ parser.add_argument('--reference-rig-binary',type=Path,help='Explicit isolated t
 parser.add_argument('--reference-rig-sha256')
 parser.add_argument('--reference-codex-volume')
 parser.add_argument('--reference-docker-context',default='colima-orange-agent')
+parser.add_argument('--host-queued-input',action='store_true',help='Queue an actual user update after model proposal and before approval')
 args=parser.parse_args()
+if args.host_queued_input and (not args.host_protocol or args.reference_rig_binary or args.reference_codex_volume):parser.error('The queue case requires the independent typed Host protocol scenario')
 if args.reference_codex_volume and (not args.host_protocol or args.reference_rig_binary):
     parser.error('Choose an independent local Host sidecar comparison')
 if bool(args.reference_rig_binary)!=bool(args.reference_rig_sha256) or (args.reference_rig_binary and not args.host_protocol):
@@ -296,7 +298,7 @@ def main(stack):
                     from codex_reference_peer import LiveReference
                     peer=LiveReference(ROOT,args.reference_codex_volume,args.reference_docker_context) if args.reference_codex_volume else None
                     if peer:stack.callback(peer.close)
-                    host_case=HostCase(invoke,config,path,write,reference=args.reference_rig_binary,reference_sha=args.reference_rig_sha256,peer=peer)
+                    host_case=HostCase(invoke,config,path,write,reference=args.reference_rig_binary,reference_sha=args.reference_rig_sha256,peer=peer,queue_input=args.host_queued_input)
                     view=host_case.begin()
                     if peer:peer.begin()
                 else:view=invoke('start')

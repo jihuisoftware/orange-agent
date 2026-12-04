@@ -60,7 +60,7 @@ fn engine(e: EngineError) -> HostCode {
         _ => HostCode::StorageUnavailable,
     }
 }
-fn phase(p: Phase) -> HostPhase {
+pub(super) fn phase(p: Phase) -> HostPhase {
     match p {
         Phase::Ready => HostPhase::Ready,
         Phase::ModelPending => HostPhase::ModelPending,
@@ -77,7 +77,7 @@ fn target(db: &Connection, owner: &str, r: &RunRef) -> Result<(), HostCode> {
     let v: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(store)?;
-    let found: bool = if v == 42 {
+    let found: bool = if (42..=crate::JOURNAL_SCHEMA_VERSION).contains(&v) {
         db.query_row("SELECT EXISTS(SELECT 1 FROM agent_thread_runs b JOIN runs a USING(run_id) JOIN runtime_runs rr USING(run_id)
             WHERE b.run_id=? AND b.owner=? AND a.owner=b.owner AND b.thread_id=?)",params![r.run_id.as_str(),owner,r.thread_id.as_str()],|row|row.get(0)).map_err(store)?
     } else if (37..42).contains(&v) {
@@ -91,7 +91,12 @@ fn target(db: &Connection, owner: &str, r: &RunRef) -> Result<(), HostCode> {
     }
     Ok(())
 }
-fn access(db: &Connection, owner: &str, r: &RunRef, g: &WorkspaceGrant) -> Result<(), HostCode> {
+pub(super) fn access(
+    db: &Connection,
+    owner: &str,
+    r: &RunRef,
+    g: &WorkspaceGrant,
+) -> Result<(), HostCode> {
     target(db, owner, r)?;
     if g.is_revoked() || g.owner() != owner {
         return Err(HostCode::Forbidden);
@@ -107,7 +112,9 @@ fn access(db: &Connection, owner: &str, r: &RunRef, g: &WorkspaceGrant) -> Resul
 }
 fn classify(s: &str) -> EventClass {
     match s {
-        "run.started"
+        "input.queued"
+        | "input.applied"
+        | "run.started"
         | "run.cancelled"
         | "run.revoked"
         | "run.schedule_linked"
@@ -377,12 +384,26 @@ pub(crate) fn read_request(
     let tx = db.unchecked_transaction().map_err(store)?;
     let out =
         match &req.command {
+            Command::InputStatus {
+                target: r,
+                input_id,
+            } => {
+                access(&tx, owner, r, g)?;
+                input_queue::read_receipt(&tx, r, input_id)
+                    .map(|receipt| Outcome::Input { receipt })?
+            }
+            Command::RunControl { target: r } => {
+                access(&tx, owner, r, g)?;
+                Outcome::Control {
+                    snapshot: input_queue::control(&tx, r)?,
+                }
+            }
             Command::LocateRun { run_id } => {
                 let version: i64 = tx
                     .query_row("PRAGMA user_version", [], |row| row.get(0))
                     .map_err(store)?;
                 let target =
-                    if version == 42 {
+                    if (42..=crate::JOURNAL_SCHEMA_VERSION).contains(&version) {
                         let thread: String = tx.query_row(
                     "SELECT thread_id FROM agent_thread_runs WHERE owner=? AND run_id=?",
                     params![owner,run_id.as_str()], |row| row.get(0)
@@ -434,6 +455,22 @@ pub(crate) fn check_write(
     req.validate()?;
     let tx = db.unchecked_transaction().map_err(store)?;
     match &req.command {
+        Command::QueueInput {
+            target: r,
+            input_id,
+            text,
+        } => {
+            let g = grant.ok_or(HostCode::Forbidden)?;
+            let format: i64 = tx
+                .query_row("PRAGMA user_version", [], |row| row.get(0))
+                .map_err(store)?;
+            if format == 42 {
+                access(&tx, owner, r, g)?;
+                input_queue::require_open(&tx, owner, r.run_id.as_str())?;
+            } else {
+                input_queue::admission(&tx, owner, r, g, input_id, text)?;
+            }
+        }
         Command::CancelRun { target: r } => target(&tx, owner, r)?,
         Command::ApproveTool {
             binding,
@@ -461,7 +498,7 @@ pub(crate) fn check_write(
             let format: i64 = tx
                 .query_row("PRAGMA user_version", [], |row| row.get(0))
                 .map_err(store)?;
-            if format != 42 {
+            if !(42..=crate::JOURNAL_SCHEMA_VERSION).contains(&format) {
                 return Err(HostCode::UnsupportedVersion);
             }
             let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_threads WHERE owner=? AND thread_id=? AND origin='explicit')",
@@ -494,10 +531,26 @@ impl Journal {
         }
         let required = || grant.ok_or(HostCode::Forbidden);
         match &req.command {
-            Command::LocateRun { .. }
+            Command::InputStatus { .. }
+            | Command::RunControl { .. }
+            | Command::LocateRun { .. }
             | Command::Status { .. }
             | Command::Reconnect { .. }
             | Command::ReviewTool { .. } => read_request(&self.connection, owner, required()?, req),
+            Command::QueueInput {
+                target,
+                input_id,
+                text,
+            } => input_queue::enqueue(
+                &mut self.connection,
+                owner,
+                target,
+                required()?,
+                input_id,
+                text,
+                None,
+            )
+            .map(|receipt| Outcome::Input { receipt }),
             Command::CreateThread { thread_id } => {
                 self.connection.execute("INSERT INTO agent_threads(owner,thread_id,origin) VALUES(?,?,'explicit') ON CONFLICT(owner,thread_id) DO NOTHING",
                     params![owner,thread_id.as_str()]).map_err(store)?;

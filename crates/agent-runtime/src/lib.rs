@@ -18,7 +18,7 @@ use orange_protocol::{valid_digest, valid_id};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 
-const JOURNAL_SCHEMA_VERSION: i64 = 42;
+const JOURNAL_SCHEMA_VERSION: i64 = 43;
 
 #[derive(Debug, thiserror::Error)]
 pub enum JournalError {
@@ -47,6 +47,7 @@ pub enum JournalError {
 }
 
 pub struct Journal {
+    input_lifetime: engine::input_queue::WriterLifetime,
     connection: Connection,
     saved_knowledge_signals:
         std::collections::HashMap<String, std::sync::Weak<std::sync::atomic::AtomicBool>>,
@@ -83,6 +84,9 @@ pub struct Operation<'a> {
 }
 
 fn validate_runtime_policies(connection: &Connection, version: i64) -> Result<(), JournalError> {
+    if version >= 43 {
+        engine::input_queue::preflight(connection).map_err(|_| JournalError::UnsupportedVersion)?;
+    }
     if version >= 42 {
         engine::host_protocol::preflight(connection)
             .map_err(|_| JournalError::UnsupportedVersion)?;
@@ -407,6 +411,13 @@ impl Journal {
             engine::host_protocol::preflight(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
             tx.commit()?;
         }
+        if version < 43 {
+            let tx =
+                connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute_batch(include_str!("schema_v43.sql"))?;
+            engine::input_queue::preflight(&tx).map_err(|_| JournalError::UnsupportedVersion)?;
+            tx.commit()?;
+        }
         connection.execute_batch("BEGIN IMMEDIATE;
             UPDATE export_restorations SET state='unknown' WHERE state='dispatching';
             UPDATE export_retirements SET state='unknown' WHERE state='dispatching';
@@ -414,6 +425,7 @@ impl Journal {
             UPDATE patch_exports SET state='unknown' WHERE state='dispatching';
             UPDATE patch_recoveries SET state='unknown' WHERE state='dispatching';
             UPDATE runtime_host SET epoch=epoch+1 WHERE singleton=1;
+            UPDATE agent_input_host SET writer_nonce=lower(hex(randomblob(16))) WHERE singleton=1;
             INSERT INTO events(run_id,operation_id,kind) SELECT run_id,operation_id,'operation.unknown' FROM operations WHERE state='dispatching';
             UPDATE operations SET state='unknown' WHERE state='dispatching';
             INSERT INTO runtime_model_observations(invocation,kind,observed_at)
@@ -423,6 +435,7 @@ impl Journal {
             UPDATE runtime_questions SET state='cancelled' WHERE state='pending' AND run_id IN(SELECT rr.run_id FROM runtime_runs rr JOIN runs r USING(run_id) WHERE r.active=0 OR rr.phase!='awaiting_user');
             COMMIT;")?;
         Ok(Self {
+            input_lifetime: engine::input_queue::WriterLifetime::default(),
             connection,
             saved_knowledge_signals: Default::default(),
             memory_session: uuid::Uuid::new_v4().to_string(),

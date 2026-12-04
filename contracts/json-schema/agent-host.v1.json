@@ -303,6 +303,69 @@
                   "$ref": "#/$defs/RunId"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "input_id",
+                "text"
+              ],
+              "properties": {
+                "type": {
+                  "const": "queue_input"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "input_id": {
+                  "$ref": "#/$defs/InputId"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 8192,
+                  "x-maxUtf8Bytes": 8192
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target",
+                "input_id"
+              ],
+              "properties": {
+                "type": {
+                  "const": "input_status"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                },
+                "input_id": {
+                  "$ref": "#/$defs/InputId"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "target"
+              ],
+              "properties": {
+                "type": {
+                  "const": "run_control"
+                },
+                "target": {
+                  "$ref": "#/$defs/RunRef"
+                }
+              }
             }
           ]
         }
@@ -567,10 +630,191 @@
                     "recovery_required",
                     "unsupported_action",
                     "storage_unavailable",
-                    "busy"
+                    "busy",
+                    "queue_full",
+                    "run_closed"
                   ]
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "receipt"
+              ],
+              "properties": {
+                "type": {
+                  "const": "input"
+                },
+                "receipt": {
+                  "$ref": "#/$defs/InputReceipt"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "snapshot"
+              ],
+              "properties": {
+                "type": {
+                  "const": "control"
+                },
+                "snapshot": {
+                  "$ref": "#/$defs/RunControl"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "InputId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+    },
+    "InputReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "input_id",
+        "state",
+        "invocation_id",
+        "terminal_phase"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/RunRef"
+        },
+        "input_id": {
+          "$ref": "#/$defs/InputId"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "applied",
+            "discarded"
+          ]
+        },
+        "invocation_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InvocationId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "terminal_phase": {
+          "anyOf": [
+            {
+              "enum": [
+                "ready",
+                "model_pending",
+                "tools_pending",
+                "awaiting_user",
+                "completed",
+                "cancelled",
+                "limited",
+                "failed",
+                "recovery_required"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "RunControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "phase",
+        "deadline_unix",
+        "steps",
+        "max_steps",
+        "model_invocations",
+        "max_model_invocations",
+        "committed_model_responses",
+        "queued_inputs",
+        "stop_reason"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/RunRef"
+        },
+        "phase": {
+          "enum": [
+            "ready",
+            "model_pending",
+            "tools_pending",
+            "awaiting_user",
+            "completed",
+            "cancelled",
+            "limited",
+            "failed",
+            "recovery_required"
+          ]
+        },
+        "deadline_unix": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "max_steps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "model_invocations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "max_model_invocations": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "committed_model_responses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "queued_inputs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "stop_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "completed",
+                "cancelled",
+                "failed",
+                "recovery_required",
+                "deadline",
+                "execution_budget",
+                "context_budget",
+                "resource_limit"
+              ]
+            },
+            {
+              "type": "null"
             }
           ]
         }

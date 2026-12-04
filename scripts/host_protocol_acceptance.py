@@ -10,7 +10,9 @@ from contextlib import closing
 from pathlib import Path
 
 class HostCase:
-    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None,peer=None):
+    def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None,peer=None,queue_input=False):
+        self.queue_input=queue_input
+        self.update_text="Continue the approved read of proof.txt. Use its exact file text in your final answer."
         self.peer=peer
         self.reference=reference;self.reference_sha=reference_sha;self.rig_projected=False
         self.invoke=invoke;self.config=config;self.path=path;self.write=write
@@ -32,6 +34,15 @@ class HostCase:
         assert receipt==self.send("start_run",target=self.primary,instruction=self.config["prompt"]) and receipt["phase"]=="ready"
         return self.invoke("show")
     def authorize(self,item):
+        if self.queue_input:
+            pending=self.send("run_control",target=self.primary)["snapshot"]
+            assert pending["phase"]=="tools_pending" and pending["committed_model_responses"]==1 and pending["queued_inputs"]==0
+            queue=dict(target=self.primary,input_id="reviewed-update",text=self.update_text)
+            received=self.send("queue_input",**queue)["receipt"]
+            assert received["state"]=="queued" and received==self.send("queue_input",**queue)["receipt"]
+            before_denial=self.counters()
+            self.send("queue_input",**{**queue,"text":"a different request"},error="conflict")
+            assert self.counters()==before_denial
         before=self.counters()
         review=self.send("review_tool",target=self.primary,operation_id=item["operation_id"])
         binding=review["binding"];self.binding=binding
@@ -102,6 +113,17 @@ class HostCase:
         finally:self.write(self.path,self.config)
         with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
             assert db.execute("SELECT count(*) FROM runtime_invocations WHERE run_id=?",[self.other["run_id"]]).fetchone()==(0,)
+        input_proof=None
+        if self.queue_input:
+            receipt=self.send("input_status",target=self.primary,input_id="reviewed-update")["receipt"]
+            control=self.send("run_control",target=self.primary)["snapshot"]
+            with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
+                requests=db.execute("SELECT invocation,request FROM runtime_invocations WHERE run_id=? ORDER BY ordinal",[self.primary["run_id"]]).fetchall()
+                retained,=db.execute("SELECT count(body) FROM agent_run_inputs WHERE run_id=?",[self.primary["run_id"]]).fetchone()
+            counts=[sum(m["role"]=="user" and m["content"]==self.update_text for m in json.loads(payload)["messages"]) for _,payload in requests]
+            assert counts==[0,1] and receipt["state"]=="applied" and receipt["invocation_id"]==requests[1][0] and retained==0
+            assert control["phase"]=="completed" and control["stop_reason"]=="completed" and control["committed_model_responses"]==2 and control["queued_inputs"]==0
+            input_proof=dict(per_step_occurrences=counts,original_tool_effects=1,retained_queue_bodies=retained,duplicate_dispatches=0,control=control)
         sidecar=self.peer.finish(self.invoke("show")["final_text"]) if self.peer else None
-        return dict(version=1,codex_sidecar=sidecar,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
+        return dict(version=1,queued_input=input_proof,codex_sidecar=sidecar,rig_provider_call_projected=self.rig_projected,actual_model_commits=len(models),approved_operations=1,typed_event_pages=pages,distinct_thread_cancellation=True,
                     cross_thread_approval_effects=0,readonly_epoch_preserved=True,cancelled_thread_model_calls=0)

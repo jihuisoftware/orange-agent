@@ -519,3 +519,329 @@ fn kernel_locates_only_the_current_owners_authorized_run_across_active_and_close
         HostCode::UnsupportedAction
     );
 }
+
+mod input_tests {
+    use super::*;
+    use orange_protocol::agent_host::{InputId, InputState};
+    fn input(s: &str) -> InputId {
+        s.to_owned().try_into().expect("input id")
+    }
+    fn snapshot(
+        j: &mut Journal,
+        f: &Fixture,
+        r: &RunRef,
+    ) -> orange_protocol::agent_host::RunControl {
+        match j
+            .host_request(
+                &f.config.owner,
+                None,
+                Some(&f.grant),
+                &command(Command::RunControl { target: r.clone() }),
+            )
+            .expect("authorized control snapshot")
+        {
+            Outcome::Control { snapshot } => snapshot,
+            _ => panic!("control snapshot required"),
+        }
+    }
+    #[tokio::test]
+    async fn input_during_model_dispatch_is_fenced_persisted_and_applied_to_the_next_step_once() {
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("input");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let sender = j
+            .input_sender(&f.config.owner, &r, &f.grant)
+            .expect("separate writer capability");
+        let other = target(&thread("elsewhere"), &f.config.run_id);
+        assert!(matches!(
+            j.input_sender(&f.config.owner, &other, &f.grant),
+            Err(HostCode::Forbidden)
+        ));
+        struct SubmitDuringModel {
+            sender: input_queue::InputSender,
+        }
+        impl ModelGateway for SubmitDuringModel {
+            fn generate<'a>(
+                &'a self,
+                req: &'a GenerateRequest,
+                _: watch::Receiver<bool>,
+            ) -> ModelFuture<'a> {
+                Box::pin(async move {
+                    assert!(!req.messages.iter().any(|m| m.content.contains("late goal")));
+                    std::thread::scope(|s| {
+                        s.spawn(|| {
+                            let id = input("late");
+                            let first = self
+                                .sender
+                                .queue(&id, "late goal")
+                                .expect("queue on another connection during generation");
+                            assert_eq!(first.state, InputState::Queued);
+                            assert_eq!(
+                                self.sender
+                                    .queue(&id, "late goal")
+                                    .expect("lost reply")
+                                    .state,
+                                InputState::Queued
+                            );
+                            assert_eq!(
+                                self.sender
+                                    .queue(&id, "another goal")
+                                    .expect_err("changed replay"),
+                                HostCode::Conflict
+                            );
+                        })
+                        .join()
+                        .expect("queue thread")
+                    });
+                    Ok(final_response())
+                })
+            }
+        }
+        let model = SubmitDuringModel { sender };
+        let (_stop, rx) = watch::channel(false);
+        let step = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &model, rx.clone())
+            .await
+            .expect("first response committed");
+        assert_eq!(step.phase, Phase::Ready);
+        assert!(step.final_text.is_none());
+        let state = snapshot(&mut j, &f, &r);
+        assert_eq!(
+            (
+                state.queued_inputs,
+                state.model_invocations,
+                state.committed_model_responses
+            ),
+            (1, 1, 1)
+        );
+        assert!(state.stop_reason.is_none());
+        drop(j);
+        assert_eq!(
+            model
+                .sender
+                .queue(&input("fresh"), "after host close")
+                .expect_err("stale writer"),
+            HostCode::Forbidden
+        );
+        let mut j = f.open();
+        let next = ScriptedModel::new(vec![final_response()]);
+        let done = j
+            .advance_agent("alice", &f.config.run_id, &f.grant, &next, rx)
+            .await
+            .expect("second invocation");
+        assert_eq!(done.phase, Phase::Completed);
+        assert_eq!(
+            next.requests.lock().expect("requests")[0]
+                .messages
+                .iter()
+                .filter(|m| m.role == Role::User && m.content == "late goal")
+                .count(),
+            1
+        );
+        let again = j
+            .input_sender("alice", &r, &f.grant)
+            .expect("receipt retry endpoint");
+        let receipt = again
+            .queue(&input("late"), "late goal")
+            .expect("terminal exact replay");
+        assert_eq!(receipt.state, InputState::Applied);
+        assert!(receipt.invocation_id.is_some());
+        assert_eq!(
+            again
+                .queue(&input("other"), "fresh")
+                .expect_err("new in closed run"),
+            HostCode::RunClosed
+        );
+        let state = snapshot(&mut j, &f, &r);
+        assert_eq!(state.committed_model_responses, 2);
+        assert_eq!(state.queued_inputs, 0);
+        assert_eq!(state.stop_reason.as_deref(), Some("completed"));
+        let counts:(i64,i64,i64)=j.connection.query_row("SELECT count(*),count(body),(SELECT count(*) FROM events WHERE kind='input.applied') FROM agent_run_inputs",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).expect("input storage");
+        assert_eq!(counts, (1, 0, 1));
+    }
+    #[test]
+    fn pending_input_limits_and_revocation_scrub_the_body_without_leaking_receipts() {
+        let f = Fixture::new();
+        let mut j = f.open();
+        let t = thread("limits");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &f.grant, &r);
+        let sender = j
+            .input_sender("alice", &r, &f.grant)
+            .expect("authorized writer");
+        assert_eq!(
+            sender
+                .queue(&input("unicode"), &"界".repeat(2731))
+                .expect_err("UTF-8 bound"),
+            HostCode::InvalidRequest
+        );
+        for n in 0..8 {
+            sender
+                .queue(&input(&format!("i{n}")), "private goal")
+                .expect("bounded queue");
+        }
+        assert_eq!(
+            sender.queue(&input("extra"), "one more").expect_err("full"),
+            HostCode::QueueFull
+        );
+        let state = snapshot(&mut j, &f, &r);
+        assert_eq!(state.queued_inputs, 8);
+        assert_eq!(state.max_steps, f.config.max_steps);
+        let q = command(Command::InputStatus {
+            target: r.clone(),
+            input_id: input("i0"),
+        });
+        assert_eq!(
+            j.host_request("another", None, Some(&f.grant), &q)
+                .expect_err("different owner"),
+            HostCode::Forbidden
+        );
+        j.host_request(
+            "alice",
+            None,
+            None,
+            &command(Command::CancelRun { target: r.clone() }),
+        )
+        .expect("cancel");
+        let count:i64=j.connection.query_row("SELECT count(*) FROM agent_run_inputs WHERE state='discarded' AND body IS NULL AND disposition='cancelled'",[],|r|r.get(0)).expect("scrub");
+        assert_eq!(count, 8);
+        let receipt = sender
+            .queue(&input("i0"), "private goal")
+            .expect("replay original discarded input");
+        assert_eq!(receipt.state, InputState::Discarded);
+        f.grant.request_revoke();
+        assert_eq!(
+            sender
+                .queue(&input("i0"), "private goal")
+                .expect_err("revoked"),
+            HostCode::Forbidden
+        );
+        assert_eq!(
+            j.host_request("alice", None, Some(&f.grant), &q)
+                .expect_err("revoked receipt"),
+            HostCode::Forbidden
+        );
+    }
+
+    #[tokio::test]
+    async fn a_changed_queued_body_or_an_exhausted_budget_never_reaches_the_model() {
+        for damaged in [false, true] {
+            let mut f = Fixture::new();
+            f.config.max_invocations = 1;
+            let mut j = f.open();
+            let t = thread("stale");
+            let r = target(&t, &f.config.run_id);
+            create(&mut j, &f.config, &t);
+            start(&mut j, &f.config, &f.grant, &r);
+            let sender = j.input_sender("alice", &r, &f.grant).expect("sender");
+            let (_stop, rx) = watch::channel(false);
+            if !damaged {
+                let first = ScriptedModel::new(vec![tools(vec![call(
+                    "first",
+                    "read_file",
+                    json!({"path":"note.txt"}),
+                )])]);
+                let v = j
+                    .advance_agent("alice", &f.config.run_id, &f.grant, &first, rx.clone())
+                    .await
+                    .expect("one model invocation");
+                let op = &v.pending[0].operation_id;
+                j.approve_agent_tool(
+                    "alice",
+                    &f.config.run_id,
+                    op,
+                    f.config.deadline_unix - 1,
+                    &f.grant,
+                )
+                .expect("one authorized read");
+                j.advance_agent("alice", &f.config.run_id, &f.grant, &first, rx.clone())
+                    .await
+                    .expect("apply read without another model invocation");
+            }
+            sender
+                .queue(&input("protected"), "original user instruction")
+                .expect("accepted");
+            if damaged {
+                // Simulate an inconsistent restored row with a different body but its original digest.
+                let trigger: String = j
+                    .connection
+                    .query_row(
+                        "SELECT sql FROM sqlite_schema WHERE name='transition_agent_input'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .expect("trigger");
+                j.connection.execute_batch("DROP TRIGGER transition_agent_input;UPDATE agent_run_inputs SET body='changed'").expect("corrupt fixture");
+                j.connection
+                    .execute_batch(&trigger)
+                    .expect("restore schema");
+            }
+            let never = ScriptedModel::new(vec![]);
+            let result = j
+                .advance_agent("alice", &f.config.run_id, &f.grant, &never, rx)
+                .await;
+            if damaged {
+                assert!(matches!(result, Err(EngineError::RecoveryRequired)));
+                let control = snapshot(&mut j, &f, &r);
+                assert_eq!(control.stop_reason.as_deref(), Some("recovery_required"));
+                assert_eq!(control.queued_inputs, 0);
+            } else {
+                assert_eq!(result.expect("budget boundary").phase, Phase::Limited);
+                assert_eq!(
+                    snapshot(&mut j, &f, &r).stop_reason.as_deref(),
+                    Some("execution_budget")
+                );
+                assert_eq!(
+                    sender
+                        .queue(&input("protected"), "original user instruction")
+                        .expect("receipt")
+                        .state,
+                    InputState::Discarded
+                );
+            }
+            assert_eq!(never.calls.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[test]
+    fn durable_workspace_withdrawal_invalidates_live_sender_and_scrubs_pending_text() {
+        let mut f = Fixture::new();
+        let mut j = f.open();
+        let ws = j
+            .authorize_workspace("alice", "input-scope", f.workspace.path(), &f.config.policy)
+            .expect("registered workspace");
+        let grant = j
+            .open_workspace("alice", &ws.workspace_id)
+            .expect("authorized scope");
+        f.config.environment = grant.environment().to_owned();
+        let t = thread("registered");
+        let r = target(&t, &f.config.run_id);
+        create(&mut j, &f.config, &t);
+        start(&mut j, &f.config, &grant, &r);
+        let sender = j.input_sender("alice", &r, &grant).expect("sender");
+        sender
+            .queue(&input("selected"), "private pending update")
+            .expect("queue input");
+        j.revoke_workspace("alice", &ws.workspace_id, &ws.version)
+            .expect("durable withdrawal");
+        assert_eq!(
+            sender
+                .queue(&input("selected"), "private pending update")
+                .expect_err("withdrawal"),
+            HostCode::Forbidden
+        );
+        let summary: (String, Option<String>) = j
+            .connection
+            .query_row(
+                "SELECT state,body FROM agent_run_inputs WHERE input_id='selected'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .expect("retained receipt");
+        assert_eq!(summary, ("discarded".to_owned(), None));
+    }
+}

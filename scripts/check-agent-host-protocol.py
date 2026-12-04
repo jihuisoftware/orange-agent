@@ -23,7 +23,8 @@ def sqlite_fact(path,query,params=()):
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:return db.execute(query,params).fetchall()
 
 def main():
-    cli=argparse.ArgumentParser();cli.add_argument("--node",type=Path,default=shutil.which("node"));a=cli.parse_args()
+    cli=argparse.ArgumentParser();cli.add_argument("--node",type=Path,default=shutil.which("node"));cli.add_argument("--input-queue",action="store_true");a=cli.parse_args()
+    prior_commit="9374b5e0b1df621d2f48f3a6bb0d51912048145b" if a.input_queue else PRIOR
     if not a.node or subprocess.check_output([a.node,"--version"],text=True).strip()!="v22.23.2":raise RuntimeError("Use the locked Node 22.23.2")
     wire=json.loads(subprocess.check_output([a.node,"scripts/check-agent-host-wire.mjs"],cwd=ROOT));fixture=json.loads((ROOT/"contracts/fixtures/agent-host.v1.json").read_bytes())
     op=fixture["valid"][4]["command"]["binding"];data=[fixture["owner"],op["target"],op["invocation_id"],op["operation_id"]]
@@ -33,6 +34,7 @@ def main():
     assert wire["operation_step"]==op["step_id"]==step("agent.host.operation-step.v1",data)
     assert wire["model_step"]==fixture["model_step"]==step("agent.host.model-step.v1",data[:-1])
     assert wire["cursor_after"]=="9007199254740993" and wire["cursor_through"]==str(2**63-1) and wire["wire_requests"]==7
+    current_schema=json.loads((ROOT/"config/journal-schema.json").read_bytes())["user_version"]
     commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT):raise ValueError("Committed source required")
     cargo=shutil.which("cargo") or "/opt/homebrew/opt/rustup/bin/cargo"
@@ -43,7 +45,7 @@ def main():
         src=unpack_runtime(archive,digest,tmp/"current",ROOT)
         previous=tmp/"prior";previous.mkdir()
         with tempfile.TemporaryFile() as f:
-            subprocess.run(["git","archive","--format=tar",PRIOR],cwd=ROOT,stdout=f,check=True);f.seek(0)
+            subprocess.run(["git","archive","--format=tar",prior_commit],cwd=ROOT,stdout=f,check=True);f.seek(0)
             with tarfile.open(fileobj=f) as tar:tar.extractall(previous,filter="data")
         binaries=[]
         for role,tree in [("current",src),("prior",previous)]:
@@ -75,6 +77,11 @@ def main():
         assert not db.exists() and not list(state.glob("*.host-lock"))
         cfg["run"]["environment"]=json.loads(run(old,"grant-info").stdout)["environment"]
         w=json.loads(run(old,"workspace-consent","explicit-ws").stdout);cfg["grant_id"]=w["workspace_id"];cfg["run"]["environment"]=w["environment"]
+        if a.input_queue:
+            from host_input_upgrade import exercise
+            actual=exercise(old,new,state,cfg,run,sqlite_fact,db)
+            print(json.dumps(dict(source=commit,prior=prior_commit,archive=archive.name,archive_sha256=digest,identical_exports=2,cli_sha256=hashes,**actual)),flush=True)
+            return
         prior=run(old,"start");prior.check_returncode();assert json.loads(prior.stdout)["phase"]=="ready"
         facts=lambda file:(sqlite_fact(file,"PRAGMA user_version"),sqlite_fact(file,"SELECT epoch FROM runtime_host"),sqlite_fact(file,"SELECT count(*) FROM events"))
         original=facts(db);assert original[0]==[(41,)]
@@ -102,7 +109,7 @@ def main():
         host(dict(type="create_thread",thread_id="thread:review"),code="storage_unavailable",cfg_in=copy_cfg)
         assert facts(damaged)==prior_state and sqlite_fact(damaged,"SELECT prior_value FROM agent_thread_runs")==[(12,)] and sqlite_fact(damaged,"SELECT count(*) FROM sqlite_schema WHERE name='agent_threads'")==[(0,)]
         host(dict(type="create_thread",thread_id="thread:review"))
-        assert sqlite_fact(db,"PRAGMA user_version")==[(42,)] and sqlite_fact(db,"SELECT thread_id FROM agent_thread_runs WHERE run_id='legacy'")==[("legacy:legacy",)]
+        assert sqlite_fact(db,"PRAGMA user_version")==[(current_schema,)] and sqlite_fact(db,"SELECT thread_id FROM agent_thread_runs WHERE run_id='legacy'")==[("legacy:legacy",)]
         assert "UnsupportedVersion" in run(old,"show").stderr
         for id in ("new-a","new-b"):
             cfg["run"]["run_id"]=id
@@ -115,7 +122,7 @@ def main():
         assert sqlite_fact(db,"SELECT count(*) FROM agent_thread_runs WHERE thread_id='thread:review'")==[(2,)]
         view=facts(db);host(dict(type="reconnect",target=first,cursor={"target":first,"after":"01"},limit=10),code="invalid_cursor");assert facts(db)==view
         assert sqlite_fact(db,"SELECT (SELECT count(*) FROM runtime_invocations),(SELECT count(*) FROM operations)")==[(0,0)]
-        print(json.dumps(dict(source=commit,prior=PRIOR,archive=archive.name,archive_sha256=digest,identical_exports=2,cli_sha256=hashes,schema_before=41,schema_after=42,
+        print(json.dumps(dict(source=commit,prior=PRIOR,archive=archive.name,archive_sha256=digest,identical_exports=2,cli_sha256=hashes,schema_before=41,schema_after=current_schema,
             closed_v41_read_preserved_epoch=True,rollback=True,legacy_thread_preserved=True,named_thread_runs=2,invalid_version_effects=0,model_calls=0,
             old_writer_refused=True,authorized_run_lookup=True,private_config_and_ipc_excluded=True,wire=wire)),flush=True)
 if __name__=="__main__":main()
