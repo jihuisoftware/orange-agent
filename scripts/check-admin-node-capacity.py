@@ -25,7 +25,7 @@ from verified_platform_archive import binaries, unpack_archive
 ROOT=Path(__file__).resolve().parents[1]
 request=runpy.run_path(str(ROOT/"scripts/check-api-readiness.py"))["request"]
 
-def main():
+def main(resources):
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--environment",type=Path,default=ROOT/".local")
     cli.add_argument("--bin-directory",type=Path)
@@ -34,14 +34,18 @@ def main():
     cli.add_argument("--govern-output",action="store_true",help="Also govern an in-flight node writer limit through independent approvals")
     cli.add_argument("--prior",type=Path,help="Verify migration from the packaged schema-97 Admin service")
     cli.add_argument("--prior-sha256")
+    cli.add_argument("--npm-cache",type=Path,help="Offline cache for the committed Admin browser fixture")
     args=cli.parse_args()
     if bool(args.prior)!=bool(args.prior_sha256) or (args.prior and not args.govern_output):
         cli.error("--prior and --prior-sha256 require --govern-output and each other")
     if args.static_site and not args.admin_repo:cli.error("--static-site requires --admin-repo")
     private=args.environment.resolve(strict=True);cfg=private/"identity/admin-config.json"
     if args.admin_repo:
-        admin=args.admin_repo.resolve(strict=True);site=(args.static_site or admin/"apps/admin/dist").resolve(strict=True)
-        node=Path.home()/".nvm/versions/node/v22.23.2/bin/node";assert subprocess.check_output([node,"--version"],text=True).strip()=="v22.23.2"
+        from admin_capacity_web_checkout import checkout
+        selected=args.admin_repo.resolve(strict=True)
+        node=Path.home()/".nvm/versions/node/v22.23.2/bin/node"
+        assert subprocess.check_output([node,"--version"],text=True).strip()=="v22.23.2"
+        admin,site=resources.enter_context(checkout(selected,node,args.npm_cache or selected/".local/npm-cache",args.static_site))
         reserve_origins(43112);subprocess.run([sys.executable,admin/"scripts/local-tls.py"],cwd=admin,check=True)
         for name,path in (("admin.schema.json","contracts/json-schema/admin.schema.json"),("admin.openapi.json","contracts/openapi/admin.v1.json")):
             assert json.loads((admin/"docs/contracts"/name).read_bytes())==json.loads((ROOT/path).read_bytes())
@@ -146,7 +150,7 @@ def main():
         if args.govern_output:
             expired=PolicyCase(api,json.loads(cfg.read_bytes())["admin_origin"],busy,sql,principal,grant,request)
             # Start with a valid, scoped maker. Age only this separate fixture session to exercise the actual guard.
-            draft=expired.draft({"mode":"inherit"})
+            draft=expired.draft({"mode":"set","limit":2})
             count=sql("SELECT count(*) FROM admin_actions")
             sql(f"UPDATE admin_sessions SET auth_time=auth_time-901 WHERE principal_id='{expired.maker}'")
             rejection=expired.call("POST","/admin/v1/actions",expired.mh,draft,str(uuid.uuid4()),status=403)
@@ -182,4 +186,5 @@ def main():
         else:assert sql("SELECT count(*) FROM admin_actions")=="0"
     print(json.dumps(dict(routed_scope=True,published_once=True,unknown_preserved=True,write_commands=0,authorized_audits=5,browser=bool(args.admin_repo))),flush=True)
 
-if __name__=="__main__":main()
+if __name__=="__main__":
+    with ExitStack() as resources:main(resources)
