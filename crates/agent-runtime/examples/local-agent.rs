@@ -4,6 +4,7 @@ mod verified_model;
 use orange_agent_runtime::{
     Journal,
     engine::{CreationApproval, GatewayFailure, ModelFuture, ModelGateway, RunConfig},
+    kernel::{AgentKernel, HostContext},
     workspace::WorkspaceGrant,
 };
 use orange_model_runtime::llama::{LlamaClient, LocalTextProtocol};
@@ -44,6 +45,48 @@ struct Config {
     creation_consent_id: Option<String>,
     #[serde(default)]
     editing_consent_id: Option<String>,
+}
+impl Config {
+    fn workspace_grant(
+        &self,
+        config_file: &Path,
+    ) -> Result<WorkspaceGrant, Box<dyn std::error::Error>> {
+        let workspace = self.workspace.canonicalize()?;
+        let config_file = config_file.canonicalize()?;
+        if config_file.starts_with(&workspace) {
+            return Err("Host configuration must be outside the granted workspace".into());
+        }
+        let mut private = self.private_roots.clone();
+        for file in [
+            Some(&self.journal),
+            Some(&self.model_key_file),
+            self.model_socket.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let parent = file
+                .parent()
+                .ok_or("private host directory required")?
+                .to_owned();
+            if !private.contains(&parent) {
+                private.push(parent);
+            }
+        }
+        let config_dir = config_file
+            .parent()
+            .ok_or("configuration directory required")?;
+        if !workspace.starts_with(config_dir) && !private.iter().any(|p| p == config_dir) {
+            private.push(config_dir.to_owned());
+        }
+        Ok(WorkspaceGrant::open(
+            &self.run.owner,
+            &self.grant_id,
+            &self.run.policy,
+            &workspace,
+            &private,
+        )?)
+    }
 }
 struct LocalModel(LlamaClient);
 impl ModelGateway for LocalModel {
@@ -157,7 +200,15 @@ impl ModelGateway for LocalModel {
     }
 }
 fn private_read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-    let metadata = std::fs::symlink_metadata(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
     if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > 256 * 1024 {
         return Err("private regular input file required".into());
     }
@@ -168,14 +219,6 @@ fn private_read(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
             return Err("private input permissions required (0600)".into());
         }
     }
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path)?;
     let mut bytes = Vec::new();
     file.take(256 * 1024 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > 256 * 1024 {
@@ -227,39 +270,23 @@ fn drive_host(
     ) {
         return host_write(&config, None, &req);
     }
-    let mut roots = config.private_roots.clone();
-    roots.push(
-        config
-            .journal
-            .parent()
-            .ok_or(HostCode::InvalidRequest)?
-            .into(),
-    );
-    roots.push(
-        config
-            .model_key_file
-            .parent()
-            .ok_or(HostCode::InvalidRequest)?
-            .into(),
-    );
-    let grant = WorkspaceGrant::open(
-        &config.run.owner,
-        &config.grant_id,
-        &config.run.policy,
-        &config.workspace,
-        &roots,
-    )
-    .map_err(|_| HostCode::Forbidden)?;
+    let grant = config
+        .workspace_grant(path)
+        .map_err(|_| HostCode::Forbidden)?;
     if config.run.environment != grant.environment() {
         return Err(HostCode::Forbidden);
     }
-    if matches!(
-        req.command,
-        Command::Status { .. } | Command::Reconnect { .. } | Command::ReviewTool { .. }
-    ) {
-        let reader = orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)
+    if req.command.is_read_only() {
+        let mut reader = orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)
             .map_err(host_open_error)?;
-        return reader.read_host_request(&config.run.owner, &grant, &req);
+        return reader.execute(
+            HostContext {
+                owner: &config.run.owner,
+                workspace: Some(&grant),
+                new_run: None,
+            },
+            &req,
+        );
     }
     host_write(&config, Some(&grant), &req)
 }
@@ -283,7 +310,14 @@ fn host_write(
         reader.check_host_write(&config.run.owner, grant, request)?;
     }
     let mut journal = Journal::open(&config.journal).map_err(host_open_error)?;
-    journal.host_request(&config.run.owner, Some(&config.run), grant, request)
+    journal.execute(
+        HostContext {
+            owner: &config.run.owner,
+            workspace: grant,
+            new_run: Some(&config.run),
+        },
+        request,
+    )
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -554,28 +588,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if config.model_endpoint.is_some() == config.model_socket.is_some() {
         return Err("Exactly one local model transport is required".into());
     }
-    let mut private = config.private_roots;
-    private.push(
-        config
-            .journal
-            .parent()
-            .ok_or("journal directory required")?
-            .to_owned(),
-    );
-    private.push(
-        config
-            .model_key_file
-            .parent()
-            .ok_or("key directory required")?
-            .to_owned(),
-    );
-    let grant = WorkspaceGrant::open(
-        &config.run.owner,
-        &config.grant_id,
-        &config.run.policy,
-        &config.workspace,
-        &private,
-    )?;
+    let grant = config.workspace_grant(Path::new(&args[1]))?;
     if args[2] == "grant-info" {
         println!("{}", serde_json::json!({"environment":grant.environment()}));
         return Ok(());

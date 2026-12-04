@@ -346,6 +346,27 @@ fn review(
             .ok_or(HostCode::RecoveryRequired)?,
     ))
 }
+fn status(
+    tx: &Connection,
+    owner: &str,
+    r: &RunRef,
+    g: &WorkspaceGrant,
+) -> Result<Outcome, HostCode> {
+    access(tx, owner, r, g)?;
+    let raw: String = tx
+        .query_row(
+            "SELECT phase FROM runtime_runs WHERE run_id=?",
+            [r.run_id.as_str()],
+            |row| row.get(0),
+        )
+        .map_err(store)?;
+    let current: Phase =
+        serde_json::from_value(raw.into()).map_err(|_| HostCode::RecoveryRequired)?;
+    Ok(Outcome::RunReceipt {
+        target: r.clone(),
+        phase: phase(current),
+    })
+}
 pub(crate) fn read_request(
     db: &Connection,
     owner: &str,
@@ -354,43 +375,50 @@ pub(crate) fn read_request(
 ) -> Result<Outcome, HostCode> {
     req.validate()?;
     let tx = db.unchecked_transaction().map_err(store)?;
-    let out = match &req.command {
-        Command::Status { target: r } => {
-            access(&tx, owner, r, g)?;
-            let raw: String = tx
-                .query_row(
-                    "SELECT phase FROM runtime_runs WHERE run_id=?",
-                    [r.run_id.as_str()],
-                    |row| row.get(0),
-                )
-                .map_err(store)?;
-            let current: Phase =
-                serde_json::from_value(raw.into()).map_err(|_| HostCode::RecoveryRequired)?;
-            Outcome::RunReceipt {
-                target: r.clone(),
-                phase: phase(current),
+    let out =
+        match &req.command {
+            Command::LocateRun { run_id } => {
+                let version: i64 = tx
+                    .query_row("PRAGMA user_version", [], |row| row.get(0))
+                    .map_err(store)?;
+                let target =
+                    if version == 42 {
+                        let thread: String = tx.query_row(
+                    "SELECT thread_id FROM agent_thread_runs WHERE owner=? AND run_id=?",
+                    params![owner,run_id.as_str()], |row| row.get(0)
+                ).optional().map_err(store)?.ok_or(HostCode::Forbidden)?;
+                        RunRef {
+                            thread_id: thread.try_into().map_err(|_| HostCode::RecoveryRequired)?,
+                            run_id: run_id.clone(),
+                        }
+                    } else if (37..42).contains(&version) {
+                        RunRef::legacy(run_id.clone())
+                    } else {
+                        return Err(HostCode::UnsupportedVersion);
+                    };
+                status(&tx, owner, &target, g)?
             }
-        }
-        Command::Reconnect {
-            target: r,
-            cursor,
-            limit,
-        } => {
-            access(&tx, owner, r, g)?;
-            Outcome::Events {
-                page: event_page(&tx, owner, r, cursor.as_ref(), *limit)?,
+            Command::Status { target: r } => status(&tx, owner, r, g)?,
+            Command::Reconnect {
+                target: r,
+                cursor,
+                limit,
+            } => {
+                access(&tx, owner, r, g)?;
+                Outcome::Events {
+                    page: event_page(&tx, owner, r, cursor.as_ref(), *limit)?,
+                }
             }
-        }
-        Command::ReviewTool {
-            target: r,
-            operation_id,
-        } => {
-            access(&tx, owner, r, g)?;
-            let (binding, arguments) = review(&tx, owner, r, operation_id)?;
-            Outcome::ToolReview { binding, arguments }
-        }
-        _ => return Err(HostCode::UnsupportedAction),
-    };
+            Command::ReviewTool {
+                target: r,
+                operation_id,
+            } => {
+                access(&tx, owner, r, g)?;
+                let (binding, arguments) = review(&tx, owner, r, operation_id)?;
+                Outcome::ToolReview { binding, arguments }
+            }
+            _ => return Err(HostCode::UnsupportedAction),
+        };
     if g.is_revoked() {
         return Err(HostCode::Forbidden);
     }
@@ -466,9 +494,10 @@ impl Journal {
         }
         let required = || grant.ok_or(HostCode::Forbidden);
         match &req.command {
-            Command::Status { .. } | Command::Reconnect { .. } | Command::ReviewTool { .. } => {
-                read_request(&self.connection, owner, required()?, req)
-            }
+            Command::LocateRun { .. }
+            | Command::Status { .. }
+            | Command::Reconnect { .. }
+            | Command::ReviewTool { .. } => read_request(&self.connection, owner, required()?, req),
             Command::CreateThread { thread_id } => {
                 self.connection.execute("INSERT INTO agent_threads(owner,thread_id,origin) VALUES(?,?,'explicit') ON CONFLICT(owner,thread_id) DO NOTHING",
                     params![owner,thread_id.as_str()]).map_err(store)?;

@@ -78,6 +78,14 @@ def main():
         prior=run(old,"start");prior.check_returncode();assert json.loads(prior.stdout)["phase"]=="ready"
         facts=lambda file:(sqlite_fact(file,"PRAGMA user_version"),sqlite_fact(file,"SELECT epoch FROM runtime_host"),sqlite_fact(file,"SELECT count(*) FROM events"))
         original=facts(db);assert original[0]==[(41,)]
+        hidden_socket={**cfg,"model_socket":str(workspace/"accidentally-exposed.sock")}
+        host(dict(type="locate_run",run_id="legacy"),code="forbidden",cfg_in=hidden_socket)
+        saved=cfgfile;cfgfile=workspace/"misplaced-private-config.json"
+        host(dict(type="locate_run",run_id="legacy"),code="forbidden")
+        assert run(new,"grant-info").returncode!=0 and facts(db)==original
+        cfgfile=saved
+        assert host(dict(type="locate_run",run_id="legacy"))==dict(type="run_receipt",target=first,phase="ready")
+        assert facts(db)==original
         page=host(dict(type="reconnect",target=first,limit=3))
         assert page["page"]["target"]==first and "private historical instruction" not in json.dumps(page) and facts(db)==original
         assert host(dict(type="status",target=first))["phase"]=="ready" and facts(db)==original
@@ -96,10 +104,14 @@ def main():
             cfg["run"]["run_id"]=id
             start=dict(type="start_run",target=dict(thread_id="thread:review",run_id=id),instruction="no model dispatch")
             assert host(start)==host(start)
+            before=facts(db)
+            assert host(dict(type="locate_run",run_id=id))==dict(type="run_receipt",target=start["target"],phase="ready")
+            host(dict(type="locate_run",run_id="never-created"),code="forbidden")
+            assert facts(db)==before
         assert sqlite_fact(db,"SELECT count(*) FROM agent_thread_runs WHERE thread_id='thread:review'")==[(2,)]
         view=facts(db);host(dict(type="reconnect",target=first,cursor={"target":first,"after":"01"},limit=10),code="invalid_cursor");assert facts(db)==view
         assert sqlite_fact(db,"SELECT (SELECT count(*) FROM runtime_invocations),(SELECT count(*) FROM operations)")==[(0,0)]
         print(json.dumps(dict(source=commit,prior=PRIOR,archive=archive.name,archive_sha256=digest,identical_exports=2,cli_sha256=hashes,schema_before=41,schema_after=42,
             closed_v41_read_preserved_epoch=True,rollback=True,legacy_thread_preserved=True,named_thread_runs=2,invalid_version_effects=0,model_calls=0,
-            old_writer_refused=True,wire=wire)),flush=True)
+            old_writer_refused=True,authorized_run_lookup=True,private_config_and_ipc_excluded=True,wire=wire)),flush=True)
 if __name__=="__main__":main()

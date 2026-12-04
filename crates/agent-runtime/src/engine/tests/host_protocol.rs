@@ -457,3 +457,65 @@ fn missing_new_model_identity_fails_before_boot_and_legacy_thread_attachment_is_
         epoch
     );
 }
+
+#[test]
+fn kernel_locates_only_the_current_owners_authorized_run_across_active_and_closed_hosts() {
+    use crate::{
+        checkpoints::CheckpointReader,
+        kernel::{AgentKernel, HostContext},
+    };
+    let f = Fixture::new();
+    let mut journal = f.open();
+    let thread = thread("durable");
+    let r = target(&thread, &f.config.run_id);
+    create(&mut journal, &f.config, &thread);
+    start(&mut journal, &f.config, &f.grant, &r);
+    let locate = command(Command::LocateRun {
+        run_id: r.run_id.clone(),
+    });
+    let context = HostContext {
+        owner: &f.config.owner,
+        new_run: None,
+        workspace: Some(&f.grant),
+    };
+    let verify = |kernel: &mut dyn AgentKernel| {
+        assert!(
+            matches!(kernel.execute(context,&locate),Ok(Outcome::RunReceipt{target,phase:HostPhase::Ready}) if target==r)
+        );
+        assert_eq!(
+            kernel
+                .execute(
+                    HostContext {
+                        owner: "other",
+                        ..context
+                    },
+                    &locate
+                )
+                .expect_err("different owner"),
+            HostCode::Forbidden
+        );
+        assert_eq!(
+            kernel
+                .execute(
+                    HostContext {
+                        workspace: None,
+                        ..context
+                    },
+                    &locate
+                )
+                .expect_err("missing grant"),
+            HostCode::Forbidden
+        );
+    };
+    verify(&mut journal);
+    drop(journal);
+    let mut closed = CheckpointReader::open(&f.private.path().join("journal.sqlite"))
+        .expect("reopen without acquiring writer authority");
+    verify(&mut closed);
+    assert_eq!(
+        closed
+            .execute(context, &command(Command::CancelRun { target: r }))
+            .expect_err("closed reader rejects mutation"),
+        HostCode::UnsupportedAction
+    );
+}

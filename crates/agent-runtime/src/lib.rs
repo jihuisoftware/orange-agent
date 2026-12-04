@@ -5,6 +5,7 @@ pub mod catalog;
 pub mod checkpoints;
 mod effect_guard;
 pub mod engine;
+pub mod kernel;
 pub mod memory;
 pub mod schedules;
 pub mod skills;

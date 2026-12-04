@@ -23,3 +23,9 @@ E02 提供五种互不通用的 Rust 身份类型 `ThreadId`、`RunId`、`StepId
 | `cancel_run` | 按所属用户和准确的线程／Run 记录取消，并返回实际阶段。重复取消保留原回执。活动宿主负责先通知正在执行的调用，闭库 CLI 遇到被占用的日志会返回 `busy`。 |
 
 独立 CLI 的重连与审阅使用闭库只读接口，授权检查失败不增加权限。读取 v41 日志上的历史事件无需迁移。无目录访问权限时可对所属 Run 记录取消。写文件、补丁和记忆的授权仍通过各自的专用边界处理。请求及响应的完整结构见 `contracts/json-schema/agent-host.v1.json`，跨语言固定样例见 `contracts/fixtures/agent-host.v1.json`。
+
+### Transport contract
+
+Both live writers and closed SQLite readers implement the Rust `AgentKernel` interface. The host supplies the owner, an existing workspace grant and, for a new Run, its own bounded configuration. These fields are outside the JSON envelope. The CLI decodes the envelope before opening a journal. Read commands use the closed reader and preserve the host epoch. A closed reader refuses every mutating command.
+
+A host restoring an existing Run can submit `{"schema_version":1,"command":{"type":"locate_run","run_id":"run-1"}}`. The reply uses the same authorized Run receipt as a status read. The lookup requires the current workspace grant, even when the caller knows the Run ID. For journals at versions 37 through 41 the result uses the original legacy thread. Unknown IDs and unauthorized lookups return the same refusal. Older readers reject the additive command. The deterministic kernel used in transport tests is compiled only in the test target.

@@ -127,6 +127,9 @@ pub enum Command {
         target: RunRef,
         instruction: String,
     },
+    LocateRun {
+        run_id: RunId,
+    },
     Status {
         target: RunRef,
     },
@@ -146,6 +149,20 @@ pub enum Command {
     CancelRun {
         target: RunRef,
     },
+}
+impl Command {
+    pub fn is_read_only(&self) -> bool {
+        match self {
+            Self::LocateRun { .. }
+            | Self::Status { .. }
+            | Self::Reconnect { .. }
+            | Self::ReviewTool { .. } => true,
+            Self::CreateThread { .. }
+            | Self::StartRun { .. }
+            | Self::ApproveTool { .. }
+            | Self::CancelRun { .. } => false,
+        }
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

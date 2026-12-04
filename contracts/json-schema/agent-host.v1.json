@@ -287,6 +287,22 @@
                   "$ref": "#/$defs/RunRef"
                 }
               }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "run_id"
+              ],
+              "properties": {
+                "type": {
+                  "const": "locate_run"
+                },
+                "run_id": {
+                  "$ref": "#/$defs/RunId"
+                }
+              }
             }
           ]
         }
