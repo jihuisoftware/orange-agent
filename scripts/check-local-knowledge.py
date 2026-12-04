@@ -152,10 +152,14 @@ def main():
     verify_cache(binary,Peer)
     if a.cpu_runtime:
         from knowledge_model_acceptance import exercise
-        result=exercise(ROOT,a.cpu_runtime.resolve(),binary,Peer)
-        print(json.dumps(result),flush=True)
-        print("PASS actual CPU model proposed both knowledge tools and returned the code from the authorized source")
-        recovered=exercise(ROOT,a.cpu_runtime.resolve(),binary,Peer,persistent=True)
-        print(json.dumps(recovered),flush=True)
-        print("PASS actual model search, process restart, reauthorized citation read and grounded answer")
+        from local_test_model_memory import weight_slot
+        runtime=a.cpu_runtime.resolve(strict=True)
+        model=json.loads((ROOT/"config/local-model.lock.json").read_bytes())["model"]
+        with weight_slot(runtime/(model["sha256"]+".gguf"),model):
+            result=exercise(ROOT,runtime,binary,Peer)
+            print(json.dumps(result),flush=True)
+            print("PASS actual CPU model proposed both knowledge tools and returned the code from the authorized source")
+            recovered=exercise(ROOT,runtime,binary,Peer,persistent=True)
+            print(json.dumps(recovered),flush=True)
+            print("PASS actual model search, process restart, reauthorized citation read and grounded answer")
 if __name__=="__main__":main()

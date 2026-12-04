@@ -20,6 +20,7 @@ def exercise(repo,runtime,binary,peer_type,*,persistent=False):
     if (model.stat().st_size!=lock["model"]["bytes"] or digest(model)!=lock["model"]["sha256"]
         or build["backend_commit"]!=lock["backend"]["commit"] or build["gpu_enabled"] or digest(engine)!=build["executable_sha256"]):
         raise ValueError("Verified locked CPU model and engine required")
+    observations=[]
     with tempfile.TemporaryDirectory(prefix="oa-kq-",dir="/private/tmp" if os.uname().sysname=="Darwin" else None) as tmp:
         base=Path(tmp);private=base/"p";workspace=base/"w";private.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
         uds=private/"engine.sock";key=secrets.token_hex(32);keyfile=private/"key";keyfile.write_text(key);keyfile.chmod(0o600)
@@ -31,11 +32,13 @@ def exercise(repo,runtime,binary,peer_type,*,persistent=False):
             def connect(self):
                 self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);self.sock.settimeout(self.timeout);self.sock.connect(str(uds))
         def request(method,path,data=None):
+            started=time.monotonic()
             c=Unix("localhost",timeout=90)
             try:
                 c.request(method,path,body=None if data is None else json.dumps(data),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
                 r=c.getresponse();raw=r.read(1024*1024+1)
                 if r.status!=200 or len(raw)>1024*1024:raise ValueError(f"Model endpoint returned {r.status}")
+                if method=="POST":observations.append(round((time.monotonic()-started)*1000))
                 return json.loads(raw)
             finally:c.close()
         alias="knowledge-cpu-qualification"
@@ -98,7 +101,7 @@ def exercise(repo,runtime,binary,peer_type,*,persistent=False):
                 answer=request("POST","/v1/chat/completions",{"model":alias,"messages":messages,"temperature":0,"seed":42,"max_tokens":64})
                 final=answer["choices"][0]
                 if final["finish_reason"]!="stop" or code not in final["message"]["content"] or "FORBIDDEN" in final["message"]["content"]:raise ValueError("Answer is not grounded in the selected passage")
-                return {"backend_commit":build["backend_commit"],"model_sha256":lock["model"]["sha256"],"model_calls":3,"reopened_after_actual_model_search":persistent,"approved_tool_calls":len(operations),
+                return {"backend_commit":build["backend_commit"],"model_sha256":lock["model"]["sha256"],"model_calls":3,"request_seconds_limit":90,"model_response_milliseconds":observations,"exclusive_weight_slot":True,"reopened_after_actual_model_search":persistent,"approved_tool_calls":len(operations),
                         "answer_matched_unpublished_nonce":True,"source_sha256":hit["source_sha256"],"approval":"explicit per-operation test owner; read offer pinned to the selected live citation","transport":"private Unix socket and stdio"}
             finally:
                 try:
