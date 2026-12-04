@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import uuid
 from linux_platform_inputs import local_image_id
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -43,11 +44,30 @@ def main():
         binary=release/"bin/codex"
         with binary.open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()
         entry=ROOT/"scripts/fixtures/kernel-references/codex_catalogue.py"
-        args=[*docker,"run","--rm","--pull=never","--platform","linux/arm64","--network","none","--read-only","--cap-drop","ALL",
-              "--security-opt","no-new-privileges","--pids-limit","128","--memory","768m","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777,size=96m",
-              "--tmpfs","/root:rw,nosuid,nodev,mode=0700,size=64m","--mount",f"type=bind,source={release},target=/opt/reference-dist,readonly",
-              "--mount",f"type=bind,source={entry},target=/opt/reference.py,readonly","--entrypoint","python3",image,"-B","/opt/reference.py"]
-        run=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180);print(run.stdout,flush=True);run.check_returncode()
+        volume="orange-reference-"+uuid.uuid4().hex
+        created=subprocess.check_output([*docker,"volume","create","--label","orange.reference="+volume,volume],text=True).strip()
+        if created!=volume:raise ValueError("Could not identify the created volume")
+        try:
+            seed=[*docker,"run","--rm","--pull=never","--platform","linux/arm64","--network","none","--read-only",
+                  "--security-opt","no-new-privileges","--cap-drop","ALL","--pids-limit","32",
+                  "--mount","type=volume,source="+volume+",target=/stage","-i","--entrypoint","tar",image,
+                  "--extract","--no-same-owner","--directory","/stage","--file","-"]
+            with subprocess.Popen(seed,stdin=subprocess.PIPE) as staging:
+                try:
+                    with tarfile.open(fileobj=staging.stdin,mode="w|") as tar:
+                        tar.add(release,arcname="dist");tar.add(entry,arcname="reference.py")
+                    staging.stdin.close()
+                    if staging.wait(timeout=90):raise ValueError("Failed to seed the owned volume")
+                finally:
+                    if staging.poll() is None:staging.kill();staging.wait()
+            args=[*docker,"run","--rm","--pull=never","--platform","linux/arm64","--network","none","--read-only","--cap-drop","ALL",
+                  "--security-opt","no-new-privileges","--pids-limit","128","--memory","768m","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777,size=96m",
+                  "--tmpfs","/root:rw,nosuid,nodev,mode=0700,size=64m","--mount","type=volume,source="+volume+",target=/opt/reference,readonly",
+                  "--entrypoint","python3",image,"-B","/opt/reference/reference.py"]
+            run=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180)
+            print(run.stdout,flush=True);run.check_returncode()
+        finally:
+            subprocess.run([*docker,"volume","rm",volume],stdout=subprocess.DEVNULL,check=True)
         observed=json.loads(run.stdout.splitlines()[-1])
         assert observed["denied_before_model"] and observed["executed_tools"]==0
         print(json.dumps(dict(server=source,version=package["version"],artifact_sri=SRI,reference_exe_sha256=digest,oci_image=image,network="none",

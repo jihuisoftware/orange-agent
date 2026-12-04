@@ -40,7 +40,7 @@ def main():
     gateway=ThreadingHTTPServer(("127.0.0.1",0),Gateway)
     threading.Thread(target=gateway.serve_forever,daemon=True).start()
     port=gateway.server_port
-    executable="/opt/reference-dist/bin/codex"
+    executable="/opt/reference/dist/bin/codex"
     version=subprocess.check_output([executable,"--version"],text=True,timeout=10).strip()
     assert version=="codex-cli 0.173.0",version
     cfg=['model="orange-local-fixture"','model_provider="orange_qa"','model_providers.orange_qa.name="Orange local QA"',
