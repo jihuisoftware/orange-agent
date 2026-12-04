@@ -78,7 +78,8 @@ def exercise(config,write,path,invoke,binary,workspace,corpus=None,keep_pair_vie
                 send("queue_input",target=pair,input_id="next-file",text='Now call read_file with exactly these arguments: '+json.dumps({'path':only})+'. Do not add optional fields.')
         if not keep_pair_view:send("select_tool_view",target=pair,change_id="answer",expected_revision="1",tools=[])
         send("queue_input",target=pair,input_id="answer",text="Return the two exact codes already supplied by the file tool. Do not call more tools.")
-        view=invoke("step");if view["phase"]!="completed" or not all(code in (view["final_text"] or "") for code in codes.values()):
+        view=invoke("step")
+        if view["phase"]!="completed" or not all(code in (view["final_text"] or "") for code in codes.values()):
             raise ValueError("Two-file answer did not quote both source values; phase="+view["phase"]+"; codes_present="+str(sum(code in (view["final_text"] or "") for code in codes.values())))
         pair_facts=counts(pair);assert pair_facts["operations"]=={"succeeded":2} and pair_facts["calls"]==pair_facts["committed"]==len(by_turn)+1
         pair_facts.update(calls_proposed_per_turn=by_turn,both_distinct_sources_verified=True,final_view="original_read_file" if keep_pair_view else "empty")
