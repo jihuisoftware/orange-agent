@@ -1571,6 +1571,72 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
     let fee = (i128::from(max) * 2000 / 10000) as i64;
     assert_eq!(detailed["maximum_platform_fee"], fee.to_string());
     assert_eq!(detailed["maximum_provider_share"], (max - fee).to_string());
+    let itemized = read("?include=cost_items", 200).await;
+    assert_eq!(
+        itemized["breakdown"]["funding"]["price_version"],
+        q.price_version
+    );
+    let terms = &itemized["terms"];
+    assert_eq!(terms["model_version"], c.meter.descriptor().model_version);
+    assert_eq!(terms["measurement_id"], q.meter_profile_digest);
+    assert_eq!(terms["rounding"], "ceiling_per_component");
+    let original: (i64, i64) =
+        sqlx::query_as("SELECT input_price,output_price FROM quote_metering WHERE quote_id=$1")
+            .bind(quote_id)
+            .fetch_one(db.pool())
+            .await
+            .expect("original signed-off rates");
+    let mut sum = 0u128;
+    for (idx, name, quantity, rate) in [
+        (0, "input_tokens", &q.input_units, original.0),
+        (1, "output_tokens", &q.output_limit, original.1),
+    ] {
+        let line = &terms["items"][idx];
+        let product = quantity.parse::<u128>().expect("positive quantity")
+            * u128::try_from(rate).expect("positive rate");
+        let expected = product.div_ceil(1000);
+        assert_eq!(
+            line,
+            serde_json::json!({"unit":name,"rate_per":"1000","quantity":quantity,"rate_microcredits":rate.to_string(),
+            "amount_microcredits":expected.to_string(),"rounded_up":!product.is_multiple_of(1000)})
+        );
+        sum += expected;
+    }
+    assert_eq!(sum.to_string(), q.max_amount.0.to_string());
+    let replacement = Uuid::new_v4().to_string();
+    let mut change = db
+        .pool()
+        .begin()
+        .await
+        .expect("development price transaction");
+    sqlx::query("UPDATE text_prices SET enabled=false WHERE price_version=$1")
+        .bind(&q.price_version)
+        .execute(&mut *change)
+        .await
+        .expect("disable superseded offer");
+    sqlx::query("INSERT INTO text_prices(price_version,node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,fee_bps)
+        SELECT $2,node_id,execution_profile_id,meter_profile_digest,input_price+7,output_price+11,output_limit,0 FROM text_prices WHERE price_version=$1")
+        .bind(&q.price_version).bind(&replacement).execute(&mut *change).await.expect("different enabled price");
+    change
+        .commit()
+        .await
+        .expect("publish changed fixture price");
+    let historical = read("?include=cost_items", 200).await;
+    assert_eq!(historical["terms"], itemized["terms"]);
+    for key in ["fee_bps", "maximum_platform_fee", "maximum_provider_share"] {
+        assert_eq!(historical["breakdown"][key], itemized["breakdown"][key]);
+    }
+    assert_eq!(
+        historical["breakdown"]["funding"]["max_microcredits"],
+        q.max_amount.0.to_string()
+    );
+    assert_eq!(
+        historical["breakdown"]["funding"]["expires_unix"],
+        initial["expires_unix"]
+    );
+    println!(
+        "PASS original line items, ceiling per component and original fee split survived a different enabled price"
+    );
     for suffix in [
         "?include=invalid",
         "?include=fee_split&include=fee_split",

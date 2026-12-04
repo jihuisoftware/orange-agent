@@ -173,6 +173,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         if environment.get('ORANGE_WEB_COMPUTE_TESTS'):command+=['input_cases::cpu_cases::pricing_cases::browser_cases','--','--test-threads=1']
         elif environment.get('ORANGE_CANCEL_REAL_TESTS'):command+=['input_cases::cpu_cases::pricing_cases::cancel_real','--','--test-threads=1']
         elif environment.get('ORANGE_CLEANUP_REAL_TESTS'):command+=['input_cases::cpu_cases::pricing_cases::cleanup_real','--','--test-threads=1']
+        elif environment.get('ORANGE_QUOTE_LINE_ITEM_TEST') and environment.get('ORANGE_PRICED_WORKER_TESTS'):
+            command+=['input_cases::cpu_cases::pricing_cases::original_quote_funding_tracks_other_reservations_without_spending','--','--exact','--test-threads=1','--nocapture']
         elif environment.get('ORANGE_PRICED_WORKER_TESTS'):command+=['input_cases::cpu_cases::pricing_cases','--','--test-threads=1','--skip','input_cases::cpu_cases::pricing_cases::cleanup_real','--skip','input_cases::cpu_cases::pricing_cases::cancel_real']
         elif environment.get('ORANGE_WORKER_HOST_TESTS'):command+=['input_cases::cpu_cases::host_cases','--','--test-threads=1']
         else:command+=['input_cases::cpu_cases','--','--test-threads=1','--skip','input_cases::cpu_cases::host_cases','--skip','input_cases::cpu_cases::pricing_cases']

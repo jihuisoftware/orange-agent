@@ -246,6 +246,30 @@ pub struct QuoteFundingView {
     pub observed_unix: String,
     pub expires_unix: String,
 }
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuoteCostItem {
+    pub unit: String,
+    pub quantity: String,
+    pub rate_microcredits: String,
+    pub rate_per: String,
+    pub amount_microcredits: String,
+    pub rounded_up: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuoteCostItems {
+    pub model_version: String,
+    pub measurement_id: String,
+    pub rounding: String,
+    pub items: Vec<QuoteCostItem>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemizedQuote {
+    pub breakdown: QuoteFundingBreakdown,
+    pub terms: QuoteCostItems,
+}
 /// The split at the original maximum. Actual delivered usage and payout eligibility
 /// are checked separately during settlement and provider release.
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real fixed counter, current quote authority and isolated credit settlement."""
 from contextlib import ExitStack
+import argparse
 from owned_postgres import database
 import json
 import os
@@ -15,7 +16,13 @@ models = json.loads((ROOT/'contracts/json-schema/models.schema.json').read_bytes
 catalog = json.loads((ROOT/'contracts/openapi/models.v1.json').read_bytes())
 assert models["$defs"] == json.loads(json.dumps(catalog["components"]["schemas"]).replace("#/components/schemas/","#/$defs/"))
 assert all(models["$defs"][k] == schema["$defs"][k] for k in ("TextPriceView","ApiError"))
+parser=argparse.ArgumentParser()
+parser.add_argument('--original-terms',action='store_true',help='Verify fee, individual rounded components and price rotation through the authenticated original-quote endpoint')
+args=parser.parse_args()
 env=os.environ.copy()
+env.pop('ORANGE_QUOTE_LINE_ITEM_TEST',None)
+if args.original_terms:env['ORANGE_QUOTE_LINE_ITEM_TEST']='1'
+
 env.pop('ORANGE_WEB_COMPUTE_TESTS',None)
 env.pop('ORANGE_WITHDRAW_TESTS',None)
 env.pop('ORANGE_QUEUE_EXPIRY_TESTS',None)
@@ -26,4 +33,5 @@ with ExitStack() as fixtures:
         _,url=fixtures.enter_context(database(Path(env.get("ORANGE_TEST_DATABASE_URL_FILE",ROOT/".local/database-url")),"orange_trusted_pricing_"))
         env["ORANGE_TEST_DATABASE_URL"]=url
     subprocess.run([os.sys.executable,'scripts/check-real-worker.py'],cwd=ROOT,env=env,check=True)
-print('PASS trusted-pricing contracts and actual counter/PG/HTTP/mTLS/development-ledger flow; no real funds or production approval certification')
+if args.original_terms:print('PASS original cost itemization through the text quote API with active price replacement and original fee conservation')
+else:print('PASS trusted-pricing contracts and actual counter/PG/HTTP/mTLS/development-ledger flow; no real funds or production approval certification')

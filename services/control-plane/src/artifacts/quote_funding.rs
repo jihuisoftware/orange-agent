@@ -10,7 +10,14 @@ impl ArtifactStore {
         actor: &ArtifactActor,
         owner: &str,
         quote: &str,
-    ) -> Result<QuoteFundingBreakdown, ArtifactError> {
+        itemized: bool,
+    ) -> Result<
+        (
+            QuoteFundingBreakdown,
+            Option<orange_protocol::pricing::QuoteCostItems>,
+        ),
+        ArtifactError,
+    > {
         if !valid_id(quote) {
             return Err(ArtifactError::Invalid);
         }
@@ -82,12 +89,30 @@ impl ArtifactStore {
         let amount = orange_domain::Credits::new(max).map_err(|_| ArtifactError::Integrity)?;
         let (platform, provider) =
             orange_domain::split_fee(amount, fee_bps).map_err(|_| ArtifactError::Integrity)?;
+        let terms = if itemized {
+            Some(
+                super::quote_cost_items::frozen(
+                    &mut tx,
+                    owner,
+                    &actor.user,
+                    quote,
+                    &view.price_version,
+                    amount,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         authority::finish(tx, actor).await?;
-        Ok(QuoteFundingBreakdown {
-            funding: view,
-            fee_bps,
-            maximum_platform_fee: orange_protocol::Money(platform),
-            maximum_provider_share: orange_protocol::Money(provider),
-        })
+        Ok((
+            QuoteFundingBreakdown {
+                funding: view,
+                fee_bps,
+                maximum_platform_fee: orange_protocol::Money(platform),
+                maximum_provider_share: orange_protocol::Money(provider),
+            },
+            terms,
+        ))
     }
 }

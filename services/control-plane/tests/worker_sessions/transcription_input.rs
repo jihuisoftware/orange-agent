@@ -740,6 +740,27 @@ async fn run_for(mode: Scenario, participants: Option<Participants>) {
                 extended["funding"]["wallet_available"],
                 money["wallet_available"]
             );
+            let itemized = buyer
+                .call(
+                    &app,
+                    "GET",
+                    &format!("{preview}?include=cost_items"),
+                    "",
+                    vec![],
+                    200,
+                )
+                .await;
+            let line = &itemized["terms"]["items"][0];
+            assert_eq!(
+                itemized["terms"]["items"].as_array().expect("terms").len(),
+                1
+            );
+            assert_eq!(itemized["terms"]["measurement_id"], quote["observation_id"]);
+            assert_eq!(line["unit"], "decoded_milliseconds");
+            assert_eq!(line["rate_per"], "60000");
+            assert_eq!(line["quantity"], quote["duration_ms"]);
+            assert_eq!(line["rate_microcredits"], quote["price_per_minute"]);
+            assert_eq!(line["amount_microcredits"], quote["max_amount"]);
             let original_rate: i32 = sqlx::query_scalar(
                 "SELECT fee_bps FROM transcription_quote_terms WHERE quote_id=$1",
             )

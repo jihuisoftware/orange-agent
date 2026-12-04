@@ -21,6 +21,7 @@ mod maintenance;
 mod outputs;
 mod pricing;
 mod quarantine;
+mod quote_cost_items;
 mod quote_funding;
 mod retention;
 mod versioned_store;

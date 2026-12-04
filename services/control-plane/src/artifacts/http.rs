@@ -301,6 +301,7 @@ struct Error(StatusCode, &'static str);
 #[serde(rename_all = "snake_case")]
 enum FundingDetail {
     FeeSplit,
+    CostItems,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -315,9 +316,22 @@ async fn quote_funding(
 ) -> Result<Response, Error> {
     let Query(options) = query.map_err(|_| ArtifactError::Invalid)?;
     let actor = api.identity.artifact_actor(&headers, false).await?;
-    let view = api.store.funding(&actor, &owner, &quote).await?;
+    let (view, terms) = api
+        .store
+        .funding(
+            &actor,
+            &owner,
+            &quote,
+            matches!(options.include, Some(FundingDetail::CostItems)),
+        )
+        .await?;
     Ok(private(match options.include {
         Some(FundingDetail::FeeSplit) => Json(view).into_response(),
+        Some(FundingDetail::CostItems) => Json(orange_protocol::pricing::ItemizedQuote {
+            breakdown: view,
+            terms: terms.ok_or(ArtifactError::Integrity)?,
+        })
+        .into_response(),
         None => Json(view.funding).into_response(),
     }))
 }
