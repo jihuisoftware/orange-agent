@@ -1070,6 +1070,90 @@ void main() {
           () => find.textContaining('来源文件已改变').evaluate().isNotEmpty,
         );
         expect(find.textContaining(searchSentinel), findsNothing);
+        stage = 'ordered-files';
+        final seed = DateTime.now().microsecondsSinceEpoch & 0xffffff;
+        String code(int n) =>
+            'ORANGE${(n & 0xffffff).toRadixString(16).toUpperCase().padLeft(6, '0')}';
+        final texts = {'alpha.txt': code(seed), 'beta.txt': code(seed + 1)};
+        for (final entry in texts.entries) {
+          await File('${workspace.path}/${entry.key}')
+              .writeAsString('${entry.value}\n');
+        }
+        await enterEditablePrompt(
+          tester,
+          'Call read_file twice. Use exactly {"path":"alpha.txt"} and exactly {"path":"beta.txt"}. Omit all optional fields.',
+        );
+        await tester.ensureVisible(find.text('逐字引用文件'));
+        await tester.tap(find.text('逐字引用文件'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(TextField),
+          ),
+          'alpha.txt\nbeta.txt',
+        );
+        await tester.tap(find.text('开始引用'));
+        final quoteController = tester
+            .widget<AgentPanel>(find.byType(AgentPanel))
+            .controller;
+        final approvedPaths = <String>{};
+        final reviewed = <String>{};
+        while (approvedPaths.length < 2) {
+          await until(
+            tester,
+            () =>
+                !quoteController.busy &&
+                quoteController.view?.pending.isNotEmpty == true &&
+                !reviewed.contains(
+                  quoteController.view!.pending.first.operationId,
+                ),
+            handle: host.handle,
+          );
+          final op = quoteController.view!.pending.first;
+          final args = jsonDecode(op.argumentsJson) as Map<String, dynamic>;
+          expect(op.toolName, 'read_file');
+          expect(texts.containsKey(args['path']), isTrue);
+          expect(
+            args.entries.where((e) => e.key != 'path' && e.value != null),
+            isEmpty,
+          );
+          expect(approvedPaths.add(args['path'] as String), isTrue);
+          reviewed.add(op.operationId);
+          await tester.ensureVisible(find.text('批准这一次读取'));
+          await tester.tap(find.text('批准这一次读取'));
+          await tester.pump();
+        }
+        final expected = texts.values.join('\n');
+        await until(
+          tester,
+          () =>
+              quoteController.view?.phase == 'completed' &&
+              quoteController.view?.finalText == expected,
+          handle: host.handle,
+        );
+        final quoteRun = quoteController.runId!;
+        final quoteTarget = (await wire({
+          'type': 'locate_run',
+          'run_id': quoteRun,
+        }, scope: selectedScope))['target'];
+        final quoteReceipt = (await wire({
+          'type': 'quote_proof',
+          'target': quoteTarget,
+        }, scope: selectedScope))['receipt'];
+        expect(quoteReceipt['source_count'], 2);
+        expect(
+          quoteReceipt['answer_sha256'],
+          matches(RegExp(r'^[a-f0-9]{64}$')),
+        );
+        await File('${workspace.path}/alpha.txt').writeAsString('changed\n');
+        await tester.ensureVisible(find.text('核对状态'));
+        await tester.tap(find.text('核对状态'));
+        await until(
+          tester,
+          () => find.textContaining('来源文件已改变').evaluate().isNotEmpty,
+        );
+        expect(find.text(expected), findsNothing);
         await tester.ensureVisible(find.text('停止本地模型'));
         await tester.tap(find.text('停止本地模型'));
         await until(tester, () => find.text('服务已停止').evaluate().isNotEmpty);
@@ -1089,6 +1173,8 @@ void main() {
         debugPrint(
           jsonEncode({
             'managedUiAcceptance': true,
+            'actualOrderedQuote': true,
+            'orderedQuoteApprovedPaths': approvedPaths.length,
             'sharedKernelNamedThreads': true,
             'queuedInputAppliedNextStep': true,
             'pauseConfirmedBeforeTool': true,

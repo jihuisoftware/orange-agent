@@ -61,7 +61,9 @@ fn execute(
     ) else {
         return Ok(Err(HostCode::Forbidden));
     };
-    if let Command::StartRun { target, .. } = &request.command {
+    if let Command::StartRun { target, .. } | Command::StartQuotedRun { target, .. } =
+        &request.command
+    {
         let (config, registered) =
             runs::prepare_run(host, &selection.workspace_id, target.run_id.as_str())?;
         if grant.is_revoked() || registered.is_revoked() {
@@ -155,8 +157,10 @@ pub(crate) async fn dispatch(
     }
     crate::actor::call(handle.clone(), move |registry, _| {
         let result = execute(registry.current(&handle)?, workspace.as_ref(), &request)?;
-        if let (Command::StartRun { target, .. }, Ok(Outcome::RunReceipt { .. })) =
-            (&request.command, &result)
+        if let (
+            Command::StartRun { target, .. } | Command::StartQuotedRun { target, .. },
+            Ok(Outcome::RunReceipt { .. }),
+        ) = (&request.command, &result)
         {
             registry.run_context(&handle, target.run_id.as_str())?;
         }

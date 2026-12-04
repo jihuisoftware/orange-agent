@@ -12,6 +12,16 @@ abstract interface class ThreadCommands {
   );
 }
 
+abstract interface class QuotationCommands implements ThreadCommands {
+  Future<api.AgentRunView> startQuotedRun(
+    api.HostWorkspaceRef scope,
+    String? thread,
+    String run,
+    String prompt,
+    List<String> paths,
+  );
+}
+
 class RunInputReceipt {
   const RunInputReceipt(this.id, this.state);
   final String id;
@@ -102,7 +112,8 @@ abstract interface class RunControlCommands implements ThreadCommands {
   );
 }
 
-mixin NativeThreadCommands implements RunInputCommands, RunControlCommands {
+mixin NativeThreadCommands
+    implements RunInputCommands, RunControlCommands, QuotationCommands {
   String get handle;
 
   Future<Map<String, dynamic>> _command(
@@ -362,6 +373,25 @@ mixin NativeThreadCommands implements RunInputCommands, RunControlCommands {
     String run,
     String prompt,
   ) async {
+    return _start(scope, thread, run, prompt, null);
+  }
+
+  @override
+  Future<api.AgentRunView> startQuotedRun(
+    api.HostWorkspaceRef scope,
+    String? thread,
+    String run,
+    String prompt,
+    List<String> paths,
+  ) => _start(scope, thread, run, prompt, paths);
+
+  Future<api.AgentRunView> _start(
+    api.HostWorkspaceRef scope,
+    String? thread,
+    String run,
+    String prompt,
+    List<String>? paths,
+  ) async {
     final id = thread ?? 'thread:$run';
     if (thread == null) {
       final created = await _command(null, {
@@ -373,7 +403,8 @@ mixin NativeThreadCommands implements RunInputCommands, RunControlCommands {
       }
     }
     final receipt = await _command(scope, {
-      'type': 'start_run',
+      'type': paths == null ? 'start_run' : 'start_quoted_run',
+      if (paths != null) 'paths': paths,
       'target': {'thread_id': id, 'run_id': run},
       'instruction': prompt,
     }, 'run_receipt');

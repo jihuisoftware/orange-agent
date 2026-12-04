@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "tzdb_version": "2026e",
+  "cases": [
+    {
+      "name": "spring-gap",
+      "preview": {
+        "rule": {
+          "time_zone": "America/New_York",
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "first_minute": 150,
+          "last_minute": 150,
+          "every_minutes": 15
+        },
+        "as_of_utc": "2025-03-08T08:00:00Z",
+        "effect": "read_only",
+        "limit": 2
+      },
+      "expected_zone": "America/New_York",
+      "first": {
+        "scheduled_utc": "2025-03-10T06:30:00Z",
+        "local_time": "2025-03-10T02:30:00",
+        "utc_offset_seconds": -14400,
+        "first_of_fold": false
+      },
+      "catch_up_utc": null
+    },
+    {
+      "name": "lowercase-fall-fold",
+      "preview": {
+        "rule": {
+          "time_zone": "america/new_york",
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "first_minute": 90,
+          "last_minute": 90,
+          "every_minutes": 15
+        },
+        "as_of_utc": "2025-11-02T05:00:00Z",
+        "effect": "read_only",
+        "limit": 2
+      },
+      "expected_zone": "America/New_York",
+      "first": {
+        "scheduled_utc": "2025-11-02T05:30:00Z",
+        "local_time": "2025-11-02T01:30:00",
+        "utc_offset_seconds": -14400,
+        "first_of_fold": true
+      },
+      "catch_up_utc": null
+    },
+    {
+      "name": "half-hour-gap",
+      "preview": {
+        "rule": {
+          "time_zone": "Australia/Lord_Howe",
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "first_minute": 135,
+          "last_minute": 135,
+          "every_minutes": 15
+        },
+        "as_of_utc": "2025-10-04T00:00:00Z",
+        "effect": "read_only",
+        "limit": 2
+      },
+      "expected_zone": "Australia/Lord_Howe",
+      "first": {
+        "scheduled_utc": "2025-10-05T15:15:00Z",
+        "local_time": "2025-10-06T02:15:00",
+        "utc_offset_seconds": 39600,
+        "first_of_fold": false
+      },
+      "catch_up_utc": null
+    },
+    {
+      "name": "late-read_only",
+      "preview": {
+        "rule": {
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "first_minute": 0,
+          "last_minute": 1439,
+          "every_minutes": 15
+        },
+        "as_of_utc": "2025-02-01T00:38:00Z",
+        "processed_through_utc": "2020-01-01T00:00:00Z",
+        "effect": "read_only",
+        "limit": 2
+      },
+      "expected_zone": "Asia/Shanghai",
+      "first": {
+        "scheduled_utc": "2025-02-01T00:45:00Z",
+        "local_time": "2025-02-01T08:45:00",
+        "utc_offset_seconds": 28800,
+        "first_of_fold": false
+      },
+      "catch_up_utc": "2025-02-01T00:30:00Z"
+    },
+    {
+      "name": "late-may_write",
+      "preview": {
+        "rule": {
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "first_minute": 0,
+          "last_minute": 1439,
+          "every_minutes": 15
+        },
+        "as_of_utc": "2025-02-01T00:38:00Z",
+        "processed_through_utc": "2020-01-01T00:00:00Z",
+        "effect": "may_write",
+        "limit": 2
+      },
+      "expected_zone": "Asia/Shanghai",
+      "first": {
+        "scheduled_utc": "2025-02-01T00:45:00Z",
+        "local_time": "2025-02-01T08:45:00",
+        "utc_offset_seconds": 28800,
+        "first_of_fold": false
+      },
+      "catch_up_utc": null
+    },
+    {
+      "name": "clock-rollback",
+      "preview": {
+        "rule": {
+          "weekdays": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "first_minute": 0,
+          "last_minute": 1439,
+          "every_minutes": 15
+        },
+        "as_of_utc": "2025-02-01T00:38:00Z",
+        "processed_through_utc": "2025-02-01T01:00:00Z",
+        "effect": "read_only",
+        "limit": 2
+      },
+      "expected_zone": "Asia/Shanghai",
+      "first": {
+        "scheduled_utc": "2025-02-01T01:15:00Z",
+        "local_time": "2025-02-01T09:15:00",
+        "utc_offset_seconds": 28800,
+        "first_of_fold": false
+      },
+      "catch_up_utc": null
+    }
+  ]
+}

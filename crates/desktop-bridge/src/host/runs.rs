@@ -123,6 +123,33 @@ struct LocalGateway {
     alias: String,
     client: LlamaClient,
 }
+impl LocalGateway {
+    async fn invoke(
+        &self,
+        client: &LlamaClient,
+        request: &GenerateRequest,
+        cancel: watch::Receiver<bool>,
+    ) -> Result<orange_protocol::model::ResponseCandidate, orange_protocol::model::GatewayIssue>
+    {
+        use orange_protocol::model::GatewayIssue;
+        if request.model_version != self.id {
+            return Err(GatewayIssue::Invalid);
+        }
+        let mut actual = request.clone();
+        actual.model_version = self.alias.clone();
+        let projection =
+            llama_memory::Projection::for_request(&actual).map_err(GatewayIssue::from)?;
+        let wire = projection.as_ref().map_or(&actual, |p| &p.request);
+        let answer = client
+            .generate(wire, cancel)
+            .await
+            .map_err(GatewayIssue::from)?;
+        match projection {
+            Some(mapping) => mapping.decode(&actual, answer).map_err(GatewayIssue::from),
+            None => Ok(answer),
+        }
+    }
+}
 impl ModelGateway for LocalGateway {
     fn generate<'a>(
         &'a self,
@@ -130,26 +157,31 @@ impl ModelGateway for LocalGateway {
         cancel: watch::Receiver<bool>,
     ) -> ModelFuture<'a> {
         Box::pin(async move {
-            if request.model_version != self.id {
-                return Err(GatewayFailure);
-            }
-            let mut request = request.clone();
-            request.model_version = self.alias.clone();
-            let projection =
-                llama_memory::Projection::for_request(&request).map_err(|_| GatewayFailure)?;
-            let wire = projection.as_ref().map_or(&request, |p| &p.request);
-            let result =
-                self.client
-                    .generate(wire, cancel)
-                    .await
-                    .and_then(|answer| match projection {
-                        Some(mapping) => mapping.decode(&request, answer),
-                        None => Ok(answer),
-                    });
-            result.map_err(|kind| {
-                eprintln!("Local model request failed ({kind:?})");
-                GatewayFailure
-            })
+            self.invoke(&self.client, request, cancel)
+                .await
+                .map_err(|_| GatewayFailure)
+        })
+    }
+    fn generate_observed<'a>(
+        &'a self,
+        request: &'a GenerateRequest,
+        cancel: watch::Receiver<bool>,
+    ) -> orange_agent_runtime::engine::ObservedModelFuture<'a> {
+        Box::pin(self.invoke(&self.client, request, cancel))
+    }
+    fn generate_verbatim_retry<'a>(
+        &'a self,
+        request: &'a GenerateRequest,
+        cancel: watch::Receiver<bool>,
+        source: &'a str,
+    ) -> orange_agent_runtime::engine::ObservedModelFuture<'a> {
+        Box::pin(async move {
+            let restricted = self
+                .client
+                .for_verbatim_retry(source)
+                .map_err(orange_protocol::model::GatewayIssue::from)?;
+            self.invoke(restricted.as_ref().unwrap_or(&self.client), request, cancel)
+                .await
         })
     }
 }
@@ -1036,6 +1068,25 @@ impl HostRegistry {
 }
 pub(super) struct GatewayRef<'a>(pub(super) &'a dyn ModelGateway);
 impl ModelGateway for GatewayRef<'_> {
+    fn observed_route(&self) -> Option<&orange_protocol::provider_route::ProviderRoute> {
+        self.0.observed_route()
+    }
+    fn generate_observed<'a>(
+        &'a self,
+        r: &'a GenerateRequest,
+        c: watch::Receiver<bool>,
+    ) -> orange_agent_runtime::engine::ObservedModelFuture<'a> {
+        self.0.generate_observed(r, c)
+    }
+    fn generate_verbatim_retry<'a>(
+        &'a self,
+        r: &'a GenerateRequest,
+        c: watch::Receiver<bool>,
+        source: &'a str,
+    ) -> orange_agent_runtime::engine::ObservedModelFuture<'a> {
+        self.0.generate_verbatim_retry(r, c, source)
+    }
+
     fn generate<'a>(&'a self, r: &'a GenerateRequest, c: watch::Receiver<bool>) -> ModelFuture<'a> {
         self.0.generate(r, c)
     }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
 import 'thread_choice.dart';
+import 'ordered_quote_dialog.dart';
 import 'run_input_panel.dart';
 import 'run_controls_panel.dart';
 import 'thread_commands.dart';
@@ -441,6 +442,45 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                           ),
                     child: const Text('开始会话'),
                   ),
+                  if (threadScope != null &&
+                      threadCommands is QuotationCommands)
+                    OutlinedButton(
+                      onPressed:
+                          busy ||
+                              controller.active ||
+                              controller.startUnconfirmed ||
+                              controller.model == null
+                          ? null
+                          : () async {
+                              final paths = await showDialog<List<String>>(
+                                context: context,
+                                builder: (_) => const OrderedQuoteDialog(),
+                              );
+                              if (!mounted ||
+                                  paths == null ||
+                                  !widget.workspaces.any(
+                                    (w) =>
+                                        w.workspaceId ==
+                                            threadScope.workspaceId &&
+                                        w.sessionToken ==
+                                            threadScope.sessionToken &&
+                                        w.permissionVersion ==
+                                            threadScope.permissionVersion &&
+                                        w.sessionAccess,
+                                  ))
+                                return;
+                              await controller.start(
+                                threadScope.workspaceId,
+                                prompt.text.trim().isEmpty
+                                    ? '按给定顺序逐字引用所选文件。'
+                                    : prompt.text,
+                                threadWorkspace: threadScope,
+                                thread: sameThread,
+                                quotedPaths: paths,
+                              );
+                            },
+                      child: const Text('逐字引用文件'),
+                    ),
                   if (controller.startUnconfirmed)
                     OutlinedButton(
                       onPressed: busy ? null : controller.retryStart,

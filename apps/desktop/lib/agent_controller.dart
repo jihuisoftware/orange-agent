@@ -576,6 +576,7 @@ class AgentController extends ChangeNotifier {
     String prompt,
     bool allowQuestions,
     api.HostWorkspaceRef? threadWorkspace,
+    List<String>? quotedPaths,
     String? thread,
     api.LocalSkillChoice? skill,
     api.CreationAccessView? creation,
@@ -897,6 +898,7 @@ class AgentController extends ChangeNotifier {
     String prompt, {
     bool allowQuestions = false,
     api.HostWorkspaceRef? threadWorkspace,
+    List<String>? quotedPaths,
     String? thread,
     api.LocalSkillChoice? skill,
     api.CreationAccessView? creation,
@@ -911,6 +913,13 @@ class AgentController extends ChangeNotifier {
         prompt.trim().isEmpty) {
       return;
     }
+    if (quotedPaths != null &&
+        (commands is! QuotationCommands ||
+            threadWorkspace == null ||
+            quotedPaths.isEmpty ||
+            quotedPaths.length > 4 ||
+            quotedPaths.toSet().length != quotedPaths.length))
+      return;
     if (threadWorkspace != null &&
         (commands is! ThreadCommands ||
             threadWorkspace.workspaceId != workspace ||
@@ -945,6 +954,9 @@ class AgentController extends ChangeNotifier {
     usesMemory = memory != null;
     _submission = (
       threadWorkspace: threadWorkspace,
+      quotedPaths: quotedPaths == null
+          ? null
+          : List<String>.unmodifiable(quotedPaths),
       thread: thread,
       skill: skill,
       memory: memory,
@@ -1007,6 +1019,14 @@ class AgentController extends ChangeNotifier {
           editing: submission.editing!,
           creation: submission.creation,
           allowQuestions: submission.allowQuestions,
+        );
+      } else if (submission.quotedPaths != null) {
+        created = await (commands as QuotationCommands).startQuotedRun(
+          submission.threadWorkspace!,
+          submission.thread,
+          submission.id,
+          submission.prompt,
+          submission.quotedPaths!,
         );
       } else if (submission.threadWorkspace != null) {
         created = await (commands as ThreadCommands).startThreadRun(
