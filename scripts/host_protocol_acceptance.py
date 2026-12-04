@@ -12,7 +12,7 @@ from pathlib import Path
 class HostCase:
     def __init__(self,invoke,config,path,write,*,reference=None,reference_sha=None,peer=None,queue_input=False):
         self.queue_input=queue_input
-        self.update_text="Continue the approved read of proof.txt. Use its exact file text in your final answer."
+        self.update_text="The preceding tool result contains the answer. Reply now with its exact text. Do not call any more tools."
         self.peer=peer
         self.reference=reference;self.reference_sha=reference_sha;self.rig_projected=False
         self.invoke=invoke;self.config=config;self.path=path;self.write=write
