@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from urllib.parse import unquote,urlsplit
 
+from provider_rate_fixture import price as seed_price,digest
 from owned_postgres import database
 from platform_package_smoke import listening
 from verified_platform_archive import unpack_archive
@@ -43,19 +44,10 @@ def main():
                 ORANGE_USER_CONFIG_FILE=str(environment/"identity/user-config.json"),ORANGE_USER_BIND="127.0.0.1:0",ORANGE_METRICS_BIND="127.0.0.1:0")
         with listening(original/"bin/orange-user-api",api_env("prior"),"User API"):
             assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="104"
-        owner,actor,node,profile,meter,price=[uuid.uuid4().hex for _ in range(6)]
-        model=uuid.uuid4().hex
-        digest=lambda t:hashlib.sha256(t.encode()).hexdigest()
+        owner,actor=uuid.uuid4().hex,uuid.uuid4().hex
         sql(f"""INSERT INTO owners(owner_id) VALUES('{owner}');
-        INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('{actor}','owned-supplier-fixture','{actor}','{owner}');
-        INSERT INTO nodes(node_id,owner_id,environment,region_id,state) VALUES('{node}','{owner}','dev','local-test','offline');
-        INSERT INTO model_legacy_profile_pins(execution_profile_id,model_version_id,model_sha256,execution_profile_digest)
-        VALUES('{profile}','{model}','{digest(model)}','{digest(profile)}');
-        INSERT INTO reviewed_execution_profiles(execution_profile_id,model_version_id,model_sha256,execution_profile_digest)
-        SELECT execution_profile_id,model_version_id,model_sha256,execution_profile_digest FROM model_legacy_profile_pins WHERE execution_profile_id='{profile}';
-        INSERT INTO trusted_meter_profiles(profile_digest,descriptor) VALUES('{digest(meter)}','{{}}');
-        INSERT INTO text_prices(price_version,node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,fee_bps)
-        VALUES('{price}','{node}','{profile}','{digest(meter)}',2000,6000,128,2000);""")
+        INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('{actor}','owned-supplier-fixture','{actor}','{owner}');""")
+        node,profile,price,_=seed_price(sql,owner)
         original_terms=sql(f"SELECT to_jsonb(p)::text FROM text_prices p WHERE price_version='{price}'")
         sql("CREATE TABLE provider_rate_revisions(prior integer);INSERT INTO provider_rate_revisions VALUES(104)")
         sql("BEGIN;\n"+migration.read_text()+"\nCOMMIT;",True)
