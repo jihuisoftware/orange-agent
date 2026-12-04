@@ -829,8 +829,37 @@ void main() {
         expect(held.phase, 'paused');
         expect(held.invocations, 1);
         expect(held.pending, hasLength(1));
+        stage = 'review-paused-tool-selection';
+        final panelController = tester
+            .widget<AgentPanel>(find.byType(AgentPanel))
+            .controller;
+        await until(
+          tester,
+          () =>
+              !panelController.busy &&
+              panelController.view?.runId == pausedRun &&
+              panelController.view?.phase == 'paused',
+          handle: host.handle,
+        );
+        if (find.widgetWithText(TextButton, '核对运行控制').evaluate().isEmpty) {
+          await tester.ensureVisible(controls);
+          await tester.tap(controls);
+          await tester.pumpAndSettle();
+        }
         for (final label in ['读取文件', '列举目录', '搜索文件名', '搜索文本']) {
           final chip = find.widgetWithText(FilterChip, label);
+          await until(
+            tester,
+            () =>
+                chip.evaluate().length == 1 &&
+                tester.widget<FilterChip>(chip).onSelected != null,
+            handle: host.handle,
+          );
+          expect(
+            tester.widget<FilterChip>(chip).selected,
+            isTrue,
+            reason: 'owner sees the original selected tool',
+          );
           await tester.ensureVisible(chip);
           await tester.tap(chip);
           await tester.pumpAndSettle();
