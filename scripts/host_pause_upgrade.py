@@ -29,7 +29,10 @@ def exercise(old,new,state,cfg,run,query,db,schema_after):
     host(new,hold,"storage_unavailable",config={**cfg,"journal":str(broken)})
     assert facts(broken)==observed and query(broken,"SELECT old_value FROM agent_pause_receipts")==[(8,)]
     paused=host(new,hold)["receipt"]
-    assert paused["state"]=="paused" and host(new,hold)["receipt"]==paused
+    initial=query(db,"SELECT count(*) FROM events WHERE kind='run.pause_paused'")[0][0]
+    assert initial==1 and paused["state"]=="paused" and host(new,hold)["receipt"]==paused
+    duplicate=query(db,"SELECT count(*) FROM events WHERE kind='run.pause_paused'")[0][0]-initial
+    assert duplicate==0
     current=facts(db)
     assert current[0]==[(schema_after,)] and host(new,dict(type="active_pause",target=target))["receipt"]==paused
     assert host(new,dict(type="run_control",target=target))["snapshot"]["phase"]=="paused"
@@ -41,5 +44,5 @@ def exercise(old,new,state,cfg,run,query,db,schema_after):
     assert host(new,{**b,"type":"pause_status"})["receipt"]["state"]=="ended"
     assert host(new,dict(type="read_tool_view",target=target))["view"]["tools"]==[] and host(new,dict(type="active_pause",target=target))["receipt"] is None
     assert query(db,"SELECT (SELECT count(*) FROM runtime_invocations),(SELECT count(*) FROM operations)")==[(0,0)]
-    return dict(schema_before=44,schema_after=schema_after,retained_tool_view=True,old_reader_refused=True,rollback=True,duplicate_pause_events=0,
+    return dict(schema_before=44,schema_after=schema_after,retained_tool_view=True,old_reader_refused=True,rollback=True,duplicate_pause_events=duplicate,
                 stale_resume_released_new_pause=False,closed_epoch_preserved=True,model_calls=0,tool_effects=0)

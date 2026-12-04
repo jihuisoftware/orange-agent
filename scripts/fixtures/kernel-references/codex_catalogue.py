@@ -12,6 +12,9 @@ def main():
     directory=Path("/tmp/orange-workspace")
     directory.mkdir(mode=0o700)
     (directory/"proof.txt").write_text("explicitly selected reference fixture")
+    def workspace_files():
+        return {p.relative_to(directory).as_posix():p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+    initial_workspace=workspace_files()
     observed=[]
     live=os.environ.get("ORANGE_REFERENCE_PROFILE")=="live-orange"
     transfer={}
@@ -142,8 +145,9 @@ def main():
             if live:
                 assert done["params"]["turn"]["status"]=="completed" and len(observed)==2 and transfer["sidecar_text"]==transfer["final"]
                 assert methods.count("item/tool/call")==1
+                assert workspace_files()==initial_workspace
                 upstream("sidecar_completed",provider_requests=2,reviewed_tool_calls=1,final_text_matched=True,catalogue=observed[0]["tools"],
-                         sidecar_filesystem_effects=0)
+                         reference_workspace_unchanged=True,orange_workspace_mounted=False)
                 return
             assert done["params"]["turn"]["status"]=="failed" and len(observed)==1 and observed[0]["model"]=="orange-local-fixture"
             tools=observed[0]["tools"]

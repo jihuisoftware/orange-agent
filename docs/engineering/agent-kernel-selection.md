@@ -23,3 +23,5 @@ Codex 发行版有独立的源码标签。调研快照构建所需的 Chromium �
 本机进程故障试验填满子进程输出管道，等待独立 SQLite 连接观察到提交，再实际终止 CLI。线程创建、运行启动和取消分别丢失一次回执。同一请求重试找回原线程和 Run，取消事件只有一条。内容变化的重试返回冲突。重新连接可重读同一事件页，未来事件保留原名称、标为未知。读请求保持原宿主代次，旧版本写命令在执行前被拒绝。
 
 复验入口为 `scripts/check-agent-host-protocol.py`、`scripts/check-agent-host-transport-loss.py`、`scripts/check-rig-kernel-reference.py` 和 `scripts/check-codex-kernel-reference.py`。固定输入见 [对照版本](../../config/reference-kernel-profiles.lock.json)。
+
+对照容器仅接收固定发行包、测试程序和本次批准的工具结果。Orange 工作区没有挂载到对照容器。后续验收比较容器内测试工作区的文件清单与内容，单列这些文件是否保持原样。Codex 自身在临时容器内生成的会话文件属于进程状态，未做全文件系统写入审计。

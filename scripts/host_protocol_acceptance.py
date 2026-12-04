@@ -104,8 +104,11 @@ class HostCase:
             reads=self.counters()
             assert self.send("active_pause",target=self.primary)["receipt"]==receipt and self.send("status",target=self.primary)["phase"]=="paused"
             assert self.counters()==reads
+            prior_control=self.send("run_control",target=self.primary)["snapshot"]
             view=self.invoke("step")
+            current_control=self.send("run_control",target=self.primary)["snapshot"]
             assert view["phase"]=="paused" and self.counters()[1:]==reads[1:]
+            assert prior_control["model_invocations"]==current_control["model_invocations"] and prior_control["steps"]==current_control["steps"]
             assert self.send("resume_run",**key)["receipt"]["state"]=="resumed"
             later=dict(target=self.primary,pause_id="new-pause")
             assert self.send("pause_run",**later)["receipt"]["state"]=="paused"
@@ -113,7 +116,7 @@ class HostCase:
             assert self.send("active_pause",target=self.primary)["receipt"]["pause_id"]==later["pause_id"]
             assert self.send("resume_run",**later)["receipt"]["state"]=="resumed"
             assert self.send("active_pause",target=self.primary)["receipt"] is None
-            self.pause_proof=dict(approved_tool_waited=True,new_effects_while_paused=0,new_model_calls_while_paused=0,replayed_resume_kept_later_pause=True)
+            self.pause_proof=dict(approved_tool_waited=True,new_effects_while_paused=0,new_model_calls_while_paused=current_control["model_invocations"]-prior_control["model_invocations"],replayed_resume_kept_later_pause=True)
     def deliver_committed_result(self):
         if not self.binding or self.peer.result_sent:return
         with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:

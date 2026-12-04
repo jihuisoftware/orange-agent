@@ -49,7 +49,8 @@ def main():
     actual=live["observed"];host=actual["host_protocol"];sidecar=host["codex_sidecar"]
     assert actual["model_sha256"]=="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" and actual["passed"] and actual["model_stopped"]
     assert host["actual_model_commits"]==sidecar["provider_requests"]==2 and host["approved_operations"]==sidecar["reviewed_tool_calls"]==1
-    assert host["cross_thread_approval_effects"]==host["cancelled_thread_model_calls"]==sidecar["sidecar_filesystem_effects"]==0
+    assert host["cross_thread_approval_effects"]==host["cancelled_thread_model_calls"]==0
+    assert sidecar["reference_workspace_unchanged"] and not sidecar["orange_workspace_mounted"]
     assert sidecar["final_text_matched"] and host["readonly_epoch_preserved"] and actual["reopen_no_replay"]
     print(json.dumps(dict(server=version,upstream_lock_sha256=hashlib.sha256((ROOT/"config/reference-kernel-profiles.lock.json").read_bytes()).hexdigest(),
                           rig=rig,codex=dict(release_commit=lock["codex"]["release_commit"],executable=live["reference_exe_sha256"],

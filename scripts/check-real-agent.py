@@ -46,7 +46,10 @@ parser.add_argument('--reference-docker-context',default='colima-orange-agent')
 parser.add_argument('--host-queued-input',action='store_true',help='Queue an actual user update after model proposal and before approval')
 parser.add_argument('--host-tool-view',action='store_true',help='Change the next-step model catalogue after a real tool proposal')
 parser.add_argument('--host-pause',action='store_true')
+parser.add_argument('--loop-matrix',action='store_true',help='Run additional local tasks against the same 0.5B model')
 args=parser.parse_args()
+if args.loop_matrix and not (args.host_protocol and args.host_pause and args.host_tool_view and args.host_queued_input):
+    parser.error('The repeated loop suite includes all scoped Host controls')
 if args.host_pause and (not args.host_protocol or args.reference_rig_binary or args.reference_codex_volume):
     parser.error('Pause acceptance requires an independent Host scenario')
 if args.host_tool_view and (not args.host_protocol or args.reference_rig_binary or args.reference_codex_volume):
@@ -459,6 +462,9 @@ def main(stack):
                 if restored!=view or again!=view or before!=after or before['committed_results']<1:raise RuntimeError('Completed recovery changed effects or lost committed evidence')
                 result.update(before);result['preapproval_rejected']=True;result['reopen_no_replay']=True
                 if host_case:result["host_protocol"]=host_case.finish()
+                if args.loop_matrix:
+                    from loop_model_tasks import exercise
+                    result["loop_matrix"]=exercise(config,write,path,invoke,target/"debug/examples/local-agent",Path(config["workspace"]))
                 if args.checkpoint_fork:
                     from checkpoint_fork_acceptance import verify_fork
                     result['checkpoint_fork']=verify_fork(invoke,write,path,config,unapproved,anchor,sentinel,seen)

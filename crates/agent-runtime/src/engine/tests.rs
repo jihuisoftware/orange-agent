@@ -1971,3 +1971,5 @@ async fn create_agent_schema_five_migration_never_upgrades_existing_run() {
             .any(|t| t.name == "write_file")
     );
 }
+
+mod loop_matrix;
