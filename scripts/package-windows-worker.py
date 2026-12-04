@@ -128,6 +128,8 @@ def main():
                 payload.update({"README.md":source("distribution/windows-worker/README.md"),
                                 "docs/nvidia-inventory.md":source("docs/worker/nvidia-inventory.md"),
                                 "Test-WorkerInventory.ps1":source("distribution/windows-worker/Test-WorkerInventory.ps1")})
+                for name in ("local-gpu-topology.v1.json","local-gpu-rank-assessment.v1.json","local-gpu-group-reservation.v1.json"):
+                    payload["gpu-groups/"+name]=source("contracts/json-schema/"+name)
                 for name in ("README.md","wsl.conf","oci-base.json","prepare-inference-policy.py","inspect-target.py"):
                     payload["isolation/"+name]=source("distribution/windows-worker/isolation/"+name)
                 payload["isolation/release.json"]=source("config/worker-isolation-release.v1.json")
@@ -152,7 +154,7 @@ def main():
                 if manifest["sha256"]["isolation/orange-isolation-probe"]!=release["linux_probe_sha256"] or manifest["sha256"]["isolation/oci-base.json"]!=release["oci_policy_sha256"]:
                     raise ValueError("Packaged probe and policy differ from the diagnostic release")
                 manifest.update(wasm_enabled=release["wasm_enabled"],isolation_report_version=release["observation_version"],
-                                gpu_supply_from_diagnostic=release["supply_authorized_by_report"])
+                                gpu_supply_from_diagnostic=release["supply_authorized_by_report"],gpu_group_inspection_version=1,gpu_group_execution_certified=False)
             payload["manifest.json"]=(json.dumps(manifest,sort_keys=True,indent=2)+"\n").encode()
             output=scratch/f"worker-{n}.zip"
             with zipfile.ZipFile(output,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as bundle:

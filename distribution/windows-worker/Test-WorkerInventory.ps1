@@ -11,7 +11,13 @@ param(
     [Parameter(ParameterSetName='Observe')]
     [UInt64]$RequiredSingleGpuMemoryBytes = 0,
     [Parameter(ParameterSetName='Policy', Mandatory=$true)]
-    [switch]$CheckIsolationFiles
+    [switch]$CheckIsolationFiles,
+    [Parameter(ParameterSetName='GroupFiles', Mandatory=$true)]
+    [switch]$CheckGroupFiles,
+    [Parameter(ParameterSetName='Topology', Mandatory=$true)]
+    [string[]]$GroupGpuUuid,
+    [Parameter(ParameterSetName='RankAssessment', Mandatory=$true)]
+    [string]$AssessGroupFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -64,6 +70,63 @@ function Get-IsolationFiles([object]$Manifest) {
     }
 }
 
+function Get-GroupFiles($Root,$Manifest) {
+    $names = [ordered]@{
+        'local-gpu-topology.v1.json'='urn:orange:local-gpu-topology:v1'
+        'local-gpu-rank-assessment.v1.json'='urn:orange:local-gpu-rank-assessment:v1'
+        'local-gpu-group-reservation.v1.json'='urn:orange:local-gpu-group-reservation:v1'
+    }
+    if (($Manifest.gpu_group_inspection_version -isnot [Int32] -and $Manifest.gpu_group_inspection_version -isnot [Int64]) -or $Manifest.gpu_group_inspection_version -ne 1 -or $Manifest.gpu_group_execution_certified -isnot [bool] -or $Manifest.gpu_group_execution_certified) {
+        throw 'Unrecognized group inspection contract.'
+    }
+    $hashes = [ordered]@{}
+    foreach ($name in $names.Keys) {
+        $member = "gpu-groups/$name"
+        $file = Get-Item -LiteralPath (Join-Path $Root $member) -ErrorAction Stop
+        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -gt 131072) { throw 'Invalid group contract file.' }
+        $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+        if ($actual -cne $Manifest.sha256.$member) { throw 'Group contract SHA-256 mismatch.' }
+        $contract = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($contract.'$id' -cne $names[$name]) { throw 'Unexpected group contract identifier.' }
+        $hashes[$member] = $actual
+    }
+    return $hashes
+}
+function Get-GroupMemberList([string[]]$Members) {
+    if ($Members.Count -notin @(2,4)) { throw 'Select two or four different physical GPU UUIDs.' }
+    $seen = @{}
+    foreach ($id in $Members) {
+        if ($id -cnotmatch '^GPU-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or $id -ceq 'GPU-00000000-0000-0000-0000-000000000000' -or $seen.ContainsKey($id)) {
+            throw 'Invalid or repeated physical GPU UUID.'
+        }
+        $seen[$id]=$true
+    }
+    return $Members
+}
+function Read-GroupRequirements([string]$InputFile) {
+    if ($InputFile.StartsWith('\\') -or $InputFile.StartsWith('//') -or $InputFile.Contains('::')) { throw 'Expected a local filesystem path.' }
+    $file = Get-Item -LiteralPath $InputFile -ErrorAction Stop
+    if ($file.PSProvider.Name -cne 'FileSystem') { throw 'Expected filesystem input.' }
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -lt 2 -or $file.Length -gt 8192) { throw 'Expected a small local group requirements JSON file.' }
+    $stream = [IO.File]::OpenRead($file.FullName)
+    try {
+        $buffer = New-Object byte[] 8193
+        $length = 0
+        while ($length -lt $buffer.Length) {
+            $n = $stream.Read($buffer,$length,$buffer.Length-$length)
+            if ($n -eq 0) { break }
+            $length += $n
+        }
+        if ($length -gt 8192 -or $length -lt 2) { throw 'Group requirements exceed the wire limit.' }
+        return [Text.UTF8Encoding]::new($false,$true).GetString($buffer,0,$length)
+    } finally { $stream.Dispose() }
+}
+if ($CheckGroupFiles) {
+    $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'manifest.json') -Raw | ConvertFrom-Json
+    $hashes = Get-GroupFiles $PSScriptRoot $manifest
+    [ordered]@{evidence_version=1;source=$manifest.source;verified_contracts=$hashes;windows_runtime_verified=$false;group_execution_certified=$false} | ConvertTo-Json -Depth 5
+    exit 0
+}
 if (-not $CheckIsolationFiles -and [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'Windows x64 is required for this target-machine check.'
 }
@@ -94,6 +157,35 @@ if (@(Get-ChildItem -LiteralPath $bin -Filter '*.dll' -File).Count -ne $expected
     throw 'Unexpected DLL in the executable directory.'
 }
 
+if ($PSCmdlet.ParameterSetName -in @('Topology','RankAssessment')) {
+    if (Get-Variable PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue) { $PSNativeCommandUseErrorActionPreference = $false }
+    $null = Get-GroupFiles $PSScriptRoot $manifest
+    if ($PSCmdlet.ParameterSetName -eq 'Topology') {
+        $members = @(Get-GroupMemberList $GroupGpuUuid)
+        $output = & $exe probe-gpu-topology @members
+        $status = $LASTEXITCODE
+    } else {
+        $requirements = Read-GroupRequirements $AssessGroupFile
+        $previousEncoding = $OutputEncoding
+        try {
+            $OutputEncoding = [Text.UTF8Encoding]::new($false)
+            $output = $requirements | & $exe assess-gpu-group
+            $status = $LASTEXITCODE
+        } finally { $OutputEncoding = $previousEncoding }
+    }
+    if ($status -notin @(0,2)) { throw 'Worker rejected the group input or could not produce an observation.' }
+    $result = ($output -join [Environment]::NewLine) | ConvertFrom-Json
+    if ($result.version -ne 1) { throw 'Unrecognized group observation version.' }
+    if ($PSCmdlet.ParameterSetName -eq 'Topology') {
+        if (($status -eq 0) -ne ($result.status -ceq 'observed')) { throw 'Contradictory topology status.' }
+        if ($status -eq 0) {
+            $ids = @($result.topology.cards | ForEach-Object { $_.uuid })
+            if ($ids.Count -ne $members.Count -or @(Compare-Object $members $ids -CaseSensitive).Count -ne 0) { throw 'Reported members differ from the selected GPU UUIDs.' }
+        } elseif ($null -ne $result.topology) { throw 'An unavailable probe cannot return a partial group.' }
+    } elseif (($status -eq 0) -ne ($result.decision -ceq 'fits')) { throw 'Contradictory rank assessment status.' }
+    [ordered]@{evidence_version=1;source=$manifest.source;observed_utc=[DateTime]::UtcNow.ToString('o');result=$result;group_execution_certified=$false;models_launched=0} | ConvertTo-Json -Depth 12
+    exit $status
+}
 function ConvertTo-ObservedBytes($Value, [UInt64]$Unit) {
     if ($null -eq $Value) { return $null }
     [UInt64]$quantity = 0
