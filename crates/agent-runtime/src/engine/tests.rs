@@ -1137,51 +1137,55 @@ async fn user_question_prior_answer_cannot_answer_a_new_question() {
 }
 #[tokio::test]
 async fn user_question_expired_or_cancelled_signal_never_accepts_answer() {
-    for expire in [false, true] {
-        let mut f = Fixture::new();
-        if expire {
-            f.config.deadline_unix = now().expect("clock") + 2;
-        }
-        let mut j = f.open();
-        start_interactive(&f, &mut j);
-        let model = ScriptedModel::new(vec![question_response()]);
-        let (tx, rx) = watch::channel(false);
-        let pending = f
-            .advance(&mut j, &model, rx.clone())
-            .await
-            .expect("question");
-        let answer = user_answer(&pending, "note.txt");
-        if expire {
-            while now().expect("clock") < f.config.deadline_unix {
-                tokio::time::sleep(Duration::from_millis(20)).await;
+    let initial = now().expect("actual initial epoch");
+    TEST_WALL_SECONDS
+        .scope(std::cell::Cell::new(initial), async {
+            for expire in [false, true] {
+                let mut f = Fixture::new();
+                if expire {
+                    f.config.deadline_unix = now().expect("clock") + 2;
+                }
+                let mut j = f.open();
+                start_interactive(&f, &mut j);
+                let model = ScriptedModel::new(vec![question_response()]);
+                let (tx, rx) = watch::channel(false);
+                let pending = f
+                    .advance(&mut j, &model, rx.clone())
+                    .await
+                    .expect("question");
+                let answer = user_answer(&pending, "note.txt");
+                if expire {
+                    // Move this task to the exact stored deadline only after the durable question exists.
+                    TEST_WALL_SECONDS.with(|clock| clock.set(f.config.deadline_unix));
+                } else {
+                    tx.send(true).expect("cancel signal");
+                }
+                let stopped = j
+                    .answer_agent_question("alice", "run-1", &answer, &f.grant, rx)
+                    .await
+                    .expect("bounded termination");
+                assert_eq!(
+                    stopped.phase,
+                    if expire {
+                        Phase::Limited
+                    } else {
+                        Phase::Cancelled
+                    }
+                );
+                assert!(stopped.user_question.is_none());
+                let accepted: i64 = j
+                    .connection
+                    .query_row(
+                        "SELECT count(*) FROM runtime_questions WHERE state='answered'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .expect("no reply");
+                assert_eq!(accepted, 0);
+                assert_eq!(model.calls.load(Ordering::SeqCst), 1);
             }
-        } else {
-            tx.send(true).expect("cancel signal");
-        }
-        let stopped = j
-            .answer_agent_question("alice", "run-1", &answer, &f.grant, rx)
-            .await
-            .expect("bounded termination");
-        assert_eq!(
-            stopped.phase,
-            if expire {
-                Phase::Limited
-            } else {
-                Phase::Cancelled
-            }
-        );
-        assert!(stopped.user_question.is_none());
-        let accepted: i64 = j
-            .connection
-            .query_row(
-                "SELECT count(*) FROM runtime_questions WHERE state='answered'",
-                [],
-                |r| r.get(0),
-            )
-            .expect("no reply");
-        assert_eq!(accepted, 0);
-        assert_eq!(model.calls.load(Ordering::SeqCst), 1);
-    }
+        })
+        .await;
 }
 
 #[tokio::test]
