@@ -89,10 +89,22 @@ mod tests {
     use super::*;
     #[test]
     fn each_supported_reference_keeps_its_own_limits_and_template_provenance() {
+        let pins: serde_json::Value =
+            serde_json::from_str(include_str!("../capability-pins/bundled.v1.json"))
+                .expect("client pins");
+        assert_eq!(pins["schema_version"], 1);
         let mut seen = std::collections::HashSet::new();
         for model in manifest::bundled().expect("locked models") {
             let r = bundled(&model.receipt().manifest.model_version).expect("known capability");
             assert!(seen.insert(r.capability_sha256.clone()));
+            assert_eq!(
+                pins["models"][&r.descriptor.model_version]["manifest_sha256"],
+                r.descriptor.manifest_sha256
+            );
+            assert_eq!(
+                pins["models"][&r.descriptor.model_version]["capability_sha256"],
+                r.capability_sha256
+            );
             assert_eq!(
                 r.capability_sha256,
                 orange_protocol::request_digest("orange.model-capabilities.v1", &r.descriptor)
@@ -132,6 +144,10 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 4);
+        assert_eq!(
+            pins["models"].as_object().expect("pinned versions").len(),
+            seen.len()
+        );
         assert!(matches!(
             bundled("unregistered"),
             Err(ManifestError::NotFound)
