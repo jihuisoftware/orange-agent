@@ -135,6 +135,11 @@ fn status(error: SessionError) -> Status {
             Status::unauthenticated("device credential or owner unavailable")
         }
         SessionError::Stale => Status::failed_precondition("control session superseded or expired"),
+        SessionError::Database(ref e)
+            if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA105") =>
+        {
+            Status::failed_precondition("offer below supplier minimum")
+        }
         SessionError::Database(_) => Status::unavailable("authoritative store unavailable"),
     }
 }

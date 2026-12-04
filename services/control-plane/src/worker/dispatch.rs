@@ -10,7 +10,7 @@ const ELIGIBILITY: &str = " WHERE p.target_node_id=$1 AND j.execution_state='que
     AND p.job_deadline>clock_timestamp()+interval '11 seconds'
     AND NOT EXISTS(SELECT 1 FROM quote_metering qm JOIN text_prices tp ON tp.price_version=qm.price_version
         JOIN trusted_meter_profiles mp ON mp.profile_digest=qm.meter_profile_digest WHERE qm.quote_id=j.quote_id
-        AND (NOT tp.enabled OR NOT mp.enabled OR qm.price_version<>q.price_version OR tp.execution_profile_id<>p.execution_profile_id
+        AND (NOT provider_rate_allows(tp.node_id,tp.execution_profile_id,'text',qm.input_price,qm.output_price,qm.fee_bps) OR NOT tp.enabled OR NOT mp.enabled OR qm.price_version<>q.price_version OR tp.execution_profile_id<>p.execution_profile_id
         OR tp.node_id<>p.target_node_id OR qm.provider_owner_id<>(SELECT owner_id FROM nodes WHERE node_id=p.target_node_id)
         OR mp.descriptor->>'execution_digest'<>r.execution_profile_digest))
     AND ((j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND ";
@@ -33,7 +33,7 @@ const CURRENT_TEXT_INPUT: &str = "EXISTS(
               AND resource.acl_version=i.acl_version)))) ";
 const AUDIO: &str = " OR (j.purpose='transcription' AND j.input_required
     AND NOT EXISTS(SELECT 1 FROM transcription_quote_terms qt JOIN transcription_prices pr USING(price_version)
-        WHERE qt.quote_id=j.quote_id AND NOT pr.enabled)
+        WHERE qt.quote_id=j.quote_id AND (NOT pr.enabled OR NOT provider_rate_allows(pr.node_id,pr.execution_profile_id,'transcription',qt.price_per_minute,0,qt.fee_bps)))
     AND EXISTS(SELECT 1 FROM transcription_input_candidates c WHERE c.owner_id=j.owner_id AND c.invocation_id=j.invocation_id
         AND c.root_budget_id=j.root_budget_id AND c.author_id=j.submitting_user_id AND c.node_id=p.target_node_id
         AND c.execution_profile_id=p.execution_profile_id AND c.projection_digest=q.projection_digest

@@ -38,6 +38,14 @@ pub fn build_router(
     let connectors = crate::auth::routes::hosted_connector_router(identity.clone(), store.clone());
     Router::new()
         .route(
+            "/api/v1/owners/{owner}/worker-offers/{kind}",
+            get(provider_offers),
+        )
+        .route(
+            "/api/v1/owners/{owner}/worker-offers/{kind}/{price}/minimum-net-rates",
+            axum::routing::put(set_provider_floor),
+        )
+        .route(
             "/api/v1/owners/{owner}/quotes/{quote}/funding",
             get(quote_funding),
         )
@@ -298,6 +306,57 @@ async fn audio_measurement(
 }
 struct Error(StatusCode, &'static str);
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderOfferPage {
+    after: Option<String>,
+    limit: Option<u16>,
+}
+async fn provider_offers(
+    State(api): State<Api>,
+    Path((owner, kind)): Path<(String, String)>,
+    headers: HeaderMap,
+    options: Result<Query<ProviderOfferPage>, axum::extract::rejection::QueryRejection>,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    let Query(q) = options.map_err(|_| ArtifactError::Invalid)?;
+    Ok(private(
+        Json(
+            api.store
+                .provider_offers(&actor, &owner, &kind, q.after, q.limit.unwrap_or(24))
+                .await?,
+        )
+        .into_response(),
+    ))
+}
+async fn set_provider_floor(
+    State(api): State<Api>,
+    Path((owner, kind, price)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+    body: Result<
+        Json<orange_protocol::provider_rates::SetMinimumNetRates>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, true).await?;
+    if query.is_some() || headers.get_all("idempotency-key").iter().count() != 1 {
+        return Err(ArtifactError::Invalid.into());
+    }
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .ok_or(ArtifactError::Invalid)?;
+    let Json(req) = body.map_err(|_| ArtifactError::Invalid)?;
+    Ok(private(
+        Json(
+            api.store
+                .set_provider_floor(&actor, &owner, &kind, &price, key, req)
+                .await?,
+        )
+        .into_response(),
+    ))
+}
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum FundingDetail {
     FeeSplit,
@@ -452,6 +511,11 @@ impl From<ArtifactError> for Error {
             ArtifactError::OpenJobLimit => Self(StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT"),
             ArtifactError::BudgetClosing => Self(StatusCode::CONFLICT, "BUDGET_CLOSING"),
             ArtifactError::Budget => Self(StatusCode::CONFLICT, "BUDGET_EXCEEDED"),
+            ArtifactError::Database(ref e)
+                if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA105") =>
+            {
+                Self(StatusCode::CONFLICT, "PROVIDER_MINIMUM_RATE")
+            }
             ArtifactError::Database(ref e)
                 if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA086") =>
             {
@@ -855,6 +919,11 @@ async fn submit_job(
                 Error(StatusCode::CONFLICT, "QUOTE_MODALITY_MISMATCH")
             }
             crate::store::StoreError::NotFound => Error(StatusCode::NOT_FOUND, "NOT_FOUND"),
+            crate::store::StoreError::Database(ref e)
+                if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA105") =>
+            {
+                Error(StatusCode::CONFLICT, "PROVIDER_MINIMUM_RATE")
+            }
             crate::store::StoreError::Database(_) | crate::store::StoreError::Migration(_) => {
                 Error(StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE")
             }

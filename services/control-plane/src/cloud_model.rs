@@ -134,7 +134,7 @@ pub(crate) async fn register(
     }
     let reviewed=sqlx::query("SELECT p.price_version,e.model_sha256 FROM text_prices p JOIN reviewed_execution_profiles e USING(execution_profile_id)
         JOIN trusted_meter_profiles m ON p.meter_profile_digest=m.profile_digest WHERE p.price_version=$1 AND p.enabled AND e.enabled
-        AND m.enabled AND p.admission='development_only' AND e.model_version_id=$2 AND p.output_limit>=$3 FOR SHARE OF p,e,m")
+        AND m.enabled AND p.admission='development_only' AND provider_rate_allows(p.node_id,p.execution_profile_id,'text',p.input_price,p.output_price,p.fee_bps) AND e.model_version_id=$2 AND p.output_limit>=$3 FOR SHARE OF p,e,m")
         .bind(&s.price_version).bind(&s.model_version).bind(i64::from(s.output_limit)).fetch_optional(&mut **tx).await?;
     let reviewed = reviewed.ok_or(StoreError::NotFound)?;
     if s.provider_route.is_some() {

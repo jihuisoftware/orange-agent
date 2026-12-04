@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange trusted text pricing API",
-    "version": "0.1.3",
+    "version": "0.2.0",
     "description": "Current user session, current content and root budget grants. Server-owned fixed-model input counts; caller cannot supply unit prices or usage. Development-only admissions; no public price mutation/payment endpoint."
   },
   "paths": {
@@ -423,6 +423,179 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/owners/{owner}/worker-offers/{kind}": {
+      "get": {
+        "operationId": "listSupplierOffers",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "text",
+                "transcription"
+              ]
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scoped node offers, including older prices and the currently selected minimum rates.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOfferPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid page or actor scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/owners/{owner}/worker-offers/{kind}/{price}/minimum-net-rates": {
+      "put": {
+        "operationId": "setSupplierMinimumNetRates",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "text",
+                "transcription"
+              ]
+            }
+          },
+          {
+            "name": "price",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMinimumNetRates"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Applied revision, with the selected price compared to those exact rates.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOffer"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision or changed request contents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Current supplier authority required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -1070,6 +1243,159 @@
           },
           "terms": {
             "$ref": "#/components/schemas/QuoteCostItems"
+          }
+        }
+      },
+      "MinimumNetRates": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "modality",
+              "input_per_1000",
+              "output_per_1000"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "modality": {
+                "const": "text"
+              },
+              "input_per_1000": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              "output_per_1000": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "modality",
+              "per_minute"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "modality": {
+                "const": "transcription"
+              },
+              "per_minute": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              }
+            }
+          }
+        ]
+      },
+      "SetMinimumNetRates": {
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "minimum"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/MinimumNetRates"
+          }
+        }
+      },
+      "ProviderOffer": {
+        "type": "object",
+        "required": [
+          "owner_id",
+          "node_id",
+          "model_version",
+          "execution_profile_id",
+          "price_version",
+          "revision",
+          "fee_bps",
+          "gross",
+          "minimum",
+          "price_enabled",
+          "meets_minimum"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "model_version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "execution_profile_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "price_version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "fee_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "gross": {
+            "$ref": "#/components/schemas/MinimumNetRates"
+          },
+          "minimum": {
+            "$ref": "#/components/schemas/MinimumNetRates"
+          },
+          "price_enabled": {
+            "type": "boolean"
+          },
+          "meets_minimum": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ProviderOfferPage": {
+        "type": "object",
+        "required": [
+          "owner_id",
+          "items",
+          "next_cursor"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "#/components/schemas/ProviderOffer"
+            }
+          },
+          "next_cursor": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       }

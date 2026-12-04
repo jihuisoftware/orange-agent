@@ -10,6 +10,8 @@ mod browser_cases;
 mod cancel_real;
 #[path = "cleanup_real.rs"]
 mod cleanup_real;
+#[path = "provider_floors.rs"]
+mod provider_floors;
 struct Case {
     f: InputFixture,
     meter: TrustedMeter,

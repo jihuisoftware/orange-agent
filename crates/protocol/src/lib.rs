@@ -19,6 +19,7 @@ pub mod model_versions;
 pub mod node_control;
 pub mod personal_keys;
 pub mod pricing;
+pub mod provider_rates;
 pub mod provider_route;
 pub mod questions;
 pub mod schedule_calendar;

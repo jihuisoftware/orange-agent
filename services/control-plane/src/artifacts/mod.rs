@@ -20,6 +20,7 @@ mod job_events;
 mod maintenance;
 mod outputs;
 mod pricing;
+mod provider_rates;
 mod quarantine;
 mod quote_cost_items;
 mod quote_funding;

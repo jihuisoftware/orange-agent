@@ -72,7 +72,7 @@ async fn price(
     version: Option<&str>,
 ) -> Result<Option<sqlx::postgres::PgRow>, ArtifactError> {
     Ok(sqlx::query("SELECT p.* FROM transcription_prices p JOIN wallets w ON w.owner_id=$3
-        WHERE p.node_id=$1 AND p.execution_profile_id=$2 AND p.enabled AND p.admission='development_only' AND ($4::text IS NULL OR p.price_version=$4)
+        WHERE p.node_id=$1 AND p.execution_profile_id=$2 AND p.enabled AND provider_rate_allows(p.node_id,p.execution_profile_id,'transcription',p.price_per_minute,0,p.fee_bps) AND p.admission='development_only' AND ($4::text IS NULL OR p.price_version=$4)
         FOR SHARE OF p").bind(target.try_get::<&str,_>("node_id")?).bind(target.try_get::<&str,_>("execution_profile_id")?)
         .bind(target.try_get::<&str,_>("provider_owner_id")?).bind(version).fetch_optional(&mut **tx).await?)
 }
