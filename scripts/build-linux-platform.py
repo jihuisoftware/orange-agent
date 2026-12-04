@@ -79,8 +79,11 @@ else
 fi
 args=()
 for program in "$@"; do args+=(--bin "$program"); done
-cargo build --locked --offline --release --target aarch64-unknown-linux-gnu "${packages[@]}" "${args[@]}" >&2
-cd "$CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release"
+# This pinned container is the target machine. A separate Cargo target graph
+# recompiles common dependencies for build scripts and the identical native target.
+test "$(rustc -vV | sed -n 's/^host: //p')" = "aarch64-unknown-linux-gnu"
+cargo build --locked --offline --release "${packages[@]}" "${args[@]}" >&2
+cd "$CARGO_TARGET_DIR/release"
 tar -cf - "$@"
 """
 
@@ -117,7 +120,7 @@ def main():
         command=docker+["run","--rm","--pull=never","--platform","linux/arm64","--name",name,"--label","orange.owned="+nonce,
             "--network","none","--cap-drop","ALL","--security-opt","no-new-privileges","--pids-limit","512",
             "--cpus","1.25","--memory","2600m","--user","65532:65532","--entrypoint","/bin/bash",
-            "-e","ORANGE_BUILD_PROFILE="+args.profile,"-e","CARGO_BUILD_JOBS=1","-e","RUSTUP_TOOLCHAIN="+lock["rust_version"],"-e","ORANGE_BUILD_RUST="+lock["rust_version"],
+            "-e","ORANGE_BUILD_PROFILE="+args.profile,"-e","CARGO_BUILD_JOBS=2","-e","RUSTUP_TOOLCHAIN="+lock["rust_version"],"-e","ORANGE_BUILD_RUST="+lock["rust_version"],
             "-e","SOURCE_DATE_EPOCH="+stamp,"-i",image,"-c",COMMAND,"build",*programs]
         print("Building Linux arm64 pass",args.pass_number,"source",commit,"isolated container",name,flush=True)
         try:
