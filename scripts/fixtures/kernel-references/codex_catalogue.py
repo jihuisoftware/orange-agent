@@ -1,0 +1,104 @@
+"""Runs only inside the network-isolated reference container. No model or credentials are loaded."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import threading
+import time
+
+def main():
+    directory=Path("/tmp/orange-workspace")
+    directory.mkdir(mode=0o700)
+    (directory/"proof.txt").write_text("explicitly selected reference fixture")
+    observed=[]
+    class Gateway(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+        def reply(self,status,body):
+            data=json.dumps(body).encode()
+            self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data)
+        def do_GET(self):
+            self.reply(200,{"data":[{"id":"orange-local-fixture","object":"model"}]})
+        def do_POST(self):
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=2*1024*1024:
+                return self.reply(413,{"error":{"message":"bounded request required"}})
+            body=json.loads(self.rfile.read(size))
+            if self.path.rstrip("/")!="/v1/responses":
+                return self.reply(404,{"error":{"message":"unknown provider route"}})
+            names=[]
+            for item in body.get("tools",[]):
+                name=item.get("name") or item.get("type")
+                names.append(name)
+                for member in item.get("tools",[]):
+                    names.append(str(name)+"."+str(member.get("name")))
+            observed.append(dict(model=body.get("model"),tools=names,stream=body.get("stream"),stored=body.get("store")))
+            # This negative gate must run with zero model or tool effects for every catalog.
+            self.reply(403,{"error":{"message":"Owner denied the model invocation","type":"permission_error","code":"orange_budget_denied"}})
+    gateway=ThreadingHTTPServer(("127.0.0.1",0),Gateway)
+    threading.Thread(target=gateway.serve_forever,daemon=True).start()
+    port=gateway.server_port
+    executable="/opt/codex-ref"
+    version=subprocess.check_output([executable,"--version"],text=True,timeout=10).strip()
+    assert version=="codex-cli 0.173.0",version
+    cfg=['model="orange-local-fixture"','model_provider="orange_qa"','model_providers.orange_qa.name="Orange local QA"',
+         'model_providers.orange_qa.base_url="http://127.0.0.1:'+str(port)+'/v1"','model_providers.orange_qa.wire_api="responses"',
+         'model_providers.orange_qa.requires_openai_auth=false','model_providers.orange_qa.supports_websockets=false',
+         'model_providers.orange_qa.request_max_retries=0','model_providers.orange_qa.stream_max_retries=0',
+         'approval_policy="on-request"','sandbox_mode="read-only"','features.shell_tool=false','web_search="disabled"']
+    cmd=[executable]
+    for setting in cfg:cmd.extend(["-c",setting])
+    cmd.extend(["app-server","--listen","stdio://"])
+    with (directory.parent/"codex-stderr").open("w+") as stderr,subprocess.Popen(cmd,cwd=directory,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                                                               stderr=stderr,text=True,bufsize=1) as child:
+        incoming=queue.Queue()
+        def read_stdout():
+            for line in child.stdout:
+                incoming.put(json.loads(line))
+            incoming.put(None)
+        threading.Thread(target=read_stdout,daemon=True).start()
+        methods=[]
+        def send(msg):
+            child.stdin.write(json.dumps(msg)+"\n");child.stdin.flush()
+        def until(predicate,seconds):
+            deadline=time.monotonic()+seconds
+            while time.monotonic()<deadline:
+                try:message=incoming.get(timeout=max(.01,deadline-time.monotonic()))
+                except queue.Empty:break
+                if message is None:raise RuntimeError(f"Reference exited before receipt; status {child.poll()}")
+                if "method" in message:
+                    methods.append(message["method"])
+                    if "id" in message:
+                        send({"id":message["id"],"error":{"code":-32001,"message":"No privileged actions in the comparison"}})
+                if predicate(message):return message
+            raise TimeoutError("Missing reference receipt after methods "+repr(methods[-12:]))
+        def call(id,method,params):
+            send(dict(id=id,method=method,params=params))
+            m=until(lambda msg:msg.get("id")==id and "method" not in msg,40)
+            if "error" in m:raise ValueError((method,m["error"]))
+            return m["result"]
+        try:
+            hello=call(1,"initialize",{"clientInfo":{"name":"orange_reference","title":"Orange reference","version":"1.0.0"},"capabilities":{"experimentalApi":True}})
+            send({"method":"initialized"})
+            schema={"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":False}
+            start=call(2,"thread/start",dict(model="orange-local-fixture",modelProvider="orange_qa",cwd=str(directory),sandbox="read-only",approvalPolicy="on-request",ephemeral=True,
+                                            dynamicTools=[dict(type="function",name="orange_read_file",description="Request a user-reviewed file read",inputSchema=schema)]))
+            thread=start["thread"]["id"]
+            turn=call(3,"turn/start",dict(threadId=thread,input=[{"type":"text","text":"Request an approved read of proof.txt.","text_elements":[]}]))["turn"]["id"]
+            done=until(lambda m:m.get("method")=="turn/completed" and m["params"]["threadId"]==thread and m["params"]["turn"]["id"]==turn,60)
+            assert done["params"]["turn"]["status"]=="failed" and len(observed)==1 and observed[0]["model"]=="orange-local-fixture"
+            tools=observed[0]["tools"]
+            assert "orange_read_file" in tools
+            assert not any(m in {"item/tool/call","item/commandExecution/requestApproval","item/fileChange/requestApproval"} for m in methods)
+            assert (directory/"proof.txt").read_text()=="explicitly selected reference fixture"
+            print(json.dumps(dict(version=version,user_agent=hello.get("userAgent"),catalogue=tools,extra_tools=sorted(set(tools)-{"orange_read_file"}),
+                                  provider_requests=1,model_invocations=0,executed_tools=0,denied_before_model=True,turn_status="failed",
+                                  typed_thread_turn_matched=True)),flush=True)
+        finally:
+            gateway.shutdown();gateway.server_close()
+            child.terminate()
+            try:child.wait(timeout=3)
+            except subprocess.TimeoutExpired:child.kill();child.wait()
+if __name__=="__main__":main()

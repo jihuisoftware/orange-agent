@@ -1,0 +1,49 @@
+#!/usr/bin/env python3.12
+"""Use a verified published Codex sidecar inside a local no-network, read-only OCI environment."""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from linux_platform_inputs import local_image_id
+
+ROOT=Path(__file__).resolve().parents[1]
+SRI="sha512-OBxW5N8u2/HvI7NPfcZbT7xivaOZhaM53CYtbzsK/V4iSAKd9YndG72gZNuP9hUFm9bDyj5Zk+uUALxaV/NB7g=="
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--archive",required=True,type=Path)
+    p.add_argument("--context",default="colima-orange-agent")
+    a=p.parse_args()
+    source=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
+    if subprocess.check_output(["git","status","--porcelain"],cwd=ROOT):raise ValueError("Uncommitted comparison")
+    with a.archive.open("rb") as f:
+        if "sha512-"+base64.b64encode(hashlib.file_digest(f,"sha512").digest()).decode()!=SRI:raise ValueError("Package differs from official versioned SRI")
+    docker=["docker","--context",a.context]
+    lock=json.loads((ROOT/"config/linux-platform-arm64.lock.json").read_bytes())
+    image=local_image_id(docker,lock["build_image"])
+    private=ROOT/".local/codex-kernel-reference";private.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=private) as tmp,tarfile.open(a.archive) as archive:
+        package=json.load(archive.extractfile("package/package.json"))
+        if package["version"]!="0.173.0-linux-arm64":raise ValueError("Unexpected platform package")
+        choices=[m for m in archive if m.isfile() and m.name.endswith("/codex/codex")]
+        if len(choices)!=1:raise ValueError("Expected one release binary")
+        binary=Path(tmp)/"codex"
+        with archive.extractfile(choices[0]) as src,binary.open("xb") as dest:shutil.copyfileobj(src,dest)
+        os.chmod(binary,0o555)
+        with binary.open("rb") as f:digest=hashlib.file_digest(f,"sha256").hexdigest()
+        entry=ROOT/"scripts/fixtures/kernel-references/codex_catalogue.py"
+        args=[*docker,"run","--rm","--pull=never","--platform","linux/arm64","--network","none","--read-only","--cap-drop","ALL",
+              "--security-opt","no-new-privileges","--pids-limit","128","--memory","768m","--tmpfs","/tmp:rw,nosuid,nodev,mode=1777,size=96m",
+              "--tmpfs","/root:rw,nosuid,nodev,mode=0700,size=64m","--mount",f"type=bind,source={binary},target=/opt/codex-ref,readonly",
+              "--mount",f"type=bind,source={entry},target=/opt/reference.py,readonly","--entrypoint","python3",image,"-B","/opt/reference.py"]
+        run=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=180);print(run.stdout,flush=True);run.check_returncode()
+        observed=json.loads(run.stdout.splitlines()[-1])
+        assert observed["denied_before_model"] and observed["executed_tools"]==0
+        print(json.dumps(dict(server=source,version=package["version"],artifact_sri=SRI,reference_exe_sha256=digest,oci_image=image,network="none",
+                              credential_mounts=0,workspace_mounts=0,observed=observed)),flush=True)
+if __name__=="__main__":main()
