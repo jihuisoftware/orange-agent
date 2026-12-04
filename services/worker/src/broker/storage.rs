@@ -116,3 +116,68 @@ mod tests {
         assert!(open(&path).is_ok());
     }
 }
+
+/// Open only an existing owner's journal. The shared lock excludes an active broker without starting its recovery epoch.
+#[cfg(unix)]
+pub(super) fn open_closed_readonly(path: &Path) -> Result<(Connection, JournalLock), BrokerError> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    if !path.is_absolute() {
+        return Err(BrokerError::StoragePolicy);
+    }
+    let parent = path
+        .parent()
+        .ok_or(BrokerError::StoragePolicy)?
+        .canonicalize()?;
+    let dir = parent.metadata()?;
+    let uid = rustix::process::geteuid().as_raw();
+    if !dir.is_dir() || dir.uid() != uid || dir.mode() & 0o077 != 0 {
+        return Err(BrokerError::StoragePolicy);
+    }
+    let path = parent.join(path.file_name().ok_or(BrokerError::StoragePolicy)?);
+    let check = |p: &Path| -> Result<(), BrokerError> {
+        validate(p)?;
+        if fs::symlink_metadata(p)?.uid() != uid {
+            return Err(BrokerError::StoragePolicy);
+        }
+        Ok(())
+    };
+    let lockfile = path.with_extension("broker-lock");
+    check(&lockfile)?;
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&lockfile)?;
+    let open = file.metadata()?;
+    let named = fs::symlink_metadata(&lockfile)?;
+    if open.ino() != named.ino()
+        || open.dev() != named.dev()
+        || open.nlink() != 1
+        || open.uid() != uid
+        || open.mode() & 0o077 != 0
+    {
+        return Err(BrokerError::StoragePolicy);
+    }
+    file.try_lock_shared().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => BrokerError::Busy,
+        std::fs::TryLockError::Error(e) => BrokerError::Io(e),
+    })?;
+    let lock = JournalLock(file);
+    check(&path)?;
+    let name = path.to_str().ok_or(BrokerError::StoragePolicy)?;
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let side = std::path::PathBuf::from(format!("{name}{suffix}"));
+        match fs::symlink_metadata(&side) {
+            Ok(_) => check(&side)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let db = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
+    Ok((db, lock))
+}

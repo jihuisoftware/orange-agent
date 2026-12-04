@@ -1,5 +1,9 @@
 //! Persistent arbitration core for trusted OS/transport adapters. This module
 //! does not authenticate Named Pipe peers or certify GPU cleanup by itself.
+mod group_receipts;
+#[cfg(unix)]
+pub use group_receipts::ClosedGroupReader;
+pub use group_receipts::{GroupHistory, GroupReceipt, MemberReceipt};
 mod groups;
 pub use groups::{ApprovedGpuGroup, GroupAcquire, GroupReservation};
 mod node_policy;

@@ -200,7 +200,7 @@ pub async fn verify(
             }
         }
         Ok((
-            serde_json::json!({"assessment":observed,"broker_exercised":true,"member_count":devices.len(),"reservation_id":reservation.group_id,
+            serde_json::json!({"assessment":observed,"broker_exercised":true,"member_count":devices.len(),"request_id":key,"reservation_id":reservation.group_id,
             "same_receipt":true,"all_members_reconciled":true,"models_launched":0}),
             true,
         ))

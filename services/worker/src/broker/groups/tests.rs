@@ -36,10 +36,20 @@ fn ids(n: usize) -> Vec<String> {
         .map(|i| format!("GPU-79000000-bbaa-4000-8000-{i:012}"))
         .collect()
 }
+fn local_owner() -> String {
+    #[cfg(unix)]
+    {
+        format!("unix-uid-{}", rustix::process::geteuid().as_raw())
+    }
+    #[cfg(not(unix))]
+    {
+        "owner".into()
+    }
+}
 fn owner(b: &mut Broker, name: &str) -> Supervisor {
     b.register_supervisor(
         VerifiedPeer::from_verified_os_identity(
-            "owner".into(),
+            local_owner(),
             format!("fixture-boot-process-{name}"),
             name.into(),
             "c".repeat(32),
@@ -50,7 +60,7 @@ fn owner(b: &mut Broker, name: &str) -> Supervisor {
 }
 fn config(devices: &[String]) -> BrokerConfig {
     BrokerConfig {
-        owner_identity: "owner".into(),
+        owner_identity: local_owner(),
         devices: devices.to_vec(),
         approved_profiles: ["group", "single"]
             .map(|id| ApprovedProfile {
@@ -530,4 +540,165 @@ async fn stale_resource_observation_creates_neither_command_nor_member() {
         Err(BrokerError::ProfileRejected)
     ));
     assert_eq!(f.broker.connection.query_row("SELECT (SELECT count(*) FROM gpu_group_members)+(SELECT count(*) FROM broker_commands WHERE request_id='stale')",[],|r|r.get::<_,i64>(0)).expect("no stale admission"),0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn closed_receipt_reads_preserve_epoch_original_grants_and_private_workspace_boundaries() {
+    let mut f = Fixture::new(2).await;
+    assert!(matches!(
+        ClosedGroupReader::open(&f.path),
+        Err(BrokerError::Busy)
+    ));
+    let group = reserved(f.reserve("private-group"));
+    let group_id = group.group_id.clone();
+    let other = owner(&mut f.broker, "other");
+    assert!(
+        f.broker
+            .gpu_group_receipt(&other, "private-group")
+            .expect("private owner lookup")
+            .is_none()
+    );
+    let initial = f
+        .broker
+        .gpu_group_receipt(&f.supervisor, "private-group")
+        .expect("own receipt")
+        .expect("existing");
+    assert_eq!(
+        initial.group.expect("reserved group").cleanup_progress,
+        "none"
+    );
+    f.broker
+        .begin_local_group_drain(&f.supervisor, &group_id)
+        .expect("drain");
+    assert!(
+        f.broker
+            .reconcile_gpu_group(&group_id, &Probe::new(Some(f.devices[1].clone())))
+            .await
+            .is_err()
+    );
+    let view = f
+        .broker
+        .gpu_group_receipt(&f.supervisor, "private-group")
+        .expect("partial receipt")
+        .expect("group")
+        .group
+        .expect("history");
+    assert_eq!(view.cleanup_progress, "partial");
+    assert_eq!(
+        view.members
+            .iter()
+            .filter(|m| m.confirmed_in_last_round)
+            .count(),
+        1
+    );
+    f.broker
+        .invalidate(Invalidation::DeviceReset)
+        .expect("new epoch fences old challenges");
+    let epoch = f.broker.epoch;
+    let events: i64 = f
+        .broker
+        .connection
+        .query_row("SELECT count(*) FROM broker_events", [], |r| r.get(0))
+        .expect("watermark");
+    drop(f.broker);
+    let first = ClosedGroupReader::open(&f.path).expect("read-only broker");
+    let second = ClosedGroupReader::open(&f.path).expect("shared readers");
+    assert!(matches!(
+        Broker::open(&f.path, config(&f.devices)),
+        Err(BrokerError::Busy)
+    ));
+    let receipt = first
+        .gpu_group_receipt("private-group")
+        .expect("closed receipt")
+        .expect("original request");
+    assert_eq!(receipt.journal_epoch, epoch.to_string());
+    let saved = receipt.group.expect("group remains under recovery");
+    assert_eq!(saved.cleanup_progress, "superseded_by_epoch");
+    assert_eq!(saved.cleanup_rounds, "1");
+    assert_eq!(
+        saved.members[0].original_grant_id,
+        group.members[0].grant_id
+    );
+    assert!(
+        second
+            .gpu_group_receipt("missing")
+            .expect("missing receipt")
+            .is_none()
+    );
+    drop(first);
+    drop(second);
+    let (db, lock) = storage::open(&f.path).expect("check unchanged durable state");
+    assert_eq!(
+        db.query_row(
+            "SELECT epoch,(SELECT count(*) FROM broker_events) FROM broker_meta",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+        )
+        .expect("untouched epoch and audit"),
+        (epoch, events)
+    );
+    drop(db);
+    drop(lock);
+    let mut b = Broker::open(&f.path, config(&f.devices)).expect("real owner restarts");
+    b.reconcile_gpu_group(&group_id, &Probe::new(None))
+        .await
+        .expect("complete new round");
+    let sup = owner(&mut b, "new-owner");
+    let g = b
+        .acquire(&sup, &single(&f.devices[0], "separate-single", "single"))
+        .expect("new single allocation");
+    let AcquireResult::Reserved { grant: new_grant } = g else {
+        panic!("new single not admitted")
+    };
+    drop(b);
+    let receipt = ClosedGroupReader::open(&f.path)
+        .expect("reopen original receipt")
+        .gpu_group_receipt("private-group")
+        .expect("read")
+        .expect("present");
+    let bytes = serde_json::to_string(&receipt).expect("group wire");
+    assert!(!bytes.contains(&new_grant.grant_id));
+    let spec: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../contracts/json-schema/local-gpu-group-receipt.v1.json"
+    ))
+    .expect("cold broker receipt schema");
+    let validator = jsonschema::validator_for(&spec).expect("receipt validator");
+    let mut value: serde_json::Value = serde_json::from_str(&bytes).expect("wire JSON");
+    assert!(validator.is_valid(&value));
+    assert!(validator.is_valid(&serde_json::Value::Null));
+    value["group"]["launch_permit"] = true.into();
+    assert!(!validator.is_valid(&value));
+    let closed = receipt.group.expect("original group");
+    assert_eq!(closed.recorded_state, "released");
+    assert_eq!(closed.cleanup_rounds, "2");
+    assert_eq!(closed.cleanup_progress, "complete");
+    assert!(closed.members.iter().all(|m| m.confirmed_in_last_round));
+}
+#[cfg(unix)]
+#[test]
+fn the_offline_reader_never_creates_a_missing_broker_or_upgrades_another_owners_journal() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = super::super::tests::directory();
+    let path = dir.path().join("ledger.sqlite");
+    assert!(ClosedGroupReader::open(&path).is_err());
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .expect("private fixture")
+            .count(),
+        0
+    );
+    let mut cfg = config(&ids(2));
+    cfg.owner_identity = "other-owner".into();
+    drop(Broker::open(&path, cfg).expect("different logical owner"));
+    assert!(matches!(
+        ClosedGroupReader::open(&path),
+        Err(BrokerError::Unauthorized)
+    ));
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+        .expect("weak test mode");
+    assert!(matches!(
+        ClosedGroupReader::open(&path),
+        Err(BrokerError::StoragePolicy)
+    ));
 }

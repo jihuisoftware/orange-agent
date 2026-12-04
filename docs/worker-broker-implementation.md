@@ -55,3 +55,9 @@ Worker 优先查询 GPU 间矩阵；旧驱动查询失败时再读取 GPU/NIC �
 Linux 操作者可以使用 `orange-worker verify-gpu-group /absolute/private/new-evidence-dir < requirements.json` 验证该路径。命令使用独立的新建验收日志，检查实际 NVIDIA 拓扑、显存、MIG 状态、恢复动作和计算进程，并保留 SQLite 回执。该验收只执行资源预留及回收，延续已有公共 Worker 的能力声明。同机组模型进程启动、云租约联动和计费仍需独立验证。
 
 `python3.12 scripts/check-gpu-group-broker.py` 从固定旧提交编译 v2 客户端，用真实 SQLite 文件验证旧预留和原命令保留、失效 epoch、旧版拒开及故障迁移回滚。硬件矩阵与回收失败位的测试使用显式夹具。[NVIDIA 查询与恢复状态](https://docs.nvidia.com/deploy/nvidia-smi/index.html)
+
+### 读取组回执
+
+运行中的 Broker 按已认证的主管实例读取原请求的记录。Unix 上，账户所有者可在宿主关闭后执行 `orange-worker inspect-gpu-group /absolute/private/broker.sqlite REQUEST_ID`。闭库读取仅打开已有的属主私有日志和锁，使用共享锁拒绝与活动写宿主并存。查询保留原 epoch、槽位代次、请求及审计记录，缺少的请求返回 JSON `null`。Windows 的文件属主读取路径待单独验证。
+
+回执中的 `recorded_outcome` 表示原请求结果，`recorded_state` 表示组的记录状态。每个成员只显示自己的原始分配和最近一轮确认。跨 epoch 的旧回收挑战标为 `superseded_by_epoch`；已经释放的组保留历史完成状态。回执不包含新的占用者、启动令牌或复用许可。

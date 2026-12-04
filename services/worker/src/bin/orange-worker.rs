@@ -97,6 +97,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    if command.as_deref() == Some(std::ffi::OsStr::new("inspect-gpu-group")) {
+        let journal = args
+            .next()
+            .ok_or("usage: orange-worker inspect-gpu-group JOURNAL REQUEST_ID")?;
+        let request = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("valid group request ID required")?;
+        if args.next().is_some() {
+            return Err("unexpected group inspection argument".into());
+        }
+        #[cfg(unix)]
+        {
+            let reader =
+                orange_worker::broker::ClosedGroupReader::open(std::path::Path::new(&journal))?;
+            let receipt = reader.gpu_group_receipt(&request)?;
+            serde_json::to_writer(std::io::stdout().lock(), &receipt)?;
+            println!();
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (journal, request);
+            return Err("local OS owner verification is unavailable on this target".into());
+        }
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("verify-gpu-group")) {
         let directory = args.next().ok_or(
             "usage: orange-worker verify-gpu-group PRIVATE_EVIDENCE_DIRECTORY < requirements.json",

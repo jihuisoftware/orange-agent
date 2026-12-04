@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orange:local-gpu-group-receipt:v1",
+  "oneOf": [
+    {
+      "type": "null"
+    },
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "request_id",
+        "recorded_outcome",
+        "journal_epoch",
+        "group"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+        },
+        "recorded_outcome": {
+          "enum": [
+            "reserved",
+            "busy",
+            "recovery_required"
+          ]
+        },
+        "journal_epoch": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "group": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "group_id",
+                "approved_profile",
+                "requirements_sha256",
+                "original_epoch",
+                "recorded_state",
+                "cleanup_rounds",
+                "latest_round_epoch",
+                "cleanup_progress",
+                "latest_round",
+                "members"
+              ],
+              "properties": {
+                "group_id": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+                },
+                "approved_profile": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+                },
+                "requirements_sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "original_epoch": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,18}$"
+                },
+                "recorded_state": {
+                  "enum": [
+                    "reserved",
+                    "draining",
+                    "quarantined",
+                    "released"
+                  ]
+                },
+                "cleanup_rounds": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,18})$"
+                },
+                "latest_round_epoch": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,18}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "cleanup_progress": {
+                  "enum": [
+                    "none",
+                    "superseded_by_epoch",
+                    "partial",
+                    "complete"
+                  ]
+                },
+                "latest_round": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "members": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "rank",
+                      "device_id",
+                      "original_grant_id",
+                      "original_generation",
+                      "confirmed_in_last_round"
+                    ],
+                    "properties": {
+                      "rank": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 3
+                      },
+                      "device_id": {
+                        "type": "string",
+                        "pattern": "^GPU-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+                      },
+                      "original_grant_id": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z0-9_.:-]{1,128}$"
+                      },
+                      "original_generation": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{0,18}$"
+                      },
+                      "confirmed_in_last_round": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "uniqueItems": true,
+                  "oneOf": [
+                    {
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    {
+                      "minItems": 4,
+                      "maxItems": 4
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "recorded_outcome": {
+                "const": "reserved"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "group": {
+                "type": "object"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "group": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
