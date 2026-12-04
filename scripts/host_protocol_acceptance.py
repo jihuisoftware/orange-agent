@@ -51,8 +51,13 @@ class HostCase:
             with closing(sqlite3.connect(Path(self.config["journal"]).resolve().as_uri()+"?mode=ro",uri=True)) as db:
                 call,=db.execute("SELECT call_id FROM operations WHERE operation_id=? AND run_id=? AND invocation=? AND state='intended'",
                                  (binding["operation_id"],self.primary["run_id"],binding["invocation_id"])).fetchone()
-            assert review["arguments"]=={"path":"proof.txt"}
-            self.peer.agree(call,review["arguments"])
+            args=review["arguments"]
+            no_ranges={"start_byte","max_bytes","start_line","end_line","expected_sha256"}
+            assert args.get("path")=="proof.txt" and set(args)-{"path"}<=no_ranges
+            assert all(args[name] is None for name in set(args)-{"path"})
+            # The external single-file tool represents only absent optional limits. Approval
+            # still uses the original complete E03 binding and its digest below.
+            self.peer.agree(call,{"path":args["path"]})
             assert self.counters()==before
         assert len(binding["tool_execution_sha256"])==64 and binding["target"]==self.primary
         expiration=str(self.config["run"]["deadline_unix"])
