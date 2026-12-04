@@ -810,7 +810,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if bytes.len() > 4096 {
             return Err("fork request exceeds limit".into());
         }
-        let mut journal = Journal::open(&config.journal)?;
         let view = if command == "derive" {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -819,11 +818,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 purpose: orange_protocol::agent_host::DerivedPurpose,
             }
             let r: Request = serde_json::from_slice(&bytes)?;
+            let observed = verified_model::route(
+                &config,
+                orange_protocol::provider_route::RoutingPolicy::LocalOnly,
+            )?;
+            {
+                let reader =
+                    orange_agent_runtime::checkpoints::CheckpointReader::open(&config.journal)?;
+                reader.check_derived_model(&config.run, &r.origin, r.purpose, &grant, &observed)?;
+            }
+            let mut journal = Journal::open(&config.journal)?;
             journal
                 .derive_local_answer(&config.run, &r.origin, r.purpose, &grant)
                 .await?
         } else {
             let origin = serde_json::from_slice(&bytes)?;
+            let mut journal = Journal::open(&config.journal)?;
             journal
                 .fork_agent(&config.run, &origin, config.prompt, &grant)
                 .await?

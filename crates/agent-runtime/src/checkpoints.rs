@@ -422,6 +422,19 @@ impl CheckpointReader {
             _lock: lock,
         })
     }
+    pub fn check_derived_model(
+        &self,
+        child: &crate::engine::RunConfig,
+        origin: &crate::engine::ForkOrigin,
+        purpose: orange_protocol::agent_host::DerivedPurpose,
+        grant: &crate::workspace::WorkspaceGrant,
+        observed: &orange_protocol::provider_route::ProviderRoute,
+    ) -> std::result::Result<(), crate::engine::EngineError> {
+        let tx = self.connection.unchecked_transaction()?;
+        crate::engine::derived::admit(&tx, child, origin, purpose, grant, Some(observed))?;
+        tx.commit()?;
+        Ok(())
+    }
     pub fn check_host_write(
         &self,
         owner: &str,

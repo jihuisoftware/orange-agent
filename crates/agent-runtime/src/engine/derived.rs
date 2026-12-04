@@ -58,6 +58,83 @@ pub(super) fn parent_for_read(
     Ok(Some(parent))
 }
 
+/// Preflight on a closed journal. The writer repeats the original authorization inside its transaction.
+pub(crate) fn admit(
+    db: &rusqlite::Connection,
+    child: &RunConfig,
+    origin: &ForkOrigin,
+    purpose: DerivedPurpose,
+    grant: &WorkspaceGrant,
+    observed: Option<&ProviderRoute>,
+) -> Result<ProviderRoute, EngineError> {
+    if origin.schema_version != 1
+        || !valid_id(&child.run_id)
+        || !valid_id(&origin.parent_run)
+        || child.max_steps != 1
+        || child.max_invocations != 1
+        || child.max_output_tokens == 0
+        || origin.source != origin.expected_head
+        || child.deadline_unix <= now()?
+    {
+        return Err(EngineError::Invalid);
+    }
+    check_grant(child, grant)?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 47 {
+        return Err(JournalError::UnsupportedVersion.into());
+    }
+    let route =
+        routing::load(db, &child.owner, &origin.parent_run)?.ok_or(EngineError::Forbidden)?;
+    if route.policy != RoutingPolicy::LocalOnly || observed.is_some_and(|v| v != &route) {
+        return Err(EngineError::Forbidden);
+    }
+    let prior:Option<(String,String)>=db.query_row("SELECT r.owner,rr.config FROM runs r JOIN runtime_runs rr USING(run_id) WHERE r.run_id=?",
+        [&child.run_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    if let Some((owner, raw)) = &prior {
+        if owner != &child.owner {
+            return Err(EngineError::Forbidden);
+        }
+        if version < 48 || &encode(child)? != raw {
+            return Err(JournalError::Conflict.into());
+        }
+        let same:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM agent_derived_runs a JOIN runtime_forks f ON f.child_run=a.run_id WHERE a.run_id=? AND a.purpose=?
+         AND f.parent_run=? AND f.source_id=? AND f.source_hash=? AND f.reviewed_head_id=? AND f.reviewed_head_hash=?)",
+         params![child.run_id,purpose.as_str(),origin.parent_run,origin.source.checkpoint_id,origin.source.record_hash,origin.expected_head.checkpoint_id,origin.expected_head.record_hash],|r|r.get(0))?;
+        if !same {
+            return Err(JournalError::Conflict.into());
+        }
+    }
+    // A privileged parent or a generic new child cannot reuse the special read-only derivation path.
+    forks::authorize(db, child, origin, grant, prior.is_some(), true)?;
+    let point = crate::checkpoints::fork_source(
+        db,
+        &child.owner,
+        &origin.parent_run,
+        &origin.source,
+        &origin.expected_head,
+        prior.is_some(),
+    )
+    .map_err(|_| EngineError::RecoveryRequired)?;
+    if point.snapshot.phase != "completed" || point.snapshot.unresolved_effects {
+        return Err(EngineError::Forbidden);
+    }
+    let invocation = point
+        .snapshot
+        .active_invocation
+        .ok_or(EngineError::Forbidden)?;
+    parent_answer(db, &child.owner, &origin.parent_run, &invocation)?;
+    if version >= 48
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_derived_runs WHERE run_id=?)",
+            [&origin.parent_run],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(EngineError::Forbidden);
+    }
+    Ok(route)
+}
+
 impl Journal {
     /// The child consumes the same fixed local route, and cannot write memory or invoke a tool.
     pub async fn derive_local_answer(
@@ -67,18 +144,7 @@ impl Journal {
         purpose: DerivedPurpose,
         grant: &WorkspaceGrant,
     ) -> Result<RunView, EngineError> {
-        if child.max_steps != 1
-            || child.max_invocations != 1
-            || origin.source != origin.expected_head
-        {
-            return Err(EngineError::Invalid);
-        }
-        let route = self
-            .model_route(&child.owner, &origin.parent_run)?
-            .ok_or(EngineError::Forbidden)?;
-        if route.policy != RoutingPolicy::LocalOnly {
-            return Err(EngineError::Forbidden);
-        }
+        let route = admit(&self.connection, child, origin, purpose, grant, None)?;
         let parent = self.stored_run(&child.owner, &origin.parent_run)?;
         if parent.derived
             || parent.phase != "completed"

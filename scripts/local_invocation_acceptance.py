@@ -52,13 +52,25 @@ def exercise(config, write, invoke, workspace):
     assert [f["purpose"] for f in facts]==["primary","continuation"]
     before=rows("SELECT count(*) FROM operations")[0][0]
     assert before==1
+    def admission_state():
+        return rows("SELECT epoch,(SELECT count(*) FROM runtime_runs),(SELECT count(*) FROM runtime_invocations),(SELECT count(*) FROM runtime_forks) FROM runtime_host")[0]
     for purpose in ("summary","memory","title"):
         child=copy.deepcopy(original)
         child["run"].update(run_id="aux-"+purpose,max_steps=1,max_invocations=1)
         write(child)
         key={"origin":origin,"purpose":purpose}
+        before_start=admission_state()
+        invoke("derive",input_json={**key,"origin":{**origin,"schema_version":99}},expected_denial="Invalid")
+        invoke("derive",input_json={**key,"unknown_write":True},expected_denial="unknown field")
+        other=copy.deepcopy(child)
+        other["model_protocol"]="responses" if child["model_protocol"]=="chat_completions" else "chat_completions"
+        write(other);invoke("derive",input_json=key,expected_denial="Forbidden");write(child)
+        assert admission_state()==before_start
         started=invoke("derive",input_json=key)
         assert started==invoke("derive",input_json=key) and started["phase"]=="ready"
+        replay=admission_state()
+        invoke("derive",input_json={**key,"purpose":"title" if purpose!="title" else "summary"},expected_denial="Conflict")
+        assert admission_state()==replay
         target={**root,"run_id":child["run"]["run_id"]}
         # Probe a real alternate endpoint for each auxiliary purpose, before its first invocation.
         with closing(socket.socket()) as witness:
@@ -86,4 +98,4 @@ def exercise(config, write, invoke, workspace):
     invoke("show",expected_denial="VersionChanged")
     write(original)
     return dict(traces=facts,distinct_usage_facts=5,auxiliary_budget_reserved=3,auxiliary_tool_effects=0,
-                alternate_endpoint_connections=0,automatic_memory_writes=0,changed_source_denied=True)
+                alternate_endpoint_connections=0,automatic_memory_writes=0,changed_source_denied=True,denied_creates_without_writer_epoch=9,changed_purpose_retries_without_writer_epoch=3)

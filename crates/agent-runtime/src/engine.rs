@@ -18,7 +18,7 @@ pub(crate) use editing::HistoryAccess;
 pub use editing::{EditingApproval, EditingAuthority, PatchRecoveryOutcome, ResolvedPatchDecision};
 pub use model_observation::ModelObservation;
 pub(crate) mod attribution;
-mod derived;
+pub(crate) mod derived;
 mod questions;
 pub(crate) mod quoted;
 pub(crate) mod routing;
