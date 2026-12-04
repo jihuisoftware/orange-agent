@@ -151,12 +151,14 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
               run.runId,
               reopen: true,
               expectedWorkspace: run.workspaceId,
+              observedSummary: run,
             );
           } else {
             controller.load(
               run.runId,
               reopen: true,
               expectedWorkspace: run.workspaceId,
+              observedSummary: run,
             );
           }
         },

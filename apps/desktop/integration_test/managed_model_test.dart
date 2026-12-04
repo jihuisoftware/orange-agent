@@ -794,6 +794,30 @@ void main() {
             'ORANGE_EVIDENCE_${DateTime.now().microsecondsSinceEpoch}';
         await File('${workspace.path}/proof.txt')
             .writeAsString('$searchSentinel\n');
+        final priorController = tester
+            .widget<AgentPanel>(find.byType(AgentPanel))
+            .controller;
+        final completedId = priorController.runId!;
+        await until(
+          tester,
+          () => !priorController.busy && !priorController.cancelling,
+        );
+        await priorController.load(completedId);
+        await tester.pump();
+        expect(
+          priorController.view,
+          isNull,
+          reason: 'a changed source must keep its original text hidden',
+        );
+        expect(
+          priorController.active,
+          isFalse,
+          reason: 'the confirmed terminal Run has no active work',
+        );
+        expect(find.textContaining(sentinel), findsNothing);
+        debugPrint(
+          'TERMINAL_REDACTION completed=true sourceHidden=true retainedContent=false',
+        );
         await tester.ensureVisible(
           find.descendant(
             of: find.byType(AgentPanel),

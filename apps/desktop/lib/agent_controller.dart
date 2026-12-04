@@ -529,7 +529,25 @@ class AgentController extends ChangeNotifier {
 
   final Future<String> Function() serviceDirectory;
   api.ModelConnectionView? model;
-  api.AgentRunView? view;
+  api.AgentRunView? _view;
+  String? _confirmedTerminalRun;
+  api.AgentRunView? get view => _view;
+  set view(api.AgentRunView? value) {
+    _view = value;
+    if (value != null && value.runId == runId) {
+      _observePhase(value.runId, value.phase);
+    }
+  }
+
+  // Keep only an identity after content is hidden. Unsettled or unknown work stays fenced.
+  void _observePhase(String id, String phase) {
+    if (phase == 'completed' || phase == 'cancelled') {
+      _confirmedTerminalRun = id;
+    } else if (_confirmedTerminalRun == id) {
+      _confirmedTerminalRun = null;
+    }
+  }
+
   api.EditPreviewView? editPreview;
   String? runId, workspaceId, error, notice;
   bool busy = false, connecting = false, cancelling = false;
@@ -558,16 +576,22 @@ class AgentController extends ChangeNotifier {
   }
 
   bool get startUnconfirmed => _submission != null;
-  bool get active =>
-      runId != null &&
-      (view == null ||
-          !{
-            'completed',
-            'cancelled',
-            'limited',
-            'failed',
-            'recovery_required',
-          }.contains(view!.phase));
+  bool get active {
+    final id = runId;
+    if (id == null) return false;
+    final current = view;
+    if (current == null || current.runId != id) {
+      return _confirmedTerminalRun != id;
+    }
+    return !{
+      'completed',
+      'cancelled',
+      'limited',
+      'failed',
+      'recovery_required',
+    }.contains(current.phase);
+  }
+
   bool get canAdvance =>
       view != null &&
       view!.pending.isEmpty &&
@@ -860,6 +884,7 @@ class AgentController extends ChangeNotifier {
   }) async {
     if (busy ||
         cancelling ||
+        startUnconfirmed ||
         active ||
         model == null ||
         prompt.trim().isEmpty) {
@@ -1163,10 +1188,17 @@ class AgentController extends ChangeNotifier {
     String id, {
     bool reopen = false,
     String? expectedWorkspace,
+    api.RunSummary? observedSummary,
   }) async {
     if (busy || cancelling || (reopen && active && id != runId)) return;
     final epoch = ++_epoch;
     runId = id;
+    if (reopen &&
+        observedSummary != null &&
+        observedSummary.runId == id &&
+        observedSummary.workspaceId == expectedWorkspace) {
+      _observePhase(id, observedSummary.phase);
+    }
     uncertainWrites = [];
     workspaceId = expectedWorkspace ?? workspaceId;
     view = null;

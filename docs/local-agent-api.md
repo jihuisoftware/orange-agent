@@ -119,3 +119,5 @@ Flutter 的“本地会话”在用户选择有效工作区后显示定时摘要
 在 Unix 桌面端，专用线程只向本机已经认证的受管助手控制管道发送心跳。它与 SQLite 会话线程、模型管理命令队列及文件刷盘分开运行。停止时先回收心跳写端，再等待原助手确认退出。该线程不能启动新模型、发送工具请求或重放已有调用。
 
 macOS 客户端在用户启动本机模型时登记 Foundation 活动。活动只绑定当前宿主与模型实例，停止、实例退出或关闭宿主后释放；系统仍可按空闲策略睡眠。助手的 30 秒控制超时保持有效。[Apple ProcessInfo](https://developer.apple.com/documentation/foundation/processinfo/activityoptions/userinitiatedallowingidlesystemsleep)
+
+本地界面只为已核对的同一 Run 记住 `completed` 或 `cancelled` 的终态事实。当源改变或访问被撤销时，结果与预览内容仍会立即清除，用户可以另行发起经过当前工作区授权的新请求。待批准、待核对或启动回执未知的 Run 不会因另一条历史记录已完成而解锁。
