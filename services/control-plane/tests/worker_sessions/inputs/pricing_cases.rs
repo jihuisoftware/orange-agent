@@ -1597,7 +1597,7 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
         let expected = product.div_ceil(1000);
         assert_eq!(
             line,
-            serde_json::json!({"unit":name,"rate_per":"1000","quantity":quantity,"rate_microcredits":rate.to_string(),
+            &serde_json::json!({"unit":name,"rate_per":"1000","quantity":quantity,"rate_microcredits":rate.to_string(),
             "amount_microcredits":expected.to_string(),"rounded_up":!product.is_multiple_of(1000)})
         );
         sum += expected;
