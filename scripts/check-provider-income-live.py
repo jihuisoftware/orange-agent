@@ -53,6 +53,9 @@ def main():
     from platform_package_smoke import listening
     reserve_origins(43122)
     env,tools=tool_environment()
+    # The caller's Cargo target may belong to a different Rust version and workspace.
+    env["CARGO_TARGET_DIR"]=str(ROOT/".local/provider-income-bridge")
+    env["CARGO_NET_OFFLINE"]="true"
     subprocess.run([tools["flutter"],"--suppress-analytics","pub","get","--offline","--enforce-lockfile"],cwd=APP,env=env,check=True)
     cookie,csrf=secrets.token_hex(32),secrets.token_hex(32)
     sql("""INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at)
