@@ -30,7 +30,7 @@
     "crates/desktop-bridge/src/service/owner/heartbeat.rs": "a5e1dd40caadc8c5e4b6bdcffe6bf40aaf88332e7f5da66bacc2ff7ceffba924",
     "crates/desktop-bridge/src/service/owner.rs": "d402671dad34506ec34b845c5114f6ea1962e44b4fcb70b0d8a534357b0bf69f",
     "crates/desktop-bridge/src/service/storage_pressure.rs": "2c28a1919c833a14b80c616210ffe421d52476c43eb4c2f5ac5f35c1aea810db",
-    "crates/desktop-bridge/src/host/account.rs": "82f5571bff3d60b78f2c41a48712cd5f1befa9ecd60f8741fdef91c68444370a",
+    "crates/desktop-bridge/src/host/account.rs": "da00d314d0f4e679f8d1e072becdfdf764a7afa31c56bf82e93dabd5e45472a9",
     "crates/desktop-bridge/src/host/creation.rs": "352bf57df0a5e9887dea07b9ff4bca3dbdc8cc70a3fcefb73d137949c822e355",
     "crates/desktop-bridge/src/host/editing.rs": "3fcf55c694c8f6fbf5324b896bbdd8fc3d1f7073c8145f369749f155e819b530",
     "crates/desktop-bridge/src/host/export_inspection.rs": "862d90ec1ff1db29270de7b8b8165cb486d2747826e2f2a8fdc3f3394ed4e9d3",
