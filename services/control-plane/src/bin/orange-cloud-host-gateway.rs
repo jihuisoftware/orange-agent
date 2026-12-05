@@ -27,7 +27,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
             source: "file",
         })?;
     let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
-    store.migrate().await?;
+    store.prepare_listener_schema().await?;
     let reader = orange_control_plane::artifacts::ArtifactReader::configured(
         store.pool().clone(),
         env::var_os("ORANGE_CLOUD_HOST_ARTIFACT_ROOT"),

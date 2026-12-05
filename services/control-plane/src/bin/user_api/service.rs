@@ -124,7 +124,7 @@ async fn serve(
     }
     let address = settings.bind;
     let store = Store::connect_development(&settings.database_url).await?;
-    store.migrate().await?;
+    store.prepare_listener_schema().await?;
     let identity = UserIdentity::discover(store.pool().clone(), config).await?;
     #[cfg(unix)]
     let identity = if let Some(path) = env::var_os("ORANGE_PG_VIEW_SOURCES") {

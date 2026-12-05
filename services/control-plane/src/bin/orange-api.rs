@@ -20,7 +20,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     }
     let address = settings.bind;
     let store = Store::connect_development(&settings.database_url).await?;
-    store.migrate().await?;
+    store.prepare_listener_schema().await?;
     let app = router(ApiState::development(store, identities)?);
     let edge = orange_control_plane::http_edge::HttpEdge::new(settings.http_edge);
     let app = edge.protect(app);

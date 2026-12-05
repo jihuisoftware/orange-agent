@@ -52,7 +52,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         &env::var("ORANGE_WORKER_GATEWAY_CONFIG")?,
     ))?;
     let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
-    store.migrate().await?;
+    store.prepare_listener_schema().await?;
     let sessions = WorkerSessionStore::new(store.pool().clone(), gateway_instance_id)?;
     let artifacts = orange_control_plane::artifacts::ArtifactReader::configured(
         store.pool().clone(),

@@ -255,7 +255,7 @@
             "description": "Malformed observation, owner mismatch, unknown field, or invalid pricing request."
           },
           "503": {
-            "description": "Storage or trusted pricing backend unavailable."
+            "description": "OWNER_AUTHORITY_UNAVAILABLE when this service login cannot write for the observed owner. Retry class query_original. Storage and pricing outages also return 503 with their own error code."
           }
         }
       }

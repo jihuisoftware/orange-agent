@@ -75,3 +75,9 @@ UPDATE orange_authority.processing_sites SET revoked_at=clock_timestamp()
 需要按刚才查看的政策报价时，使用 `POST /api/v1/owners/{owner}/market-text-quotes`。将查询回复里的完整 `authority` 放入 `observed_authority`，同时传入原文本报价请求和地区、模型与价格上限。浏览资格、财务权限和写入授权分别校验。计量期间没有持有数据库事务。保存报价前服务端会在当前事务重新核对归属、代际和政策版本，并将其锁定到提交。若已切换则返回 HTTP 412 和 `OWNER_MARKET_AUTHORITY_CHANGED`，需重新查询后报价。
 
 同一键与完全相同的已提交请求可取回原回执，即使该账户后来已经切换政策。改变观察值会改变请求摘要。首次请求已被拒绝且没有提交时，重新查询后可使用该键；已提交的键不能用于改变了条件的请求。旧报价继续受 Job 提交时的代际、接收方和冻结检查约束。此接口只提交报价。
+
+## 分离迁移账户和服务账户
+
+本地开发部署可先由迁移账户运行 `orange-user-api --migrate-development`。在 User API、开发 API、Worker 网关和云 Host 网关的监听进程环境中设置 `ORANGE_SERVICE_SCHEMA_MODE=verify`。进程启动时以一次只读查询核对全部已提交迁移的版本、成功标志和 SHA-384。缺项、多项、校验和变化或失败记录都会阻止监听。服务账户需要读取 `public._sqlx_migrations` 及各自业务权限。迁移历史的写入权限和业务 schema 的 CREATE 权限可以只交给迁移账户。未设置此变量的本地开发进程沿用自动迁移。
+
+110 版服务先按该版本原有方式启动，再执行 111 迁移。已启动的旧实例继续使用既有账户端点。新报价路径须发送至 111 实例。新实例若连接了过期写入端，会返回 HTTP 503、`OWNER_AUTHORITY_UNAVAILABLE` 和 `query_original`。计量后政策切换则返回 412，客户端应重新读取账户归属。

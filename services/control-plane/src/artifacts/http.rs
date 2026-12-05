@@ -592,6 +592,14 @@ impl From<ArtifactError> for Error {
             {
                 Self(StatusCode::CONFLICT, "INFERENCE_ROUTE_UNAVAILABLE")
             }
+            ArtifactError::Database(ref e)
+                if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA070") =>
+            {
+                Self(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "OWNER_AUTHORITY_UNAVAILABLE",
+                )
+            }
             ArtifactError::MarketAuthorityChanged => Self(
                 StatusCode::PRECONDITION_FAILED,
                 "OWNER_MARKET_AUTHORITY_CHANGED",

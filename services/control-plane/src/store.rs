@@ -11,6 +11,8 @@ pub use queue_expiry::QueueExpiryCursor;
 use sqlx::{PgPool, Postgres, Row, Transaction, postgres::PgPoolOptions};
 use uuid::Uuid;
 
+static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
+
 #[derive(Debug)]
 pub enum StoreError {
     Invalid,
@@ -97,11 +99,70 @@ impl Store {
         &self.pool
     }
     pub async fn migrate(&self) -> Result<(), StoreError> {
-        sqlx::migrate!()
+        MIGRATIONS
             .run(&self.pool)
             .await
             .map_err(StoreError::Migration)
     }
+    /// Start a network listener against an operator-migrated database without DDL.
+    /// Local development retains automatic migration when no mode is configured.
+    pub async fn prepare_listener_schema(&self) -> Result<(), Box<dyn std::error::Error>> {
+        match std::env::var("ORANGE_SERVICE_SCHEMA_MODE") {
+            Err(std::env::VarError::NotPresent) => return Ok(self.migrate().await?),
+            Ok(mode) if mode == "apply" => return Ok(self.migrate().await?),
+            Ok(mode) if mode == "verify" => {}
+            _ => {
+                return Err(crate::api_startup::StartupError {
+                    code: "INVALID_SERVICE_SCHEMA_MODE",
+                    field: "ORANGE_SERVICE_SCHEMA_MODE",
+                    source: "environment",
+                }
+                .into());
+            }
+        }
+        let expected = MIGRATIONS
+            .iter()
+            .filter(|m| !m.migration_type.is_down_migration());
+        let rows: Vec<(i64, bool, Vec<u8>)> = sqlx::query_as(
+            "SELECT version,success,checksum FROM public._sqlx_migrations ORDER BY version LIMIT $1",
+        )
+        .bind(expected.clone().count() as i64 + 1)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(sqlx::migrate::MigrateError::Execute)
+        .map_err(StoreError::Migration)?;
+        let mut applied = rows.into_iter();
+        for migration in expected {
+            let Some((version, success, checksum)) = applied.next() else {
+                return Err(
+                    StoreError::Migration(sqlx::migrate::MigrateError::VersionNotPresent(
+                        migration.version,
+                    ))
+                    .into(),
+                );
+            };
+            if !success {
+                return Err(
+                    StoreError::Migration(sqlx::migrate::MigrateError::Dirty(version)).into(),
+                );
+            }
+            if version != migration.version || checksum.as_slice() != migration.checksum.as_ref() {
+                return Err(
+                    StoreError::Migration(sqlx::migrate::MigrateError::VersionMismatch(
+                        migration.version,
+                    ))
+                    .into(),
+                );
+            }
+        }
+        if let Some((version, _, _)) = applied.next() {
+            return Err(
+                StoreError::Migration(sqlx::migrate::MigrateError::VersionMissing(version)).into(),
+            );
+        }
+        Ok(())
+    }
+
     async fn begin(&self) -> Result<Transaction<'_, Postgres>, StoreError> {
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
