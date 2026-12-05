@@ -8,7 +8,20 @@
             "PersonalAutomationKey": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "Orange-Account-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "When omitted, use version 1. A supplied version must match exactly once."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Requires wallet:read. Browser cookies are refused.",
@@ -18,10 +31,32 @@
                   "$ref": "#/components/schemas/WalletView"
                 }
               }
+            },
+            "headers": {
+              "Orange-Account-Version": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                },
+                "description": "The account representation returned by this service."
+              }
             }
           },
           "default": {
             "description": "Current authority or transaction rejected. Retry a mutation only with its original key and body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The authenticated caller requested an unsupported or repeated account version.",
             "content": {
               "application/json": {
                 "schema": {
@@ -61,6 +96,18 @@
               "maximum": 100,
               "default": 50
             }
+          },
+          {
+            "name": "Orange-Account-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "When omitted, use version 1. A supplied version must match exactly once."
           }
         ],
         "responses": {
@@ -72,10 +119,32 @@
                   "$ref": "#/components/schemas/PersonalBudgetList"
                 }
               }
+            },
+            "headers": {
+              "Orange-Account-Version": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                },
+                "description": "The account representation returned by this service."
+              }
             }
           },
           "default": {
             "description": "Current authority or transaction rejected. Retry a mutation only with its original key and body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The authenticated caller requested an unsupported or repeated account version.",
             "content": {
               "application/json": {
                 "schema": {
@@ -106,6 +175,18 @@
               "pattern": "^[A-Za-z0-9_.:-]+$"
             },
             "in": "path"
+          },
+          {
+            "name": "Orange-Account-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "When omitted, use version 1. A supplied version must match exactly once."
           }
         ],
         "responses": {
@@ -116,6 +197,18 @@
                 "schema": {
                   "$ref": "#/components/schemas/PersonalBudgetClosureView"
                 }
+              }
+            },
+            "headers": {
+              "Orange-Account-Version": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                },
+                "description": "The account representation returned by this service."
               }
             }
           },
@@ -128,8 +221,107 @@
                 }
               }
             }
+          },
+          "406": {
+            "description": "The authenticated caller requested an unsupported or repeated account version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
+      }
+    },
+    "/api/v1/automation/account/earnings": {
+      "get": {
+        "operationId": "readAutomationProviderEarnings",
+        "security": [
+          {
+            "ProviderIncomeKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "Orange-Account-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "When omitted, use version 1. A supplied version must match exactly once."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Own pending, review and available development earnings in reverse settlement order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderIncomeList"
+                }
+              }
+            },
+            "headers": {
+              "Orange-Account-Version": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "1"
+                  ]
+                },
+                "description": "The account representation returned by this service."
+              }
+            }
+          },
+          "default": {
+            "description": "Current authority or transaction rejected. Retry a mutation only with its original key and body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The authenticated caller requested an unsupported or repeated account version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Reads only the provider identified by an earnings:read credential. An after cursor must identify an original earning of that provider."
       }
     }
   },
@@ -410,6 +602,84 @@
             "$ref": "#/components/schemas/BudgetClosureStatus"
           }
         }
+      },
+      "ProviderIncome": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "units": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical microcredits. Checked Rust money also rejects values above 9223372036854775807. Never a JS number."
+          },
+          "eligible_unix": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "review",
+              "available"
+            ]
+          }
+        },
+        "required": [
+          "job_id",
+          "units",
+          "eligible_unix",
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderIncomeList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "data",
+          "next_cursor"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "data": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/ProviderIncome"
+            }
+          },
+          "next_cursor": {
+            "oneOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -417,6 +687,11 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "oa1.<canonical-uuidv4>.<64-lowercase-hex>"
+      },
+      "ProviderIncomeKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "oe1.<canonical-uuidv4>.<64-lowercase-hex>"
       }
     }
   }

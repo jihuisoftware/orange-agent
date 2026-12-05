@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<PersonalApiEndpoint> personalApiEndpoint({required String handle}) =>
     RustLib.instance.api.crateApiAccountPersonalApiEndpoint(handle: handle);
@@ -51,6 +51,20 @@ Future<RemoteBudgetClosure> readPersonalBudgetClosure({
   rootBudgetId: rootBudgetId,
   expectedUserId: expectedUserId,
   expectedOwnerId: expectedOwnerId,
+);
+
+Future<RemoteIncomePage> readProviderEarnings({
+  required String handle,
+  required String credential,
+  String? localCertificatePem,
+  String? after,
+  required int limit,
+}) => RustLib.instance.api.crateApiAccountReadProviderEarnings(
+  handle: handle,
+  credential: credential,
+  localCertificatePem: localCertificatePem,
+  after: after,
+  limit: limit,
 );
 
 class PersonalApiEndpoint {
@@ -180,6 +194,62 @@ class RemoteBudgetView {
           spent == other.spent &&
           reserved == other.reserved &&
           status == other.status;
+}
+
+class RemoteIncomePage {
+  final String userId;
+  final String ownerId;
+  final List<RemoteProviderIncome> data;
+  final String? nextCursor;
+
+  const RemoteIncomePage({
+    required this.userId,
+    required this.ownerId,
+    required this.data,
+    this.nextCursor,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^ ownerId.hashCode ^ data.hashCode ^ nextCursor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemoteIncomePage &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          data == other.data &&
+          nextCursor == other.nextCursor;
+}
+
+class RemoteProviderIncome {
+  final String jobId;
+  final String units;
+  final String eligibleUnix;
+  final String state;
+
+  const RemoteProviderIncome({
+    required this.jobId,
+    required this.units,
+    required this.eligibleUnix,
+    required this.state,
+  });
+
+  @override
+  int get hashCode =>
+      jobId.hashCode ^ units.hashCode ^ eligibleUnix.hashCode ^ state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemoteProviderIncome &&
+          runtimeType == other.runtimeType &&
+          jobId == other.jobId &&
+          units == other.units &&
+          eligibleUnix == other.eligibleUnix &&
+          state == other.state;
 }
 
 class RemoteWalletView {

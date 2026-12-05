@@ -45,9 +45,9 @@ pub(crate) fn endpoint(handle: &str) -> Result<PersonalApiEndpoint, BridgeError>
     Ok(profile()?.1)
 }
 
-fn authorization(credential: &str) -> Result<header::HeaderValue, BridgeError> {
+fn authorization(credential: &str, prefix: &str) -> Result<header::HeaderValue, BridgeError> {
     let (id, secret) = credential
-        .strip_prefix("oa1.")
+        .strip_prefix(prefix)
         .and_then(|v| v.split_once('.'))
         .ok_or_else(|| failure("ACCOUNT_KEY_INVALID"))?;
     if credential.len() != 105
@@ -112,7 +112,8 @@ async fn get<T: DeserializeOwned>(
         .try_acquire()
         .map_err(|_| failure("ACCOUNT_READ_BUSY"))?;
     let (mut url, endpoint) = profile()?;
-    let access = authorization(credential)?;
+    let prefix = if resource == EARNINGS { "oe1." } else { "oa1." };
+    let access = authorization(credential, prefix)?;
     url.set_path(resource);
     if let Some((after, limit)) = page {
         if !(1..=100).contains(&limit) || (!after.is_empty() && !valid_id(after)) {
@@ -135,6 +136,9 @@ async fn get<T: DeserializeOwned>(
         return Err(failure(match response.status().as_u16() {
             401 => "ACCOUNT_KEY_INACTIVE",
             403 => "ACCOUNT_SCOPE_DENIED",
+            422 if resource == EARNINGS && page.is_some_and(|(after, _)| !after.is_empty()) => {
+                "ACCOUNT_CURSOR_INVALID"
+            }
             429 => "ACCOUNT_RATE_LIMITED",
             _ => "ACCOUNT_READ_UNCONFIRMED",
         }));
@@ -193,6 +197,68 @@ pub(crate) async fn wallet(
         pending_earned: v.pending_earned.into(),
     })
 }
+const EARNINGS: &str = "/api/v1/automation/account/earnings";
+
+pub(crate) async fn earnings(
+    handle: &str,
+    credential: &str,
+    pem: Option<&str>,
+    after: Option<&str>,
+    limit: u16,
+) -> Result<RemoteIncomePage, BridgeError> {
+    use orange_protocol::account::{ProviderIncomeList, ProviderIncomeState};
+    let page: ProviderIncomeList = get(
+        handle,
+        credential,
+        pem,
+        EARNINGS,
+        Some((after.unwrap_or(""), limit)),
+    )
+    .await?;
+    if !valid_id(&page.user_id)
+        || !valid_id(&page.owner_id)
+        || page.data.len() > usize::from(limit)
+        || page
+            .next_cursor
+            .as_ref()
+            .is_some_and(|cursor| page.data.last().map(|r| &r.job_id) != Some(cursor))
+    {
+        return Err(failure("ACCOUNT_RESPONSE_INVALID"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut data = Vec::with_capacity(page.data.len());
+    for row in page.data {
+        if !valid_id(&row.job_id)
+            || after == Some(row.job_id.as_str())
+            || !seen.insert(row.job_id.clone())
+            || row
+                .eligible_unix
+                .parse::<i64>()
+                .ok()
+                .is_none_or(|n| n < 0 || n.to_string() != row.eligible_unix)
+        {
+            return Err(failure("ACCOUNT_RESPONSE_INVALID"));
+        }
+        data.push(RemoteProviderIncome {
+            job_id: row.job_id,
+            units: row.units.into(),
+            eligible_unix: row.eligible_unix,
+            state: match row.state {
+                ProviderIncomeState::Pending => "pending",
+                ProviderIncomeState::Review => "review",
+                ProviderIncomeState::Available => "available",
+            }
+            .into(),
+        });
+    }
+    Ok(RemoteIncomePage {
+        user_id: page.user_id,
+        owner_id: page.owner_id,
+        data,
+        next_cursor: page.next_cursor,
+    })
+}
+
 pub(crate) async fn budgets(
     handle: &str,
     credential: &str,
@@ -346,9 +412,13 @@ mod tests {
     #[test]
     fn bearer_shape_is_exact_and_header_is_sensitive() {
         let t = format!("oa1.{}.{}", Uuid::new_v4(), "a".repeat(64));
-        assert!(authorization(&t).expect("scoped token").is_sensitive());
+        assert!(
+            authorization(&t, "oa1.")
+                .expect("scoped token")
+                .is_sensitive()
+        );
         for token in ["", "Bearer token", &format!("{t} "), &t.to_uppercase()] {
-            assert!(authorization(token).is_err());
+            assert!(authorization(token, "oa1.").is_err());
         }
     }
     #[test]

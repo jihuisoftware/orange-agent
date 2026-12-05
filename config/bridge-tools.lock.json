@@ -213,13 +213,16 @@
         "RemoteBudgetClosure",
         "RemoteBudgetPage",
         "RemoteBudgetView",
+        "RemoteIncomePage",
+        "RemoteProviderIncome",
         "RemoteWalletView"
       ],
       "functions": [
         "personalApiEndpoint",
         "readPersonalBudgetClosure",
         "readPersonalBudgets",
-        "readPersonalWallet"
+        "readPersonalWallet",
+        "readProviderEarnings"
       ]
     },
     "knowledge": {

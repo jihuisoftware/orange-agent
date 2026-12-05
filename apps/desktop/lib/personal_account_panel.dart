@@ -21,8 +21,9 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   api.PersonalApiEndpoint? _endpoint;
   api.RemoteWalletView? _wallet;
   api.RemoteBudgetPage? _budgets;
+  api.RemoteIncomePage? _earnings;
   api.RemoteBudgetClosure? _closure;
-  Timer? _refreshClosure;
+  Timer? _refresh;
   String? _issue;
   String _scope = 'wallet';
   int _generation = 0;
@@ -37,7 +38,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   @override
   void dispose() {
     _generation++;
-    _refreshClosure?.cancel();
+    _refresh?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _keyText.dispose();
     _certificate.dispose();
@@ -64,11 +65,22 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
     }
   }
 
+  String _eligibleTime(String epoch) {
+    final seconds = int.tryParse(epoch);
+    if (seconds == null || seconds > 8640000000000) return 'Unix $epoch';
+    final time = DateTime.fromMillisecondsSinceEpoch(
+      seconds * 1000,
+      isUtc: true,
+    );
+    return time.toIso8601String();
+  }
+
   void _clear() {
-    _refreshClosure?.cancel();
+    _refresh?.cancel();
     _closure = null;
     _generation++;
     _wallet = null;
+    _earnings = null;
     _budgets = null;
     _issue = null;
     _cursor = null;
@@ -100,22 +112,25 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   Future<void> _read({
     String? cursor,
     bool previous = false,
+    bool refresh = false,
     String? root,
   }) async {
     if (!_open || _busy || _endpoint == null || _keyText.text.isEmpty) return;
     final prior = _budgets;
+    final priorIncome = _earnings;
     if (root != null &&
         (prior == null ||
             !prior.data.any((item) => item.rootBudgetId == root))) {
       return;
     }
-    _refreshClosure?.cancel();
+    _refresh?.cancel();
     final priorCursor = _cursor;
     final ticket = ++_generation;
     final pem = _certificate.text.trim();
     setState(() {
       _busy = true;
       _wallet = null;
+      if (!refresh) _earnings = null;
       if (root == null) _budgets = null;
       _closure = null;
       _issue = null;
@@ -132,7 +147,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
         );
         if (!mounted || ticket != _generation || !_open) return;
         setState(() => _closure = status);
-        _refreshClosure = Timer(const Duration(seconds: 5), () {
+        _refresh = Timer(const Duration(seconds: 5), () {
           if (mounted && ticket == _generation && _open) _read(root: root);
         });
       } else if (_scope == 'wallet') {
@@ -143,31 +158,56 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
         );
         if (mounted && ticket == _generation) setState(() => _wallet = wallet);
       } else {
-        final page = await api.readPersonalBudgets(
-          handle: widget.handle,
-          credential: _keyText.text,
-          localCertificatePem: pem.isEmpty ? null : pem,
-          after: cursor,
-          limit: 25,
-        );
-        if (!mounted || ticket != _generation) return;
-        if (prior != null &&
-            (page.ownerId != prior.ownerId || page.userId != prior.userId)) {
+        api.RemoteBudgetPage? budgets;
+        api.RemoteIncomePage? income;
+        if (_scope == 'earnings') {
+          income = await api.readProviderEarnings(
+            handle: widget.handle,
+            credential: _keyText.text,
+            localCertificatePem: pem.isEmpty ? null : pem,
+            after: cursor,
+            limit: 25,
+          );
+        } else {
+          budgets = await api.readPersonalBudgets(
+            handle: widget.handle,
+            credential: _keyText.text,
+            localCertificatePem: pem.isEmpty ? null : pem,
+            after: cursor,
+            limit: 25,
+          );
+        }
+        if (!mounted || ticket != _generation || !_open) return;
+        final oldOwner = prior?.ownerId ?? priorIncome?.ownerId;
+        final oldUser = prior?.userId ?? priorIncome?.userId;
+        if (oldOwner != null &&
+            ((budgets?.ownerId ?? income?.ownerId) != oldOwner ||
+                (budgets?.userId ?? income?.userId) != oldUser)) {
           _forget();
           setState(() => _issue = '账户身份已变化，请重新输入密钥。');
           return;
         }
         setState(() {
-          if (previous) {
-            _history.removeLast();
-          } else if (cursor != null) {
-            _history.add(priorCursor);
-          } else {
-            _history.clear();
+          if (!refresh) {
+            if (previous) {
+              _history.removeLast();
+            } else if (cursor != null) {
+              _history.add(priorCursor);
+            } else {
+              _history.clear();
+            }
           }
           _cursor = cursor;
-          _budgets = page;
+          _budgets = budgets;
+          _earnings = income;
         });
+        if (income != null) {
+          _refresh = Timer(const Duration(seconds: 5), () {
+            if (mounted && ticket == _generation && _open) {
+              _read(cursor: cursor, refresh: true);
+            }
+          });
+        }
       }
     } catch (e) {
       if (!mounted || ticket != _generation) return;
@@ -175,11 +215,15 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
       setState(() {
         _cursor = null;
         _budgets = null;
+        _earnings = null;
         _closure = null;
         _history.clear();
         if (code == 'ACCOUNT_KEY_INACTIVE') _keyText.clear();
         _issue = switch (code) {
-          'ACCOUNT_KEY_INACTIVE' => '密钥已失效，请在用户 Web 核对有效期或重新登记。',
+          'ACCOUNT_KEY_INACTIVE' =>
+            _scope == 'earnings'
+                ? '收益密钥已失效，请重新登记供给收益密钥。'
+                : '密钥已失效，请在用户 Web 核对有效期或重新登记。',
           'ACCOUNT_SCOPE_DENIED' => '这把密钥没有所选读取权限。',
           'ACCOUNT_KEY_INVALID' => '密钥格式无效，请重新粘贴完整密钥。',
           'ACCOUNT_CERTIFICATE_INVALID' => '请提供本机开发服务对应的单张公开证书。',
@@ -249,6 +293,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
               items: const [
                 DropdownMenuItem(value: 'wallet', child: Text('个人钱包')),
                 DropdownMenuItem(value: 'budgets', child: Text('个人预算')),
+                DropdownMenuItem(value: 'earnings', child: Text('供给收益')),
               ],
               onChanged: (v) {
                 if (v != null) {
@@ -284,6 +329,46 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
               '预留（微积分）　赠送 ${w.reservedGift} · 收益 ${w.reservedEarned} · 购买 ${w.reservedPurchased}',
             ),
             Text('待确认收益　${w.pendingEarned} 微积分'),
+          ],
+          if (_earnings case final income?) ...[
+            SelectableText('供给账户 ${income.ownerId}'),
+            if (income.data.isEmpty) const Text('暂无供给收益记录'),
+            for (final item in income.data)
+              ListTile(
+                title: Text(
+                  '${item.units} 微积分 · ${switch (item.state) {
+                    'pending' => '待确认',
+                    'review' => '待审核',
+                    'available' => '已入账',
+                    _ => '状态未知',
+                  }}',
+                ),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText('作业 ${item.jobId}'),
+                    Text('可审核时间 ${_eligibleTime(item.eligibleUnix)}'),
+                  ],
+                ),
+              ),
+            Wrap(
+              children: [
+                if (_history.isNotEmpty)
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _read(cursor: _history.last, previous: true),
+                    child: const Text('上一页收益'),
+                  ),
+                if (income.nextCursor != null)
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => _read(cursor: income.nextCursor),
+                    child: const Text('下一页收益'),
+                  ),
+              ],
+            ),
           ],
           if (page != null) ...[
             SelectableText('个人账户 ${page.ownerId}'),

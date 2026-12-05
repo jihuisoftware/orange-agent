@@ -284,6 +284,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RemoteBudgetView> dco_decode_list_remote_budget_view(dynamic raw);
 
   @protected
+  List<RemoteProviderIncome> dco_decode_list_remote_provider_income(
+    dynamic raw,
+  );
+
+  @protected
   List<RunCheckpointView> dco_decode_list_run_checkpoint_view(dynamic raw);
 
   @protected
@@ -480,6 +485,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteBudgetView dco_decode_remote_budget_view(dynamic raw);
+
+  @protected
+  RemoteIncomePage dco_decode_remote_income_page(dynamic raw);
+
+  @protected
+  RemoteProviderIncome dco_decode_remote_provider_income(dynamic raw);
 
   @protected
   RemoteWalletView dco_decode_remote_wallet_view(dynamic raw);
@@ -882,6 +893,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RemoteProviderIncome> sse_decode_list_remote_provider_income(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RunCheckpointView> sse_decode_list_run_checkpoint_view(
     SseDeserializer deserializer,
   );
@@ -1124,6 +1140,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteBudgetView sse_decode_remote_budget_view(SseDeserializer deserializer);
+
+  @protected
+  RemoteIncomePage sse_decode_remote_income_page(SseDeserializer deserializer);
+
+  @protected
+  RemoteProviderIncome sse_decode_remote_provider_income(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RemoteWalletView sse_decode_remote_wallet_view(SseDeserializer deserializer);
@@ -1636,6 +1660,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_remote_provider_income(
+    List<RemoteProviderIncome> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_run_checkpoint_view(
     List<RunCheckpointView> self,
     SseSerializer serializer,
@@ -1950,6 +1980,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_remote_budget_view(
     RemoteBudgetView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remote_income_page(
+    RemoteIncomePage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remote_provider_income(
+    RemoteProviderIncome self,
     SseSerializer serializer,
   );
 

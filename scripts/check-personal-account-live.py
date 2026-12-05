@@ -38,13 +38,13 @@ def api_request(origin,path,method,headers,body=None):
 
 @contextlib.contextmanager
 def proxy(origin,tls):
-    counts={"wallet":0,"budgets":0,"closure":0}
+    counts={"wallet":0,"budgets":0,"closure":0,"earnings":0}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
         def do_GET(self):
             parsed=urlsplit(self.path)
             resource=parsed.path.rsplit("/",1)[-1]
-            ordinary=resource in ("wallet","budgets") and parsed.path=="/api/v1/automation/account/"+resource
+            ordinary=resource in ("wallet","budgets","earnings") and parsed.path=="/api/v1/automation/account/"+resource
             closed=not parsed.query and re.fullmatch(r"/api/v1/automation/account/budgets/[a-zA-Z0-9_.:-]{1,128}/closure",parsed.path)
             if parsed.scheme or parsed.netloc or not (ordinary or closed):
                 self.send_error(404);return

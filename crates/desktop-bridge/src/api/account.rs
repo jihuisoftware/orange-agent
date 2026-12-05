@@ -89,3 +89,36 @@ pub async fn read_personal_budget_closure(
     )
     .await
 }
+
+#[derive(Debug, Clone)]
+pub struct RemoteProviderIncome {
+    pub job_id: String,
+    pub units: String,
+    pub eligible_unix: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoteIncomePage {
+    pub user_id: String,
+    pub owner_id: String,
+    pub data: Vec<RemoteProviderIncome>,
+    pub next_cursor: Option<String>,
+}
+
+pub async fn read_provider_earnings(
+    handle: String,
+    credential: String,
+    local_certificate_pem: Option<String>,
+    after: Option<String>,
+    limit: u16,
+) -> Result<RemoteIncomePage, BridgeError> {
+    crate::host::account::earnings(
+        &handle,
+        &credential,
+        local_certificate_pem.as_deref(),
+        after.as_deref(),
+        limit,
+    )
+    .await
+}
