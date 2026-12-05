@@ -16,6 +16,7 @@ pub(super) async fn exercise(handle: &str, parent: &Path) {
     let path = parent.join("kernel-workspace");
     fs::create_dir(&path).expect("new workspace");
     fs::write(path.join("note.txt"), "actual fixture data").expect("authorized content");
+    fs::write(path.join("quote.txt"), "fixture final\n").expect("quotation source");
     let workspace = api::authorize_workspace(
         handle.into(),
         "kernel-workspace".into(),
@@ -166,6 +167,48 @@ pub(super) async fn exercise(handle: &str, parent: &Path) {
         "actual fixture data"
     );
 
+    // An advance must expose the same authorized view as an explicit inspect.
+    let model = install_tool(
+        handle,
+        false,
+        "read_file",
+        json!({"path":"quote.txt"}),
+        "fixture final",
+    )
+    .await;
+    let target = json!({"thread_id":"thread:alpha","run_id":"kernel-quoted"});
+    let start=wire(handle,Some(&scope),json!({"type":"start_quoted_run","target":target,"instruction":"Quote the selected file","paths":["quote.txt"]})).await;
+    assert_eq!(start["phase"], "ready");
+    let initial = api::inspect_run(handle.into(), "kernel-quoted".into())
+        .await
+        .expect("scoped initial state");
+    let proposal = step(handle, &initial).await.expect("committed proposal");
+    assert_eq!(proposal.phase, "tools_pending");
+    assert_eq!(
+        proposal.pending.len(),
+        1,
+        "advance lost the pending quotation approval"
+    );
+    let op = &proposal.pending[0];
+    assert!(step(handle, &proposal).await.is_err());
+    let approved = api::approve_tool(
+        handle.into(),
+        "kernel-quoted".into(),
+        op.operation_id.clone(),
+        op.argument_digest.clone(),
+    )
+    .await
+    .expect("owner approval");
+    let read = step(handle, &approved).await.expect("approved read");
+    let final_view = step(handle, &read).await.expect("authorized exact answer");
+    assert_eq!(final_view.final_text.as_deref(), Some("fixture final"));
+    assert_eq!(model.calls.load(Ordering::SeqCst), 2);
+    fs::write(path.join("quote.txt"), "replaced").expect("replace source");
+    assert!(
+        api::inspect_run(handle.into(), "kernel-quoted".into())
+            .await
+            .is_err()
+    );
     let waiting = install(handle, true).await;
     let target = json!({"thread_id":"thread:beta","run_id":"kernel-wait"});
     assert_eq!(

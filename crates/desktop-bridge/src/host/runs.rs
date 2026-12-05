@@ -906,23 +906,12 @@ impl HostRegistry {
         {
             return Err(failure("MODEL_SERVICE_UNAVAILABLE"));
         }
-        let view = if let Some(task) = host.task_memory.get(run) {
-            host.journal
-                .agent_view_authorized_scopes(LOCAL_OWNER, run, task.authority(&grant))
-                .await
-        } else if host
+        let authority = host.task_memory.get(run).cloned().unwrap_or_default();
+        let view = host
             .journal
-            .run_skill(LOCAL_OWNER, run)
-            .map_err(engine_error)?
-            .is_some()
-        {
-            host.journal
-                .agent_view_authorized(LOCAL_OWNER, run, &grant)
-                .await
-        } else {
-            host.journal.agent_view(LOCAL_OWNER, run)
-        }
-        .map_err(engine_error)?;
+            .agent_view_authorized_scopes(LOCAL_OWNER, run, authority.authority(&grant))
+            .await
+            .map_err(engine_error)?;
         if revision(&view) != expected {
             return Err(failure("RUN_VERSION_CHANGED"));
         }
@@ -999,6 +988,9 @@ impl HostRegistry {
             .map_err(engine_error)?
             .is_some();
         let view = if is_skill
+            // A metadata read intentionally hides the pending intents and final
+            // answer on a quotation. Its phase still identifies both transitions.
+            || matches!(view.phase,orange_agent_runtime::engine::Phase::ToolsPending|orange_agent_runtime::engine::Phase::Completed)
             || view.final_text.is_some()
             || !view.pending.is_empty()
             || view.user_question.is_some()
