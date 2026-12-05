@@ -51,13 +51,14 @@ def main():
                 try:
                     request=dict(origin="http://127.0.0.1:"+str(proxy.server_port),token=INCOME_TOKEN,op="earnings",limit=1)
                     for strict in (False,True):
-                        assert Clients(commands["current"]).call(dict(request,strict=strict))=={"error":"response"}
+                        actual=Clients(commands["current"]).call(dict(request,strict=strict))
+                        assert actual=={"error":"api","code":"NOT_FOUND","status":404},(actual,observed)
                     assert len(observed)==6 and set(observed)=={("/api/v1/automation/account/earnings?limit=1",404)}
                     assert Clients(commands["previous"]).call(dict(request,op="wallet"))=={"error":"input"}
                     assert len(observed)==6
                 finally:proxy.shutdown();thread.join(timeout=5)
     print(json.dumps(dict(archived_schema=111,archive_sha256=a.sha256,languages=sorted(commands["current"]),
-                          verified_absent_status=404,sent_earnings_requests=6,fallback_requests=0,previous_client_network_requests=0)),flush=True)
+                          verified_absent_status=404,verified_api_error="NOT_FOUND",sent_earnings_requests=6,fallback_requests=0,previous_client_network_requests=0)),flush=True)
 
 
 if __name__=="__main__":main()

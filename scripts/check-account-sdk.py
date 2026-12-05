@@ -27,7 +27,11 @@ def main():
     parser.add_argument("--prior-sha256",help="Expected previous release manifest digest")
     parser.add_argument("--legacy-server",action="store_true",help="Also build and exercise the unchanged service from the verified previous release")
     parser.add_argument("--settled-earnings",action="store_true",help="Exercise all three installed SDKs on two actual 0.5B settlements")
+    parser.add_argument("--pre-earnings-platform",type=Path,help="Prove that 0.3 clients do not fall back on a schema 111 User API")
+    parser.add_argument("--pre-earnings-sha256")
     args=parser.parse_args()
+    if bool(args.pre_earnings_platform)!=bool(args.pre_earnings_sha256) or (args.pre_earnings_platform and not args.prior_release):
+        parser.error("The absent-earnings compatibility check requires the pinned server and previous SDK archives")
     if args.settled_earnings and not args.environment:parser.error("Settled earnings require the development environment")
     if args.legacy_server and not args.prior_release:parser.error("A fixed prior release is required for the legacy server")
     if bool(args.prior_release)!=bool(args.prior_sha256) or (args.prior_release and not args.environment):
@@ -126,6 +130,12 @@ def main():
                     (fixtures/name).write_bytes(data)
                 drivers["previous"]=installed_clients(previous.parent,prior,fixtures,tmp/"prior-installed")
             cfg=install/"driver.json";cfg.write_text(json.dumps({**drivers, "prior_version":prior["version"]} if args.prior_release else drivers))
+            if args.pre_earnings_platform:
+                script=[sys.executable,"scripts/check-sdk-income-downgrade.py","--drivers",cfg,"--environment",private,
+                        "--previous-platform",args.pre_earnings_platform.resolve(strict=True),"--sha256",args.pre_earnings_sha256]
+                observation=subprocess.check_output(script,cwd=ROOT,env=env,text=True,timeout=180)
+                print(observation,end="",flush=True)
+                report["absent_earnings_endpoint"]=json.loads(observation.splitlines()[-1])
             case="personal_key_cases::released_clients_read_scoped_accounts_and_observe_revocation"
             def test_service(source,driver):
                 with database(private/"database-url","orange_sdk_") as (_,url):
