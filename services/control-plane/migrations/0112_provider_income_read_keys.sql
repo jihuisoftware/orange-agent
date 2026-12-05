@@ -30,14 +30,16 @@ END $$;
 CREATE TRIGGER retire_previous_income_key AFTER INSERT ON public.provider_income_keys
     FOR EACH ROW WHEN (NEW.rotated_from IS NOT NULL) EXECUTE FUNCTION public.retire_previous_income_key();
 
-CREATE FUNCTION public.withdraw_disabled_income_keys() RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+CREATE FUNCTION public.withdraw_disabled_income_keys() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
-    IF TG_TABLE_NAME='users' THEN
+    IF TG_RELID='public.users'::regclass THEN
         UPDATE public.provider_income_keys SET revoked_unix=floor(extract(epoch FROM clock_timestamp()))
             WHERE user_id=OLD.user_id AND revoked_unix IS NULL;
-    ELSE
+    ELSIF TG_RELID='public.owners'::regclass THEN
         UPDATE public.provider_income_keys SET revoked_unix=floor(extract(epoch FROM clock_timestamp()))
             WHERE owner_id=OLD.owner_id AND revoked_unix IS NULL;
+    ELSE
+        RAISE EXCEPTION 'unexpected credential withdrawal trigger' USING ERRCODE='42501';
     END IF;
     RETURN NEW;
 END $$;
@@ -46,3 +48,4 @@ CREATE TRIGGER withdraw_disabled_income_keys AFTER UPDATE ON public.users FOR EA
     EXECUTE FUNCTION public.withdraw_disabled_income_keys();
 CREATE TRIGGER withdraw_inactive_owner_income_keys AFTER UPDATE ON public.owners FOR EACH ROW
     WHEN (OLD.state='active' AND NEW.state<>'active') EXECUTE FUNCTION public.withdraw_disabled_income_keys();
+REVOKE ALL ON FUNCTION public.withdraw_disabled_income_keys() FROM PUBLIC;

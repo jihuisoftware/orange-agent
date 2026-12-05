@@ -74,6 +74,9 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
             INSERT INTO owners(owner_id) VALUES('buyer'),('legacy');
             INSERT INTO wallets(owner_id,gift) VALUES('buyer',15),('legacy',2);
             INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('author','local','subject','buyer');""")
+        if market_upgrade=="income-keys":
+            from provider_income_upgrade import verify
+            return verify(sql,dsn,previous,binaries/"orange-user-api",migrate,OLD,NEW,user_config)
         if market_upgrade:
             from market_quote_upgrade import verify
             return verify(sql, root, dsn, previous, binaries/"orange-user-api", migrate, OLD, NEW, user_config, packaged=market_upgrade=="installed")
@@ -325,6 +328,7 @@ if __name__=="__main__":
     market_case.add_argument("--observed-market-quote",action="store_true",help="Verify a policy change between price observation, metering and commit")
     market_case.add_argument("--owner-market",action="store_true",help="Verify personal and team market scopes with the pinned pricing fixture")
     parser.add_argument("--inference-mtls",action="store_true",help="Also exercise before/after start withdrawal with an actual mTLS gateway and fixture Worker ACK")
+    market_case.add_argument("--income-key-upgrade",dest="market_quote_upgrade",action="store_const",const="income-keys",help="Verify old account credentials while the new provider key registry is active")
     market_case.add_argument("--installed-market-quote-upgrade", dest="market_quote_upgrade", action="store_const", const="installed", help="Also launch the candidate via its verified distribution role manifest")
     market_case.add_argument("--market-quote-upgrade", action="store_const", const="native", help="Exercise the 110 to 111 upgrade with overlapping old and new authenticated User API processes")
     parser.add_argument("--legacy-inference-upgrade",action="store_true",help="Verify existing 108 Job and Worker state through an actual API schema upgrade")
