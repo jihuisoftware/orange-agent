@@ -509,7 +509,7 @@ void main() {
         openHandle = host.handle;
         expect(
           host.runtimeSourceCommit,
-          'b48a0b6ce6f65b5f47298f176f87958fba4481a1',
+          '68993475802bd4ba3099a796f8ec06b43ef73cfd',
         );
         expect(host.contractVersion, 'desktop-host.v1');
         expect(
