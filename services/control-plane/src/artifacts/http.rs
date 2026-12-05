@@ -565,6 +565,8 @@ impl IntoResponse for Error {
                     "OPEN_JOB_LIMIT" | "UPLOAD_ADMISSION_LIMIT" | "UPLOAD_INTENT_RATE"
                 ) {
                     "backoff"
+                } else if self.1 == "QUOTE_AUTHORITY_CHANGED" {
+                    "requote"
                 } else if self.0 == StatusCode::UNAUTHORIZED {
                     "after_reauth"
                 } else if self.0.is_server_error()
@@ -924,6 +926,13 @@ async fn submit_job(
             {
                 Error(StatusCode::CONFLICT, "PROVIDER_MINIMUM_RATE")
             }
+            crate::store::StoreError::QuoteAuthorityChanged => {
+                Error(StatusCode::CONFLICT, "QUOTE_AUTHORITY_CHANGED")
+            }
+            crate::store::StoreError::AuthorityUnavailable => Error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "OWNER_AUTHORITY_UNAVAILABLE",
+            ),
             crate::store::StoreError::Database(_) | crate::store::StoreError::Migration(_) => {
                 Error(StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE")
             }
@@ -1085,6 +1094,10 @@ async fn cancel_job(
             crate::store::StoreError::Conflict => {
                 Error(StatusCode::CONFLICT, "IDEMPOTENCY_CONFLICT")
             }
+            crate::store::StoreError::AuthorityUnavailable => Error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "OWNER_AUTHORITY_UNAVAILABLE",
+            ),
             crate::store::StoreError::Database(_) | crate::store::StoreError::Migration(_) => {
                 Error(StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE")
             }
@@ -1163,6 +1176,10 @@ async fn withdraw_invocation(
             crate::store::StoreError::Invalid => {
                 Error(StatusCode::UNPROCESSABLE_ENTITY, "VALIDATION_ERROR")
             }
+            crate::store::StoreError::AuthorityUnavailable => Error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "OWNER_AUTHORITY_UNAVAILABLE",
+            ),
             crate::store::StoreError::Database(_) | crate::store::StoreError::Migration(_) => {
                 Error(StatusCode::SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE")
             }

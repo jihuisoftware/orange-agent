@@ -21,6 +21,7 @@ def service_files(repository,commit,readme,extra=()):
     put("distribution/platform/render-browser-ingress.py","render-browser-ingress.py")
     put("docs/operations/local-browser-ingress.md")
     put("docs/operations/alert-response.md")
+    put("docs/operations/owner-write-authority.md")
     put("config/operations-prometheus.lock.json")
     for source in names("distribution/platform/monitoring"):put(source,"monitoring/"+Path(source).name)
     put("distribution/platform/install-platform.py","install-platform.py")

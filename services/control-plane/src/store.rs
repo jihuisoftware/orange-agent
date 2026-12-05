@@ -24,6 +24,8 @@ pub enum StoreError {
     PlacementChanged,
     QuoteModalityMismatch,
     SpendingPaused,
+    AuthorityUnavailable,
+    QuoteAuthorityChanged,
     BudgetClosing,
     OpenJobLimit,
     PeriodBudget,
@@ -66,6 +68,8 @@ impl From<sqlx::Error> for StoreError {
             Some("OA095") => Self::OpenJobLimit,
             Some("OA092") => Self::PlacementChanged,
             Some("OA031") => Self::SpendingPaused,
+            Some("OA070") => Self::AuthorityUnavailable,
+            Some("OA072") => Self::QuoteAuthorityChanged,
             _ => Self::Database(e),
         }
     }

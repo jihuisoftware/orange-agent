@@ -291,6 +291,14 @@ impl HttpError {
             StoreError::OpenJobLimit => {
                 (StatusCode::TOO_MANY_REQUESTS, "OPEN_JOB_LIMIT", "backoff")
             }
+            StoreError::QuoteAuthorityChanged => {
+                (StatusCode::CONFLICT, "QUOTE_AUTHORITY_CHANGED", "requote")
+            }
+            StoreError::AuthorityUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "OWNER_AUTHORITY_UNAVAILABLE",
+                "query_original",
+            ),
             StoreError::SpendingPaused => (
                 StatusCode::CONFLICT,
                 "SPENDING_PAUSED",

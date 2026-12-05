@@ -570,7 +570,17 @@
             }
           },
           "409": {
-            "description": "PERIOD_BUDGET_EXCEEDED indicates the original UTC organization period has insufficient budget for this new reservation. The job, hold and new accounting events roll back. BUDGET_CLOSING rejects new reservations on a closing or closed root.",
+            "description": "PERIOD_BUDGET_EXCEEDED indicates the original UTC organization period has insufficient budget for this new reservation. The job, hold and new accounting events roll back. BUDGET_CLOSING rejects new reservations on a closing or closed root. QUOTE_AUTHORITY_CHANGED requires a new quote in the current writer generation. An accepted original Job retains its receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "OWNER_AUTHORITY_UNAVAILABLE rejects writes for a fenced owner or an unavailable writer generation. Query the original business key before retrying.",
             "content": {
               "application/json": {
                 "schema": {

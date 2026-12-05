@@ -30,6 +30,8 @@ pub enum Error {
     Forbidden,
     #[error("order or offer unavailable")]
     NotFound,
+    #[error("owner writer authority unavailable")]
+    AuthorityUnavailable,
     #[error("new spending paused")]
     SpendingPaused,
     #[error("checkout identity conflict")]
@@ -47,6 +49,7 @@ impl From<sqlx::Error> for Error {
     fn from(error: sqlx::Error) -> Self {
         match error.as_database_error().and_then(|e| e.code()).as_deref() {
             Some("OA034") => Self::Conflict,
+            Some("OA070") => Self::AuthorityUnavailable,
             Some("OA032") => Self::Mismatch,
             _ => Self::Database(error),
         }
@@ -67,6 +70,10 @@ impl IntoResponse for Error {
             ) => (StatusCode::FORBIDDEN, "FORBIDDEN"),
             Self::NotFound => (StatusCode::NOT_FOUND, "NOT_FOUND"),
             Self::SpendingPaused => (StatusCode::CONFLICT, "SPENDING_PAUSED"),
+            Self::AuthorityUnavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "OWNER_AUTHORITY_UNAVAILABLE",
+            ),
             Self::Conflict => (StatusCode::CONFLICT, "CHECKOUT_CONFLICT"),
             Self::Mismatch => (StatusCode::CONFLICT, "CHECKOUT_EVIDENCE_MISMATCH"),
             _ => (StatusCode::SERVICE_UNAVAILABLE, "CHECKOUT_UNAVAILABLE"),

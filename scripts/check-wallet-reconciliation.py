@@ -112,6 +112,9 @@ def exercise(private_env, folder, section):
         clean = verify(0, 0, {})
         sql("UPDATE wallets SET purchased=purchased+1 WHERE owner_id='buyer:personal';")
         verify(2, 1, {"purchased":1})
+        # The owner exists but has no wallet. Keep the orphan-wallet assertion even
+        # when a newer schema requires an identifiable owner for each posting.
+        sql("INSERT INTO owners(owner_id) VALUES('missing:wallet')")
         change("orphan", [("missing:wallet:earned:pending",1),("fixture:funding",-1)], "SELECT 1")
         verify(2, 2, {"purchased":1, "pending_earned":1}, 1)
         verify(2, 2, {"purchased":1, "pending_earned":1}, 1)
