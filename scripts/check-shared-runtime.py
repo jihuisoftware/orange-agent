@@ -18,7 +18,11 @@ subprocess.run([sys.executable,str(desktop/'scripts/import-runtime.py'),'--verif
 declared=(desktop/lock['vendor_directory']/'release-manifest.json').read_bytes()
 if hashlib.sha256(declared).hexdigest()!=lock['release_manifest_sha256']:
     raise SystemExit('Consumer release manifest differs from the lock')
-mode=json.loads(declared)['verification']
+declaration=json.loads(declared)
+mode=declaration['verification']
+features=declaration.get('supported_features',{})
+if features not in ({},{'orange-protocol':['grpc']}):
+    raise SystemExit('Unsupported feature set in shared-runtime inventory')
 if mode not in ('actual shared-workspace Rust tests','source integrity and locked dependency subset only'):
     raise SystemExit('Unsupported shared-runtime verification mode')
 release=ROOT/'.local/shared-runtime'

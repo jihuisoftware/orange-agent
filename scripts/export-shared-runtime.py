@@ -46,6 +46,9 @@ members=['crates/domain','crates/protocol','crates/agent-runtime','crates/model-
 if subprocess.run(['git','cat-file','-e',args.commit+':crates/platform-files/Cargo.toml'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
     members.append('crates/platform-files')
 roots=['Cargo.toml','Cargo.lock',*members,'contracts/proto','contracts/json-schema/knowledge-tools.v1.json','contracts/json-schema/model-version.v1.json','contracts/json-schema/model-capabilities.v1.json','contracts/fixtures/metering-v1.json','contracts/registry/pricing-units.v1.json','contracts/fixtures/pricing-unit-examples.v1.json','contracts/fixtures/marketplace-relationships.v1.json','contracts/fixtures/job-input-interop.v1.json','contracts/fixtures/worker-v1-baseline','contracts/fixtures/transcription-observation.v1.json','contracts/fixtures/builtin-tool-pins.v1.json','contracts/fixtures/editing-tool-pins.v1.json','contracts/fixtures/memory-tool-pins.v1.json','contracts/fixtures/memory-tool-pins.v2.json','config/local-model.lock.json','config/local-tokenizer.lock.json','config/journal-schema.json']
+# Inputs referenced by the optional Worker protocol build, and its public owner-route contract.
+roots.extend(['contracts/fixtures/isolation-v1/linux-x64-incomplete.json','config/worker-isolation-release.v1.json',
+              'contracts/openapi/owner-authority.v1.json','contracts/json-schema/owner-authority.v1.json'])
 roots.extend(['contracts/json-schema/agent-host.v1.json','contracts/fixtures/agent-host.v1.json','contracts/json-schema/local-schedule-execution.v1.json','contracts/json-schema/local-schedule-consent.v1.json','contracts/fixtures/calendar-interop.v1.json','contracts/json-schema/local-calendar.v1.json','contracts/json-schema/runtime-fork-family.v1.json','contracts/json-schema/runtime-fork-origin.v1.json','contracts/json-schema/runtime-checkpoint-history.v1.json','contracts/json-schema/runtime-checkpoint.v1.json','contracts/json-schema/skill-template.v1.json','config/local-code-review-model.lock.json'])
 # Optional local embedding host embeds the exact E09 runner and approved profile.
 roots.extend(['config/local-embedding.lock.json','config/local-transcription.lock.json','config/transcription-probe.v1.json','config/local-image.lock.json','backends/orange_inference_backends/image.py','backends/environments/sdxl-macos/pyproject.toml','backends/environments/sdxl-macos/uv.lock','backends/orange_inference_backends/embedding.py','backends/orange_inference_backends/transcription.py','backends/pyproject.toml','backends/uv.lock'])
@@ -90,8 +93,9 @@ with tempfile.TemporaryDirectory(prefix='export-',dir=stage_root) as directory:
     if not package_ids(files['Cargo.lock'].decode())<=package_ids(source_lock):
         raise SystemExit('Export resolved a dependency absent from the committed source lock')
     if args.verify:
-        subprocess.run([str(cargo),'test','--workspace','--locked','--offline'],cwd=stage,env=environment,check=True)
+        subprocess.run([str(cargo),'test','--workspace','--locked','--offline','--features','orange-protocol/grpc'],cwd=stage,env=environment,check=True)
 manifest={'schema':'orange-shared-runtime-source-v1','origin_repository':'orange-agent-server','origin_commit':args.commit,'version':'0.1.0','members':members,'source_sha256':original,'content_sha256':{name:hashlib.sha256(content).hexdigest() for name,content in files.items()},'transformations':['Cargo workspace members restricted to E01-E04 and their explicitly listed internal support packages','Cargo lock pruned offline; every remaining package/version/source/checksum must exist in original lock'],'verification':'actual shared-workspace Rust tests' if args.verify else 'source integrity and locked dependency subset only'}
+manifest['supported_features']={'orange-protocol':['grpc']}
 files['release-manifest.json']=(json.dumps(manifest,ensure_ascii=False,sort_keys=True,indent=2)+'\n').encode();modes['release-manifest.json']=0o644
 buffer=io.BytesIO()
 with gzip.GzipFile(fileobj=buffer,mode='wb',mtime=0,filename='') as zipped:
