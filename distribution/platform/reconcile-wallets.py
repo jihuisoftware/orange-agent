@@ -21,7 +21,13 @@ def main():
     parser.add_argument("--include-pending-jobs",action="store_true",help="Also reconcile open Job reservations in the same read-only snapshot")
     parser.add_argument("--worker-cutover", action="store_true",
                         help="Also check pending Jobs and whether the source Worker authority has drained before cutover")
+    witness = parser.add_mutually_exclusive_group()
+    witness.add_argument("--capture-merchant-witness", action="store_true", help="Print a physical database witness of sandbox merchant and ledger facts")
+    witness.add_argument("--compare-merchant-witness", type=Path, metavar="FILE", help="Compare this fenced database with a trusted source witness")
     args = parser.parse_args()
+    merchant_mode = args.capture_merchant_witness or args.compare_merchant_witness is not None
+    if merchant_mode and (args.worker_cutover or args.include_pending_jobs):
+        parser.error("Select either merchant witness mode or balance/Worker reconciliation")
     check_jobs = args.include_pending_jobs or args.worker_cutover
     env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
     if args.socket_dir is not None:
@@ -44,6 +50,14 @@ def main():
                    PGPASSWORD=unquote(url.password or ""), PGDATABASE=unquote(url.path[1:]))
     env.update(PGCONNECT_TIMEOUT="5",PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c search_path=pg_catalog,public")
     psql = shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
+    if merchant_mode:
+        import runpy
+        witness_tool = runpy.run_path(str(Path(__file__).with_name("merchant_witness.py")))
+        try:
+            return witness_tool["run"](psql, env, args.compare_merchant_witness)
+        except (OSError, ValueError):
+            print("Unable to obtain a merchant witness comparison. Check the reference, database and read permissions.", file=sys.stderr)
+            return 1
     directory = Path(__file__).resolve().parent / "sql"
     queries = [(directory / "reconcile-wallets.sql").read_text()]
     if check_jobs:

@@ -35,6 +35,8 @@ schema 67 为个人与组织任务提供状态版本，旧客户端可以继续�
 
 切换写库时先隔离旧写端、停止两侧的新 Worker 接入和派单，再执行 `python3 reconcile-wallets.py --worker-cutover --database-url-file <本地数据库连接文件>`。命令在同一个只读快照核对钱包、未结 Job 和 Worker。即使租约已过期，处于 offered、started、unknown 的尝试仍阻止放行。对于 closed 和 rejected，命令分别核对原清理回执与事件、拒绝确认与启动记录。未过期的会话或已签发的 Worker 输入下载授权也阻止放行。输出只含计数。退出码 2 时保持写入关闭，根据原操作与受信设备回执核查，等签发的访问权到期后复查。退出码 1 表示权限、架构或读取失败。退出码 0 只覆盖该快照内的检查项。存储隔离、云端工作区、外部付款和多卡物理回收各需单独核验。
 
+商户账务的物理接管还可分别使用 `--capture-merchant-witness` 与 `--compare-merchant-witness <源端见证文件>`。两个选项都沿用同一组本地连接参数。停止应用写入后，从源端执行采集，将标准输出写入受信存储。随后在候选写库上读取原见证进行比对。它在单一只读快照内对测试商户的购买、退款、争议、事件、钱包及复式分录共 19 张表按主键排序，再按行计算摘要。输出只含物理库身份、WAL 位置、行数及摘要；审计登录需要这些表的 SELECT 权限和 `pg_catalog.pg_control_system()` 的 EXECUTE 权限。同一物理数据库、目标 WAL 位置已达到见证位置且所有表相符时返回 0，差异返回 2；读取或格式错误返回 1。表内容一致仍须结合独立见证确认 WAL 历史、旧端隔离和外部商户状态。此检查适用于同一集群的物理复制，逻辑导入的新库需要另一套迁移核验。
+
 `bin/orange-worker probe-gpu` 在本机生成 NVIDIA 设备身份与显存读数。支持的字段、缺失读数和退出码见[设备预检](docs/worker/nvidia-inventory.md)。
 
 私有对象根的备份恢复使用随包提供的 `recover-private-artifacts.py`。它在新建的隔离数据库离线迁移并重放签名删除清单，完成后关闭数据库连接。恢复回执仅覆盖指定对象根。[操作说明与开放流量前的核对范围](docs/security/quarantined-private-root-recovery.md)

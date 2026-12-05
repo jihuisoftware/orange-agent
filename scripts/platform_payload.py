@@ -26,6 +26,7 @@ def service_files(repository,commit,readme,extra=()):
     put("distribution/platform/install-platform.py","install-platform.py")
     put("distribution/platform/verify-candidate-signature.py","verify-candidate-signature.py")
     put("distribution/platform/reconcile-wallets.py","reconcile-wallets.py")
+    put("distribution/platform/merchant_witness.py","merchant_witness.py")
     put("scripts/sign-model-certification.py","scripts/sign-model-certification.py")
     put("docs/model-registry-drafts.md")
     put("contracts/registry/platform-operations-metrics.v1.json")
