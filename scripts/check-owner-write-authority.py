@@ -154,6 +154,12 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
         sql(activate(0,"authority_foreign"),refuse="OA071")
         sql("REVOKE UPDATE ON orange_authority.bindings FROM authority_foreign")
         sql(activate(0,OLD,"unknown"),refuse="22023")
+        has_income_keys=sql("SELECT to_regclass('public.provider_income_keys') IS NOT NULL")=="t"
+        if has_income_keys:
+            for unsafe in ("TRIGGER","TRUNCATE"):
+                sql(f"GRANT {unsafe} ON public.provider_income_keys TO {OLD}")
+                sql(activate(0,OLD),refuse="OA071")
+                sql(f"REVOKE {unsafe} ON public.provider_income_keys FROM {OLD}")
         assert sql(activate(0,OLD))==sql(activate(0,OLD))=="1"
         sql(activate(0,OLD,digest="e"*64),refuse="OA071")
         sql("INSERT INTO owners(owner_id) VALUES('buyer') ON CONFLICT (owner_id) DO NOTHING",OLD)
@@ -226,6 +232,13 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
         sql("INSERT INTO ledger_entries VALUES('posting-fence','fixture-left',-1),('posting-fence','fixture-right',1)",OLD,refuse="OA070")
         assert sql("SELECT count(*) FROM ledger_entries WHERE transaction_id='posting-fence'")=="0"
         # A fenced account can still retain a protective key-withdrawal tombstone.
+        if has_income_keys:
+            grant="""INSERT INTO public.provider_income_keys(user_id,key_id,owner_id,label,scope,ttl_seconds,verifier,created_unix,expires_unix)
+                SELECT 'author','10000000-0000-4000-8000-000000000001','buyer','proof','earnings:read',300,repeat('f',64),t,t+300
+                FROM (SELECT floor(extract(epoch FROM now()))::bigint t)x"""
+            sql(grant,OLD,refuse="OA070")
+            sql(grant,NEW)
+            sql("UPDATE public.provider_income_keys SET revoked_unix=floor(extract(epoch FROM now())) WHERE owner_id='buyer'",OLD)
         sql(hold(2))
         sql("""INSERT INTO personal_automation_keys(user_id,key_id,owner_id,revoked_unix)
               VALUES('author','00000000-0000-4000-8000-000000000001','buyer',1);""",NEW)

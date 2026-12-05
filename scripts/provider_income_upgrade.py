@@ -42,7 +42,8 @@ def verify(sql, dsn, old_api, new_api, migrate, old_role, new_role, config):
         original=api(old,wallet_keys+"/"+key,200,body=registration(wallet,"wallet:read","orange-personal-automation-v1"))
         api(old,income_keys,404)
         migrate(new_api)
-        assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="112" and sql(history)==before
+        current=int(sql("SELECT max(version) FROM _sqlx_migrations WHERE success"))
+        assert current==113 and sql(history)==before
         sql(f"GRANT SELECT,INSERT,UPDATE ON public.provider_income_keys TO {new_role}")
         assert sql("SELECT has_table_privilege(session_user,'public.provider_income_keys','UPDATE')",old_role)=="f"
         with listening(new_api,dict(base,DATABASE_URL=dsn(new_role),ORANGE_SERVICE_SCHEMA_MODE="verify"),"User API") as new:
@@ -60,5 +61,5 @@ def verify(sql, dsn, old_api, new_api, migrate, old_role, new_role, config):
             assert sql("SELECT count(*) FROM provider_income_keys WHERE revoked_unix IS NOT NULL")=="1"
     migrate(new_api)
     assert sql(history)==before
-    return dict(prior_schema=prior,current_schema=112,legacy_key_inventory_preserved=True,distinct_same_id_keys=True,
+    return dict(prior_schema=prior,current_schema=current,legacy_key_inventory_preserved=True,distinct_same_id_keys=True,
                 old_login_has_provider_update=False,disable_then_reenable_revoked_both=True,repeat_migration_stable=True)

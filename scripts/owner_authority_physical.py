@@ -26,6 +26,12 @@ def promote(root, pg, original, env, original_sql, release_job, binary):
         'job_origin',(SELECT authority_epoch FROM orange_authority.job_origins WHERE job_id='%s'),
         'revocations',(SELECT count(*) FROM public.personal_automation_keys WHERE owner_id=b.owner_id AND revoked_unix IS NOT NULL))
         FROM orange_authority.bindings b JOIN public.wallets w USING(owner_id) WHERE owner_id='buyer'""" % release_job
+    has_income=original_sql("SELECT to_regclass('public.provider_income_keys') IS NOT NULL")=="t"
+    if has_income:
+        # Match the complete credential state without printing IDs, verifiers, or labels.
+        field="""'income_key_digest',(SELECT encode(sha256(convert_to(string_agg(to_jsonb(k)::text,E'\n' ORDER BY key_id),'UTF8')),'hex')
+                  FROM public.provider_income_keys k WHERE k.owner_id=b.owner_id),"""
+        facts=facts.replace("'revocations',",field+"'revocations',")
     expected=json.loads(original_sql(facts))
     assert expected["state"]=="fenced" and expected["epoch"]==2 and expected["revocations"]==1 and expected["job_origin"]==1
     original_sql(f"""CREATE ROLE {account} NOLOGIN;
@@ -83,13 +89,17 @@ def promote(root, pg, original, env, original_sql, release_job, binary):
         else:sql("UPDATE wallets SET gift=gift+1 WHERE owner_id='buyer'",account)
         current=json.loads(sql(facts))
         assert current["epoch"]==3 and current["job_origin"]==1 and current["revocations"]==1
+        if has_income:
+            assert len(expected["income_key_digest"])==64 and current["income_key_digest"]==expected["income_key_digest"]
+            sql("UPDATE public.provider_income_keys SET revoked_unix=NULL WHERE owner_id='buyer'",account,refused="P0001")
+            assert json.loads(sql(facts))==current
         if binary:assert current["gift"]==expected["gift"] and current["held"]==expected["held"]
         assert json.loads(original_sql(facts))==expected
         sql("CHECKPOINT")
         prior=int(original_sql("SELECT timeline_id FROM pg_control_checkpoint()"))
         next_timeline=int(sql("SELECT timeline_id FROM pg_control_checkpoint()"))
         assert next_timeline>prior
-        return dict(source_lsn=fence,timelines=[prior,next_timeline],old_storage_read_only=True,wrong_hold_rolled_back_login=True,
+        return dict(provider_key_state_verified=has_income,source_lsn=fence,timelines=[prior,next_timeline],old_storage_read_only=True,wrong_hold_rolled_back_login=True,
                     epochs=[2,3],prior_job_origin=1,revocation_preserved=True,fresh_http_job_deduplicated=bool(binary),cross_job_cancel_key_rejected=bool(binary),physical_hosts=1)
     finally:
         if (replica/"postmaster.pid").exists():
