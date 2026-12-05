@@ -46,7 +46,6 @@ def promote(root, pg, original, env, original_sql, release_job, binary):
                      GRANT SELECT ON public.personal_key_recovery_facts TO key_snapshot_reader;
                      GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO key_snapshot_reader;""")
         assert original_sql("SELECT has_table_privilege(session_user,'public.provider_income_keys','SELECT') OR has_table_privilege(session_user,'public.personal_automation_keys','SELECT')","key_snapshot_reader")=="f"
-        original_sql("INSERT INTO public.provider_income_keys(user_id,key_id,owner_id,revoked_unix) VALUES('author','10000000-0000-4000-8000-000000000002','buyer',1)")
         operator=Path(__file__).resolve().parents[1]/"distribution/platform/reconcile-wallets.py"
         def witness(sock,*mode,expected=0):
             result=command([sys.executable,"-I",operator,"--socket-dir",sock,"--database","postgres","--user","key_snapshot_reader",*mode])
