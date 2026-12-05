@@ -109,6 +109,10 @@ pub fn build_router(
         .route("/api/v1/models", get(market_models))
         .route("/api/v1/text-prices", get(prices))
         .route("/api/v1/text-capacity", get(text_capacity))
+        .route(
+            "/api/v1/owners/{owner}/market-text-quotes",
+            post(owner_market_quote),
+        )
         .route("/api/v1/owners/{owner}/text-prices", get(owner_text_prices))
         .route(
             "/api/v1/owners/{owner}/text-capacity",
@@ -477,6 +481,21 @@ async fn owner_text_capacity(
     ))
 }
 
+async fn owner_market_quote(
+    State(api): State<Api>,
+    Path(owner): Path<String>,
+    headers: HeaderMap,
+    body: Result<
+        Json<orange_protocol::pricing::CreateOwnerMarketQuote>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, true).await?;
+    let Json(input) = body.map_err(|_| ArtifactError::Invalid)?;
+    original_key(&headers, &input.request.request_id)?;
+    let result = api.store.owner_market_quote(&actor, &owner, &input).await?;
+    Ok(private((StatusCode::CREATED, Json(result)).into_response()))
+}
 async fn constrained_text_quote(
     State(api): State<Api>,
     Path(owner): Path<String>,
@@ -573,6 +592,10 @@ impl From<ArtifactError> for Error {
             {
                 Self(StatusCode::CONFLICT, "INFERENCE_ROUTE_UNAVAILABLE")
             }
+            ArtifactError::MarketAuthorityChanged => Self(
+                StatusCode::PRECONDITION_FAILED,
+                "OWNER_MARKET_AUTHORITY_CHANGED",
+            ),
             ArtifactError::InferenceRouteUnavailable => {
                 Self(StatusCode::CONFLICT, "INFERENCE_ROUTE_UNAVAILABLE")
             }
@@ -622,7 +645,9 @@ impl IntoResponse for Error {
                     "backoff"
                 } else if matches!(
                     self.1,
-                    "QUOTE_AUTHORITY_CHANGED" | "INFERENCE_ROUTE_UNAVAILABLE"
+                    "QUOTE_AUTHORITY_CHANGED"
+                        | "INFERENCE_ROUTE_UNAVAILABLE"
+                        | "OWNER_MARKET_AUTHORITY_CHANGED"
                 ) {
                     "requote"
                 } else if self.0 == StatusCode::UNAUTHORIZED {

@@ -171,6 +171,94 @@
           }
         }
       }
+    },
+    "/api/v1/owners/{owner}/market-text-quotes": {
+      "post": {
+        "operationId": "createObservedOwnerMarketQuote",
+        "security": [
+          {
+            "UserSession": []
+          }
+        ],
+        "description": "Supply the authority object returned by the owner-scoped price or capacity query. A changed binding refuses a new quote. An authorized replay of a committed request with the original key and body returns its original receipt.",
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            }
+          },
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOwnerMarketQuote"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Original immutable observed-market quote or its authorized replay. Funds are reserved only on Job submission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerMarketQuote"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Current user session required."
+          },
+          "403": {
+            "description": "Missing owner, write, budget or session authority."
+          },
+          "409": {
+            "description": "Conflicting request key, changed placement, or unavailable public inference route."
+          },
+          "412": {
+            "description": "OWNER_MARKET_AUTHORITY_CHANGED. Refresh the owner market and quote again. No new quote or charge was committed."
+          },
+          "422": {
+            "description": "Malformed observation, owner mismatch, unknown field, or invalid pricing request."
+          },
+          "503": {
+            "description": "Storage or trusted pricing backend unavailable."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -187,6 +275,12 @@
       },
       "OwnerTextCapacity": {
         "$ref": "../json-schema/owner-market.v1.json#/$defs/OwnerTextCapacity"
+      },
+      "CreateOwnerMarketQuote": {
+        "$ref": "../json-schema/owner-market.v1.json#/$defs/CreateOwnerMarketQuote"
+      },
+      "OwnerMarketQuote": {
+        "$ref": "../json-schema/owner-market.v1.json#/$defs/OwnerMarketQuote"
       }
     }
   }

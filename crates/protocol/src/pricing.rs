@@ -132,6 +132,22 @@ pub struct ConstrainedTextQuote {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CreateOwnerMarketQuote {
+    pub observed_authority: crate::owner_authority::AuthorityBinding,
+    pub request: CreateTextQuote,
+    pub placement: TextPlacement,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerMarketQuote {
+    pub authority: crate::owner_authority::AuthorityBinding,
+    pub quote: TextQuoteView,
+    pub placement: TextPlacement,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TextPriceView {
     pub price_version: String,
     pub model_version: String,

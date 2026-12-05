@@ -109,7 +109,9 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     if environment.get('ORANGE_SUBMIT_CRASH_TEST'):features='submit-crash-tests'
     command=worker_tests(cargo,features)
     historical_only=environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY")
-    if environment.get('ORANGE_OWNER_MARKET_TEST'):
+    if environment.get('ORANGE_OBSERVED_MARKET_QUOTE_TEST'):
+        command+=['input_cases::cpu_cases::pricing_cases::placement_cases::observed_market_quote_rechecks_after_metering_and_recovers_original_receipt','--','--exact','--nocapture']
+    elif environment.get('ORANGE_OWNER_MARKET_TEST'):
         command+=['input_cases::cpu_cases::pricing_cases::placement_cases::scoped_market_uses_team_domains_and_rechecks_membership_without_reserving_funds','--','--exact','--nocapture']
     elif environment.get('ORANGE_INFERENCE_PRICING_TEST'):
         command+=['input_cases::cpu_cases::pricing_cases::placement_cases::authenticated_capacity_and_metered_quote_require_the_same_approved_site','--','--exact','--nocapture']

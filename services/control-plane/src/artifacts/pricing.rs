@@ -154,6 +154,58 @@ async fn check_placement(
     }
     Ok(())
 }
+async fn observed_authority(
+    tx: &mut Tx<'_>,
+    owner: &str,
+    expected: Option<&orange_protocol::owner_authority::AuthorityBinding>,
+) -> Result<(), ArtifactError> {
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    sqlx::query("SELECT public.orange_require_market_observation($1,$2)")
+        .bind(owner)
+        .bind(sqlx::types::Json(expected))
+        .execute(&mut **tx)
+        .await
+        .map_err(
+            |err| match err.as_database_error().and_then(|db| db.code()).as_deref() {
+                Some("OA077") => ArtifactError::MarketAuthorityChanged,
+                _ => ArtifactError::Database(err),
+            },
+        )?;
+    Ok(())
+}
+
+async fn prior_quote(
+    tx: &mut Tx<'_>,
+    owner: &str,
+    request: &CreateTextQuote,
+    actor: &ArtifactActor,
+    digest: &str,
+    origin: Option<&str>,
+    placement: Option<&TextPlacement>,
+) -> Result<Option<TextQuoteView>, ArtifactError> {
+    let Some(row) = sqlx::query(
+        "SELECT q.*,m.*,floor(extract(epoch FROM q.expires_at))::bigint AS expires FROM quotes q
+        JOIN quote_metering m USING(quote_id) WHERE m.owner_id=$1 AND m.request_id=$2",
+    )
+    .bind(owner)
+    .bind(&request.request_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(None);
+    };
+    if row.try_get::<&str, _>("requester_id")? != actor.user
+        || row.try_get::<&str, _>("request_digest")? != digest
+    {
+        return Err(ArtifactError::Conflict);
+    }
+    let view = quote_view(&row)?;
+    crate::cloud_model::check_quote_origin(tx, &view.quote_id, origin).await?;
+    confirm_placement(tx, &view.quote_id, placement).await?;
+    Ok(Some(view))
+}
 fn aborted_market_read(error: &ArtifactError) -> bool {
     matches!(error,ArtifactError::Database(e) if crate::store::aborted_transaction(e))
 }
@@ -398,7 +450,8 @@ impl ArtifactStore {
         owner: &str,
         r: &CreateTextQuote,
     ) -> Result<TextQuoteView, ArtifactError> {
-        self.quote_with_origin(actor, owner, r, None, None).await
+        self.quote_with_origin(actor, owner, r, None, None, None)
+            .await
     }
     pub(super) async fn constrained_text_quote(
         &self,
@@ -410,11 +463,36 @@ impl ArtifactStore {
             return Err(ArtifactError::Invalid);
         }
         let quote = self
-            .quote_with_origin(actor, owner, &r.request, None, Some(&r.placement))
+            .quote_with_origin(actor, owner, &r.request, None, Some(&r.placement), None)
             .await?;
         Ok(ConstrainedTextQuote {
             quote,
             placement: r.placement.clone(),
+        })
+    }
+    pub(super) async fn owner_market_quote(
+        &self,
+        actor: &ArtifactActor,
+        owner: &str,
+        input: &orange_protocol::pricing::CreateOwnerMarketQuote,
+    ) -> Result<orange_protocol::pricing::OwnerMarketQuote, ArtifactError> {
+        if input.observed_authority.owner_id != owner || !input.placement.valid() {
+            return Err(ArtifactError::Invalid);
+        }
+        let quote = self
+            .quote_with_origin(
+                actor,
+                owner,
+                &input.request,
+                None,
+                Some(&input.placement),
+                Some(&input.observed_authority),
+            )
+            .await?;
+        Ok(orange_protocol::pricing::OwnerMarketQuote {
+            authority: input.observed_authority.clone(),
+            quote,
+            placement: input.placement.clone(),
         })
     }
     pub(super) async fn job_placement(
@@ -480,7 +558,7 @@ impl ArtifactStore {
         let request =
             crate::cloud_model::quote_request(&mut tx, run, &owner, &actor.user, key).await?;
         authority::finish(tx, actor).await?;
-        self.quote_with_origin(actor, &owner, &request, Some(run), None)
+        self.quote_with_origin(actor, &owner, &request, Some(run), None, None)
             .await
     }
     async fn quote_with_origin(
@@ -490,18 +568,18 @@ impl ArtifactStore {
         r: &CreateTextQuote,
         origin: Option<&str>,
         placement: Option<&TextPlacement>,
+        observed: Option<&orange_protocol::owner_authority::AuthorityBinding>,
     ) -> Result<TextQuoteView, ArtifactError> {
         if !r.valid() {
             return Err(ArtifactError::Invalid);
         }
-        let meter = self
-            .inner
-            .meter
-            .as_ref()
-            .ok_or(ArtifactError::PricingUnavailable)?;
-        let digest = match placement {
-            Some(terms) => request_digest("text.quote.placement.v1", &(r, terms)),
-            None => request_digest("text.quote.v1", r),
+        let digest = match (placement, observed) {
+            (Some(terms), Some(binding)) => {
+                request_digest("text.quote.observed-placement.v1", &(r, terms, binding))
+            }
+            (Some(terms), None) => request_digest("text.quote.placement.v1", &(r, terms)),
+            (None, None) => request_digest("text.quote.v1", r),
+            (None, Some(_)) => return Err(ArtifactError::Invalid),
         }
         .map_err(|_| ArtifactError::Invalid)?;
         let mut tx = self.inner.pool.begin().await?;
@@ -510,19 +588,18 @@ impl ArtifactStore {
         crate::store::check_budget_actor(&mut tx, &actor.user, owner, &r.root_budget_id)
             .await
             .map_err(|_| ArtifactError::Forbidden)?;
-        let prior=sqlx::query("SELECT q.*,m.*,floor(extract(epoch FROM q.expires_at))::bigint AS expires FROM quotes q JOIN quote_metering m USING(quote_id) WHERE m.owner_id=$1 AND m.request_id=$2").bind(owner).bind(&r.request_id).fetch_optional(&mut *tx).await?;
-        if let Some(prior) = prior {
-            if prior.try_get::<String, _>("requester_id")? != actor.user
-                || prior.try_get::<String, _>("request_digest")? != digest
-            {
-                return Err(ArtifactError::Conflict);
-            }
-            let view = quote_view(&prior)?;
-            crate::cloud_model::check_quote_origin(&mut tx, &view.quote_id, origin).await?;
-            confirm_placement(&mut tx, &view.quote_id, placement).await?;
+        if let Some(view) =
+            prior_quote(&mut tx, owner, r, actor, &digest, origin, placement).await?
+        {
             authority::finish(tx, actor).await?;
             return Ok(view);
         }
+        observed_authority(&mut tx, owner, observed).await?;
+        let meter = self
+            .inner
+            .meter
+            .as_ref()
+            .ok_or(ArtifactError::PricingUnavailable)?;
         owner_price_in(&mut tx, owner, &r.price_version, meter, placement).await?;
         let root:Option<String>=sqlx::query_scalar("SELECT root_budget_id FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 AND state='active' FOR SHARE").bind(&r.root_budget_id).bind(owner).fetch_optional(&mut *tx).await?;
         if root.is_none() {
@@ -548,6 +625,13 @@ impl ArtifactStore {
         crate::store::lock_model_invocation(&mut tx, owner, &request.invocation_id)
             .await
             .map_err(|_| ArtifactError::Busy)?;
+        // Different invocations and budgets may still collide on the same owner/request key.
+        let request_lock = request_digest("text.quote.request.lock.v1", &(owner, &r.request_id))
+            .map_err(|_| ArtifactError::Invalid)?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(request_lock)
+            .execute(&mut *tx)
+            .await?;
         let source =
             crate::cloud_model::quote_authority(&mut tx, owner, &actor.user, r, origin).await?;
         if let Some(row) = &source
@@ -560,6 +644,14 @@ impl ArtifactStore {
         crate::store::check_budget_actor(&mut tx, &actor.user, owner, &r.root_budget_id)
             .await
             .map_err(|_| ArtifactError::Forbidden)?;
+        // A concurrent submitter may have committed while the meter was outside the transaction.
+        if let Some(view) =
+            prior_quote(&mut tx, owner, r, actor, &digest, origin, placement).await?
+        {
+            authority::finish(tx, actor).await?;
+            return Ok(view);
+        }
+        observed_authority(&mut tx, owner, observed).await?;
         let price = owner_price_in(&mut tx, owner, &r.price_version, meter, placement).await?;
         let root = sqlx::query(
             "SELECT * FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 FOR UPDATE",
@@ -571,19 +663,11 @@ impl ArtifactStore {
         .ok_or(ArtifactError::Forbidden)?;
         // Root lock serializes same-owner quote request races without holding
         // any DB transaction while counting with the owned backend.
-        let prior=sqlx::query("SELECT q.*,m.*,floor(extract(epoch FROM q.expires_at))::bigint AS expires FROM quotes q JOIN quote_metering m USING(quote_id) WHERE m.owner_id=$1 AND m.request_id=$2").bind(owner).bind(&r.request_id).fetch_optional(&mut *tx).await?;
-        if let Some(prior) = prior {
-            if prior.try_get::<String, _>("request_digest")? != digest
-                || prior.try_get::<String, _>("requester_id")? != actor.user
-            {
-                return Err(ArtifactError::Conflict);
-            }
-            let v = quote_view(&prior)?;
-            crate::cloud_model::check_quote_origin(&mut tx, prior.try_get("quote_id")?, origin)
-                .await?;
-            confirm_placement(&mut tx, &v.quote_id, placement).await?;
+        if let Some(view) =
+            prior_quote(&mut tx, owner, r, actor, &digest, origin, placement).await?
+        {
             authority::finish(tx, actor).await?;
-            return Ok(v);
+            return Ok(view);
         }
         if i64::from(r.output_limit) > price.try_get::<i64, _>("output_limit")?
             || measured.profile_digest() != meter.descriptor().profile_digest

@@ -882,3 +882,212 @@ async fn scoped_market_uses_team_domains_and_rechecks_membership_without_reservi
     c.meter.shutdown().await.expect("meter stopped");
     c.f.objects.drain().await.expect("objects drained");
 }
+
+#[cfg(feature = "processing-domain-pricing-tests")]
+#[tokio::test]
+async fn observed_market_quote_rechecks_after_metering_and_recovers_original_receipt() {
+    use orange_protocol::pricing::{CreateOwnerMarketQuote, OwnerMarketQuote};
+    let ops = Store::connect(&std::env::var("ORANGE_TEST_DATABASE_URL").expect("ops DB"))
+        .await
+        .expect("operations");
+    let writer =
+        Store::connect(&std::env::var("ORANGE_INFERENCE_WRITER_DATABASE_URL").expect("writer DB"))
+            .await
+            .expect("application");
+    let login: String = sqlx::query_scalar("SELECT session_user::text")
+        .fetch_one(writer.pool())
+        .await
+        .expect("login");
+    let c = setup_priced_for_device(device_in(writer, "client-ej").await).await;
+    region(&c.f.d, "jp").await.expect("register site");
+    let server = Running::start_with_output(&c.f.d.store, c.f.objects.clone()).await;
+    let (connection, _, _) = idle(&c, &server).await;
+    let owner = &c.f.owner;
+    let site = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO orange_authority.processing_sites VALUES($1::text::uuid,$2,$3,$4,'dev','jp',repeat('a',64),now()-interval '1 second',now()+interval '30 minutes',NULL)")
+        .bind(site).bind(&c.f.d.node).bind(&c.f.d.owner).bind(&c.f.d.fingerprint).execute(ops.pool()).await.expect("site evidence");
+    let market = format!("/api/v1/owners/{owner}/text-prices");
+    let endpoint = format!("/api/v1/owners/{owner}/market-text-quotes");
+    let (status, legacy) = http(&c, "GET", &market, None, serde_json::Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(legacy["authority"]["state"], "legacy");
+    let expected: orange_protocol::owner_authority::AuthorityBinding =
+        serde_json::from_value(legacy["authority"].clone()).expect("observed owner");
+    let make = || {
+        let terms = terms(&c);
+        CreateOwnerMarketQuote {
+            request: terms.request,
+            placement: terms.placement,
+            observed_authority: expected.clone(),
+        }
+    };
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../contracts/json-schema/owner-market.v1.json"
+    ))
+    .expect("market quote schema");
+    let wire = jsonschema::validator_for(&schema).expect("offline market quote schema");
+    let first = make();
+    assert!(wire.is_valid(&json_value(&first)));
+    let fresh = make();
+    let base_facts = facts(&c).await;
+    let (code, receipt) = http(
+        &c,
+        "POST",
+        &endpoint,
+        Some(&first.request.request_id),
+        json_value(&first),
+    )
+    .await;
+    assert_eq!(code, 201, "{receipt}");
+    assert_eq!(receipt["authority"], legacy["authority"]);
+    assert!(wire.is_valid(&receipt));
+    assert!(serde_json::from_value::<OwnerMarketQuote>(receipt.clone()).is_ok());
+    let mut barrier = ops
+        .pool()
+        .begin()
+        .await
+        .expect("snapshot after external metering");
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *barrier)
+        .await
+        .expect("pid");
+    let lock = request_digest(
+        "user.invocation.lock.v1",
+        &(owner.as_str(), c.f.request.invocation_id.as_str()),
+    )
+    .expect("original invocation lock");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(lock)
+        .execute(&mut *barrier)
+        .await
+        .expect("hold commit barrier");
+    let change = async {
+        tokio::time::timeout(Duration::from_secs(15),async{
+            loop{
+                let waiting:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)) AND wait_event='advisory')")
+                    .bind(pid).fetch_one(ops.pool()).await.expect("observe quote waiting after metering");
+                if waiting{break;}
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.expect("meter never reached final decision");
+        sqlx::query("SELECT orange_authority.hold($1,0,repeat('a',64))")
+            .bind(owner)
+            .execute(ops.pool())
+            .await
+            .expect("hold before new epoch");
+        sqlx::query("INSERT INTO orange_authority.inference_policies VALUES($1,'us',1,'dev',ARRAY['jp'],repeat('b',64))")
+            .bind(owner).execute(ops.pool()).await.expect("consent");
+        sqlx::query(
+            "SELECT orange_authority.activate($1,0,repeat('a',64),'us',1,$2,repeat('c',64))",
+        )
+        .bind(owner)
+        .bind(&login)
+        .execute(ops.pool())
+        .await
+        .expect("new epoch");
+        barrier.commit().await.expect("release quote decision");
+    };
+    let ((stale, denial), ()) = tokio::join!(
+        http(
+            &c,
+            "POST",
+            &endpoint,
+            Some(&fresh.request.request_id),
+            json_value(&fresh)
+        ),
+        change
+    );
+    assert_eq!(stale, 412, "{denial}");
+    assert_eq!(denial["code"], "OWNER_MARKET_AUTHORITY_CHANGED");
+    assert_eq!(denial["retry_class"], "requote");
+    assert_eq!(quote_count(&c).await, 1);
+    assert_eq!(
+        http(
+            &c,
+            "POST",
+            &endpoint,
+            Some(&first.request.request_id),
+            json_value(&first)
+        )
+        .await,
+        (201, receipt.clone())
+    );
+    let (ok, now) = http(&c, "GET", &market, None, serde_json::Value::Null).await;
+    assert_eq!(ok, 200);
+    assert_eq!(now["authority"]["authority_epoch"], "1");
+    let mut changed = json_value(&first);
+    changed["observed_authority"] = now["authority"].clone();
+    assert_eq!(
+        http(
+            &c,
+            "POST",
+            &endpoint,
+            Some(&first.request.request_id),
+            changed
+        )
+        .await
+        .0,
+        409
+    );
+    let mut authorized = json_value(&fresh);
+    authorized["observed_authority"] = now["authority"].clone();
+    let (a, b) = tokio::join!(
+        http(
+            &c,
+            "POST",
+            &endpoint,
+            Some(&fresh.request.request_id),
+            authorized.clone()
+        ),
+        http(
+            &c,
+            "POST",
+            &endpoint,
+            Some(&fresh.request.request_id),
+            authorized.clone()
+        )
+    );
+    assert_eq!(a.0, 201, "{:?}", a.1);
+    assert_eq!(a, b);
+    assert_eq!(a.1["authority"], now["authority"]);
+    let mut invalid = authorized.clone();
+    invalid["observed_authority"]["writer_login"] = serde_json::json!("untrusted");
+    assert!(!wire.is_valid(&invalid));
+    assert_eq!(
+        http(
+            &c,
+            "POST",
+            &endpoint,
+            Some(&fresh.request.request_id),
+            invalid
+        )
+        .await
+        .0,
+        422
+    );
+    let mut foreign = authorized;
+    foreign["observed_authority"]["owner_id"] = serde_json::json!(c.f.d.owner);
+    assert_eq!(
+        http(
+            &c,
+            "POST",
+            &endpoint,
+            Some(&fresh.request.request_id),
+            foreign
+        )
+        .await
+        .0,
+        422
+    );
+    assert_eq!(quote_count(&c).await, 2);
+    assert_eq!(facts(&c).await, base_facts);
+    connection.close();
+    server.stop().await;
+    c.meter.shutdown().await.expect("stop meter");
+    c.f.objects.drain().await.expect("objects drained");
+}
+
+#[cfg(feature = "processing-domain-pricing-tests")]
+fn json_value<T: serde::Serialize>(data: &T) -> serde_json::Value {
+    serde_json::to_value(data).expect("serialize market request")
+}

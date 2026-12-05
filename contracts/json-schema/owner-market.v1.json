@@ -227,6 +227,193 @@
           "maximum": 10000
         }
       }
+    },
+    "TextQuoteView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "quote_id",
+        "root_budget_id",
+        "invocation_id",
+        "price_version",
+        "request_projection_digest",
+        "meter_profile_digest",
+        "input_units",
+        "output_limit",
+        "max_amount",
+        "expires_at_unix"
+      ],
+      "properties": {
+        "quote_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "root_budget_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "invocation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "price_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "request_projection_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "meter_profile_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "input_units": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "output_limit": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "max_amount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+        },
+        "expires_at_unix": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      }
+    },
+    "TextPlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "region_id",
+        "model_version",
+        "max_amount"
+      ],
+      "properties": {
+        "region_id": {
+          "type": "string",
+          "enum": [
+            "us",
+            "jp",
+            "cn",
+            "hk"
+          ]
+        },
+        "model_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "max_amount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+        }
+      }
+    },
+    "CreateTextQuote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "root_budget_id",
+        "price_version",
+        "input_upload_id",
+        "input_version_id",
+        "output_limit"
+      ],
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "root_budget_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "price_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "input_upload_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "input_version_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "output_limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        }
+      }
+    },
+    "CreateOwnerMarketQuote": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "observed_authority": {
+          "$ref": "#/$defs/AuthorityBinding"
+        },
+        "request": {
+          "$ref": "#/$defs/CreateTextQuote"
+        },
+        "placement": {
+          "$ref": "#/$defs/TextPlacement"
+        }
+      },
+      "required": [
+        "observed_authority",
+        "request",
+        "placement"
+      ]
+    },
+    "OwnerMarketQuote": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/AuthorityBinding"
+        },
+        "quote": {
+          "$ref": "#/$defs/TextQuoteView"
+        },
+        "placement": {
+          "$ref": "#/$defs/TextPlacement"
+        }
+      },
+      "required": [
+        "authority",
+        "quote",
+        "placement"
+      ]
     }
   },
   "oneOf": [
@@ -235,6 +422,12 @@
     },
     {
       "$ref": "#/$defs/OwnerTextCapacity"
+    },
+    {
+      "$ref": "#/$defs/CreateOwnerMarketQuote"
+    },
+    {
+      "$ref": "#/$defs/OwnerMarketQuote"
     }
   ]
 }

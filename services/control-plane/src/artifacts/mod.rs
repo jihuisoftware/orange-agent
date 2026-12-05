@@ -90,6 +90,8 @@ pub enum ArtifactError {
     PlacementCeilingExceeded,
     #[error("inference recipient route is unavailable")]
     InferenceRouteUnavailable,
+    #[error("observed owner routing authority changed")]
+    MarketAuthorityChanged,
     #[error("approved pricing or trusted metering is unavailable")]
     PricingUnavailable,
     #[error("artifact content or version failed integrity validation")]

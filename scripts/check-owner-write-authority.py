@@ -20,7 +20,7 @@ HOLD = "a"*64
 ACTIVATE = "b"*64
 
 
-def exercise(root, pg, previous, binaries, physical, user_config, inference, mtls, model_runtime, legacy_inference_upgrade, owner_market):
+def exercise(root, pg, previous, binaries, physical, user_config, inference, mtls, model_runtime, legacy_inference_upgrade, owner_market, observed_quote):
     data = root/"data"
     env = dict(PATH=str(pg)+os.pathsep+os.defpath,LC_ALL="C",PGHOST=str(root),PGPORT="5432",
                PGUSER=ADMIN,PGDATABASE="postgres",PGCONNECT_TIMEOUT="4")
@@ -239,6 +239,11 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
             if binaries:
                 expected=hashlib.sha384((ROOT/"services/control-plane/migrations/0110_inference_processing_domains.sql").read_bytes()).hexdigest()
                 assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=110 AND success")==expected
+            if observed_quote:
+                revision=ROOT/"services/control-plane/migrations/0111_observed_market_authority.sql"
+                assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=111 AND success")==hashlib.sha384(revision.read_bytes()).hexdigest()
+                sql("CREATE ROLE read_only_observation LOGIN; GRANT SELECT ON public.owner_route_bindings TO read_only_observation")
+                sql("SELECT public.orange_require_market_observation('legacy','{}'::jsonb)","read_only_observation",refuse="42501")
             from inference_processing_domain_fixture import verify
             def revoke_during_read(check, withdraw):
                 signal=start("SELECT pg_advisory_lock(903); SELECT pg_sleep(120);",ADMIN,"inference_signal")
@@ -277,14 +282,16 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
             native.update(ORANGE_TEST_DATABASE_URL=dsn(ADMIN),ORANGE_INFERENCE_WRITER_DATABASE_URL=dsn(OLD),ORANGE_INFERENCE_PRICING_TEST="1",
                           ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN="http://127.0.0.1:1",ORANGE_TEST_MODEL_RUNTIME_ROOT=str(model_runtime),ORANGE_TEST_USER_CONFIG_FILE=str(user_config),CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="1")
             if owner_market:native["ORANGE_OWNER_MARKET_TEST"]="1"
+            if observed_quote:native["ORANGE_OBSERVED_MARKET_QUOTE_TEST"]="1"
             with weight_slot(weight,model):
                 case=subprocess.run([sys.executable,ROOT/"scripts/check-real-worker.py"],cwd=ROOT,env=native,text=True,
                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=1800)
             print(case.stdout,flush=True);case.check_returncode()
             expected=("scoped_market_uses_team_domains_and_rechecks_membership_without_reserving_funds" if owner_market
                       else "authenticated_capacity_and_metered_quote_require_the_same_approved_site")
+            if observed_quote:expected="observed_market_quote_rechecks_after_metering_and_recovers_original_receipt"
             assert expected+" ... ok" in case.stdout
-            report["owner_market_fixture_model_sha256" if owner_market else "real_metered_quote_model_sha256"]=model["sha256"]
+            report["observed_quote_model_sha256" if observed_quote else "owner_market_fixture_model_sha256" if owner_market else "real_metered_quote_model_sha256"]=model["sha256"]
         if user_config:
             route_sha=hashlib.sha384((ROOT/"services/control-plane/migrations/0109_owner_route_discovery.sql").read_bytes()).hexdigest()
             assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=109 AND success")==route_sha
@@ -311,7 +318,9 @@ if __name__=="__main__":
     parser.add_argument("--pg-bin",type=Path)
     parser.add_argument("--inference-domains",action="store_true",help="Verify public recipient domain, site evidence and revocation barriers")
     parser.add_argument("--pricing-model-runtime",type=Path,help="Verify public pricing with only the fixed 0.5B CPU model")
-    parser.add_argument("--owner-market",action="store_true",help="Verify personal and team market scopes with the pinned pricing fixture")
+    market_case=parser.add_mutually_exclusive_group()
+    market_case.add_argument("--observed-market-quote",action="store_true",help="Verify a policy change between price observation, metering and commit")
+    market_case.add_argument("--owner-market",action="store_true",help="Verify personal and team market scopes with the pinned pricing fixture")
     parser.add_argument("--inference-mtls",action="store_true",help="Also exercise before/after start withdrawal with an actual mTLS gateway and fixture Worker ACK")
     parser.add_argument("--legacy-inference-upgrade",action="store_true",help="Verify existing 108 Job and Worker state through an actual API schema upgrade")
     parser.add_argument("--physical",action="store_true",help="Also fence and promote a private physical standby")
@@ -322,7 +331,7 @@ if __name__=="__main__":
     args=parser.parse_args()
     if any((args.prior_platform,args.prior_sha256,args.bin_dir)) and not all((args.prior_platform,args.prior_sha256,args.bin_dir)):
         parser.error("Select all three prior archive, digest and current binary options")
-    if args.owner_market and not args.pricing_model_runtime:parser.error("--owner-market needs the fixed pricing model fixture")
+    if (args.owner_market or args.observed_market_quote) and not args.pricing_model_runtime:parser.error("--owner-market needs the fixed pricing model fixture")
     if args.legacy_inference_upgrade and not args.user_config:parser.error("--legacy-inference-upgrade needs the local issuer and both versions")
     if args.pricing_model_runtime and not args.user_config:parser.error("--pricing-model-runtime needs an installed binary and local user identity config")
     if args.inference_mtls and not args.bin_dir:parser.error("--inference-mtls requires a native build with applied SQLx migrations")
@@ -334,4 +343,4 @@ if __name__=="__main__":
             from verified_platform_archive import unpack_archive
             prior=stack.enter_context(unpack_archive(args.prior_platform,args.prior_sha256))/"bin/orange-user-api"
         pg=args.pg_bin or Path(subprocess.check_output(["pg_config","--bindir"],text=True).strip())
-        print(json.dumps(exercise(root,pg,prior,args.bin_dir,args.physical,args.user_config,bool(args.inference_domains or args.inference_mtls or args.pricing_model_runtime),args.inference_mtls,args.pricing_model_runtime,args.legacy_inference_upgrade,args.owner_market)),flush=True)
+        print(json.dumps(exercise(root,pg,prior,args.bin_dir,args.physical,args.user_config,bool(args.inference_domains or args.inference_mtls or args.pricing_model_runtime),args.inference_mtls,args.pricing_model_runtime,args.legacy_inference_upgrade,args.owner_market,args.observed_market_quote)),flush=True)
