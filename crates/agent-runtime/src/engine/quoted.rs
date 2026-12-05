@@ -47,11 +47,18 @@ pub(super) fn paths(db: &Connection, run: &str) -> Result<Option<Vec<String>>, E
     Ok(Some(paths))
 }
 
-pub(super) fn read_catalog(catalog: ToolCatalog) -> Result<ToolCatalog, EngineError> {
-    let spec = catalog
+/// A quotation requires entire files. Expose only those paths and no partial-read selectors.
+pub(super) fn read_catalog(
+    catalog: &ToolCatalog,
+    paths: &[String],
+) -> Result<ToolCatalog, EngineError> {
+    let mut spec = catalog
         .describe("read_file")
-        .ok_or(EngineError::RecoveryRequired)?;
-    ToolCatalog::new(vec![spec.clone()]).map_err(|_| EngineError::RecoveryRequired)
+        .ok_or(EngineError::RecoveryRequired)?
+        .clone();
+    spec.description="Read one complete file selected by the user. Pass its exact relative path as the only argument.".into();
+    spec.input_schema = serde_json::json!({"type":"object","properties":{"path":{"type":"string","enum":paths}},"required":["path"],"additionalProperties":false});
+    ToolCatalog::new(vec![spec]).map_err(|_| EngineError::RecoveryRequired)
 }
 
 pub(super) fn check_proposal(

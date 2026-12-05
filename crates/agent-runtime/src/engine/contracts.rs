@@ -144,9 +144,23 @@ impl Journal {
     ) -> Result<(ToolCatalog, ToolPin), EngineError> {
         let snapshot = self.invocation_catalog(c, invocation)?;
         let pin = snapshot.pin(name).map_err(incompatible)?;
-        let live = current(&self.stored_run(&c.owner, &c.run_id)?)?;
+        let stored = self.stored_run(&c.owner, &c.run_id)?;
+        let live = current(&stored)?;
         if live.pin(name).map_err(incompatible)? != pin {
-            return Err(EngineError::RecoveryRequired);
+            // Older quotation Runs captured the full v1 read definition. New ones capture the
+            // immutable ordered path set. No other historical execution pin is interchangeable.
+            let paths = stored
+                .quoted_paths
+                .as_deref()
+                .ok_or(EngineError::RecoveryRequired)?;
+            if name != "read_file"
+                || quoted::read_catalog(&live, paths)?
+                    .pin(name)
+                    .map_err(incompatible)?
+                    != pin
+            {
+                return Err(EngineError::RecoveryRequired);
+            }
         }
         Ok((snapshot, pin))
     }
