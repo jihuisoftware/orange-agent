@@ -588,6 +588,29 @@ async fn authenticated_capacity_and_metered_quote_require_the_same_approved_site
 }
 
 #[cfg(feature = "processing-domain-pricing-tests")]
+async fn wait_for_market_membership_reader(pool: &sqlx::PgPool, blocker: i32) {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database()
+                    AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid))
+                    AND position('FROM memberships WHERE organization_id' IN query)>0)",
+            )
+            .bind(blocker)
+            .fetch_one(pool)
+            .await
+            .expect("observe the actual market membership reader");
+            if waiting {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("market read did not reach its membership lock");
+}
+
+#[cfg(feature = "processing-domain-pricing-tests")]
 #[tokio::test]
 async fn scoped_market_uses_team_domains_and_rechecks_membership_without_reserving_funds() {
     let ops = Store::connect(&std::env::var("ORANGE_TEST_DATABASE_URL").expect("development DB"))
@@ -763,11 +786,47 @@ async fn scoped_market_uses_team_domains_and_rechecks_membership_without_reservi
         .0,
         200
     );
-    sqlx::query("SELECT orange_authority.hold($1,1,repeat('c',64))")
-        .bind(&org)
-        .execute(ops.pool())
+    // The session transaction has already taken its snapshot when it waits on membership.
+    // Switching the policy while it waits must not mix that snapshot's epoch and today's offers.
+    let mut boundary = ops
+        .pool()
+        .begin()
         .await
-        .expect("freeze team");
+        .expect("hold membership for a routing change");
+    sqlx::query("SELECT role FROM memberships WHERE organization_id=$1 AND user_id=$2 FOR UPDATE")
+        .bind(&org)
+        .bind(&c.f.user)
+        .fetch_one(&mut *boundary)
+        .await
+        .expect("membership row");
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *boundary)
+        .await
+        .expect("blocker pid");
+    let price_path = format!("{base}/text-prices");
+    let switched = async {
+        wait_for_market_membership_reader(ops.pool(), blocker).await;
+        sqlx::query("SELECT orange_authority.hold($1,1,repeat('c',64))")
+            .bind(&org)
+            .execute(ops.pool())
+            .await
+            .expect("freeze team while reader waits");
+        boundary
+            .commit()
+            .await
+            .expect("release original membership row");
+    };
+    let ((old_status, old_prices), ()) =
+        tokio::join!(http(&c, "GET", &price_path, None, empty.clone()), switched);
+    assert_eq!(old_status, 200);
+    assert_eq!(old_prices["authority"]["state"], "active");
+    assert!(
+        old_prices["prices"]
+            .as_array()
+            .expect("old offers")
+            .iter()
+            .any(|v| v["price_version"] == c.price)
+    );
     let (_, fenced) = http(
         &c,
         "GET",
@@ -783,12 +842,30 @@ async fn scoped_market_uses_team_domains_and_rechecks_membership_without_reservi
             .expect("frozen candidates")
             .is_empty()
     );
+    let mut revocation = ops
+        .pool()
+        .begin()
+        .await
+        .expect("open withdrawal transaction");
     sqlx::query("UPDATE memberships SET active=false WHERE organization_id=$1 AND user_id=$2")
         .bind(&org)
         .bind(&c.f.user)
-        .execute(ops.pool())
+        .execute(&mut *revocation)
         .await
-        .expect("revoked");
+        .expect("withdraw membership");
+    let withdrawing: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *revocation)
+        .await
+        .expect("withdrawal pid");
+    let capacity_path = format!("{base}/text-capacity{args}");
+    let commit = async {
+        wait_for_market_membership_reader(ops.pool(), withdrawing).await;
+        revocation.commit().await.expect("commit membership loss");
+    };
+    let ((after_revoke, body), ()) =
+        tokio::join!(http(&c, "GET", &capacity_path, None, empty.clone()), commit);
+    assert_eq!(after_revoke, 403, "{body}");
+    assert!(body.get("capacity").is_none() && body.get("authority").is_none());
     for path in [
         format!("{base}/text-capacity{args}"),
         format!("{base}/text-prices"),

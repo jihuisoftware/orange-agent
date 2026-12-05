@@ -154,6 +154,9 @@ async fn check_placement(
     }
     Ok(())
 }
+fn aborted_market_read(error: &ArtifactError) -> bool {
+    matches!(error,ArtifactError::Database(e) if crate::store::aborted_transaction(e))
+}
 // Market metadata may be inspected by every active organization member, including billing.
 // This access does not grant any right to read an input or spend an organization's budget.
 async fn market_binding(
@@ -193,6 +196,17 @@ impl ArtifactStore {
         Ok(self.market_prices(actor, None).await?.prices)
     }
     pub(super) async fn market_prices(
+        &self,
+        actor: &ArtifactActor,
+        requested: Option<&str>,
+    ) -> Result<orange_protocol::pricing::OwnerTextPrices, ArtifactError> {
+        crate::store::retry_aborted_transaction(
+            || self.market_prices_once(actor, requested),
+            aborted_market_read,
+        )
+        .await
+    }
+    async fn market_prices_once(
         &self,
         actor: &ArtifactActor,
         requested: Option<&str>,
@@ -239,6 +253,18 @@ impl ArtifactStore {
         })
     }
     pub(super) async fn text_capacity(
+        &self,
+        actor: &ArtifactActor,
+        requested: Option<&str>,
+        query: &orange_protocol::pricing::TextCapacityQuery,
+    ) -> Result<orange_protocol::pricing::OwnerTextCapacity, ArtifactError> {
+        crate::store::retry_aborted_transaction(
+            || self.text_capacity_once(actor, requested, query),
+            aborted_market_read,
+        )
+        .await
+    }
+    async fn text_capacity_once(
         &self,
         actor: &ArtifactActor,
         requested: Option<&str>,

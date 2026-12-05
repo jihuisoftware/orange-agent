@@ -67,4 +67,6 @@ UPDATE orange_authority.processing_sites SET revoked_at=clock_timestamp()
 
 使用 `GET /api/v1/owners/{owner}/text-prices` 查询当前账户允许的价格，使用 `GET /api/v1/owners/{owner}/text-capacity` 按地区、模型、预计输入量、输出上限和预算上限筛选候选节点。返回值中的 `authority` 与候选项取自同一 PostgreSQL 快照。代际和政策版本是十进制字符串。个人与团队采用各自政策。旧的 `/api/v1/text-prices` 和 `/api/v1/text-capacity` 继续提供个人账户视图。
 
+并发查询以单次数据库快照为准。若读取已经开始，期间发生政策切换，该次结果的代际和候选仍属于同一版本。切换提交后开始的新查询使用新版本。若读取在等待成员资格时遇到并发撤权，服务端会在数据库确认事务已中止后有界重查，最终回复按重查时的会话和成员资格决定。
+
 有效团队成员均可查看团队的采购元数据，包括财务与只读成员。查询不会生成报价、Job、资金冻结或内容访问权限。退出组织后，同一会话再次查询会被拒绝。提交时服务端仍会核对实际执行计划、接收方审核和当前预算授权。[团队市场查询契约](../../contracts/openapi/owner-market.v1.json)

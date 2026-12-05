@@ -78,8 +78,7 @@ impl From<sqlx::Error> for StoreError {
 }
 impl StoreError {
     fn retryable(&self) -> bool {
-        matches!(self, Self::Database(e) if e.as_database_error().is_some_and(|d|
-        matches!(d.code().as_deref(), Some("40001" | "40P01"))))
+        matches!(self, Self::Database(e) if aborted_transaction(e))
     }
 }
 #[derive(Clone)]
@@ -620,15 +619,31 @@ impl Store {
     }
 }
 
-async fn retry_serializable<T, F>(mut operation: impl FnMut() -> F) -> Result<T, StoreError>
+pub(crate) fn aborted_transaction(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .is_some_and(|db| matches!(db.code().as_deref(), Some("40001" | "40P01")))
+}
+
+async fn retry_serializable<T, F>(operation: impl FnMut() -> F) -> Result<T, StoreError>
 where
     F: std::future::Future<Output = Result<T, StoreError>>,
+{
+    retry_aborted_transaction(operation, StoreError::retryable).await
+}
+
+pub(crate) async fn retry_aborted_transaction<T, E, F>(
+    mut operation: impl FnMut() -> F,
+    confirmed: fn(&E) -> bool,
+) -> Result<T, E>
+where
+    F: std::future::Future<Output = Result<T, E>>,
 {
     let retry_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
     for attempt in 0..7 {
         match operation().await {
             Err(error)
-                if error.retryable()
+                if confirmed(&error)
                     && attempt < 6
                     && tokio::time::Instant::now() < retry_deadline =>
             {
