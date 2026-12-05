@@ -549,11 +549,14 @@ mod source_key_tests {
         };
         let expected = format!("connector-effect/{}", proposal.operation);
         for id in ["first-review", "another-review"] {
-            headers.insert("idempotency-key", id.parse().unwrap());
+            headers.insert("idempotency-key", id.parse().expect("fixture review ID"));
             assert!(source_request_key(&headers, None).is_ok_and(|k| k == id));
             assert!(source_request_key(&headers, Some(&permit)).is_ok_and(|k| k == expected));
         }
-        headers.insert("idempotency-key", expected.parse().unwrap());
+        headers.insert(
+            "idempotency-key",
+            expected.parse().expect("fixture connector effect key"),
+        );
         assert!(source_request_key(&headers, None).is_err());
         assert!(source_request_key(&HeaderMap::new(), Some(&permit)).is_err());
     }
