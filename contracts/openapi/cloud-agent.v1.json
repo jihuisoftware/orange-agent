@@ -1062,6 +1062,16 @@
               "default": false
             },
             "description": "Include reads of explicitly selected files, issues and change requests. Each operation needs its own approval and live provider grant."
+          },
+          {
+            "name": "document_objects",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include read-only Notion and Confluence actions supported by registered document sources. A Run separately opts in and approves each operation."
           }
         ],
         "responses": {
@@ -2109,7 +2119,15 @@
               "gitlab_list_issues",
               "gitlab_read_issue",
               "gitlab_list_merge_requests",
-              "gitlab_read_merge_request"
+              "gitlab_read_merge_request",
+              "notion_search_pages",
+              "notion_read_page",
+              "notion_list_blocks",
+              "notion_query_database",
+              "confluence_search_pages",
+              "confluence_read_page",
+              "confluence_list_children",
+              "confluence_read_attachment"
             ]
           },
           "execution_digest": {
@@ -2724,7 +2742,15 @@
               "gitlab_list_issues",
               "gitlab_read_issue",
               "gitlab_list_merge_requests",
-              "gitlab_read_merge_request"
+              "gitlab_read_merge_request",
+              "notion_search_pages",
+              "notion_read_page",
+              "notion_list_blocks",
+              "notion_query_database",
+              "confluence_search_pages",
+              "confluence_read_page",
+              "confluence_list_children",
+              "confluence_read_attachment"
             ]
           },
           "connector": {
@@ -2732,7 +2758,9 @@
               "postgres",
               "s3",
               "github",
-              "gitlab"
+              "gitlab",
+              "notion",
+              "confluence"
             ]
           },
           "execution_digest": {
@@ -2772,7 +2800,15 @@
                   "gitlab_list_issues",
                   "gitlab_read_issue",
                   "gitlab_list_merge_requests",
-                  "gitlab_read_merge_request"
+                  "gitlab_read_merge_request",
+                  "notion_search_pages",
+                  "notion_read_page",
+                  "notion_list_blocks",
+                  "notion_query_database",
+                  "confluence_search_pages",
+                  "confluence_read_page",
+                  "confluence_list_children",
+                  "confluence_read_attachment"
                 ]
               },
               "description": {
@@ -2816,7 +2852,7 @@
           },
           "tools": {
             "type": "array",
-            "maxItems": 18,
+            "maxItems": 26,
             "items": {
               "$ref": "#/components/schemas/HostedConnectorTool"
             }
@@ -2866,7 +2902,15 @@
               "gitlab_list_issues",
               "gitlab_read_issue",
               "gitlab_list_merge_requests",
-              "gitlab_read_merge_request"
+              "gitlab_read_merge_request",
+              "notion_search_pages",
+              "notion_read_page",
+              "notion_list_blocks",
+              "notion_query_database",
+              "confluence_search_pages",
+              "confluence_read_page",
+              "confluence_list_children",
+              "confluence_read_attachment"
             ]
           },
           "connector": {
@@ -2874,7 +2918,9 @@
               "postgres",
               "s3",
               "github",
-              "gitlab"
+              "gitlab",
+              "notion",
+              "confluence"
             ]
           },
           "execution_digest": {

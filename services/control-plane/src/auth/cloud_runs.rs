@@ -286,6 +286,7 @@ pub(super) async fn create(
             if let Some(choice) = &m.tool
                 && let Some(family) = crate::hosted_connectors::family(&choice.name)
                 && ((matches!(family, "github" | "gitlab") && !c.allow_external_connectors)
+                    || (matches!(family, "notion" | "confluence") && !c.allow_document_connectors)
                     || !super::model_connectors::available_tools(&identity, &owner, family, tx)
                         .await?
                         .contains(&choice.name.as_str()))

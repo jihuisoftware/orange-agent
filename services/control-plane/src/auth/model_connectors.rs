@@ -64,6 +64,20 @@ pub(super) async fn available_tools(
             .filter(|s| s.owner == owner && s.registration.provider.name() == family)
             .map(|s| s.digest.as_str())
             .collect(),
+        "notion" => i
+            .notion_sources
+            .0
+            .values()
+            .filter(|s| s.owner == owner)
+            .map(|s| s.digest.as_str())
+            .collect(),
+        "confluence" => i
+            .confluence_sources
+            .0
+            .values()
+            .filter(|s| s.owner == owner)
+            .map(|s| s.digest.as_str())
+            .collect(),
         _ => return Ok(Vec::new()),
     };
     let live:Vec<String> = sqlx::query_scalar("SELECT DISTINCT active.digest FROM unnest($1::text[]) AS active(digest) WHERE NOT EXISTS(SELECT FROM connector_credential_faults f WHERE f.source_digest=active.digest)")
@@ -89,6 +103,11 @@ pub(super) async fn available_tools(
         {
             continue;
         }
+        if name=="notion_query_database" && !i.notion_sources.0.values().any(|s|
+            s.owner==owner && live.contains(&s.digest) && s.registration.roots.values().any(|r|
+                matches!(r,crate::notion::Root::Database{data_sources,..} if !data_sources.is_empty()))) {
+            continue;
+        }
         names.push(name);
     }
     Ok(names)
@@ -100,6 +119,8 @@ pub(super) struct CatalogQuery {
     repository_listing: bool,
     #[serde(default)]
     repository_objects: bool,
+    #[serde(default)]
+    document_objects: bool,
 }
 pub(super) async fn catalog(
     State(i): State<Arc<UserIdentity>>,
@@ -110,7 +131,11 @@ pub(super) async fn catalog(
     let mut g = i.authenticate(&headers).await?;
     let owner = g.view().personal_owner_id.clone();
     let mut values = Vec::new();
-    for kind in ["postgres", "s3", "github", "gitlab"] {
+    for kind in ["postgres", "s3", "github", "gitlab", "notion", "confluence"] {
+        let document = matches!(kind, "notion" | "confluence");
+        if document && !options.document_objects {
+            continue;
+        }
         if matches!(kind, "github" | "gitlab")
             && !options.repository_listing
             && !options.repository_objects
@@ -118,7 +143,7 @@ pub(super) async fn catalog(
             continue;
         }
         for name in available_tools(&i, &owner, kind, g.transaction()).await? {
-            if options.repository_objects || tools::source_action(name) == name {
+            if document || options.repository_objects || tools::source_action(name) == name {
                 values.push(tools::public(name).map_err(|_| AuthError::Unavailable)?);
             }
         }
@@ -197,6 +222,20 @@ async fn grant_authority(
         let action: super::repository_connectors::Action =
             serde_json::from_value(p.args.clone()).map_err(|_| AuthError::Invalid)?;
         action.authorize(&source, &allowed)?;
+    } else if p.family == "notion" {
+        let (source, scope) = super::notion_connector::live(i, g, run, grant).await?;
+        let action = serde_json::from_value(p.args.clone()).map_err(|_| AuthError::Invalid)?;
+        source
+            .reader
+            .authorize(&scope, &action)
+            .map_err(super::notion_connector::map_source)?;
+    } else if p.family == "confluence" {
+        let (source, scope) = super::confluence_connector::live(i, g, run, grant).await?;
+        let action = serde_json::from_value(p.args.clone()).map_err(|_| AuthError::Invalid)?;
+        source
+            .reader
+            .authorize(&scope, &action)
+            .map_err(super::confluence_connector::source_error)?;
     } else if p.family == "s3" {
         super::s3_connectors::live(i, g, run, grant).await?;
     } else {
@@ -311,6 +350,8 @@ impl ReadPermit<'_> {
             FOR SHARE OF h,w,model_response,src,b")
             .bind(run).bind(grant).bind(&p.operation).bind(&p.arg_digest).bind(&p.commit).bind(&p.pin)
             .fetch_optional(&mut **g.transaction()).await.map_err(db)?.ok_or_else(conflict)?;
+        super::connector_access::released(g, &p.family, grant, tools::source_action(&p.name))
+            .await?;
         Ok(())
     }
 }
@@ -331,6 +372,33 @@ async fn read_source(
             provider,
             grant,
             h,
+            action,
+            Some(&permit),
+        )
+        .await?
+        .0);
+    }
+    if p.family == "notion" {
+        let action = serde_json::from_value(p.args.clone()).map_err(|_| AuthError::Invalid)?;
+        return Ok(super::notion_connector::perform_checked(
+            i,
+            run.to_owned(),
+            grant.to_owned(),
+            h.clone(),
+            action,
+            Some(&permit),
+        )
+        .await?
+        .0);
+    }
+    if p.family == "confluence" {
+        let action = serde_json::from_value(p.args.clone()).map_err(|_| AuthError::Invalid)?;
+        return Ok(super::confluence_connector::perform_checked(
+            i,
+            Some(api.artifacts.clone()),
+            run.to_owned(),
+            grant.to_owned(),
+            h.clone(),
             action,
             Some(&permit),
         )

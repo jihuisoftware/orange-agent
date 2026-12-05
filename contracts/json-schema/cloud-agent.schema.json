@@ -844,7 +844,15 @@
             "gitlab_list_issues",
             "gitlab_read_issue",
             "gitlab_list_merge_requests",
-            "gitlab_read_merge_request"
+            "gitlab_read_merge_request",
+            "notion_search_pages",
+            "notion_read_page",
+            "notion_list_blocks",
+            "notion_query_database",
+            "confluence_search_pages",
+            "confluence_read_page",
+            "confluence_list_children",
+            "confluence_read_attachment"
           ]
         },
         "execution_digest": {
@@ -1459,7 +1467,15 @@
             "gitlab_list_issues",
             "gitlab_read_issue",
             "gitlab_list_merge_requests",
-            "gitlab_read_merge_request"
+            "gitlab_read_merge_request",
+            "notion_search_pages",
+            "notion_read_page",
+            "notion_list_blocks",
+            "notion_query_database",
+            "confluence_search_pages",
+            "confluence_read_page",
+            "confluence_list_children",
+            "confluence_read_attachment"
           ]
         },
         "connector": {
@@ -1467,7 +1483,9 @@
             "postgres",
             "s3",
             "github",
-            "gitlab"
+            "gitlab",
+            "notion",
+            "confluence"
           ]
         },
         "execution_digest": {
@@ -1507,7 +1525,15 @@
                 "gitlab_list_issues",
                 "gitlab_read_issue",
                 "gitlab_list_merge_requests",
-                "gitlab_read_merge_request"
+                "gitlab_read_merge_request",
+                "notion_search_pages",
+                "notion_read_page",
+                "notion_list_blocks",
+                "notion_query_database",
+                "confluence_search_pages",
+                "confluence_read_page",
+                "confluence_list_children",
+                "confluence_read_attachment"
               ]
             },
             "description": {
@@ -1551,7 +1577,7 @@
         },
         "tools": {
           "type": "array",
-          "maxItems": 18,
+          "maxItems": 26,
           "items": {
             "$ref": "#/$defs/HostedConnectorTool"
           }
@@ -1601,7 +1627,15 @@
             "gitlab_list_issues",
             "gitlab_read_issue",
             "gitlab_list_merge_requests",
-            "gitlab_read_merge_request"
+            "gitlab_read_merge_request",
+            "notion_search_pages",
+            "notion_read_page",
+            "notion_list_blocks",
+            "notion_query_database",
+            "confluence_search_pages",
+            "confluence_read_page",
+            "confluence_list_children",
+            "confluence_read_attachment"
           ]
         },
         "connector": {
@@ -1609,7 +1643,9 @@
             "postgres",
             "s3",
             "github",
-            "gitlab"
+            "gitlab",
+            "notion",
+            "confluence"
           ]
         },
         "execution_digest": {

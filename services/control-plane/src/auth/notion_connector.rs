@@ -23,7 +23,7 @@ fn source(
         .cloned()
         .ok_or_else(missing)
 }
-fn map_source(e: Error) -> UserApiError {
+pub(super) fn map_source(e: Error) -> UserApiError {
     match e {
         Error::Denied => denied(),
         Error::Missing => missing(),
@@ -126,7 +126,7 @@ pub(super) async fn revoke(
     g.finish().await?;
     Ok(StatusCode::NO_CONTENT)
 }
-async fn live(
+pub(super) async fn live(
     i: &UserIdentity,
     g: &mut UserSessionGuard,
     run: &str,
@@ -153,8 +153,21 @@ pub(super) async fn perform(
     body: Result<Json<Action>, JsonRejection>,
 ) -> Result<Json<Value>, UserApiError> {
     let Json(action) = body.map_err(|_| AuthError::Invalid)?;
+    perform_checked(i, run, id, h, action, None).await
+}
+pub(super) async fn perform_checked(
+    i: Arc<UserIdentity>,
+    run: String,
+    id: String,
+    h: HeaderMap,
+    action: Action,
+    permit: Option<&super::model_connectors::ReadPermit<'_>>,
+) -> Result<Json<Value>, UserApiError> {
     let k = key(&h)?;
     let (mut g, _) = guard(&i, &h, &run, true, true).await?;
+    if let Some(p) = permit {
+        p.check(&mut g, &run, &id).await?;
+    }
     let (s, scope) = live(&i, &mut g, &run, &id).await?;
     super::connector_access::released_action(&mut g, "notion", &id, &action).await?;
     s.reader.authorize(&scope, &action).map_err(map_source)?;
@@ -168,6 +181,7 @@ pub(super) async fn perform(
     g.finish().await?;
     let result=s.reader.execute_guarded(&scope,action,||async{
         let (mut guard,_)=guard(&i,&h,&run,true,true).await.map_err(|_|Error::Denied)?;
+        if let Some(p)=permit {p.check(&mut guard,&run,&id).await.map_err(|_|Error::Denied)?;}
         live(&i,&mut guard,&run,&id).await.map_err(|_|Error::Denied)?;
         let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM repository_source_calls WHERE run_id=$1 AND provider='notion' AND grant_id=$2 AND request_key=$3 AND until_at>clock_timestamp() AND finished_at IS NULL)")
             .bind(&run).bind(&id).bind(k).fetch_one(&mut **guard.transaction()).await.map_err(|_|Error::Unavailable)?;
@@ -179,6 +193,9 @@ pub(super) async fn perform(
         disable_source(&i, &s.owner, "notion", &s.digest).await?;
     }
     let (mut g, _) = guard(&i, &h, &run, true, true).await?;
+    if let Some(p) = permit {
+        p.check(&mut g, &run, &id).await?;
+    }
     live(&i, &mut g, &run, &id).await?;
     super::external_grants::complete(&mut g, &run, "notion", &id, k).await?;
     g.finish().await?;

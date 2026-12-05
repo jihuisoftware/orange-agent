@@ -54,7 +54,7 @@ fn source(
         .cloned()
         .ok_or_else(missing)
 }
-fn source_error(e: Error) -> UserApiError {
+pub(super) fn source_error(e: Error) -> UserApiError {
     match e {
         Error::Denied => denied(),
         Error::Missing => missing(),
@@ -162,7 +162,7 @@ async fn revoke(
     g.finish().await?;
     Ok(StatusCode::NO_CONTENT)
 }
-async fn live(
+pub(super) async fn live(
     i: &UserIdentity,
     g: &mut UserSessionGuard,
     run: &str,
@@ -188,12 +188,18 @@ struct Call<'a> {
     run: &'a str,
     grant: &'a str,
     key: &'a str,
+    permit: Option<&'a super::model_connectors::ReadPermit<'a>>,
 }
 impl Call<'_> {
     async fn before_io(&self) -> Result<(), Error> {
         let (mut g, _) = guard(self.i, self.h, self.run, true, true)
             .await
             .map_err(|_| Error::Denied)?;
+        if let Some(p) = self.permit {
+            p.check(&mut g, self.run, self.grant)
+                .await
+                .map_err(|_| Error::Denied)?;
+        }
         live(self.i, &mut g, self.run, self.grant)
             .await
             .map_err(|_| Error::Denied)?;
@@ -234,6 +240,9 @@ impl Call<'_> {
             disable_source(self.i, &s.owner, "confluence", &s.digest).await?;
         }
         let (mut g, _) = guard(self.i, self.h, self.run, true, true).await?;
+        if let Some(p) = self.permit {
+            p.check(&mut g, self.run, self.grant).await?;
+        }
         live(self.i, &mut g, self.run, self.grant).await?;
         external_grants::complete(&mut g, self.run, "confluence", self.grant, self.key).await?;
         Ok(g)
@@ -258,7 +267,22 @@ async fn perform(
     body: Result<Json<Action>, JsonRejection>,
 ) -> Result<Json<Value>, UserApiError> {
     let Json(action) = body.map_err(|_| AuthError::Invalid)?;
+    perform_checked(api.identity, api.objects, run, id, h, action, None).await
+}
+pub(super) async fn perform_checked(
+    identity: Arc<UserIdentity>,
+    objects: Option<ArtifactStore>,
+    run: String,
+    id: String,
+    h: HeaderMap,
+    action: Action,
+    permit: Option<&super::model_connectors::ReadPermit<'_>>,
+) -> Result<Json<Value>, UserApiError> {
+    let api = Api { identity, objects };
     let (mut g, _) = guard(&api.identity, &h, &run, true, true).await?;
+    if let Some(p) = permit {
+        p.check(&mut g, &run, &id).await?;
+    }
     let (s, scope) = live(&api.identity, &mut g, &run, &id).await?;
     super::connector_access::released_action(&mut g, "confluence", &id, &action).await?;
     s.reader.authorize(&scope, &action).map_err(source_error)?;
@@ -267,6 +291,7 @@ async fn perform(
         h: &h,
         run: &run,
         grant: &id,
+        permit,
         key: key(&h)?,
     };
     let digest = orange_protocol::request_digest("confluence.action.v1", &(&run, &id, &action))
@@ -354,6 +379,7 @@ async fn download(
     let meta: Attachment =
         serde_json::from_value(row.get("meta")).map_err(|_| AuthError::Unavailable)?;
     let call = Call {
+        permit: None,
         i: &api.identity,
         h: &h,
         run: &run,

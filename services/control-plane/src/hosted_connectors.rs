@@ -7,7 +7,7 @@ use orange_protocol::{
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
-pub(crate) const TOOLS: [(&str, &str, &str); 18] = [
+pub(crate) const TOOLS: [(&str, &str, &str); 26] = [
     (
         "github",
         "list_repositories",
@@ -98,6 +98,46 @@ pub(crate) const TOOLS: [(&str, &str, &str); 18] = [
         "gitlab_read_merge_request",
         "Read a numbered merge request in one authorized GitLab project.",
     ),
+    (
+        "notion",
+        "notion_search_pages",
+        "Search pages among the Notion roots explicitly granted to this Run.",
+    ),
+    (
+        "notion",
+        "notion_read_page",
+        "Read one granted Notion page by its scoped root and optional row handle.",
+    ),
+    (
+        "notion",
+        "notion_list_blocks",
+        "Read a bounded page of authorized Notion blocks.",
+    ),
+    (
+        "notion",
+        "notion_query_database",
+        "Query a registered Notion data source within its granted database root.",
+    ),
+    (
+        "confluence",
+        "confluence_search_pages",
+        "Search a bounded page of results inside a granted Confluence space.",
+    ),
+    (
+        "confluence",
+        "confluence_read_page",
+        "Read an authorized page in a registered Confluence space.",
+    ),
+    (
+        "confluence",
+        "confluence_list_children",
+        "Read a bounded page of children of an authorized Confluence page.",
+    ),
+    (
+        "confluence",
+        "confluence_read_attachment",
+        "Import one authorized Confluence attachment into quarantine and return its receipt.",
+    ),
 ];
 pub(crate) fn family(name: &str) -> Option<&'static str> {
     TOOLS
@@ -110,6 +150,8 @@ pub(crate) fn source_action(name: &str) -> &str {
     match family(name) {
         Some("github") => name.strip_prefix("github_").unwrap_or(name),
         Some("gitlab") => name.strip_prefix("gitlab_").unwrap_or(name),
+        Some("notion") => name.strip_prefix("notion_").unwrap_or(name),
+        Some("confluence") => name.strip_prefix("confluence_").unwrap_or(name),
         _ => name,
     }
 }
@@ -157,12 +199,22 @@ fn catalog() -> Result<&'static ToolCatalog, ()> {
                 "../../../contracts/json-schema/repository-connector.schema.json"
             ))
             .map_err(|_| ())?;
+            let notion: Value = serde_json::from_str(include_str!(
+                "../../../contracts/json-schema/notion-connector.schema.json"
+            ))
+            .map_err(|_| ())?;
+            let confluence: Value = serde_json::from_str(include_str!(
+                "../../../contracts/json-schema/confluence-connector.schema.json"
+            ))
+            .map_err(|_| ())?;
             let mut specs = Vec::new();
             for (family, name, description) in TOOLS {
                 let schema = match family {
                     "postgres" => &pg,
                     "s3" => &s3,
                     "github" | "gitlab" => &repo,
+                    "notion" => &notion,
+                    "confluence" => &confluence,
                     _ => return Err(()),
                 };
                 let defs = &schema["$defs"];
@@ -223,6 +275,14 @@ fn catalog() -> Result<&'static ToolCatalog, ()> {
                             .find(|v| v["properties"].get(marker).is_some())
                             .ok_or(())?
                     }
+                    ("notion", "search_pages") => &defs["SearchResults"],
+                    ("notion", "read_page") => &defs["Page"],
+                    ("notion", "list_blocks") => &defs["Blocks"],
+                    ("notion", "query_database") => &defs["Rows"],
+                    ("confluence", "search_pages") => &defs["Pages"],
+                    ("confluence", "read_page") => &defs["Content"],
+                    ("confluence", "list_children") => &defs["Children"],
+                    ("confluence", "read_attachment") => &defs["Quarantine"],
                     ("s3", "list_objects") => &defs["List"],
                     ("s3", "head_object") => &defs["Head"],
                     ("s3", "read_object") => &defs["Artifact"],
@@ -378,6 +438,77 @@ mod tests {
         .expect("result");
     }
     #[test]
+    fn document_actions_require_their_own_input_and_projected_result() {
+        let uuid = "10000000-0000-4000-8000-000000000001";
+        let page =
+            json!({"type":"page","id":"12","version":"3","title":"Approved","handle":"signed"});
+        let examples = [
+            (
+                "notion_search_pages",
+                json!({"query":"owned","limit":2}),
+                json!({"pages":[],"next_cursor":null}),
+            ),
+            (
+                "notion_read_page",
+                json!({"root":"approved"}),
+                json!({"page_id":uuid,"title":"Owned","last_edited_time":"2026-01-01T00:00:00Z","properties":{}}),
+            ),
+            (
+                "notion_list_blocks",
+                json!({"root":"approved","limit":1}),
+                json!({"blocks":[],"next_cursor":null}),
+            ),
+            (
+                "notion_query_database",
+                json!({"root":"approved","data_source":uuid,"limit":1}),
+                json!({"rows":[],"next_cursor":null}),
+            ),
+            (
+                "confluence_search_pages",
+                json!({"space":"team","query":"owned","limit":2}),
+                json!({"pages":[page.clone()],"next_cursor":null}),
+            ),
+            (
+                "confluence_read_page",
+                json!({"space":"team","page":"signed"}),
+                json!({"page":page,"text":"visible","omitted_nodes":[],"attachments":[],"next_attachments_cursor":null}),
+            ),
+            (
+                "confluence_list_children",
+                json!({"space":"team","page":"signed","limit":1}),
+                json!({"children":[],"next_cursor":null}),
+            ),
+            (
+                "confluence_read_attachment",
+                json!({"space":"team","attachment":"signed"}),
+                json!({"kind":"quarantined_artifact","artifact_id":"one","version":"1","size_bytes":"0","title":"Owned","sha256":"a".repeat(64)}),
+            ),
+        ];
+        for (name, args, body) in examples {
+            let mut call = ToolCall {
+                id: "one".into(),
+                name: name.into(),
+                arguments: args,
+            };
+            let pin = digest(name).expect("reviewed document tool");
+            let source = action(&call, name, &pin).expect("scoped arguments");
+            assert_eq!(source["action"], source_action(name));
+            let foreign = if family(name) == Some("notion") {
+                "confluence_search_pages"
+            } else {
+                "notion_search_pages"
+            };
+            assert!(action(&call, name, &digest(foreign).expect("different provider")).is_err());
+            call.arguments["origin"] = json!("arbitrary");
+            assert!(action(&call, name, &pin).is_err());
+            let mut result = json!({"kind":"external_untrusted_data","data":body});
+            check_result(name, &result).expect("sanitized projection");
+            result["data"]["raw_bytes"] = json!("hidden");
+            assert!(check_result(name, &result).is_err());
+        }
+    }
+
+    #[test]
     fn repository_object_tools_pin_provider_shape_and_result() {
         let summary = json!({"repository_id":"17","number":"7","id":"42","title":"review","state":"open","updated_at":"2026-01-01T00:00:00Z"});
         let mut item = summary.clone();
@@ -385,7 +516,7 @@ mod tests {
         let mut checked = 0;
         for (family, name, _) in TOOLS {
             let native = source_action(name);
-            if native == name {
+            if !matches!(family, "github" | "gitlab") || native == name {
                 continue;
             }
             let (args, payload) = match native {
