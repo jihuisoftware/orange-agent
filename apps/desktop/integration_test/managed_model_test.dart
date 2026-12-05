@@ -131,7 +131,14 @@ Future<void> until(
         resumes++;
       }
     }
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester
+        .pump(const Duration(milliseconds: 100))
+        .timeout(
+          deadline.difference(DateTime.now()),
+          onTimeout: () => throw TestFailure(
+            'native frame deadline while waiting for product state',
+          ),
+        );
   }
   expect(condition(), isTrue, reason: 'bounded native model/UI transition');
 }
@@ -616,162 +623,190 @@ void main() {
       }
     },
   );
-  testWidgets(
-    'production model buttons import and start a real packaged model before explicit Agent tool approval',
-    (tester) async {
-      const platform = MethodChannel('orange_agent/platform');
-      final environment = (await platform.invokeMapMethod<String, dynamic>(
-        'modelServiceEnvironment',
-      ))!;
-      final contents = environment['contentsDirectory'] as String;
-      final data = await managedFixtureState();
-      final ipc = await Directory.systemTemp.createTemp('omu');
-      final workspace = await Directory.systemTemp.createTemp('omu-work-');
-      final sentinel = 'MANAGED_UI_${DateTime.now().microsecondsSinceEpoch}';
-      await File('${workspace.path}/proof.txt').writeAsString(sentinel);
-      String? handle;
-      var uiCompleted = false;
-      Object? primaryFailure;
-      var stage = 'setup';
-      try {
-        final host = await reopen(data.path);
-        handle = host.handle;
-        final released = <String>[];
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(platform, (call) async {
-              switch (call.method) {
-                case 'modelServiceEnvironment':
-                  return {...environment, 'ipcDirectory': ipc.path};
-                case 'chooseModelFile':
-                  return {
-                    'selectionId': 'managed-ui-import',
-                    'path':
+  Future<void> runManagedWindow(
+    WidgetTester tester, {
+    required bool quoteOnly,
+  }) async {
+    const platform = MethodChannel('orange_agent/platform');
+    final environment = (await platform.invokeMapMethod<String, dynamic>(
+      'modelServiceEnvironment',
+    ))!;
+    final contents = environment['contentsDirectory'] as String;
+    final data = await managedFixtureState();
+    final ipc = await Directory.systemTemp.createTemp('omu');
+    final workspace = await Directory.systemTemp.createTemp('omu-work-');
+    final sentinel = 'MANAGED_UI_${DateTime.now().microsecondsSinceEpoch}';
+    await File('${workspace.path}/proof.txt').writeAsString(sentinel);
+    String? handle;
+    var uiCompleted = false;
+    Object? primaryFailure;
+    var stage = 'setup';
+    try {
+      final host = await reopen(data.path);
+      handle = host.handle;
+      final released = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(platform, (call) async {
+            switch (call.method) {
+              case 'modelServiceEnvironment':
+                return {...environment, 'ipcDirectory': ipc.path};
+              case 'chooseModelFile':
+                return {
+                  'selectionId': 'managed-ui-import',
+                  'path':
+                      '$contents/Resources/OrangeModelService/test-model.gguf',
+                };
+              case 'chooseWorkspace':
+                return {
+                  'selectionId': 'managed-ui-work',
+                  'path': workspace.path,
+                };
+              case 'releaseModelSelection':
+                try {
+                  await importModel(
+                    handle: host.handle,
+                    operationId: 'managed-ui-import',
+                    selectedFile:
                         '$contents/Resources/OrangeModelService/test-model.gguf',
-                  };
-                case 'chooseWorkspace':
-                  return {
-                    'selectionId': 'managed-ui-work',
-                    'path': workspace.path,
-                  };
-                case 'releaseModelSelection':
-                  try {
-                    await importModel(
-                      handle: host.handle,
-                      operationId: 'managed-ui-import',
-                      selectedFile:
-                          '$contents/Resources/OrangeModelService/test-model.gguf',
-                    );
-                    throw StateError('Closed import scope was reused');
-                  } on BridgeError catch (error) {
-                    expectSync(error.code, 'MODEL_IMPORT_CLOSED');
-                  }
-                  released.add('model');
-                  return null;
-                case 'releaseWorkspaceSelection':
-                  expectSync(
-                    (await listWorkspaces(
-                      handle: host.handle,
-                      includeRevoked: false,
-                    )).every((row) => !row.sessionAccess),
-                    isTrue,
                   );
-                  released.add('workspace');
-                  return null;
-                default:
-                  throw StateError('unexpected platform fixture callback');
-              }
-            });
-        await tester.pumpWidget(OrangeDesktopApp(connect: () async => host));
-        await until(tester, () => find.text('导入模型文件').evaluate().isNotEmpty);
-        Future<void> press(String label) async {
-          final button = find.text(label);
-          await tester.ensureVisible(button);
-          await tester.tap(button);
-          await tester.pump();
-        }
+                  throw StateError('Closed import scope was reused');
+                } on BridgeError catch (error) {
+                  expectSync(error.code, 'MODEL_IMPORT_CLOSED');
+                }
+                released.add('model');
+                return null;
+              case 'releaseWorkspaceSelection':
+                expectSync(
+                  (await listWorkspaces(
+                    handle: host.handle,
+                    includeRevoked: false,
+                  )).every((row) => !row.sessionAccess),
+                  isTrue,
+                );
+                released.add('workspace');
+                return null;
+              default:
+                throw StateError('unexpected platform fixture callback');
+            }
+          });
+      await tester.pumpWidget(OrangeDesktopApp(connect: () async => host));
+      await until(tester, () => find.text('导入模型文件').evaluate().isNotEmpty);
+      Future<void> press(String label) async {
+        final button = find.text(label);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pump();
+      }
 
-        await press('核对权重缓存');
-        await until(tester, () => find.text('缓存中尚无权重').evaluate().isNotEmpty);
-        final emptyCache = await inspectModelCache(handle: host.handle);
-        expect(emptyCache.state, 'absent');
-        final cacheRoot = Directory('${data.path}/models');
-        final prefix = File('${cacheRoot.path}/${emptyCache.sha256}.part');
-        final localImport = File(
-          '${cacheRoot.path}/${emptyCache.sha256}.import',
+      await press('核对权重缓存');
+      await until(tester, () => find.text('缓存中尚无权重').evaluate().isNotEmpty);
+      final emptyCache = await inspectModelCache(handle: host.handle);
+      expect(emptyCache.state, 'absent');
+      final cacheRoot = Directory('${data.path}/models');
+      final prefix = File('${cacheRoot.path}/${emptyCache.sha256}.part');
+      final localImport = File('${cacheRoot.path}/${emptyCache.sha256}.import');
+      final unrelated = File('${cacheRoot.path}/${'a' * 64}.part');
+      await prefix.writeAsBytes([1, 2, 3, 4, 5]);
+      await localImport.writeAsBytes([6, 7, 8]);
+      await unrelated.writeAsBytes([9]);
+      await press('核对权重缓存');
+      await until(
+        tester,
+        () => find
+            .text('下载暂存 5 / ${emptyCache.expectedBytes} 字节')
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(
+        find.text('导入暂存 3 / ${emptyCache.expectedBytes} 字节'),
+        findsOneWidget,
+      );
+      await press('清除未完成的模型文件');
+      await press('保留暂存');
+      await tester.pumpAndSettle();
+      expect(await prefix.exists(), isTrue);
+      await press('清除未完成的模型文件');
+      await press('确认清除');
+      await until(
+        tester,
+        () => find.text('已核对，本机没有该模型的暂存数据。').evaluate().isNotEmpty,
+      );
+      expect(await prefix.exists(), isFalse);
+      expect(await localImport.exists(), isFalse);
+      expect(await unrelated.readAsBytes(), [9]);
+      await tester.ensureVisible(find.text('导入模型文件'));
+      await tester.tap(find.text('导入模型文件'));
+      await until(
+        tester,
+        () => find.text('模型文件已校验并保存到本机。').evaluate().isNotEmpty,
+      );
+      expect(released, contains('model'));
+      await tester.ensureVisible(find.text('启动本地模型'));
+      await tester.tap(find.text('启动本地模型'));
+      await until(tester, () => find.text('服务已就绪').evaluate().isNotEmpty);
+      await press('核对权重缓存');
+      await until(
+        tester,
+        () => find.text('检测到权重文件正在被读取').evaluate().isNotEmpty,
+      );
+      expect(find.text('权重摘要已核验'), findsOneWidget);
+      await tester.ensureVisible(find.text('选择文件夹'));
+      await tester.tap(find.text('选择文件夹'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('连接本地模型'));
+      await tester.tap(find.text('连接本地模型'));
+      await tester.pumpAndSettle();
+      expect(find.text('orange-local-qwen-v1'), findsOneWidget);
+      await tester.ensureVisible(
+        find.descendant(
+          of: find.byType(AgentPanel),
+          matching: find.byType(DropdownButtonFormField<String>),
+        ),
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AgentPanel),
+          matching: find.byType(DropdownButtonFormField<String>),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(workspace.path).last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.descendant(
+          of: find.byType(AgentPanel),
+          matching: find.byType(TextField),
+        ),
+      );
+      final currentScope =
+          (await listWorkspaces(
+            handle: host.handle,
+            includeRevoked: false,
+          )).singleWhere(
+            (row) => row.sessionAccess && row.displayPath == workspace.path,
+          );
+      final selectedScope = HostWorkspaceRef(
+        workspaceId: currentScope.workspaceId,
+        permissionVersion: currentScope.permissionVersion,
+        sessionToken: currentScope.sessionToken!,
+      );
+      Future<Map<String, dynamic>> wire(
+        Map<String, dynamic> command, {
+        HostWorkspaceRef? scope,
+      }) async {
+        final raw = await hostRequestV1(
+          handle: host.handle,
+          workspace: scope,
+          request: jsonEncode({'schema_version': 1, 'command': command}),
         );
-        final unrelated = File('${cacheRoot.path}/${'a' * 64}.part');
-        await prefix.writeAsBytes([1, 2, 3, 4, 5]);
-        await localImport.writeAsBytes([6, 7, 8]);
-        await unrelated.writeAsBytes([9]);
-        await press('核对权重缓存');
-        await until(
-          tester,
-          () => find
-              .text('下载暂存 5 / ${emptyCache.expectedBytes} 字节')
-              .evaluate()
-              .isNotEmpty,
-        );
-        expect(
-          find.text('导入暂存 3 / ${emptyCache.expectedBytes} 字节'),
-          findsOneWidget,
-        );
-        await press('清除未完成的模型文件');
-        await press('保留暂存');
-        await tester.pumpAndSettle();
-        expect(await prefix.exists(), isTrue);
-        await press('清除未完成的模型文件');
-        await press('确认清除');
-        await until(
-          tester,
-          () => find.text('已核对，本机没有该模型的暂存数据。').evaluate().isNotEmpty,
-        );
-        expect(await prefix.exists(), isFalse);
-        expect(await localImport.exists(), isFalse);
-        expect(await unrelated.readAsBytes(), [9]);
-        await tester.ensureVisible(find.text('导入模型文件'));
-        await tester.tap(find.text('导入模型文件'));
-        await until(
-          tester,
-          () => find.text('模型文件已校验并保存到本机。').evaluate().isNotEmpty,
-        );
-        expect(released, contains('model'));
-        await tester.ensureVisible(find.text('启动本地模型'));
-        await tester.tap(find.text('启动本地模型'));
-        await until(tester, () => find.text('服务已就绪').evaluate().isNotEmpty);
-        await press('核对权重缓存');
-        await until(
-          tester,
-          () => find.text('检测到权重文件正在被读取').evaluate().isNotEmpty,
-        );
-        expect(find.text('权重摘要已核验'), findsOneWidget);
-        await tester.ensureVisible(find.text('选择文件夹'));
-        await tester.tap(find.text('选择文件夹'));
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('连接本地模型'));
-        await tester.tap(find.text('连接本地模型'));
-        await tester.pumpAndSettle();
-        expect(find.text('orange-local-qwen-v1'), findsOneWidget);
-        await tester.ensureVisible(
-          find.descendant(
-            of: find.byType(AgentPanel),
-            matching: find.byType(DropdownButtonFormField<String>),
-          ),
-        );
-        await tester.tap(
-          find.descendant(
-            of: find.byType(AgentPanel),
-            matching: find.byType(DropdownButtonFormField<String>),
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(workspace.path).last);
-        await tester.pumpAndSettle();
-        await tester.ensureVisible(
-          find.descendant(
-            of: find.byType(AgentPanel),
-            matching: find.byType(TextField),
-          ),
-        );
+        final reply = jsonDecode(raw) as Map<String, dynamic>;
+        expect(reply['schema_version'], 1);
+        return reply['result'] as Map<String, dynamic>;
+      }
+
+      if (!quoteOnly) {
+        stage = 'primary-read';
+        debugPrint('managed-window: primary read');
         await enterEditablePrompt(
           tester,
           'Use read_file to read proof.txt with relative path proof.txt. After the tool result, answer with the exact file text.',
@@ -816,6 +851,7 @@ void main() {
         );
         await tester.ensureVisible(find.text('请求暂停'));
         await tester.tap(find.text('请求暂停'));
+        debugPrint('managed-window: awaiting pause receipt');
         await until(
           tester,
           () => find.text('宿主已确认暂停。').evaluate().isNotEmpty,
@@ -830,6 +866,7 @@ void main() {
         expect(held.invocations, 1);
         expect(held.pending, hasLength(1));
         stage = 'review-paused-tool-selection';
+        debugPrint('managed-window: paused tool selection');
         final panelController = tester
             .widget<AgentPanel>(find.byType(AgentPanel))
             .controller;
@@ -895,31 +932,6 @@ void main() {
         await tester.ensureVisible(find.text('运行指令回执'));
         await tester.tap(find.text('运行指令回执'));
         await tester.pumpAndSettle();
-        final currentScope =
-            (await listWorkspaces(
-              handle: host.handle,
-              includeRevoked: false,
-            )).singleWhere(
-              (row) => row.sessionAccess && row.displayPath == workspace.path,
-            );
-        final selectedScope = HostWorkspaceRef(
-          workspaceId: currentScope.workspaceId,
-          permissionVersion: currentScope.permissionVersion,
-          sessionToken: currentScope.sessionToken!,
-        );
-        Future<Map<String, dynamic>> wire(
-          Map<String, dynamic> command, {
-          HostWorkspaceRef? scope,
-        }) async {
-          final raw = await hostRequestV1(
-            handle: host.handle,
-            workspace: scope,
-            request: jsonEncode({'schema_version': 1, 'command': command}),
-          );
-          final reply = jsonDecode(raw) as Map<String, dynamic>;
-          expect(reply['schema_version'], 1);
-          return reply['result'] as Map<String, dynamic>;
-        }
 
         await until(
           tester,
@@ -1099,236 +1111,253 @@ void main() {
           () => find.textContaining('来源文件已改变').evaluate().isNotEmpty,
         );
         expect(find.textContaining(searchSentinel), findsNothing);
-        stage = 'ordered-files';
-        final seed = DateTime.now().microsecondsSinceEpoch & 0xffffff;
-        String code(int n) =>
-            'ORANGE${(n & 0xffffff).toRadixString(16).toUpperCase().padLeft(6, '0')}';
-        final texts = {'alpha.txt': code(seed), 'beta.txt': code(seed + 1)};
-        for (final entry in texts.entries) {
-          await File('${workspace.path}/${entry.key}')
-              .writeAsString('${entry.value}\n');
-        }
-        await enterEditablePrompt(
-          tester,
-          'Call read_file twice. Use exactly {"path":"alpha.txt"} and exactly {"path":"beta.txt"}. Omit all optional fields.',
-        );
-        await tester.ensureVisible(find.text('逐字引用文件'));
-        await tester.tap(find.text('逐字引用文件'));
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.descendant(
-            of: find.byType(AlertDialog),
-            matching: find.byType(TextField),
-          ),
-          'alpha.txt\nbeta.txt',
-        );
-        await tester.pumpAndSettle();
-        final submitQuote = find.widgetWithText(FilledButton, '开始引用');
-        expect(
-          tester.widget<FilledButton>(submitQuote).onPressed,
-          isNotNull,
-          reason: 'valid ordered paths enable the explicit dialog action',
-        );
-        await tester.ensureVisible(submitQuote);
-        await tester.tap(submitQuote);
-        await until(
-          tester,
-          () => find.byType(AlertDialog).evaluate().isEmpty,
-          handle: host.handle,
-        );
-        final quoteController = tester
-            .widget<AgentPanel>(find.byType(AgentPanel))
-            .controller;
-        final approvedPaths = <String>{};
-        final reviewed = <String>{};
-        while (approvedPaths.length < 2) {
-          await until(
-            tester,
-            () =>
-                !quoteController.busy &&
-                quoteController.view?.pending.isNotEmpty == true &&
-                !reviewed.contains(
-                  quoteController.view!.pending.first.operationId,
-                ),
-            handle: host.handle,
-          );
-          final op = quoteController.view!.pending.first;
-          final args = jsonDecode(op.argumentsJson) as Map<String, dynamic>;
-          expect(op.toolName, 'read_file');
-          expect(texts.containsKey(args['path']), isTrue);
-          expect(
-            args.entries.where((e) => e.key != 'path' && e.value != null),
-            isEmpty,
-          );
-          expect(approvedPaths.add(args['path'] as String), isTrue);
-          reviewed.add(op.operationId);
-          await tester.ensureVisible(find.text('批准这一次读取'));
-          await tester.tap(find.text('批准这一次读取'));
-          await tester.pump();
-        }
-        final expected = texts.values.join('\n');
+      }
+      debugPrint('managed-window: ordered files');
+      stage = 'ordered-files';
+      final seed = DateTime.now().microsecondsSinceEpoch & 0xffffff;
+      String code(int n) =>
+          'ORANGE${(n & 0xffffff).toRadixString(16).toUpperCase().padLeft(6, '0')}';
+      final texts = {'alpha.txt': code(seed), 'beta.txt': code(seed + 1)};
+      for (final entry in texts.entries) {
+        await File('${workspace.path}/${entry.key}')
+            .writeAsString('${entry.value}\n');
+      }
+      await enterEditablePrompt(
+        tester,
+        'Call read_file twice. Use exactly {"path":"alpha.txt"} and exactly {"path":"beta.txt"}. Omit all optional fields.',
+      );
+      await tester.ensureVisible(find.text('逐字引用文件'));
+      await tester.tap(find.text('逐字引用文件'));
+      await until(
+        tester,
+        () => find.byType(AlertDialog).evaluate().length == 1,
+      );
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'alpha.txt\nbeta.txt',
+      );
+      final submitQuote = find.widgetWithText(FilledButton, '开始引用');
+      await until(
+        tester,
+        () =>
+            submitQuote.evaluate().length == 1 &&
+            tester.widget<FilledButton>(submitQuote).onPressed != null,
+      );
+      expect(
+        tester.widget<FilledButton>(submitQuote).onPressed,
+        isNotNull,
+        reason: 'valid ordered paths enable the explicit dialog action',
+      );
+      debugPrint('managed-window: confirmed ordered path form');
+      await tester.ensureVisible(submitQuote);
+      await tester.tap(submitQuote);
+      await until(
+        tester,
+        () => find.byType(AlertDialog).evaluate().isEmpty,
+        handle: host.handle,
+      );
+      final quoteController = tester
+          .widget<AgentPanel>(find.byType(AgentPanel))
+          .controller;
+      final approvedPaths = <String>{};
+      final reviewed = <String>{};
+      while (approvedPaths.length < 2) {
         await until(
           tester,
           () =>
-              quoteController.view?.phase == 'completed' &&
-              quoteController.view?.finalText == expected,
+              !quoteController.busy &&
+              quoteController.view?.pending.isNotEmpty == true &&
+              !reviewed.contains(
+                quoteController.view!.pending.first.operationId,
+              ),
           handle: host.handle,
         );
-        final quoteRun = quoteController.runId!;
-        final quoteTarget = (await wire({
-          'type': 'locate_run',
-          'run_id': quoteRun,
-        }, scope: selectedScope))['target'];
-        final quoteReceipt = (await wire({
-          'type': 'quote_proof',
-          'target': quoteTarget,
-        }, scope: selectedScope))['receipt'];
-        expect(quoteReceipt['source_count'], 2);
-        expect(
-          quoteReceipt['answer_sha256'],
-          matches(RegExp(r'^[a-f0-9]{64}$')),
-        );
-        await File('${workspace.path}/alpha.txt').writeAsString('changed\n');
-        await tester.ensureVisible(find.text('核对状态'));
-        await tester.tap(find.text('核对状态'));
-        await until(
-          tester,
-          () => find.textContaining('来源文件已改变').evaluate().isNotEmpty,
-        );
-        expect(find.text(expected), findsNothing);
-        await tester.ensureVisible(find.text('停止本地模型'));
-        await tester.tap(find.text('停止本地模型'));
-        await until(tester, () => find.text('服务已停止').evaluate().isNotEmpty);
-        final stoppedCache = await inspectModelCache(handle: host.handle);
-        expect(stoppedCache.state, 'verified');
-        expect(stoppedCache.readLeaseObserved, isFalse);
-        expect(stoppedCache.sha256, emptyCache.sha256);
+        final op = quoteController.view!.pending.first;
         debugPrint(
-          'PASS actual Flutter cache inspection, confirmed staging cleanup, unrelated bytes retained and active model lease released on stop',
+          'managed-window: reviewing ordered read ${approvedPaths.length + 1}',
         );
+        final args = jsonDecode(op.argumentsJson) as Map<String, dynamic>;
+        expect(op.toolName, 'read_file');
+        expect(texts.containsKey(args['path']), isTrue);
         expect(
-          (await inspectModelService(handle: host.handle)).phase,
-          'stopped',
+          args.entries.where((e) => e.key != 'path' && e.value != null),
+          isEmpty,
         );
-        await tester.pumpWidget(const SizedBox.shrink());
-        await until(tester, () => released.contains('workspace'));
-        debugPrint(
-          jsonEncode({
-            'managedUiAcceptance': true,
-            'actualOrderedQuote': true,
-            'orderedQuoteApprovedPaths': approvedPaths.length,
+        expect(approvedPaths.add(args['path'] as String), isTrue);
+        reviewed.add(op.operationId);
+        await tester.ensureVisible(find.text('批准这一次读取'));
+        await tester.tap(find.text('批准这一次读取'));
+        await tester.pump();
+      }
+      final expected = texts.values.join('\n');
+      await until(
+        tester,
+        () =>
+            quoteController.view?.phase == 'completed' &&
+            quoteController.view?.finalText == expected,
+        handle: host.handle,
+      );
+      final quoteRun = quoteController.runId!;
+      final quoteTarget = (await wire({
+        'type': 'locate_run',
+        'run_id': quoteRun,
+      }, scope: selectedScope))['target'];
+      final quoteReceipt = (await wire({
+        'type': 'quote_proof',
+        'target': quoteTarget,
+      }, scope: selectedScope))['receipt'];
+      expect(quoteReceipt['source_count'], 2);
+      expect(quoteReceipt['answer_sha256'], matches(RegExp(r'^[a-f0-9]{64}$')));
+      await File('${workspace.path}/alpha.txt').writeAsString('changed\n');
+      await tester.ensureVisible(find.text('核对状态'));
+      await tester.tap(find.text('核对状态'));
+      await until(
+        tester,
+        () => find.textContaining('来源文件已改变').evaluate().isNotEmpty,
+      );
+      expect(find.text(expected), findsNothing);
+      await tester.ensureVisible(find.text('停止本地模型'));
+      await tester.tap(find.text('停止本地模型'));
+      await until(tester, () => find.text('服务已停止').evaluate().isNotEmpty);
+      final stoppedCache = await inspectModelCache(handle: host.handle);
+      expect(stoppedCache.state, 'verified');
+      expect(stoppedCache.readLeaseObserved, isFalse);
+      expect(stoppedCache.sha256, emptyCache.sha256);
+      debugPrint(
+        'PASS actual Flutter cache inspection, confirmed staging cleanup, unrelated bytes retained and active model lease released on stop',
+      );
+      expect((await inspectModelService(handle: host.handle)).phase, 'stopped');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await until(tester, () => released.contains('workspace'));
+      debugPrint(
+        jsonEncode({
+          'managedUiAcceptance': true,
+          'actualOrderedQuote': true,
+          'orderedQuoteApprovedPaths': approvedPaths.length,
+          'actualWeights': true,
+          'actualModel': true,
+          'resultMatched': true,
+          'explicitToolApproval': true,
+          'quoteFromFreshWorkspace': quoteOnly,
+          if (!quoteOnly) ...{
             'sharedKernelNamedThreads': true,
             'queuedInputAppliedNextStep': true,
             'pauseConfirmedBeforeTool': true,
             'emptyNextToolView': true,
             'crossThreadApprovalDenied': true,
             'cancelledContinuationModelCalls': 0,
-            'actualWeights': true,
-            'actualModel': true,
-            'explicitToolApproval': true,
-            'resultMatched': true,
             'actualTextSearch': true,
             'exactSearchScopeApproved': true,
             'deletedSearchSourceCleared': true,
-            'modelStopped': true,
-            'nativeSelectorCallbacks':
-                'explicit test-owned file/directory fixtures',
-          }),
-        );
-        uiCompleted = true;
-      } catch (error) {
-        primaryFailure = error;
+          },
+          'modelStopped': true,
+          'nativeSelectorCallbacks':
+              'explicit test-owned file/directory fixtures',
+        }),
+      );
+      uiCompleted = true;
+    } catch (error) {
+      primaryFailure = error;
+      debugPrint(
+        jsonEncode({
+          'managedPrimaryFailure': failureFacts(error),
+          'stage': stage,
+          'fixtureState': data.path,
+        }),
+      );
+      try {
+        final runs = handle == null
+            ? <RunSummary>[]
+            : (await listRuns(
+                handle: handle,
+                limit: 20,
+              ).timeout(const Duration(seconds: 2))).runs;
+        final details = <Map<String, Object?>>[];
+        for (final row in runs) {
+          final detail = <String, Object?>{
+            'run': row.runId,
+            'phase': row.phase,
+            'steps': row.steps,
+            'invocations': row.invocations,
+          };
+          try {
+            final view = await inspectRun(
+              handle: handle!,
+              runId: row.runId,
+            ).timeout(const Duration(seconds: 2));
+            detail['failure'] = view.failure;
+            detail['pending'] = view.pending
+                .map((p) => {'tool': p.toolName, 'arguments': p.argumentsJson})
+                .toList();
+          } on BridgeError catch (failure) {
+            detail['viewError'] = failure.code;
+          }
+          details.add(detail);
+        }
+        final labels = tester
+            .widgetList<Text>(find.byType(Text))
+            .map((w) => w.data)
+            .whereType<String>()
+            .where(
+              (text) => RegExp('操作|来源|授权|隐藏|停止|已完成|需要|未知|没有').hasMatch(text),
+            )
+            .take(30)
+            .toList();
+        final service = handle == null
+            ? null
+            : await inspectModelService(handle: handle)
+                  .timeout(const Duration(seconds: 2));
+        final evidenceFile = File('${data.path}/m/failure.json');
+        final failureEvidence = await evidenceFile.exists()
+            ? jsonDecode(await evidenceFile.readAsString())
+            : null;
         debugPrint(
           jsonEncode({
-            'managedPrimaryFailure': failureFacts(error),
-            'stage': stage,
-            'fixtureState': data.path,
+            'modelService': service == null
+                ? null
+                : {'phase': service.phase, 'failure': service.failure},
+            'modelFailureEvidence': failureEvidence,
+            'managedUiFailureStage': stage,
+            'exceptionType': error.runtimeType.toString(),
+            'runs': details,
+            'statusLabels': labels,
           }),
         );
-        try {
-          final runs = handle == null
-              ? <RunSummary>[]
-              : (await listRuns(
-                  handle: handle,
-                  limit: 20,
-                ).timeout(const Duration(seconds: 2))).runs;
-          final details = <Map<String, Object?>>[];
-          for (final row in runs) {
-            final detail = <String, Object?>{
-              'run': row.runId,
-              'phase': row.phase,
-              'steps': row.steps,
-              'invocations': row.invocations,
-            };
-            try {
-              final view = await inspectRun(
-                handle: handle!,
-                runId: row.runId,
-              ).timeout(const Duration(seconds: 2));
-              detail['failure'] = view.failure;
-              detail['pending'] = view.pending
-                  .map(
-                    (p) => {'tool': p.toolName, 'arguments': p.argumentsJson},
-                  )
-                  .toList();
-            } on BridgeError catch (failure) {
-              detail['viewError'] = failure.code;
-            }
-            details.add(detail);
-          }
-          final labels = tester
-              .widgetList<Text>(find.byType(Text))
-              .map((w) => w.data)
-              .whereType<String>()
-              .where(
-                (text) => RegExp('操作|来源|授权|隐藏|停止|已完成|需要|未知|没有').hasMatch(text),
-              )
-              .take(30)
-              .toList();
-          final service = handle == null
-              ? null
-              : await inspectModelService(handle: handle)
-                    .timeout(const Duration(seconds: 2));
-          final evidenceFile = File('${data.path}/m/failure.json');
-          final failureEvidence = await evidenceFile.exists()
-              ? jsonDecode(await evidenceFile.readAsString())
-              : null;
-          debugPrint(
-            jsonEncode({
-              'modelService': service == null
-                  ? null
-                  : {'phase': service.phase, 'failure': service.failure},
-              'modelFailureEvidence': failureEvidence,
-              'managedUiFailureStage': stage,
-              'exceptionType': error.runtimeType.toString(),
-              'runs': details,
-              'statusLabels': labels,
-            }),
-          );
-        } catch (diagnosticError) {
-          debugPrint(
-            'Managed UI diagnostics unavailable at $stage: ${diagnosticError.runtimeType}',
-          );
-        }
-        rethrow;
-      } finally {
-        try {
-          await cleanupAfter(primaryFailure, () async {
-            await tester.pumpWidget(const SizedBox.shrink());
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-                .setMockMethodCallHandler(platform, null);
-          });
-        } finally {
-          await cleanupAfter(
-            primaryFailure,
-            () => confirmedCleanup(handle, [
-              data,
-              ipc,
-              workspace,
-            ], retainFixtures: !uiCompleted),
-          );
-        }
+      } catch (diagnosticError) {
+        debugPrint(
+          'Managed UI diagnostics unavailable at $stage: ${diagnosticError.runtimeType}',
+        );
       }
-    },
+      rethrow;
+    } finally {
+      try {
+        await cleanupAfter(primaryFailure, () async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(platform, null);
+        });
+      } finally {
+        await cleanupAfter(
+          primaryFailure,
+          () => confirmedCleanup(handle, [
+            data,
+            ipc,
+            workspace,
+          ], retainFixtures: !uiCompleted),
+        );
+      }
+    }
+  }
+
+  testWidgets(
+    'ordered file quotation in a fresh managed model window',
+    (tester) => runManagedWindow(tester, quoteOnly: true),
+  );
+  testWidgets(
+    'production model buttons import and start a real packaged model before explicit Agent tool approval',
+    (tester) => runManagedWindow(tester, quoteOnly: false),
   );
 }

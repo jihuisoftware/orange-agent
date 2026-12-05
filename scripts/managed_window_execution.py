@@ -7,11 +7,20 @@ from pathlib import Path
 import signal
 import subprocess
 import tempfile
+import threading
+import sys
 
 
 def command(argv, app, environment, timeout):
     with tempfile.TemporaryFile(mode="w+b") as capture:
-        child=subprocess.Popen(argv,cwd=app,env=environment,stdout=capture,stderr=subprocess.STDOUT,start_new_session=True)
+        child=subprocess.Popen(argv,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True)
+        def relay():
+            with child.stdout as source:
+                while block:=source.read1(65536):
+                    capture.write(block)
+                    sys.stdout.buffer.write(block)
+                    sys.stdout.buffer.flush()
+        reader=threading.Thread(target=relay,daemon=True);reader.start()
         try:
             code=child.wait(timeout=timeout)
         except BaseException:
@@ -28,12 +37,12 @@ def command(argv, app, environment, timeout):
             except ProcessLookupError:
                 pass
             child.wait()
-            capture.seek(0)
-            print(capture.read().decode(errors="replace"),flush=True)
+            reader.join(timeout=5)
             raise
+        reader.join(timeout=10)
+        if reader.is_alive():raise RuntimeError("Native test output did not close")
         capture.seek(0)
         text=capture.read().decode(errors="replace")
-    print(text,flush=True)
     if code:raise subprocess.CalledProcessError(code,argv)
     return text
 

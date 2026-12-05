@@ -134,6 +134,9 @@ def main():
         elif args.ui_search_only:
             from managed_window_execution import prepare,command as run_window
             prepare(tools['flutter'],app,environment,original['runtime_commit'])
+            isolated=run_window([*command,'--plain-name','ordered file quotation in a fresh managed model window'],app,environment,900)
+            if not all(m in isolated for m in ('"actualOrderedQuote":true','"quoteFromFreshWorkspace":true','"orderedQuoteApprovedPaths":2','All tests passed!')):
+                raise RuntimeError('Independent ordered quotation did not complete')
             command+=['--plain-name','production model buttons import and start a real packaged model before explicit Agent tool approval']
             observed=run_window(command,app,environment,900)
             if not all(marker in observed for marker in ('"actualOrderedQuote":true','"orderedQuoteApprovedPaths":2','"actualTextSearch":true','"deletedSearchSourceCleared":true','"queuedInputAppliedNextStep":true','"pauseConfirmedBeforeTool":true','"emptyNextToolView":true','All tests passed!')):
