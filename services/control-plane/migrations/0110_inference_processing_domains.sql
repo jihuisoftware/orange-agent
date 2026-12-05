@@ -302,5 +302,17 @@ BEGIN
 END $$;
 CREATE TRIGGER block_activation_with_live_input_urls BEFORE UPDATE OF state ON orange_authority.bindings
     FOR EACH ROW WHEN (NEW.state='active' AND OLD.state='fenced') EXECUTE FUNCTION orange_authority.require_drained_direct_grants();
+-- Existing managed attempts predate any possible recipient pin. Fence them in
+-- the same transaction as the new admission triggers, including if no Gateway
+-- ever reconnects. Legacy accounts and all financial receipts stay untouched.
+WITH changed AS (
+    UPDATE public.worker_execution_attempts a SET state='unknown'
+      FROM public.jobs j JOIN orange_authority.bindings b ON b.owner_id=j.owner_id
+     WHERE a.job_id=j.job_id AND b.state<>'legacy' AND a.state IN ('offered','started')
+       AND NOT EXISTS(SELECT FROM orange_authority.inference_quote_routes r WHERE r.quote_id=j.quote_id)
+    RETURNING a.attempt_id
+)
+INSERT INTO public.worker_execution_events(event_id,attempt_id,kind)
+    SELECT gen_random_uuid()::text,attempt_id,'processing_route.upgrade_unknown' FROM changed;
 REVOKE ALL ON ALL TABLES IN SCHEMA orange_authority FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA orange_authority FROM PUBLIC;

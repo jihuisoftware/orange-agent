@@ -20,7 +20,7 @@ HOLD = "a"*64
 ACTIVATE = "b"*64
 
 
-def exercise(root, pg, previous, binaries, physical, user_config, inference, mtls, model_runtime):
+def exercise(root, pg, previous, binaries, physical, user_config, inference, mtls, model_runtime, legacy_inference_upgrade):
     data = root/"data"
     env = dict(PATH=str(pg)+os.pathsep+os.defpath,LC_ALL="C",PGHOST=str(root),PGPORT="5432",
                PGUSER=ADMIN,PGDATABASE="postgres",PGCONNECT_TIMEOUT="4")
@@ -74,6 +74,9 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
             INSERT INTO owners(owner_id) VALUES('buyer'),('legacy');
             INSERT INTO wallets(owner_id,gift) VALUES('buyer',15),('legacy',2);
             INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('author','local','subject','buyer');""")
+        if legacy_inference_upgrade:
+            from inference_domain_upgrade import verify
+            return verify(sql,start,wait_for,wait_process,children,root,dsn,previous,binaries/"orange-user-api",migrate,OLD,user_config)
         before=None
         if binaries:
             before=sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE success ORDER BY version")
@@ -306,6 +309,7 @@ if __name__=="__main__":
     parser.add_argument("--inference-domains",action="store_true",help="Verify public recipient domain, site evidence and revocation barriers")
     parser.add_argument("--pricing-model-runtime",type=Path,help="Verify public pricing with only the fixed 0.5B CPU model")
     parser.add_argument("--inference-mtls",action="store_true",help="Also exercise before/after start withdrawal with an actual mTLS gateway and fixture Worker ACK")
+    parser.add_argument("--legacy-inference-upgrade",action="store_true",help="Verify existing 108 Job and Worker state through an actual API schema upgrade")
     parser.add_argument("--physical",action="store_true",help="Also fence and promote a private physical standby")
     parser.add_argument("--prior-platform",type=Path)
     parser.add_argument("--prior-sha256")
@@ -314,6 +318,7 @@ if __name__=="__main__":
     args=parser.parse_args()
     if any((args.prior_platform,args.prior_sha256,args.bin_dir)) and not all((args.prior_platform,args.prior_sha256,args.bin_dir)):
         parser.error("Select all three prior archive, digest and current binary options")
+    if args.legacy_inference_upgrade and not args.user_config:parser.error("--legacy-inference-upgrade needs the local issuer and both versions")
     if args.pricing_model_runtime and not args.user_config:parser.error("--pricing-model-runtime needs an installed binary and local user identity config")
     if args.inference_mtls and not args.bin_dir:parser.error("--inference-mtls requires a native build with applied SQLx migrations")
     if args.user_config and not args.bin_dir:parser.error("--user-config requires a native User API build")
@@ -324,4 +329,4 @@ if __name__=="__main__":
             from verified_platform_archive import unpack_archive
             prior=stack.enter_context(unpack_archive(args.prior_platform,args.prior_sha256))/"bin/orange-user-api"
         pg=args.pg_bin or Path(subprocess.check_output(["pg_config","--bindir"],text=True).strip())
-        print(json.dumps(exercise(root,pg,prior,args.bin_dir,args.physical,args.user_config,bool(args.inference_domains or args.inference_mtls or args.pricing_model_runtime),args.inference_mtls,args.pricing_model_runtime)),flush=True)
+        print(json.dumps(exercise(root,pg,prior,args.bin_dir,args.physical,args.user_config,bool(args.inference_domains or args.inference_mtls or args.pricing_model_runtime),args.inference_mtls,args.pricing_model_runtime,args.legacy_inference_upgrade)),flush=True)
