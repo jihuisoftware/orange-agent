@@ -3,18 +3,29 @@ use serde::{Deserialize, Serialize};
 
 pub const AUDIENCE: &str = "orange-personal-automation-v1";
 
+pub const EARNINGS_AUDIENCE: &str = "orange-provider-income-v1";
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum ReadScope {
     #[serde(rename = "wallet:read")]
     Wallet,
     #[serde(rename = "budgets:read")]
     Budgets,
+    #[serde(rename = "earnings:read")]
+    Earnings,
 }
 impl ReadScope {
+    pub fn audience(self) -> &'static str {
+        match self {
+            Self::Earnings => EARNINGS_AUDIENCE,
+            Self::Wallet | Self::Budgets => AUDIENCE,
+        }
+    }
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Wallet => "wallet:read",
             Self::Budgets => "budgets:read",
+            Self::Earnings => "earnings:read",
         }
     }
 }
@@ -31,7 +42,7 @@ pub struct RegisterPersonalKey {
 
 impl RegisterPersonalKey {
     pub fn valid(&self) -> bool {
-        self.audience == AUDIENCE
+        self.audience == self.scope.audience()
             && !self.label.trim().is_empty()
             && self.label == self.label.trim()
             && self.label.chars().count() <= 64

@@ -14,7 +14,13 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--environment",type=Path,default=ROOT/".local")
-    private=parser.parse_args().environment.resolve(strict=True)
+    parser.add_argument("--income-desktop",type=Path,help="Verify the Flutter income panel against the same settled Jobs")
+    parser.add_argument("--income-bridge",type=Path)
+    parser.add_argument("--user-api",type=Path)
+    args=parser.parse_args()
+    if any((args.income_desktop,args.income_bridge,args.user_api)) and not all((args.income_desktop,args.income_bridge,args.user_api)):
+        parser.error("Select desktop checkout, bridge and User API together")
+    private=args.environment.resolve(strict=True)
     env={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","STRIPE_"))}
     env.update(ORANGE_TEXT_JOURNEY_TEST="1",ORANGE_PRICED_WORKER_TESTS="1",CARGO_NET_OFFLINE="true",
                ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_OIDC_CONFIG_FILE=str(private/"identity/admin-config.json"),
@@ -22,14 +28,23 @@ def main():
     with database(private/"database-url","orange_text_journeys_") as (_,url):
         result=subprocess.run([sys.executable,"scripts/check-real-worker.py"],cwd=ROOT,env=dict(env,ORANGE_TEST_DATABASE_URL=url),
                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1500)
-    print(result.stdout,flush=True)
-    result.check_returncode()
-    assert "two_text_orders_bind_same_people_to_six_product_journeys" in result.stdout and "test result: ok. 1 passed; 0 failed" in result.stdout
-    rows=[json.loads(line.partition("text_journey_receipt ")[2]) for line in result.stdout.splitlines() if "text_journey_receipt {" in line]
-    record,=rows
-    assert record["settled_reciprocal_orders"]==record["sources_deleted"]==record["derivative_reads_denied"]==2
-    assert record["original_refund_completed"] and record["member_personal_balance"]==0 and record["refund_microcredits"]=="2000" and record["team_reserved"]=="0"
-    assert min(record["team_charge"],record["personal_charge"],record["team_provider_pending"],record["personal_provider_pending"])>0
+        print(result.stdout,flush=True)
+        result.check_returncode()
+        assert "two_text_orders_bind_same_people_to_six_product_journeys" in result.stdout and "test result: ok. 1 passed; 0 failed" in result.stdout
+        rows=[json.loads(line.partition("text_journey_receipt ")[2]) for line in result.stdout.splitlines() if "text_journey_receipt {" in line]
+        record,=rows
+        assert record["settled_reciprocal_orders"]==record["sources_deleted"]==record["derivative_reads_denied"]==2
+        assert record["original_refund_completed"] and record["member_personal_balance"]==0 and record["refund_microcredits"]=="2000" and record["team_reserved"]=="0"
+        assert min(record["team_charge"],record["personal_charge"],record["team_provider_pending"],record["personal_provider_pending"])>0
+        assert record["scoped_provider_receipts"]==record["foreign_income_cursors_refused"]==2
+        if args.income_desktop:
+            import tempfile
+            with tempfile.TemporaryDirectory() as scratch:
+                db=Path(scratch)/"database-url";db.touch(mode=0o600);db.write_text(url)
+                desktop=args.income_desktop.resolve(strict=True)
+                subprocess.run([sys.executable,desktop/"scripts/check-provider-income-live.py","--database-url-file",db,
+                    "--server-repo",ROOT,"--environment",private,"--bridge",args.income_bridge.resolve(strict=True),
+                    "--server-binary",args.user_api.resolve(strict=True)],cwd=desktop,check=True)
     print("PASS same-account six product journeys on pinned 0.5B CPU text; scoped merchant fixture and development credits",flush=True)
 
 

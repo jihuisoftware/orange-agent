@@ -128,14 +128,25 @@ impl Store {
         after: Option<&str>,
         limit: u16,
     ) -> Result<orange_protocol::account::ProviderIncomeList, StoreError> {
+        let user = guard.view().user_id.clone();
+        let owner = guard.view().personal_owner_id.clone();
+        Self::provider_income_for_owner(guard.transaction(), &user, &owner, after, limit).await
+    }
+
+    pub(crate) async fn provider_income_for_owner(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        user: &str,
+        owner: &str,
+        after: Option<&str>,
+        limit: u16,
+    ) -> Result<orange_protocol::account::ProviderIncomeList, StoreError> {
         use orange_protocol::account::{ProviderIncome, ProviderIncomeList, ProviderIncomeState};
         if !(1..=100).contains(&limit) || after.is_some_and(|id| !valid_id(id)) {
             return Err(StoreError::Invalid);
         }
-        let owner = guard.view().personal_owner_id.clone();
         if let Some(cursor) = after {
             let owned:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM provider_earning_origins WHERE job_id=$1 AND provider_owner=$2)")
-                .bind(cursor).bind(&owner).fetch_one(&mut **guard.transaction()).await?;
+                .bind(cursor).bind(owner).fetch_one(&mut **tx).await?;
             if !owned {
                 return Err(StoreError::Invalid);
             }
@@ -144,7 +155,7 @@ impl Store {
             r.job_id IS NOT NULL AS released,e.eligible_at<=provider_credit_now() AS matured FROM provider_earning_origins e
             LEFT JOIN provider_earning_releases r USING(job_id) WHERE e.provider_owner=$1 AND ($2::text IS NULL OR
               (e.settled_at,e.job_id)<(SELECT c.settled_at,c.job_id FROM provider_earning_origins c WHERE c.provider_owner=$1 AND c.job_id=$2))
-            ORDER BY e.settled_at DESC,e.job_id DESC LIMIT $3").bind(&owner).bind(after).bind(i64::from(limit)+1).fetch_all(&mut **guard.transaction()).await?;
+            ORDER BY e.settled_at DESC,e.job_id DESC LIMIT $3").bind(owner).bind(after).bind(i64::from(limit)+1).fetch_all(&mut **tx).await?;
         let mut data = Vec::new();
         for row in rows.iter().take(usize::from(limit)) {
             data.push(ProviderIncome {
@@ -166,8 +177,8 @@ impl Store {
             None
         };
         Ok(ProviderIncomeList {
-            user_id: guard.view().user_id.clone(),
-            owner_id: owner,
+            user_id: user.into(),
+            owner_id: owner.into(),
             data,
             next_cursor,
         })

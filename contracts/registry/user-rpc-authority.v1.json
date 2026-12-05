@@ -18,6 +18,7 @@
     "owner_write_authority": {"family":"owner-authority","scope":"personal_owner_or_current_active_membership","operations":["getOwnerWriteAuthority"]},
     "personal_account": {"family":"account","scope":"session_personal_owner","operations":["personalWallet","listPersonalBudgets","personalBudget","createPersonalBudget"]},
     "wallet_key": {"family":"account","scope":"wallet:read","operations":["readAutomationWallet"],"frb":"readPersonalWallet"},
+    "provider_income_key": {"family":"account","scope":"earnings:read","operations":["readAutomationProviderEarnings"],"frb":"readProviderEarnings"},
     "budget_key": {"family":"account","scope":"budgets:read","operations":["readAutomationBudgets"],"frb":"readPersonalBudgets"}
   }
 }

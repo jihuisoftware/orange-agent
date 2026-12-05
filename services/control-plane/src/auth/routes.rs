@@ -299,14 +299,11 @@ pub fn router(identity: UserIdentity) -> Router {
             "/api/v1/organizations/{id}/budgets/{budget}",
             get(team_budgets::read).post(team_budgets::adjust),
         )
+        .merge(personal_keys::Registry::Personal.router())
+        .merge(personal_keys::Registry::Provider.router())
         .route(
-            "/api/v1/account/api-keys/{previous}/replacements/{key}",
-            axum::routing::put(personal_keys::replace),
-        )
-        .route("/api/v1/account/api-keys", get(personal_keys::list))
-        .route(
-            "/api/v1/account/api-keys/{key}",
-            axum::routing::put(personal_keys::register).delete(personal_keys::revoke),
+            "/api/v1/automation/account/earnings",
+            get(personal_keys::earnings),
         )
         .route(
             "/api/v1/automation/account/wallet",

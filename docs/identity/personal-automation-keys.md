@@ -23,3 +23,9 @@
 提前撤回新编号会阻止迟到的换发，此时原密钥维持原状态。临时数据库故障同样会回滚整组写入。成功换发后，后继密钥可通过自己的编号独立撤销。
 
 持有 `budgets:read` 的个人密钥可读取 `GET /api/v1/automation/account/budgets/{root}/closure`。服务从密钥确定个人所有者，按预算编号查询当前状态、在途作业数、已消费和冻结微积分，并在返回前复查有效期和撤销状态。团队预算和其他人的预算不可通过这条路由读取。变更预算仍需要用户会话和 CSRF。
+
+### 个人供给收益明细
+
+用个人会话在 `/api/v1/account/earnings-keys` 查看供给收益密钥。登记使用 `PUT /api/v1/account/earnings-keys/{key}`，替换和撤销沿用同一资源的 `/{previous}/replacements/{key}` 与 `DELETE /{key}`。写请求携带原用户会话、Origin、CSRF 与标识一致的 Idempotency-Key。客户端生成 `oe1.<UUIDv4>.<64位小写十六进制随机数>`，只向登记端点提交完整凭据的 SHA-256、标签、有效期、`scope=earnings:read` 和 `audience=orange-provider-income-v1`。钱包、预算和收益凭据各自独立。旧服务和旧客户端继续查询原密钥清单。
+
+持有收益密钥的客户端可分页读取 `GET /api/v1/automation/account/earnings?limit=25`，使用回复的 `next_cursor` 作为下一页的 `after`。返回每笔结算的 Job 标识、微积分、可审核时间和状态。撤销、过期、停用或个人账户变更后读请求失效。迁移 112 的运行角色需要 `public.provider_income_keys` 上的 SELECT、INSERT 和 UPDATE 权限。历史收益、支付、提现和团队账户的写入使用各自原有权限。[接口契约](../../contracts/openapi/account.v1.json)

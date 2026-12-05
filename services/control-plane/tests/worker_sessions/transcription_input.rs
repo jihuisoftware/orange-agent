@@ -2178,9 +2178,10 @@ async fn six_journeys(model: JourneyModel) {
     if matches!(model, JourneyModel::Asr) {
         statement_accounting::verify_days(&db, &payments, &org, &a.owner, &b.owner).await;
     } else {
+        verify_text_income_keys(&app, [(&a, team_earning), (&b, personal_earning)]).await;
         println!(
             "text_journey_receipt {}",
-            json!({"settled_reciprocal_orders":recorded,"team_charge":team_charge,
+            json!({"scoped_provider_receipts":2,"foreign_income_cursors_refused":2,"settled_reciprocal_orders":recorded,"team_charge":team_charge,
             "personal_charge":personal_charge,"team_reserved":used["reserved"],"member_personal_balance":member_balance.0,
             "team_provider_pending":team_earning,"personal_provider_pending":personal_earning,"refund_microcredits":r["held_microcredits"],
             "original_refund_completed":true,"sources_deleted":2,"derivative_reads_denied":2})
@@ -2198,3 +2199,85 @@ mod earning_review;
 
 #[path = "statement_accounting.rs"]
 mod statement_accounting;
+
+async fn verify_text_income_keys(app: &Router, suppliers: [(&Buyer, i64); 2]) {
+    let endpoint = "/api/v1/automation/account/earnings";
+    let mut jobs = Vec::new();
+    let mut tokens = Vec::new();
+    async fn read(app: &Router, path: &str, token: &str, expected: u16) -> Value {
+        let req = Request::builder()
+            .uri(path)
+            .header("Authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .expect("read earnings");
+        let res = app.clone().oneshot(req).await.expect("router");
+        assert_eq!(res.status().as_u16(), expected);
+        serde_json::from_slice(
+            &to_bytes(res.into_body(), 65536)
+                .await
+                .expect("response bytes"),
+        )
+        .expect("JSON")
+    }
+    for (supplier, amount) in suppliers {
+        let original = supplier
+            .call(
+                app,
+                "GET",
+                "/api/v1/account/earnings?limit=1",
+                "",
+                vec![],
+                200,
+            )
+            .await;
+        assert_eq!(original["data"][0]["units"], amount.to_string());
+        let id = Uuid::new_v4().to_string();
+        let secret = Uuid::new_v4().to_string() + &Uuid::new_v4().to_string();
+        let token = format!(
+            "oe1.{id}.{}",
+            hex::encode(Sha256::digest(secret.as_bytes()))
+        );
+        let body = json!({"scope":"earnings:read","audience":"orange-provider-income-v1","verifier":hex::encode(Sha256::digest(token.as_bytes())),
+                        "ttl_seconds":300,"label":"supplier test"});
+        let request = Request::builder()
+            .method("PUT")
+            .uri(format!("/api/v1/account/earnings-keys/{id}"))
+            .header("Cookie", format!("__Host-orange-user={}", supplier.token))
+            .header("Origin", &supplier.origin)
+            .header("X-CSRF-Token", &supplier.csrf)
+            .header("Idempotency-Key", &id)
+            .header("Content-Type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("issue");
+        assert_eq!(
+            app.clone()
+                .oneshot(request)
+                .await
+                .expect("registry")
+                .status()
+                .as_u16(),
+            200
+        );
+        let page = read(app, &format!("{endpoint}?limit=1"), &token, 200).await;
+        assert_eq!(page, original);
+        jobs.push(
+            page["data"][0]["job_id"]
+                .as_str()
+                .expect("own job")
+                .to_owned(),
+        );
+        tokens.push(token);
+    }
+    assert_ne!(jobs[0], jobs[1]);
+    for (i, token) in tokens.iter().enumerate() {
+        let past = read(app, &format!("{endpoint}?after={}", jobs[i]), token, 200).await;
+        assert_eq!(past["data"], json!([]));
+        read(
+            app,
+            &format!("{endpoint}?after={}", jobs[1 - i]),
+            token,
+            422,
+        )
+        .await;
+    }
+}

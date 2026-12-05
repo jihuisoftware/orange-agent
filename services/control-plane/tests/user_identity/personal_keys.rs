@@ -777,3 +777,132 @@ async fn released_clients_read_scoped_accounts_and_observe_revocation() {
     let _ = stop.send(());
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn provider_income_credential_keeps_legacy_keys_and_other_owners_separate() {
+    let f = fixture().await;
+    let other = fixture().await;
+    let provider_keys = "/api/v1/account/earnings-keys";
+    let earnings = "/api/v1/automation/account/earnings";
+    let (id, wallet_token) = credential();
+    let token = wallet_token.replacen("oa1.", "oe1.", 1);
+    let mut body = registration(&token, "earnings:read");
+    body["audience"] = json!("orange-provider-income-v1");
+    let path = format!("{provider_keys}/{id}");
+    let legacy = format!("{KEYS}/{id}");
+    let auth = management(&f, &id);
+    assert_eq!(
+        request(&f, "PUT", &legacy, Some(body.clone()), auth.clone())
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        request(&f, "PUT", &path, Some(body.clone()), auth.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let wallet = registration(&wallet_token, "wallet:read");
+    assert_eq!(
+        request(&f, "PUT", &legacy, Some(wallet), auth.clone())
+            .await
+            .0,
+        StatusCode::OK
+    );
+    for (list, expected) in [(KEYS, "wallet:read"), (provider_keys, "earnings:read")] {
+        let (status, page) = request(&f, "GET", list, None, headers(&f)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(page["data"].as_array().expect("credential page").len(), 1);
+        assert_eq!(page["data"][0]["scope"], expected);
+    }
+    let (status, page) = request(&f, "GET", earnings, None, bearer(&token)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["owner_id"], f.user);
+    assert_eq!(page["data"], json!([]));
+    for (endpoint, key) in [
+        (earnings, &wallet_token),
+        (WALLET, &token),
+        (BUDGETS, &token),
+    ] {
+        assert_eq!(
+            request(&f, "GET", endpoint, None, bearer(key)).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    for query in ["?after=foreign", "?owner=foreign", "?limit=0"] {
+        assert_eq!(
+            request(
+                &f,
+                "GET",
+                &format!("{earnings}{query}"),
+                None,
+                bearer(&token)
+            )
+            .await
+            .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(
+        request(&other, "DELETE", &path, None, management(&other, &id))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request(&f, "GET", earnings, None, bearer(&token)).await.0,
+        StatusCode::OK
+    );
+    let (next, raw) = credential();
+    let successor = raw.replacen("oa1.", "oe1.", 1);
+    let mut replacement = registration(&successor, "earnings:read");
+    replacement["audience"] = body["audience"].clone();
+    let replace = format!("{provider_keys}/{id}/replacements/{next}");
+    assert_eq!(
+        request(
+            &f,
+            "PUT",
+            &replace,
+            Some(replacement),
+            management(&f, &next)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(&f, "GET", earnings, None, bearer(&token)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(&f, "GET", earnings, None, bearer(&successor))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request(
+            &f,
+            "DELETE",
+            &format!("{provider_keys}/{next}"),
+            None,
+            management(&f, &next)
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request(&f, "GET", earnings, None, bearer(&successor))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        request(&f, "GET", WALLET, None, bearer(&wallet_token))
+            .await
+            .0,
+        StatusCode::OK
+    );
+}

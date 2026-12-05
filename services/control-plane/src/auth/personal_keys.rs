@@ -2,10 +2,64 @@
 use super::*;
 use crate::store::Store;
 use orange_protocol::personal_keys::{
-    AUDIENCE, KeyStatus, PersonalKeyPage, PersonalKeyView, ReadScope, RegisterPersonalKey,
+    KeyStatus, PersonalKeyPage, PersonalKeyView, ReadScope, RegisterPersonalKey,
 };
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 use uuid::Uuid;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Registry {
+    Personal,
+    Provider,
+}
+
+impl Registry {
+    fn audit_registered(self) -> &'static str {
+        match self {
+            Self::Personal => "api_key.registered",
+            Self::Provider => "provider_key.registered",
+        }
+    }
+    fn audit_withdrawn(self) -> &'static str {
+        match self {
+            Self::Personal => "api_key.withdrawn",
+            Self::Provider => "provider_key.withdrawn",
+        }
+    }
+    fn for_scope(scope: ReadScope) -> Self {
+        match scope {
+            ReadScope::Earnings => Self::Provider,
+            ReadScope::Wallet | ReadScope::Budgets => Self::Personal,
+        }
+    }
+    pub(super) fn router(self) -> Router<Arc<UserIdentity>> {
+        let base = match self {
+            Self::Personal => "/api/v1/account/api-keys",
+            Self::Provider => "/api/v1/account/earnings-keys",
+        };
+        Router::new()
+            .route(base, axum::routing::get(list))
+            .route(
+                &format!("{base}/{{key}}"),
+                axum::routing::put(register).delete(revoke),
+            )
+            .route(
+                &format!("{base}/{{previous}}/replacements/{{key}}"),
+                axum::routing::put(replace),
+            )
+            .layer(axum::Extension(self))
+    }
+}
+
+// Both complete SQL statements are compile-time literals. Identifiers never come from a request.
+macro_rules! registry_sql {
+    ($registry:expr, $head:literal, $($tail:literal),+) => {
+        match $registry {
+            Registry::Personal => concat!($head, $("public.personal_automation_keys", $tail),+),
+            Registry::Provider => concat!($head, $("public.provider_income_keys", $tail),+),
+        }
+    };
+}
 
 fn key_id(value: &str) -> bool {
     Uuid::parse_str(value).is_ok_and(|id| {
@@ -33,6 +87,7 @@ fn write_intent(
 
 fn view(row: &PgRow) -> Result<PersonalKeyView, UserApiError> {
     let scope = match row.try_get::<&str, _>("scope")? {
+        "earnings:read" => ReadScope::Earnings,
         "wallet:read" => ReadScope::Wallet,
         "budgets:read" => ReadScope::Budgets,
         _ => return Err(AuthError::Unavailable.into()),
@@ -43,7 +98,7 @@ fn view(row: &PgRow) -> Result<PersonalKeyView, UserApiError> {
         owner_id: row.try_get("owner_id")?,
         label: row.try_get("label")?,
         scope,
-        audience: AUDIENCE.into(),
+        audience: scope.audience().into(),
         status: if row.try_get::<Option<i64>, _>("revoked_unix")?.is_some() {
             KeyStatus::Revoked
         } else if row.try_get("expired")? {
@@ -56,25 +111,28 @@ fn view(row: &PgRow) -> Result<PersonalKeyView, UserApiError> {
     })
 }
 
-pub(super) async fn register(
+async fn register(
+    axum::Extension(registry): axum::Extension<Registry>,
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
     Path(id): Path<String>,
     body: Result<Json<RegisterPersonalKey>, JsonRejection>,
 ) -> Result<Json<PersonalKeyView>, UserApiError> {
-    issue(&identity, headers, id, None, body).await
+    issue(registry, &identity, headers, id, None, body).await
 }
 
-pub(super) async fn replace(
+async fn replace(
+    axum::Extension(registry): axum::Extension<Registry>,
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
     Path((previous, id)): Path<(String, String)>,
     body: Result<Json<RegisterPersonalKey>, JsonRejection>,
 ) -> Result<Json<PersonalKeyView>, UserApiError> {
-    issue(&identity, headers, id, Some(previous), body).await
+    issue(registry, &identity, headers, id, Some(previous), body).await
 }
 
 async fn issue(
+    registry: Registry,
     identity: &UserIdentity,
     headers: HeaderMap,
     id: String,
@@ -84,15 +142,18 @@ async fn issue(
     let mut guard = identity.authenticate(&headers).await?;
     write_intent(&headers, identity, &guard.view().csrf_token, &id)?;
     let Json(req) = body.map_err(|_| AuthError::Invalid)?;
-    if !req.valid() || previous.as_deref().is_some_and(|p| !key_id(p) || p == id) {
+    if Registry::for_scope(req.scope) != registry
+        || !req.valid()
+        || previous.as_deref().is_some_and(|p| !key_id(p) || p == id)
+    {
         return Err(AuthError::Invalid.into());
     }
     let user = guard.view().user_id.clone();
     let owner = guard.view().personal_owner_id.clone();
     let tx = guard.transaction();
-    let inserted = sqlx::query("WITH instant AS MATERIALIZED (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint AS n)
-        INSERT INTO personal_automation_keys(user_id,key_id,owner_id,verifier,scope,label,ttl_seconds,created_unix,expires_unix,rotated_from)
-        SELECT $1,$2::text::uuid,$3,$4,$5,$6,$7,n,n+$7::integer,$8::text::uuid FROM instant ON CONFLICT DO NOTHING")
+    let inserted = sqlx::query(registry_sql!(registry, "WITH instant AS MATERIALIZED (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint AS n)
+        INSERT INTO ", "(user_id,key_id,owner_id,verifier,scope,label,ttl_seconds,created_unix,expires_unix,rotated_from)
+        SELECT $1,$2::text::uuid,$3,$4,$5,$6,$7,n,n+$7::integer,$8::text::uuid FROM instant ON CONFLICT DO NOTHING"))
         .bind(&user).bind(&id).bind(&owner).bind(&req.verifier).bind(req.scope.as_str()).bind(&req.label)
         .bind(req.ttl_seconds).bind(previous.as_deref()).execute(&mut **tx).await.map_err(|error| {
             if error.as_database_error().and_then(|e|e.code()).as_deref()==Some("OA073"){
@@ -100,21 +161,35 @@ async fn issue(
             } else { UserApiError::from(error) }
         })?;
     // A prior withdrawal has a NULL verifier. A retry must never turn it back into a credential.
-    let row=sqlx::query("SELECT key_id::text AS id,user_id,owner_id,scope,label,created_unix,expires_unix,revoked_unix,
+    let row=sqlx::query(registry_sql!(registry, "SELECT key_id::text AS id,user_id,owner_id,scope,label,created_unix,expires_unix,revoked_unix,
         expires_unix<=floor(extract(epoch FROM clock_timestamp())) AS expired
-        FROM personal_automation_keys WHERE user_id=$1 AND key_id=$2::text::uuid AND owner_id=$3 AND verifier=$4
-        AND scope=$5 AND label=$6 AND ttl_seconds=$7 AND rotated_from IS NOT DISTINCT FROM $8::text::uuid FOR SHARE")
+        FROM ", " WHERE user_id=$1 AND key_id=$2::text::uuid AND owner_id=$3 AND verifier=$4
+        AND scope=$5 AND label=$6 AND ttl_seconds=$7 AND rotated_from IS NOT DISTINCT FROM $8::text::uuid FOR SHARE"))
         .bind(&user).bind(&id).bind(&owner).bind(&req.verifier).bind(req.scope.as_str()).bind(&req.label)
         .bind(req.ttl_seconds).bind(previous.as_deref()).fetch_optional(&mut **tx).await?.ok_or(UserApiError(StatusCode::CONFLICT,"KEY_REGISTRATION_CONFLICT"))?;
     if inserted.rows_affected() == 1 {
         if let Some(previous) = previous.as_deref() {
-            crate::events::append(tx, &owner, previous, "api_key.withdrawn", "replacement").await?;
+            crate::events::append(
+                tx,
+                &owner,
+                previous,
+                registry.audit_withdrawn(),
+                "replacement",
+            )
+            .await?;
         }
-        crate::events::append(tx, &owner, &id, "api_key.registered", req.scope.as_str()).await?;
-        let still_valid:bool=sqlx::query_scalar("SELECT k.expires_unix>floor(extract(epoch FROM clock_timestamp()))
+        crate::events::append(
+            tx,
+            &owner,
+            &id,
+            registry.audit_registered(),
+            req.scope.as_str(),
+        )
+        .await?;
+        let still_valid:bool=sqlx::query_scalar(registry_sql!(registry, "SELECT k.expires_unix>floor(extract(epoch FROM clock_timestamp()))
             AND (k.rotated_from IS NULL OR p.expires_unix>floor(extract(epoch FROM clock_timestamp())))
-            FROM personal_automation_keys k LEFT JOIN personal_automation_keys p ON k.user_id=p.user_id AND p.key_id=k.rotated_from
-            WHERE k.user_id=$1 AND k.key_id=$2::text::uuid")
+            FROM ", " k LEFT JOIN ", " p ON k.user_id=p.user_id AND p.key_id=k.rotated_from
+            WHERE k.user_id=$1 AND k.key_id=$2::text::uuid"))
             .bind(&user).bind(&id).fetch_one(&mut **tx).await?;
         if !still_valid {
             return Err(UserApiError(
@@ -128,7 +203,8 @@ async fn issue(
     Ok(Json(result))
 }
 
-pub(super) async fn revoke(
+async fn revoke(
+    axum::Extension(registry): axum::Extension<Registry>,
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
     Path(id): Path<String>,
@@ -137,12 +213,14 @@ pub(super) async fn revoke(
     write_intent(&headers, &identity, &guard.view().csrf_token, &id)?;
     let user = guard.view().user_id.clone();
     let owner = guard.view().personal_owner_id.clone();
-    let changed = sqlx::query(
-        "INSERT INTO personal_automation_keys(user_id,key_id,owner_id,revoked_unix)
+    let changed = sqlx::query(registry_sql!(
+        registry,
+        "INSERT INTO ",
+        " AS k(user_id,key_id,owner_id,revoked_unix)
                  VALUES($1,$2::text::uuid,$3,floor(extract(epoch FROM clock_timestamp())))
                  ON CONFLICT(user_id,key_id) DO UPDATE SET revoked_unix=EXCLUDED.revoked_unix
-                 WHERE personal_automation_keys.revoked_unix IS NULL",
-    )
+                 WHERE k.revoked_unix IS NULL"
+    ))
     .bind(user)
     .bind(&id)
     .bind(&owner)
@@ -153,7 +231,7 @@ pub(super) async fn revoke(
             guard.transaction(),
             &owner,
             &id,
-            "api_key.withdrawn",
+            registry.audit_withdrawn(),
             "owner_withdrawal",
         )
         .await?;
@@ -169,7 +247,8 @@ pub(super) struct PageQuery {
     limit: Option<u16>,
 }
 
-pub(super) async fn list(
+async fn list(
+    axum::Extension(registry): axum::Extension<Registry>,
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
     query: Result<Query<PageQuery>, QueryRejection>,
@@ -182,10 +261,10 @@ pub(super) async fn list(
     }
     let user = guard.view().user_id.clone();
     let owner = guard.view().personal_owner_id.clone();
-    let rows=sqlx::query("SELECT key_id::text AS id,user_id,owner_id,scope,label,created_unix,expires_unix,revoked_unix,
+    let rows=sqlx::query(registry_sql!(registry, "SELECT key_id::text AS id,user_id,owner_id,scope,label,created_unix,expires_unix,revoked_unix,
         expires_unix<=floor(extract(epoch FROM clock_timestamp())) AS expired
-        FROM personal_automation_keys WHERE user_id=$1 AND owner_id=$2 AND verifier IS NOT NULL
-        AND ($3::text IS NULL OR key_id>$3::text::uuid) ORDER BY key_id LIMIT $4")
+        FROM ", " WHERE user_id=$1 AND owner_id=$2 AND verifier IS NOT NULL
+        AND ($3::text IS NULL OR key_id>$3::text::uuid) ORDER BY key_id LIMIT $4"))
         .bind(user).bind(owner).bind(q.after).bind(i64::from(limit)+1).fetch_all(&mut **guard.transaction()).await?;
     let data = rows
         .iter()
@@ -213,6 +292,7 @@ impl KeyRead {
         headers: &HeaderMap,
         scope: ReadScope,
     ) -> Result<Self, UserApiError> {
+        let registry = Registry::for_scope(scope);
         let mut auth = headers.get_all(header::AUTHORIZATION).iter();
         let value = auth
             .next()
@@ -223,18 +303,21 @@ impl KeyRead {
             return Err(AuthError::Unauthenticated.into());
         }
         let (id, secret) = value
-            .strip_prefix("oa1.")
+            .strip_prefix(match registry {
+                Registry::Personal => "oa1.",
+                Registry::Provider => "oe1.",
+            })
             .and_then(|t| t.split_once('.'))
             .ok_or(AuthError::Unauthenticated)?;
         if !key_id(id) || !orange_protocol::valid_digest(secret) {
             return Err(AuthError::Unauthenticated.into());
         }
         let mut tx = identity.pool.begin().await?;
-        let row=sqlx::query("SELECT k.user_id,k.owner_id,k.scope,k.expires_unix FROM personal_automation_keys k
+        let row=sqlx::query(registry_sql!(registry, "SELECT k.user_id,k.owner_id,k.scope,k.expires_unix FROM ", " k
             JOIN users u ON u.user_id=k.user_id AND u.personal_owner_id=k.owner_id
             JOIN owners o ON o.owner_id=k.owner_id WHERE k.key_id=$1::text::uuid AND k.verifier=$2
             AND k.revoked_unix IS NULL AND k.expires_unix>floor(extract(epoch FROM clock_timestamp())) AND u.active AND o.state='active'
-            FOR SHARE OF k,u,o").bind(id).bind(hash_secret(value)).fetch_optional(&mut *tx).await?.ok_or(AuthError::Unauthenticated)?;
+            FOR SHARE OF k,u,o")).bind(id).bind(hash_secret(value)).fetch_optional(&mut *tx).await?.ok_or(AuthError::Unauthenticated)?;
         if row.try_get::<&str, _>("scope")? != scope.as_str() {
             return Err(AuthError::Forbidden.into());
         }
@@ -328,6 +411,26 @@ pub(super) async fn budget_closure(
     }
     let view = super::budget_closures::scoped_status(&mut key.tx, &key.owner, &root).await?;
     let data = serde_json::json!({"user_id":key.user,"budget":view});
+    key.finish().await?;
+    Ok(account_response(data))
+}
+
+pub(super) async fn earnings(
+    State(identity): State<Arc<UserIdentity>>,
+    headers: HeaderMap,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Response, UserApiError> {
+    let mut key = KeyRead::authorize(&identity, &headers, ReadScope::Earnings).await?;
+    negotiate_account(&headers)?;
+    let Query(q) = query.map_err(|_| AuthError::Invalid)?;
+    let data = Store::provider_income_for_owner(
+        &mut key.tx,
+        &key.user,
+        &key.owner,
+        q.after.as_deref(),
+        q.limit.unwrap_or(50),
+    )
+    .await?;
     key.finish().await?;
     Ok(account_response(data))
 }
