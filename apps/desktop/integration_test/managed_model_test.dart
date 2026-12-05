@@ -131,16 +131,32 @@ Future<void> until(
         resumes++;
       }
     }
-    await tester
-        .pump(const Duration(milliseconds: 100))
-        .timeout(
-          deadline.difference(DateTime.now()),
-          onTimeout: () => throw TestFailure(
-            'native frame deadline while waiting for product state',
-          ),
-        );
+    final binding = tester.binding;
+    if (handle != null &&
+        binding is LiveTestWidgetsFlutterBinding &&
+        binding.framePolicy ==
+            LiveTestWidgetsFlutterBindingFramePolicy.fullyLive) {
+      // Native commands can finish while the window has no pending raster frame.
+      // A real Dart timer also lets authorization and the OS lifecycle advance.
+      binding.scheduleFrame();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    } else {
+      await tester
+          .pump(const Duration(milliseconds: 100))
+          .timeout(
+            deadline.difference(DateTime.now()),
+            onTimeout: () => throw TestFailure(
+              'native frame deadline while waiting for product state',
+            ),
+          );
+    }
   }
-  expect(condition(), isTrue, reason: 'bounded native model/UI transition');
+  expect(
+    condition(),
+    isTrue,
+    reason:
+        'bounded native model/UI transition (lifecycle=${tester.binding.lifecycleState}, framesEnabled=${tester.binding.framesEnabled})',
+  );
 }
 
 Future<void> untilVisibleResult(
@@ -628,6 +644,12 @@ void main() {
     required bool quoteOnly,
   }) async {
     const platform = MethodChannel('orange_agent/platform');
+    final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+    final previousPolicy = binding.framePolicy;
+    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+    addTearDown(() {
+      binding.framePolicy = previousPolicy;
+    });
     final environment = (await platform.invokeMapMethod<String, dynamic>(
       'modelServiceEnvironment',
     ))!;
