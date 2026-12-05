@@ -153,8 +153,8 @@ pub(super) async fn perform_checked(
     }
     let (s, views) = authority(&identity, &mut g, &run, &id).await?;
     super::connector_access::released_action(&mut g, "postgres", &id, &action).await?;
-    let protected = permit.map(|p| p.key());
-    let request = protected.as_deref().unwrap_or(key(&headers)?);
+    let source_key = super::model_connectors::source_request_key(&headers, permit)?;
+    let request = source_key.as_str();
     capacity(&mut g, &run).await?;
     let tx = g.transaction();
     let inserted=sqlx::query("INSERT INTO pg_view_calls(run_id,request_key,grant_id,until_at) VALUES($1,$2,$3,clock_timestamp()+interval '35 seconds') ON CONFLICT DO NOTHING").bind(&run).bind(request).bind(&id).execute(&mut **tx).await.map_err(db)?;

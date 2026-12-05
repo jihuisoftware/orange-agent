@@ -327,10 +327,19 @@ struct Review {
 pub(super) struct ReadPermit<'a> {
     proposal: &'a Proposal,
 }
+/// Direct requests retain the caller key. A model-approved effect has its own persisted identity.
+pub(super) fn source_request_key(
+    headers: &HeaderMap,
+    permit: Option<&ReadPermit<'_>>,
+) -> Result<String, UserApiError> {
+    let caller = key(headers)?;
+    Ok(match permit {
+        Some(p) => format!("connector-effect/{}", p.proposal.operation),
+        None => caller.to_owned(),
+    })
+}
+
 impl ReadPermit<'_> {
-    pub(super) fn key(&self) -> String {
-        format!("connector-effect/{}", self.proposal.operation)
-    }
     pub(super) async fn check(
         &self,
         g: &mut UserSessionGuard,
@@ -515,4 +524,37 @@ async fn decide(
         g.finish().await?;
     }
     Ok(Json(decision_status(&api, &h, &run, &p).await?))
+}
+
+#[cfg(test)]
+mod source_key_tests {
+    use super::*;
+
+    #[test]
+    fn model_effect_key_is_stable_and_cannot_be_claimed_by_a_direct_call() {
+        let mut headers = HeaderMap::new();
+        let proposal = Proposal {
+            job: "job".into(),
+            commit: "commit".into(),
+            name: "notion_search_pages".into(),
+            pin: "b".repeat(64),
+            family: "notion".into(),
+            call_id: "call".into(),
+            args: json!({}),
+            operation: "a".repeat(64),
+            arg_digest: "c".repeat(64),
+        };
+        let permit = ReadPermit {
+            proposal: &proposal,
+        };
+        let expected = format!("connector-effect/{}", proposal.operation);
+        for id in ["first-review", "another-review"] {
+            headers.insert("idempotency-key", id.parse().unwrap());
+            assert!(source_request_key(&headers, None).is_ok_and(|k| k == id));
+            assert!(source_request_key(&headers, Some(&permit)).is_ok_and(|k| k == expected));
+        }
+        headers.insert("idempotency-key", expected.parse().unwrap());
+        assert!(source_request_key(&headers, None).is_err());
+        assert!(source_request_key(&HeaderMap::new(), Some(&permit)).is_err());
+    }
 }

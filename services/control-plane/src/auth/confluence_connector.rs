@@ -286,13 +286,14 @@ pub(super) async fn perform_checked(
     let (s, scope) = live(&api.identity, &mut g, &run, &id).await?;
     super::connector_access::released_action(&mut g, "confluence", &id, &action).await?;
     s.reader.authorize(&scope, &action).map_err(source_error)?;
+    let source_key = super::model_connectors::source_request_key(&h, permit)?;
     let call = Call {
         i: &api.identity,
         h: &h,
         run: &run,
         grant: &id,
         permit,
-        key: key(&h)?,
+        key: &source_key,
     };
     let digest = orange_protocol::request_digest("confluence.action.v1", &(&run, &id, &action))
         .map_err(|_| AuthError::Invalid)?;

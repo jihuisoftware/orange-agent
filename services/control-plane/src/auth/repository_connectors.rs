@@ -460,8 +460,8 @@ pub(super) async fn perform_checked(
     a: Action,
     permit: Option<&super::model_connectors::ReadPermit<'_>>,
 ) -> Result<Json<Value>, UserApiError> {
-    let protected = permit.map(|p| p.key());
-    let req = protected.as_deref().unwrap_or(key(h)?);
+    let source_key = super::model_connectors::source_request_key(h, permit)?;
+    let req = source_key.as_str();
     let digest = orange_protocol::request_digest("repository.read.v1", &(&run, f, &id, &a))
         .map_err(|_| AuthError::Invalid)?;
     let (mut g, _) = guard(&i, h, run, true, true).await?;

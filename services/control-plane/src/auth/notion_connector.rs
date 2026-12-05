@@ -163,7 +163,8 @@ pub(super) async fn perform_checked(
     action: Action,
     permit: Option<&super::model_connectors::ReadPermit<'_>>,
 ) -> Result<Json<Value>, UserApiError> {
-    let k = key(&h)?;
+    let source_key = super::model_connectors::source_request_key(&h, permit)?;
+    let k = source_key.as_str();
     let (mut g, _) = guard(&i, &h, &run, true, true).await?;
     if let Some(p) = permit {
         p.check(&mut g, &run, &id).await?;
