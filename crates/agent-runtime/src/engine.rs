@@ -230,7 +230,14 @@ fn encode<T: Serialize>(value: &T) -> Result<String, EngineError> {
 fn digest<T: Serialize>(kind: &str, value: &T) -> Result<String, EngineError> {
     request_digest(kind, value).map_err(|_| EngineError::Invalid)
 }
+#[cfg(test)]
+tokio::task_local! { static TEST_WALL_SECONDS:std::cell::Cell<i64>; }
 fn now() -> Result<i64, EngineError> {
+    #[cfg(test)]
+    if let Ok(t) = TEST_WALL_SECONDS.try_with(std::cell::Cell::get) {
+        return Ok(t);
+    }
+
     i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
