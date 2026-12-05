@@ -11,9 +11,15 @@ pub(crate) async fn scope(
     if !valid_id(owner) || write && !actor.write {
         return Err(ArtifactError::Forbidden);
     }
-    let personal:Option<String>=sqlx::query_scalar("SELECT u.personal_owner_id FROM user_sessions s JOIN users u USING(user_id) JOIN owners o ON o.owner_id=u.personal_owner_id WHERE s.session_id=$1 AND s.user_id=$2 AND NOT s.revoked AND s.idle_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND s.absolute_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND u.active AND o.state='active' FOR SHARE OF s,u,o").bind(&actor.session).bind(&actor.user).fetch_optional(&mut **tx).await?;
-    personal.ok_or(ArtifactError::Forbidden)?;
+    authenticated_personal(tx, actor).await?;
     user_scope(tx, &actor.user, owner, write).await
+}
+pub(super) async fn authenticated_personal(
+    tx: &mut Tx<'_>,
+    actor: &ArtifactActor,
+) -> Result<String, ArtifactError> {
+    let personal:Option<String>=sqlx::query_scalar("SELECT u.personal_owner_id FROM user_sessions s JOIN users u USING(user_id) JOIN owners o ON o.owner_id=u.personal_owner_id WHERE s.session_id=$1 AND s.user_id=$2 AND NOT s.revoked AND s.idle_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND s.absolute_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND u.active AND o.state='active' FOR SHARE OF s,u,o").bind(&actor.session).bind(&actor.user).fetch_optional(&mut **tx).await?;
+    personal.ok_or(ArtifactError::Forbidden)
 }
 pub(crate) async fn user_scope(
     tx: &mut Tx<'_>,

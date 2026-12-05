@@ -13,6 +13,7 @@
     "job_output": {"family":"artifacts","scope":"current_owner_submitter_and_content_access","operations":["currentAuthorizedCommittedJobResult"]},
     "audio_consent": {"family":"artifacts","scope":"current_owner_version_and_target_grant","operations":["authorizeRemoteTranscriptionInput","getTranscriptionInputConsent","withdrawRemoteTranscriptionInput","getDevelopmentTranscriptionPrices","createDevelopmentTranscriptionQuote"]},
     "audio_target": {"family":"artifacts","scope":"live_user_session","operations":["inspectTranscriptionTarget"]},
+    "owner_market": {"family":"owner-market","scope":"personal_owner_or_current_active_membership","operations":["getOwnerTextPrices","getOwnerTextCapacity"]},
     "owner_write_authority": {"family":"owner-authority","scope":"personal_owner_or_current_active_membership","operations":["getOwnerWriteAuthority"]},
     "personal_account": {"family":"account","scope":"session_personal_owner","operations":["personalWallet","listPersonalBudgets","personalBudget","createPersonalBudget"]},
     "wallet_key": {"family":"account","scope":"wallet:read","operations":["readAutomationWallet"],"frb":"readPersonalWallet"},

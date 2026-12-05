@@ -89,6 +89,21 @@ pub struct TextCapacityView {
     pub candidates: Vec<TextCapacityOffer>,
 }
 /// Additional hard constraints for a separately requested text quote.
+/// Discovery metadata and offers are observed in the same owner-scoped snapshot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerTextCapacity {
+    pub authority: crate::owner_authority::AuthorityBinding,
+    pub capacity: TextCapacityView,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerTextPrices {
+    pub authority: crate::owner_authority::AuthorityBinding,
+    pub prices: Vec<TextPriceView>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextPlacement {

@@ -109,6 +109,11 @@ pub fn build_router(
         .route("/api/v1/models", get(market_models))
         .route("/api/v1/text-prices", get(prices))
         .route("/api/v1/text-capacity", get(text_capacity))
+        .route("/api/v1/owners/{owner}/text-prices", get(owner_text_prices))
+        .route(
+            "/api/v1/owners/{owner}/text-capacity",
+            get(owner_text_capacity),
+        )
         .route(
             "/api/v1/owners/{owner}/uploads/{upload}/retention",
             get(retention),
@@ -426,7 +431,49 @@ async fn text_capacity(
     let actor = api.identity.artifact_actor(&headers, false).await?;
     let Query(query) = query.map_err(|_| ArtifactError::Invalid)?;
     Ok(private(
-        Json(api.store.text_capacity(&actor, &query).await?).into_response(),
+        Json(
+            api.store
+                .text_capacity(&actor, None, &query)
+                .await?
+                .capacity,
+        )
+        .into_response(),
+    ))
+}
+
+async fn owner_text_prices(
+    State(api): State<Api>,
+    Path(owner): Path<String>,
+    headers: HeaderMap,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    if query.is_some() {
+        return Err(ArtifactError::Invalid.into());
+    }
+    Ok(private(
+        Json(api.store.market_prices(&actor, Some(&owner)).await?).into_response(),
+    ))
+}
+
+async fn owner_text_capacity(
+    State(api): State<Api>,
+    Path(owner): Path<String>,
+    headers: HeaderMap,
+    query: Result<
+        Query<orange_protocol::pricing::TextCapacityQuery>,
+        axum::extract::rejection::QueryRejection,
+    >,
+) -> Result<Response, Error> {
+    let actor = api.identity.artifact_actor(&headers, false).await?;
+    let Query(query) = query.map_err(|_| ArtifactError::Invalid)?;
+    Ok(private(
+        Json(
+            api.store
+                .text_capacity(&actor, Some(&owner), &query)
+                .await?,
+        )
+        .into_response(),
     ))
 }
 

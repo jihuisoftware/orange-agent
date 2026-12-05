@@ -1,0 +1,240 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orange.invalid/contracts/owner-market.v1.schema.json",
+  "$defs": {
+    "OwnerTextPrices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authority",
+        "prices"
+      ],
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/AuthorityBinding"
+        },
+        "prices": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/TextPriceView"
+          }
+        }
+      }
+    },
+    "OwnerTextCapacity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authority",
+        "capacity"
+      ],
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/AuthorityBinding"
+        },
+        "capacity": {
+          "$ref": "#/$defs/TextCapacityView"
+        }
+      }
+    },
+    "AuthorityBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_id",
+        "state",
+        "home_domain",
+        "authority_epoch",
+        "policy_version"
+      ],
+      "properties": {
+        "owner_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "state": {
+          "enum": [
+            "legacy",
+            "fenced",
+            "active"
+          ]
+        },
+        "home_domain": {
+          "enum": [
+            null,
+            "us",
+            "jp",
+            "cn",
+            "hk"
+          ]
+        },
+        "authority_epoch": {
+          "type": "string"
+        },
+        "policy_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "enum": [
+                "legacy",
+                "fenced"
+              ]
+            },
+            "home_domain": {
+              "type": "null"
+            },
+            "authority_epoch": {
+              "const": "0"
+            },
+            "policy_version": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "state": {
+              "enum": [
+                "fenced",
+                "active"
+              ]
+            },
+            "home_domain": {
+              "type": "string"
+            },
+            "authority_epoch": {
+              "$ref": "#/$defs/positiveCounter"
+            },
+            "policy_version": {
+              "$ref": "#/$defs/positiveCounter"
+            }
+          }
+        }
+      ]
+    },
+    "positiveCounter": {
+      "type": "string",
+      "description": "Canonical decimal integer from 1 through 9223372036854775807.",
+      "pattern": "^([1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$"
+    },
+    "TextCapacityView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidates"
+      ],
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/TextCapacityOffer"
+          }
+        }
+      }
+    },
+    "TextCapacityOffer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "price",
+        "region_id",
+        "estimated_max_amount"
+      ],
+      "properties": {
+        "price": {
+          "$ref": "#/$defs/TextPriceView"
+        },
+        "region_id": {
+          "type": "string",
+          "enum": [
+            "us",
+            "jp",
+            "cn",
+            "hk"
+          ]
+        },
+        "estimated_max_amount": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+        }
+      }
+    },
+    "TextPriceView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "price_version",
+        "model_version",
+        "node_id",
+        "meter_profile_digest",
+        "input_price",
+        "output_price",
+        "output_limit",
+        "fee_bps"
+      ],
+      "properties": {
+        "price_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "model_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "node_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_.:-]+$"
+        },
+        "meter_profile_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "input_price": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+        },
+        "output_price": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$",
+          "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+        },
+        "output_limit": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "fee_bps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/OwnerTextPrices"
+    },
+    {
+      "$ref": "#/$defs/OwnerTextCapacity"
+    }
+  ]
+}

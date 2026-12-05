@@ -586,3 +586,222 @@ async fn authenticated_capacity_and_metered_quote_require_the_same_approved_site
     c.meter.shutdown().await.expect("meter shutdown");
     c.f.objects.drain().await.expect("object writer drained");
 }
+
+#[cfg(feature = "processing-domain-pricing-tests")]
+#[tokio::test]
+async fn scoped_market_uses_team_domains_and_rechecks_membership_without_reserving_funds() {
+    let ops = Store::connect(&std::env::var("ORANGE_TEST_DATABASE_URL").expect("development DB"))
+        .await
+        .expect("ops");
+    let writer =
+        Store::connect(&std::env::var("ORANGE_INFERENCE_WRITER_DATABASE_URL").expect("market DB"))
+            .await
+            .expect("application");
+    let login: String = sqlx::query_scalar("SELECT session_user::text")
+        .fetch_one(writer.pool())
+        .await
+        .expect("login");
+    let c = setup_priced_for_device(device_in(writer, "client-ei").await).await;
+    region(&c.f.d, "jp").await.expect("provider site");
+    let server = Running::start_with_output(&c.f.d.store, c.f.objects.clone()).await;
+    let (connection, _, _) = idle(&c, &server).await;
+    let org = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO owners(owner_id) VALUES($1)")
+        .bind(&org)
+        .execute(ops.pool())
+        .await
+        .expect("team owner");
+    sqlx::query(
+        "INSERT INTO organizations(organization_id,name) VALUES($1,'Regional market test')",
+    )
+    .bind(&org)
+    .execute(ops.pool())
+    .await
+    .expect("organization");
+    sqlx::query("INSERT INTO memberships(organization_id,user_id,role) VALUES($1,$2,'billing')")
+        .bind(&org)
+        .bind(&c.f.user)
+        .execute(ops.pool())
+        .await
+        .expect("read-only finance member");
+    for (owner, domain, allow) in [(&c.f.owner, "hk", "hk"), (&org, "us", "jp")] {
+        sqlx::query("SELECT orange_authority.hold($1,0,repeat('a',64))")
+            .bind(owner)
+            .execute(ops.pool())
+            .await
+            .expect("hold");
+        sqlx::query("INSERT INTO orange_authority.inference_policies VALUES($1,$2,9007199254740993,'dev',ARRAY[$3::text],repeat('d',64))").bind(owner).bind(domain).bind(allow).execute(ops.pool()).await.expect("per-account permission");
+        sqlx::query("SELECT orange_authority.activate($1,0,repeat('a',64),$2,9007199254740993,$3,repeat('b',64))").bind(owner).bind(domain).bind(&login).execute(ops.pool()).await.expect("activate");
+    }
+    let site = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO orange_authority.processing_sites VALUES($1::text::uuid,$2,$3,$4,'dev','jp',repeat('e',64),now()-interval '1 second',now()+interval '30 minutes',NULL)")
+        .bind(site).bind(&c.f.d.node).bind(&c.f.d.owner).bind(&c.f.d.fingerprint).execute(ops.pool()).await.expect("reviewed site");
+    let args = format!(
+        "?region_id=jp&model_version={}&estimated_input_units=11&output_limit=32&max_amount=990",
+        c.f.request.model_version
+    );
+    let base = format!("/api/v1/owners/{org}");
+    let personal = format!("/api/v1/owners/{}", c.f.owner);
+    let before = facts(&c).await;
+    let empty = serde_json::Value::Null;
+    let (status, legacy) = http(&c, "GET", "/api/v1/text-prices", None, empty.clone()).await;
+    assert_eq!(status, 200);
+    assert!(legacy.as_array().expect("legacy price list").is_empty());
+    assert!(
+        catalog(&c, "jp", &c.f.request.model_version, 990)
+            .await
+            .is_empty()
+    );
+    let (_, own) = http(
+        &c,
+        "GET",
+        &format!("{personal}/text-capacity{args}"),
+        None,
+        empty.clone(),
+    )
+    .await;
+    assert_eq!(own["authority"]["home_domain"], "hk");
+    assert!(
+        own["capacity"]["candidates"]
+            .as_array()
+            .expect("personal candidates")
+            .is_empty()
+    );
+    let (ok, quote_list) = http(
+        &c,
+        "GET",
+        &format!("{base}/text-prices"),
+        None,
+        empty.clone(),
+    )
+    .await;
+    assert_eq!(ok, 200);
+    assert_eq!(quote_list["authority"]["owner_id"], org);
+    assert_eq!(
+        quote_list["authority"]["policy_version"],
+        "9007199254740993"
+    );
+    assert!(
+        quote_list["prices"]
+            .as_array()
+            .expect("authorized prices")
+            .iter()
+            .any(|p| p["price_version"] == c.price)
+    );
+    let (code, view) = http(
+        &c,
+        "GET",
+        &format!("{base}/text-capacity{args}"),
+        None,
+        empty.clone(),
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert_eq!(view["authority"], quote_list["authority"]);
+    assert!(
+        view["capacity"]["candidates"]
+            .as_array()
+            .expect("team candidates")
+            .iter()
+            .any(|p| p["price"]["node_id"] == c.f.d.node)
+    );
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../contracts/json-schema/owner-market.v1.json"
+    ))
+    .expect("published schema");
+    let schema = jsonschema::validator_for(&schema).expect("offline market contract");
+    assert!(schema.is_valid(&view) && schema.is_valid(&quote_list));
+    assert!(serde_json::from_value::<orange_protocol::pricing::OwnerTextCapacity>(view).is_ok());
+    assert!(
+        serde_json::from_value::<orange_protocol::pricing::OwnerTextPrices>(quote_list).is_ok()
+    );
+    let (invalid, _) = http(
+        &c,
+        "GET",
+        &format!("{base}/text-prices?owner=elsewhere"),
+        None,
+        empty.clone(),
+    )
+    .await;
+    assert_eq!(invalid, 422);
+    let (foreign, _) = http(
+        &c,
+        "GET",
+        &format!("/api/v1/owners/{}/text-capacity{args}", c.f.d.owner),
+        None,
+        empty.clone(),
+    )
+    .await;
+    assert_eq!(foreign, 403);
+    assert_eq!(
+        http(
+            &c,
+            "GET",
+            &format!("{base}/text-capacity{args}&owner=elsewhere"),
+            None,
+            empty.clone()
+        )
+        .await
+        .0,
+        422
+    );
+    sqlx::query("UPDATE memberships SET role='viewer' WHERE organization_id=$1 AND user_id=$2")
+        .bind(&org)
+        .bind(&c.f.user)
+        .execute(ops.pool())
+        .await
+        .expect("viewer");
+    assert_eq!(
+        http(
+            &c,
+            "GET",
+            &format!("{base}/text-prices"),
+            None,
+            empty.clone()
+        )
+        .await
+        .0,
+        200
+    );
+    sqlx::query("SELECT orange_authority.hold($1,1,repeat('c',64))")
+        .bind(&org)
+        .execute(ops.pool())
+        .await
+        .expect("freeze team");
+    let (_, fenced) = http(
+        &c,
+        "GET",
+        &format!("{base}/text-capacity{args}"),
+        None,
+        empty.clone(),
+    )
+    .await;
+    assert_eq!(fenced["authority"]["state"], "fenced");
+    assert!(
+        fenced["capacity"]["candidates"]
+            .as_array()
+            .expect("frozen candidates")
+            .is_empty()
+    );
+    sqlx::query("UPDATE memberships SET active=false WHERE organization_id=$1 AND user_id=$2")
+        .bind(&org)
+        .bind(&c.f.user)
+        .execute(ops.pool())
+        .await
+        .expect("revoked");
+    for path in [
+        format!("{base}/text-capacity{args}"),
+        format!("{base}/text-prices"),
+    ] {
+        assert_eq!(http(&c, "GET", &path, None, empty.clone()).await.0, 403);
+    }
+    assert_eq!(facts(&c).await, before);
+    assert_eq!(quote_count(&c).await, 0);
+    let effects:i64=sqlx::query_scalar("SELECT (SELECT count(*) FROM quotes WHERE owner_id=$1)+(SELECT count(*) FROM jobs WHERE owner_id=$1)+(SELECT count(*) FROM ledger_transactions WHERE owner_id=$1)")
+        .bind(&org).fetch_one(ops.pool()).await.expect("team effects");
+    assert_eq!(effects, 0);
+    connection.close();
+    server.stop().await;
+    c.meter.shutdown().await.expect("meter stopped");
+    c.f.objects.drain().await.expect("objects drained");
+}

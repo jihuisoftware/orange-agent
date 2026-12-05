@@ -154,20 +154,59 @@ async fn check_placement(
     }
     Ok(())
 }
+// Market metadata may be inspected by every active organization member, including billing.
+// This access does not grant any right to read an input or spend an organization's budget.
+async fn market_binding(
+    tx: &mut Tx<'_>,
+    actor: &ArtifactActor,
+    requested: Option<&str>,
+) -> Result<orange_protocol::owner_authority::AuthorityBinding, ArtifactError> {
+    let personal = authority::authenticated_personal(tx, actor).await?;
+    let owner = requested.unwrap_or(&personal);
+    if !valid_id(owner) {
+        return Err(ArtifactError::Invalid);
+    }
+    if owner != personal {
+        fn hidden(error: crate::team::TeamError) -> ArtifactError {
+            match error {
+                crate::team::TeamError::Database(e) => ArtifactError::Database(e),
+                _ => ArtifactError::Forbidden,
+            }
+        }
+        crate::team::organization_row(tx, owner, false)
+            .await
+            .map_err(hidden)?;
+        crate::team::membership(tx, owner, &actor.user)
+            .await
+            .map_err(hidden)?;
+    }
+    let binding:Option<sqlx::types::Json<orange_protocol::owner_authority::AuthorityBinding>>=sqlx::query_scalar(
+        "SELECT jsonb_build_object('owner_id',owner_id,'state',state,'home_domain',home_domain,
+          'authority_epoch',authority_epoch::text,'policy_version',policy_version::text) FROM public.owner_route_bindings WHERE owner_id=$1")
+        .bind(owner).fetch_optional(&mut **tx).await?;
+    binding
+        .map(|value| value.0)
+        .ok_or(ArtifactError::Unavailable)
+}
 impl ArtifactStore {
     pub async fn prices(&self, actor: &ArtifactActor) -> Result<Vec<TextPriceView>, ArtifactError> {
+        Ok(self.market_prices(actor, None).await?.prices)
+    }
+    pub(super) async fn market_prices(
+        &self,
+        actor: &ArtifactActor,
+        requested: Option<&str>,
+    ) -> Result<orange_protocol::pricing::OwnerTextPrices, ArtifactError> {
+        let mut tx = self.inner.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await?;
+        let binding = market_binding(&mut tx, actor, requested).await?;
         let meter = self
             .inner
             .meter
             .as_ref()
             .ok_or(ArtifactError::PricingUnavailable)?;
-        let mut tx = self.inner.pool.begin().await?;
-        let personal: String =
-            sqlx::query_scalar("SELECT personal_owner_id FROM users WHERE user_id=$1")
-                .bind(&actor.user)
-                .fetch_one(&mut *tx)
-                .await?;
-        authority::scope(&mut tx, actor, &personal, false).await?;
         let d = meter.descriptor();
         let versions: Vec<String> = sqlx::query_scalar(eligible_price_sql!(
             "SELECT p.price_version ",
@@ -178,25 +217,33 @@ impl ArtifactStore {
         .bind(&d.execution_digest)
         .bind(&d.model_sha256)
         .bind(&d.model_version)
-        .bind(&personal)
+        .bind(&binding.owner_id)
         .fetch_all(&mut *tx)
         .await?;
         let mut result = vec![];
         for version in versions {
-            match price_in(&mut tx, &version, meter, None).await {
+            match owner_price_in(&mut tx, &binding.owner_id, &version, meter, None).await {
                 Ok(row) => result.push(price_view(&row)?),
-                Err(ArtifactError::NotReady | ArtifactError::PricingUnavailable) => {}
+                Err(
+                    ArtifactError::NotReady
+                    | ArtifactError::PricingUnavailable
+                    | ArtifactError::InferenceRouteUnavailable,
+                ) => {}
                 Err(e) => return Err(e),
             }
         }
         authority::finish(tx, actor).await?;
-        Ok(result)
+        Ok(orange_protocol::pricing::OwnerTextPrices {
+            authority: binding,
+            prices: result,
+        })
     }
     pub(super) async fn text_capacity(
         &self,
         actor: &ArtifactActor,
+        requested: Option<&str>,
         query: &orange_protocol::pricing::TextCapacityQuery,
-    ) -> Result<orange_protocol::pricing::TextCapacityView, ArtifactError> {
+    ) -> Result<orange_protocol::pricing::OwnerTextCapacity, ArtifactError> {
         use orange_protocol::pricing::{TextCapacityOffer, TextCapacityView};
         let terms = TextPlacement {
             region_id: query.region_id.clone(),
@@ -209,6 +256,12 @@ impl ArtifactStore {
         {
             return Err(ArtifactError::Invalid);
         }
+        let mut tx = self.inner.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await?;
+        let binding = market_binding(&mut tx, actor, requested).await?;
+        let owner = &binding.owner_id;
         let meter = self
             .inner
             .meter
@@ -217,14 +270,6 @@ impl ArtifactStore {
         if !meter.available() {
             return Err(ArtifactError::PricingUnavailable);
         }
-        let mut tx = self.inner.pool.begin().await?;
-        let owner: String =
-            sqlx::query_scalar("SELECT personal_owner_id FROM users WHERE user_id=$1 AND active")
-                .bind(&actor.user)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or(ArtifactError::Forbidden)?;
-        authority::scope(&mut tx, actor, &owner, false).await?;
         let d = meter.descriptor();
         let mut candidates = Vec::new();
         if d.model_version == query.model_version
@@ -245,7 +290,7 @@ impl ArtifactStore {
              ) hist ON true WHERE e.estimate<=$9::bigint ORDER BY e.estimate,hist.success_rate DESC NULLS LAST,e.node_id,e.price_version LIMIT 32"))
                 .bind(&d.profile_digest).bind(serde_json::to_value(d).map_err(|_|ArtifactError::Invalid)?)
                 .bind(&d.execution_digest).bind(&d.model_sha256).bind(&d.model_version).bind(&query.region_id)
-                .bind(i64::from(query.estimated_input_units)).bind(i64::from(query.output_limit)).bind(query.max_amount.0.units()).bind(&owner)
+                .bind(i64::from(query.estimated_input_units)).bind(i64::from(query.output_limit)).bind(query.max_amount.0.units()).bind(owner)
                 .fetch_all(&mut *tx).await?;
             for row in rows {
                 let price = price_view(&row)?;
@@ -270,7 +315,10 @@ impl ArtifactStore {
             }
         }
         authority::finish(tx, actor).await?;
-        Ok(TextCapacityView { candidates })
+        Ok(orange_protocol::pricing::OwnerTextCapacity {
+            authority: binding,
+            capacity: TextCapacityView { candidates },
+        })
     }
     /// Expose a license only when the running meter and the pinned licensed bytes agree.
     /// Availability is taken from the same eligibility and authorization checks as quote discovery.
