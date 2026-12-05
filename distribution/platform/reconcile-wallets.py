@@ -57,7 +57,7 @@ def main():
     mismatched = bool(report["affected_owners"] or report["unbalanced_transactions"])
     if args.include_pending_jobs:
         jobs = json.loads(lines[1])
-        mismatch_fields = ("budget_hold_mismatches", "quote_or_owner_mismatches", "submission_receipt_mismatches",
+        mismatch_fields = ("reservation_bucket_mismatches","budget_hold_mismatches", "quote_or_owner_mismatches", "submission_receipt_mismatches",
                            "missing_reservations", "reservation_posting_mismatches", "premature_terminal_postings")
         if set(jobs) != {"observed_pending_jobs", *mismatch_fields} or any(type(n) is not int or n<0 for n in jobs.values()):
             raise ValueError("Unexpected pending Job reconciliation response")
