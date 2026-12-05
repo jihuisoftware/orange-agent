@@ -1392,8 +1392,8 @@ impl Journal {
             &stored.config.run_id,
             stored.verbatim_read_path.as_deref(),
         )?;
-        if stored.quoted_paths.is_some() {
-            catalog = quoted::read_catalog(catalog)?;
+        if let Some(paths) = &stored.quoted_paths {
+            catalog = quoted::read_catalog(&catalog, paths)?;
         }
         if stored.derived || quote.is_some() || set.is_some() {
             catalog = crate::catalog::ToolCatalog::new(Vec::new())

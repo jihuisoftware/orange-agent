@@ -23,7 +23,12 @@ def sqlite_fact(path,query,params=()):
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:return db.execute(query,params).fetchall()
 
 def main():
-    cli=argparse.ArgumentParser();cli.add_argument("--node",type=Path,default=shutil.which("node"));kind=cli.add_mutually_exclusive_group();kind.add_argument("--input-queue",action="store_true");kind.add_argument("--input-history",action="store_true");kind.add_argument("--tool-view",action="store_true");kind.add_argument("--pause",action="store_true");kind.add_argument("--ordered-quote",action="store_true");kind.add_argument("--provider-route",action="store_true");kind.add_argument("--attribution",action="store_true");kind.add_argument("--rate-observations",action="store_true");a=cli.parse_args()
+    cli=argparse.ArgumentParser()
+    cli.add_argument("--node",type=Path,default=shutil.which("node"))
+    kind=cli.add_mutually_exclusive_group()
+    for option in ("input-queue","input-history","tool-view","pause","ordered-quote","quote-path-upgrade","provider-route","attribution","rate-observations"):
+        kind.add_argument("--"+option,action="store_true")
+    a=cli.parse_args()
     prior_commit="9374b5e0b1df621d2f48f3a6bb0d51912048145b" if a.input_queue else PRIOR
     if a.input_history:prior_commit="0ce76b981ee76d0ea373baca9c8c3dea5d51a156"
     if a.tool_view:prior_commit="4b3292287d0b9bb3cee939db1634cdf14e26b2c5"
@@ -31,6 +36,7 @@ def main():
     if a.attribution:prior_commit="8515d6d59562a7fbfc044e599c9d3e38257bbe25"
     if a.provider_route:prior_commit="6f372f0ca753f436c7e5da347bef10616d56bb1a"
     if a.ordered_quote:prior_commit="f3edf20ae65e1139b843f0a3fbd5f7c740a32c1e"
+    if a.quote_path_upgrade:prior_commit="b48a0b6ce6f65b5f47298f176f87958fba4481a1"
     if a.pause:prior_commit="2034c145a10821ec69c77faa9fdf80111dfcfea4"
     if not a.node or subprocess.check_output([a.node,"--version"],text=True).strip()!="v22.23.2":raise RuntimeError("Use the locked Node 22.23.2")
     wire=json.loads(subprocess.check_output([a.node,"scripts/check-agent-host-wire.mjs"],cwd=ROOT));fixture=json.loads((ROOT/"contracts/fixtures/agent-host.v1.json").read_bytes())
@@ -92,6 +98,11 @@ def main():
         if a.attribution:
             from host_tool_view_upgrade import exercise
             actual=exercise(old,new,state,cfg,run,sqlite_fact,db,current_schema,attribution=True)
+            print(json.dumps(dict(source=commit,prior=prior_commit,archive=archive.name,archive_sha256=digest,identical_exports=2,cli_sha256=hashes,**actual)),flush=True)
+            return
+        if a.quote_path_upgrade:
+            from host_quote_path_upgrade import exercise
+            actual=exercise(old,new,state,cfg,run,sqlite_fact,db,current_schema)
             print(json.dumps(dict(source=commit,prior=prior_commit,archive=archive.name,archive_sha256=digest,identical_exports=2,cli_sha256=hashes,**actual)),flush=True)
             return
         if a.provider_route:

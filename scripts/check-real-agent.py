@@ -51,8 +51,10 @@ parser.add_argument('--loop-corpus',type=Path)
 parser.add_argument('--invocation-attribution',action='store_true',help='Exercise three local auxiliary purposes charged to the original invocation budget')
 parser.add_argument('--provider-route',action='store_true',help='Test a pinned LocalOnly 0.5B provider with an actual egress witness')
 parser.add_argument('--ordered-quote-corpus',type=Path,help='Test a distinct explicit quotation contract using the fixed two-file comparison corpus')
+parser.add_argument('--desktop-quote-instruction',action='store_true',help='Repeat the exact native desktop two-file request')
 parser.add_argument('--keep-pair-tool-view',action='store_true',help='A/B control retaining the original two-file model tool schema')
 args=parser.parse_args()
+if args.desktop_quote_instruction and not args.ordered_quote_corpus:parser.error('Desktop quotation requires the pinned corpus')
 if (args.ordered_quote_corpus or args.provider_route or args.invocation_attribution) and any(vars(args)[name] for name in ('loop_matrix','review_model_7b','verify_patch_skill','verify_code_review','verify_weight_admission','verify_skills','verify_local_package','checkpoint_lineage','host_protocol','scheduled_summary')):
     parser.error("Explicit ordered quotations use the independent 0.5B fixture")
 if args.keep_pair_tool_view and not args.loop_matrix:parser.error('The pair profile belongs to the loop matrix')
@@ -236,7 +238,7 @@ def main(stack):
                     config['run'].update(max_steps=12,max_invocations=4,deadline_unix=int(time.time())+900)
                     write(path,config)
                     result['corpus_sha256']=digest(args.ordered_quote_corpus)
-                    result['ordered_quotes']=verify(config,workspace,load(args.ordered_quote_corpus),invoke)
+                    result['ordered_quotes']=verify(config,workspace,load(args.ordered_quote_corpus),invoke,desktop=args.desktop_quote_instruction)
                     case=result['ordered_quotes']
                     result.update(approved_operations=case['approved_reads'],model_invocations=case['committed_model_calls'],observed_tools=['read_file'],passed=True)
                     return result

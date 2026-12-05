@@ -1611,6 +1611,11 @@ async fn ordered_quotation_requires_distinct_approved_reads_and_an_exact_model_r
                 .collect::<Vec<_>>(),
             ["read_file"]
         );
+        assert_eq!(
+            requests[0].tools[0].parameters,
+            json!({"type":"object","properties":{"path":{"type":"string","enum":paths}},
+                   "required":["path"],"additionalProperties":false})
+        );
         for req in &requests[1..] {
             assert!(req.tools.is_empty());
             assert!(
@@ -1621,6 +1626,31 @@ async fn ordered_quotation_requires_distinct_approved_reads_and_an_exact_model_r
                         && !m.content.contains("allowed data"))
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn ordered_quotation_rejects_extra_fields_before_any_intent_is_saved() {
+    for rejected in [
+        json!({"path":"other.txt","start_line":1,"end_line":2}),
+        json!({"path":"other.txt","start_byte":0}),
+        json!({"path":"other.txt","unknown":false}),
+        json!({"path":"outside.txt"}),
+    ] {
+        let f = Fixture::new();
+        let mut j = f.open();
+        ordered_start(&mut j, &f, &["note.txt", "other.txt"]).expect("selected paths");
+        let model = ScriptedModel::new(vec![tools(vec![
+            call("valid", "read_file", json!({"path":"note.txt"})),
+            call("rejected", "read_file", rejected),
+        ])]);
+        let (_tx, rx) = watch::channel(false);
+        assert!(f.advance(&mut j, &model, rx).await.is_err());
+        let counts: (i64,i64,i64) = j.connection.query_row(
+            "SELECT (SELECT count(*) FROM operations),(SELECT count(*) FROM approvals),(SELECT count(*) FROM responses)",
+            [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
+        ).expect("uncommitted proposal");
+        assert_eq!(counts, (0, 0, 0));
     }
 }
 

@@ -7,7 +7,7 @@ import uuid
 from contextlib import closing
 
 
-def verify(config, workspace, corpus, invoke):
+def verify(config, workspace, corpus, invoke, *, desktop=False):
     codes = corpus["file_codes"]
     paths = ["alpha.txt", "beta.txt"]
     for name in paths:
@@ -27,6 +27,9 @@ def verify(config, workspace, corpus, invoke):
     send("create_thread", thread_id=target["thread_id"])
     instruction = ('Call read_file twice. Use exactly {"path":"alpha.txt"} for the first call and '
                    'exactly {"path":"beta.txt"} for the other. Omit optional fields.')
+    if desktop:
+        instruction = ('Call read_file twice. Use exactly {"path":"alpha.txt"} and exactly '
+                       '{"path":"beta.txt"}. Omit all optional fields.')
     start = send("start_quoted_run", target=target, instruction=instruction, paths=paths)
     assert start["phase"] == "ready" and send("quote_proof", target=target)["receipt"] is None
     remaining = set(paths)
@@ -73,7 +76,7 @@ def verify(config, workspace, corpus, invoke):
     assert invoke("step")["final_text"] == expected and send("quote_proof", target=target)["receipt"] == receipt
     (workspace / paths[0]).write_text("changed after completion\n")
     invoke("show", expected_denial="VersionChanged")
-    return {"run_id":target["run_id"], "files":len(paths), "approved_reads":2,
+    return {"instruction_profile":"desktop" if desktop else "corpus", "run_id":target["run_id"], "files":len(paths), "approved_reads":2,
             "calls_proposed_per_turn":proposed, "committed_model_calls":committed,
             "correction_calls":retries, "final_model_response_verified":True,
             "replaced_source_denied":True, "receipt":receipt}

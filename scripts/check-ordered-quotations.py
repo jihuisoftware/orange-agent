@@ -19,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-runtime", type=Path, required=True)
     parser.add_argument("--corpus", type=Path)
+    parser.add_argument("--include-desktop", action="store_true", help="Also run the exact native-window instruction on each protocol")
     args = parser.parse_args()
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
@@ -34,10 +35,12 @@ def main():
     evidence.mkdir(mode=0o700)
     results = []
     for protocol in ("chat_completions", "responses"):
-        for attempt in (1, 2):
+        for attempt in range(1, 4 if args.include_desktop else 3):
             path = evidence / f"{protocol}-{attempt}.log"
             command = [sys.executable, "scripts/check-real-agent.py", "--model-protocol", protocol,
                        "--ordered-quote-corpus", corpus, "--model-runtime-root", args.model_runtime.resolve(strict=True)]
+            if attempt == 3:
+                command.append("--desktop-quote-instruction")
             with path.open("x") as out:
                 run = subprocess.run(command, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT,
                                      env={**os.environ,"CARGO_NET_OFFLINE":"true","PYTHONDONTWRITEBYTECODE":"1"}, timeout=1800)
@@ -52,14 +55,15 @@ def main():
             case = result["ordered_quotes"]
             assert result["passed"] and result["model_stopped"] and result["model_sha256"] == MODEL
             assert result["model_protocol"] == protocol and result["corpus_sha256"] == digest
+            assert case["instruction_profile"] == ("desktop" if attempt == 3 else "corpus")
             assert case["receipt"]["answer_sha256"] == expected_hash and case["receipt"]["source_count"] == 2
             assert case["approved_reads"] == result["approved_operations"] == 2
             assert case["final_model_response_verified"] and case["replaced_source_denied"]
             results.append(dict(protocol=protocol,attempt=attempt,test_run=result["test_run_id"],
                                 log=str(path.relative_to(ROOT)),log_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),**case))
-    assert len({r["test_run"] for r in results}) == len({r["receipt"]["invocation_id"] for r in results}) == 4
+    assert len({r["test_run"] for r in results}) == len({r["receipt"]["invocation_id"] for r in results}) == len(results) == (6 if args.include_desktop else 4)
     print(json.dumps(dict(server=commit,model_sha256=MODEL,corpus_sha256=digest,
-                          explicit_quotation=True,independent_sessions=4,runs=results)),flush=True)
+                          explicit_quotation=True,independent_sessions=len(results),runs=results)),flush=True)
     return 0
 
 
