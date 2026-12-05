@@ -17,6 +17,8 @@ fn loopback_sources(
         owner_id: String,
         provider: Provider,
         address: SocketAddr,
+        #[serde(default)]
+        issues: bool,
     }
     let input: Fixture =
         serde_json::from_slice(&std::fs::read(path).map_err(|_| "Missing private fixture")?)
@@ -30,7 +32,7 @@ fn loopback_sources(
             id: 17,
             path: "acme/notes".into(),
             file_prefixes: vec!["docs".into()],
-            issues: false,
+            issues: input.issues,
             changes: false,
         }],
     };

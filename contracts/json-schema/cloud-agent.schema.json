@@ -834,7 +834,17 @@
             "head_object",
             "read_object",
             "list_repositories",
-            "list_projects"
+            "list_projects",
+            "github_read_file",
+            "github_list_issues",
+            "github_read_issue",
+            "github_list_pull_requests",
+            "github_read_pull_request",
+            "gitlab_read_file",
+            "gitlab_list_issues",
+            "gitlab_read_issue",
+            "gitlab_list_merge_requests",
+            "gitlab_read_merge_request"
           ]
         },
         "execution_digest": {
@@ -1439,7 +1449,17 @@
             "head_object",
             "read_object",
             "list_repositories",
-            "list_projects"
+            "list_projects",
+            "github_read_file",
+            "github_list_issues",
+            "github_read_issue",
+            "github_list_pull_requests",
+            "github_read_pull_request",
+            "gitlab_read_file",
+            "gitlab_list_issues",
+            "gitlab_read_issue",
+            "gitlab_list_merge_requests",
+            "gitlab_read_merge_request"
           ]
         },
         "connector": {
@@ -1477,7 +1497,17 @@
                 "head_object",
                 "read_object",
                 "list_repositories",
-                "list_projects"
+                "list_projects",
+                "github_read_file",
+                "github_list_issues",
+                "github_read_issue",
+                "github_list_pull_requests",
+                "github_read_pull_request",
+                "gitlab_read_file",
+                "gitlab_list_issues",
+                "gitlab_read_issue",
+                "gitlab_list_merge_requests",
+                "gitlab_read_merge_request"
               ]
             },
             "description": {
@@ -1521,7 +1551,7 @@
         },
         "tools": {
           "type": "array",
-          "maxItems": 8,
+          "maxItems": 18,
           "items": {
             "$ref": "#/$defs/HostedConnectorTool"
           }
@@ -1561,7 +1591,17 @@
             "head_object",
             "read_object",
             "list_repositories",
-            "list_projects"
+            "list_projects",
+            "github_read_file",
+            "github_list_issues",
+            "github_read_issue",
+            "github_list_pull_requests",
+            "github_read_pull_request",
+            "gitlab_read_file",
+            "gitlab_list_issues",
+            "gitlab_read_issue",
+            "gitlab_list_merge_requests",
+            "gitlab_read_merge_request"
           ]
         },
         "connector": {

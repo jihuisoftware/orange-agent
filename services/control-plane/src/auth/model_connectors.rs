@@ -23,12 +23,25 @@ pub(super) fn router(identity: UserIdentity, artifacts: ArtifactStore) -> Router
             artifacts,
         })
 }
-pub(super) async fn available(
+fn repository_supports(repo: &crate::repo_connector::Repository, action: &str) -> bool {
+    match action {
+        "list_repositories" | "list_projects" => true,
+        "read_file" => !repo.file_prefixes.is_empty(),
+        "list_issues" | "read_issue" => repo.issues,
+        "list_pull_requests"
+        | "read_pull_request"
+        | "list_merge_requests"
+        | "read_merge_request" => repo.changes,
+        _ => false,
+    }
+}
+
+pub(super) async fn available_tools(
     i: &UserIdentity,
     owner: &str,
     family: &str,
     tx: &mut Transaction<'_, Postgres>,
-) -> Result<bool, UserApiError> {
+) -> Result<Vec<&'static str>, UserApiError> {
     let digests: Vec<&str> = match family {
         "postgres" => i
             .pg_sources
@@ -51,16 +64,42 @@ pub(super) async fn available(
             .filter(|s| s.owner == owner && s.registration.provider.name() == family)
             .map(|s| s.digest.as_str())
             .collect(),
-        _ => return Ok(false),
+        _ => return Ok(Vec::new()),
     };
-    sqlx::query_scalar("SELECT EXISTS(SELECT FROM unnest($1::text[]) AS active(digest) WHERE NOT EXISTS(SELECT FROM connector_credential_faults f WHERE f.source_digest=active.digest))")
-        .bind(digests).fetch_one(&mut **tx).await.map_err(db)
+    let live:Vec<String> = sqlx::query_scalar("SELECT DISTINCT active.digest FROM unnest($1::text[]) AS active(digest) WHERE NOT EXISTS(SELECT FROM connector_credential_faults f WHERE f.source_digest=active.digest)")
+        .bind(digests).fetch_all(&mut **tx).await.map_err(db)?;
+    if live.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut names = Vec::new();
+    for (kind, name, _) in tools::TOOLS {
+        if family != kind {
+            continue;
+        }
+        if matches!(kind, "github" | "gitlab")
+            && !i.repository_sources.0.values().any(|s| {
+                s.owner == owner
+                    && s.registration.provider.name() == kind
+                    && live.contains(&s.digest)
+                    && s.registration
+                        .repositories
+                        .iter()
+                        .any(|r| repository_supports(r, tools::source_action(name)))
+            })
+        {
+            continue;
+        }
+        names.push(name);
+    }
+    Ok(names)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CatalogQuery {
     #[serde(default)]
     repository_listing: bool,
+    #[serde(default)]
+    repository_objects: bool,
 }
 pub(super) async fn catalog(
     State(i): State<Arc<UserIdentity>>,
@@ -72,14 +111,15 @@ pub(super) async fn catalog(
     let owner = g.view().personal_owner_id.clone();
     let mut values = Vec::new();
     for kind in ["postgres", "s3", "github", "gitlab"] {
-        if matches!(kind, "github" | "gitlab") && !options.repository_listing {
+        if matches!(kind, "github" | "gitlab")
+            && !options.repository_listing
+            && !options.repository_objects
+        {
             continue;
         }
-        if available(&i, &owner, kind, g.transaction()).await? {
-            for (family, name, _) in tools::TOOLS {
-                if family == kind {
-                    values.push(tools::public(name).map_err(|_| AuthError::Unavailable)?);
-                }
+        for name in available_tools(&i, &owner, kind, g.transaction()).await? {
+            if options.repository_objects || tools::source_action(name) == name {
+                values.push(tools::public(name).map_err(|_| AuthError::Unavailable)?);
             }
         }
     }
@@ -152,7 +192,11 @@ async fn grant_authority(
     grant: &str,
 ) -> Result<(), UserApiError> {
     if let Some(provider) = crate::repo_connector::Provider::named(&p.family) {
-        super::repository_connectors::live(i, g, run, provider, grant).await?;
+        let (source, allowed) =
+            super::repository_connectors::live(i, g, run, provider, grant).await?;
+        let action: super::repository_connectors::Action =
+            serde_json::from_value(p.args.clone()).map_err(|_| AuthError::Invalid)?;
+        action.authorize(&source, &allowed)?;
     } else if p.family == "s3" {
         super::s3_connectors::live(i, g, run, grant).await?;
     } else {
@@ -164,7 +208,7 @@ async fn grant_authority(
             return Err(denied());
         }
     }
-    super::connector_access::released(g, &p.family, grant, &p.name).await?;
+    super::connector_access::released(g, &p.family, grant, tools::source_action(&p.name)).await?;
     Ok(())
 }
 async fn decision_status(

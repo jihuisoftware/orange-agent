@@ -7,7 +7,7 @@ use orange_protocol::{
 use serde_json::{Value, json};
 use std::sync::OnceLock;
 
-pub(crate) const TOOLS: [(&str, &str, &str); 8] = [
+pub(crate) const TOOLS: [(&str, &str, &str); 18] = [
     (
         "github",
         "list_repositories",
@@ -48,12 +48,70 @@ pub(crate) const TOOLS: [(&str, &str, &str); 8] = [
         "read_object",
         "Create a version-bound attachment from an inspected object in the authorized S3 prefix.",
     ),
+    (
+        "github",
+        "github_read_file",
+        "Read a selected path at a specific revision and return its verified artifact receipt.",
+    ),
+    (
+        "github",
+        "github_list_issues",
+        "List issues in one authorized repository using a bounded page.",
+    ),
+    (
+        "github",
+        "github_read_issue",
+        "Read a numbered issue in one authorized repository.",
+    ),
+    (
+        "github",
+        "github_list_pull_requests",
+        "List pull requests in one authorized GitHub repository.",
+    ),
+    (
+        "github",
+        "github_read_pull_request",
+        "Read a numbered pull request in one authorized GitHub repository.",
+    ),
+    (
+        "gitlab",
+        "gitlab_read_file",
+        "Read a selected path at a specific revision and return its verified artifact receipt.",
+    ),
+    (
+        "gitlab",
+        "gitlab_list_issues",
+        "List issues in one authorized repository using a bounded page.",
+    ),
+    (
+        "gitlab",
+        "gitlab_read_issue",
+        "Read a numbered issue in one authorized repository.",
+    ),
+    (
+        "gitlab",
+        "gitlab_list_merge_requests",
+        "List merge requests in one authorized GitLab project.",
+    ),
+    (
+        "gitlab",
+        "gitlab_read_merge_request",
+        "Read a numbered merge request in one authorized GitLab project.",
+    ),
 ];
 pub(crate) fn family(name: &str) -> Option<&'static str> {
     TOOLS
         .iter()
         .find(|(_, n, _)| *n == name)
         .map(|(f, _, _)| *f)
+}
+/// Provider-facing names share a namespace, while each model-facing operation must resolve to exactly one provider.
+pub(crate) fn source_action(name: &str) -> &str {
+    match family(name) {
+        Some("github") => name.strip_prefix("github_").unwrap_or(name),
+        Some("gitlab") => name.strip_prefix("gitlab_").unwrap_or(name),
+        _ => name,
+    }
 }
 fn expanded(v: &Value, defs: &Value, depth: u8) -> Result<Value, ()> {
     if depth > 20 {
@@ -108,16 +166,17 @@ fn catalog() -> Result<&'static ToolCatalog, ()> {
                     _ => return Err(()),
                 };
                 let defs = &schema["$defs"];
+                let source = source_action(name);
                 let variant = defs["Action"]["oneOf"]
                     .as_array()
                     .ok_or(())?
                     .iter()
                     .find(|v| {
                         let action = &v["properties"]["action"];
-                        action["const"] == name
+                        action["const"] == source
                             || action["enum"]
                                 .as_array()
-                                .is_some_and(|names| names.iter().any(|n| n == name))
+                                .is_some_and(|names| names.iter().any(|n| n == source))
                     })
                     .ok_or(())?;
                 let mut args = expanded(variant, defs, 0)?;
@@ -132,9 +191,23 @@ fn catalog() -> Result<&'static ToolCatalog, ()> {
                 let mut output = defs["Output"].clone();
                 let mut repo_listing = defs["Page"].clone();
                 if matches!(family, "github" | "gitlab") {
-                    repo_listing["properties"]["data"]["items"] = defs["Repository"].clone();
+                    repo_listing["properties"]["data"]["items"] =
+                        if matches!(source, "list_repositories" | "list_projects") {
+                            defs["Repository"].clone()
+                        } else {
+                            defs["Summary"].clone()
+                        };
                 }
-                let payload = match (family, name) {
+                let payload = match (family, source) {
+                    ("github" | "gitlab", "read_file") => &defs["Artifact"],
+                    (
+                        "github" | "gitlab",
+                        "list_issues" | "list_pull_requests" | "list_merge_requests",
+                    ) => &repo_listing,
+                    (
+                        "github" | "gitlab",
+                        "read_issue" | "read_pull_request" | "read_merge_request",
+                    ) => &defs["Item"],
                     ("github", "list_repositories") | ("gitlab", "list_projects") => &repo_listing,
                     ("postgres", name) => {
                         let marker = match name {
@@ -211,7 +284,7 @@ pub(crate) fn action(call: &ToolCall, expected: &str, pin: &str) -> Result<Value
     let mut body = call.arguments.clone();
     body.as_object_mut()
         .ok_or(())?
-        .insert("action".into(), json!(expected));
+        .insert("action".into(), json!(source_action(expected)));
     Ok(body)
 }
 pub(crate) fn check_result(name: &str, result: &Value) -> Result<(), ()> {
@@ -303,6 +376,59 @@ mod tests {
             &json!({"kind":"external_untrusted_data","data":{"view_ids":["one"]}}),
         )
         .expect("result");
+    }
+    #[test]
+    fn repository_object_tools_pin_provider_shape_and_result() {
+        let summary = json!({"repository_id":"17","number":"7","id":"42","title":"review","state":"open","updated_at":"2026-01-01T00:00:00Z"});
+        let mut item = summary.clone();
+        item["body"] = json!("owned issue");
+        let mut checked = 0;
+        for (family, name, _) in TOOLS {
+            let native = source_action(name);
+            if native == name {
+                continue;
+            }
+            let (args, payload) = match native {
+                "read_file" => (
+                    json!({"repository_id":"17","revision":"main","path":"docs/note.md"}),
+                    json!({"kind":"source_backed_artifact","artifact_id":"one","repository_id":"17","path":"docs/note.md","commit":"a".repeat(40),"blob":"b".repeat(40),"size_bytes":"5","sha256":"c".repeat(64)}),
+                ),
+                "list_issues" | "list_pull_requests" | "list_merge_requests" => (
+                    json!({"repository_id":"17","page":1,"limit":2}),
+                    json!({"data":[summary.clone()],"next_page":null}),
+                ),
+                "read_issue" | "read_pull_request" | "read_merge_request" => {
+                    (json!({"repository_id":"17","number":"7"}), item.clone())
+                }
+                _ => panic!("unknown repository action"),
+            };
+            let pin = digest(name).expect("registered tool");
+            let mut call = ToolCall {
+                id: "source-object".into(),
+                name: name.into(),
+                arguments: args,
+            };
+            let body = action(&call, name, &pin).expect("reviewed provider action");
+            assert_eq!(body["action"], native);
+            let metadata = json!({"kind":"external_untrusted_data","data":payload});
+            check_result(name, &metadata).expect("provider response shape");
+            let mut invalid = metadata.clone();
+            invalid["data"]["unexpected"] = json!(true);
+            assert!(check_result(name, &invalid).is_err());
+            let foreign = if family == "github" {
+                "gitlab_read_issue"
+            } else {
+                "github_read_issue"
+            };
+            assert!(action(&call, name, &digest(foreign).expect("other provider")).is_err());
+            call.arguments["action"] = json!(native);
+            assert!(action(&call, name, &pin).is_err());
+            call.arguments.as_object_mut().unwrap().remove("action");
+            call.arguments["repository_id"] = json!("017");
+            assert!(action(&call, name, &pin).is_err());
+            checked += 1;
+        }
+        assert_eq!(checked, 10);
     }
     #[test]
     fn repository_listing_exposes_only_registered_metadata_and_bounded_page_arguments() {

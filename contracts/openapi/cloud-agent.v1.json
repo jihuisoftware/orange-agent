@@ -1052,6 +1052,16 @@
               "default": false
             },
             "description": "Include eligible registered GitHub and GitLab listing definitions. Actual source access requires external access consent for this Run and a separate per-call approval."
+          },
+          {
+            "name": "repository_objects",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include reads of explicitly selected files, issues and change requests. Each operation needs its own approval and live provider grant."
           }
         ],
         "responses": {
@@ -2089,7 +2099,17 @@
               "head_object",
               "read_object",
               "list_repositories",
-              "list_projects"
+              "list_projects",
+              "github_read_file",
+              "github_list_issues",
+              "github_read_issue",
+              "github_list_pull_requests",
+              "github_read_pull_request",
+              "gitlab_read_file",
+              "gitlab_list_issues",
+              "gitlab_read_issue",
+              "gitlab_list_merge_requests",
+              "gitlab_read_merge_request"
             ]
           },
           "execution_digest": {
@@ -2694,7 +2714,17 @@
               "head_object",
               "read_object",
               "list_repositories",
-              "list_projects"
+              "list_projects",
+              "github_read_file",
+              "github_list_issues",
+              "github_read_issue",
+              "github_list_pull_requests",
+              "github_read_pull_request",
+              "gitlab_read_file",
+              "gitlab_list_issues",
+              "gitlab_read_issue",
+              "gitlab_list_merge_requests",
+              "gitlab_read_merge_request"
             ]
           },
           "connector": {
@@ -2732,7 +2762,17 @@
                   "head_object",
                   "read_object",
                   "list_repositories",
-                  "list_projects"
+                  "list_projects",
+                  "github_read_file",
+                  "github_list_issues",
+                  "github_read_issue",
+                  "github_list_pull_requests",
+                  "github_read_pull_request",
+                  "gitlab_read_file",
+                  "gitlab_list_issues",
+                  "gitlab_read_issue",
+                  "gitlab_list_merge_requests",
+                  "gitlab_read_merge_request"
                 ]
               },
               "description": {
@@ -2776,7 +2816,7 @@
           },
           "tools": {
             "type": "array",
-            "maxItems": 8,
+            "maxItems": 18,
             "items": {
               "$ref": "#/components/schemas/HostedConnectorTool"
             }
@@ -2816,7 +2856,17 @@
               "head_object",
               "read_object",
               "list_repositories",
-              "list_projects"
+              "list_projects",
+              "github_read_file",
+              "github_list_issues",
+              "github_read_issue",
+              "github_list_pull_requests",
+              "github_read_pull_request",
+              "gitlab_read_file",
+              "gitlab_list_issues",
+              "gitlab_read_issue",
+              "gitlab_list_merge_requests",
+              "gitlab_read_merge_request"
             ]
           },
           "connector": {

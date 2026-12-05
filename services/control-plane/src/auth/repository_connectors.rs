@@ -213,7 +213,11 @@ pub(super) enum Action {
     },
 }
 impl Action {
-    fn authorize(&self, s: &Registered, allowed: &BTreeSet<u64>) -> Result<(), UserApiError> {
+    pub(super) fn authorize(
+        &self,
+        s: &Registered,
+        allowed: &BTreeSet<u64>,
+    ) -> Result<(), UserApiError> {
         use Action::*;
         let f = s.registration.provider;
         let wrong = || UserApiError(StatusCode::BAD_REQUEST, "WRONG_PROVIDER_ACTION");

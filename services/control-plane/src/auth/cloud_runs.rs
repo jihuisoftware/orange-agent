@@ -283,12 +283,12 @@ pub(super) async fn create(
         id
     } else {
         if let Some(m) = &c.model {
-            if let Some(family) = m
-                .tool
-                .as_ref()
-                .and_then(|c| crate::hosted_connectors::family(&c.name))
+            if let Some(choice) = &m.tool
+                && let Some(family) = crate::hosted_connectors::family(&choice.name)
                 && ((matches!(family, "github" | "gitlab") && !c.allow_external_connectors)
-                    || !super::model_connectors::available(&identity, &owner, family, tx).await?)
+                    || !super::model_connectors::available_tools(&identity, &owner, family, tx)
+                        .await?
+                        .contains(&choice.name.as_str()))
             {
                 return Err(UserApiError(
                     StatusCode::FORBIDDEN,
