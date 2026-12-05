@@ -4,6 +4,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import stat
 import shutil
 import subprocess
 import sys
@@ -12,17 +14,32 @@ from urllib.parse import unquote, urlsplit
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--database-url-file", type=Path, required=True)
+    connection=parser.add_mutually_exclusive_group(required=True)
+    connection.add_argument("--database-url-file", type=Path)
+    connection.add_argument("--socket-dir",type=Path,help="Explicit private Unix socket directory owned by the current user")
+    parser.add_argument("--database");parser.add_argument("--user");parser.add_argument("--port",type=int)
     parser.add_argument("--include-pending-jobs",action="store_true",help="Also reconcile open Job reservations in the same read-only snapshot")
     args = parser.parse_args()
-    url = urlsplit(args.database_url_file.read_text().strip())
-    if (url.scheme not in {"postgres", "postgresql"} or url.hostname not in {"localhost", "127.0.0.1", "::1"}
-            or not url.username or not url.path.strip("/") or url.query or url.fragment):
-        raise ValueError("An explicit local PostgreSQL database is required")
     env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
-    env.update(PGHOST=url.hostname, PGPORT=str(url.port or 5432), PGUSER=unquote(url.username),
-               PGPASSWORD=unquote(url.password or ""), PGDATABASE=unquote(url.path[1:]), PGCONNECT_TIMEOUT="5",
-               PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c search_path=pg_catalog,public")
+    if args.socket_dir is not None:
+        if (not hasattr(os,"getuid") or not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}",v or "") for v in (args.database,args.user))
+                or (args.port is not None and not 1<=args.port<=65535)):
+            parser.error("--socket-dir requires a local database name, user and valid port")
+        directory=args.socket_dir.resolve(strict=True)
+        metadata=directory.stat()
+        if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid!=os.getuid() or metadata.st_mode&0o077:
+            raise ValueError("Private socket directory required")
+        env.update(PGHOST=str(directory),PGPORT=str(args.port or 5432),PGUSER=args.user,PGDATABASE=args.database)
+    else:
+        if any(v is not None for v in (args.database,args.user,args.port)):
+            parser.error("Select database, user and port in the URL file or with --socket-dir")
+        url = urlsplit(args.database_url_file.read_text().strip())
+        if (url.scheme not in {"postgres", "postgresql"} or url.hostname not in {"localhost", "127.0.0.1", "::1"}
+                or not url.username or not url.path.strip("/") or url.query or url.fragment):
+            raise ValueError("An explicit local PostgreSQL database is required")
+        env.update(PGHOST=url.hostname, PGPORT=str(url.port or 5432), PGUSER=unquote(url.username),
+                   PGPASSWORD=unquote(url.password or ""), PGDATABASE=unquote(url.path[1:]))
+    env.update(PGCONNECT_TIMEOUT="5",PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000 -c search_path=pg_catalog,public")
     psql = shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
     directory = Path(__file__).resolve().parent / "sql"
     queries = [(directory / "reconcile-wallets.sql").read_text()]
