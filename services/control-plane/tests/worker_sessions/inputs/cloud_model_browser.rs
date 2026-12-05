@@ -134,8 +134,18 @@ pub(super) async fn exercise(c: Setup<'_>, driver: &str) {
             (Some(provider), f["issues"] == true)
         })
         .unwrap_or((None, false));
-    let connector_case =
-        std::env::var_os("ORANGE_MODEL_CONNECTOR_FIXTURE").is_some() || repository.is_some();
+    let document = std::env::var_os("ORANGE_MODEL_DOCUMENT_FIXTURE").map(|path| {
+        let f: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).expect("document fixture")).expect("JSON");
+        match f["provider"].as_str() {
+            Some("notion") => "notion",
+            Some("confluence") => "confluence",
+            _ => panic!("invalid document provider"),
+        }
+    });
+    let connector_case = std::env::var_os("ORANGE_MODEL_CONNECTOR_FIXTURE").is_some()
+        || repository.is_some()
+        || document.is_some();
     let continuing = std::env::var_os("ORANGE_CLOUD_CONTINUATION").is_some();
     let tool_cases = std::env::var_os("ORANGE_CLOUD_DIRECTORY_TOOLS").is_some();
     let web_origin = format!(
@@ -143,7 +153,7 @@ pub(super) async fn exercise(c: Setup<'_>, driver: &str) {
         std::env::var("ORANGE_WEB_COMPUTE_QA_PORT").unwrap_or_else(|_| "43127".into())
     );
     let packet = json!({"api":format!("http://{}/",c.api),"origin":web_origin,"cookie":c.cookie,"user":c.user,"owner":c.owner,"budget":c.budget,"price":c.price,"model":profile().model_version,
-        "verify_hosted_usage":std::env::var_os("ORANGE_TEST_HOSTED_USAGE").is_some(),"verify_provider_route":std::env::var_os("ORANGE_TEST_HOSTED_PROVIDER_ROUTE").is_some(),"expiry_operation":expiry_op,"expiry_locked":expiry_locked,"connector_case":connector_case,"repository_provider":repository,"repository_issue":issue_case,"connector_screenshot":evidence.join("actual-model-connector.png"),"continuation_case":continuing,"continuation_screenshot":evidence.join("actual-tool-continuation.png"),"directory_cases":tool_cases,"tool_screenshot":evidence.join("actual-approved-directory.png"),"gate_quote":gate_quote,"gate_locked":gate_locked,"gate_release":gate_release,"oracle_input":input_file,"oracle_output":output_file,"screenshot":evidence.join("actual-hosted-model.png")});
+        "verify_hosted_usage":std::env::var_os("ORANGE_TEST_HOSTED_USAGE").is_some(),"verify_provider_route":std::env::var_os("ORANGE_TEST_HOSTED_PROVIDER_ROUTE").is_some(),"expiry_operation":expiry_op,"expiry_locked":expiry_locked,"connector_case":connector_case,"repository_provider":repository,"document_provider":document,"repository_issue":issue_case,"connector_screenshot":evidence.join("actual-model-connector.png"),"continuation_case":continuing,"continuation_screenshot":evidence.join("actual-tool-continuation.png"),"directory_cases":tool_cases,"tool_screenshot":evidence.join("actual-approved-directory.png"),"gate_quote":gate_quote,"gate_locked":gate_locked,"gate_release":gate_release,"oracle_input":input_file,"oracle_output":output_file,"screenshot":evidence.join("actual-hosted-model.png")});
     let mut fd = browser.stdin.take().expect("private stdin");
     fd.write_all(&serde_json::to_vec(&packet).expect("packet"))
         .await
@@ -514,6 +524,8 @@ pub(super) async fn exercise(c: Setup<'_>, driver: &str) {
                     Some("gitlab") if issue_case => "gitlab_read_issue",
                     Some("github") => "list_repositories",
                     Some("gitlab") => "list_projects",
+                    None if document == Some("notion") => "notion_read_page",
+                    None if document == Some("confluence") => "confluence_search_pages",
                     None => "list_objects",
                     _ => unreachable!(),
                 }

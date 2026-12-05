@@ -59,7 +59,10 @@ async fn main() -> std::process::ExitCode {
     orange_control_plane::api_startup::exit(
         service::run(
             #[cfg(unix)]
-            loopback_sources,
+            service::ConnectorLoaders {
+                repositories: loopback_sources,
+                ..Default::default()
+            },
         )
         .await,
     )

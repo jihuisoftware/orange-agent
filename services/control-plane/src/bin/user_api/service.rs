@@ -9,14 +9,25 @@ use orange_control_plane::{
 };
 use std::{env, error::Error, net::SocketAddr};
 #[cfg(unix)]
-type RepositoryLoader =
-    fn(
-        &std::path::Path,
-    ) -> Result<orange_control_plane::repo_connector::registry::Sources, &'static str>;
+type Loader<T> = fn(&std::path::Path) -> Result<T, &'static str>;
+#[cfg(unix)]
+pub(crate) struct ConnectorLoaders {
+    pub repositories: Loader<orange_control_plane::repo_connector::registry::Sources>,
+    pub notion: Loader<orange_control_plane::notion::registry::Sources>,
+    pub confluence: Loader<orange_control_plane::confluence::registry::Sources>,
+}
+#[cfg(unix)]
+impl Default for ConnectorLoaders {
+    fn default() -> Self {
+        Self {
+            repositories: orange_control_plane::repo_connector::registry::Sources::load_private,
+            notion: orange_control_plane::notion::registry::Sources::load_private,
+            confluence: orange_control_plane::confluence::registry::Sources::load_private,
+        }
+    }
+}
 
-pub(crate) async fn run(
-    #[cfg(unix)] load_repository_sources: RepositoryLoader,
-) -> Result<(), Box<dyn Error>> {
+pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Box<dyn Error>> {
     if env::args_os()
         .skip(1)
         .eq([std::ffi::OsString::from("--migrate-development")])
@@ -91,7 +102,7 @@ pub(crate) async fn run(
         settings,
         config,
         #[cfg(unix)]
-        load_repository_sources,
+        loaders,
     )
     .await;
     if let Some(meter) = meter {
@@ -103,7 +114,7 @@ async fn serve(
     meter: Option<orange_model_runtime::meter_service::TrustedMeter>,
     settings: ApiSettings,
     config: UserOidcConfig,
-    #[cfg(unix)] load_repository_sources: RepositoryLoader,
+    #[cfg(unix)] loaders: ConnectorLoaders,
 ) -> Result<(), Box<dyn Error>> {
     if meter.is_some()
         && env::var_os("ORANGE_ARTIFACT_ROOT").is_none()
@@ -139,7 +150,7 @@ async fn serve(
     #[cfg(unix)]
     let identity = if let Some(path) = env::var_os("ORANGE_REPOSITORY_SOURCES") {
         let mut identity = identity;
-        identity.repository_sources = load_repository_sources(std::path::Path::new(&path))?;
+        identity.repository_sources = (loaders.repositories)(std::path::Path::new(&path))?;
         identity
     } else {
         identity
@@ -147,9 +158,7 @@ async fn serve(
     #[cfg(unix)]
     let identity = if let Some(path) = env::var_os("ORANGE_NOTION_SOURCES") {
         let mut identity = identity;
-        identity.notion_sources = orange_control_plane::notion::registry::Sources::load_private(
-            std::path::Path::new(&path),
-        )?;
+        identity.notion_sources = (loaders.notion)(std::path::Path::new(&path))?;
         identity
     } else {
         identity
@@ -157,10 +166,7 @@ async fn serve(
     #[cfg(unix)]
     let identity = if let Some(path) = env::var_os("ORANGE_CONFLUENCE_SOURCES") {
         let mut identity = identity;
-        identity.confluence_sources =
-            orange_control_plane::confluence::registry::Sources::load_private(
-                std::path::Path::new(&path),
-            )?;
+        identity.confluence_sources = (loaders.confluence)(std::path::Path::new(&path))?;
         identity
     } else {
         identity

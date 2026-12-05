@@ -195,3 +195,7 @@ required-features = ["repository-fixture-tests"]
 [[test]]
 name = "s3_artifact_capabilities"
 required-features = ["s3-source-tests"]
+
+[[example]]
+name = "hosted-document-api-fixture"
+required-features = ["notion-fixture-tests","confluence-fixture-tests"]

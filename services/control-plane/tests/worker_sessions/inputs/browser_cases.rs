@@ -117,6 +117,25 @@ async fn actual_browser_quote_model_settlement_cleanup_and_deleted_content() {
         connector_env.insert("ORANGE_REPOSITORY_SOURCES", config);
         binary = std::env::var_os("ORANGE_TEST_REPOSITORY_API").expect("qualification process");
     }
+    if let Some(path) = std::env::var_os("ORANGE_MODEL_DOCUMENT_FIXTURE") {
+        assert!(connector_env.is_empty(), "One source fixture per test");
+        let mut fixture: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).expect("document fixture"))
+                .expect("fixture JSON");
+        fixture["owner_id"] = serde_json::json!(c.f.owner);
+        let var = match fixture["provider"].as_str() {
+            Some("notion") => "ORANGE_NOTION_SOURCES",
+            Some("confluence") => "ORANGE_CONFLUENCE_SOURCES",
+            _ => panic!("unexpected document provider"),
+        };
+        let config = config_root.path().join("document-source.json");
+        std::fs::write(&config, serde_json::to_vec(&fixture).expect("fixture"))
+            .expect("fixture write");
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600)).expect("private");
+        connector_env.insert(var, config);
+        binary =
+            std::env::var_os("ORANGE_TEST_DOCUMENT_API").expect("document qualification process");
+    }
     let privacy = std::env::var_os("ORANGE_TEST_PRIVACY_EGRESS").is_some();
     let mut env = std::collections::BTreeMap::new();
     if privacy {
