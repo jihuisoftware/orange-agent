@@ -344,3 +344,45 @@ pub enum JobPlacementReceipt {
         quoted_max_amount: crate::Money,
     },
 }
+
+#[cfg(test)]
+mod market_quote_wire_tests {
+    use super::{CreateConstrainedTextQuote, CreateOwnerMarketQuote, OwnerMarketQuote};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn observed_quote_wire_preserves_counter_precision_and_rejects_legacy_downgrade() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../contracts/fixtures/observed-market-quote.v1.json"
+        ))
+        .expect("published quote vectors");
+        let request = vectors["request"].clone();
+        let quote: CreateOwnerMarketQuote =
+            serde_json::from_value(request.clone()).expect("observed quote");
+        assert!(quote.request.valid() && quote.placement.valid());
+        assert_eq!(serde_json::to_value(quote).expect("quote wire"), request);
+        let receipt: OwnerMarketQuote =
+            serde_json::from_value(vectors["receipt"].clone()).expect("original receipt");
+        assert_eq!(
+            serde_json::to_value(receipt).expect("receipt wire"),
+            vectors["receipt"]
+        );
+        assert!(serde_json::from_value::<CreateConstrainedTextQuote>(request.clone()).is_err());
+        let legacy = json!({"request": request["request"], "placement":request["placement"]});
+        assert!(serde_json::from_value::<CreateConstrainedTextQuote>(legacy.clone()).is_ok());
+        assert!(serde_json::from_value::<CreateOwnerMarketQuote>(legacy).is_err());
+        for (path, value) in [
+            (
+                "/observed_authority/authority_epoch",
+                json!(9007199254740993_u64),
+            ),
+            ("/placement/max_amount", json!(9007199254740995_u64)),
+            ("/placement/max_amount", json!("9223372036854775808")),
+            ("/observed_authority/policy_version", json!("07")),
+        ] {
+            let mut invalid = request.clone();
+            *invalid.pointer_mut(path).expect("known field") = value;
+            assert!(serde_json::from_value::<CreateOwnerMarketQuote>(invalid).is_err());
+        }
+    }
+}

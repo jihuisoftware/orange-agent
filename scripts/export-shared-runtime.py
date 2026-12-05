@@ -49,7 +49,8 @@ roots=['Cargo.toml','Cargo.lock',*members,'contracts/proto','contracts/json-sche
 # Inputs referenced by the optional Worker protocol build, and its public owner-route contract.
 roots.extend(['contracts/fixtures/isolation-v1/linux-x64-incomplete.json','config/worker-isolation-release.v1.json',
               'contracts/openapi/owner-authority.v1.json','contracts/json-schema/owner-authority.v1.json',
-              'contracts/openapi/owner-market.v1.json','contracts/json-schema/owner-market.v1.json'])
+              'contracts/openapi/owner-market.v1.json','contracts/json-schema/owner-market.v1.json',
+              'contracts/fixtures/observed-market-quote.v1.json'])
 roots.extend(['contracts/json-schema/agent-host.v1.json','contracts/fixtures/agent-host.v1.json','contracts/json-schema/local-schedule-execution.v1.json','contracts/json-schema/local-schedule-consent.v1.json','contracts/fixtures/calendar-interop.v1.json','contracts/json-schema/local-calendar.v1.json','contracts/json-schema/runtime-fork-family.v1.json','contracts/json-schema/runtime-fork-origin.v1.json','contracts/json-schema/runtime-checkpoint-history.v1.json','contracts/json-schema/runtime-checkpoint.v1.json','contracts/json-schema/skill-template.v1.json','config/local-code-review-model.lock.json'])
 # Optional local embedding host embeds the exact E09 runner and approved profile.
 roots.extend(['config/local-embedding.lock.json','config/local-transcription.lock.json','config/transcription-probe.v1.json','config/local-image.lock.json','backends/orange_inference_backends/image.py','backends/environments/sdxl-macos/pyproject.toml','backends/environments/sdxl-macos/uv.lock','backends/orange_inference_backends/embedding.py','backends/orange_inference_backends/transcription.py','backends/pyproject.toml','backends/uv.lock'])
