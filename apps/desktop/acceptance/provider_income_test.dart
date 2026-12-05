@@ -98,10 +98,12 @@ void main() {
       await tester.tap(find.text('个人平台账户'));
       await tester.pump();
       await visible(find.text('本机开发证书'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('本机开发证书'));
       await tester.pumpAndSettle();
       final certificate = find.byKey(const ValueKey('personal-account-ca'));
       final key = find.byKey(const ValueKey('personal-account-key'));
+      await tester.ensureVisible(certificate);
       await tester.enterText(certificate, ca);
       final choices = find.byKey(const ValueKey('personal-account-scope'));
       await tester.ensureVisible(choices);
@@ -109,8 +111,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('供给收益').last);
       await tester.pumpAndSettle();
+      expect(tester.widget<DropdownButton<String>>(choices).value, 'earnings');
       await tester.ensureVisible(key);
       await tester.enterText(key, credential);
+      await tester.pump();
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '读取账户'))
+            .onPressed,
+        isNotNull,
+      );
       await tester.ensureVisible(find.text('读取账户'));
       await tester.tap(find.text('读取账户'));
       final amount = find.text('${own['units']} 微积分 · 待确认');
