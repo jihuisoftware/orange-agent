@@ -159,6 +159,36 @@ Future<void> until(
   );
 }
 
+// A native ExpansionTile can attach children before its clip and scroll offset settle.
+Future<void> tapRendered(WidgetTester tester, Finder finder) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 150));
+  Rect? previous;
+  while (DateTime.now().isBefore(deadline)) {
+    if (finder.evaluate().length == 1) {
+      await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
+      tester.binding.scheduleFrame();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (finder.evaluate().length == 1) {
+        final target = tester.getRect(finder);
+        final widget = tester.widget(finder);
+        if (target == previous &&
+            finder.hitTestable().evaluate().length == 1 &&
+            (widget is! ButtonStyleButton || widget.onPressed != null)) {
+          await tester.tap(finder.hitTestable());
+          return;
+        }
+        previous = target;
+      }
+    } else {
+      previous = null;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+  throw TestFailure(
+    'Native control did not become visible, stable and hit-testable: $finder',
+  );
+}
+
 Future<void> untilVisibleResult(
   WidgetTester tester,
   String handle,
@@ -1219,13 +1249,7 @@ void main() {
               tester.widget<FilledButton>(button).onPressed != null,
           handle: host.handle,
         );
-        await tester.ensureVisible(button);
-        await until(
-          tester,
-          () => button.hitTestable().evaluate().length == 1,
-          handle: host.handle,
-        );
-        await tester.tap(button.hitTestable());
+        await tapRendered(tester, button);
         await until(
           tester,
           () =>
@@ -1307,16 +1331,14 @@ void main() {
         BigInt.parse(nativeFact['output_tokens']),
         greaterThan(BigInt.zero),
       );
-      await tester.ensureVisible(find.text('模型调用用量'));
-      await tester.tap(find.text('模型调用用量'));
+      await tapRendered(tester, find.text('模型调用用量'));
       await until(
         tester,
         () => find.widgetWithText(TextButton, usageId).evaluate().isNotEmpty,
         handle: host.handle,
       );
       final usageButton = find.widgetWithText(TextButton, usageId);
-      await tester.ensureVisible(usageButton);
-      await tester.tap(usageButton);
+      await tapRendered(tester, usageButton);
       final usageLabel =
           "输入 ${nativeFact['input_tokens']} tokens · 输出 ${nativeFact['output_tokens']} tokens";
       await until(
