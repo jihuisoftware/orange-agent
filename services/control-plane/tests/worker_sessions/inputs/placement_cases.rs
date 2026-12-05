@@ -428,7 +428,7 @@ async fn authenticated_capacity_and_metered_quote_require_the_same_approved_site
     let provider = device_in(writer, "client-eh").await;
     let mut c = setup_priced_for_device(provider).await;
     region(&c.f.d, "jp").await.expect("set provider region");
-    let server = Running::start_with_input(&c.f.d.store, Some(c.f.objects.reader())).await;
+    let server = Running::start_with_output(&c.f.d.store, c.f.objects.clone()).await;
     let (mut connection, mut node, mut journal) = idle(&c, &server).await;
     let owner = &c.f.owner;
     sqlx::query("SELECT orange_authority.hold($1,0,repeat('a',64))")
