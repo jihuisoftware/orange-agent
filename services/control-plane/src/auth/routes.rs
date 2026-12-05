@@ -8,6 +8,8 @@ mod cloud_approvals;
 mod cloud_runs;
 #[path = "model_manifests.rs"]
 mod model_manifests;
+#[path = "owner_route.rs"]
+mod owner_route;
 #[path = "personal_keys.rs"]
 mod personal_keys;
 #[path = "schedule_drafts.rs"]
@@ -319,6 +321,10 @@ pub fn router(identity: UserIdentity) -> Router {
             get(personal_keys::budgets),
         )
         .route("/api/v1/account/wallet", get(accounts::wallet))
+        .route(
+            "/api/v1/owners/{owner}/write-authority",
+            get(owner_route::get),
+        )
         .route("/api/v1/account/earnings", get(accounts::earnings))
         .route(
             "/api/v1/account/budgets",

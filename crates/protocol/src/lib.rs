@@ -17,6 +17,7 @@ pub mod model;
 pub mod model_capabilities;
 pub mod model_versions;
 pub mod node_control;
+pub mod owner_authority;
 pub mod personal_keys;
 pub mod pricing;
 pub mod provider_rates;

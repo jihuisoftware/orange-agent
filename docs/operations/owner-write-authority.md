@@ -28,3 +28,10 @@ FROM orange_authority.bindings WHERE owner_id=:'owner';
 在已登记账户上签发的报价带有不可变的原代际记录。新 Job 须使用当前代际的报价。提交早先代际的未用报价会返回 HTTP 409 和 `QUOTE_AUTHORITY_CHANGED`。客户端应重新报价。写入者不匹配或账户已冻结时，Job API 返回 HTTP 503 和 `OWNER_AUTHORITY_UNAVAILABLE`。客户端可按原业务键查询此前是否已经提交。已创建 Job 的来源可以从 `orange_authority.job_origins` 关联 `orange_authority.transitions` 查询。接管后查询或按原键取得旧 Job 保留其原始归属。
 
 这些检查作用于一条 PostgreSQL 历史上的账户写入。隔离旧物理主库与证明新存储是唯一写端仍由基础设施完成。数据跨区传输、工作区与日志驻留、供应商核对以及物理 GPU 回收各自需要独立验收。
+
+
+## 查询归属
+
+用户会话通过 `GET /api/v1/owners/{owner}/write-authority` 查询个人账户或当前所属组织的逻辑归属。所有有效团队成员均可读取路由元数据，包括只读成员。该接口不返回数据库登录名、地址、凭证或运维证据摘要。会话撤销返回 401，退出组织后再次查询返回 404。客户端按十进制字符串保存代际和政策版本。
+
+`legacy` 表示该账户沿用单域部署。`fenced` 时应停止新写入，首次登记前的冻结记录暂时没有归属地区。已登记账户在冻结时仍保留上一次地区和政策版本。`active` 返回当前归属和代际。读到结果后写端仍可能切换，提交时仍须提供当前代际签发的有效报价。[查询契约](../../contracts/openapi/owner-authority.v1.json)

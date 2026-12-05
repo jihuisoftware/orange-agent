@@ -20,7 +20,7 @@ HOLD = "a"*64
 ACTIVATE = "b"*64
 
 
-def exercise(root, pg, previous, binaries, physical):
+def exercise(root, pg, previous, binaries, physical, user_config):
     data = root/"data"
     env = dict(PATH=str(pg)+os.pathsep+os.defpath,LC_ALL="C",PGHOST=str(root),PGPORT="5432",
                PGUSER=ADMIN,PGDATABASE="postgres",PGCONNECT_TIMEOUT="4")
@@ -219,6 +219,11 @@ def exercise(root, pg, previous, binaries, physical):
             for name in ("orange-user-api","orange-api"):
                 with (binaries/name).open("rb") as reader:
                     report["current_programs"][name]=hashlib.file_digest(reader,"sha256").hexdigest()
+        if user_config:
+            route_sha=hashlib.sha384((ROOT/"services/control-plane/migrations/0109_owner_route_discovery.sql").read_bytes()).hexdigest()
+            assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=109 AND success")==route_sha
+            from owner_route_http_fixture import qualify
+            report["public_discovery"]=qualify(sql,binaries/"orange-user-api",dsn,OLD,NEW,user_config)
         if physical:
             from owner_authority_physical import promote
             report["physical_cutover"]=promote(root,pg,data,env,sql,job,binaries/"orange-api" if binaries else None)
@@ -242,9 +247,11 @@ if __name__=="__main__":
     parser.add_argument("--prior-platform",type=Path)
     parser.add_argument("--prior-sha256")
     parser.add_argument("--bin-dir",type=Path)
+    parser.add_argument("--user-config",type=Path,help="Verify tenant-scoped route discovery using the local development issuer")
     args=parser.parse_args()
     if any((args.prior_platform,args.prior_sha256,args.bin_dir)) and not all((args.prior_platform,args.prior_sha256,args.bin_dir)):
         parser.error("Select all three prior archive, digest and current binary options")
+    if args.user_config and not args.bin_dir:parser.error("--user-config requires a native User API build")
     with contextlib.ExitStack() as stack:
         root=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="oa-auth-",dir="/tmp"))).resolve()
         prior=None
@@ -252,4 +259,4 @@ if __name__=="__main__":
             from verified_platform_archive import unpack_archive
             prior=stack.enter_context(unpack_archive(args.prior_platform,args.prior_sha256))/"bin/orange-user-api"
         pg=args.pg_bin or Path(subprocess.check_output(["pg_config","--bindir"],text=True).strip())
-        print(json.dumps(exercise(root,pg,prior,args.bin_dir,args.physical)),flush=True)
+        print(json.dumps(exercise(root,pg,prior,args.bin_dir,args.physical,args.user_config)),flush=True)
