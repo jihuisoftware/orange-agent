@@ -131,16 +131,32 @@ Future<void> until(
         resumes++;
       }
     }
-    await tester
-        .pump(const Duration(milliseconds: 100))
-        .timeout(
-          deadline.difference(DateTime.now()),
-          onTimeout: () => throw TestFailure(
-            'native frame deadline while waiting for product state',
-          ),
-        );
+    final binding = tester.binding;
+    if (handle != null &&
+        binding is LiveTestWidgetsFlutterBinding &&
+        binding.framePolicy ==
+            LiveTestWidgetsFlutterBindingFramePolicy.fullyLive) {
+      // Native commands can finish while the window has no pending raster frame.
+      // A real Dart timer also lets authorization and the OS lifecycle advance.
+      binding.scheduleFrame();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    } else {
+      await tester
+          .pump(const Duration(milliseconds: 100))
+          .timeout(
+            deadline.difference(DateTime.now()),
+            onTimeout: () => throw TestFailure(
+              'native frame deadline while waiting for product state',
+            ),
+          );
+    }
   }
-  expect(condition(), isTrue, reason: 'bounded native model/UI transition');
+  expect(
+    condition(),
+    isTrue,
+    reason:
+        'bounded native model/UI transition (lifecycle=${tester.binding.lifecycleState}, framesEnabled=${tester.binding.framesEnabled})',
+  );
 }
 
 Future<void> untilVisibleResult(
@@ -628,6 +644,12 @@ void main() {
     required bool quoteOnly,
   }) async {
     const platform = MethodChannel('orange_agent/platform');
+    final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+    final previousPolicy = binding.framePolicy;
+    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+    addTearDown(() {
+      binding.framePolicy = previousPolicy;
+    });
     final environment = (await platform.invokeMapMethod<String, dynamic>(
       'modelServiceEnvironment',
     ))!;
@@ -1211,6 +1233,52 @@ void main() {
       }, scope: selectedScope))['receipt'];
       expect(quoteReceipt['source_count'], 2);
       expect(quoteReceipt['answer_sha256'], matches(RegExp(r'^[a-f0-9]{64}$')));
+      final usageEvents =
+          (await wire({
+                'type': 'reconnect',
+                'target': quoteTarget,
+                'limit': 24,
+                'cursor': null,
+              }, scope: selectedScope))['page']['events']
+              as List;
+      final usageId =
+          usageEvents.firstWhere(
+                (e) => e['event_name'] == 'model.dispatched',
+              )['invocation_id']
+              as String;
+      final usageReceipt = (await wire({
+        'type': 'invocation_attribution',
+        'target': quoteTarget,
+        'invocation_id': usageId,
+      }, scope: selectedScope))['receipt'];
+      expect(usageReceipt['run_id'], quoteRun);
+      expect(usageReceipt['state'], 'committed');
+      final nativeFact = usageReceipt['usage'];
+      expect(
+        BigInt.parse(nativeFact['input_tokens']),
+        greaterThan(BigInt.zero),
+      );
+      expect(
+        BigInt.parse(nativeFact['output_tokens']),
+        greaterThan(BigInt.zero),
+      );
+      await tester.ensureVisible(find.text('模型调用用量'));
+      await tester.tap(find.text('模型调用用量'));
+      await until(
+        tester,
+        () => find.widgetWithText(TextButton, usageId).evaluate().isNotEmpty,
+        handle: host.handle,
+      );
+      final usageButton = find.widgetWithText(TextButton, usageId);
+      await tester.ensureVisible(usageButton);
+      await tester.tap(usageButton);
+      final usageLabel =
+          "输入 ${nativeFact['input_tokens']} tokens · 输出 ${nativeFact['output_tokens']} tokens";
+      await until(
+        tester,
+        () => find.textContaining(usageLabel).evaluate().isNotEmpty,
+        handle: host.handle,
+      );
       await File('${workspace.path}/alpha.txt').writeAsString('changed\n');
       await tester.ensureVisible(find.text('核对状态'));
       await tester.tap(find.text('核对状态'));
@@ -1236,6 +1304,7 @@ void main() {
         jsonEncode({
           'managedUiAcceptance': true,
           'actualOrderedQuote': true,
+          'displayedNativeUsageFact': nativeFact['fact_id'],
           'orderedQuoteApprovedPaths': approvedPaths.length,
           'actualWeights': true,
           'actualModel': true,

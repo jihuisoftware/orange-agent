@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'src/rust/api/host.dart' as api;
+import 'invocation_usage.dart';
 
 abstract interface class ThreadCommands {
   Future<String> locateThread(api.HostWorkspaceRef scope, String run);
@@ -113,7 +114,11 @@ abstract interface class RunControlCommands implements ThreadCommands {
 }
 
 mixin NativeThreadCommands
-    implements RunInputCommands, RunControlCommands, QuotationCommands {
+    implements
+        RunInputCommands,
+        RunControlCommands,
+        QuotationCommands,
+        InvocationUsageCommands {
   String get handle;
 
   Future<Map<String, dynamic>> _command(
@@ -142,6 +147,44 @@ mixin NativeThreadCommands
     }
     if (result['type'] != expected) throw const FormatException('Host 回执类型不匹配');
     return result;
+  }
+
+  @override
+  Future<InvocationPage> invocationPage(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    UsageCursor? cursor,
+  ) async {
+    final target = {'thread_id': thread, 'run_id': run};
+    final result = await _command(scope, {
+      'type': 'reconnect',
+      'target': target,
+      'limit': 24,
+      'cursor': cursor == null
+          ? null
+          : {
+              'target': target,
+              'after': cursor.after,
+              'through': cursor.through,
+            },
+    }, 'events');
+    return decodeInvocationPage(result['page'], thread, run, cursor);
+  }
+
+  @override
+  Future<InvocationUsage> invocationUsage(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
+  ) async {
+    final result = await _command(scope, {
+      'type': 'invocation_attribution',
+      'target': {'thread_id': thread, 'run_id': run},
+      'invocation_id': id,
+    }, 'invocation_attribution');
+    return decodeInvocationUsage(result, thread, run, id);
   }
 
   bool _target(dynamic row, String thread, String run) =>

@@ -8,6 +8,8 @@ import 'ordered_quote_dialog.dart';
 import 'run_input_panel.dart';
 import 'run_controls_panel.dart';
 import 'thread_commands.dart';
+import 'invocation_usage.dart';
+import 'invocation_usage_panel.dart';
 import 'run_checkpoint_panel.dart';
 import 'local_summary_panel.dart';
 import 'run_phase.dart';
@@ -612,6 +614,23 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                       await controller.load(controlId);
                     }
                   },
+                ),
+              if (run != null &&
+                  selectedScope != null &&
+                  selectedScope.workspaceId == run.workspaceId &&
+                  threadCommands is InvocationUsageCommands)
+                InvocationUsagePanel(
+                  key: ValueKey((
+                    'usage',
+                    controller,
+                    run.runId,
+                    selectedScope.workspaceId,
+                    selectedScope.permissionVersion,
+                    selectedScope.sessionToken,
+                  )),
+                  commands: threadCommands as InvocationUsageCommands,
+                  scope: selectedScope,
+                  run: run.runId,
                 ),
               if (run != null &&
                   selectedScope != null &&
