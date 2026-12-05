@@ -554,7 +554,10 @@ mod tests {
             assert!(action(&call, name, &digest(foreign).expect("other provider")).is_err());
             call.arguments["action"] = json!(native);
             assert!(action(&call, name, &pin).is_err());
-            call.arguments.as_object_mut().unwrap().remove("action");
+            call.arguments
+                .as_object_mut()
+                .expect("fixture action envelope")
+                .remove("action");
             call.arguments["repository_id"] = json!("017");
             assert!(action(&call, name, &pin).is_err());
             checked += 1;
