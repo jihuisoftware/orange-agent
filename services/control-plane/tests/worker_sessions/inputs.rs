@@ -205,6 +205,7 @@ async fn setup_input_for_customer(
     let fixture_budget = if std::env::var_os("ORANGE_CLOUD_DIRECTORY_TOOLS").is_some()
         || std::env::var_os("ORANGE_MODEL_CONNECTOR_FIXTURE").is_some()
         || std::env::var_os("ORANGE_MODEL_REPOSITORY_FIXTURE").is_some()
+        || std::env::var_os("ORANGE_MODEL_DOCUMENT_FIXTURE").is_some()
     {
         5000_i64
     } else {
