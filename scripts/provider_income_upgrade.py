@@ -43,7 +43,7 @@ def verify(sql, dsn, old_api, new_api, migrate, old_role, new_role, config):
         api(old,income_keys,404)
         migrate(new_api)
         current=int(sql("SELECT max(version) FROM _sqlx_migrations WHERE success"))
-        assert current==113 and sql(history)==before
+        assert current==114 and sql(history)==before
         sql(f"GRANT SELECT,INSERT,UPDATE ON public.provider_income_keys TO {new_role}")
         assert sql("SELECT has_table_privilege(session_user,'public.provider_income_keys','UPDATE')",old_role)=="f"
         with listening(new_api,dict(base,DATABASE_URL=dsn(new_role),ORANGE_SERVICE_SCHEMA_MODE="verify"),"User API") as new:

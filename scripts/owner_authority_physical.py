@@ -1,5 +1,7 @@
 """Qualify an already-fenced owner on two physical PostgreSQL timelines on one host."""
 import json
+from pathlib import Path
+import sys
 import subprocess
 import time
 from urllib.parse import urlencode
@@ -38,6 +40,22 @@ def promote(root, pg, original, env, original_sql, release_job, binary):
         GRANT USAGE,CREATE ON SCHEMA public TO {account};
         GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {account};
         GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO {account};""")
+    key_view=original_sql("SELECT to_regclass('public.personal_key_recovery_facts') IS NOT NULL")=="t"
+    if key_view:
+        original_sql("""CREATE ROLE key_snapshot_reader LOGIN;
+                     GRANT SELECT ON public.personal_key_recovery_facts TO key_snapshot_reader;
+                     GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO key_snapshot_reader;""")
+        assert original_sql("SELECT has_table_privilege(session_user,'public.provider_income_keys','SELECT') OR has_table_privilege(session_user,'public.personal_automation_keys','SELECT')","key_snapshot_reader")=="f"
+        original_sql("INSERT INTO public.provider_income_keys(user_id,key_id,owner_id,revoked_unix) VALUES('author','10000000-0000-4000-8000-000000000002','buyer',1)")
+        operator=Path(__file__).resolve().parents[1]/"distribution/platform/reconcile-wallets.py"
+        def witness(sock,*mode,expected=0):
+            result=command([sys.executable,"-I",operator,"--socket-dir",sock,"--database","postgres","--user","key_snapshot_reader",*mode])
+            assert result.returncode==expected,(result.returncode,result.stderr)
+            return json.loads(result.stdout)
+        reference=root/"source-key-witness.json"
+        captured=witness(root,"--capture-personal-key-witness")
+        assert captured["format"]=="orange-postgres-personal-key-witness.v1"
+        reference.write_text(json.dumps(captured))
     try:
         command([pg/"pg_basebackup","-D",replica,"-X","stream","-R","--checkpoint=fast"],check=True,timeout=120)
         command([pg/"pg_ctl","-D",replica,"-w","-l",root/"replica.log","-o",
@@ -60,6 +78,9 @@ def promote(root, pg, original, env, original_sql, release_job, binary):
         original_sql("UPDATE wallets SET gift=gift+1 WHERE owner_id='buyer'",refuse="25006")
         assert sql("SELECT pg_promote(true,20)")=="t" and sql("SELECT pg_is_in_recovery()")=="f"
         assert json.loads(sql(facts))==expected
+        if key_view:
+            baseline=witness(socket,"--compare-personal-key-witness",reference)
+            assert baseline["same_database"] and baseline["reached_source_lsn"] and baseline["changed_tables"]==[]
         def admit(hold):
             return f"""BEGIN; ALTER ROLE {account} LOGIN;
                 SELECT orange_authority.activate('buyer',2,'{hold}','us',3,'{account}',repeat('d',64)); COMMIT;"""
@@ -95,11 +116,18 @@ def promote(root, pg, original, env, original_sql, release_job, binary):
             assert json.loads(sql(facts))==current
         if binary:assert current["gift"]==expected["gift"] and current["held"]==expected["held"]
         assert json.loads(original_sql(facts))==expected
+        if key_view:
+            # Move only account state, with exactly the same key records. This must invalidate the witness.
+            sql("UPDATE users SET active=false WHERE user_id='author'",account)
+            changed=witness(socket,"--compare-personal-key-witness",reference,expected=2)
+            assert changed["changed_tables"]==["personal_key_recovery_facts"]
+            after=witness(socket,"--capture-personal-key-witness")
+            assert after["tables"]["personal_key_recovery_facts"]["rows"]==captured["tables"]["personal_key_recovery_facts"]["rows"]
         sql("CHECKPOINT")
         prior=int(original_sql("SELECT timeline_id FROM pg_control_checkpoint()"))
         next_timeline=int(sql("SELECT timeline_id FROM pg_control_checkpoint()"))
         assert next_timeline>prior
-        return dict(provider_key_state_verified=has_income,source_lsn=fence,timelines=[prior,next_timeline],old_storage_read_only=True,wrong_hold_rolled_back_login=True,
+        return dict(credential_witness_equal_count_change_refused=key_view,provider_key_state_verified=has_income,source_lsn=fence,timelines=[prior,next_timeline],old_storage_read_only=True,wrong_hold_rolled_back_login=True,
                     epochs=[2,3],prior_job_origin=1,revocation_preserved=True,fresh_http_job_deduplicated=bool(binary),cross_job_cancel_key_rejected=bool(binary),physical_hosts=1)
     finally:
         if (replica/"postmaster.pid").exists():

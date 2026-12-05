@@ -34,7 +34,16 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 LSN = re.compile(r"[0-9A-F]{1,8}/[0-9A-F]{1,8}")
 
 
-def capture(psql, env):
+KEY_FORMAT = "orange-postgres-personal-key-witness.v1"
+def relations(domain):
+    if domain == FORMAT:
+        return TABLES
+    if domain == KEY_FORMAT:
+        return {"personal_key_recovery_facts":"registry COLLATE \"C\",identity_digest COLLATE \"C\""}
+    raise ValueError("Unknown witness format")
+
+
+def capture(psql, env, domain=FORMAT):
     # Row bodies are hashed inside PostgreSQL. FETCH_COUNT bounds the psql cursor,
     # and Python retains only one SHA-256 per table in the release witness.
     with tempfile.TemporaryFile(mode="w+") as statements:
@@ -47,7 +56,7 @@ def capture(psql, env):
                 'database',current_database(),'database_oid',(SELECT oid::text FROM pg_database WHERE datname=current_database()),
                 'wal_position',CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn() ELSE pg_current_wal_flush_lsn() END);
             """)
-        for table, key in TABLES.items():
+        for table, key in relations(domain).items():
             statements.write(f"\nSELECT encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM public.{table} t ORDER BY {key};\n")
             statements.write(f"\\echo end-{table}\n")
         statements.write("COMMIT;\n")
@@ -57,8 +66,8 @@ def capture(psql, env):
             try:
                 origin = json.loads(proc.stdout.readline())
                 metrics = {}
-                for table in TABLES:
-                    digest = hashlib.sha256((FORMAT + "\0" + table + "\0").encode())
+                for table in relations(domain):
+                    digest = hashlib.sha256((domain + "\0" + table + "\0").encode())
                     count = 0
                     for line in proc.stdout:
                         value = line.rstrip("\n")
@@ -76,11 +85,11 @@ def capture(psql, env):
             finally:
                 if proc.poll() is None:
                     proc.kill()
-    return validate({"format": FORMAT, "origin": origin, "tables": metrics})
+    return validate({"format": domain, "origin": origin, "tables": metrics},domain)
 
 
-def validate(value):
-    if not isinstance(value, dict) or set(value) != {"format","origin","tables"} or value["format"] != FORMAT:
+def validate(value,domain=FORMAT):
+    if not isinstance(value, dict) or set(value) != {"format","origin","tables"} or value["format"] != domain:
         raise ValueError("Unsupported merchant witness")
     origin = value["origin"]
     if not isinstance(origin,dict) or set(origin) != {"system_id","database","database_oid","wal_position"}:
@@ -90,7 +99,7 @@ def validate(value):
     if not all(re.fullmatch(r"[1-9][0-9]{0,19}",origin[k]) for k in ("system_id","database_oid")):
         raise ValueError("Invalid PostgreSQL system or database identity")
     tables = value["tables"]
-    if not isinstance(tables,dict) or set(tables) != set(TABLES):
+    if not isinstance(tables,dict) or set(tables) != set(relations(domain)):
         raise ValueError("Incomplete merchant witness table set")
     for summary in tables.values():
         if (not isinstance(summary,dict) or set(summary) != {"rows","sha256"} or type(summary["rows"]) is not int
@@ -106,7 +115,7 @@ def unique_fields(pairs):
     return result
 
 
-def run(psql, env, reference):
+def run(psql, env, reference, domain=FORMAT):
     expected = None
     if reference is not None:
         descriptor = os.open(reference, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
@@ -116,8 +125,8 @@ def run(psql, env, reference):
             data = source.read(65537)
         if len(data) > 65536:
             raise ValueError("Oversized merchant witness")
-        expected = validate(json.loads(data,object_pairs_hook=unique_fields))
-    actual = capture(psql,env)
+        expected = validate(json.loads(data,object_pairs_hook=unique_fields),domain)
+    actual = capture(psql,env,domain)
     if expected is None:
         print(json.dumps(actual,sort_keys=True))
         return 0
@@ -127,7 +136,7 @@ def run(psql, env, reference):
     prior, current = expected["origin"], actual["origin"]
     same = all(prior[k] == current[k] for k in ("system_id","database_oid","database"))
     reached = wal(current["wal_position"]) >= wal(prior["wal_position"])
-    differences = [table for table in TABLES if expected["tables"][table] != actual["tables"][table]]
-    print(json.dumps({"format":FORMAT,"same_database":same,"reached_source_lsn":reached,
-                      "checked_tables":len(TABLES),"changed_tables":differences},sort_keys=True))
+    differences = [table for table in relations(domain) if expected["tables"][table] != actual["tables"][table]]
+    print(json.dumps({"format":domain,"same_database":same,"reached_source_lsn":reached,
+                      "checked_tables":len(relations(domain)),"changed_tables":differences},sort_keys=True))
     return 0 if same and reached and not differences else 2

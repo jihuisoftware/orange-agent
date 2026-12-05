@@ -56,3 +56,5 @@ For model registration and activation on the development platform, follow `docs/
 使用 `platform-role.py` 和部署角色清单可启动解包后的服务，并为各角色生成 systemd 用户单元。[角色配置与启动命令](docs/operations/development-role-stack.md)
 
 由单独账户执行安装迁移时，可在用户服务、独立 Worker 网关、云 Host 网关的角色配置中设置 `"schema_mode": "verify"`。监听进程将逐条核对迁移记录，应用账户只需读取迁移历史。[角色配置与启动命令](docs/operations/development-role-stack.md)
+
+迁移 114 增加个人只读密钥的接管核验。隔离源端写入后，以专用恢复读账号运行 `reconcile-wallets.py --socket-dir <目录> --database <库名> --user <读账号> --capture-personal-key-witness` 并保留输出。在目标物理库用相同连接选项和 `--compare-personal-key-witness <源文件>` 比对。此账号只需要读取 `public.personal_key_recovery_facts` 及执行 `pg_catalog.pg_control_system()`。见证覆盖钱包、预算与供给收益密钥的身份、登记与撤销状态、有效期及其所属用户与账户的状态。标准输出包括库身份、WAL 位置、行数和摘要。差异退出码为 2，无法读取或见证类型错误为 1。发生差异时保持目标写入隔离，核对原始撤权记录和复制历史后重新取证。
