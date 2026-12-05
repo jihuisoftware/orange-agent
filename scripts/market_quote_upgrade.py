@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
+import sys
 import subprocess
 import uuid
 
@@ -11,7 +13,24 @@ from owner_route_http_fixture import request
 from platform_package_smoke import listening
 
 
-def verify(sql, root, dsn, old_api, new_api, migrate, writer, successor, config):
+def packaged_user_api(api, root, url, identity, objects):
+    bundle = api.parent.parent
+    assert api == bundle / "bin/orange-user-api"
+    launcher = bundle / "platform-role.py"
+    secret = root / "role-database-url"
+    secret.touch(mode=0o600, exist_ok=False)
+    secret.write_text(url)
+    with socket.socket() as public, socket.socket() as metrics:
+        public.bind(("127.0.0.1", 0))
+        metrics.bind(("127.0.0.1", 0))
+        role = dict(bind=f"127.0.0.1:{public.getsockname()[1]}", metrics_bind=f"127.0.0.1:{metrics.getsockname()[1]}",
+                    artifact_root=str(objects), database_url_file=secret.name, identity_file=str(identity), schema_mode="verify")
+        deployment = root / "market-roles.json"
+        deployment.write_text(json.dumps(dict(version=1, environment="development", roles={"user-api":role})))
+    return listening(sys.executable, {"PATH":os.defpath}, "User API", "-I", launcher, "run", deployment, "user-api")
+
+
+def verify(sql, root, dsn, old_api, new_api, migrate, writer, successor, config, *, packaged=False):
     history = "SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE success AND version<=110 ORDER BY version"
     versions = "SELECT max(version) FROM _sqlx_migrations WHERE success"
     original = sql(history)
@@ -91,7 +110,8 @@ def verify(sql, root, dsn, old_api, new_api, migrate, writer, successor, config)
         sql("INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time) VALUES(112,'future fixture',true,decode(repeat('00',48),'hex'),0)")
         refuse_start("STARTUP_MIGRATION_FAILED")
         sql("DELETE FROM _sqlx_migrations WHERE version=112")
-        with listening(new_api, new_env, "User API") as new:
+        service = packaged_user_api(new_api, root, dsn(writer), config, new_objects) if packaged else listening(new_api, new_env, "User API")
+        with service as new:
             assert call(new, budgets, 200, budget_request, "rolling-budget") == receipt
             assert call(old, budgets, 200, budget_request, "rolling-budget") == receipt
             sql("SELECT orange_authority.hold('buyer',0,repeat('a',64))")
@@ -113,7 +133,7 @@ def verify(sql, root, dsn, old_api, new_api, migrate, writer, successor, config)
         migrate(new_api)
         assert sql(versions) == "111" and sql(history) == original and sql(counts) == snapshot
     return dict(previous_schema=110, current_schema=111, migration_sha384=checksum, prior_checksums_retained=110,
-                same_budget_receipt_on_both_versions=True, overlapping_old_process=True, old_quote_http=404,
+                same_budget_receipt_on_both_versions=True, overlapping_old_process=True, packaged_launcher=packaged, old_quote_http=404,
                 stale_quote_http=412, old_writer_http=503, revoked_session_http=401, new_quotes=0, new_holds=0,
                 repeat_migration_stable=True, listener_has_schema_create=False, listener_can_update_migrations=False,
                 refused_schema_states=["missing", "bad_checksum", "unsuccessful", "unexpected_future"], refused_unknown_mode=True)
