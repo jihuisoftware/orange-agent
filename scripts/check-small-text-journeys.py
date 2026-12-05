@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.12
 """Two reciprocal CPU text orders, including team budget, source removal, purchase and approved refund."""
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -27,11 +28,12 @@ def main():
     env.update(ORANGE_TEXT_JOURNEY_TEST="1",ORANGE_PRICED_WORKER_TESTS="1",CARGO_NET_OFFLINE="true",
                ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_OIDC_CONFIG_FILE=str(private/"identity/admin-config.json"),
                ORANGE_TEST_MODEL_RUNTIME_ROOT=str(private/"model-runtime"))
-    with database(private/"database-url","orange_text_journeys_") as (_,url):
+    with ExitStack() as resources:
         model=json.loads((ROOT/"config/local-model.lock.json").read_bytes())["model"]
         if model["sha256"]!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db":
             raise ValueError("Only the approved 0.5B text fixture may run")
         with weight_slot(private/"model-runtime"/(model["sha256"]+".gguf"),model):
+            _,url=resources.enter_context(database(private/"database-url","orange_text_journeys_"))
             result=subprocess.run([sys.executable,"scripts/check-real-worker.py"],cwd=ROOT,env=dict(env,ORANGE_TEST_DATABASE_URL=url),
                                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1500)
         print(result.stdout,flush=True)

@@ -161,7 +161,7 @@ def main():
                 probe=subprocess.run([sys.executable,"scripts/check-small-text-journeys.py","--environment",private,
                     "--income-sdks",cfg,"--user-api",target/"debug/orange-user-api"],cwd=ROOT,env=env,text=True,
                     stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=2400)
-                print(probe.stdout,flush=True)
+                print(probe.stdout,end="",flush=True)
                 if probe.returncode==77:raise SystemExit(77)
                 probe.check_returncode()
                 result,=[json.loads(line)["settled_sdk_earnings"] for line in probe.stdout.splitlines() if line.startswith('{"settled_sdk_earnings":')]
