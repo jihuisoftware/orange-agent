@@ -40,6 +40,7 @@ def service_files(repository,commit,readme,extra=()):
     put("distribution/platform/sql/replay-artifact-redactions.sql","sql/replay-artifact-redactions.sql")
     put("distribution/platform/sql/reconcile-wallets.sql","sql/reconcile-wallets.sql")
     put("distribution/platform/sql/reconcile-pending-jobs.sql","sql/reconcile-pending-jobs.sql")
+    put("distribution/platform/sql/worker-cutover.sql","sql/worker-cutover.sql")
     if readme:put(readme,"README.md")
     for source in names("distribution/platform/config"):put(source,"config/"+Path(source).name)
     for folder in ("contracts/openapi","contracts/json-schema","contracts/proto","services/control-plane/migrations"):

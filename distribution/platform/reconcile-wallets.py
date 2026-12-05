@@ -19,7 +19,10 @@ def main():
     connection.add_argument("--socket-dir",type=Path,help="Explicit private Unix socket directory owned by the current user")
     parser.add_argument("--database");parser.add_argument("--user");parser.add_argument("--port",type=int)
     parser.add_argument("--include-pending-jobs",action="store_true",help="Also reconcile open Job reservations in the same read-only snapshot")
+    parser.add_argument("--worker-cutover", action="store_true",
+                        help="Also check pending Jobs and whether the source Worker authority has drained before cutover")
     args = parser.parse_args()
+    check_jobs = args.include_pending_jobs or args.worker_cutover
     env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
     if args.socket_dir is not None:
         if (not hasattr(os,"getuid") or not all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}",v or "") for v in (args.database,args.user))
@@ -43,8 +46,10 @@ def main():
     psql = shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
     directory = Path(__file__).resolve().parent / "sql"
     queries = [(directory / "reconcile-wallets.sql").read_text()]
-    if args.include_pending_jobs:
+    if check_jobs:
         queries.append((directory / "reconcile-pending-jobs.sql").read_text())
+    if args.worker_cutover:
+        queries.append((directory / "worker-cutover.sql").read_text())
     batch = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + "\n".join(queries) + "\nCOMMIT;"
     result = subprocess.run([psql, "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-f", "-"],
                             input=batch, env=env, capture_output=True, text=True)
@@ -55,7 +60,7 @@ def main():
         raise ValueError("Unexpected reconciliation response")
     report = json.loads(lines[0])
     mismatched = bool(report["affected_owners"] or report["unbalanced_transactions"])
-    if args.include_pending_jobs:
+    if check_jobs:
         jobs = json.loads(lines[1])
         mismatch_fields = ("reservation_bucket_mismatches","budget_hold_mismatches", "quote_or_owner_mismatches", "submission_receipt_mismatches",
                            "missing_reservations", "reservation_posting_mismatches", "premature_terminal_postings")
@@ -63,6 +68,15 @@ def main():
             raise ValueError("Unexpected pending Job reconciliation response")
         report["pending_jobs"] = jobs
         mismatched |= any(jobs[k] for k in mismatch_fields)
+    if args.worker_cutover:
+        worker = json.loads(lines[2])
+        fields = {"live_sessions", "offered_attempts", "started_attempts", "unknown_attempts",
+                  "unrecognized_attempts", "unconfirmed_closures", "unconfirmed_rejections",
+                  "unexpired_input_download_grants"}
+        if set(worker) != fields or any(type(value) is not int or value < 0 for value in worker.values()):
+            raise ValueError("Unexpected Worker authority report")
+        report["worker_cutover"] = worker
+        mismatched |= any(worker.values())
     print(json.dumps(report,sort_keys=True))
     return 2 if mismatched else 0
 
