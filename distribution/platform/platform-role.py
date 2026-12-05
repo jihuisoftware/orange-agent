@@ -77,8 +77,13 @@ def plan(file):
                 if spec["placement"]=="user-api":keys.remove("database_url_file")
         if role in ("user-api","worker-gateway","cloud-host-gateway"):optional={"artifact_root","artifact_s3_config"}
         extras=optional|({"metrics_bind"} if role in API else set())
+        if role in ("user-api",*GATEWAYS) and "database_url_file" in keys:
+            extras.add("schema_mode")
         check(keys<=set(spec)<=keys|extras and len(optional&set(spec))<=1,"incomplete or conflicting role configuration")
         env={"ORANGE_ENV":"development","PATH":os.defpath}
+        if "schema_mode" in spec:
+            check(spec["schema_mode"] in ("apply","verify"),"invalid service schema mode")
+            env["ORANGE_SERVICE_SCHEMA_MODE"]=spec["schema_mode"]
         args=[]
         if "bind" in keys:
             addr=binding(spec["bind"])

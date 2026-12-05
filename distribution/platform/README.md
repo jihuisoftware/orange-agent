@@ -54,3 +54,5 @@ For model registration and activation on the development platform, follow `docs/
 解包后可用 `python3.12 scripts/estimate-region-capacity.py config/regional-capacity.example.json` 估算分区数据库连接、模型分发、日志、备份及主机预算。[容量工作表](docs/operations/regional-capacity.md)
 
 使用 `platform-role.py` 和部署角色清单可启动解包后的服务，并为各角色生成 systemd 用户单元。[角色配置与启动命令](docs/operations/development-role-stack.md)
+
+由单独账户执行安装迁移时，可在用户服务、独立 Worker 网关、云 Host 网关的角色配置中设置 `"schema_mode": "verify"`。监听进程将逐条核对迁移记录，应用账户只需读取迁移历史。[角色配置与启动命令](docs/operations/development-role-stack.md)
