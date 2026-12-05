@@ -7,8 +7,8 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 SDK=ROOT/"sdk"
-OPS={"wallet":"readAutomationWallet","budgets":"readAutomationBudgets","budgets/{root}/closure":"readAutomationBudgetClosure"}
-TYPES=["BudgetView","WalletView","PersonalBudgetList","BudgetClosureStatus","PersonalBudgetClosureView","ApiError"]
+OPS={"wallet":"readAutomationWallet","budgets":"readAutomationBudgets","budgets/{root}/closure":"readAutomationBudgetClosure","earnings":"readAutomationProviderEarnings"}
+TYPES=["BudgetView","WalletView","PersonalBudgetList","BudgetClosureStatus","PersonalBudgetClosureView","ProviderIncome","ProviderIncomeList","ApiError"]
 
 def shape(prop):
     if "$ref" in prop:
@@ -16,6 +16,7 @@ def shape(prop):
     if "enum" in prop:
         values=prop["enum"]
         if values==["active","closing","closed"]:return "status"
+        if values==["pending","review","available"]:return "income_state"
         if values==["cancelled"]:return "reason"
         raise ValueError(values)
     nullable=prop.get("oneOf",prop.get("anyOf"))
@@ -28,6 +29,7 @@ def shape(prop):
         if prop.get("pattern")=="^[A-Za-z0-9_.:-]+$" and prop["maxLength"]==128:return "id"
         if prop.get("pattern")=="^(0|[1-9][0-9]{0,18})$":
             return "money" if "microcredits" in prop.get("description","") else "count"
+        if prop.get("pattern")=="^(0|[1-9][0-9]*)$":return "timestamp"
         if prop=={"type":"string"}:return "text"
     raise ValueError(prop)
 
@@ -39,8 +41,8 @@ def spelling(kind,lang):
         inner=spelling(kind[2:],lang)
         return {"ts":"ReadonlyArray<"+inner+">","py":"list["+inner+"]","rs":"Vec<"+inner+">"}[lang]
     if kind in TYPES:return kind
-    if kind in ("status","reason") and lang!="rs":
-        items=["active","closing","closed"] if kind=="status" else ["cancelled"]
+    if kind in ("status","reason","income_state") and lang!="rs":
+        items={"status":["active","closing","closed"],"reason":["cancelled"],"income_state":["pending","review","available"]}[kind]
         return " | ".join(map(repr,items)) if lang=="ts" else "Literal["+ ", ".join(map(repr,items))+"]"
     return {"ts":"string","py":"str","rs":"String"}[lang]
 
@@ -49,7 +51,8 @@ def make():
     defs=json.loads((ROOT/"contracts/json-schema/account.schema.json").read_bytes())["$defs"]
     paths={"/api/v1/automation/account/"+p:api["paths"]["/api/v1/automation/account/"+p]["get"] for p in OPS}
     for path,op in paths.items():
-        assert op["operationId"]==OPS[path.split("account/")[1]] and op["security"]==[{"PersonalAutomationKey":[]}]
+        scheme="ProviderIncomeKey" if path.endswith("/earnings") else "PersonalAutomationKey"
+        assert op["operationId"]==OPS[path.split("account/")[1]] and op["security"]==[{scheme:[]}]
     schemas={n:defs[n] for n in TYPES}
     for name,schema in schemas.items():
         other=json.loads(json.dumps(api["components"]["schemas"][name]).replace("#/components/schemas/","#/$defs/"))
@@ -68,12 +71,12 @@ def make():
         for field,kind in fields.items():
             ts.append("  readonly "+field+": "+spelling(kind,"ts")+";")
             py.append("    "+field+": "+spelling(kind,"py"))
-            if kind.lstrip("?") in {"id","money","count","reason","status"}:
+            if kind.lstrip("?") in {"id","money","count","reason","status","income_state","timestamp"}:
                 fun=kind.replace("?","optional_")
                 rs.append('    #[serde(deserialize_with = "super::codec::'+fun+'")]')
             rs.append("    pub "+field+": "+spelling(kind,"rs")+",")
         ts.append("}");rs.append("}")
-    return {"contracts.lock.json":json.dumps(dict(version="0.2.0",operations=list(OPS.values()),contract_sha256=digest),indent=2)+"\n",
+    return {"contracts.lock.json":json.dumps(dict(version="0.3.0",operations=list(OPS.values()),contract_sha256=digest),indent=2)+"\n",
         "typescript/src/wire.ts":"\n".join(ts)+"\n","python/orange_agent_sdk/wire.py":"\n".join(py)+"\n","rust/src/wire.rs":"\n".join(rs)+"\n"}
 
 if __name__=="__main__":

@@ -78,6 +78,29 @@ pub struct PersonalBudgetClosureView {
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct ProviderIncome {
+    #[serde(deserialize_with = "super::codec::id")]
+    pub job_id: String,
+    #[serde(deserialize_with = "super::codec::money")]
+    pub units: String,
+    #[serde(deserialize_with = "super::codec::timestamp")]
+    pub eligible_unix: String,
+    #[serde(deserialize_with = "super::codec::income_state")]
+    pub state: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderIncomeList {
+    #[serde(deserialize_with = "super::codec::id")]
+    pub user_id: String,
+    #[serde(deserialize_with = "super::codec::id")]
+    pub owner_id: String,
+    pub data: Vec<ProviderIncome>,
+    #[serde(deserialize_with = "super::codec::optional_id")]
+    pub next_cursor: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApiError {
     pub code: String,
     pub message: String,

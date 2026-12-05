@@ -2,7 +2,8 @@
 mod codec;
 mod wire;
 pub use wire::{
-    BudgetClosureStatus, BudgetView, PersonalBudgetClosureView, PersonalBudgetList, WalletView,
+    BudgetClosureStatus, BudgetView, PersonalBudgetClosureView, PersonalBudgetList, ProviderIncome,
+    ProviderIncomeList, WalletView,
 };
 
 use reqwest::{
@@ -32,6 +33,7 @@ pub enum Error {
 pub struct AccountClient {
     origin: Url,
     authorization: HeaderValue,
+    earnings_key: bool,
     require_version: bool,
     http: Client,
 }
@@ -73,6 +75,7 @@ impl AccountClient {
         Ok(Self {
             origin,
             authorization,
+            earnings_key: token.starts_with("oe1."),
             require_version: false,
             http,
         })
@@ -89,6 +92,9 @@ impl AccountClient {
         url
     }
     async fn get<T: DeserializeOwned>(&self, url: Url) -> Result<T, Error> {
+        if self.earnings_key != (url.path() == "/api/v1/automation/account/earnings") {
+            return Err(Error::InvalidInput);
+        }
         let mut response = self
             .http
             .get(url)
@@ -159,22 +165,48 @@ impl AccountClient {
     pub async fn wallet(&self) -> Result<WalletView, Error> {
         self.get(self.endpoint("wallet")).await
     }
-    pub async fn budgets(
-        &self,
-        after: Option<&str>,
-        limit: u8,
-    ) -> Result<PersonalBudgetList, Error> {
+    fn page_url(&self, resource: &str, after: Option<&str>, limit: u8) -> Result<Url, Error> {
         if !(1..=100).contains(&limit) || after.is_some_and(|s| !codec::valid_id(s)) {
             return Err(Error::InvalidInput);
         }
-        let mut url = self.endpoint("budgets");
+        let mut url = self.endpoint(resource);
         url.query_pairs_mut()
             .append_pair("limit", &limit.to_string());
         if let Some(cursor) = after {
             url.query_pairs_mut().append_pair("after", cursor);
         }
+        Ok(url)
+    }
+    pub async fn budgets(
+        &self,
+        after: Option<&str>,
+        limit: u8,
+    ) -> Result<PersonalBudgetList, Error> {
+        let url = self.page_url("budgets", after, limit)?;
         let page: PersonalBudgetList = self.get(url).await?;
         if page.data.len() > usize::from(limit) {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(page)
+    }
+    /// Read settlements belonging to the supplier account behind an oe1 credential.
+    pub async fn earnings(
+        &self,
+        after: Option<&str>,
+        limit: u8,
+    ) -> Result<ProviderIncomeList, Error> {
+        let page: ProviderIncomeList = self.get(self.page_url("earnings", after, limit)?).await?;
+        let mut jobs = std::collections::HashSet::new();
+        if page.data.len() > usize::from(limit)
+            || page
+                .data
+                .iter()
+                .any(|row| after == Some(row.job_id.as_str()) || !jobs.insert(&row.job_id))
+            || page.next_cursor.as_ref().is_some_and(|next| {
+                page.data.len() != usize::from(limit)
+                    || page.data.last().map(|row| &row.job_id) != Some(next)
+            })
+        {
             return Err(Error::InvalidResponse);
         }
         Ok(page)

@@ -1,7 +1,7 @@
 import { wire } from './wire.js';
-import type { WalletView, PersonalBudgetList, PersonalBudgetClosureView, ApiError } from './wire.js';
+import type { WalletView, PersonalBudgetList, PersonalBudgetClosureView, ProviderIncomeList, ApiError } from './wire.js';
 
-export type { WalletView, BudgetView, PersonalBudgetList, BudgetClosureStatus, PersonalBudgetClosureView } from './wire.js';
+export type { WalletView, BudgetView, PersonalBudgetList, BudgetClosureStatus, PersonalBudgetClosureView, ProviderIncome, ProviderIncomeList } from './wire.js';
 export class InvalidResponse extends Error {}
 export class ApiFailure extends Error {
   constructor(readonly status: number, readonly code: string, readonly requestId: string) {
@@ -11,7 +11,7 @@ export class ApiFailure extends Error {
 
 const shapes: Readonly<Record<string, Readonly<Record<string,string>>>>=wire;
 const id=/^[A-Za-z0-9_.:-]{1,128}$/u;
-const bearer=/^oa1\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[0-9a-f]{64}$/u;
+const bearer=/^(?:oa1|oe1)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[0-9a-f]{64}$/u;
 const decimal=/^(0|[1-9][0-9]{0,18})$/u;
 const maxBytes=1024*1024;
 
@@ -27,6 +27,8 @@ function valid(kind:string,value:unknown):boolean {
   if(typeof value!=='string') return false;
   switch(kind){
     case 'id': return id.test(value);
+    case 'income_state': return ['pending','review','available'].includes(value);
+    case 'timestamp':
     case 'money': return decimal.test(value) && BigInt(value)<=9223372036854775807n;
     case 'count': return decimal.test(value);
     case 'status': return ['active','closing','closed'].includes(value);
@@ -79,6 +81,12 @@ async function body(response:Response):Promise<unknown> {
   return parse(text);
 }
 
+function pageQuery(after:string|undefined,limit:number):URLSearchParams {
+    if(!Number.isInteger(limit)||limit<1||limit>100||(after!==undefined && (typeof after!=='string'||!id.test(after)))) throw new TypeError('Invalid account pagination');
+    const query=new URLSearchParams({limit:String(limit)});if(after!==undefined) query.set('after',after);
+    return query;
+}
+
 export class AccountClient {
   readonly #origin:string;
   readonly #token:string;
@@ -95,6 +103,8 @@ export class AccountClient {
     this.#origin=address.origin;this.#token=token;
   }
   async #get<T>(path:string,schema:string,signal?:AbortSignal):Promise<T>{
+    if(this.#token.startsWith('oe1.') !== (path.split('?',1)[0]==='earnings'))
+      throw new TypeError('Wrong credential family for requested operation');
     const timeout=AbortSignal.timeout(15000);
     const response=await fetch(this.#origin+'/api/v1/automation/account/'+path,{
       method:'GET',redirect:'manual',credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',
@@ -121,10 +131,17 @@ export class AccountClient {
   wallet(signal?:AbortSignal):Promise<WalletView>{return this.#get('wallet','WalletView',signal);}
   async budgets(options:{after?:string,limit?:number,signal?:AbortSignal}={}):Promise<PersonalBudgetList>{
     const {after,limit=50,signal}=options;
-    if(!Number.isInteger(limit)||limit<1||limit>100||(after!==undefined && (typeof after!=='string'||!id.test(after)))) throw new TypeError('Invalid budget pagination');
-    const query=new URLSearchParams({limit:String(limit)});if(after!==undefined) query.set('after',after);
-    const page=await this.#get<PersonalBudgetList>('budgets?'+query,'PersonalBudgetList',signal);
+    const page=await this.#get<PersonalBudgetList>('budgets?'+pageQuery(after,limit),'PersonalBudgetList',signal);
     if(page.data.length>limit) throw new InvalidResponse('Budget page exceeded its requested size');
+    return page;
+  }
+  async earnings(options:{after?:string,limit?:number,signal?:AbortSignal}={}):Promise<ProviderIncomeList>{
+    const {after,limit=50,signal}=options;
+    const page=await this.#get<ProviderIncomeList>('earnings?'+pageQuery(after,limit),'ProviderIncomeList',signal);
+    const ids=page.data.map(row=>row.job_id);
+    if(ids.length>limit || (after!==undefined && ids.includes(after)) || new Set(ids).size!==ids.length ||
+       (page.next_cursor!==null && (ids.length!==limit || page.next_cursor!==ids.at(-1))))
+      throw new InvalidResponse('Invalid earnings page or continuation');
     return page;
   }
   async budgetClosure(root:string,signal?:AbortSignal):Promise<PersonalBudgetClosureView>{

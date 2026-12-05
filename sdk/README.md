@@ -1,12 +1,13 @@
 # 个人账户 SDK
 
-服务端仓库维护三个独立开发包。Rust 包名为 `orange-agent-sdk`，TypeScript 包名为 `@orange-agent/sdk`，Python 包名为 `orange-agent-sdk`，导入名为 `orange_agent_sdk`。当前版本为 0.2.0，使用服务端的个人自动化密钥。发行验收在本地生成并安装三个归档。
+服务端仓库维护三个独立开发包。Rust 包名为 `orange-agent-sdk`，TypeScript 包名为 `@orange-agent/sdk`，Python 包名为 `orange-agent-sdk`，导入名为 `orange_agent_sdk`。当前版本为 0.3.0，使用服务端的个人自动化密钥。发行验收在本地生成并安装三个归档。
 
 | 能力 | Rust | TypeScript | Python | 凭据范围 |
 |---|---|---|---|---|
 | 读取钱包余额 | `wallet().await` | `await wallet()` | `wallet()` | `wallet:read` |
 | 读取一页预算 | `budgets(after, limit).await` | `await budgets({after, limit})` | `budgets(after=cursor, limit=50)` | `budgets:read` |
 | 读取指定预算的关闭状态 | `budget_closure(root).await` | `await budgetClosure(root)` | `budget_closure(root)` | `budgets:read` |
+| 分页读取供给方结算明细 | `earnings(after, limit).await` | `await earnings({after, limit})` | `earnings(after=cursor, limit=50)` | `earnings:read` |
 
 客户端构造参数为 User API 的服务源地址和单一用途的密钥。远端地址使用 HTTPS，本机开发可使用 HTTP 回环 IP 地址。凭据仅发送到配置的源。每项调用处理一次请求，翻页时由调用方传回上一页的 `next_cursor`。末页返回 `null`。预算编号作为单个路径片段传递，`.` 与 `..` 会被拒绝。
 
@@ -26,3 +27,6 @@
 - Python 使用 `AccountClient(origin, token, require_version=True)`。
 
 旧客户端可以省略请求版本。已验证凭据后，服务端对未知或重复的版本请求返回 HTTP 406 和 `UNSUPPORTED_ACCOUNT_VERSION`。此约定覆盖个人自动化账户的三个只读操作。
+
+
+供给方使用 `oe1.` 开头的收益凭据创建 AccountClient，调用 earnings 读取本人作业的微积分、最早审核时间和状态。时间为 Unix 秒，金额与时间均以十进制字符串返回。继续查询时原样传回 `next_cursor`；收到 null 即为末页。钱包与预算使用原有的 `oa1.` 凭据。客户端在发出请求前核对凭据类型。服务端迁移 112 及以上包含收益端点。兼容模式仅处理版本标头，旧服务缺少收益端点时读取会失败。[收益密钥登记与撤销](../docs/identity/personal-automation-keys.md)

@@ -11,7 +11,8 @@ def main():
         raise ValueError("Expected the prior User API's SDK client fixture")
     cfg=json.loads(Path(configuration).read_bytes())
     payload=json.load(sys.stdin)
-    report=live(cfg["current"],payload,legacy_server=True)
+    negotiates=cfg["prior_version"]!="0.1.0"
+    report=live(cfg["current"],payload,legacy_server=not negotiates)
     # Only assertion outcomes are retained. Credentials stay in the test process.
     state="revoked" if payload["revoked"] else "authorized"
     dest=Path(configuration).parent/("legacy-"+state+".json")

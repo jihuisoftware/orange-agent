@@ -11,6 +11,7 @@ import threading
 
 ROOT=Path(__file__).resolve().parents[1]
 TOKEN="oa1.01234567-89ab-4cde-8012-3456789abcde."+"f"*64
+INCOME_TOKEN=TOKEN.replace("oa1.","oe1.",1)
 PREFIX="/api/v1/automation/account/"
 
 class Clients:
@@ -28,7 +29,7 @@ class Clients:
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.server.requests.append((self.path,self.headers.get("Authorization")==("Bearer "+TOKEN),self.headers.get("Cookie") is None))
+        self.server.requests.append((self.path,self.headers.get("Authorization")==("Bearer "+(INCOME_TOKEN if self.path.split("?")[0]==PREFIX+"earnings" else TOKEN)),self.headers.get("Cookie") is None))
         self.server.versions.append(self.headers.get_all("Orange-Account-Version",[]))
         status,kind,body,location=self.server.reply
         self.send_response(status)
@@ -59,7 +60,7 @@ def golden(commands):
     with peer() as (server,origin),peer() as (trap,destination):
         def exercise(name,response,expected,op="wallet",**kwargs):
             server.reply=(200,"application/json",payload(response) if not isinstance(response,bytes) else response,None)
-            result=clients.call(dict(origin=origin,token=TOKEN,op=op,**kwargs));assert result==expected,name;completed.append(name)
+            result=clients.call(dict(origin=origin,token=INCOME_TOKEN if op=="earnings" else TOKEN,op=op,**kwargs));assert result==expected,name;completed.append(name)
         exercise("exact_balances",wallet,{"value":wallet})
         exercise("strict_requires_ack",wallet,{"error":"response"},strict=True)
         for values,name in [(["1"],"version_one"),(["2"],"unknown_version"),(["1","1"],"duplicate_version"),(["1, 2"],"ambiguous_version")]:
@@ -87,6 +88,21 @@ def golden(commands):
             assert clients.call(dict(origin=bad,token=TOKEN,op="wallet"))=={"error":"input"}
         assert clients.call(dict(origin=origin,token="invalid",op="wallet"))=={"error":"input"}
         assert len(server.requests)==count
+        for token,op in ((TOKEN,"earnings"),(INCOME_TOKEN,"wallet"),(INCOME_TOKEN,"budgets"),(INCOME_TOKEN,"closure")):
+            assert clients.call(dict(origin=origin,token=token,op=op,root="b:1"))=={"error":"input"}
+        assert len(server.requests)==count
+        entry=dict(job_id="job:1",units="9007199254740993",eligible_unix="1800000000",state="pending")
+        income=dict(user_id=wallet["user_id"],owner_id=owner,data=[entry],next_cursor="job:1")
+        for state in ("pending","review","available"):
+            sample={**income,"data":[{**entry,"state":state}]}
+            exercise("income_"+state,sample,{"value":sample},"earnings",limit=1)
+        for label,field,bad in [("income_state","state","future"),("income_money","units",9007199254740993),
+                               ("income_overflow","units","9223372036854775808"),("income_time","eligible_unix","01"),
+                               ("income_time_overflow","eligible_unix","9223372036854775808")]:
+            exercise(label,{**income,"data":[{**entry,field:bad}]},{"error":"response"},"earnings",limit=1)
+        exercise("income_cursor_mismatch",{**income,"next_cursor":"job:2"},{"error":"response"},"earnings",limit=1)
+        exercise("income_duplicate",{**income,"data":[entry,entry]},{"error":"response"},"earnings",limit=2)
+        exercise("income_cursor_repeated",income,{"error":"response"},"earnings",after="job:1",limit=1)
         error_body={"code":"KEY_REVOKED","request_id":"r1","retry_class":"none","message":"fixture"}
         server.reply=(401,"application/json",payload(error_body),None)
         assert clients.call(dict(origin=origin,token=TOKEN,op="wallet"))=={"error":"api","status":401,"code":"KEY_REVOKED"}
@@ -96,7 +112,7 @@ def golden(commands):
             assert clients.call(dict(origin=origin,token=TOKEN,op="wallet"))=={"error":"api","status":307,"code":"REDIRECT_REFUSED"}
         assert not trap.requests and all(p.startswith(PREFIX) and bearer and cookieless for p,bearer,cookieless in server.requests)
         assert all(version==["1"] for version in server.versions)
-        return dict(legacy_read=True,strict_missing_rejected=True,duplicate_ack_rejected=True,all_outbound_versioned=True,packaged_languages=sorted(commands),wire_cases=completed,rejected_before_request=8,redirects_refused=2,foreign_requests=0)
+        return dict(legacy_read=True,strict_missing_rejected=True,duplicate_ack_rejected=True,all_outbound_versioned=True,packaged_languages=sorted(commands),wire_cases=completed,rejected_before_request=12,redirects_refused=2,foreign_requests=0)
 
 def live(commands,payload,*,legacy_server=False):
     clients=Clients(commands)
