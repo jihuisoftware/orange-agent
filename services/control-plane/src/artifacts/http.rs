@@ -111,7 +111,7 @@ pub fn build_router(
         .route("/api/v1/text-capacity", get(text_capacity))
         .route(
             "/api/v1/owners/{owner}/market-text-quotes",
-            post(owner_market_quote),
+            axum::routing::post(owner_market_quote),
         )
         .route("/api/v1/owners/{owner}/text-prices", get(owner_text_prices))
         .route(
