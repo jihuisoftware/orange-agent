@@ -35,3 +35,29 @@ FROM orange_authority.bindings WHERE owner_id=:'owner';
 用户会话通过 `GET /api/v1/owners/{owner}/write-authority` 查询个人账户或当前所属组织的逻辑归属。所有有效团队成员均可读取路由元数据，包括只读成员。该接口不返回数据库登录名、地址、凭证或运维证据摘要。会话撤销返回 401，退出组织后再次查询返回 404。客户端按十进制字符串保存代际和政策版本。
 
 `legacy` 表示该账户沿用单域部署。`fenced` 时应停止新写入，首次登记前的冻结记录暂时没有归属地区。已登记账户在冻结时仍保留上一次地区和政策版本。`active` 返回当前归属和代际。读到结果后写端仍可能切换，提交时仍须提供当前代际签发的有效报价。[查询契约](../../contracts/openapi/owner-authority.v1.json)
+
+## 公共推理的处理地区
+
+迁移 110 对已登记账户分别核对**用户同意的处理地区**和**可核验的实际接收方**。在账户冻结时写入下一版 `orange_authority.inference_policies`，记录归属地区、政策版本、部署环境、允许处理的地区集合以及用户同意见证的 SHA-256。每个版本只能写入一次。可用空集合明确关闭公共推理。没有对应政策的已登记账户也无法取得公共推理报价。原单域账户沿用已有报价和授权规则。
+
+可信操作方完成场地、经营主体及设备核验后，在 `orange_authority.processing_sites` 登记证据 UUID、节点、供应方账户、设备证书指纹、部署环境、处理地区、见证摘要和起止时间。公共 Worker 无权登记场地。网关通过 mTLS 领取控制会话后记录已检查地区路由的会话编号。旧网关会话需要重新连接支持该检查的网关。证据期限须同时覆盖计划截止时间和对应的设备证书有效期。
+
+服务端筛选文本容量、签发执行计划和接受新 Job 时检查当前政策。明确同意境外处理的账户可以选择获准地区的合格设备。签发后的报价固定原审核证据。在设备更换所有者、证书、地区或环境，或原证据失效后，原报价无法通过另一个审核记录恢复。用户 API 返回 HTTP 409 和 `INFERENCE_ROUTE_UNAVAILABLE`，客户端须重新选择获准接收方并报价。查询已经提交的 Job 可沿用原业务键。
+
+撤销设备审核时将原证据的 `revoked_at` 设为当前数据库时间。派单、启动授权、续租和新的输入读取都会重新检查。已交付的字节和已签发的对象 URL 仍须按原签发截止时间及存储侧策略处理。未经确认的执行保留占用，设备回收仍需受信清理回执。对象存储、平台工作区、日志和模型分发的驻留分别核验。
+
+```sql
+INSERT INTO orange_authority.inference_policies
+    (owner_id,home_domain,policy_version,environment,allowed_domains,consent_sha256)
+    VALUES (:'owner',:'home_domain',:'policy_version'::bigint,:'environment',
+            :'allowed_domains'::text[],:'consent_sha256');
+
+INSERT INTO orange_authority.processing_sites
+    (evidence_id,node_id,provider_owner_id,certificate_sha256,environment,processing_domain,
+     evidence_sha256,valid_from,valid_until)
+    VALUES (:'evidence_id'::uuid,:'node',:'supplier',:'certificate_sha256',:'environment',
+            :'processing_domain',:'site_sha256',:'valid_from'::timestamptz,:'valid_until'::timestamptz);
+
+UPDATE orange_authority.processing_sites SET revoked_at=clock_timestamp()
+ WHERE evidence_id=:'evidence_id'::uuid AND revoked_at IS NULL;
+```

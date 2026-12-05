@@ -139,11 +139,39 @@ async fn job_authority_mode(
     }
     Ok(row.try_get("execution_state")?)
 }
+async fn processing_route_live(
+    tx: &mut Tx<'_>,
+    s: &DeviceSession,
+    job: &str,
+) -> Result<bool, SessionError> {
+    // Historical schemas predate regional enrollment. If enrollment exists but its
+    // route verifier is missing, fail the query instead of treating the owner as legacy.
+    let enrolled_schema: bool =
+        sqlx::query_scalar("SELECT to_regnamespace('orange_authority') IS NOT NULL")
+            .fetch_one(&mut **tx)
+            .await?;
+    if !enrolled_schema {
+        return Ok(true);
+    }
+    let allowed: Option<bool> = sqlx::query_scalar(
+        "SELECT public.orange_inference_quote_live(quote_id,$2,$3) FROM jobs WHERE job_id=$1",
+    )
+    .bind(job)
+    .bind(&s.node_id)
+    .bind(&s.certificate_sha256)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(allowed == Some(true))
+}
 pub(crate) async fn eligible_plan(
     tx: &mut Tx<'_>,
     job: &str,
-    node: &str,
+    s: &DeviceSession,
 ) -> Result<sqlx::postgres::PgRow, SessionError> {
+    if !processing_route_live(tx, s, job).await? {
+        return Err(SessionError::Stale);
+    }
+    let node = &s.node_id;
     let row = sqlx::query("SELECT p.quote_id,p.target_node_id,p.execution_profile_id,p.request_projection_digest,p.input_artifact_ids,p.job_deadline,EXISTS(SELECT 1 FROM quote_metering qm WHERE qm.quote_id=j.quote_id) AS priced_text,j.root_budget_id,j.invocation_id,j.purpose,j.request_digest,r.model_version_id,r.model_sha256,r.execution_profile_digest,floor(extract(epoch FROM p.job_deadline))::bigint AS deadline FROM jobs j JOIN quotes q USING(quote_id) JOIN quote_execution_plans p USING(quote_id) JOIN reviewed_execution_profiles r USING(execution_profile_id) WHERE j.job_id=$1 AND p.target_node_id=$2 AND q.owner_id=j.owner_id AND q.root_budget_id=j.root_budget_id AND q.invocation_id=j.invocation_id AND q.max_amount=j.reserved AND p.request_projection_digest=q.projection_digest AND r.enabled AND registry_profile_current(r.execution_profile_id) AND NOT EXISTS(SELECT 1 FROM quote_metering qm JOIN text_prices tp ON tp.price_version=qm.price_version JOIN trusted_meter_profiles mp ON mp.profile_digest=qm.meter_profile_digest WHERE qm.quote_id=j.quote_id AND (NOT tp.enabled OR NOT mp.enabled OR qm.price_version<>q.price_version OR tp.execution_profile_id<>p.execution_profile_id OR tp.node_id<>p.target_node_id OR qm.provider_owner_id<>(SELECT owner_id FROM nodes WHERE node_id=p.target_node_id) OR mp.descriptor->>'execution_digest'<>r.execution_profile_digest)) AND p.job_deadline>clock_timestamp()+interval '1 second' FOR SHARE OF r")
         .bind(job).bind(node).fetch_optional(&mut **tx).await?.ok_or(SessionError::Stale)?;
     if row.try_get::<bool, _>("priced_text")? {
@@ -225,6 +253,18 @@ pub(super) async fn checked_assignment_inputs(
     }
 }
 impl WorkerSessionStore {
+    pub(crate) async fn confirm_processing_route(
+        &self,
+        s: &DeviceSession,
+        job: &str,
+    ) -> Result<(), SessionError> {
+        let mut tx = self.pool.begin().await?;
+        self.authorize_in(&mut tx, s).await?;
+        if !processing_route_live(&mut tx, s, job).await? {
+            return Err(SessionError::Stale);
+        }
+        finish(tx, s).await
+    }
     pub(crate) async fn next_execution(
         &self,
         s: &DeviceSession,
@@ -249,7 +289,8 @@ impl WorkerSessionStore {
                     .as_ref()
                     .is_some_and(|l| l.connection_epoch == s.connection_epoch as u64)
                 && a.node_policy_generation == generation as u64
-                && node_state == "online";
+                && node_state == "online"
+                && processing_route_live(&mut tx, s, row.try_get("job_id")?).await?;
             if state != "unknown"
                 && (!current || (state == "offered" && !row.try_get::<bool, _>("ack_live")?))
             {
@@ -270,7 +311,7 @@ impl WorkerSessionStore {
                 if job_authority(&mut tx, &job).await? != "queued" {
                     return Err(SessionError::Stale);
                 }
-                let plan = eligible_plan(&mut tx, &job, &s.node_id).await?;
+                let plan = eligible_plan(&mut tx, &job, s).await?;
                 let (_, audio) =
                     checked_assignment_inputs(&mut tx, s, &job, plan.try_get("purpose")?).await?;
                 if a.transcription_input != audio {
@@ -278,6 +319,7 @@ impl WorkerSessionStore {
                 }
                 sqlx::query("UPDATE worker_execution_attempts SET last_sent_at=clock_timestamp() WHERE attempt_id=$1").bind(row.try_get::<String,_>("attempt_id")?).execute(&mut *tx).await?;
                 finish(tx, s).await?;
+                self.confirm_processing_route(s, &job).await?;
                 return Ok(Some(a));
             }
             finish(tx, s).await?;
@@ -294,7 +336,7 @@ impl WorkerSessionStore {
         if job_authority(&mut tx, &job).await? != "queued" {
             return Err(SessionError::Stale);
         }
-        let plan = eligible_plan(&mut tx, &job, &s.node_id).await?;
+        let plan = eligible_plan(&mut tx, &job, s).await?;
         let (input, audio) =
             checked_assignment_inputs(&mut tx, s, &job, plan.try_get("purpose")?).await?;
         if input.is_some() && s.input_artifacts_version != 1 {
@@ -380,6 +422,7 @@ impl WorkerSessionStore {
                 reservation.as_deref(),
             );
         }
+        self.confirm_processing_route(s, &job).await?;
         Ok(Some(a))
     }
     pub(crate) async fn acknowledge_execution(
@@ -409,7 +452,7 @@ impl WorkerSessionStore {
             return Err(SessionError::Invalid);
         }
         let job_state = job_authority(&mut tx, &job).await?;
-        let plan = eligible_plan(&mut tx, &job, &s.node_id).await?;
+        let plan = eligible_plan(&mut tx, &job, s).await?;
         let (_, audio) =
             checked_assignment_inputs(&mut tx, s, &job, plan.try_get("purpose")?).await?;
         let row = sqlx::query("SELECT *,lease_expires_at>clock_timestamp() AS live,ack_deadline>clock_timestamp() AS ack_live FROM worker_execution_attempts WHERE command_id=$1 FOR UPDATE").persistent(false).bind(&ack.command_id).fetch_one(&mut *tx).await?;
@@ -556,6 +599,7 @@ impl WorkerSessionStore {
                 None
             });
         }
+        self.confirm_processing_route(s, &job).await?;
         Ok(Some(worker::server_frame::Body::Start(
             worker::StartGrant {
                 command_id: ack.command_id.clone(),

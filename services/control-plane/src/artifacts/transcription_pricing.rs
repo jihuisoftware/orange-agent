@@ -114,6 +114,15 @@ impl ArtifactStore {
         sqlx::query("SELECT root_budget_id FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 AND state='active' FOR SHARE")
             .bind(grant.try_get::<&str,_>("root_budget_id")?).bind(owner).fetch_optional(&mut *tx).await?.ok_or(ArtifactError::Forbidden)?;
         require_new_offer_identity(&mut tx, grant.try_get("observation_id")?).await?;
+        let allowed: bool = sqlx::query_scalar("SELECT public.orange_inference_candidate($1,$2)")
+            .bind(owner)
+            .bind(target.try_get::<&str, _>("node_id")?)
+            .fetch_one(&mut *tx)
+            .await?;
+        if !allowed {
+            authority::finish(tx, actor).await?;
+            return Ok(Vec::new());
+        }
         let rows = match price(&mut tx, &target, None).await? {
             Some(r) => vec![TranscriptionPrice {
                 price_version: r.try_get("price_version")?,

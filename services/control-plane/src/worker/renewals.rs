@@ -37,7 +37,7 @@ impl WorkerSessionStore {
         if execution::job_authority(&mut tx, &lease.job_id).await? != "running" {
             return Err(SessionError::Stale);
         }
-        let plan = execution::eligible_plan(&mut tx, &lease.job_id, &s.node_id).await?;
+        let plan = execution::eligible_plan(&mut tx, &lease.job_id, s).await?;
         let (text, audio) = execution::checked_assignment_inputs(
             &mut tx,
             s,
@@ -136,6 +136,7 @@ impl WorkerSessionStore {
         if !live || !continuous {
             return Err(SessionError::Stale);
         }
+        self.confirm_processing_route(s, &lease.job_id).await?;
         Ok(worker::ExecutionRenewalReply {
             request_id: r.request_id.clone(),
             sequence: r.sequence,

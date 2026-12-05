@@ -94,7 +94,7 @@ impl ArtifactStore {
             if !matches!(state.as_str(), "running" | "succeeded") {
                 return Err(ArtifactError::Forbidden);
             }
-            crate::worker::execution::eligible_plan(tx, &lease.job_id, &s.node_id)
+            crate::worker::execution::eligible_plan(tx, &lease.job_id, s)
                 .await
                 .map_err(|_| ArtifactError::Forbidden)?;
         }

@@ -99,6 +99,24 @@ fn price_view(row: &sqlx::postgres::PgRow) -> Result<TextPriceView, ArtifactErro
     })
 }
 
+async fn owner_price_in(
+    tx: &mut Tx<'_>,
+    owner: &str,
+    version: &str,
+    meter: &TrustedMeter,
+    placement: Option<&TextPlacement>,
+) -> Result<sqlx::postgres::PgRow, ArtifactError> {
+    let row = price_in(tx, version, meter, placement).await?;
+    let allowed: bool = sqlx::query_scalar("SELECT public.orange_inference_candidate($1,$2)")
+        .bind(owner)
+        .bind(row.try_get::<&str, _>("node_id")?)
+        .fetch_one(&mut **tx)
+        .await?;
+    if !allowed {
+        return Err(ArtifactError::InferenceRouteUnavailable);
+    }
+    Ok(row)
+}
 async fn confirm_placement(
     tx: &mut Tx<'_>,
     quote: &str,
@@ -153,13 +171,14 @@ impl ArtifactStore {
         let d = meter.descriptor();
         let versions: Vec<String> = sqlx::query_scalar(eligible_price_sql!(
             "SELECT p.price_version ",
-            " ORDER BY p.price_version LIMIT 100"
+            " AND public.orange_inference_candidate($6,n.node_id) ORDER BY p.price_version LIMIT 100"
         ))
         .bind(&d.profile_digest)
         .bind(serde_json::to_value(d).map_err(|_| ArtifactError::Invalid)?)
         .bind(&d.execution_digest)
         .bind(&d.model_sha256)
         .bind(&d.model_version)
+        .bind(&personal)
         .fetch_all(&mut *tx)
         .await?;
         let mut result = vec![];
@@ -214,7 +233,7 @@ impl ArtifactStore {
             let rows=sqlx::query(concat!("WITH eligible AS (",eligible_price_sql!(
                 "SELECT p.price_version,p.node_id,p.input_price,p.output_price,p.output_limit,p.fee_bps,m.profile_digest AS meter_profile_digest,r.model_version_id,n.region_id,
                  div($7::bigint*p.input_price::numeric+999,1000)+div($8::bigint*p.output_price::numeric+999,1000) AS estimate ",
-                " AND n.region_id=$6 AND c.node_id=n.node_id AND p.output_limit>=$8 AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
+                " AND n.region_id=$6 AND public.orange_inference_candidate($10,n.node_id) AND c.node_id=n.node_id AND p.output_limit>=$8 AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
                  AND EXISTS(SELECT 1 FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=p.execution_profile_id AND cpu.context_tokens>=$7+$8)
                  AND NOT EXISTS(SELECT 1 FROM worker_execution_attempts attempt WHERE attempt.node_id=n.node_id AND attempt.state IN ('offered','started','unknown'))
                  AND NOT EXISTS(SELECT 1 FROM quote_execution_plans qp JOIN jobs j USING(quote_id) WHERE qp.target_node_id=n.node_id
@@ -226,7 +245,7 @@ impl ArtifactStore {
              ) hist ON true WHERE e.estimate<=$9::bigint ORDER BY e.estimate,hist.success_rate DESC NULLS LAST,e.node_id,e.price_version LIMIT 32"))
                 .bind(&d.profile_digest).bind(serde_json::to_value(d).map_err(|_|ArtifactError::Invalid)?)
                 .bind(&d.execution_digest).bind(&d.model_sha256).bind(&d.model_version).bind(&query.region_id)
-                .bind(i64::from(query.estimated_input_units)).bind(i64::from(query.output_limit)).bind(query.max_amount.0.units())
+                .bind(i64::from(query.estimated_input_units)).bind(i64::from(query.output_limit)).bind(query.max_amount.0.units()).bind(&owner)
                 .fetch_all(&mut *tx).await?;
             for row in rows {
                 let price = price_view(&row)?;
@@ -430,7 +449,7 @@ impl ArtifactStore {
             authority::finish(tx, actor).await?;
             return Ok(view);
         }
-        price_in(&mut tx, &r.price_version, meter, placement).await?;
+        owner_price_in(&mut tx, owner, &r.price_version, meter, placement).await?;
         let root:Option<String>=sqlx::query_scalar("SELECT root_budget_id FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 AND state='active' FOR SHARE").bind(&r.root_budget_id).bind(owner).fetch_optional(&mut *tx).await?;
         if root.is_none() {
             return Err(ArtifactError::Forbidden);
@@ -467,7 +486,7 @@ impl ArtifactStore {
         crate::store::check_budget_actor(&mut tx, &actor.user, owner, &r.root_budget_id)
             .await
             .map_err(|_| ArtifactError::Forbidden)?;
-        let price = price_in(&mut tx, &r.price_version, meter, placement).await?;
+        let price = owner_price_in(&mut tx, owner, &r.price_version, meter, placement).await?;
         let root = sqlx::query(
             "SELECT * FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 FOR UPDATE",
         )

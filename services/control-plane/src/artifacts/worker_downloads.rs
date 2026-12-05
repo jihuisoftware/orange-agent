@@ -114,6 +114,10 @@ impl ArtifactReader {
         {
             return Err(ArtifactError::Expired);
         }
+        sessions
+            .confirm_processing_route(s, &lease.job_id)
+            .await
+            .map_err(|_| ArtifactError::Forbidden)?;
         Ok(worker::InputDownloadReply {
             protocol_version: 1,
             session_id: s.session_id.clone(),

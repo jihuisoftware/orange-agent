@@ -11,7 +11,15 @@ pub enum SessionError {
     #[error("connection authority is stale or expired")]
     Stale,
     #[error("database authority unavailable")]
-    Database(#[from] sqlx::Error),
+    Database(#[source] sqlx::Error),
+}
+impl From<sqlx::Error> for SessionError {
+    fn from(error: sqlx::Error) -> Self {
+        match error.as_database_error().and_then(|e| e.code()).as_deref() {
+            Some("OA070" | "OA074") => Self::Stale,
+            _ => Self::Database(error),
+        }
+    }
 }
 #[derive(Debug, Clone)]
 pub struct DeviceSession {
@@ -122,6 +130,17 @@ impl WorkerSessionStore {
             node_policy_generation: policy_generation as u64,
         };
         sqlx::query("UPDATE nodes SET state=CASE WHEN state='offline' THEN 'online' ELSE state END,version=version+1 WHERE node_id=$1").bind(node).execute(&mut *tx).await?;
+        // Mark the exact session claimed by a gateway that checks inference routes.
+        // Older gateways cannot inherit the mark by rotating the session row.
+        let routed: bool = sqlx::query_scalar(
+            "SELECT to_regprocedure('public.orange_inference_candidate(text,text)') IS NOT NULL",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if routed {
+            sqlx::query("UPDATE worker_sessions SET route_checked_session_id=session_id WHERE node_id=$1 AND session_id=$2")
+                .bind(node).bind(&session.session_id).execute(&mut *tx).await?;
+        }
         audit(&mut tx, &session, "session.claimed").await?;
         finish(tx, &session).await?;
         Ok(session)

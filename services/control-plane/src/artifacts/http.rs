@@ -521,6 +521,14 @@ impl From<ArtifactError> for Error {
             {
                 Self(StatusCode::CONFLICT, "PRICING_UNAVAILABLE")
             }
+            ArtifactError::Database(ref e)
+                if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA074") =>
+            {
+                Self(StatusCode::CONFLICT, "INFERENCE_ROUTE_UNAVAILABLE")
+            }
+            ArtifactError::InferenceRouteUnavailable => {
+                Self(StatusCode::CONFLICT, "INFERENCE_ROUTE_UNAVAILABLE")
+            }
             ArtifactError::PricingUnavailable => {
                 Self(StatusCode::SERVICE_UNAVAILABLE, "PRICING_UNAVAILABLE")
             }
@@ -565,7 +573,10 @@ impl IntoResponse for Error {
                     "OPEN_JOB_LIMIT" | "UPLOAD_ADMISSION_LIMIT" | "UPLOAD_INTENT_RATE"
                 ) {
                     "backoff"
-                } else if self.1 == "QUOTE_AUTHORITY_CHANGED" {
+                } else if matches!(
+                    self.1,
+                    "QUOTE_AUTHORITY_CHANGED" | "INFERENCE_ROUTE_UNAVAILABLE"
+                ) {
                     "requote"
                 } else if self.0 == StatusCode::UNAUTHORIZED {
                     "after_reauth"
@@ -925,6 +936,9 @@ async fn submit_job(
                 if e.as_database_error().and_then(|v| v.code()).as_deref() == Some("OA105") =>
             {
                 Error(StatusCode::CONFLICT, "PROVIDER_MINIMUM_RATE")
+            }
+            crate::store::StoreError::InferenceRouteUnavailable => {
+                Error(StatusCode::CONFLICT, "INFERENCE_ROUTE_UNAVAILABLE")
             }
             crate::store::StoreError::QuoteAuthorityChanged => {
                 Error(StatusCode::CONFLICT, "QUOTE_AUTHORITY_CHANGED")

@@ -88,6 +88,8 @@ pub enum ArtifactError {
     UploadIntentRate,
     #[error("original placement ceiling exceeded")]
     PlacementCeilingExceeded,
+    #[error("inference recipient route is unavailable")]
+    InferenceRouteUnavailable,
     #[error("approved pricing or trusted metering is unavailable")]
     PricingUnavailable,
     #[error("artifact content or version failed integrity validation")]

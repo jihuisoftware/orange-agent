@@ -26,6 +26,7 @@ pub enum StoreError {
     SpendingPaused,
     AuthorityUnavailable,
     QuoteAuthorityChanged,
+    InferenceRouteUnavailable,
     BudgetClosing,
     OpenJobLimit,
     PeriodBudget,
@@ -70,6 +71,7 @@ impl From<sqlx::Error> for StoreError {
             Some("OA031") => Self::SpendingPaused,
             Some("OA070") => Self::AuthorityUnavailable,
             Some("OA072") => Self::QuoteAuthorityChanged,
+            Some("OA074") => Self::InferenceRouteUnavailable,
             _ => Self::Database(e),
         }
     }

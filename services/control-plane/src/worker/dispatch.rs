@@ -57,10 +57,10 @@ pub(super) async fn next_candidate(
     session: &DeviceSession,
 ) -> Result<Option<(String, Option<String>)>, SessionError> {
     // Historical live sessions may still be serving the schema predating retries or quotas.
-    let (has_quota, has_retry, has_subject): (bool, bool, bool) = sqlx::query_as(
+    let (has_quota, has_retry, has_subject, has_authority): (bool, bool, bool, bool) = sqlx::query_as(
         "SELECT to_regclass('worker_dispatch_owners') IS NOT NULL,
                 to_regclass('worker_ready_prestart_retries') IS NOT NULL,
-                to_regclass('worker_dispatch_subjects') IS NOT NULL",
+                to_regclass('worker_dispatch_subjects') IS NOT NULL, to_regnamespace('orange_authority') IS NOT NULL",
     )
     .fetch_one(&mut **tx)
     .await?;
@@ -99,6 +99,12 @@ pub(super) async fn next_candidate(
         statement.push(" OR (j.purpose<>'transcription' AND t.attempt_id IS NOT NULL)");
     }
     statement.push(')');
+    if has_authority {
+        statement.push(
+            " AND public.orange_inference_offer_candidate(j.quote_id,p.target_node_id,
+            (SELECT certificate_sha256 FROM worker_sessions WHERE node_id=p.target_node_id)) ",
+        );
+    }
     if has_quota {
         statement.push(CURRENT_BUYER);
         if has_subject {

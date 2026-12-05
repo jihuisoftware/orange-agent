@@ -570,7 +570,7 @@
             }
           },
           "409": {
-            "description": "PERIOD_BUDGET_EXCEEDED indicates the original UTC organization period has insufficient budget for this new reservation. The job, hold and new accounting events roll back. BUDGET_CLOSING rejects new reservations on a closing or closed root. QUOTE_AUTHORITY_CHANGED requires a new quote in the current writer generation. An accepted original Job retains its receipt.",
+            "description": "PERIOD_BUDGET_EXCEEDED indicates the original UTC organization period has insufficient budget for this new reservation. The job, hold and new accounting events roll back. BUDGET_CLOSING rejects new reservations on a closing or closed root. QUOTE_AUTHORITY_CHANGED requires a new quote in the current writer generation. An accepted original Job retains its receipt. INFERENCE_ROUTE_UNAVAILABLE means the original public inference recipient is no longer authorized by the owner policy or the pinned site evidence. The request commits no new job or hold.",
             "content": {
               "application/json": {
                 "schema": {

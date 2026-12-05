@@ -21,6 +21,9 @@ mod policy_cases;
 #[cfg(feature = "prestart-retry-tests")]
 #[path = "worker_sessions/prestart_retry.rs"]
 mod prestart_retry;
+#[cfg(feature = "processing-domain-tests")]
+#[path = "worker_sessions/processing_domains.rs"]
+mod processing_domains;
 #[path = "worker_sessions/receiver_cases.rs"]
 mod receiver_cases;
 #[cfg(all(unix, feature = "transcription-input-tests"))]

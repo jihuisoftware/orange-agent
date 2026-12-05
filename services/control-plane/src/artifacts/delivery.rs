@@ -142,7 +142,7 @@ impl ArtifactReader {
         {
             return Err(ArtifactError::Forbidden);
         }
-        crate::worker::execution::eligible_plan(tx, &lease.job_id, &s.node_id)
+        crate::worker::execution::eligible_plan(tx, &lease.job_id, s)
             .await
             .map_err(|_| ArtifactError::Forbidden)?;
         let row=sqlx::query("SELECT a.assignment,p.execution_profile_id FROM worker_execution_attempts a JOIN jobs j USING(job_id) JOIN quote_execution_plans p USING(quote_id) JOIN reviewed_execution_profiles r USING(execution_profile_id) WHERE a.attempt_id=$1 AND r.enabled AND p.job_deadline>clock_timestamp() FOR SHARE OF r").bind(&lease.attempt_id).fetch_optional(&mut **tx).await?.ok_or(ArtifactError::Forbidden)?;

@@ -20,7 +20,7 @@ HOLD = "a"*64
 ACTIVATE = "b"*64
 
 
-def exercise(root, pg, previous, binaries, physical, user_config):
+def exercise(root, pg, previous, binaries, physical, user_config, inference, mtls, model_runtime):
     data = root/"data"
     env = dict(PATH=str(pg)+os.pathsep+os.defpath,LC_ALL="C",PGHOST=str(root),PGPORT="5432",
                PGUSER=ADMIN,PGDATABASE="postgres",PGCONNECT_TIMEOUT="4")
@@ -82,7 +82,10 @@ def exercise(root, pg, previous, binaries, physical, user_config):
             migration_sha384=hashlib.sha384((ROOT/"services/control-plane/migrations"/TARGET).read_bytes()).hexdigest()
             assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=108 AND success")==migration_sha384
             assert sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE version<=107 AND success ORDER BY version")==before
-        else:sql("BEGIN;\n"+(ROOT/"services/control-plane/migrations"/TARGET).read_text()+"\nCOMMIT;")
+        else:
+            for migration in migrations:
+                if migration.name==TARGET or inference and migration.name>TARGET:
+                    sql("BEGIN;\n"+migration.read_text()+"\nCOMMIT;")
         sql(f"""GRANT USAGE,CREATE ON SCHEMA public TO {OLD},{NEW};
             GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {OLD},{NEW},authority_foreign;
             GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO {OLD},{NEW},authority_foreign;""")
@@ -219,6 +222,53 @@ def exercise(root, pg, previous, binaries, physical, user_config):
             for name in ("orange-user-api","orange-api"):
                 with (binaries/name).open("rb") as reader:
                     report["current_programs"][name]=hashlib.file_digest(reader,"sha256").hexdigest()
+        if inference:
+            if binaries:
+                expected=hashlib.sha384((ROOT/"services/control-plane/migrations/0110_inference_processing_domains.sql").read_bytes()).hexdigest()
+                assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=110 AND success")==expected
+            from inference_processing_domain_fixture import verify
+            def revoke_during_read(check, withdraw):
+                signal=start("SELECT pg_advisory_lock(903); SELECT pg_sleep(120);",ADMIN,"inference_signal")
+                children.append(signal)
+                wait_for("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='inference_signal' AND wait_event='PgSleep')")
+                reader=start("BEGIN; "+check+"; SELECT pg_advisory_xact_lock(903); COMMIT;",OLD,"inference_reader")
+                children.append(reader)
+                wait_for("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='inference_reader' AND wait_event_type='Lock')")
+                withdrawal=start(withdraw+";",ADMIN,"inference_withdraw")
+                children.append(withdrawal)
+                wait_for("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name='inference_withdraw' AND wait_event_type='Lock')")
+                sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='inference_signal'")
+                assert wait_process(reader).splitlines()[0]=="t"
+                wait_process(withdrawal)
+            report["inference_processing_domains"]=verify(sql,OLD,revoke_during_read)
+            if user_config:
+                from inference_processing_domain_fixture import verify_authenticated_submission
+                report["routed_user_api"]=verify_authenticated_submission(sql,OLD,binaries/"orange-user-api",dsn,user_config,root)
+            if mtls:
+                import sys
+                worker_env={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","PG"))}
+                worker_env.update(ORANGE_TEST_DATABASE_URL=dsn(ADMIN),ORANGE_INFERENCE_WRITER_DATABASE_URL=dsn(OLD),
+                                  ORANGE_INFERENCE_DOMAIN_TEST="1",CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="1")
+                proc=subprocess.run([sys.executable,ROOT/"scripts/check-worker-session.py"],cwd=ROOT,env=worker_env,check=False,
+                                    text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=1800)
+                print(proc.stdout,flush=True);proc.check_returncode()
+                assert "processing_domains::reviewed_recipient_is_rechecked_before_original_or_duplicate_start_grant ... ok" in proc.stdout
+                report["mtls_start_and_replay_refused"]=True
+        if model_runtime:
+            import sys
+            from local_test_model_memory import weight_slot
+            model=json.loads((ROOT/"config/local-model.lock.json").read_bytes())["model"]
+            assert model["sha256"]=="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+            weight=model_runtime/(model["sha256"]+".gguf")
+            native={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","PG","STRIPE_"))}
+            native.update(ORANGE_TEST_DATABASE_URL=dsn(ADMIN),ORANGE_INFERENCE_WRITER_DATABASE_URL=dsn(OLD),ORANGE_INFERENCE_PRICING_TEST="1",
+                          ORANGE_TEST_MODEL_RUNTIME_ROOT=str(model_runtime),ORANGE_TEST_USER_CONFIG_FILE=str(user_config),CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="1")
+            with weight_slot(weight,model):
+                case=subprocess.run([sys.executable,ROOT/"scripts/check-real-worker.py"],cwd=ROOT,env=native,text=True,
+                        stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=1800)
+            print(case.stdout,flush=True);case.check_returncode()
+            assert "authenticated_capacity_and_metered_quote_require_the_same_approved_site ... ok" in case.stdout
+            report["real_metered_quote_model_sha256"]=model["sha256"]
         if user_config:
             route_sha=hashlib.sha384((ROOT/"services/control-plane/migrations/0109_owner_route_discovery.sql").read_bytes()).hexdigest()
             assert sql("SELECT encode(checksum,'hex') FROM _sqlx_migrations WHERE version=109 AND success")==route_sha
@@ -243,6 +293,9 @@ def exercise(root, pg, previous, binaries, physical, user_config):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--pg-bin",type=Path)
+    parser.add_argument("--inference-domains",action="store_true",help="Verify public recipient domain, site evidence and revocation barriers")
+    parser.add_argument("--pricing-model-runtime",type=Path,help="Verify public pricing with only the fixed 0.5B CPU model")
+    parser.add_argument("--inference-mtls",action="store_true",help="Also exercise before/after start withdrawal with an actual mTLS gateway and fixture Worker ACK")
     parser.add_argument("--physical",action="store_true",help="Also fence and promote a private physical standby")
     parser.add_argument("--prior-platform",type=Path)
     parser.add_argument("--prior-sha256")
@@ -251,6 +304,8 @@ if __name__=="__main__":
     args=parser.parse_args()
     if any((args.prior_platform,args.prior_sha256,args.bin_dir)) and not all((args.prior_platform,args.prior_sha256,args.bin_dir)):
         parser.error("Select all three prior archive, digest and current binary options")
+    if args.pricing_model_runtime and not args.user_config:parser.error("--pricing-model-runtime needs an installed binary and local user identity config")
+    if args.inference_mtls and not args.bin_dir:parser.error("--inference-mtls requires a native build with applied SQLx migrations")
     if args.user_config and not args.bin_dir:parser.error("--user-config requires a native User API build")
     with contextlib.ExitStack() as stack:
         root=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="oa-auth-",dir="/tmp"))).resolve()
@@ -259,4 +314,4 @@ if __name__=="__main__":
             from verified_platform_archive import unpack_archive
             prior=stack.enter_context(unpack_archive(args.prior_platform,args.prior_sha256))/"bin/orange-user-api"
         pg=args.pg_bin or Path(subprocess.check_output(["pg_config","--bindir"],text=True).strip())
-        print(json.dumps(exercise(root,pg,prior,args.bin_dir,args.physical,args.user_config)),flush=True)
+        print(json.dumps(exercise(root,pg,prior,args.bin_dir,args.physical,args.user_config,bool(args.inference_domains or args.inference_mtls or args.pricing_model_runtime),args.inference_mtls,args.pricing_model_runtime)),flush=True)

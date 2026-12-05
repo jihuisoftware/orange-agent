@@ -409,3 +409,74 @@ async fn actual_small_cpu_job_verifies_its_registered_location_charge_and_confir
     let placement = terms(&c).placement;
     run_native_priced_case(c, false, Some(placement)).await;
 }
+
+#[cfg(feature = "processing-domain-pricing-tests")]
+#[tokio::test]
+async fn authenticated_capacity_and_metered_quote_require_the_same_approved_site() {
+    let ops = Store::connect(&std::env::var("ORANGE_TEST_DATABASE_URL").expect("PG fixture"))
+        .await
+        .expect("operations DB");
+    let writer = Store::connect(
+        &std::env::var("ORANGE_INFERENCE_WRITER_DATABASE_URL").expect("restricted writer"),
+    )
+    .await
+    .expect("restricted DB");
+    let login: String = sqlx::query_scalar("SELECT session_user::text")
+        .fetch_one(writer.pool())
+        .await
+        .expect("writer login");
+    let provider = device_in(writer, "client-eh").await;
+    let c = setup_priced_for_device(provider).await;
+    region(&c.f.d, "jp").await.expect("set provider region");
+    let server = Running::start(&c.f.d.store).await;
+    let (connection, _, _) = idle(&c, &server).await;
+    let owner = &c.f.owner;
+    sqlx::query("SELECT orange_authority.hold($1,0,repeat('a',64))")
+        .bind(owner)
+        .execute(ops.pool())
+        .await
+        .expect("fence buyer");
+    sqlx::query("INSERT INTO orange_authority.inference_policies VALUES($1,'us',1,'dev',ARRAY['jp'],repeat('c',64))")
+        .bind(owner).execute(ops.pool()).await.expect("grant target region");
+    sqlx::query("SELECT orange_authority.activate($1,0,repeat('a',64),'us',1,$2,repeat('b',64))")
+        .bind(owner)
+        .bind(&login)
+        .execute(ops.pool())
+        .await
+        .expect("activate buyer");
+    let model = &c.f.request.model_version;
+    let purchase = terms(&c);
+    let initial = facts(&c).await;
+    assert!(catalog(&c, "jp", model, 990).await.is_empty());
+    let (status, rejected) = request(&c, &purchase).await;
+    assert_eq!(status, 409, "{rejected}");
+    assert_eq!(rejected["code"], "INFERENCE_ROUTE_UNAVAILABLE");
+    assert_eq!(quote_count(&c).await, 0);
+    let id = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO orange_authority.processing_sites VALUES($1::text::uuid,$2,$3,$4,'dev','jp',repeat('e',64),
+                 now()-interval '1 second',now()+interval '40 minutes',NULL)")
+        .bind(&id).bind(&c.f.d.node).bind(&c.f.d.owner).bind(&c.f.d.fingerprint).execute(ops.pool()).await.expect("reviewed recipient");
+    let offers = catalog(&c, "jp", model, 990).await;
+    assert!(
+        offers
+            .iter()
+            .any(|offer| offer["price"]["node_id"] == c.f.d.node)
+    );
+    let (ok, quote) = request(&c, &purchase).await;
+    assert_eq!(ok, 201, "{quote}");
+    assert_eq!(request(&c, &purchase).await, (ok, quote));
+    assert_eq!(quote_count(&c).await, 1);
+    assert_eq!(facts(&c).await, initial);
+    sqlx::query("UPDATE orange_authority.processing_sites SET revoked_at=now() WHERE evidence_id=$1::text::uuid")
+        .bind(id).execute(ops.pool()).await.expect("withdraw site");
+    assert!(catalog(&c, "jp", model, 990).await.is_empty());
+    let fresh = terms(&c);
+    let (status, body) = request(&c, &fresh).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["code"], "INFERENCE_ROUTE_UNAVAILABLE");
+    assert_eq!(quote_count(&c).await, 1);
+    connection.close();
+    server.stop().await;
+    c.meter.shutdown().await.expect("meter shutdown");
+    c.f.objects.drain().await.expect("object writer drained");
+}

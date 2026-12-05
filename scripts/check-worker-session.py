@@ -81,7 +81,11 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         metadata=json.loads(subprocess.check_output([str(cargo),'metadata','--no-deps','--format-version','1','--locked'],cwd=ROOT,env=environment,text=True))
         environment['ORANGE_USER_API_BINARY']=str(Path(metadata['target_directory'])/'debug/orange-user-api')
     features='queue-expiry-tests' if environment.get('ORANGE_QUEUE_EXPIRY_TESTS') else ('web-compute-tests' if environment.get('ORANGE_WEB_COMPUTE_TESTS') else ('real-worker-tests' if environment.get('ORANGE_REAL_WORKER_PROFILE') else 'integration-tests'))
-    if environment.get('ORANGE_TEXT_PLACEMENT_TEST'):
+    if environment.get('ORANGE_INFERENCE_PRICING_TEST'):
+        features='processing-domain-pricing-tests'
+    elif environment.get('ORANGE_INFERENCE_DOMAIN_TEST'):
+        features='processing-domain-tests'
+    elif environment.get('ORANGE_TEXT_PLACEMENT_TEST'):
         features='placement-tests'
     elif (environment.get('ORANGE_FAIR_DISPATCH_TEST') or environment.get('ORANGE_BUYER_DISPATCH_TEST') or environment.get('ORANGE_MODEL_EXECUTION_LIMIT_TEST')):
         features='fair-dispatch-tests'
@@ -105,7 +109,11 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     if environment.get('ORANGE_SUBMIT_CRASH_TEST'):features='submit-crash-tests'
     command=worker_tests(cargo,features)
     historical_only=environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY")
-    if historical_only:
+    if environment.get('ORANGE_INFERENCE_PRICING_TEST'):
+        command+=['input_cases::cpu_cases::pricing_cases::placement_cases::authenticated_capacity_and_metered_quote_require_the_same_approved_site','--','--exact','--nocapture']
+    elif environment.get('ORANGE_INFERENCE_DOMAIN_TEST'):
+        command+=['processing_domains::reviewed_recipient_is_rechecked_before_original_or_duplicate_start_grant','--','--exact','--nocapture']
+    elif historical_only:
         cases={"50":("ORANGE_TRANSCRIPTION_OBSERVATION_TESTS","transcription_observation::populated_schema_50_keeps_its_live_worker_and_does_not_invent_observations"),
                "51":("ORANGE_AUDIO_GRANT_TESTS","transcription_input::live_legacy_input_session_survives_upgrade_and_audio_negotiation_cannot_be_inherited")}
         if historical_only not in cases or not environment.get(cases[historical_only][0]):raise ValueError("Wrong historic schema selector")

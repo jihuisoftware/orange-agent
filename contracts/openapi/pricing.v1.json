@@ -116,6 +116,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Request conflicts with existing price or authorization. INFERENCE_ROUTE_UNAVAILABLE refuses to issue a public inference plan outside the current owner policy or approved recipient evidence."
           }
         }
       }
@@ -274,6 +277,9 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Request conflicts with existing price or authorization. INFERENCE_ROUTE_UNAVAILABLE refuses to issue a public inference plan outside the current owner policy or approved recipient evidence."
           }
         },
         "description": "Require an exact registered region, approved model version and maximum debit in microcredits. Retry the same request to recover the immutable terms."
