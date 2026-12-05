@@ -1208,11 +1208,56 @@ void main() {
           args.entries.where((e) => e.key != 'path' && e.value != null),
           isEmpty,
         );
+        final runId = quoteController.runId!;
+        final button = find.byKey(
+          ValueKey((runId, op.operationId, op.argumentDigest)),
+        );
+        await until(
+          tester,
+          () =>
+              button.evaluate().length == 1 &&
+              tester.widget<FilledButton>(button).onPressed != null,
+          handle: host.handle,
+        );
+        await tester.ensureVisible(button);
+        await until(
+          tester,
+          () => button.hitTestable().evaluate().length == 1,
+          handle: host.handle,
+        );
+        await tester.tap(button.hitTestable());
+        await until(
+          tester,
+          () =>
+              !quoteController.busy &&
+              quoteController.view != null &&
+              quoteController.view!.pending.every(
+                (current) => current.operationId != op.operationId,
+              ),
+          handle: host.handle,
+        );
+        final binding = (await wire({
+          'type': 'locate_run',
+          'run_id': runId,
+        }, scope: selectedScope))['target'];
+        final page = (await wire({
+          'type': 'reconnect',
+          'target': binding,
+          'limit': 100,
+          'cursor': null,
+        }, scope: selectedScope))['page'];
+        final completed = (page['events'] as List).where(
+          (event) =>
+              event['event_name'] == 'operation.succeeded' &&
+              event['operation_id'] == op.operationId,
+        );
+        expect(
+          completed.length,
+          1,
+          reason: 'count each read only after its original operation succeeds',
+        );
         expect(approvedPaths.add(args['path'] as String), isTrue);
         reviewed.add(op.operationId);
-        await tester.ensureVisible(find.text('批准这一次读取'));
-        await tester.tap(find.text('批准这一次读取'));
-        await tester.pump();
       }
       final expected = texts.values.join('\n');
       await until(

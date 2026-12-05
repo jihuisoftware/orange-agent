@@ -727,13 +727,18 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                               spacing: 8,
                               children: [
                                 FilledButton(
+                                  key: ValueKey((
+                                    run.runId,
+                                    pending[i].operationId,
+                                    pending[i].argumentDigest,
+                                  )),
                                   onPressed:
                                       busy ||
                                           controller.model == null ||
                                           !controller.matchingModel ||
                                           !controller.supportedPreview
                                       ? null
-                                      : controller.approveFirst,
+                                      : controller.approvalFor(run, pending[i]),
                                   child: Text(controller.approvalLabel),
                                 ),
                                 TextButton(

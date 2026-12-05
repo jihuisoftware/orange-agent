@@ -661,6 +661,37 @@ void main() {
       expect(find.textContaining('无法批准此工具权限'), findsOneWidget);
     });
   }
+  testWidgets('a rendered approval cannot approve a replacement proposal', (
+    tester,
+  ) async {
+    final commands = FixtureCommands();
+    final controller = await show(tester, commands);
+    await submit(tester);
+    final displayed = controller.view!;
+    final shown = displayed.pending.single;
+    final button = find.byKey(
+      ValueKey((displayed.runId, shown.operationId, shown.argumentDigest)),
+    );
+    final action = tester.widget<FilledButton>(button).onPressed!;
+    for (final changed in [true, false]) {
+      controller.view = commands.state(
+        'tools_pending',
+        steps: displayed.steps,
+        pending: [
+          ToolApprovalView(
+            operationId: changed ? 'different' : shown.operationId,
+            argumentDigest: changed ? shown.argumentDigest : 'different',
+            toolName: shown.toolName,
+            argumentsJson: shown.argumentsJson,
+          ),
+        ],
+      );
+      action();
+      await tester.pump();
+      expect(commands.approved, isFalse);
+      expect(commands.events, ['connect', 'start', 'advance']);
+    }
+  });
   testWidgets(
     'proposal stops at an immutable preview until the actual approve button is pressed',
     (tester) async {

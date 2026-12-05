@@ -1193,6 +1193,28 @@ class AgentController extends ChangeNotifier {
     }
   }
 
+  Future<void> Function() approvalFor(
+    api.AgentRunView displayed,
+    api.ToolApprovalView shown,
+  ) {
+    final displayedEpoch = _epoch;
+    return () async {
+      final live = view;
+      final first = live?.pending.firstOrNull;
+      if (!_current(displayedEpoch) ||
+          live == null ||
+          first == null ||
+          displayed.runId != live.runId ||
+          displayed.revision != live.revision ||
+          first.operationId != shown.operationId ||
+          first.argumentDigest != shown.argumentDigest ||
+          first.toolName != shown.toolName) {
+        return;
+      }
+      await approveFirst();
+    };
+  }
+
   Future<void> approveFirst() async {
     if (busy ||
         cancelling ||
