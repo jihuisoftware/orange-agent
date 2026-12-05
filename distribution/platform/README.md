@@ -31,6 +31,8 @@ schema 67 为个人与组织任务提供状态版本，旧客户端可以继续�
 
 用 `python3 reconcile-wallets.py --database-url-file <本地数据库连接文件>` 可从复式分录重新汇总钱包的七个余额字段。购买来源的作业预留与退款预留都计入 reserved_purchased，供应者待释放收益按分录中的供应者匹配。一个 PostgreSQL 快照同时读取账本与钱包。输出按字段报告差异数量；退出码 0 表示本次读取一致，2 表示存在差异，1 表示检查未完成。历史直接拨入的夹具余额会显示为差异，应先查清来源。此命令只读，不生成调账分录。
 
+接管或恢复前，加上 `--include-pending-jobs` 可在同一个只读快照中核对未结 Job。命令检查预算冻结总量、原报价与所有者、提交幂等回执、原冻结分录的资金来源，以及未结 Job 是否已出现结算或释放分录。零金额 Job 也须保留原冻结交易。输出仅含各类差异的数量；发现差异返回 2。正在对账的数据库仍须保持写入隔离，放行还需独立核对租约、撤权及删除墓碑。
+
 `bin/orange-worker probe-gpu` 在本机生成 NVIDIA 设备身份与显存读数。支持的字段、缺失读数和退出码见[设备预检](docs/worker/nvidia-inventory.md)。
 
 私有对象根的备份恢复使用随包提供的 `recover-private-artifacts.py`。它在新建的隔离数据库离线迁移并重放签名删除清单，完成后关闭数据库连接。恢复回执仅覆盖指定对象根。[操作说明与开放流量前的核对范围](docs/security/quarantined-private-root-recovery.md)

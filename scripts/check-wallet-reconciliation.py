@@ -69,6 +69,10 @@ def exercise(private_env, folder, section):
         for migration in sorted((ROOT / "services/control-plane/migrations").glob("*.sql")):
             subprocess.run([*base, "--single-transaction", "-f", migration], check=True,
                            env=env, stdout=subprocess.DEVNULL)
+        if section == "pending":
+            from pending_job_reconciliation_fixture import exercise as pending_jobs
+            pending_jobs(sql,operator)
+            return
         def change(key, entries, updates):
             # All caller values below are fixed acceptance fixtures in the disposable database.
             postings = ",".join(f"('{key}','{account}',{amount})" for account, amount in entries)
@@ -113,7 +117,7 @@ def exercise(private_env, folder, section):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("--environment",type=Path,default=ROOT/".local")
-    cli.add_argument("--section",choices=["examples","merchant"],default="examples")
+    cli.add_argument("--section",choices=["examples","merchant","pending"],default="examples")
     args = cli.parse_args()
     with tempfile.TemporaryDirectory() as folder:
         exercise(args.environment.resolve(), Path(folder), args.section)
