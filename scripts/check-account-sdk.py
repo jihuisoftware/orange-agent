@@ -131,6 +131,8 @@ def main():
                 with database(private/"database-url","orange_sdk_") as (_,url):
                     owned_env=dict(env,ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_DATABASE_URL=url,
                                    ORANGE_SDK_DRIVER_CONFIG=str(cfg),ORANGE_SDK_PYTHON=str(driver))
+                    if source!=ROOT:
+                        owned_env["CARGO_TARGET_DIR"]=str(tmp/"prior-service-target")
                     cmd=[cargo,"test","--offline","--locked","-p","orange-control-plane","--features","account-sdk-tests","--test","user_identity",case,"--","--exact"]
                     outcome=subprocess.run(cmd,cwd=source,env=owned_env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
                     print(outcome.stdout,flush=True)
