@@ -85,7 +85,17 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
         else:
             for migration in migrations:
                 if migration.name==TARGET or inference and migration.name>TARGET:
-                    sql("BEGIN;\n"+migration.read_text()+"\nCOMMIT;")
+                    change="BEGIN;\n"+migration.read_text()+"\nCOMMIT;"
+                    if migration.name=="0110_inference_processing_domains.sql":
+                        # Keep an old gateway statement prepared on the same connection through the DDL.
+                        query="""PREPARE legacy_input_peer(text,text) AS SELECT s.*,
+                            coalesce((to_jsonb(s)->>'transcription_input_version')::int,0) AS negotiated_audio_input,
+                            coalesce((to_jsonb(s)->>'transcription_output_version')::int,0) AS negotiated_audio_output,
+                            floor(extract(epoch FROM expires_at))::bigint AS expires FROM worker_sessions s
+                            WHERE certificate_sha256=$1 AND session_id=$2;"""
+                        probe="EXECUTE legacy_input_peer(repeat('0',64),'not-registered');"
+                        change=query+probe+"\n"+change+"\n"+probe+" DEALLOCATE legacy_input_peer;"
+                    sql(change)
         sql(f"""GRANT USAGE,CREATE ON SCHEMA public TO {OLD},{NEW};
             GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA public TO {OLD},{NEW},authority_foreign;
             GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO {OLD},{NEW},authority_foreign;""")
@@ -262,7 +272,7 @@ def exercise(root, pg, previous, binaries, physical, user_config, inference, mtl
             weight=model_runtime/(model["sha256"]+".gguf")
             native={k:v for k,v in os.environ.items() if not k.startswith(("ORANGE_","PG","STRIPE_"))}
             native.update(ORANGE_TEST_DATABASE_URL=dsn(ADMIN),ORANGE_INFERENCE_WRITER_DATABASE_URL=dsn(OLD),ORANGE_INFERENCE_PRICING_TEST="1",
-                          ORANGE_TEST_MODEL_RUNTIME_ROOT=str(model_runtime),ORANGE_TEST_USER_CONFIG_FILE=str(user_config),CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="1")
+                          ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN="http://127.0.0.1:1",ORANGE_TEST_MODEL_RUNTIME_ROOT=str(model_runtime),ORANGE_TEST_USER_CONFIG_FILE=str(user_config),CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="1")
             with weight_slot(weight,model):
                 case=subprocess.run([sys.executable,ROOT/"scripts/check-real-worker.py"],cwd=ROOT,env=native,text=True,
                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=1800)

@@ -98,6 +98,8 @@ pub enum ArtifactError {
     Expired,
     #[error("direct transfer backend is not configured")]
     DirectUnavailable,
+    #[error("recipient-bound mTLS input ranges required")]
+    SessionInputRequired,
     #[error("private artifact storage policy required")]
     StoragePolicy,
     #[error("artifact input stream failed")]

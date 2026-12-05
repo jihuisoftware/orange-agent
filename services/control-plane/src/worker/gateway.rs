@@ -490,6 +490,18 @@ impl WorkerGateway for Gateway {
                     crate::artifacts::ArtifactError::Forbidden => {
                         Status::permission_denied("input grant not authorized")
                     }
+                    crate::artifacts::ArtifactError::SessionInputRequired => {
+                        use orange_protocol::worker_capabilities::{
+                            INPUT_TRANSPORT_HEADER, SESSION_INPUT_RANGES,
+                        };
+                        let mut result =
+                            Status::failed_precondition("use the authorized session input ranges");
+                        result.metadata_mut().insert(
+                            INPUT_TRANSPORT_HEADER,
+                            tonic::metadata::MetadataValue::from_static(SESSION_INPUT_RANGES),
+                        );
+                        result
+                    }
                     crate::artifacts::ArtifactError::DirectUnavailable => {
                         Status::unimplemented("direct input storage not configured")
                     }

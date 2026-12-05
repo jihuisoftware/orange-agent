@@ -3,6 +3,9 @@
 use crate::grpc::worker::{Hello, Welcome};
 
 pub const PROTOCOL_MAJOR: u32 = 1;
+/// An authenticated Gateway may require its existing reauthorized mTLS range protocol.
+pub const INPUT_TRANSPORT_HEADER: &str = "orange-required-input-transport";
+pub const SESSION_INPUT_RANGES: &str = "mtls-ranges-v1";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ControlVersions {

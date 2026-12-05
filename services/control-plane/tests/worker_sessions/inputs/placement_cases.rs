@@ -426,10 +426,10 @@ async fn authenticated_capacity_and_metered_quote_require_the_same_approved_site
         .await
         .expect("writer login");
     let provider = device_in(writer, "client-eh").await;
-    let c = setup_priced_for_device(provider).await;
+    let mut c = setup_priced_for_device(provider).await;
     region(&c.f.d, "jp").await.expect("set provider region");
-    let server = Running::start(&c.f.d.store).await;
-    let (connection, _, _) = idle(&c, &server).await;
+    let server = Running::start_with_input(&c.f.d.store, Some(c.f.objects.reader())).await;
+    let (mut connection, mut node, mut journal) = idle(&c, &server).await;
     let owner = &c.f.owner;
     sqlx::query("SELECT orange_authority.hold($1,0,repeat('a',64))")
         .bind(owner)
@@ -475,6 +475,112 @@ async fn authenticated_capacity_and_metered_quote_require_the_same_approved_site
     assert_eq!(status, 409, "{body}");
     assert_eq!(body["code"], "INFERENCE_ROUTE_UNAVAILABLE");
     assert_eq!(quote_count(&c).await, 1);
+    // Even an opted-in direct-storage Worker must use the authenticated channel for managed inputs.
+    assert!(std::env::var("ORANGE_WORKER_ARTIFACT_DOWNLOAD_ORIGIN").is_ok());
+    let renewed = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO orange_authority.processing_sites VALUES($1::text::uuid,$2,$3,$4,'dev','jp',repeat('f',64),
+                 now()-interval '1 second',now()+interval '40 minutes',NULL)")
+        .bind(&renewed).bind(&c.f.d.node).bind(&c.f.d.owner).bind(&c.f.d.fingerprint).execute(ops.pool()).await.expect("new independent evidence");
+    let (issued, reply) = request(&c, &fresh).await;
+    assert_eq!(issued, 201, "{reply}");
+    let current: TextQuoteView =
+        serde_json::from_value(reply["quote"].clone()).expect("metered quote");
+    submit(&mut c, &current).await;
+    let record = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let poll = connection
+                .poll_execution("routed-input", &mut node, &mut journal)
+                .await
+                .expect("assignment poll");
+            if let Some(record) = poll.assignment {
+                break record;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("routed offer");
+    let (mut local_broker, supervisor) = broker(&c.f).await;
+    connection
+        .reserve_execution(
+            &mut journal,
+            &mut local_broker,
+            &supervisor,
+            "cpu",
+            &record.command_id,
+        )
+        .expect("local slot");
+    let started = connection
+        .authorize_execution(&mut journal, &mut node, "routed-input", &record.command_id)
+        .await
+        .expect("authorized start")
+        .confirm(&mut journal, &mut local_broker, &supervisor)
+        .expect("local start");
+    let original = assignment(&c.f).await;
+    let mut raw = server
+        .client(Some(&c.f.d.certificate))
+        .await
+        .expect("authenticated data client");
+    let capability = worker::InputDownloadRequest {
+        protocol_version: 1,
+        session_id: connection.identity().session_id.clone(),
+        lease: original.lease.clone(),
+        command_id: record.command_id.clone(),
+        artifact: Some(original.input_artifacts[0].clone()),
+        verify_only: false,
+    };
+    let refused = raw
+        .authorize_input_download(capability.clone())
+        .await
+        .expect_err("bearer input must not be issued");
+    assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(
+        refused
+            .metadata()
+            .get(orange_protocol::worker_capabilities::INPUT_TRANSPORT_HEADER)
+            .expect("route hint")
+            .to_str()
+            .expect("metadata"),
+        orange_protocol::worker_capabilities::SESSION_INPUT_RANGES
+    );
+    let fetched = connection
+        .fetch_model_input(&mut journal, &started, &record.command_id)
+        .await
+        .expect("direct-configured Worker reads real mTLS ranges");
+    assert_eq!(
+        request_digest("model-request-v1", &fetched).expect("projection"),
+        current.request_projection_digest
+    );
+    let grants: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM worker_input_download_grants WHERE attempt_id=$1")
+            .bind(&original.lease.as_ref().expect("lease").attempt_id)
+            .fetch_one(ops.pool())
+            .await
+            .expect("download grants");
+    assert_eq!(grants, 0);
+    sqlx::query("UPDATE orange_authority.processing_sites SET revoked_at=now() WHERE evidence_id=$1::text::uuid")
+        .bind(renewed).execute(ops.pool()).await.expect("withdraw after actual input");
+    let rejected = raw
+        .authorize_input_download(capability)
+        .await
+        .expect_err("withdrawn input");
+    assert!(
+        rejected
+            .metadata()
+            .get(orange_protocol::worker_capabilities::INPUT_TRANSPORT_HEADER)
+            .is_none()
+    );
+    let revoked = raw
+        .read_input(worker::InputReadRequest {
+            session_id: connection.identity().session_id.clone(),
+            lease: original.lease,
+            artifact_id: original.input_artifacts[0].artifact_id.clone(),
+            version_id: original.input_artifacts[0].version_id.clone(),
+            offset: 0,
+            max_bytes: 32768,
+        })
+        .await;
+    assert!(revoked.is_err());
     connection.close();
     server.stop().await;
     c.meter.shutdown().await.expect("meter shutdown");

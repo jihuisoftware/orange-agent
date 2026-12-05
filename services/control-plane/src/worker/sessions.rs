@@ -138,7 +138,10 @@ impl WorkerSessionStore {
         .fetch_one(&mut *tx)
         .await?;
         if routed {
-            sqlx::query("UPDATE worker_sessions SET route_checked_session_id=session_id WHERE node_id=$1 AND session_id=$2")
+            sqlx::query("INSERT INTO worker_inference_route_sessions(node_id,gateway_instance_id,session_id,connection_epoch,certificate_sha256)
+                SELECT node_id,gateway_instance_id,session_id,connection_epoch,certificate_sha256 FROM worker_sessions WHERE node_id=$1 AND session_id=$2
+                ON CONFLICT(node_id) DO UPDATE SET gateway_instance_id=excluded.gateway_instance_id,session_id=excluded.session_id,
+                    connection_epoch=excluded.connection_epoch,certificate_sha256=excluded.certificate_sha256")
                 .bind(node).bind(&session.session_id).execute(&mut *tx).await?;
         }
         audit(&mut tx, &session, "session.claimed").await?;

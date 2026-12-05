@@ -54,7 +54,7 @@ async fn reviewed_recipient_is_rechecked_before_original_or_duplicate_start_gran
                 .await
                 .expect("control");
         let w = welcome(&mut stream).await;
-        let marked:bool=sqlx::query_scalar("SELECT route_checked_session_id=session_id AND session_id=$2 FROM worker_sessions WHERE node_id=$1")
+        let marked:bool=sqlx::query_scalar("SELECT m.session_id=s.session_id AND m.session_id=$2 FROM worker_sessions s JOIN worker_inference_route_sessions m USING(node_id) WHERE s.node_id=$1")
             .bind(&d.node).bind(&w.session_id).fetch_one(ops.pool()).await.expect("gateway capability");
         assert!(marked);
         let job = execution_cases::queued_for(&d, &d.owner, 120).await;
@@ -96,5 +96,8 @@ async fn reviewed_recipient_is_rechecked_before_original_or_duplicate_start_gran
                 .await
                 .expect("original attempt retained");
         assert_eq!(state, "unknown");
+        let quarantines:i64=sqlx::query_scalar("SELECT count(*) FROM worker_execution_events WHERE attempt_id=$1 AND kind='processing_route.withdrawn_unknown'")
+            .bind(&lease.attempt_id).fetch_one(ops.pool()).await.expect("durable withdrawal");
+        assert_eq!(quarantines, 1);
     }
 }

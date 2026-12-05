@@ -19,7 +19,15 @@ BEGIN
     PERFORM singleton FROM public.worker_issuer_policy_version WHERE singleton FOR SHARE;
 END $$;
 
-ALTER TABLE public.worker_sessions ADD COLUMN route_checked_session_id text;
+-- Older input readers keep prepared SELECT s.* statements across online migrations.
+-- Keep the existing session row type unchanged. Only a current gateway records an
+-- exact claim here. Replacing the session with an old gateway leaves a non-matching mark.
+CREATE TABLE public.worker_inference_route_sessions (
+    node_id text PRIMARY KEY REFERENCES public.worker_sessions(node_id) ON DELETE CASCADE,
+    gateway_instance_id text NOT NULL, session_id text NOT NULL UNIQUE,
+    connection_epoch bigint NOT NULL CHECK(connection_epoch>0),
+    certificate_sha256 text NOT NULL REFERENCES public.worker_credentials(certificate_sha256)
+);
 CREATE TABLE orange_authority.inference_policies (
     owner_id text NOT NULL REFERENCES public.owners(owner_id),
     home_domain text NOT NULL CHECK (home_domain IN ('us','jp','cn','hk')),
@@ -113,6 +121,38 @@ CREATE TABLE orange_authority.inference_quote_routes (
 CREATE TRIGGER immutable_inference_quote_route BEFORE UPDATE OR DELETE ON orange_authority.inference_quote_routes
     FOR EACH ROW EXECUTE FUNCTION public.forbid_ledger_mutation();
 
+-- Persist the ambiguous outcome even if a gateway exits before its next heartbeat.
+-- Unknown remains occupied and keeps its financial hold until ordinary cleanup settles it.
+CREATE FUNCTION orange_authority.quarantine_site_attempts() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    WITH changed AS (
+        UPDATE public.worker_execution_attempts a SET state='unknown' FROM public.jobs j
+          JOIN orange_authority.inference_quote_routes pin USING(quote_id)
+         WHERE pin.evidence_id=NEW.evidence_id AND a.job_id=j.job_id AND a.state IN ('offered','started')
+        RETURNING a.attempt_id
+    ) INSERT INTO public.worker_execution_events(event_id,attempt_id,kind)
+        SELECT gen_random_uuid()::text,attempt_id,'processing_route.withdrawn_unknown' FROM changed;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER quarantine_withdrawn_site_attempts AFTER UPDATE OF revoked_at ON orange_authority.processing_sites
+    FOR EACH ROW WHEN (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL)
+    EXECUTE FUNCTION orange_authority.quarantine_site_attempts();
+CREATE FUNCTION orange_authority.quarantine_fenced_inference() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    WITH changed AS (
+        UPDATE public.worker_execution_attempts a SET state='unknown' FROM public.jobs j
+         WHERE j.owner_id=NEW.owner_id AND a.job_id=j.job_id AND a.state IN ('offered','started')
+        RETURNING a.attempt_id
+    ) INSERT INTO public.worker_execution_events(event_id,attempt_id,kind)
+        SELECT gen_random_uuid()::text,attempt_id,'processing_route.fenced_unknown' FROM changed;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER quarantine_on_account_hold AFTER UPDATE OF state ON orange_authority.bindings
+    FOR EACH ROW WHEN (OLD.state<>'fenced' AND NEW.state='fenced')
+    EXECUTE FUNCTION orange_authority.quarantine_fenced_inference();
+
 CREATE VIEW orange_authority.current_inference_targets AS
     SELECT b.owner_id,b.authority_epoch,b.policy_version,a.node_id,a.evidence_id,a.certificate_sha256,
            a.processing_domain,least(a.valid_until,c.expires_at) AS valid_until
@@ -122,8 +162,11 @@ CREATE VIEW orange_authority.current_inference_targets AS
       JOIN public.nodes n ON (n.node_id,n.owner_id,n.environment,n.region_id)=(a.node_id,a.provider_owner_id,a.environment,a.processing_domain)
       JOIN public.worker_credentials c ON (c.node_id,c.certificate_sha256)=(a.node_id,a.certificate_sha256)
       JOIN public.worker_sessions s ON (s.node_id,s.certificate_sha256)=(a.node_id,a.certificate_sha256)
+      JOIN public.worker_inference_route_sessions marked
+        ON (marked.node_id,marked.gateway_instance_id,marked.session_id,marked.connection_epoch,marked.certificate_sha256)
+          =(s.node_id,s.gateway_instance_id,s.session_id,s.connection_epoch,s.certificate_sha256)
      WHERE b.state='active' AND a.revoked_at IS NULL AND n.state='online' AND c.active
-       AND s.route_checked_session_id=s.session_id AND s.expires_at>clock_timestamp()
+       AND s.expires_at>clock_timestamp()
        AND public.worker_control_path_allowed(s.node_id,s.session_id,s.certificate_sha256)
        AND a.valid_from<=clock_timestamp() AND c.not_before<=clock_timestamp()
        AND least(a.valid_until,c.expires_at)>clock_timestamp();
@@ -227,5 +270,37 @@ BEGIN
 END $$;
 CREATE TRIGGER verify_audio_consent_processing_domain BEFORE INSERT ON public.transcription_input_grants
     FOR EACH ROW EXECUTE FUNCTION orange_authority.check_audio_consent_route();
+-- A bearer object URL can outlive a location revocation or be used by another
+-- recipient. Managed owners receive input only on their authenticated Gateway channel.
+CREATE FUNCTION public.orange_inference_requires_channel(p_job text) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path=pg_catalog,pg_temp AS $$
+    SELECT NOT EXISTS(SELECT FROM public.jobs j JOIN orange_authority.bindings b USING(owner_id)
+                      WHERE j.job_id=p_job AND b.state='legacy')
+$$;
+CREATE FUNCTION orange_authority.block_managed_direct_grant() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path=pg_catalog,pg_temp AS $$
+DECLARE owner_state text;
+BEGIN
+    SELECT b.state INTO STRICT owner_state FROM public.worker_execution_attempts a JOIN public.jobs j USING(job_id)
+        JOIN orange_authority.bindings b ON b.owner_id=j.owner_id WHERE a.attempt_id=NEW.attempt_id FOR SHARE OF b;
+    IF owner_state<>'legacy' THEN
+        RAISE EXCEPTION 'recipient-bound input channel required' USING ERRCODE='OA075';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER refuse_bearer_inference_grant BEFORE INSERT ON public.worker_input_download_grants
+    FOR EACH ROW EXECUTE FUNCTION orange_authority.block_managed_direct_grant();
+CREATE FUNCTION orange_authority.require_drained_direct_grants() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    IF EXISTS(SELECT FROM public.worker_input_download_grants g JOIN public.worker_execution_attempts a USING(attempt_id)
+              JOIN public.jobs j USING(job_id) WHERE j.owner_id=NEW.owner_id
+              AND g.expires_unix>floor(extract(epoch FROM clock_timestamp()))::bigint) THEN
+        RAISE EXCEPTION 'prior bearer input grants remain live' USING ERRCODE='OA076';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER block_activation_with_live_input_urls BEFORE UPDATE OF state ON orange_authority.bindings
+    FOR EACH ROW WHEN (NEW.state='active' AND OLD.state='fenced') EXECUTE FUNCTION orange_authority.require_drained_direct_grants();
 REVOKE ALL ON ALL TABLES IN SCHEMA orange_authority FROM PUBLIC;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA orange_authority FROM PUBLIC;

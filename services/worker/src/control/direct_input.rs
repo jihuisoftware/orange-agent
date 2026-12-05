@@ -151,15 +151,20 @@ impl ControlConnection {
         &mut self,
         request: &worker::InputDownloadRequest,
         deadline: Instant,
-    ) -> Result<worker::InputDownloadReply, ControlError> {
-        let reply = tokio::time::timeout_at(
+    ) -> Result<Option<worker::InputDownloadReply>, ControlError> {
+        let result = tokio::time::timeout_at(
             deadline.into(),
             self.input_client.authorize_input_download(request.clone()),
         )
         .await
-        .map_err(|_| ControlError::Stale)?
-        .map_err(status)?
-        .into_inner();
+        .map_err(|_| ControlError::Stale)?;
+        let reply = match result {
+            Ok(response) => response.into_inner(),
+            Err(error) if !request.verify_only && session_ranges_required(&error) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(status(error)),
+        };
         if reply.protocol_version != 1
             || reply.session_id != self.identity.session_id
             || reply.command_id != request.command_id
@@ -177,6 +182,42 @@ impl ControlConnection {
         if Instant::now() >= deadline {
             return Err(ControlError::Stale);
         }
-        Ok(reply)
+        Ok(Some(reply))
+    }
+}
+
+fn session_ranges_required(error: &tonic::Status) -> bool {
+    use orange_protocol::worker_capabilities::{INPUT_TRANSPORT_HEADER, SESSION_INPUT_RANGES};
+    let mut values = error.metadata().get_all(INPUT_TRANSPORT_HEADER).iter();
+    error.code() == tonic::Code::FailedPrecondition
+        && values.next().and_then(|v| v.to_str().ok()) == Some(SESSION_INPUT_RANGES)
+        && values.next().is_none()
+}
+#[cfg(test)]
+mod transport_tests {
+    use super::session_ranges_required;
+    use orange_protocol::worker_capabilities::{INPUT_TRANSPORT_HEADER, SESSION_INPUT_RANGES};
+    #[test]
+    fn only_exact_authenticated_transport_advice_selects_ranges() {
+        for mut status in [
+            tonic::Status::unavailable("unavailable"),
+            tonic::Status::permission_denied("withdrawn"),
+            tonic::Status::failed_precondition("ranges"),
+        ] {
+            assert!(!session_ranges_required(&status));
+            status.metadata_mut().insert(
+                INPUT_TRANSPORT_HEADER,
+                tonic::metadata::MetadataValue::from_static(SESSION_INPUT_RANGES),
+            );
+            assert_eq!(
+                session_ranges_required(&status),
+                status.code() == tonic::Code::FailedPrecondition
+            );
+            status.metadata_mut().append(
+                INPUT_TRANSPORT_HEADER,
+                tonic::metadata::MetadataValue::from_static("other"),
+            );
+            assert!(!session_ranges_required(&status));
+        }
     }
 }

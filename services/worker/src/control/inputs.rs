@@ -56,16 +56,22 @@ impl ControlConnection {
         }
         self.active = false;
         let mut capability = None;
-        let bytes = if let Some(storage) = self.direct_input.clone() {
-            let original = worker::InputDownloadRequest {
-                protocol_version: 1,
-                session_id: self.identity.session_id.clone(),
-                lease: record.assignment.lease.clone(),
-                command_id: command.to_owned(),
-                artifact: Some(descriptor.clone()),
-                verify_only: false,
-            };
-            let grant = self.direct_input_rpc(&original, deadline).await?;
+        let original = worker::InputDownloadRequest {
+            protocol_version: 1,
+            session_id: self.identity.session_id.clone(),
+            lease: record.assignment.lease.clone(),
+            command_id: command.to_owned(),
+            artifact: Some(descriptor.clone()),
+            verify_only: false,
+        };
+        let direct = match self.direct_input.clone() {
+            Some(storage) => self
+                .direct_input_rpc(&original, deadline)
+                .await?
+                .map(|grant| (storage, grant)),
+            None => None,
+        };
+        let bytes = if let Some((storage, grant)) = direct {
             let data = storage.read(&grant, &descriptor, deadline).await?;
             capability = Some((original, grant.expires_unix));
             data
@@ -123,7 +129,10 @@ impl ControlConnection {
         }
         if let Some((mut original, cutoff)) = capability {
             original.verify_only = true;
-            let check = self.direct_input_rpc(&original, deadline).await?;
+            let check = self
+                .direct_input_rpc(&original, deadline)
+                .await?
+                .ok_or(ControlError::Stale)?;
             if check.expires_unix > cutoff || Instant::now() >= deadline {
                 return Err(ControlError::Stale);
             }

@@ -39,6 +39,18 @@ impl ArtifactReader {
         {
             return Err(ArtifactError::Forbidden);
         }
+        let enrolled_schema: bool =
+            sqlx::query_scalar("SELECT to_regnamespace('orange_authority') IS NOT NULL")
+                .fetch_one(&mut **tx)
+                .await?;
+        if enrolled_schema
+            && sqlx::query_scalar::<_, bool>("SELECT public.orange_inference_requires_channel($1)")
+                .bind(&lease.job_id)
+                .fetch_one(&mut **tx)
+                .await?
+        {
+            return Err(ArtifactError::SessionInputRequired);
+        }
         Ok((bound, key))
     }
 
