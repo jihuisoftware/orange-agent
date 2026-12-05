@@ -132,12 +132,11 @@ Future<void> until(
       }
     }
     final binding = tester.binding;
-    if (handle != null &&
-        binding is LiveTestWidgetsFlutterBinding &&
+    if (binding is LiveTestWidgetsFlutterBinding &&
         binding.framePolicy ==
             LiveTestWidgetsFlutterBindingFramePolicy.fullyLive) {
-      // Native commands can finish while the window has no pending raster frame.
-      // A real Dart timer also lets authorization and the OS lifecycle advance.
+      // Fully-live windows use OS frame delivery. Poll product state on a real timer
+      // even for read-only assertions that do not request Host recovery actions.
       binding.scheduleFrame();
       await Future<void>.delayed(const Duration(milliseconds: 100));
     } else {
@@ -1347,15 +1346,13 @@ void main() {
         handle: host.handle,
       );
       await File('${workspace.path}/alpha.txt').writeAsString('changed\n');
-      await tester.ensureVisible(find.text('核对状态'));
-      await tester.tap(find.text('核对状态'));
+      await tapRendered(tester, find.widgetWithText(OutlinedButton, '核对状态'));
       await until(
         tester,
         () => find.textContaining('来源文件已改变').evaluate().isNotEmpty,
       );
       expect(find.text(expected), findsNothing);
-      await tester.ensureVisible(find.text('停止本地模型'));
-      await tester.tap(find.text('停止本地模型'));
+      await tapRendered(tester, find.widgetWithText(TextButton, '停止本地模型'));
       await until(tester, () => find.text('服务已停止').evaluate().isNotEmpty);
       final stoppedCache = await inspectModelCache(handle: host.handle);
       expect(stoppedCache.state, 'verified');
