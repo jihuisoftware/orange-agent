@@ -45,7 +45,6 @@ Future<void> main() async {
       }
       await Future<void>.delayed(const Duration(milliseconds: 40));
     }
-    await tap(find.text('读取账户'));
     await d.waitFor(find.text('密钥已失效，请在用户 Web 核对有效期或重新登记。'), timeout: wait);
     await d.waitForAbsent(amount, timeout: wait);
     await type('personal-account-key', fixture['budgets'] as String);
@@ -54,10 +53,15 @@ Future<void> main() async {
     await tap(find.text('读取账户'));
     await d.waitFor(find.text('desktop-budget-one'), timeout: wait);
     await d.waitFor(find.text('desktop-budget-two'), timeout: wait);
-    await tap(find.text('清除密钥和结果'));
-    await d.waitForAbsent(find.text('desktop-budget-one'), timeout: wait);
     final closureFile = File('${dir.path}/budget-closure.json');
-    if (await closureFile.exists()) {
+    if (!await closureFile.exists()) {
+      await File('${dir.path}/panel-budget-read').writeAsString('ok');
+      await d.waitFor(find.text('密钥已失效，请在用户 Web 核对有效期或重新登记。'), timeout: wait);
+      await d.waitForAbsent(find.text('desktop-budget-one'), timeout: wait);
+      await d.waitForAbsent(find.text('desktop-budget-two'), timeout: wait);
+    } else {
+      await tap(find.text('清除密钥和结果'));
+      await d.waitForAbsent(find.text('desktop-budget-one'), timeout: wait);
       final facts =
           jsonDecode(await closureFile.readAsString()) as Map<String, dynamic>;
       await type('personal-account-key', fixture['budgets'] as String);

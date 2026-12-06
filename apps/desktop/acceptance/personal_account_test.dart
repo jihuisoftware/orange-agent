@@ -163,6 +163,33 @@ void main() {
       );
       await tester.enterText(input('公开 TLS 证书（PEM）'), ca);
       await tester.ensureVisible(input('个人只读密钥'));
+      Future<void> revokeVisibleKey(String scope) async {
+        File('${root.path}/panel-$scope-read').writeAsStringSync('ok');
+        await tester.runAsync(() async {
+          final deadline = DateTime.now().add(const Duration(seconds: 15));
+          while (!File('${root.path}/panel-$scope-revoked').existsSync()) {
+            if (DateTime.now().isAfter(deadline)) fail('Revocation timed out');
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          }
+        });
+        await tester.pump(const Duration(seconds: 6));
+        await visible(find.textContaining('密钥已失效'));
+        expect(
+          tester.widget<TextField>(input('个人只读密钥')).controller!.text,
+          isEmpty,
+        );
+      }
+
+      await tester.enterText(
+        input('个人只读密钥'),
+        environment['ORANGE_TEST_PANEL_WALLET_KEY']!,
+      );
+      await tester.pump();
+      await tester.ensureVisible(find.text('读取账户'));
+      await tester.tap(find.text('读取账户'));
+      await visible(find.textContaining('9007199254740993'));
+      await revokeVisibleKey('wallet');
+      expect(find.textContaining('9007199254740993'), findsNothing);
       await tester.enterText(input('个人只读密钥'), budgetKey);
       await tester.ensureVisible(find.byType(DropdownButton<String>));
       await tester.tap(find.byType(DropdownButton<String>));
@@ -184,6 +211,16 @@ void main() {
       await tester.pump();
       expect(find.text('desktop-budget-two'), findsNothing);
       final closureFile = File('${root.path}/budget-closure.json');
+      if (!closureFile.existsSync()) {
+        await tester.enterText(input('个人只读密钥'), budgetKey);
+        await tester.pump();
+        await tester.ensureVisible(find.text('读取账户'));
+        await tester.tap(find.text('读取账户'));
+        await visible(find.text('desktop-budget-one'));
+        await revokeVisibleKey('budget');
+        expect(find.text('desktop-budget-one'), findsNothing);
+        expect(find.text('desktop-budget-two'), findsNothing);
+      }
       if (closureFile.existsSync()) {
         final facts =
             jsonDecode(closureFile.readAsStringSync()) as Map<String, dynamic>;

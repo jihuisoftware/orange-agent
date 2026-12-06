@@ -116,6 +116,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
     String? root,
   }) async {
     if (!_open || _busy || _endpoint == null || _keyText.text.isEmpty) return;
+    final priorWallet = _wallet;
     final prior = _budgets;
     final priorIncome = _earnings;
     if (root != null &&
@@ -129,10 +130,12 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
     final pem = _certificate.text.trim();
     setState(() {
       _busy = true;
-      _wallet = null;
-      if (!refresh) _earnings = null;
-      if (root == null) _budgets = null;
-      _closure = null;
+      if (!refresh) {
+        _wallet = null;
+        _earnings = null;
+        if (root == null) _budgets = null;
+        _closure = null;
+      }
       _issue = null;
     });
     try {
@@ -147,16 +150,21 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
         );
         if (!mounted || ticket != _generation || !_open) return;
         setState(() => _closure = status);
-        _refresh = Timer(const Duration(seconds: 5), () {
-          if (mounted && ticket == _generation && _open) _read(root: root);
-        });
       } else if (_scope == 'wallet') {
         final wallet = await api.readPersonalWallet(
           handle: widget.handle,
           credential: _keyText.text,
           localCertificatePem: pem.isEmpty ? null : pem,
         );
-        if (mounted && ticket == _generation) setState(() => _wallet = wallet);
+        if (!mounted || ticket != _generation || !_open) return;
+        if (priorWallet != null &&
+            (wallet.ownerId != priorWallet.ownerId ||
+                wallet.userId != priorWallet.userId)) {
+          _forget();
+          setState(() => _issue = '账户身份已变化，请重新输入密钥。');
+          return;
+        }
+        setState(() => _wallet = wallet);
       } else {
         api.RemoteBudgetPage? budgets;
         api.RemoteIncomePage? income;
@@ -201,19 +209,18 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
           _budgets = budgets;
           _earnings = income;
         });
-        if (income != null) {
-          _refresh = Timer(const Duration(seconds: 5), () {
-            if (mounted && ticket == _generation && _open) {
-              _read(cursor: cursor, refresh: true);
-            }
-          });
-        }
       }
+      _refresh = Timer(const Duration(seconds: 5), () {
+        if (mounted && ticket == _generation && _open) {
+          _read(cursor: cursor, root: root, refresh: true);
+        }
+      });
     } catch (e) {
       if (!mounted || ticket != _generation) return;
       final code = e is BridgeError ? e.code : '';
       setState(() {
         _cursor = null;
+        _wallet = null;
         _budgets = null;
         _earnings = null;
         _closure = null;

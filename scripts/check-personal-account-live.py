@@ -119,6 +119,7 @@ def main():
                     raise RuntimeError("Could not issue the scoped fixture")
                 return kid,value
             wallet,wkey=issue("wallet:read");budget,bkey=issue("budgets:read")
+            if not args.native_app: panel_wallet,panel_key=issue("wallet:read")
             if args.budget_closure:
                 from personal_budget_closure_fixture import setup
                 def run_sql(query):
@@ -136,12 +137,12 @@ def main():
                 marker="NATIVE_ACCOUNT_WINDOW_CONFIRMED"
             else:
                 runtime.update(ORANGE_TEST_ACCOUNT_LIBRARY=str(library),ORANGE_TEST_ACCOUNT_WALLET_KEY=wkey,
-                               ORANGE_TEST_ACCOUNT_BUDGET_KEY=bkey,ORANGE_TEST_ACCOUNT_OWNER=uid)
+                               ORANGE_TEST_ACCOUNT_BUDGET_KEY=bkey,ORANGE_TEST_ACCOUNT_OWNER=uid,ORANGE_TEST_PANEL_WALLET_KEY=panel_key)
                 command=[tools["flutter"],"--suppress-analytics","test","--no-pub","--reporter","expanded","acceptance/personal_account_test.dart"]
                 marker="All tests passed!"
             with tempfile.TemporaryFile() as output:
                 child=subprocess.Popen(command,cwd=APP,env=runtime,stdout=output,stderr=subprocess.STDOUT)
-                revoked=False;budget_revoked=False
+                revoked=False;budget_revoked=False;panel_revoked=False
                 try:
                     deadline=time.monotonic()+900
                     while child.poll() is None:
@@ -151,11 +152,20 @@ def main():
                         if args.budget_closure and not budget_revoked and (tmp/"budget-read-complete").is_file():
                             if not budget_revoked and manage(budget,"DELETE")!=204:raise RuntimeError("Budget credential withdrawal failed")
                             (tmp/"budget-revoked").touch();budget_revoked=True
+                        if not args.native_app and not panel_revoked and (tmp/"panel-wallet-read").is_file():
+                            if manage(panel_wallet,"DELETE")!=204:raise RuntimeError("Panel wallet revocation failed")
+                            (tmp/"panel-wallet-revoked").touch();panel_revoked=True
+                        if not args.budget_closure and not budget_revoked and (tmp/"panel-budget-read").is_file():
+                            if manage(budget,"DELETE")!=204:raise RuntimeError("Panel budget revocation failed")
+                            (tmp/"panel-budget-revoked").touch();budget_revoked=True
                         if time.monotonic()>deadline:raise RuntimeError("Desktop qualification timeout")
                         time.sleep(.05)
                     output.seek(0);log=output.read().decode(errors="replace")
+                    if not args.native_app:
+                        log=log.replace(panel_key,"[redacted]")
                     print(log.replace(wkey,"[redacted]").replace(bkey,"[redacted]").replace(cookie,"[redacted]").replace(csrf,"[redacted]"),flush=True)
                     if args.budget_closure and (not budget_revoked or counts["closure"]<3):raise RuntimeError("Unconfirmed budget closure revocation")
+                    if (not args.native_app and not panel_revoked) or not budget_revoked:raise RuntimeError("Panel revocations not confirmed")
                     if child.returncode or not revoked or marker not in log or counts["budgets"]<(1 if args.native_app else 3) or counts["wallet"]<(2 if args.native_app else 3):
                         raise RuntimeError("Incomplete native/Flutter qualification")
                 finally:
