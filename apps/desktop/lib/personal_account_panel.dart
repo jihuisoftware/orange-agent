@@ -49,6 +49,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
     if (state != AppLifecycleState.resumed) {
+      _endpoint = null;
       _forget();
     } else if (_open && _endpoint == null) {
       _loadEndpoint();
@@ -59,6 +60,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   void didUpdateWidget(covariant PersonalAccountPanel old) {
     super.didUpdateWidget(old);
     if (widget.handle != old.handle) {
+      _certificate.clear();
       _forget();
       _endpoint = null;
       if (_open) _loadEndpoint();
@@ -97,6 +99,10 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
 
   Future<void> _loadEndpoint() async {
     final ticket = ++_generation;
+    setState(() {
+      _endpoint = null;
+      _issue = null;
+    });
     try {
       final endpoint = await api.personalApiEndpoint(handle: widget.handle);
       if (mounted && _open && ticket == _generation) {
@@ -327,7 +333,9 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
               ],
             ),
           ] else if (_issue == null)
-            const LinearProgressIndicator(),
+            const LinearProgressIndicator()
+          else
+            TextButton(onPressed: _loadEndpoint, child: const Text('重新核对服务地址')),
           if (_issue case final message?) Text(message),
           if (w != null) ...[
             SelectableText('个人账户 ${w.ownerId}'),

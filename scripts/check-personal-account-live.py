@@ -37,8 +37,8 @@ def api_request(origin,path,method,headers,body=None):
 
 
 @contextlib.contextmanager
-def proxy(origin,tls):
-    counts={"wallet":0,"budgets":0,"closure":0,"earnings":0}
+def proxy(origin,tls,offline_wallet=None):
+    counts={"wallet":0,"budgets":0,"closure":0,"earnings":0,"disconnected":0}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):pass
         def do_GET(self):
@@ -48,6 +48,11 @@ def proxy(origin,tls):
             closed=not parsed.query and re.fullmatch(r"/api/v1/automation/account/budgets/[a-zA-Z0-9_.:-]{1,128}/closure",parsed.path)
             if parsed.scheme or parsed.netloc or not (ordinary or closed):
                 self.send_error(404);return
+            if resource=="wallet" and offline_wallet and offline_wallet.is_file():
+                counts["disconnected"]+=1
+                self.close_connection=True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return
             counts[resource]+=1
             status,media,body=api_request(origin,self.path,"GET",{"Authorization":self.headers.get("Authorization","")})
             self.send_response(status);self.send_header("Content-Type",media);self.send_header("Content-Length",str(len(body)))
@@ -69,7 +74,10 @@ def main():
     cli.add_argument("--native-app",action="store_true",help="Launch the native macOS Flutter application and drive its real controls")
     cli.add_argument("--bridge",type=Path,help="Framework executable extracted from this desktop commit")
     cli.add_argument("--budget-closure",action="store_true",help="Check personally scoped closure details, live revocation and view clearing")
-    args=cli.parse_args();private=args.environment.resolve();binary=args.server_binary.resolve(strict=True)
+    cli.add_argument("--connection-loss",action="store_true",help="Disconnect the visible wallet on revalidation and recover over TLS")
+    args=cli.parse_args()
+    if args.connection_loss and args.native_app:cli.error("--connection-loss uses the Flutter acceptance driver")
+    private=args.environment.resolve();binary=args.server_binary.resolve(strict=True)
     sys.path.insert(0,str(args.server_repo.resolve()/"scripts"))
     from acceptance_origins import reserve_origins
     from owned_postgres import database
@@ -101,7 +109,7 @@ def main():
         server={"PATH":"/usr/bin:/bin","ORANGE_ENV":"development","DATABASE_URL":url,"ORANGE_USER_CONFIG_FILE":str(cfg),"ORANGE_USER_BIND":"127.0.0.1:0"}
         db=urlsplit(url);psql=shutil.which("psql") or "/opt/homebrew/opt/postgresql@17/bin/psql"
         penv=dict(os.environ,PGHOST=db.hostname,PGPORT=str(db.port),PGUSER=unquote(db.username),PGPASSWORD=unquote(db.password),PGDATABASE=db.path[1:])
-        with listening(binary,server,"User API") as origin,proxy(origin,tmp/"tls") as counts:
+        with listening(binary,server,"User API") as origin,proxy(origin,tmp/"tls",tmp/"wallet-offline" if args.connection_loss else None) as counts:
             sql=f"""BEGIN; INSERT INTO owners(owner_id) VALUES('{uid}');
                 INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES('{uid}','fixture','{uid}','{uid}');
                 INSERT INTO wallets(owner_id,gift) VALUES('{uid}',9007199254740993);
@@ -126,6 +134,7 @@ def main():
                     subprocess.run([psql,"-X","-w","-q","-v","ON_ERROR_STOP=1"],input=query.encode(),env=penv,check=True)
                 closure=setup(api_request,origin,uid,cookie,site,csrf,bkey,wkey,run_sql)
                 (tmp/"budget-closure.json").write_text(json.dumps(closure))
+            if args.connection_loss:(tmp/"probe-connection-loss").touch()
             runtime=dict(env,ORANGE_TEST_ACCOUNT_DIRECTORY=str(tmp))
             if args.native_app:
                 # Only the host-side driver opens this private, one-use file. No tokens in
@@ -164,6 +173,7 @@ def main():
                     if not args.native_app:
                         log=log.replace(panel_key,"[redacted]")
                     print(log.replace(wkey,"[redacted]").replace(bkey,"[redacted]").replace(cookie,"[redacted]").replace(csrf,"[redacted]"),flush=True)
+                    if args.connection_loss and not counts["disconnected"]:raise RuntimeError("Wallet disconnect was not observed")
                     if args.budget_closure and (not budget_revoked or counts["closure"]<3):raise RuntimeError("Unconfirmed budget closure revocation")
                     if (not args.native_app and not panel_revoked) or not budget_revoked:raise RuntimeError("Panel revocations not confirmed")
                     if child.returncode or not revoked or marker not in log or counts["budgets"]<(1 if args.native_app else 3) or counts["wallet"]<(2 if args.native_app else 3):

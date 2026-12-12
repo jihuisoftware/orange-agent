@@ -188,6 +188,17 @@ void main() {
       await tester.ensureVisible(find.text('读取账户'));
       await tester.tap(find.text('读取账户'));
       await visible(find.textContaining('9007199254740993'));
+      if (File('${root.path}/probe-connection-loss').existsSync()) {
+        final offline = File('${root.path}/wallet-offline')..writeAsStringSync('ok');
+        await tester.pump(const Duration(seconds: 6));
+        await visible(find.textContaining('无法建立已验证的服务连接'));
+        expect(find.textContaining('9007199254740993'), findsNothing);
+        expect(tester.widget<TextField>(input('个人只读密钥')).controller!.text, isNotEmpty);
+        offline.deleteSync();
+        await tester.ensureVisible(find.text('读取账户'));
+        await tester.tap(find.text('读取账户'));
+        await visible(find.textContaining('9007199254740993'));
+      }
       await revokeVisibleKey('wallet');
       expect(find.textContaining('9007199254740993'), findsNothing);
       await tester.enterText(input('个人只读密钥'), budgetKey);
@@ -200,16 +211,16 @@ void main() {
       await tester.tap(find.text('读取账户'));
       await visible(find.text('desktop-budget-one'));
       expect(find.text('desktop-budget-two'), findsOneWidget);
+      final activeKey = tester.widget<TextField>(input('个人只读密钥')).controller!;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump();
       expect(find.text('desktop-budget-one'), findsNothing);
-      expect(
-        tester.widget<TextField>(input('个人只读密钥')).controller!.text,
-        isEmpty,
-      );
+      expect(activeKey.text, isEmpty);
+      expect(input('个人只读密钥'), findsNothing);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       expect(find.text('desktop-budget-two'), findsNothing);
+      await visible(input('个人只读密钥'));
       final closureFile = File('${root.path}/budget-closure.json');
       if (!closureFile.existsSync()) {
         await tester.enterText(input('个人只读密钥'), budgetKey);
