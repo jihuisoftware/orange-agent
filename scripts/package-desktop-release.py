@@ -2,6 +2,7 @@
 """Build two private Apple Silicon release apps, inspect signatures/ABI, compare and archive."""
 from desktop_release_receipts import publish as publish_receipt
 import argparse
+import fcntl
 import gzip
 import json
 import os
@@ -88,11 +89,34 @@ def package():
     commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip()
     epoch=subprocess.check_output(["git","show","-s","--format=%ct",commit],cwd=ROOT,text=True).strip()
     distribution=ROOT/".local/desktop-distributions";distribution.mkdir(mode=0o700,parents=True,exist_ok=True)
+    checkpoint=distribution/"first-build"/commit
+    checkpoint.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (checkpoint.parent/(commit+".lock")).open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        package_locked(commit,epoch,distribution,checkpoint)
+
+
+def package_locked(commit,epoch,distribution,checkpoint):
     with tempfile.TemporaryDirectory(prefix="orange-desktop-release-",dir="/private/tmp") as tmp:
         scratch=Path(tmp)
         seen=[];archives=[];probes=[]
         for i in range(2):
             tree=scratch/str(i);tree.mkdir(mode=0o700)
+            if i==0 and checkpoint.exists():
+                record=json.loads((checkpoint/"receipt.json").read_bytes())
+                cached=checkpoint/"first.tar.gz"
+                if record["source"]!=commit or digest(cached)!=record["sha256"]:
+                    raise ValueError("Interrupted desktop checkpoint changed")
+                release=tree/"apps/desktop/build/macos/Build/Products/Release"
+                release.mkdir(parents=True)
+                with tarfile.open(cached) as bundle:bundle.extractall(release,filter="data")
+                app,=release.glob("*.app")
+                probes.append(inspect(app))
+                target=scratch/"0.tar.gz"
+                seen.append(archive(app,target));archives.append(target)
+                if digest(target)!=record["sha256"] or probes[0]!=record["verification"]:
+                    raise ValueError("First desktop build no longer matches its installation probe")
+                continue
             with tempfile.TemporaryFile() as stream:
                 subprocess.run(["git","archive",commit],cwd=ROOT,stdout=stream,check=True);stream.seek(0)
                 with tarfile.open(fileobj=stream) as tar:tar.extractall(tree,filter="data")
@@ -104,6 +128,21 @@ def package():
             app,=list((tree/"apps/desktop/build/macos/Build/Products/Release").glob("*.app"))
             probes.append(inspect(app))
             target=scratch/(str(i)+".tar.gz");seen.append(archive(app,target));archives.append(target)
+            if i==0:
+                # Keep the qualified archive across pauses; the second source tree is always built independently.
+                with tempfile.TemporaryDirectory(dir=checkpoint.parent) as staging:
+                    ready=Path(staging)/"ready";ready.mkdir(mode=0o700)
+                    shutil.copyfile(target,ready/"first.tar.gz")
+                    checksum=digest(target)
+                    if digest(ready/"first.tar.gz")!=checksum:raise ValueError("First archive changed during copy")
+                    (ready/"receipt.json").write_text(json.dumps(dict(source=commit,sha256=checksum,verification=probes[0])))
+                    ready.rename(checkpoint)
+                # Only the app itself is used by the later differing-member diagnostics.
+                relative=app.relative_to(tree)
+                held=scratch/"first-built.app";app.rename(held)
+                shutil.rmtree(tree)
+                app=tree/relative;app.parent.mkdir(parents=True)
+                held.rename(app)
         hashes=[digest(x) for x in archives]
         if hashes[0]!=hashes[1]:
             differences=[{"member":n,"first":seen[0].get(n),"second":seen[1].get(n)}
@@ -142,6 +181,7 @@ def package():
         report={"source":commit,"archive":out.name,"sha256":hashes[0],"bytes":out.stat().st_size,"clean_builds":2,
                 "members":len(seen[0]),"verification":proof,"public_signing_or_notarization":False}
         publish_receipt(distribution,report)
+        shutil.rmtree(checkpoint)
         print(json.dumps(report))
 
 
