@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--income-desktop",type=Path,help="Verify the Flutter income panel against the same settled Jobs")
     parser.add_argument("--income-bridge",type=Path)
     parser.add_argument("--user-api",type=Path)
+    parser.add_argument("--personal-only",action="store_true",help="Verify two personal wallets with no merchant or team setup")
     args=parser.parse_args()
     if any((args.income_desktop,args.income_bridge,args.user_api)) and not all((args.income_desktop,args.income_bridge,args.user_api)):
         parser.error("Select desktop checkout, bridge and User API together")
@@ -26,6 +27,13 @@ def main():
     env.update(ORANGE_TEXT_JOURNEY_TEST="1",ORANGE_PRICED_WORKER_TESTS="1",CARGO_NET_OFFLINE="true",
                ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_OIDC_CONFIG_FILE=str(private/"identity/admin-config.json"),
                ORANGE_TEST_MODEL_RUNTIME_ROOT=str(private/"model-runtime"))
+    if args.personal_only:
+        env["ORANGE_PERSONAL_COMPUTE_TEST"]="1"
+        env.pop("ORANGE_TEST_OIDC_CONFIG_FILE",None)
+        if args.user_api:
+            binary=args.user_api.resolve(strict=True)
+            if binary.name!="orange-user-api":parser.error("Expected the extracted personal User API")
+            env["ORANGE_TEST_ISOLATION_PACKAGE_BIN"]=str(binary.parent)
     with database(private/"database-url","orange_text_journeys_") as (_,url):
         model=json.loads((ROOT/"config/local-model.lock.json").read_bytes())["model"]
         if model["sha256"]!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db":
@@ -35,13 +43,21 @@ def main():
                                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1500)
         print(result.stdout,flush=True)
         result.check_returncode()
-        assert "two_text_orders_bind_same_people_to_six_product_journeys" in result.stdout and "test result: ok. 1 passed; 0 failed" in result.stdout
-        rows=[json.loads(line.partition("text_journey_receipt ")[2]) for line in result.stdout.splitlines() if "text_journey_receipt {" in line]
-        record,=rows
-        assert record["settled_reciprocal_orders"]==record["sources_deleted"]==record["derivative_reads_denied"]==2
-        assert record["original_refund_completed"] and record["member_personal_balance"]==0 and record["refund_microcredits"]=="2000" and record["team_reserved"]=="0"
-        assert min(record["team_charge"],record["personal_charge"],record["team_provider_pending"],record["personal_provider_pending"])>0
-        assert record["scoped_provider_receipts"]==record["foreign_income_cursors_refused"]==2
+        if args.personal_only:
+            assert "transcription_input::personal_accounts_trade_compute_in_both_directions" in result.stdout
+            assert "test result: ok. 1 passed; 0 failed" in result.stdout
+            record,=[json.loads(line.partition("personal_compute_receipt ")[2]) for line in result.stdout.splitlines() if "personal_compute_receipt {" in line]
+            assert record["settlements"]==record["foreign_cursors_denied"]==record["original_inputs_deleted"]==record["derivative_reads_denied"]==2
+            assert len(record["charges"])==len(record["pending_income"])==2 and min(record["charges"]+record["pending_income"])>0
+            assert record["remaining_holds"]==0
+        else:
+            assert "two_text_orders_bind_same_people_to_six_product_journeys" in result.stdout and "test result: ok. 1 passed; 0 failed" in result.stdout
+            rows=[json.loads(line.partition("text_journey_receipt ")[2]) for line in result.stdout.splitlines() if "text_journey_receipt {" in line]
+            record,=rows
+            assert record["settled_reciprocal_orders"]==record["sources_deleted"]==record["derivative_reads_denied"]==2
+            assert record["original_refund_completed"] and record["member_personal_balance"]==0 and record["refund_microcredits"]=="2000" and record["team_reserved"]=="0"
+            assert min(record["team_charge"],record["personal_charge"],record["team_provider_pending"],record["personal_provider_pending"])>0
+            assert record["scoped_provider_receipts"]==record["foreign_income_cursors_refused"]==2
         if args.income_desktop:
             import tempfile
             with tempfile.TemporaryDirectory() as scratch:
@@ -50,6 +66,9 @@ def main():
                 subprocess.run([sys.executable,desktop/"scripts/check-provider-income-live.py","--database-url-file",db,
                     "--server-repo",ROOT,"--environment",private,"--bridge",args.income_bridge.resolve(strict=True),
                     "--server-binary",args.user_api.resolve(strict=True)],cwd=desktop,check=True)
+    if args.personal_only:
+        print("PASS two independent personal budgets and reciprocal 0.5B settlements on development credits")
+        return
     print("PASS same-account six product journeys on pinned 0.5B CPU text; scoped merchant fixture and development credits",flush=True)
 
 

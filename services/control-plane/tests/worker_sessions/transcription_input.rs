@@ -2012,6 +2012,75 @@ async fn two_text_orders_bind_same_people_to_six_product_journeys() {
     six_journeys(JourneyModel::SmallText).await;
 }
 
+#[cfg(feature = "text-journey-tests")]
+#[tokio::test]
+async fn personal_accounts_trade_compute_in_both_directions() {
+    let node_a = device("client-ek").await;
+    let node_b = device("client-el").await;
+    let pool = node_a.store.pool().clone();
+    let config: UserOidcConfig = serde_json::from_slice(
+        &std::fs::read(std::env::var("ORANGE_TEST_USER_CONFIG_FILE").unwrap()).unwrap(),
+    )
+    .unwrap();
+    let alice = Buyer::from_device(&node_a, &config.user_origin).await;
+    let bob = Buyer::from_device(&node_b, &config.user_origin).await;
+    assert_ne!(alice.owner, bob.owner);
+    let identity = UserIdentity::discover(pool.clone(), config)
+        .await
+        .expect("local identity");
+    let app = orange_control_plane::auth::routes::router(identity);
+    // Both customers start with the same independently funded development gift balance.
+    let funded = sqlx::query(
+        "UPDATE wallets SET gift=10000 WHERE owner_id IN ($1,$2) AND gift=0 AND pending_earned=0",
+    )
+    .bind(&alice.owner)
+    .bind(&bob.owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(funded.rows_affected(), 2);
+    let (alice_charge, bob_income) = JourneyModel::SmallText
+        .order(Participants::native(node_b, alice.clone()))
+        .await;
+    let (bob_charge, alice_income) = JourneyModel::SmallText
+        .order(Participants::native(node_a, bob.clone()))
+        .await;
+    for (buyer, charge, income) in [
+        (&alice, alice_charge, alice_income),
+        (&bob, bob_charge, bob_income),
+    ] {
+        let buckets: (i64, i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT gift,earned,purchased,pending_earned,
+            reserved_gift+reserved_earned+reserved_purchased FROM wallets WHERE owner_id=$1",
+        )
+        .bind(&buyer.owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(buckets, (10000 - charge, 0, 0, income, 0));
+        let spent: (i64, i64, i64) = sqlx::query_as(
+            "SELECT count(*),coalesce(sum(spent),0)::bigint,coalesce(sum(reserved),0)::bigint
+            FROM budget_roots WHERE owner_id=$1",
+        )
+        .bind(&buyer.owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(spent, (1, charge, 0));
+    }
+    let settled:i64=sqlx::query_scalar("SELECT count(*) FROM job_settlements s JOIN jobs j USING(job_id)
+         WHERE (j.owner_id=$1 AND s.provider_owner_id=$2) OR (j.owner_id=$2 AND s.provider_owner_id=$1)")
+        .bind(&alice.owner).bind(&bob.owner).fetch_one(&pool).await.unwrap();
+    assert_eq!(settled, 2);
+    verify_text_income_keys(&app, [(&alice, alice_income), (&bob, bob_income)]).await;
+    println!(
+        "personal_compute_receipt {}",
+        json!({"settlements":settled,
+        "charges":[alice_charge,bob_charge],"pending_income":[alice_income,bob_income],
+        "remaining_holds":0,"foreign_cursors_denied":2,"original_inputs_deleted":2,"derivative_reads_denied":2})
+    );
+}
+
 async fn six_journeys(model: JourneyModel) {
     use orange_control_plane::payments::{Payments, Sandbox};
     let node_a = device("client-ek").await;

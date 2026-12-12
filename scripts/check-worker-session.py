@@ -59,7 +59,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         host=environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get('ORANGE_WORKER_HOST_TESTS')
         placement=environment.get('ORANGE_PLACEMENT_BIN') and environment.get('ORANGE_TEXT_PLACEMENT_TEST')
         closure=environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get('ORANGE_BUDGET_CLOSE_MODEL') and environment.get('ORANGE_CANCEL_REAL_TESTS')
-        if not (host or placement or closure) or not environment.get('ORANGE_REAL_WORKER_PROFILE'):
+        personal = environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get('ORANGE_PERSONAL_COMPUTE_TEST') and environment.get('ORANGE_TEXT_JOURNEY_TEST')
+        if not (host or placement or closure or personal) or not environment.get('ORANGE_REAL_WORKER_PROFILE'):
             raise ValueError('The extracted binary selector requires the full host suite')
         bin_dir=Path(environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') or environment['ORANGE_PLACEMENT_BIN']).resolve(strict=True)
         for name,var in [('orange-worker','ORANGE_WORKER_BINARY'),('orange-user-api','ORANGE_USER_API_BINARY')]:
@@ -142,6 +143,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         command+=['input_cases::attempt_history::three_real_offers_remain_scoped_after_reconnect_deletion_and_membership_revocation','--','--exact','--nocapture']
     elif environment.get('ORANGE_PRESTART_RETRY_TEST'):
         command+=['prestart_retry::','--','--test-threads=1','--nocapture']
+    elif environment.get('ORANGE_PERSONAL_COMPUTE_TEST'):
+        command+=['transcription_input::personal_accounts_trade_compute_in_both_directions','--','--exact','--nocapture']
     elif environment.get('ORANGE_TEXT_JOURNEY_TEST'):
         command+=['transcription_input::two_text_orders_bind_same_people_to_six_product_journeys','--','--exact','--nocapture']
     elif environment.get("ORANGE_SUBMIT_CRASH_TEST"):
