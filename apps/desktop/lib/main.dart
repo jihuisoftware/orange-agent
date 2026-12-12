@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/frb_generated.dart';
 import 'local_agent_shell.dart';
+import 'personal_navigation.dart';
 import 'desktop_connection.dart';
 
 Future<String> applicationDataDirectory() async {
@@ -130,47 +131,52 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
                   );
                 }
                 final info = snapshot.requireData;
-                return SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Icon(Icons.auto_awesome_outlined, size: 48),
-                      const SizedBox(height: 24),
-                      Text(
-                        '本地记录已连接',
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                      const SizedBox(height: 12),
-                      const Text('可导入本地模型，按授权处理文件，或用个人只读密钥查看钱包和预算。'),
-                      const SizedBox(height: 28),
-                      LocalAgentShell(
-                        key: ValueKey(info.handle),
-                        host: info,
-                        manageService: widget.modelServiceDirectory == null,
-                        serviceDirectory:
-                            widget.modelServiceDirectory ??
-                            () async => '${await applicationDataDirectory()}/m',
-                      ),
-                      const SizedBox(height: 16),
-                      Card(
-                        child: ExpansionTile(
-                          title: const Text('运行环境详情'),
-                          children: [
-                            ListTile(
-                              title: const Text('共享内核'),
-                              subtitle: Text(info.runtimeVersion),
-                            ),
-                            ListTile(
-                              title: const Text('构建来源'),
-                              subtitle: SelectableText(
-                                info.runtimeSourceCommit,
-                              ),
-                            ),
-                          ],
+                return PersonalNavigation(
+                  key: ValueKey(info.handle),
+                  showModels: widget.modelServiceDirectory == null,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.auto_awesome_outlined, size: 48),
+                        const SizedBox(height: 24),
+                        Text(
+                          '本地记录已连接',
+                          style: Theme.of(context).textTheme.headlineMedium,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 12),
+                        const Text('可导入本地模型，按授权处理文件，或用个人只读密钥查看钱包和预算。'),
+                        const SizedBox(height: 28),
+                        LocalAgentShell(
+                          key: ValueKey(info.handle),
+                          host: info,
+                          manageService: widget.modelServiceDirectory == null,
+                          serviceDirectory:
+                              widget.modelServiceDirectory ??
+                              () async =>
+                                  '${await applicationDataDirectory()}/m',
+                        ),
+                        const SizedBox(height: 16),
+                        Card(
+                          child: ExpansionTile(
+                            title: const Text('运行环境详情'),
+                            children: [
+                              ListTile(
+                                title: const Text('共享内核'),
+                                subtitle: Text(info.runtimeVersion),
+                              ),
+                              ListTile(
+                                title: const Text('构建来源'),
+                                subtitle: SelectableText(
+                                  info.runtimeSourceCommit,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },

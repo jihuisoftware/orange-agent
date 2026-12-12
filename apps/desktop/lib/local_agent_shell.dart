@@ -7,6 +7,7 @@ import 'editing_panel.dart';
 import 'model_controller.dart';
 import 'model_panel.dart';
 import 'personal_account_panel.dart';
+import 'personal_navigation.dart';
 import 'memory_controller.dart';
 import 'knowledge_panel.dart';
 import 'memory_panel.dart';
@@ -128,46 +129,58 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (models != null) ...[
-        ModelPanel(controller: models!),
+        SectionTarget(
+          PersonalSection.models,
+          child: ModelPanel(controller: models!),
+        ),
         const SizedBox(height: 16),
       ],
-      PersonalAccountPanel(handle: widget.host.handle),
-      const SizedBox(height: 16),
-      WorkspacePanel(
-        host: widget.host,
-        onChanged: changed,
-        onAccessStopping: (id) {
-          knowledgePanel.currentState?.workspaceStopping(id);
-          controller.hideContent(stoppingWorkspace: id);
-          recovery.workspaceStopping(id);
-          retention.workspaceStopping(id);
-          memory.workspaceStopping(id);
-        },
-        onOpenRun: (run) {
-          if (run.phase == 'recovery_required') {
-            controller.hideContent();
-            recovery.selectRun(run);
-            controller.load(
-              run.runId,
-              reopen: true,
-              expectedWorkspace: run.workspaceId,
-              observedSummary: run,
-            );
-          } else {
-            controller.load(
-              run.runId,
-              reopen: true,
-              expectedWorkspace: run.workspaceId,
-              observedSummary: run,
-            );
-          }
-        },
+      SectionTarget(
+        PersonalSection.account,
+        child: PersonalAccountPanel(handle: widget.host.handle),
       ),
       const SizedBox(height: 16),
-      KnowledgePanel(
-        key: knowledgePanel,
-        handle: widget.host.handle,
-        workspaces: workspaces,
+      SectionTarget(
+        PersonalSection.workspace,
+        child: WorkspacePanel(
+          host: widget.host,
+          onChanged: changed,
+          onAccessStopping: (id) {
+            knowledgePanel.currentState?.workspaceStopping(id);
+            controller.hideContent(stoppingWorkspace: id);
+            recovery.workspaceStopping(id);
+            retention.workspaceStopping(id);
+            memory.workspaceStopping(id);
+          },
+          onOpenRun: (run) {
+            if (run.phase == 'recovery_required') {
+              controller.hideContent();
+              recovery.selectRun(run);
+              controller.load(
+                run.runId,
+                reopen: true,
+                expectedWorkspace: run.workspaceId,
+                observedSummary: run,
+              );
+            } else {
+              controller.load(
+                run.runId,
+                reopen: true,
+                expectedWorkspace: run.workspaceId,
+                observedSummary: run,
+              );
+            }
+          },
+        ),
+      ),
+      const SizedBox(height: 16),
+      SectionTarget(
+        PersonalSection.knowledge,
+        child: KnowledgePanel(
+          key: knowledgePanel,
+          handle: widget.host.handle,
+          workspaces: workspaces,
+        ),
       ),
       const SizedBox(height: 16),
       CreationPanel(
@@ -188,17 +201,26 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         onStopping: controller.editingStopping,
       ),
       const SizedBox(height: 16),
-      RecoveryPanel(
-        controller: recovery,
-        supported: widget.host.availableEditTools.contains('apply_patch'),
+      SectionTarget(
+        PersonalSection.recovery,
+        child: RecoveryPanel(
+          controller: recovery,
+          supported: widget.host.availableEditTools.contains('apply_patch'),
+        ),
       ),
       const SizedBox(height: 16),
-      RetentionPanel(
-        controller: retention,
-        supported: widget.host.availableEditTools.contains('apply_patch'),
+      SectionTarget(
+        PersonalSection.retention,
+        child: RetentionPanel(
+          controller: retention,
+          supported: widget.host.availableEditTools.contains('apply_patch'),
+        ),
       ),
       const SizedBox(height: 16),
-      MemoryPanel(controller: memory, workspaces: workspaces),
+      SectionTarget(
+        PersonalSection.memory,
+        child: MemoryPanel(controller: memory, workspaces: workspaces),
+      ),
       const SizedBox(height: 16),
       AgentPanel(
         memory: memory.selection,

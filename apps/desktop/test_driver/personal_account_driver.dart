@@ -30,7 +30,22 @@ Future<void> main() async {
     if (!attached) {
       throw StateError('Native fixture did not initialize');
     }
-    await tap(find.text('个人平台账户'));
+    Future<void> jump(String section) async {
+      await d.tap(find.text('快速导航'), timeout: wait);
+      await d.tap(find.byValueKey('navigate-$section'), timeout: wait);
+    }
+
+    await jump('task');
+    final task = find.byValueKey('personal-task-prompt');
+    await d.tap(task, timeout: wait);
+    const draft = '切换页面保留的本地草稿';
+    await d.enterText(draft, timeout: wait);
+    await jump('account');
+    await jump('task');
+    await d.waitFor(find.text(draft), timeout: wait);
+    await jump('account');
+    await d.tap(find.text('个人平台账户'), timeout: wait);
+    stdout.writeln('PERSONAL_NAVIGATION_DRAFT_PRESERVED');
     await tap(find.text('本机开发证书'));
     await type('personal-account-ca', ca);
     await type('personal-account-key', fixture['wallet'] as String);

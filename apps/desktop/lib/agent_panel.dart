@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
+import 'personal_navigation.dart';
 import 'thread_choice.dart';
 import 'ordered_quote_dialog.dart';
 import 'run_input_panel.dart';
@@ -271,17 +272,21 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                     openRun: controller.load,
                   ),
               const SizedBox(height: 12),
-              TextField(
-                controller: prompt,
-                onChanged: (_) => setState(() {}),
-                minLines: 2,
-                maxLines: 6,
-                readOnly:
-                    busy || controller.active || controller.startUnconfirmed,
-                decoration: const InputDecoration(
-                  labelText: '希望完成的任务',
-                  hintText: '例如：读取工作区中的 README 并总结内容',
-                  border: OutlineInputBorder(),
+              SectionTarget(
+                PersonalSection.task,
+                child: TextField(
+                  key: const ValueKey('personal-task-prompt'),
+                  controller: prompt,
+                  onChanged: (_) => setState(() {}),
+                  minLines: 2,
+                  maxLines: 6,
+                  readOnly:
+                      busy || controller.active || controller.startUnconfirmed,
+                  decoration: const InputDecoration(
+                    labelText: '希望完成的任务',
+                    hintText: '例如：读取工作区中的 README 并总结内容',
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ),
               if (controller.supportsSkills)
