@@ -26,7 +26,13 @@ def main():
     parser.add_argument("--prior-release",type=Path,help="Install the previous three SDK archives for an actual N-1 client check on the live User API")
     parser.add_argument("--prior-sha256",help="Expected previous release manifest digest")
     parser.add_argument("--legacy-server",action="store_true",help="Also build and exercise the unchanged service from the verified previous release")
+    parser.add_argument("--settled-earnings",action="store_true",help="Exercise all three installed SDKs on two actual 0.5B settlements")
+    parser.add_argument("--pre-earnings-platform",type=Path,help="Prove that 0.3 clients do not fall back on a schema 111 User API")
+    parser.add_argument("--pre-earnings-sha256")
     args=parser.parse_args()
+    if bool(args.pre_earnings_platform)!=bool(args.pre_earnings_sha256) or (args.pre_earnings_platform and not args.prior_release):
+        parser.error("The absent-earnings compatibility check requires the pinned server and previous SDK archives")
+    if args.settled_earnings and not args.environment:parser.error("Settled earnings require the development environment")
     if args.legacy_server and not args.prior_release:parser.error("A fixed prior release is required for the legacy server")
     if bool(args.prior_release)!=bool(args.prior_sha256) or (args.prior_release and not args.environment):
         parser.error("The previous manifest and its digest require the real local environment")
@@ -116,19 +122,27 @@ def main():
             if args.prior_release:
                 previous=args.prior_release.resolve(strict=True)
                 prior=verify_release(previous,args.prior_sha256)
-                assert prior["version"]=="0.1.0" and prior["source"]!=commit
+                assert prior["version"] in ("0.1.0","0.2.0") and prior["source"]!=commit
                 subprocess.run(["git","merge-base","--is-ancestor",prior["source"],commit],cwd=ROOT,check=True)
                 fixtures=tmp/"previous-fixtures";fixtures.mkdir()
                 for name in ["rust-client.rs","rust-client.toml","rust-client.lock","typescript-client.mjs","python_client.py"]:
                     data=subprocess.check_output(["git","show",prior["source"]+":sdk/fixtures/"+name],cwd=ROOT)
                     (fixtures/name).write_bytes(data)
                 drivers["previous"]=installed_clients(previous.parent,prior,fixtures,tmp/"prior-installed")
-            cfg=install/"driver.json";cfg.write_text(json.dumps(drivers))
+            cfg=install/"driver.json";cfg.write_text(json.dumps({**drivers, "prior_version":prior["version"]} if args.prior_release else drivers))
+            if args.pre_earnings_platform:
+                script=[sys.executable,"scripts/check-sdk-income-downgrade.py","--drivers",cfg,"--environment",private,
+                        "--previous-platform",args.pre_earnings_platform.resolve(strict=True),"--sha256",args.pre_earnings_sha256]
+                observation=subprocess.check_output(script,cwd=ROOT,env=env,text=True,timeout=180)
+                print(observation,end="",flush=True)
+                report["absent_earnings_endpoint"]=json.loads(observation.splitlines()[-1])
             case="personal_key_cases::released_clients_read_scoped_accounts_and_observe_revocation"
             def test_service(source,driver):
                 with database(private/"database-url","orange_sdk_") as (_,url):
                     owned_env=dict(env,ORANGE_TEST_USER_CONFIG_FILE=str(private/"identity/user-config.json"),ORANGE_TEST_DATABASE_URL=url,
                                    ORANGE_SDK_DRIVER_CONFIG=str(cfg),ORANGE_SDK_PYTHON=str(driver))
+                    if source!=ROOT:
+                        owned_env["CARGO_TARGET_DIR"]=str(tmp/"prior-service-target")
                     cmd=[cargo,"test","--offline","--locked","-p","orange-control-plane","--features","account-sdk-tests","--test","user_identity",case,"--","--exact"]
                     outcome=subprocess.run(cmd,cwd=source,env=owned_env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
                     print(outcome.stdout,flush=True)
@@ -146,9 +160,23 @@ def main():
                 test_service(previous_source,ROOT/"scripts/sdk_legacy_service_driver.py")
                 active=json.loads((install/"legacy-authorized.json").read_bytes())
                 revoked=json.loads((install/"legacy-revoked.json").read_bytes())
-                assert active["legacy_server"] and active["strict_legacy_successes_refused"] and not active["negotiated_v1"]
-                assert active["languages"]==revoked["languages"]==sorted(commands) and revoked["legacy_server"] and revoked["revoked"]
+                unversioned=prior["version"]=="0.1.0"
+                assert active["legacy_server"]==active["strict_legacy_successes_refused"]==unversioned
+                assert active["negotiated_v1"]!=unversioned
+                assert active["languages"]==revoked["languages"]==sorted(commands) and revoked["legacy_server"]==unversioned and revoked["revoked"]
                 report["legacy_service"]=dict(source=prior["source"],authorized=active,revoked=revoked)
+            if args.settled_earnings:
+                target=Path(env.get("CARGO_TARGET_DIR",base.parent/"service-target")).resolve()
+                run([cargo,"build","--locked","--offline","-p","orange-control-plane","--bin","orange-user-api","--target-dir",target],ROOT)
+                probe=subprocess.run([sys.executable,"scripts/check-small-text-journeys.py","--environment",private,
+                    "--income-sdks",cfg,"--user-api",target/"debug/orange-user-api"],cwd=ROOT,env=env,text=True,
+                    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=2400)
+                print(probe.stdout,end="",flush=True)
+                if probe.returncode==77:raise SystemExit(77)
+                probe.check_returncode()
+                result,=[json.loads(line)["settled_sdk_earnings"] for line in probe.stdout.splitlines() if line.startswith('{"settled_sdk_earnings":')]
+                assert result["languages"]==sorted(commands) and result["settled_jobs"]==2 and result["revoked_keys_refused"]
+                report["settled_earnings"]=result
             report["real_user_api"]=True
             if args.prior_release:
                 report["previous_sdk"]={"version":prior["version"],"manifest_sha256":args.prior_sha256,"languages":sorted(drivers["previous"]),"live_reads_and_revocation":True}

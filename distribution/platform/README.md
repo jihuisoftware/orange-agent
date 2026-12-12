@@ -58,3 +58,5 @@ For model registration and activation on the development platform, follow `docs/
 由单独账户执行安装迁移时，可在用户服务、独立 Worker 网关、云 Host 网关的角色配置中设置 `"schema_mode": "verify"`。监听进程将逐条核对迁移记录，应用账户只需读取迁移历史。[角色配置与启动命令](docs/operations/development-role-stack.md)
 
 迁移 114 增加个人只读密钥的接管核验。隔离源端写入后，以专用恢复读账号运行 `reconcile-wallets.py --socket-dir <目录> --database <库名> --user <读账号> --capture-personal-key-witness` 并保留输出。在目标物理库用相同连接选项和 `--compare-personal-key-witness <源文件>` 比对。此账号只需要读取 `public.personal_key_recovery_facts` 及执行 `pg_catalog.pg_control_system()`。见证覆盖钱包、预算与供给收益密钥的身份、登记与撤销状态、有效期及其所属用户与账户的状态。标准输出包括库身份、WAL 位置、行数和摘要。差异退出码为 2，无法读取或见证类型错误为 1。发生差异时保持目标写入隔离，核对原始撤权记录和复制历史后重新取证。
+
+在当前用户持有且其他用户不可写的目录中，执行 `python3 -I personal-key.py prepare provider.json --scope earnings:read --label monthly-report --ttl-seconds 3600`。新文件以仅当前用户可读写的权限保存 SDK 所需的 `credential`。标准输出是登记意图，只含请求路径、幂等键、权限、有效期、标签和校验摘要。由已有的用户会话带上匹配的 Origin 和 CSRF 令牌提交该请求，服务端成功返回后凭据才生效。申请回执丢失时，`request provider.json` 可重新输出相同意图。使用 `prepare new.json ... --replaces <原编号>` 准备同用途换发；`withdraw provider.json` 输出撤销请求。钱包和预算分别使用 `wallet:read` 和 `budgets:read`。保持凭据文件私有，向授权会话交付工具输出即可。

@@ -7,26 +7,28 @@ async fn invoke(input: &Value) -> Result<Value, Error> {
         input["origin"].as_str().ok_or(Error::InvalidInput)?,
         input["token"].as_str().ok_or(Error::InvalidInput)?,
     )?;
-    let client=if input["strict"].as_bool().unwrap_or(false) {client.require_version()} else {client};
+    let client = if input["strict"].as_bool().unwrap_or(false) {
+        client.require_version()
+    } else {
+        client
+    };
     match input["op"].as_str() {
         Some("wallet") => Ok(json!(client.wallet().await?)),
-        Some("budgets") => {
+        Some(op @ ("budgets" | "earnings")) => {
             let limit = match input.get("limit") {
                 Some(n) => u8::try_from(n.as_u64().ok_or(Error::InvalidInput)?)
                     .map_err(|_| Error::InvalidInput)?,
                 None => 50,
             };
-            Ok(json!(
-                client
-                    .budgets(
-                        input
-                            .get("after")
-                            .map(|v| v.as_str().ok_or(Error::InvalidInput))
-                            .transpose()?,
-                        limit
-                    )
-                    .await?
-            ))
+            let after = input
+                .get("after")
+                .map(|v| v.as_str().ok_or(Error::InvalidInput))
+                .transpose()?;
+            if op == "earnings" {
+                Ok(json!(client.earnings(after, limit).await?))
+            } else {
+                Ok(json!(client.budgets(after, limit).await?))
+            }
         }
         Some("closure") => Ok(json!(
             client

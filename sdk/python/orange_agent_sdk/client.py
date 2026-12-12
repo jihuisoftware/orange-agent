@@ -5,11 +5,11 @@ import re
 from typing import cast
 from urllib.parse import urlencode, urlsplit
 
-from .wire import WIRE, PersonalBudgetClosureView, PersonalBudgetList, WalletView
+from .wire import WIRE, PersonalBudgetClosureView, PersonalBudgetList, ProviderIncomeList, WalletView
 
 _LIMIT = 1024 * 1024
 _ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}", re.ASCII)
-_TOKEN = re.compile(r"oa1\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[0-9a-f]{64}", re.ASCII)
+_TOKEN = re.compile(r"(?:oa1|oe1)\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[0-9a-f]{64}", re.ASCII)
 _DECIMAL = re.compile(r"0|[1-9][0-9]{0,18}", re.ASCII)
 _BASE = "/api/v1/automation/account/"
 
@@ -33,8 +33,10 @@ def _valid(kind, value):
         return False
     if kind=="id":
         return bool(_ID.fullmatch(value))
-    if kind in ("money","count"):
+    if kind in ("money","count","timestamp"):
         return bool(_DECIMAL.fullmatch(value)) and (kind=="count" or int(value)<=2**63-1)
+    if kind=="income_state":
+        return value in ("pending","review","available")
     if kind=="status":
         return value in ("active","closing","closed")
     if kind=="reason":
@@ -66,6 +68,8 @@ class AccountClient:
         self._host, self._port, self._tls, self._token = uri.hostname, uri.port, uri.scheme=="https", token
 
     def _get(self, path, schema):
+        if self._token.startswith("oe1.") != (path.partition("?")[0]=="earnings"):
+            raise ValueError("Wrong credential family for requested operation")
         cls=http.client.HTTPSConnection if self._tls else http.client.HTTPConnection
         conn=cls(self._host,self._port,timeout=15)
         try:
@@ -104,15 +108,28 @@ class AccountClient:
     def wallet(self) -> WalletView:
         return cast(WalletView,self._get("wallet","WalletView"))
 
-    def budgets(self, *, after: str | None=None, limit: int=50) -> PersonalBudgetList:
+    @staticmethod
+    def _page_query(after: str | None, limit: int) -> str:
         if type(limit) is not int or not 1<=limit<=100 or (after is not None and (not isinstance(after,str) or not _ID.fullmatch(after))):
-            raise ValueError("Invalid budget pagination")
+            raise ValueError("Invalid account pagination")
         query={"limit":str(limit)}
         if after is not None:
             query["after"]=after
-        page=cast(PersonalBudgetList,self._get("budgets?"+urlencode(query),"PersonalBudgetList"))
+        return urlencode(query)
+
+    def budgets(self, *, after: str | None=None, limit: int=50) -> PersonalBudgetList:
+        page=cast(PersonalBudgetList,self._get("budgets?"+self._page_query(after,limit),"PersonalBudgetList"))
         if len(page["data"])>limit:
             raise InvalidResponse("Budget page exceeded its requested size")
+        return page
+
+    def earnings(self, *, after: str | None=None, limit: int=50) -> ProviderIncomeList:
+        page=cast(ProviderIncomeList,self._get("earnings?"+self._page_query(after,limit),"ProviderIncomeList"))
+        ids=[row["job_id"] for row in page["data"]]
+        cursor=page["next_cursor"]
+        if (len(ids)>limit or after in ids or len(set(ids))!=len(ids)
+                or cursor is not None and (len(ids)!=limit or cursor!=ids[-1])):
+            raise InvalidResponse("Invalid earnings page or continuation")
         return page
 
     def budget_closure(self, root: str) -> PersonalBudgetClosureView:

@@ -31,6 +31,16 @@ pub(super) fn money<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error>
 pub(super) fn count<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     check(String::deserialize(d)?, decimal)
 }
+pub(super) fn timestamp<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    check(String::deserialize(d)?, |s| {
+        decimal(s) && s.parse::<i64>().is_ok()
+    })
+}
+pub(super) fn income_state<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    check(String::deserialize(d)?, |s| {
+        matches!(s, "pending" | "review" | "available")
+    })
+}
 pub(super) fn status<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     check(String::deserialize(d)?, |s| {
         matches!(s, "active" | "closing" | "closed")
@@ -49,7 +59,7 @@ pub(super) fn optional_reason<'de, D: Deserializer<'de>>(d: D) -> Result<Option<
 
 pub(crate) fn valid_token(token: &str) -> bool {
     let mut parts = token.split('.');
-    let (Some("oa1"), Some(id), Some(secret), None) =
+    let (Some("oa1" | "oe1"), Some(id), Some(secret), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
         return false;

@@ -39,6 +39,18 @@ export const wire = {
     "user_id": "id",
     "budget": "BudgetClosureStatus"
   },
+  "ProviderIncome": {
+    "job_id": "id",
+    "units": "money",
+    "eligible_unix": "timestamp",
+    "state": "income_state"
+  },
+  "ProviderIncomeList": {
+    "user_id": "id",
+    "owner_id": "id",
+    "data": "[]ProviderIncome",
+    "next_cursor": "?id"
+  },
   "ApiError": {
     "code": "text",
     "message": "text",
@@ -84,6 +96,18 @@ export interface BudgetClosureStatus {
 export interface PersonalBudgetClosureView {
   readonly user_id: string;
   readonly budget: BudgetClosureStatus;
+}
+export interface ProviderIncome {
+  readonly job_id: string;
+  readonly units: string;
+  readonly eligible_unix: string;
+  readonly state: 'pending' | 'review' | 'available';
+}
+export interface ProviderIncomeList {
+  readonly user_id: string;
+  readonly owner_id: string;
+  readonly data: ReadonlyArray<ProviderIncome>;
+  readonly next_cursor: string | null;
 }
 export interface ApiError {
   readonly code: string;
