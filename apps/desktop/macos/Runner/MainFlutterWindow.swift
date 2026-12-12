@@ -8,6 +8,7 @@ class MainFlutterWindow: NSWindow {
   private var modelActivityChannel: FlutterMethodChannel?
   private var selections: [String: (URL, Bool, String)] = [:]
   private var pickerActive = false
+  private(set) lazy var exitMenu = DesktopExitMenu(window: self)
   private var modelActivities: [String: NSObjectProtocol] = [:]
 
   // The installation probe loads only the signed bridge from this app.
@@ -202,6 +203,9 @@ class MainFlutterWindow: NSWindow {
     }
 
     super.awakeFromNib()
+    DispatchQueue.main.async { [weak self] in
+      self?.exitMenu.install(in: NSApp.mainMenu)
+    }
   }
 
   deinit {
