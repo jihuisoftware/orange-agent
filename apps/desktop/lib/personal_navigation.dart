@@ -13,7 +13,8 @@ enum PersonalSection {
   knowledge('知识库', Icons.library_books_outlined, LogicalKeyboardKey.digit5),
   memory('记忆', Icons.psychology_outlined, LogicalKeyboardKey.digit6),
   recovery('运行恢复', Icons.restore, LogicalKeyboardKey.digit7),
-  retention('保留原件', Icons.inventory_2_outlined, LogicalKeyboardKey.digit8);
+  retention('保留原件', Icons.inventory_2_outlined, LogicalKeyboardKey.digit8),
+  diagnostics('本机诊断', Icons.troubleshoot_outlined, LogicalKeyboardKey.digit9);
 
   const PersonalSection(this.label, this.icon, this.shortcut);
   final String label;

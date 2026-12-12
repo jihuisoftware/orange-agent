@@ -7,6 +7,7 @@ import 'editing_panel.dart';
 import 'model_controller.dart';
 import 'model_panel.dart';
 import 'personal_account_panel.dart';
+import 'personal_diagnostics.dart';
 import 'personal_navigation.dart';
 import 'memory_controller.dart';
 import 'knowledge_panel.dart';
@@ -40,6 +41,9 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   late final RetentionController retention;
   late final MemoryController memory;
   ModelController? models;
+  final diagnostics = PersonalDiagnostics();
+
+  void recordModelState() => diagnostics.observe(models?.view);
   final knowledgePanel = GlobalKey<KnowledgePanelState>();
   List<WorkspaceView> workspaces = [];
   List<CreationAccessView> creations = [];
@@ -70,11 +74,13 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     memory = MemoryController(NativeMemoryCommands(widget.host.handle));
     memory.addListener(memoryChanged);
     memory.refresh();
+    models?.addListener(recordModelState);
     models?.configure();
   }
 
   @override
   void dispose() {
+    models?.removeListener(recordModelState);
     models?.dispose();
     controller.dispose();
     recovery.dispose();
@@ -229,6 +235,13 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         workspaces: workspaces,
         creations: creations,
         editings: editings,
+      ),
+      SectionTarget(
+        PersonalSection.diagnostics,
+        child: DiagnosticPreviewButton(
+          host: widget.host,
+          diagnostics: diagnostics,
+        ),
       ),
     ],
   );

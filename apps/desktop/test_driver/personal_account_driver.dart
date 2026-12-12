@@ -40,6 +40,13 @@ Future<void> main() async {
     await d.tap(task, timeout: wait);
     const draft = '切换页面保留的本地草稿';
     await d.enterText(draft, timeout: wait);
+    await jump('diagnostics');
+    await d.tap(find.text('预览本机诊断'), timeout: wait);
+    await d.waitFor(find.text('本机诊断预览'), timeout: wait);
+    await d.waitFor(find.text('另存为 JSON'), timeout: wait);
+    await d.tap(find.text('关闭'), timeout: wait);
+    await d.waitForAbsent(find.text('本机诊断预览'), timeout: wait);
+    stdout.writeln('PERSONAL_DIAGNOSTIC_PREVIEW_CLOSED');
     await jump('account');
     await jump('task');
     await d.waitFor(find.text(draft), timeout: wait);

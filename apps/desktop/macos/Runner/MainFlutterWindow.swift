@@ -70,6 +70,42 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     platformChannel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
+      if call.method == "diagnosticVersions" {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        result([
+          "desktop_version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
+          "os_version": "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        ])
+        return
+      }
+      if call.method == "savePersonalDiagnostics" {
+        guard !self.pickerActive else {
+          result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))
+          return
+        }
+        guard let text = call.arguments as? String, let report = DiagnosticFile(text) else {
+          result(FlutterError(code: "INVALID_REPORT", message: nil, details: nil))
+          return
+        }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "orange-diagnostics.json"
+        self.pickerActive = true
+        panel.beginSheetModal(for: self) { [weak self] response in
+          self?.pickerActive = false
+          guard response == .OK, let url = panel.url else {
+            result(false)
+            return
+          }
+          do {
+            try report.write(to: url)
+            result(true)
+          } catch {
+            result(FlutterError(code: "DIAGNOSTICS_WRITE_FAILED", message: nil, details: nil))
+          }
+        }
+        return
+      }
       if call.method == "modelServiceEnvironment" {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         result([
