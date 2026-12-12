@@ -6,6 +6,12 @@ import Foundation
     let start = service + "/api/v1/auth/desktop-job?grant=" + UUID().uuidString.lowercased() + "&verifier="
     let safe = start + String(repeating: "b", count: 64)
     precondition(PersonalLoginURL.checked(safe, origin: service)?.absoluteString == safe)
+    for route in ["desktop-supply","desktop-supply-control"] {
+      let personal = safe.replacingOccurrences(of: "desktop-job", with: route)
+      precondition(PersonalLoginURL.checked(personal, origin: service)?.absoluteString == personal)
+      precondition(PersonalLoginURL.checked(personal + "&grant=x", origin: service) == nil)
+      precondition(PersonalLoginURL.checked(personal.replacingOccurrences(of: route, with: route + "-other"), origin: service) == nil)
+    }
     for bad in [safe + "#other", safe + "&return=https://example.invalid",
                 safe.replacingOccurrences(of: "43122", with: "43123"),
                 safe.replacingOccurrences(of: "https:", with: "http:"),

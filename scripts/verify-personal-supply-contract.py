@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Verify the pinned Worker supply API without consulting an adjacent checkout."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--server-repo", type=Path)
+    args = cli.parse_args()
+    lock = json.loads((ROOT / "config/personal-supply-api.lock.json").read_bytes())
+    commit = lock["producer_commit"]
+    if (not re.fullmatch("[a-f0-9]{40}", commit)
+            or lock["producer_repository"] != "orange-agent-server"
+            or lock["source"] != "contracts/openapi/personal-supply.v1.json"
+            or lock["snapshot"] != "contracts/personal-account/supply.v1.json"):
+        raise ValueError("Invalid supply API source")
+    raw = (ROOT / lock["snapshot"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != lock["sha256"]:
+        raise ValueError("Supply snapshot changed")
+    if args.server_repo:
+        original = subprocess.check_output(["git", "show", commit + ":" + lock["source"]],
+                                           cwd=args.server_repo)
+        if raw != original:
+            raise ValueError("Supply snapshot differs from pinned producer")
+    api = json.loads(raw)
+    base = "/api/v1/automation/supply"
+    paths = api["paths"]
+    read = {"SupplyReadBearer": []}
+    control = {"SupplyControlBearer": []}
+    if (paths[base]["get"]["security"] != [read, control]
+            or paths[base + "/{node}"]["put"]["security"] != [control]):
+        raise ValueError("Unreviewed device authority")
+    for route, purpose, authority in (("supply", "supply:read", read),
+                                       ("supply-control", "supply:manage", control)):
+        login = paths["/api/v1/auth/desktop-" + route]
+        pairing = paths["/api/v1/automation/" + route + "-pairing"]
+        if (set(login) != {"get"} or set(pairing) != {"post", "delete"}
+                or any(op["security"] != [authority] for op in pairing.values())):
+            raise ValueError("Invalid pairing authority")
+        schema = pairing["post"]["requestBody"]["content"]["application/json"]["schema"]
+        name = schema["$ref"].split("/")[-1]
+        if api["components"]["schemas"][name]["properties"]["scope"] != {"const": purpose}:
+            raise ValueError("Unexpected purpose")
+    print("PASS personal supply API snapshot and separated grants", commit)
+
+
+if __name__ == "__main__":
+    main()

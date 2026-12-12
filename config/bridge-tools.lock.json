@@ -275,6 +275,20 @@
         "forgetPersonalJob",
         "readPersonalJob"
       ]
+    },
+    "personal_supply": {
+      "classes": [
+        "SupplyChange",
+        "SupplyDevice",
+        "SupplyPage"
+      ],
+      "functions": [
+        "beginSupplyLogin",
+        "changePersonalSupply",
+        "confirmSupplyLogin",
+        "disconnectSupplyLogin",
+        "readPersonalSupply"
+      ]
     }
   }
 }

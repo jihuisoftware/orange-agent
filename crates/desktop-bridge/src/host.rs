@@ -22,6 +22,7 @@ mod export_retirement;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
 pub(crate) mod personal_jobs;
+pub(crate) mod personal_supply;
 #[cfg(target_vendor = "apple")]
 pub(crate) use export_restoration::*;
 #[cfg(target_vendor = "apple")]
@@ -125,6 +126,7 @@ struct Host {
     journal: Journal,
     job_read: Option<Uuid>,
     job_login: Option<personal_jobs::Pairing>,
+    supply_login: Option<personal_jobs::Pairing>,
     grants: std::collections::HashMap<String, workspace::WorkspaceGrant>,
     access_tokens: std::collections::HashMap<String, String>,
     knowledge: std::collections::HashMap<String, knowledge::Session>,
@@ -232,6 +234,7 @@ impl HostRegistry {
             journal,
             job_read: None,
             job_login: None,
+            supply_login: None,
             grants: std::collections::HashMap::new(),
             knowledge: std::collections::HashMap::new(),
             closed_knowledge: std::collections::HashSet::new(),

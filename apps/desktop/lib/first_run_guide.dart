@@ -45,7 +45,16 @@ class LocalGuidePreference implements GuidePreference {
   }
 }
 
-enum GuideTarget { models, workspace, task, jobs, wallet, budgets, earnings }
+enum GuideTarget {
+  models,
+  workspace,
+  task,
+  jobs,
+  wallet,
+  budgets,
+  earnings,
+  supply,
+}
 
 enum LocalModelState {
   external,
@@ -59,7 +68,7 @@ enum LocalModelState {
 enum _Path {
   local(Icons.laptop_mac_outlined, '在本机工作', '用本地模型处理文件，无需登录'),
   remote(Icons.cloud_outlined, '使用远程算力', '恢复已有作业，核对费用和个人预算'),
-  provider(Icons.dns_outlined, '提供本机算力', '了解供给条件，查看个人收益');
+  provider(Icons.dns_outlined, '提供本机算力', '查看设备状态、接单策略与收益');
 
   const _Path(this.icon, this.title, this.subtitle);
   final IconData icon;
@@ -260,8 +269,11 @@ class FirstRunGuideState extends State<FirstRunGuide> {
         ],
       ),
       _Path.provider => (
-        '供给状态未知。提供算力需要单独登记设备、核对资源并启动 Worker。接单可能占用处理器、内存和网络。\n本窗口不会启用或停止供给。已登记设备的用户可用收益只读密钥查看待确认和已入账收益。',
-        [_action(GuideTarget.earnings, '查看供给收益', primary: true)],
+        '供给状态未知。提供算力需要单独登记设备、核对资源并启动 Worker。接单可能占用处理器、内存和网络。\n打开指南不会启用或停止供给。设备面板可单独授权查看状态或管理接单。查看收益需要收益只读密钥。',
+        [
+          _action(GuideTarget.supply, '查看供给设备', primary: true),
+          _action(GuideTarget.earnings, '查看供给收益'),
+        ],
       ),
     };
     return Column(

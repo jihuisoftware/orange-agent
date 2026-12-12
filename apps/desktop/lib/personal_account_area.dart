@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'personal_account_panel.dart';
 import 'personal_job_panel.dart';
 
-/// Both readers keep their own credentials, but must never display one
+import 'personal_supply_panel.dart';
+
+/// Independent readers keep their credentials separate. Never show one
 /// person's job charges next to another person's balance.
 class PersonalAccountArea extends StatefulWidget {
   const PersonalAccountArea({super.key, required this.handle});
@@ -14,10 +16,12 @@ class PersonalAccountArea extends StatefulWidget {
 
 class PersonalAccountAreaState extends State<PersonalAccountArea> {
   final _funds = GlobalKey<PersonalAccountPanelState>();
+  final _supply = GlobalKey<PersonalSupplyPanelState>();
   final _jobs = GlobalKey<PersonalJobPanelState>();
 
   void openScope(PersonalReadScope scope) =>
       _funds.currentState?.openScope(scope);
+  void showSupply() => _supply.currentState?.showSupply();
   void showRecovery() => _jobs.currentState?.showRecovery();
 
   @override
@@ -27,12 +31,23 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
       PersonalAccountPanel(
         key: _funds,
         handle: widget.handle,
-        otherIdentity: () => _jobs.currentState?.visibleIdentity,
+        otherIdentity: () =>
+            _jobs.currentState?.visibleIdentity ??
+            _supply.currentState?.visibleIdentity,
       ),
       PersonalJobPanel(
         key: _jobs,
         handle: widget.handle,
-        otherIdentity: () => _funds.currentState?.visibleIdentity,
+        otherIdentity: () =>
+            _funds.currentState?.visibleIdentity ??
+            _supply.currentState?.visibleIdentity,
+      ),
+      PersonalSupplyPanel(
+        key: _supply,
+        handle: widget.handle,
+        otherIdentity: () =>
+            _jobs.currentState?.visibleIdentity ??
+            _funds.currentState?.visibleIdentity,
       ),
     ],
   );

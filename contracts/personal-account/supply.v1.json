@@ -1,0 +1,655 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Supply",
+    "version": "0.1.0",
+    "description": "Personal Worker status and admission control. Pairings are purpose-specific and valid for at most ten minutes."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-supply": {
+      "get": {
+        "operationId": "beginSupplyReadPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply-pairing": {
+      "post": {
+        "operationId": "confirmSupplyReadPairing",
+        "security": [
+          {
+            "SupplyReadBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed os1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyReadConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyReadApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectSupplyReadPairing",
+        "security": [
+          {
+            "SupplyReadBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/desktop-supply-control": {
+      "get": {
+        "operationId": "beginSupplyControlPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply-control-pairing": {
+      "post": {
+        "operationId": "confirmSupplyControlPairing",
+        "security": [
+          {
+            "SupplyControlBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed oc1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyControlConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyControlApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectSupplyControlPairing",
+        "security": [
+          {
+            "SupplyControlBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply": {
+      "get": {
+        "operationId": "listPersonalSupply",
+        "security": [
+          {
+            "SupplyReadBearer": []
+          },
+          {
+            "SupplyControlBearer": []
+          }
+        ],
+        "description": "Personal owner and service environment only. One snapshot per request. Unknown occupancy is never eligible for resume.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+              "not": {
+                "enum": [
+                  ".",
+                  ".."
+                ]
+              }
+            },
+            "description": "Exclusive node cursor from the previous page"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection, occupancy and policy snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked authority"
+          },
+          "403": {
+            "description": "Insufficient permission"
+          },
+          "422": {
+            "description": "Invalid request or unknown field"
+          },
+          "503": {
+            "description": "Unavailable. Clear stale results and re-read before choosing any new action."
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply/{node}": {
+      "put": {
+        "operationId": "changePersonalSupply",
+        "security": [
+          {
+            "SupplyControlBearer": []
+          }
+        ],
+        "description": "Pause and drain block new grants without terminating started work. Resume may admit jobs. Explicitly authorize each intent. Identical replays return the original receipt. After an ambiguous reply re-read current state.",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+              "not": {
+                "enum": [
+                  ".",
+                  ".."
+                ]
+              }
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed policy revision, not a physical shutdown receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked authority"
+          },
+          "403": {
+            "description": "Insufficient permission"
+          },
+          "404": {
+            "description": "Device unavailable for this owner and environment"
+          },
+          "409": {
+            "description": "Idempotency conflict, changed policy or connection, or readiness required"
+          },
+          "422": {
+            "description": "Invalid request or unknown field"
+          },
+          "503": {
+            "description": "Unavailable. Clear stale results and re-read before choosing any new action."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "SupplyReadBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "os1.<lowercase UUIDv4>.<64 lowercase hex>",
+        "description": "supply:read only. Generated and retained by the native client. No cookies or browser Origin."
+      },
+      "SupplyControlBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "oc1.<lowercase UUIDv4>.<64 lowercase hex>",
+        "description": "supply:manage only. Generated and retained by the native client. No cookies or browser Origin."
+      }
+    },
+    "schemas": {
+      "SupplyReadApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:read"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "SupplyReadConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:read"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "SupplyControlApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:manage"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "SupplyControlConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:manage"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "SupplyDevice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node_id",
+          "region",
+          "node_state",
+          "connection",
+          "occupancy",
+          "mode",
+          "revision",
+          "node_version",
+          "ready",
+          "can_resume"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "region": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "node_state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "online",
+              "offline",
+              "draining",
+              "quarantined",
+              "revoked"
+            ]
+          },
+          "connection": {
+            "type": "string",
+            "enum": [
+              "live",
+              "unseen",
+              "expired",
+              "untrusted"
+            ]
+          },
+          "occupancy": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "offered",
+              "running",
+              "unknown"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "enabled",
+              "paused",
+              "draining"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 decimal"
+          },
+          "node_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed int64 decimal"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "Admission channel only. Does not certify a specific model, hardware or free GPU."
+          },
+          "can_resume": {
+            "type": "boolean",
+            "description": "Management only. Requires live idle Worker with a heartbeat after the policy change."
+          }
+        }
+      },
+      "SupplyPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "scope",
+          "data",
+          "next_cursor"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "supply:read",
+              "supply:manage"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplyDevice"
+            },
+            "maxItems": 16
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+                "not": {
+                  "enum": [
+                    ".",
+                    ".."
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SupplyChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "expected_revision",
+          "node_version"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "drain",
+              "resume"
+            ]
+          },
+          "expected_revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 decimal"
+          },
+          "node_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed int64 decimal"
+          }
+        }
+      },
+      "SupplyReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "node_id",
+          "action",
+          "revision"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "drain",
+              "resume"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed int64 decimal"
+          }
+        }
+      }
+    }
+  }
+}

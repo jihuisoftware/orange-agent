@@ -138,6 +138,11 @@ void main() {
               .text,
           isEmpty,
         );
+        await choose('provider', 'supply');
+        await ready(field('supply-read'));
+        expect(find.text('个人供给设备').hitTestable(), findsOneWidget);
+        expect(field('supply-manage'), findsOneWidget);
+        expect(field('supply-proof'), findsNothing);
         await choose('provider', 'earnings');
         expect(
           tester
@@ -161,7 +166,7 @@ void main() {
         final after = await inspectModelService(handle: session!.handle);
         expect(after.instanceId, isNull);
         expect(after.installed, isFalse);
-        debugPrint('GUIDE_NATIVE_SEVEN_ACTIONS_DRAFT_SAFE');
+        debugPrint('GUIDE_NATIVE_EIGHT_ACTIONS_DRAFT_SAFE');
         final previous = session!.handle;
         await stop();
         await boot();

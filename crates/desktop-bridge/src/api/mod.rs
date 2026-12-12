@@ -8,3 +8,5 @@ pub mod knowledge;
 pub mod schedules;
 
 pub mod personal_jobs;
+
+pub mod personal_supply;

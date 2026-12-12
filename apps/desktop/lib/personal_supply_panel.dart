@@ -1,0 +1,567 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'personal_identity.dart';
+import 'src/rust/api/account.dart'
+    show PersonalApiEndpoint, personalApiEndpoint;
+import 'src/rust/api/host.dart' show BridgeError;
+import 'src/rust/api/personal_jobs.dart' show JobLogin;
+import 'src/rust/api/personal_supply.dart';
+
+class PersonalSupplyPanel extends StatefulWidget {
+  const PersonalSupplyPanel({
+    super.key,
+    required this.handle,
+    this.otherIdentity,
+  });
+  final String handle;
+  final VisibleIdentity? otherIdentity;
+  @override
+  State<PersonalSupplyPanel> createState() => PersonalSupplyPanelState();
+}
+
+class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
+    with WidgetsBindingObserver {
+  final _expansion = ExpansibleController();
+  final _focus = FocusNode(skipTraversal: true);
+  final _certificate = TextEditingController();
+  final _proof = TextEditingController();
+  PersonalApiEndpoint? _endpoint;
+  JobLogin? _login;
+  bool _linked = false;
+  bool _manage = false;
+  bool _busy = false;
+  bool _expanded = false;
+  bool _manual = false;
+  bool _writing = false;
+  int _generation = 0;
+  Timer? _expiry;
+  Timer? _refresh;
+  SupplyPage? _page;
+  String? _after;
+  String? _notice;
+  ({SupplyDevice device, String action})? _intent;
+  PersonalIdentity? _bound;
+  PersonalIdentity? get visibleIdentity => _page == null ? null : _bound;
+
+  void showSupply() {
+    if (!_expansion.isExpanded) _expansion.expand();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_expanded) return;
+      _focus.requestFocus();
+      Scrollable.ensureVisible(
+        context,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  bool _current(int ticket) => mounted && _expanded && ticket == _generation;
+
+  Future<bool> _retire(String handle, JobLogin login, bool manage) async {
+    try {
+      await disconnectSupplyLogin(
+        handle: handle,
+        manage: manage,
+        pairingHandle: login.pairingHandle,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _clear({String? handle, bool waiting = false, String? notice}) {
+    _generation++;
+    _refresh?.cancel();
+    _proof.clear();
+    _certificate.clear();
+    _page = null;
+    _intent = null;
+    _after = null;
+    _bound = null;
+    _busy = false;
+    _notice = _writing ? '变更结果待核对。请重新登录查看设备状态。' : notice;
+    _writing = false;
+    if (waiting) return;
+    _expiry?.cancel();
+    final login = _login;
+    _login = null;
+    _linked = false;
+    if (login != null) {
+      final ticket = _generation;
+      unawaited(
+        _retire(handle ?? widget.handle, login, _manage).then((ok) {
+          if (!ok && mounted && ticket == _generation) {
+            setState(() => _notice = '${_notice ?? ""}本机授权已清空，服务端撤销未确认。');
+          }
+        }),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _clear();
+    _certificate.dispose();
+    _proof.dispose();
+    _focus.dispose();
+    _expansion.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant PersonalSupplyPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.handle != widget.handle) {
+      _clear(handle: oldWidget.handle);
+      _endpoint = null;
+      if (_expanded) _discover();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      setState(() {
+        _endpoint = null;
+        _clear(waiting: _login != null && !_linked && !_busy, notice: _notice);
+      });
+    } else if (_expanded && _endpoint == null) {
+      _discover();
+    }
+  }
+
+  Future<void> _discover() async {
+    final ticket = _generation;
+    try {
+      final endpoint = await personalApiEndpoint(handle: widget.handle);
+      if (_current(ticket)) setState(() => _endpoint = endpoint);
+    } catch (_) {
+      if (_current(ticket)) setState(() => _clear(notice: '无法核对供给服务地址。'));
+    }
+  }
+
+  void _expire(int seconds) {
+    _expiry?.cancel();
+    _expiry = Timer(Duration(seconds: seconds), () {
+      if (mounted) setState(() => _clear(notice: '设备授权已超时，请重新登录。'));
+    });
+  }
+
+  Future<void> _begin(bool manage) async {
+    final target = _endpoint;
+    if (target == null || _busy || _login != null || !_expanded) return;
+    final ticket = ++_generation;
+    final handle = widget.handle;
+    final pem = _certificate.text.trim();
+    setState(() {
+      _busy = true;
+      _manage = manage;
+      _notice = null;
+    });
+    try {
+      final login = await beginSupplyLogin(
+        handle: handle,
+        manage: manage,
+        localCertificatePem: pem.isEmpty ? null : pem,
+      );
+      final route = manage ? 'desktop-supply-control' : 'desktop-supply';
+      final prefix =
+          '${target.origin}/api/v1/auth/$route?grant=${login.pairingId}&verifier=';
+      if (!_current(ticket) ||
+          Uri.tryParse(target.origin)?.scheme != 'https' ||
+          !RegExp(
+            r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+          ).hasMatch(login.pairingId) ||
+          !login.loginUrl.startsWith(prefix) ||
+          !RegExp(r'^[0-9a-f]{64}$')
+              .hasMatch(login.loginUrl.substring(prefix.length))) {
+        await _retire(handle, login, manage);
+        throw StateError('untrusted login destination');
+      }
+      setState(() {
+        _busy = false;
+        _login = login;
+        _manual = true;
+        _certificate.clear();
+      });
+      _expire(480);
+      final opened = await const MethodChannel('orange_agent/platform')
+          .invokeMethod<bool>('openPersonalJobLogin', login.loginUrl);
+      if (mounted && _login == login && opened == true) {
+        setState(() => _manual = false);
+      }
+    } catch (_) {
+      // A failed platform launch leaves the validated URL available.
+      if (_current(ticket) && _login == null) {
+        setState(() => _clear(notice: '无法开始设备配对，请检查服务地址和证书。'));
+      }
+    }
+  }
+
+  Future<void> _confirm() async {
+    final login = _login;
+    if (login == null || _linked || _busy || !_expanded) return;
+    final ticket = ++_generation;
+    final proof = _proof.text.trim();
+    setState(() {
+      _busy = true;
+      _proof.clear();
+      _notice = null;
+    });
+    try {
+      final seconds = await confirmSupplyLogin(
+        handle: widget.handle,
+        manage: _manage,
+        pairingHandle: login.pairingHandle,
+        proof: proof,
+      );
+      if (!_current(ticket)) return;
+      _expire(seconds);
+      _linked = true;
+      _busy = false;
+      await _read(null);
+    } catch (_) {
+      if (_current(ticket)) setState(() => _clear(notice: '未确认设备授权，请重新配对。'));
+    }
+  }
+
+  static bool _denied(Object error) =>
+      error is BridgeError &&
+      const {
+        'ACCOUNT_SCOPE_DENIED',
+        'ACCOUNT_KEY_INACTIVE',
+        'JOB_LOGIN_EXPIRED',
+      }.contains(error.code);
+
+  Future<void> _read(String? after, {bool periodic = false}) async {
+    if (_busy || !_linked || !_expanded) return;
+    final ticket = ++_generation;
+    _refresh?.cancel();
+    setState(() {
+      _busy = true;
+      if (!periodic) {
+        _intent = null;
+        _page = null;
+      }
+      _after = after;
+    });
+    try {
+      final page = await readPersonalSupply(
+        handle: widget.handle,
+        pairingHandle: _login!.pairingHandle,
+        after: after,
+      ).timeout(const Duration(seconds: 5));
+      if (!_current(ticket)) return;
+      final person = (userId: page.userId, ownerId: page.ownerId);
+      if ((_bound != null && _bound != person) ||
+          !canDisplayPersonalRead(
+            widget.otherIdentity,
+            page.userId,
+            page.ownerId,
+          )) {
+        setState(() => _clear(notice: accountConflict));
+        return;
+      }
+      if (page.scope != (_manage ? 'supply:manage' : 'supply:read')) {
+        setState(() => _clear(notice: '授权范围变化，请重新登录。'));
+        return;
+      }
+      setState(() {
+        if (_intent != null && !page.data.contains(_intent!.device)) {
+          _intent = null;
+          _notice = '设备状态已变化，请重新选择操作。';
+        }
+        _page = page;
+        _bound = person;
+        _busy = false;
+      });
+      _refresh = Timer(const Duration(seconds: 5), () {
+        if (_current(ticket)) _read(after, periodic: true);
+      });
+    } catch (error) {
+      if (!_current(ticket)) return;
+      setState(() {
+        if (_denied(error)) {
+          _clear(notice: '设备授权已失效，请重新登录。');
+        } else {
+          _page = null;
+          _intent = null;
+          _busy = false;
+          _notice = '设备状态未知，请刷新后核对接单策略。';
+        }
+      });
+    }
+  }
+
+  Future<void> _apply(SupplyDevice device, String action) async {
+    if (!_linked ||
+        !_manage ||
+        _busy ||
+        !_expanded ||
+        _intent != (device: device, action: action) ||
+        _page?.data.contains(device) != true) {
+      return;
+    }
+    final ticket = ++_generation;
+    _refresh?.cancel();
+    setState(() {
+      _busy = true;
+      _writing = true;
+      _intent = null;
+      _page = null;
+      _notice = null;
+    });
+    try {
+      await changePersonalSupply(
+        handle: widget.handle,
+        pairingHandle: _login!.pairingHandle,
+        change: SupplyChange(
+          nodeId: device.nodeId,
+          nodeVersion: device.nodeVersion,
+          expectedRevision: device.revision,
+          action: action,
+        ),
+      );
+      if (!_current(ticket)) return;
+      _notice = '服务端已记录变更。';
+    } catch (error) {
+      if (!_current(ticket)) return;
+      if (_denied(error)) {
+        setState(() {
+          _writing = false;
+          _clear(notice: '设备授权已失效，请重新登录。');
+        });
+        return;
+      }
+      _notice = error is BridgeError && error.code == 'SUPPLY_CHANGE_REFUSED'
+          ? '变更被拒绝，请核对最新状态。'
+          : '变更结果未确认，未自动重试。请核对最新状态。';
+    }
+    _writing = false;
+    _busy = false;
+    await _read(_after);
+  }
+
+  static const _verbs = {'pause': '暂停接单', 'drain': '排空任务', 'resume': '恢复接单'};
+  Widget _choose(SupplyDevice device, String action) => OutlinedButton(
+    key: ValueKey('supply-$action-${device.nodeId}'),
+    onPressed: _busy
+        ? null
+        : () => setState(() {
+            _intent = (device: device, action: action);
+            _notice = null;
+          }),
+    child: Text(_verbs[action]!),
+  );
+
+  Widget _device(SupplyDevice device) {
+    final state = const {
+      'online': '已上线',
+      'offline': '离线',
+      'revoked': '已撤销',
+      'quarantined': '已隔离',
+      'draining': '节点排空中',
+      'pending': '待审核',
+    }[device.nodeState];
+    final connection = const {
+      'live': '连接有效',
+      'unseen': '无连接记录',
+      'expired': '连接过期',
+      'untrusted': '连接未验证',
+    }[device.connection];
+    final occupancy = const {
+      'idle': '无待处理派单',
+      'offered': '待确认派单',
+      'running': '任务执行中',
+      'unknown': '占用未知',
+    }[device.occupancy];
+    final policy = const {
+      'enabled': '允许接单',
+      'paused': '已暂停接单',
+      'draining': '已要求排空',
+    }[device.mode];
+    final action = _intent?.device == device ? _intent?.action : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(),
+        Text(
+          '${device.nodeId} · ${device.region}',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        Text('$state · $connection · $occupancy'),
+        Text(
+          '$policy · ${device.ready ? "接单通道就绪" : "接单通道未就绪"}',
+          key: ValueKey('policy-${device.nodeId}'),
+        ),
+        if (_manage && device.nodeState != 'revoked')
+          if (action == null)
+            Wrap(
+              spacing: 8,
+              children: [
+                if (device.mode != 'paused') _choose(device, 'pause'),
+                if (device.mode != 'draining') _choose(device, 'drain'),
+                if (device.canResume) _choose(device, 'resume'),
+              ],
+            )
+          else ...[
+            Text(
+              '对 ${device.nodeId} 执行「${_verbs[action]}」？${action == "resume" ? "新任务可能使用处理器、内存和网络。" : "停止新派单，已获准的任务仍可继续。"}',
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: _busy ? null : () => _apply(device, action),
+                  child: Text('确认${_verbs[action]}'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _intent = null),
+                  child: const Text('取消变更'),
+                ),
+              ],
+            ),
+          ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: ExpansionTile(
+      controller: _expansion,
+      title: Focus(focusNode: _focus, child: const Text('个人供给设备')),
+      leading: const Icon(Icons.dns_outlined),
+      onExpansionChanged: (expanded) {
+        setState(() {
+          _expanded = expanded;
+          _endpoint = null;
+          _clear();
+        });
+        if (expanded) _discover();
+      },
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_endpoint case final endpoint?) ...[
+          Text('供给服务 · ${endpoint.origin}'),
+          const Text('查看本人已登记的设备。接单通道就绪仅表示调度条件满足，模型、硬件和实际容量仍需单独核验。'),
+          if (_login == null) ...[
+            if (endpoint.allowLocalDevelopmentCertificate)
+              TextField(
+                key: const ValueKey('supply-ca'),
+                controller: _certificate,
+                enabled: !_busy,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(labelText: '供给服务开发证书'),
+              ),
+            Wrap(
+              spacing: 12,
+              children: [
+                FilledButton(
+                  key: const ValueKey('supply-read'),
+                  onPressed: _busy ? null : () => _begin(false),
+                  child: const Text('只读查看设备'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('supply-manage'),
+                  onPressed: _busy ? null : () => _begin(true),
+                  child: const Text('管理接单策略'),
+                ),
+              ],
+            ),
+          ] else if (!_linked) ...[
+            SelectableText('配对编号 ${_login!.pairingId}'),
+            Text(
+              _manage
+                  ? '请在浏览器登录并核对编号。管理授权允许查看、暂停、排空和恢复本人设备的接单。每项变更须另行确认。'
+                  : '请在浏览器登录并核对编号。只读授权仅允许查看本人设备状态。',
+            ),
+            if (_manual) SelectableText(_login!.loginUrl),
+            TextField(
+              key: const ValueKey('supply-proof'),
+              controller: _proof,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: '设备一次性配对码'),
+            ),
+            Wrap(
+              spacing: 12,
+              children: [
+                FilledButton(
+                  onPressed: _busy || _proof.text.trim().isEmpty
+                      ? null
+                      : _confirm,
+                  child: Text(_manage ? '确认设备管理授权' : '确认设备只读授权'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _clear()),
+                  child: const Text('取消设备配对'),
+                ),
+              ],
+            ),
+          ] else ...[
+            Text(_manage ? '设备管理授权 · 不会启停本机 Worker' : '设备只读授权'),
+            if (_manage)
+              const Text('暂停和排空都停止新派单，运行中的任务可以完成。恢复接单需要新的有效心跳且没有未决任务。'),
+            Wrap(
+              spacing: 12,
+              children: [
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          _notice = null;
+                          _read(_after);
+                        },
+                  child: const Text('刷新设备'),
+                ),
+                if (_after != null)
+                  TextButton(
+                    onPressed: _busy ? null : () => _read(null),
+                    child: const Text('回到设备首页'),
+                  ),
+                if (_page?.nextCursor case final next?)
+                  TextButton(
+                    onPressed: _busy ? null : () => _read(next),
+                    child: const Text('下一页设备'),
+                  ),
+                TextButton(
+                  onPressed: () => setState(() => _clear(notice: '本机设备授权已清空。')),
+                  child: const Text('断开设备授权'),
+                ),
+              ],
+            ),
+          ],
+        ] else if (_expanded && _notice != null)
+          TextButton(onPressed: _discover, child: const Text('重试核对供给服务')),
+        if (_busy && _page == null) const LinearProgressIndicator(),
+        if (_notice case final notice?) Text(notice),
+        if (_page case final page?) ...[
+          Text('设备归属账户 ${page.ownerId}'),
+          if (page.data.isEmpty)
+            Text(_after == null ? '尚无已登记的个人设备。' : '没有更多设备。'),
+          for (final device in page.data) _device(device),
+        ],
+      ],
+    ),
+  );
+}

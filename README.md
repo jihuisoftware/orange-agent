@@ -29,3 +29,11 @@ Rust Host及生成的FRB接口另已实现Run创建/查看/批准/推进/取消�
 工具契约快照候选固定Runtime97fdddb；输入/输出schema、工具版本与审批契约在派发和恢复时检查。真实旧Runtime到schema7的CLI恢复、真实7B创建场景及5项原生消费者场景已有证据。托管模型完整验收和默认无权重包恢复已通过；并发执行器、插件处理器和完整工具范围未因此完成。参见[工具契约与升级](docs/tool-contract-upgrade.md)。
 
 隐私与预算体验的产品验收材料包括[数据去向与授权](docs/privacy-budget/01-data-decisions.md)、[报价确认稿](docs/privacy-budget/02-quote-confirmation.md)、[缺资源状态稿](docs/privacy-budget/03-resource-fallback.md)和[场景走查](docs/privacy-budget/04-scenario-review.md)。
+
+## 个人供给设备
+
+首次使用指南的“提供本机算力”可以打开设备面板。设备需要单独登记并运行 Worker。只读和管理分别登录，在浏览器核对配对编号和用途，再到桌面输入一次性配对码。管理授权仅在本次连接中生效，变更必须逐项确认。配对密钥由本机 Rust 宿主保管，不作为账户密钥使用。
+
+设备页每五秒刷新，按账户分别核对节点、连接、调度策略和任务占用。设备的“接单通道就绪”不保证某个模型可用。占用未知时不允许恢复接单。暂停和排空都阻止新派单，允许已获准任务继续。接到新的有效心跳且任务结束后可手动恢复。收到不确定响应时仅重新读取状态。断开授权、收起面板或切到后台会清除查询结果，不会停止设备上独立运行的 Worker。
+
+[接口快照](contracts/personal-account/supply.v1.json) 由 [版本锁](config/personal-supply-api.lock.json) 固定。执行 `python3 scripts/verify-personal-supply-contract.py` 离线验证快照。可选参数 `--server-repo` 用于核对指定 Git 仓库内的固定提交。构建不依赖相邻仓库。控件回归和本机临时服务联测分别见 `apps/desktop/test/personal_supply_test.dart` 和 `apps/desktop/acceptance/personal_supply_test.dart`。

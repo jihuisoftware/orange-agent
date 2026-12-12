@@ -11,6 +11,7 @@ import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/memory.dart';
 import 'api/personal_jobs.dart';
+import 'api/personal_supply.dart';
 import 'api/schedules.dart';
 
 import 'dart:async';
@@ -98,6 +99,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScheduleWorkspace dco_decode_box_autoadd_schedule_workspace(dynamic raw);
+
+  @protected
+  SupplyChange dco_decode_box_autoadd_supply_change(dynamic raw);
 
   @protected
   TaskMemorySelection dco_decode_box_autoadd_task_memory_selection(dynamic raw);
@@ -299,6 +303,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RunSummary> dco_decode_list_run_summary(dynamic raw);
+
+  @protected
+  List<SupplyDevice> dco_decode_list_supply_device(dynamic raw);
 
   @protected
   List<TaskMemoryRequirement> dco_decode_list_task_memory_requirement(
@@ -535,6 +542,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace dco_decode_schedule_workspace(dynamic raw);
 
   @protected
+  SupplyChange dco_decode_supply_change(dynamic raw);
+
+  @protected
+  SupplyDevice dco_decode_supply_device(dynamic raw);
+
+  @protected
+  SupplyPage dco_decode_supply_page(dynamic raw);
+
+  @protected
   TaskMemoryRequirement dco_decode_task_memory_requirement(dynamic raw);
 
   @protected
@@ -669,6 +685,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScheduleWorkspace sse_decode_box_autoadd_schedule_workspace(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SupplyChange sse_decode_box_autoadd_supply_change(
     SseDeserializer deserializer,
   );
 
@@ -916,6 +937,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RunSummary> sse_decode_list_run_summary(SseDeserializer deserializer);
+
+  @protected
+  List<SupplyDevice> sse_decode_list_supply_device(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<TaskMemoryRequirement> sse_decode_list_task_memory_requirement(
@@ -1210,6 +1236,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace sse_decode_schedule_workspace(SseDeserializer deserializer);
 
   @protected
+  SupplyChange sse_decode_supply_change(SseDeserializer deserializer);
+
+  @protected
+  SupplyDevice sse_decode_supply_device(SseDeserializer deserializer);
+
+  @protected
+  SupplyPage sse_decode_supply_page(SseDeserializer deserializer);
+
+  @protected
   TaskMemoryRequirement sse_decode_task_memory_requirement(
     SseDeserializer deserializer,
   );
@@ -1376,6 +1411,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_schedule_workspace(
     ScheduleWorkspace self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_supply_change(
+    SupplyChange self,
     SseSerializer serializer,
   );
 
@@ -1694,6 +1735,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_run_summary(
     List<RunSummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_supply_device(
+    List<SupplyDevice> self,
     SseSerializer serializer,
   );
 
@@ -2074,6 +2121,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ScheduleWorkspace self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_supply_change(SupplyChange self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_supply_device(SupplyDevice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_supply_page(SupplyPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_task_memory_requirement(

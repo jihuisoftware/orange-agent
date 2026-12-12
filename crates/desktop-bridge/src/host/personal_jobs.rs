@@ -121,7 +121,7 @@ fn save(db: &Connection, key: &str, job: &str, bookmark: &JobBookmark) -> Result
     .map_err(storage)?;
     Ok(())
 }
-async fn get<T: DeserializeOwned>(
+pub(super) async fn get<T: DeserializeOwned>(
     client: &Client,
     url: Url,
     auth: &header::HeaderValue,
@@ -363,9 +363,45 @@ pub(crate) async fn read(
     })
 }
 
-const PAIRING: &str = "/api/v1/automation/job-pairing";
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    Job,
+    Status,
+    Control,
+}
+impl Purpose {
+    pub(super) fn scope(self) -> &'static str {
+        match self {
+            Self::Job => "jobs:read",
+            Self::Status => "supply:read",
+            Self::Control => "supply:manage",
+        }
+    }
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Job => "oj1.",
+            Self::Status => "os1.",
+            Self::Control => "oc1.",
+        }
+    }
+    fn route(self) -> &'static str {
+        match self {
+            Self::Job => "job",
+            Self::Status => "supply",
+            Self::Control => "supply-control",
+        }
+    }
+    fn slot(self, host: &mut super::Host) -> &mut Option<Pairing> {
+        if self == Self::Job {
+            &mut host.job_login
+        } else {
+            &mut host.supply_login
+        }
+    }
+}
 #[derive(Clone)]
 pub(super) struct Pairing {
+    purpose: Purpose,
     reference: String,
     grant: String,
     header: header::HeaderValue,
@@ -380,12 +416,13 @@ fn binding(endpoint: &str, pem: Option<&str>) -> String {
         format!("{}\n{}", endpoint, pem.unwrap_or("").trim()).as_bytes(),
     ))
 }
-fn pairing_url() -> Result<Url> {
+fn pairing_url(purpose: Purpose) -> Result<Url> {
     let (mut url, _) = account::profile()?;
-    url.set_path(PAIRING);
+    url.set_path(&format!("/api/v1/automation/{}-pairing", purpose.route()));
     Ok(url)
 }
 pub(crate) async fn begin(
+    purpose: Purpose,
     handle: String,
     pem: Option<String>,
 ) -> Result<crate::api::personal_jobs::JobLogin> {
@@ -393,20 +430,22 @@ pub(crate) async fn begin(
     let client = account::transport(pem.as_deref(), &endpoint)?;
     let grant = Uuid::new_v4().to_string();
     let key = format!(
-        "oj1.{grant}.{}{}",
+        "{}{grant}.{}{}",
+        purpose.prefix(),
         Uuid::new_v4().simple(),
         Uuid::new_v4().simple()
     );
     let verifier = hex::encode(Sha256::digest(key.as_bytes()));
-    url.set_path("/api/v1/auth/desktop-job");
+    url.set_path(&format!("/api/v1/auth/desktop-{}", purpose.route()));
     url.query_pairs_mut()
         .append_pair("grant", &grant)
         .append_pair("verifier", &verifier);
     let reference = Uuid::new_v4().to_string();
     let pairing = Pairing {
+        purpose,
         reference: reference.clone(),
         grant: grant.clone(),
-        header: account::authorization(&key, "oj1.")?,
+        header: account::authorization(&key, purpose.prefix())?,
         client,
         service: binding(&endpoint.origin, pem.as_deref()),
         active: false,
@@ -415,15 +454,17 @@ pub(crate) async fn begin(
     };
     actor::call(handle.clone(), move |registry, _| {
         let host = registry.current(&handle)?;
-        if host
-            .job_login
+        if purpose
+            .slot(host)
             .as_ref()
             .is_some_and(|p| p.active || p.confirming)
         {
             return Err(failure("JOB_LOGIN_ACTIVE"));
         }
-        host.job_read = None;
-        host.job_login = Some(pairing);
+        if purpose == Purpose::Job {
+            host.job_read = None;
+        }
+        *purpose.slot(host) = Some(pairing);
         Ok(())
     })
     .await?;
@@ -445,10 +486,10 @@ struct Approved {
 async fn exchange(pair: &Pairing, proof: String) -> Result<u32> {
     let mut response = pair
         .client
-        .post(pairing_url()?)
+        .post(pairing_url(pair.purpose)?)
         .header(header::AUTHORIZATION, pair.header.clone())
         .header(header::CONTENT_TYPE, "application/json")
-        .body(serde_json::json!({"proof":proof,"scope":"jobs:read"}).to_string())
+        .body(serde_json::json!({"proof":proof,"scope":pair.purpose.scope()}).to_string())
         .send()
         .await
         .map_err(|_| failure("ACCOUNT_CONNECTION_FAILED"))?;
@@ -485,7 +526,7 @@ async fn exchange(pair: &Pairing, proof: String) -> Result<u32> {
         .parse::<u64>()
         .map_err(|_| invalid())?;
     if accepted.grant_id != pair.grant
-        || accepted.scope != "jobs:read"
+        || accepted.scope != pair.purpose.scope()
         || expires.to_string() != accepted.expires_unix
     {
         return Err(invalid());
@@ -504,7 +545,7 @@ async fn exchange(pair: &Pairing, proof: String) -> Result<u32> {
 async fn revoke(pair: &Pairing) -> Result<()> {
     let response = pair
         .client
-        .delete(pairing_url()?)
+        .delete(pairing_url(pair.purpose)?)
         .header(header::AUTHORIZATION, pair.header.clone())
         .send()
         .await
@@ -516,7 +557,12 @@ async fn revoke(pair: &Pairing) -> Result<()> {
     }
 }
 
-pub(crate) async fn confirm(handle: String, reference: String, proof: String) -> Result<u32> {
+pub(crate) async fn confirm(
+    purpose: Purpose,
+    handle: String,
+    reference: String,
+    proof: String,
+) -> Result<u32> {
     if proof.len() != 32
         || !proof
             .bytes()
@@ -527,11 +573,10 @@ pub(crate) async fn confirm(handle: String, reference: String, proof: String) ->
     let id = handle.clone();
     let saved = reference.clone();
     let pair = actor::call(handle.clone(), move |registry, _| {
-        let pair = registry
-            .current(&id)?
-            .job_login
+        let pair = purpose
+            .slot(registry.current(&id)?)
             .as_mut()
-            .filter(|p| p.reference == saved)
+            .filter(|p| p.reference == saved && p.purpose == purpose)
             .ok_or_else(changed)?;
         if pair.active || pair.confirming || pair.created.elapsed().as_secs() >= 480 {
             return Err(failure("JOB_LOGIN_REFUSED"));
@@ -544,14 +589,16 @@ pub(crate) async fn confirm(handle: String, reference: String, proof: String) ->
     let success = result.is_ok();
     let activation = actor::call(handle.clone(), move |registry, _| {
         let host = registry.current(&handle)?;
-        let pair = host
-            .job_login
+        let pair = purpose
+            .slot(host)
             .as_mut()
             .filter(|p| p.reference == reference && p.confirming)
             .ok_or_else(changed)?;
         pair.confirming = false;
         pair.active = success;
-        host.job_read = None;
+        if purpose == Purpose::Job {
+            host.job_read = None;
+        }
         Ok(())
     })
     .await;
@@ -562,19 +609,43 @@ pub(crate) async fn confirm(handle: String, reference: String, proof: String) ->
     result
 }
 
-pub(crate) async fn disconnect(handle: String, reference: String) -> Result<()> {
+pub(crate) async fn disconnect(purpose: Purpose, handle: String, reference: String) -> Result<()> {
     let pair = actor::call(handle.clone(), move |registry, _| {
         let host = registry.current(&handle)?;
-        if !host
-            .job_login
+        if !purpose
+            .slot(host)
             .as_ref()
-            .is_some_and(|p| p.reference == reference)
+            .is_some_and(|p| p.reference == reference && p.purpose == purpose)
         {
             return Err(changed());
         }
-        host.job_read = None;
-        host.job_login.take().ok_or_else(changed)
+        if purpose == Purpose::Job {
+            host.job_read = None;
+        }
+        purpose.slot(host).take().ok_or_else(changed)
     })
     .await?;
     revoke(&pair).await
+}
+
+pub(super) async fn supply_access(
+    handle: &str,
+    reference: &str,
+    write: bool,
+) -> Result<(Client, header::HeaderValue, Purpose)> {
+    let id = handle.to_owned();
+    let reference = reference.to_owned();
+    actor::call(id.clone(), move |registry, _| {
+        let p = registry
+            .current(&id)?
+            .supply_login
+            .as_ref()
+            .filter(|p| p.active && p.reference == reference && p.purpose != Purpose::Job)
+            .ok_or_else(changed)?;
+        if write && p.purpose != Purpose::Control {
+            return Err(failure("ACCOUNT_SCOPE_DENIED"));
+        }
+        Ok((p.client.clone(), p.header.clone(), p.purpose))
+    })
+    .await
 }
