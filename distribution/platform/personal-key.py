@@ -13,6 +13,7 @@ import unicodedata
 import uuid
 
 SCOPES = {
+    "jobs:read": ("oj1","orange-personal-job-recovery-v1","job-recovery-grants"),
     "wallet:read": ("oa1","orange-personal-automation-v1","api-keys"),
     "budgets:read": ("oa1","orange-personal-automation-v1","api-keys"),
     "earnings:read": ("oe1","orange-provider-income-v1","earnings-keys"),
@@ -47,6 +48,8 @@ def validate(record):
     previous = record["replaces"]
     if previous is not None and (not isinstance(previous,str) or key_id(previous)==identity):
         raise ValueError("Invalid predecessor")
+    if record["scope"] == "jobs:read" and (previous is not None or record["ttl_seconds"] != 600):
+        raise ValueError("A job grant is session-bound, lasts at most 600 seconds and has no rotation operation")
     return identity
 
 
@@ -61,6 +64,9 @@ def intent(record, withdraw=False):
         request["headers"]["Content-Type"] = "application/json"
         request["body"] = dict(scope=record["scope"], label=record["label"], ttl_seconds=record["ttl_seconds"],
                                audience=audience, verifier=hashlib.sha256(record["credential"].encode("ascii")).hexdigest())
+        if record["scope"] == "jobs:read":
+            # Grant lifetime is enforced by the API. Its label stays on the local device.
+            del request["body"]["label"], request["body"]["ttl_seconds"]
     return request
 
 

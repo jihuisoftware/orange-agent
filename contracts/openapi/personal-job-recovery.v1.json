@@ -1,0 +1,389 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Job Recovery",
+    "version": "0.1.0",
+    "description": "Read-only job metadata for an active personal login. Only the SHA-256 verifier is registered. Lifetime is at most 600 seconds, bounded by the issuing session. Retrying with an identical intent cannot extend it."
+  },
+  "paths": {
+    "/api/v1/account/job-recovery-grants/{grant}": {
+      "parameters": [
+        {
+          "in": "path",
+          "required": true,
+          "name": "grant",
+          "schema": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          }
+        },
+        {
+          "in": "header",
+          "required": true,
+          "name": "Idempotency-Key",
+          "schema": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          }
+        },
+        {
+          "in": "header",
+          "required": true,
+          "name": "X-CSRF-Token",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "header",
+          "required": true,
+          "name": "Origin",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "registerPersonalJobGrant",
+        "security": [
+          {
+            "userSession": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Inactive or absent credential"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "503": {
+            "description": "Service unavailable"
+          },
+          "200": {
+            "description": "No-store metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Grant"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Grant id reused with different authority or revoked"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantIntent"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "withdrawPersonalJobGrant",
+        "security": [
+          {
+            "userSession": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Inactive or absent credential"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "503": {
+            "description": "Service unavailable"
+          },
+          "204": {
+            "description": "Withdrawn or already absent"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/job-recovery": {
+      "get": {
+        "operationId": "verifyPersonalJobGrant",
+        "security": [
+          {
+            "jobBearer": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Inactive or absent credential"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "503": {
+            "description": "Service unavailable"
+          },
+          "200": {
+            "description": "No-store metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Identity"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/automation/job-recovery/owners/{owner}/jobs/{job}": {
+      "parameters": [
+        {
+          "in": "path",
+          "required": true,
+          "name": "owner",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          }
+        },
+        {
+          "in": "path",
+          "required": true,
+          "name": "job",
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getPersonalJobStatus",
+        "security": [
+          {
+            "jobBearer": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Inactive or absent credential"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "503": {
+            "description": "Service unavailable"
+          },
+          "200": {
+            "description": "No-store metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            },
+            "headers": {
+              "x-orange-job-version": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,18}$"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job submitted by this account"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "userSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-orange-user"
+      },
+      "jobBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "oj1.<uuid4>.<64 lowercase hex>"
+      }
+    },
+    "schemas": {
+      "GrantIntent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "audience",
+          "scope",
+          "verifier"
+        ],
+        "properties": {
+          "audience": {
+            "const": "orange-personal-job-recovery-v1"
+          },
+          "scope": {
+            "const": "jobs:read"
+          },
+          "verifier": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "Grant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grant_id",
+          "owner_id",
+          "user_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "Identity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "owner_id",
+          "user_id",
+          "scope"
+        ],
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "scope": {
+            "const": "jobs:read"
+          }
+        }
+      },
+      "JobView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "root_budget_id",
+          "invocation_id",
+          "execution_state",
+          "settlement_state",
+          "reserved",
+          "charge"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+          },
+          "execution_state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "settlement_state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "settled",
+              "reversed"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Checked signed64-bit nonnegative credit units."
+          },
+          "charge": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "description": "Checked signed64-bit nonnegative credit units."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

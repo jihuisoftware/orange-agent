@@ -6,6 +6,8 @@ mod budget_closures;
 mod cloud_approvals;
 #[path = "cloud_runs.rs"]
 mod cloud_runs;
+#[path = "job_grants.rs"]
+mod job_grants;
 #[path = "model_manifests.rs"]
 mod model_manifests;
 #[path = "owner_route.rs"]
@@ -299,6 +301,7 @@ pub fn router(identity: UserIdentity) -> Router {
             "/api/v1/organizations/{id}/budgets/{budget}",
             get(team_budgets::read).post(team_budgets::adjust),
         )
+        .merge(job_grants::router())
         .merge(personal_keys::Registry::Personal.router())
         .merge(personal_keys::Registry::Provider.router())
         .route(

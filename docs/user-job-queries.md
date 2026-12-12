@@ -22,3 +22,18 @@ GET `/api/v1/owners/{owner}/jobs/by-invocation/{invocation}`只读核对原提�
 4. 断线、401、403、404 或解析失败时不得为恢复而创建新作业。清空敏感显示，提示重新认证或按原标识核对。原提交结果从未送达时应按调用编号查询，不能伪造作业编号。书签不授予结果、输入或取消权限。
 
 只验证协议可运行 `cargo test --locked --offline -p orange-protocol --lib personal_job::`。个人计算联测将书签序列化两次，使用新会话和新 HTTP 客户端核对同一订单，验证撤权、其他账户拒绝和账本不变。身份会话由临时数据库夹具生成。客户端重建与真实桌面操作系统崩溃是不同的验收项。
+
+## 桌面作业只读授权
+
+个人版服务候选在迁移 0115 加入短时授权。沿用已认证的个人会话批准，仅可读取该用户在个人账户下提交的作业元数据。它不能下单、取消、获取输入输出、变更预算或查询钱包。服务端验证每次请求并在数据库读锁等待结束后复查有效时间。[OpenAPI 契约](../contracts/openapi/personal-job-recovery.v1.json)
+
+1. 在本机私有目录中运行 `python3.12 -I distribution/platform/personal-key.py prepare /path/to/private/job.json --scope jobs:read --label 本机查询 --ttl-seconds 600`。工具拒绝覆盖已有文件。密钥保留在权限为 0600 的文件中，终端输出的是登记请求，包含校验摘要。
+2. 由已登录的个人会话确认请求的路径、用途和目标服务，用相同源、会话 Cookie、当前 CSRF 值和生成的幂等键发送 PUT。该工具本身不会发出网络请求。成功后核对返回的用户和个人账户。不要把登录 Cookie 或 CSRF 值交给桌面端。当前仅有 API 和本地请求准备工具，尚无一键配对流程。
+3. 在桌面“个人账户”中的“恢复个人远程作业”输入文件中的 `oj1.` 凭据。有效期最长十分钟。原会话过期、退出、账户停用或授权撤回会使凭据提前失效。查询不会使原会话续期。该用途没有轮换操作，需要新的授权时使用新文件和新编号。
+4. 用 `python3.12 -I distribution/platform/personal-key.py withdraw /path/to/private/job.json` 取得撤回请求。由已登录的同一用户在原服务发送 DELETE，确认 204 后清除私有文件。即使撤回先于登记抵达，该授权编号也不能通过重放原始 PUT 恢复。
+
+### 验证与部署边界
+
+在服务端构建 `orange-user-api`。执行 `python3.12 -B scripts/check-personal-job-grants.py --environment .local --server-binary target/debug/orange-user-api` 可验证个人授权。可选 `--previous-api` 使用已验证的 114 版二进制在临时库演练升级。可选 `--desktop` 接受准备完毕的独立桌面 checkout，使用真实回环 TLS 和专用测试进程验证异常退出与恢复。测试用户、登录会话及最初的零费用排队作业为开发夹具。此测试不运行模型。
+
+当前迁移只在个人分支上从 114 验证。已部署其他 115 或更高版本迁移的数据库不得直接套用该分支。上线前还需完成历史分支编号核对、切换权限核验和过期授权行的保留策略。不要将此开发版本作为生产升级包。
