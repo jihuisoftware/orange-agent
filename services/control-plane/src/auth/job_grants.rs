@@ -78,7 +78,7 @@ async fn register(
         SELECT $1::text::uuid,$2,$3,$4,$5,n,n+600 FROM instant ON CONFLICT DO NOTHING")
         .bind(&grant).bind(&session).bind(&user).bind(&owner).bind(&req.verifier).execute(&mut **tx).await?;
     let expiry: Option<i64> = sqlx::query_scalar(
-        "SELECT expires_unix FROM personal_job_grants WHERE grant_id=$1::text::uuid
+        "SELECT expires_unix FROM personal_job_grants WHERE grant_id=$1::text::uuid AND desktop_scope='jobs:read'
         AND session_id=$2 AND user_id=$3 AND owner_id=$4 AND verifier=$5 AND NOT revoked
         AND expires_unix>floor(extract(epoch FROM clock_timestamp())) FOR SHARE",
     )
@@ -115,7 +115,7 @@ async fn withdraw(
         INSERT INTO personal_job_grants(grant_id,user_id,owner_id,session_id,created_unix,expires_unix,revoked)
         SELECT $1::text::uuid,$2,$3,$4,n,n+600,true FROM instant
         ON CONFLICT(grant_id) DO UPDATE SET revoked=true
-        WHERE personal_job_grants.user_id=$2 AND personal_job_grants.owner_id=$3 AND NOT personal_job_grants.revoked")
+        WHERE personal_job_grants.user_id=$2 AND personal_job_grants.owner_id=$3 AND personal_job_grants.desktop_scope='jobs:read' AND NOT personal_job_grants.revoked")
         .bind(&grant).bind(user).bind(&owner).bind(session).execute(&mut **tx).await?;
     if n.rows_affected() == 1 {
         crate::events::append(tx, &owner, &grant, "job_grant.withdrawn", "jobs:read").await?;
@@ -153,7 +153,7 @@ impl Read {
         let row=sqlx::query("SELECT g.user_id,g.owner_id,least(g.expires_unix,s.idle_expires_at,s.absolute_expires_at) AS expires
            FROM user_sessions s JOIN users u ON u.user_id=s.user_id JOIN owners o ON o.owner_id=u.personal_owner_id
            JOIN personal_job_grants g ON g.session_id=s.session_id AND g.owner_id=o.owner_id AND g.user_id=u.user_id
-           WHERE g.grant_id=$1::text::uuid AND g.verifier=$2 AND NOT g.revoked AND NOT s.revoked AND u.active AND o.state='active'
+           WHERE g.grant_id=$1::text::uuid AND g.desktop_scope='jobs:read' AND g.verifier=$2 AND NOT g.revoked AND NOT s.revoked AND u.active AND o.state='active'
            FOR SHARE OF s,u,o,g").bind(grant).bind(hash_secret(value)).fetch_optional(&mut *tx).await?.ok_or(AuthError::Unauthenticated)?;
         let expires = row.try_get("expires")?;
         if database_time(&mut tx).await? >= expires {

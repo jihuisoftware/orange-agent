@@ -1,7 +1,8 @@
-//! Job-only desktop sign-in. Browser proof and the application-held key
+//! Purpose-bound desktop sign-in. Browser proof and the application-held key
 //! must meet in one transaction before any read permission exists.
 use super::*;
 use sqlx::Row;
+use users::DesktopScope;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,15 +19,27 @@ struct Approval {
 }
 
 pub(super) fn router() -> Router<Arc<UserIdentity>> {
-    Router::new()
-        .route("/api/v1/auth/desktop-job", get(begin))
-        .route(
-            "/api/v1/automation/job-pairing",
-            axum::routing::post(approve).delete(disconnect),
-        )
+    let mut router = Router::new();
+    for (name, scope) in [
+        ("job", DesktopScope::Job),
+        ("supply", DesktopScope::Supply),
+        ("supply-control", DesktopScope::Control),
+    ] {
+        router = router.merge(
+            Router::new()
+                .route(&format!("/api/v1/auth/desktop-{name}"), get(begin))
+                .route(
+                    &format!("/api/v1/automation/{name}-pairing"),
+                    axum::routing::post(approve).delete(disconnect),
+                )
+                .layer(axum::Extension(scope)),
+        );
+    }
+    router
 }
 
 async fn begin(
+    axum::Extension(scope): axum::Extension<DesktopScope>,
     State(identity): State<Arc<UserIdentity>>,
     query: Result<Query<Challenge>, QueryRejection>,
 ) -> Result<Response, UserApiError> {
@@ -35,7 +48,7 @@ async fn begin(
         return Err(AuthError::Invalid.into());
     }
     let flow = identity
-        .begin_login(Some((&request.grant, &request.verifier)))
+        .begin_login(Some((&request.grant, &request.verifier, scope)))
         .await?;
     let mut response = Redirect::to(&flow.authorization_url).into_response();
     response.headers_mut().append(
@@ -45,9 +58,23 @@ async fn begin(
     Ok(response)
 }
 
-pub(super) fn instructions(id: &str, proof: &str) -> Response {
+pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Response {
     // Plain text avoids embedding executable markup or third-party resources.
-    let mut response=format!("Orange Agent · 个人作业只读授权\n\n配对编号 {id}\n\n请与本机桌面中的编号核对。只在发起登录的设备中输入下方配对码，三分钟内有效。\n\n{proof}\n\n确认后可以读取作业状态与费用，最长十分钟。不能下单、读取输入或结果。\n如果不是你发起的登录，请关闭此窗口，不要转发配对码。").into_response();
+    let (title, description) = match scope {
+        DesktopScope::Job => (
+            "个人作业只读授权",
+            "可以读取作业状态与费用。不能下单、读取输入或结果。",
+        ),
+        DesktopScope::Supply => (
+            "个人供给状态只读授权",
+            "仅可查看本人设备的连接、接单和任务占用状态，不能更改接单策略。",
+        ),
+        DesktopScope::Control => (
+            "个人供给管理授权",
+            "可以查看本人设备状态、暂停接单、排空或恢复供给。恢复后设备可能消耗本机资源。",
+        ),
+    };
+    let mut response=format!("Orange Agent · {title}\n\n配对编号 {id}\n\n请与本机桌面中的编号核对。只在发起登录的设备中输入下方配对码，三分钟内有效。\n\n{proof}\n\n授权最长十分钟。{description}\n如果不是你发起的登录，请关闭此窗口，不要转发配对码。").into_response();
     response.headers_mut().insert(
         "content-security-policy",
         HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
@@ -58,7 +85,10 @@ pub(super) fn instructions(id: &str, proof: &str) -> Response {
     response
 }
 
-fn application(headers: &HeaderMap) -> Result<(&str, String), UserApiError> {
+pub(super) fn application(
+    headers: &HeaderMap,
+    scope: DesktopScope,
+) -> Result<(&str, String), UserApiError> {
     if headers.contains_key(header::COOKIE)
         || headers.contains_key(header::ORIGIN)
         || headers.contains_key("sec-fetch-site")
@@ -72,7 +102,7 @@ fn application(headers: &HeaderMap) -> Result<(&str, String), UserApiError> {
         .and_then(|v| v.strip_prefix("Bearer "))
         .ok_or(AuthError::Unauthenticated)?;
     let (id, secret) = key
-        .strip_prefix("oj1.")
+        .strip_prefix(scope.prefix())
         .and_then(|v| v.split_once('.'))
         .ok_or(AuthError::Unauthenticated)?;
     if !job_grants::id(id) || !orange_protocol::valid_digest(secret) {
@@ -82,13 +112,14 @@ fn application(headers: &HeaderMap) -> Result<(&str, String), UserApiError> {
 }
 
 async fn approve(
+    axum::Extension(scope): axum::Extension<DesktopScope>,
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
     body: Result<Json<Approval>, JsonRejection>,
 ) -> Result<Json<serde_json::Value>, UserApiError> {
-    let (id, verifier) = application(&headers)?;
+    let (id, verifier) = application(&headers, scope)?;
     let Json(approval) = body.map_err(|_| AuthError::Invalid)?;
-    if approval.scope != "jobs:read"
+    if approval.scope != scope.name()
         || approval.proof.len() != 32
         || !approval
             .proof
@@ -105,13 +136,14 @@ async fn approve(
         JOIN user_sessions s ON s.session_id=p.session_id AND s.user_id=p.user_id
         JOIN users u ON u.user_id=p.user_id AND u.personal_owner_id=p.owner_id
         JOIN owners o ON o.owner_id=p.owner_id
-        WHERE p.pairing_id=$1::text::uuid AND p.verifier=$2 AND p.proof_hash=$3 AND NOT p.accepted
+        WHERE p.pairing_id=$1::text::uuid AND p.verifier=$2 AND p.proof_hash=$3 AND p.desktop_scope=$4 AND NOT p.accepted
             AND NOT s.revoked AND u.active AND o.state='active'
         FOR UPDATE OF p FOR SHARE OF s,u,o",
     )
     .bind(id)
     .bind(&verifier)
     .bind(hash_secret(&approval.proof))
+    .bind(scope.name())
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(AuthError::Unauthenticated)?;
@@ -124,39 +156,41 @@ async fn approve(
     let session: String = row.try_get("session_id")?;
     let user: String = row.try_get("user_id")?;
     let owner: String = row.try_get("owner_id")?;
-    let inserted=sqlx::query("INSERT INTO personal_job_grants(grant_id,session_id,user_id,owner_id,verifier,created_unix,expires_unix)
-        VALUES ($1::text::uuid,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING")
-        .bind(id).bind(&session).bind(&user).bind(&owner).bind(verifier).bind(now).bind(expiry.min(now+600))
+    let inserted=sqlx::query("INSERT INTO personal_job_grants(grant_id,session_id,user_id,owner_id,verifier,created_unix,expires_unix,desktop_scope)
+        VALUES ($1::text::uuid,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING")
+        .bind(id).bind(&session).bind(&user).bind(&owner).bind(verifier).bind(now).bind(expiry.min(now+600)).bind(scope.name())
         .execute(&mut *tx).await?;
     if inserted.rows_affected() != 1 {
         return Err(UserApiError(StatusCode::CONFLICT, "JOB_GRANT_CONFLICT"));
     }
     sqlx::query("UPDATE personal_job_pairings SET accepted=true,proof_hash=NULL WHERE pairing_id=$1::text::uuid")
         .bind(id).execute(&mut *tx).await?;
-    crate::events::append(&mut tx, &owner, id, "job_grant.registered", "jobs:read").await?;
+    crate::events::append(&mut tx, &owner, id, "job_grant.registered", scope.name()).await?;
     if database_time(&mut tx).await? >= deadline.min(expiry) {
         return Err(AuthError::Unauthenticated.into());
     }
     tx.commit().await?;
     Ok(Json(
-        serde_json::json!({"grant_id":id,"scope":"jobs:read","expires_unix":expiry.min(now+600).to_string()}),
+        serde_json::json!({"grant_id":id,"scope":scope.name(),"expires_unix":expiry.min(now+600).to_string()}),
     ))
 }
 
 async fn disconnect(
+    axum::Extension(scope): axum::Extension<DesktopScope>,
     State(identity): State<Arc<UserIdentity>>,
     headers: HeaderMap,
 ) -> Result<StatusCode, UserApiError> {
-    let (id, verifier) = application(&headers)?;
+    let (id, verifier) = application(&headers, scope)?;
     let mut tx = identity.pool.begin().await?;
     // Only the dedicated child login can be ended by a pairing key. Ordinary
     // automation credentials have no matching row and cannot log anyone out.
     let row = sqlx::query(
         "SELECT session_id,owner_id FROM personal_job_pairings
-          WHERE pairing_id=$1::text::uuid AND verifier=$2 FOR UPDATE",
+          WHERE pairing_id=$1::text::uuid AND verifier=$2 AND desktop_scope=$3 FOR UPDATE",
     )
     .bind(id)
     .bind(verifier)
+    .bind(scope.name())
     .fetch_optional(&mut *tx)
     .await?;
     if let Some(row) = row {
@@ -169,7 +203,7 @@ async fn disconnect(
         .execute(&mut *tx)
         .await?;
         if changed.rows_affected() == 1 {
-            crate::events::append(&mut tx, &owner, id, "job_grant.withdrawn", "jobs:read").await?;
+            crate::events::append(&mut tx, &owner, id, "job_grant.withdrawn", scope.name()).await?;
         }
         sqlx::query("DELETE FROM personal_job_pairings WHERE pairing_id=$1::text::uuid")
             .bind(id)

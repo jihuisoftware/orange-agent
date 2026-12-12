@@ -65,6 +65,8 @@ mod notion_connector;
 mod repository_connectors;
 #[path = "s3_connectors.rs"]
 mod s3_connectors;
+#[path = "supply.rs"]
+mod supply;
 #[path = "support.rs"]
 mod support;
 use super::{
@@ -305,6 +307,7 @@ pub fn router(identity: UserIdentity) -> Router {
         )
         .merge(job_grants::router())
         .merge(job_pairing::router())
+        .merge(supply::router())
         .merge(personal_keys::Registry::Personal.router())
         .merge(personal_keys::Registry::Provider.router())
         .route(
@@ -483,7 +486,9 @@ async fn callback(
             );
             response
         }
-        users::LoginOutcome::Desktop { id, proof } => job_pairing::instructions(&id, &proof),
+        users::LoginOutcome::Desktop { id, proof, scope } => {
+            job_pairing::instructions(&id, &proof, scope)
+        }
     };
     response
         .headers_mut()

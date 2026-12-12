@@ -30,9 +30,51 @@ pub struct UserIdentity {
     pub s3_sources: crate::s3_sources::Sources,
     pub pg_sources: crate::pg_view_sources::Sources,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DesktopScope {
+    Job,
+    Supply,
+    Control,
+}
+impl DesktopScope {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Job => "jobs:read",
+            Self::Supply => "supply:read",
+            Self::Control => "supply:manage",
+        }
+    }
+    pub(super) fn prefix(self) -> &'static str {
+        match self {
+            Self::Job => "oj1.",
+            Self::Supply => "os1.",
+            Self::Control => "oc1.",
+        }
+    }
+    fn browser_hash(self, browser: &str) -> String {
+        let tag = match self {
+            Self::Job => "desktop-job",
+            Self::Supply => "desktop-supply",
+            Self::Control => "desktop-supply-control",
+        };
+        hash_secret(&format!("{tag}/v1/{browser}"))
+    }
+    fn parse(value: &str) -> Result<Self, AuthError> {
+        match value {
+            "jobs:read" => Ok(Self::Job),
+            "supply:read" => Ok(Self::Supply),
+            "supply:manage" => Ok(Self::Control),
+            _ => Err(AuthError::Invalid),
+        }
+    }
+}
 pub(super) enum LoginOutcome {
     Web(String),
-    Desktop { id: String, proof: String },
+    Desktop {
+        id: String,
+        proof: String,
+        scope: DesktopScope,
+    },
 }
 
 pub struct UserLoginStart {
@@ -110,19 +152,19 @@ impl UserIdentity {
     }
     pub(super) async fn begin_login(
         &self,
-        pairing: Option<(&str, &str)>,
+        pairing: Option<(&str, &str, DesktopScope)>,
     ) -> Result<UserLoginStart, AuthError> {
         let auth = self.provider.start(&self.config.required_acr)?;
         let browser = random_secret();
         // Prior services only compare hash_secret(browser). A context prefix
         // containing '/' cannot be supplied through the cookie alphabet.
-        let browser_hash = if pairing.is_some() {
-            hash_secret(&format!("desktop-job/v1/{browser}"))
+        let browser_hash = if let Some((_, _, scope)) = pairing {
+            scope.browser_hash(&browser)
         } else {
             hash_secret(&browser)
         };
-        sqlx::query("INSERT INTO user_auth_flows(state_hash,browser_hash,nonce,pkce_verifier,expires_at,job_pairing_id,job_pairing_verifier) VALUES($1,$2,$3,$4,FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint+300,$5::text::uuid,$6)")
-            .bind(hash_secret(&auth.state)).bind(browser_hash).bind(auth.nonce).bind(auth.verifier).bind(pairing.map(|p|p.0)).bind(pairing.map(|p|p.1)).execute(&self.pool).await?;
+        sqlx::query("INSERT INTO user_auth_flows(state_hash,browser_hash,nonce,pkce_verifier,expires_at,job_pairing_id,job_pairing_verifier,desktop_scope) VALUES($1,$2,$3,$4,FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint+300,$5::text::uuid,$6,$7)")
+            .bind(hash_secret(&auth.state)).bind(browser_hash).bind(auth.nonce).bind(auth.verifier).bind(pairing.map(|p|p.0)).bind(pairing.map(|p|p.1)).bind(pairing.map_or(DesktopScope::Job,|p|p.2).name()).execute(&self.pool).await?;
         Ok(UserLoginStart {
             authorization_url: auth.authorization_url,
             browser_secret: browser,
@@ -149,8 +191,8 @@ impl UserIdentity {
         if state.len() > 256 || code.is_empty() || code.len() > 4096 {
             return Err(AuthError::Invalid);
         }
-        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=$3)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier")
-            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(hash_secret(&format!("desktop-job/v1/{browser}"))).bind(allow_pairing).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
+        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
+            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
         let claims = self
             .provider
             .exchange(code, flow.try_get("pkce_verifier")?, flow.try_get("nonce")?)
@@ -216,22 +258,23 @@ impl UserIdentity {
         let result = if let Some(id) = pairing {
             // Only a new, short-lived session backs this grant. Never deliver
             // its cookie or CSRF token to either the desktop or browser.
+            let scope = DesktopScope::parse(flow.try_get("desktop_scope")?)?;
             let proof = Uuid::new_v4().simple().to_string();
             let verifier: String = flow.try_get("job_pairing_verifier")?;
             sqlx::query("DELETE FROM personal_job_pairings WHERE pairing_id IN
                 (SELECT pairing_id FROM personal_job_pairings WHERE NOT accepted AND expires_unix<=$1
                  ORDER BY expires_unix LIMIT 32 FOR UPDATE SKIP LOCKED)")
                 .bind(now).execute(&mut *tx).await?;
-            let inserted=sqlx::query("INSERT INTO personal_job_pairings(pairing_id,session_id,user_id,owner_id,verifier,proof_hash,expires_unix)
-                SELECT $1::text::uuid,$2,user_id,personal_owner_id,$3,$4,$5 FROM users WHERE user_id=$6
+            let inserted=sqlx::query("INSERT INTO personal_job_pairings(pairing_id,session_id,user_id,owner_id,verifier,proof_hash,expires_unix,desktop_scope)
+                SELECT $1::text::uuid,$2,user_id,personal_owner_id,$3,$4,$5,$7 FROM users WHERE user_id=$6
                 AND NOT EXISTS (SELECT 1 FROM personal_job_grants WHERE grant_id=$1::text::uuid)
                 ON CONFLICT DO NOTHING")
-                .bind(&id).bind(&session).bind(verifier).bind(hash_secret(&proof)).bind(absolute.min(now+180)).bind(&user_id)
+                .bind(&id).bind(&session).bind(verifier).bind(hash_secret(&proof)).bind(absolute.min(now+180)).bind(&user_id).bind(scope.name())
                 .execute(&mut *tx).await?;
             if inserted.rows_affected() != 1 {
                 return Err(AuthError::Invalid);
             }
-            LoginOutcome::Desktop { id, proof }
+            LoginOutcome::Desktop { id, proof, scope }
         } else {
             LoginOutcome::Web(token)
         };

@@ -21,7 +21,10 @@ def main():
     parser.add_argument("--income-sdks",type=Path,help="Test three installed SDK drivers with these settled Jobs")
     parser.add_argument("--user-api",type=Path)
     parser.add_argument("--personal-only",action="store_true",help="Verify two personal wallets without merchant or team setup")
+    parser.add_argument("--supply-admission",action="store_true",help="Verify pause and resume through the personal User API with a live CPU Worker")
     args=parser.parse_args()
+    if args.supply_admission and not args.personal_only:
+        parser.error("Supply checks require personal-only mode")
     if bool(args.income_desktop)!=bool(args.income_bridge) or bool(args.user_api)!=bool(args.income_desktop or args.income_sdks):
         parser.error("Select the User API with an SDK driver configuration or a desktop checkout and bridge")
     private=args.environment.resolve(strict=True)
@@ -31,6 +34,8 @@ def main():
                ORANGE_TEST_MODEL_RUNTIME_ROOT=str(private/"model-runtime"))
     if args.personal_only:
         env["ORANGE_PERSONAL_COMPUTE_TEST"]="1"
+        if args.supply_admission:
+            env["ORANGE_PERSONAL_SUPPLY_TEST"]="1"
         env.pop("ORANGE_TEST_OIDC_CONFIG_FILE",None)
         if args.user_api:
             binary=args.user_api.resolve(strict=True)
@@ -52,6 +57,8 @@ def main():
             record,=[json.loads(line.partition("personal_compute_receipt ")[2]) for line in result.stdout.splitlines() if "personal_compute_receipt {" in line]
             assert record["settlements"]==record["foreign_cursors_denied"]==record["original_inputs_deleted"]==record["derivative_reads_denied"]==2
             assert len(record["charges"])==len(record["pending_income"])==2 and min(record["charges"]+record["pending_income"])>0
+            if args.supply_admission:
+                assert result.stdout.count("PERSONAL_SUPPLY paused_attempts=0 paused_charges=0 fresh_heartbeat=1 closed=1 settlements=1 revoked=1")==2
             assert record["remaining_holds"]==0
             assert result.stdout.count("PERSONAL_JOB_RESTORED reads=2 denied_revoked=2 denied_foreign=2 jobs=1 settlements=1")==2
         else:

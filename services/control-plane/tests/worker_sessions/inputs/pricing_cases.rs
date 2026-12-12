@@ -11,6 +11,9 @@ mod cancel_real;
 #[path = "cleanup_real.rs"]
 mod cleanup_real;
 #[cfg(feature = "text-journey-tests")]
+#[path = "personal_admission.rs"]
+mod personal_admission;
+#[cfg(feature = "text-journey-tests")]
 #[path = "personal_reconnect.rs"]
 mod personal_reconnect;
 #[path = "provider_floors.rs"]
@@ -1241,7 +1244,9 @@ async fn run_native_priced_case(
     let meter_root = runtime();
     let worker_config = host::configuration_port(&c.f, 1, &p, worker_root.path());
     host::enable_outputs(&worker_config);
-    if placement.is_some() {
+    let admission = std::env::var_os("ORANGE_PERSONAL_SUPPLY_TEST").is_some()
+        && std::env::var_os("ORANGE_PERSONAL_COMPUTE_TEST").is_some();
+    if placement.is_some() || admission {
         let mut config: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&worker_config).expect("worker config"))
                 .expect("JSON");
@@ -1391,6 +1396,21 @@ async fn run_native_priced_case(
         .json()
         .await
         .expect("job");
+    #[cfg(feature = "text-journey-tests")]
+    let provider = if admission {
+        Some(
+            personal_admission::Provider::pause(
+                c.f.d.store.pool(),
+                http,
+                &c.f.d.user,
+                &c.f.d.owner,
+                &c.f.d.node,
+            )
+            .await,
+        )
+    } else {
+        None
+    };
     headers.insert("idempotency-key", job.job_id.parse().expect("id"));
     client
         .post(format!("{base}/jobs/{}/input", job.job_id))
@@ -1404,6 +1424,16 @@ async fn run_native_priced_case(
         .expect("bind")
         .error_for_status()
         .expect("authorized input");
+    #[cfg(feature = "text-journey-tests")]
+    if let Some(provider) = provider {
+        provider.resume(c.f.d.store.pool(), &job.job_id).await;
+        host::event(&mut events, "response_committed").await;
+        host::event(&mut events, "cloud_cleanup_confirmed").await;
+        provider.finish(c.f.d.store.pool(), &job.job_id).await;
+    } else {
+        host::event(&mut events, "response_committed").await;
+    }
+    #[cfg(not(feature = "text-journey-tests"))]
     host::event(&mut events, "response_committed").await;
     let result: orange_protocol::JobView = client
         .get(format!("{base}/jobs/{}", job.job_id))

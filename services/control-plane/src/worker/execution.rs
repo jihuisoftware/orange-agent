@@ -12,6 +12,18 @@ use prost::Message;
 use sqlx::{Column, Postgres, Row, Transaction};
 use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
+// Historical upgrade tests run against schemas predating personal policy.
+async fn accepting(tx: &mut Tx<'_>, node: &str) -> Result<bool, SessionError> {
+    let installed: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.personal_supply_policy') IS NOT NULL")
+            .fetch_one(&mut **tx)
+            .await?;
+    if !installed {
+        return Ok(true);
+    }
+    Ok(sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM personal_supply_policy WHERE node_id=$1 AND mode<>'enabled')")
+        .bind(node).fetch_one(&mut **tx).await?)
+}
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
@@ -306,7 +318,10 @@ impl WorkerSessionStore {
                     "authority_lost_unknown",
                 )
                 .await?;
-            } else if state == "offered" && row.try_get::<bool, _>("resend")? {
+            } else if state == "offered"
+                && row.try_get::<bool, _>("resend")?
+                && accepting(&mut tx, &s.node_id).await?
+            {
                 let job = row.try_get::<String, _>("job_id")?;
                 if job_authority(&mut tx, &job).await? != "queued" {
                     return Err(SessionError::Stale);
@@ -325,7 +340,7 @@ impl WorkerSessionStore {
             finish(tx, s).await?;
             return Ok(None);
         }
-        if node_state != "online" {
+        if node_state != "online" || !accepting(&mut tx, &s.node_id).await? {
             finish(tx, s).await?;
             return Ok(None);
         }
@@ -485,6 +500,9 @@ impl WorkerSessionStore {
         let state: String = row.try_get("state")?;
         let accepted = ack.result == worker::AckResult::Accepted as i32;
         let fresh_ack = previous.is_none();
+        if fresh_ack && accepted && !accepting(&mut tx, &s.node_id).await? {
+            return Err(SessionError::Stale);
+        }
         if let Some(previous) = previous {
             if previous != digest {
                 return Err(SessionError::Invalid);
