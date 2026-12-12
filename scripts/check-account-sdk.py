@@ -176,8 +176,8 @@ def main():
                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=2400)
                 if args.personal_platform:
                     from verified_platform_archive import unpack_archive
-                    with unpack_archive(args.personal_platform.resolve(strict=True),args.personal_platform_sha256) as release:
-                        probe=check_orders(release/"bin/orange-user-api","--personal-only")
+                    with unpack_archive(args.personal_platform.resolve(strict=True),args.personal_platform_sha256) as platform_root:
+                        probe=check_orders(platform_root/"bin/orange-user-api","--personal-only")
                 else:
                     target=Path(env.get("CARGO_TARGET_DIR",base.parent/"service-target")).resolve()
                     run([cargo,"build","--locked","--offline","-p","orange-control-plane","--bin","orange-user-api","--target-dir",target],ROOT)
@@ -191,6 +191,7 @@ def main():
             report["real_user_api"]=True
             if args.prior_release:
                 report["previous_sdk"]={"version":prior["version"],"manifest_sha256":args.prior_sha256,"languages":sorted(drivers["previous"]),"live_reads_and_revocation":True}
+        assert release.is_file() and sha(release)==manifest_hash
         print(json.dumps(dict(source=commit,archives=built[0],identical_builds=2,release_manifest=release.name,release_sha256=manifest_hash,contract=json.loads((ROOT/"sdk/contracts.lock.json").read_bytes()),qualification=report)),flush=True)
 
 if __name__=="__main__":main()
