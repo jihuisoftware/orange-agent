@@ -2,18 +2,67 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'personal_identity.dart';
+
 import 'src/rust/api/account.dart' as api;
 import 'src/rust/api/host.dart' show BridgeError;
 
+enum PersonalReadScope { wallet, budgets, earnings }
+
 class PersonalAccountPanel extends StatefulWidget {
-  const PersonalAccountPanel({super.key, required this.handle});
+  const PersonalAccountPanel({
+    super.key,
+    required this.handle,
+    this.otherIdentity,
+  });
+  final VisibleIdentity? otherIdentity;
   final String handle;
   @override
-  State<PersonalAccountPanel> createState() => _PersonalAccountPanelState();
+  State<PersonalAccountPanel> createState() => PersonalAccountPanelState();
 }
 
-class _PersonalAccountPanelState extends State<PersonalAccountPanel>
+class PersonalAccountPanelState extends State<PersonalAccountPanel>
     with WidgetsBindingObserver {
+  final _expansion = ExpansibleController();
+  final _focus = FocusNode(skipTraversal: true);
+  PersonalIdentity? get visibleIdentity {
+    final user = _wallet?.userId ?? _budgets?.userId ?? _earnings?.userId;
+    final owner = _wallet?.ownerId ?? _budgets?.ownerId ?? _earnings?.ownerId;
+    return user == null || owner == null
+        ? null
+        : (userId: user, ownerId: owner);
+  }
+
+  bool _mayShow(String user, String owner) {
+    if (canDisplayPersonalRead(widget.otherIdentity, user, owner)) return true;
+    _forget();
+    setState(() => _issue = accountConflict);
+    return false;
+  }
+
+  void openScope(PersonalReadScope scope) {
+    if (_scope != scope.name) {
+      setState(() {
+        _clear();
+        _keyText.clear();
+        _scope = scope.name;
+      });
+      if (_open && _endpoint == null) _loadEndpoint();
+    }
+    if (!_expansion.isExpanded) _expansion.expand();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_open) return;
+      _focus.requestFocus();
+      Scrollable.ensureVisible(
+        context,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   final _keyText = TextEditingController();
   final _certificate = TextEditingController();
   final List<String?> _history = [];
@@ -28,6 +77,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   String _scope = 'wallet';
   int _generation = 0;
   bool _open = false, _busy = false;
+  bool _active = true;
 
   @override
   void initState() {
@@ -40,6 +90,8 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
     _generation++;
     _refresh?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _focus.dispose();
+    _expansion.dispose();
     _keyText.dispose();
     _certificate.dispose();
     super.dispose();
@@ -48,7 +100,8 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
-    if (state != AppLifecycleState.resumed) {
+    _active = state == AppLifecycleState.resumed;
+    if (!_active) {
       _endpoint = null;
       _forget();
     } else if (_open && _endpoint == null) {
@@ -57,9 +110,9 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   }
 
   @override
-  void didUpdateWidget(covariant PersonalAccountPanel old) {
-    super.didUpdateWidget(old);
-    if (widget.handle != old.handle) {
+  void didUpdateWidget(covariant PersonalAccountPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.handle != oldWidget.handle) {
       _certificate.clear();
       _forget();
       _endpoint = null;
@@ -98,6 +151,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
   }
 
   Future<void> _loadEndpoint() async {
+    if (!_active) return;
     final ticket = ++_generation;
     setState(() {
       _endpoint = null;
@@ -170,6 +224,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
           setState(() => _issue = '账户身份已变化，请重新输入密钥。');
           return;
         }
+        if (!_mayShow(wallet.userId, wallet.ownerId)) return;
         setState(() => _wallet = wallet);
       } else {
         api.RemoteBudgetPage? budgets;
@@ -192,6 +247,12 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
           );
         }
         if (!mounted || ticket != _generation || !_open) return;
+        if (!_mayShow(
+          budgets?.userId ?? income!.userId,
+          budgets?.ownerId ?? income!.ownerId,
+        )) {
+          return;
+        }
         final oldOwner = prior?.ownerId ?? priorIncome?.ownerId;
         final oldUser = prior?.userId ?? priorIncome?.userId;
         if (oldOwner != null &&
@@ -258,7 +319,8 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
     final closure = _closure;
     return Card(
       child: ExpansionTile(
-        title: const Text('个人平台账户'),
+        controller: _expansion,
+        title: Focus(focusNode: _focus, child: const Text('个人平台账户')),
         onExpansionChanged: (open) {
           _open = open;
           if (open) {
@@ -332,12 +394,15 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
                 ),
               ],
             ),
-          ] else if (_issue == null)
+          ] else if (!_active)
+            const Text('窗口未激活，账户信息已隐藏。')
+          else if (_issue == null)
             const LinearProgressIndicator()
           else
             TextButton(onPressed: _loadEndpoint, child: const Text('重新核对服务地址')),
           if (_issue case final message?) Text(message),
           if (w != null) ...[
+            const Text('个人钱包 · 余额与冻结仅属于下方账户'),
             SelectableText('个人账户 ${w.ownerId}'),
             Text('可用（微积分）　赠送 ${w.gift} · 收益 ${w.earned} · 购买 ${w.purchased}'),
             Text(
@@ -346,6 +411,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
             Text('待确认收益　${w.pendingEarned} 微积分'),
           ],
           if (_earnings case final income?) ...[
+            const Text('算力提供者 · 只读收益'),
             SelectableText('供给账户 ${income.ownerId}'),
             if (income.data.isEmpty) const Text('暂无供给收益记录'),
             for (final item in income.data)
@@ -386,6 +452,7 @@ class _PersonalAccountPanelState extends State<PersonalAccountPanel>
             ),
           ],
           if (page != null) ...[
+            const Text('个人预算 · 只读额度'),
             SelectableText('个人账户 ${page.ownerId}'),
             if (page.data.isEmpty) const Text('当前页没有预算'),
             for (final item in page.data)

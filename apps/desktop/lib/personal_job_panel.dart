@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import 'personal_identity.dart';
+
 import 'package:flutter/services.dart';
 
 import 'src/rust/api/account.dart'
@@ -11,14 +14,37 @@ import 'src/rust/api/personal_jobs.dart' as jobs;
 /// Recovery reads metadata only. A local bookmark never substitutes for a
 /// fresh authorization decision, even for a terminal job.
 class PersonalJobPanel extends StatefulWidget {
-  const PersonalJobPanel({super.key, required this.handle});
+  const PersonalJobPanel({super.key, required this.handle, this.otherIdentity});
+  final VisibleIdentity? otherIdentity;
   final String handle;
   @override
-  State<PersonalJobPanel> createState() => _PersonalJobPanelState();
+  State<PersonalJobPanel> createState() => PersonalJobPanelState();
 }
 
-class _PersonalJobPanelState extends State<PersonalJobPanel>
+class PersonalJobPanelState extends State<PersonalJobPanel>
     with WidgetsBindingObserver {
+  final _expansion = ExpansibleController();
+  final _focus = FocusNode(skipTraversal: true);
+  PersonalIdentity? get visibleIdentity {
+    final job = _result;
+    return job == null ? null : (userId: job.userId, ownerId: job.ownerId);
+  }
+
+  void showRecovery() {
+    if (!_expansion.isExpanded) _expansion.expand();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_expanded) return;
+      _focus.requestFocus();
+      Scrollable.ensureVisible(
+        context,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   final _proof = TextEditingController();
   jobs.JobLogin? _login;
   bool _linked = false;
@@ -85,6 +111,8 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _invalidate(reset: true);
+    _focus.dispose();
+    _expansion.dispose();
     _proof.dispose();
     _credential.dispose();
     _certificate.dispose();
@@ -331,6 +359,19 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
         });
         return;
       }
+      if (!canDisplayPersonalRead(
+        widget.otherIdentity,
+        job.userId,
+        job.ownerId,
+      )) {
+        setState(() {
+          _credential.clear();
+          _job.clear();
+          _result = null;
+          _notice = accountConflict;
+        });
+        return;
+      }
       setState(() => _result = job);
       _timer = Timer(const Duration(seconds: 5), () {
         if (current(ticket)) _query(refresh: true);
@@ -384,7 +425,8 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
   @override
   Widget build(BuildContext context) => Card(
     child: ExpansionTile(
-      title: const Text('恢复个人远程作业'),
+      controller: _expansion,
+      title: Focus(focusNode: _focus, child: const Text('恢复个人远程作业')),
       leading: const Icon(Icons.history),
       onExpansionChanged: (expanded) {
         setState(() {
@@ -495,6 +537,8 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
         if (_busy && _result == null) const LinearProgressIndicator(),
         if (_notice case final notice?) Text(notice),
         if (_result case final job?) ...[
+          const Text('作业提交人 · 只读状态与费用'),
+          SelectableText('作业归属账户 ${job.ownerId}'),
           SelectableText('作业编号 ${job.jobId}'),
           Text(
             '执行 ${_state(job.executionState)} · 结算 ${_state(job.settlementState)}',

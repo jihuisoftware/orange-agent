@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'first_run_guide.dart';
+
 enum PersonalSection {
   task('任务', Icons.chat_bubble_outline, LogicalKeyboardKey.digit1),
   workspace('工作区', Icons.folder_open_outlined, LogicalKeyboardKey.digit2),
@@ -28,9 +30,17 @@ class PersonalNavigation extends StatefulWidget {
   const PersonalNavigation({
     super.key,
     required this.showModels,
+    this.guideEnabled = false,
     required this.child,
   });
   final bool showModels;
+  final bool guideEnabled;
+  static GlobalKey<FirstRunGuideState>? guideOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SectionNodes>()?.guide;
+  static void jumpTo(BuildContext context, PersonalSection section) {
+    context.getInheritedWidgetOfExactType<_SectionNodes>()?.jump(section);
+  }
+
   final Widget child;
 
   @override
@@ -38,6 +48,7 @@ class PersonalNavigation extends StatefulWidget {
 }
 
 class _PersonalNavigationState extends State<PersonalNavigation> {
+  final guide = GlobalKey<FirstRunGuideState>();
   final nodes = {
     for (final section in PersonalSection.values)
       section: FocusNode(debugLabel: section.label, skipTraversal: true),
@@ -83,48 +94,69 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Row(
-              children: [
-                const Spacer(),
-                PopupMenuButton<PersonalSection>(
-                  tooltip: '快速导航',
-                  onSelected: jump,
-                  itemBuilder: (context) => [
-                    for (final section in sections)
-                      PopupMenuItem(
-                        key: ValueKey('navigate-${section.name}'),
-                        value: section,
-                        child: Row(
-                          children: [
-                            Icon(section.icon, size: 20),
-                            const SizedBox(width: 12),
-                            Expanded(child: Text(section.label)),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${mac ? "⌘" : "Ctrl+"}${section.index + 1}',
-                              style: Theme.of(context).textTheme.labelMedium,
-                            ),
-                          ],
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: widget.guideEnabled
+                    ? WrapAlignment.spaceBetween
+                    : WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (widget.guideEnabled)
+                    TextButton.icon(
+                      key: const ValueKey('open-first-run-guide'),
+                      onPressed: () => guide.currentState?.show(),
+                      icon: const Icon(Icons.explore_outlined, size: 20),
+                      label: const Text('使用指南'),
+                    ),
+                  PopupMenuButton<PersonalSection>(
+                    tooltip: '快速导航',
+                    onSelected: jump,
+                    itemBuilder: (context) => [
+                      for (final section in sections)
+                        PopupMenuItem(
+                          key: ValueKey('navigate-${section.name}'),
+                          value: section,
+                          child: Row(
+                            children: [
+                              Icon(section.icon, size: 20),
+                              const SizedBox(width: 12),
+                              Expanded(child: Text(section.label)),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${mac ? "⌘" : "Ctrl+"}${section.index + 1}',
+                                style: Theme.of(context).textTheme.labelMedium,
+                              ),
+                            ],
+                          ),
                         ),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
                       ),
-                  ],
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.menu_outlined, size: 20),
-                        SizedBox(width: 8),
-                        Text('快速导航'),
-                        Icon(Icons.arrow_drop_down),
-                      ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.menu_outlined, size: 20),
+                          SizedBox(width: 8),
+                          Text('快速导航'),
+                          Icon(Icons.arrow_drop_down),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             Flexible(
-              child: _SectionNodes(nodes: nodes, child: widget.child),
+              child: _SectionNodes(
+                nodes: nodes,
+                guide: widget.guideEnabled ? guide : null,
+                jump: jump,
+                child: widget.child,
+              ),
             ),
           ],
         ),
@@ -134,10 +166,18 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
 }
 
 class _SectionNodes extends InheritedWidget {
-  const _SectionNodes({required this.nodes, required super.child});
+  const _SectionNodes({
+    required this.nodes,
+    required this.guide,
+    required this.jump,
+    required super.child,
+  });
+  final GlobalKey<FirstRunGuideState>? guide;
+  final ValueChanged<PersonalSection> jump;
   final Map<PersonalSection, FocusNode> nodes;
   @override
-  bool updateShouldNotify(_SectionNodes oldWidget) => nodes != oldWidget.nodes;
+  bool updateShouldNotify(_SectionNodes oldWidget) =>
+      nodes != oldWidget.nodes || guide != oldWidget.guide;
 }
 
 class SectionTarget extends StatelessWidget {

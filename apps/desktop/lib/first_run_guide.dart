@@ -1,0 +1,389 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+/// The only saved fact is whether the welcome panel was dismissed. This
+/// marker never selects a role, restores authorization, or starts a service.
+abstract interface class GuidePreference {
+  Future<bool> wasDismissed();
+  Future<void> dismiss();
+}
+
+class LocalGuidePreference implements GuidePreference {
+  const LocalGuidePreference(this.applicationDirectory);
+  final Future<String> Function() applicationDirectory;
+
+  Future<File> _marker() async {
+    final root = Directory(await applicationDirectory());
+    if (!root.isAbsolute ||
+        await FileSystemEntity.type(root.path, followLinks: false) !=
+            FileSystemEntityType.directory) {
+      throw const FileSystemException(
+        'Private application directory unavailable',
+      );
+    }
+    return File.fromUri(root.uri.resolve('welcome-v1.dismissed'));
+  }
+
+  @override
+  Future<bool> wasDismissed() async {
+    final file = await _marker();
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return false;
+    if (type != FileSystemEntityType.file || await file.length() != 0) {
+      throw const FileSystemException('Unexpected guide marker');
+    }
+    return true;
+  }
+
+  @override
+  Future<void> dismiss() async {
+    if (!await wasDismissed()) {
+      await (await _marker()).create(exclusive: true);
+    }
+  }
+}
+
+enum GuideTarget { models, workspace, task, jobs, wallet, budgets, earnings }
+
+enum LocalModelState {
+  external,
+  checking,
+  missing,
+  installed,
+  ready,
+  unavailable,
+}
+
+enum _Path {
+  local(Icons.laptop_mac_outlined, '在本机工作', '用本地模型处理文件，无需登录'),
+  remote(Icons.cloud_outlined, '使用远程算力', '恢复已有作业，核对费用和个人预算'),
+  provider(Icons.dns_outlined, '提供本机算力', '了解供给条件，查看个人收益');
+
+  const _Path(this.icon, this.title, this.subtitle);
+  final IconData icon;
+  final String title;
+  final String subtitle;
+}
+
+class FirstRunGuide extends StatefulWidget {
+  const FirstRunGuide({
+    super.key,
+    required this.preference,
+    required this.model,
+    required this.hasWorkspace,
+    required this.onSelect,
+  });
+  final GuidePreference? preference;
+  final LocalModelState model;
+  final bool hasWorkspace;
+  final ValueChanged<GuideTarget> onSelect;
+
+  @override
+  State<FirstRunGuide> createState() => FirstRunGuideState();
+}
+
+class FirstRunGuideState extends State<FirstRunGuide> {
+  final _focus = FocusNode(debugLabel: '使用指南', skipTraversal: true);
+  _Path? _selected;
+  bool _visible = false;
+  bool _remembered = false;
+  int _generation = 0;
+  Future<void>? _pending;
+  bool _readFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant FirstRunGuide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.preference != widget.preference) {
+      _load();
+    }
+  }
+
+  void _load() {
+    final ticket = ++_generation;
+    _remembered = false;
+    _selected = null;
+    _readFailed = false;
+    _pending = null;
+    _visible = widget.preference == null;
+    final store = widget.preference;
+    if (store != null) unawaited(_restore(store, ticket));
+  }
+
+  Future<void> _restore(GuidePreference store, int ticket) async {
+    try {
+      final hidden = await store.wasDismissed();
+      if (mounted && _generation == ticket) {
+        setState(() {
+          _remembered = hidden;
+          _visible = !hidden;
+        });
+      }
+    } catch (_) {
+      if (mounted && _generation == ticket) {
+        setState(() {
+          _visible = true;
+          _readFailed = true;
+        });
+      }
+    }
+  }
+
+  void show() {
+    ++_generation;
+    setState(() {
+      _visible = true;
+      _selected = null;
+    });
+    _reveal();
+  }
+
+  void _reveal() {
+    final ticket = _generation;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ticket != _generation || !_visible) return;
+      _focus.requestFocus();
+      Scrollable.ensureVisible(
+        context,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 180),
+      );
+    });
+  }
+
+  void _close([GuideTarget? target]) {
+    if (!_visible) return;
+    final ticket = ++_generation;
+    setState(() {
+      _visible = false;
+      _selected = null;
+    });
+    final store = widget.preference;
+    if (store != null && !_remembered) {
+      _pending ??= _remember(store);
+    }
+    if (target != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ticket == _generation) widget.onSelect(target);
+      });
+    }
+  }
+
+  Future<void> _remember(GuidePreference store) async {
+    try {
+      await store.dismiss();
+      if (mounted && widget.preference == store) _remembered = true;
+    } catch (_) {
+      if (mounted && widget.preference == store) {
+        ScaffoldMessenger.maybeOf(
+          context,
+        )?.showSnackBar(const SnackBar(content: Text('未能保存指南偏好，下次启动可能再次显示。')));
+      }
+    } finally {
+      if (mounted && widget.preference == store) _pending = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _generation++;
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Widget _action(GuideTarget target, String label, {bool primary = false}) {
+    final key = ValueKey('guide-${target.name}');
+    if (primary) {
+      return FilledButton(
+        key: key,
+        onPressed: () => _close(target),
+        child: Text(label),
+      );
+    }
+    return OutlinedButton(
+      key: key,
+      onPressed: () => _close(target),
+      child: Text(label),
+    );
+  }
+
+  Widget _details(BuildContext context, _Path selected) {
+    final model = widget.model;
+    final localReady = model == LocalModelState.ready;
+    final managed = model != LocalModelState.external;
+    final workspace = widget.hasWorkspace;
+    final modelText = switch (model) {
+      LocalModelState.external => '本次使用独立的本地模型服务。可在会话中连接已启动的服务。',
+      LocalModelState.checking => '正在核对本地模型组件。你可以先写下任务。',
+      LocalModelState.missing => '尚未导入模型。离线时可从本机选择已审核的模型文件。',
+      LocalModelState.installed => '模型文件已校验。使用前请在模型面板启动服务。',
+      LocalModelState.ready => '本地模型服务已就绪，可在本地会话中连接。',
+      LocalModelState.unavailable => '本地模型状态尚未确认。请在模型面板核对，任务不会自动转到远端。',
+    };
+    final (text, buttons) = switch (selected) {
+      _Path.local => (
+        '$modelText\n${workspace ? "本次已有可用的只读工作区。" : "需要读取文件时，请先选择工作区。"}工具读取仍需单独批准。本地推理不收取平台费用。',
+        [
+          if (managed)
+            _action(
+              GuideTarget.models,
+              localReady ? '查看模型' : '配置本地模型',
+              primary: !localReady,
+            ),
+          _action(
+            GuideTarget.workspace,
+            workspace ? '查看工作区' : '选择工作区',
+            primary: (!managed || localReady) && !workspace,
+          ),
+          _action(
+            GuideTarget.task,
+            '填写任务',
+            primary: (!managed || localReady) && workspace,
+          ),
+        ],
+      ),
+      _Path.remote => (
+        '查询远程作业无需安装本地模型或供给组件。登录配对后，可按原作业编号查看执行状态和费用。钱包与预算需各自的只读密钥。\n此版本暂不支持在桌面新建远程订单。查询不会上传本机文件或再次扣费。',
+        [
+          _action(GuideTarget.jobs, '恢复远程作业', primary: true),
+          _action(GuideTarget.wallet, '查看钱包'),
+          _action(GuideTarget.budgets, '核对预算'),
+        ],
+      ),
+      _Path.provider => (
+        '供给状态未知。提供算力需要单独登记设备、核对资源并启动 Worker。接单可能占用处理器、内存和网络。\n本窗口不会启用或停止供给。已登记设备的用户可用收益只读密钥查看待确认和已入账收益。',
+        [_action(GuideTarget.earnings, '查看供给收益', primary: true)],
+      ),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextButton.icon(
+          onPressed: () {
+            setState(() => _selected = null);
+            _reveal();
+          },
+          icon: const Icon(Icons.arrow_back, size: 18),
+          label: const Text('返回选择'),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          text,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.6),
+        ),
+        const SizedBox(height: 16),
+        Wrap(spacing: 8, runSpacing: 8, children: buttons),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    final palette = theme.colorScheme;
+    final selection = _selected;
+    return Focus(
+      focusNode: _focus,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: Card.filled(
+          color: palette.surfaceContainerLow,
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    selection?.title ?? '想先做什么？',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                if (selection == null)
+                  for (final path in _Path.values)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Material(
+                        color: palette.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          key: ValueKey('guide-path-${path.name}'),
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () {
+                            setState(() => _selected = path);
+                            _reveal();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(path.icon, color: palette.primary),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        path.title,
+                                        style: theme.textTheme.titleMedium,
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        path.subtitle,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              color: palette.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                const Icon(Icons.chevron_right, size: 20),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                if (selection != null) _details(context, selection),
+                const SizedBox(height: 10),
+                if (_readFailed) const Text('未能读取指南偏好，其他功能仍可使用。'),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('随时可从顶部的“使用指南”返回。', style: theme.textTheme.bodySmall),
+                    TextButton(
+                      key: const ValueKey('guide-skip'),
+                      onPressed: () => _close(),
+                      child: const Text('收起指南'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

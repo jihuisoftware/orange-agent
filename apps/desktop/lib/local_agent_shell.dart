@@ -4,10 +4,11 @@ import 'agent_controller.dart';
 import 'agent_panel.dart';
 import 'creation_panel.dart';
 import 'editing_panel.dart';
+import 'first_run_guide.dart';
 import 'model_controller.dart';
 import 'model_panel.dart';
 import 'personal_account_panel.dart';
-import 'personal_job_panel.dart';
+import 'personal_account_area.dart';
 import 'personal_diagnostics.dart';
 import 'personal_navigation.dart';
 import 'memory_controller.dart';
@@ -28,10 +29,12 @@ class LocalAgentShell extends StatefulWidget {
     required this.host,
     required this.serviceDirectory,
     this.manageService = true,
+    this.guidePreference,
   });
   final HostView host;
   final Future<String> Function() serviceDirectory;
   final bool manageService;
+  final GuidePreference? guidePreference;
   @override
   State<LocalAgentShell> createState() => _LocalAgentShellState();
 }
@@ -45,6 +48,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   final diagnostics = PersonalDiagnostics();
 
   void recordModelState() => diagnostics.observe(models?.view);
+  final accountPanel = GlobalKey<PersonalAccountAreaState>();
   final knowledgePanel = GlobalKey<KnowledgePanelState>();
   List<WorkspaceView> workspaces = [];
   List<CreationAccessView> creations = [];
@@ -131,10 +135,65 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     }
   }
 
+  void _select(GuideTarget target) {
+    if (!mounted) return;
+    switch (target) {
+      case GuideTarget.models:
+        PersonalNavigation.jumpTo(context, PersonalSection.models);
+      case GuideTarget.workspace:
+        PersonalNavigation.jumpTo(context, PersonalSection.workspace);
+      case GuideTarget.task:
+        PersonalNavigation.jumpTo(context, PersonalSection.task);
+      case GuideTarget.jobs:
+        accountPanel.currentState?.showRecovery();
+      case GuideTarget.wallet:
+        accountPanel.currentState?.openScope(PersonalReadScope.wallet);
+      case GuideTarget.budgets:
+        accountPanel.currentState?.openScope(PersonalReadScope.budgets);
+      case GuideTarget.earnings:
+        accountPanel.currentState?.openScope(PersonalReadScope.earnings);
+    }
+  }
+
+  LocalModelState get _modelState {
+    final model = models;
+    if (model == null) return LocalModelState.external;
+    if (model.error != null ||
+        model.view?.failure != null ||
+        model.startUnconfirmed) {
+      return LocalModelState.unavailable;
+    }
+    final view = model.view;
+    if (view == null || model.busy) return LocalModelState.checking;
+    if (!view.installed) return LocalModelState.missing;
+    return switch (view.phase) {
+      'ready' => LocalModelState.ready,
+      'idle' || 'stopped' => LocalModelState.installed,
+      'starting' || 'stopping' => LocalModelState.checking,
+      _ => LocalModelState.unavailable,
+    };
+  }
+
+  Widget _guide(GlobalKey<FirstRunGuideState> key) {
+    Widget guide() => FirstRunGuide(
+      key: key,
+      preference: widget.guidePreference,
+      model: _modelState,
+      hasWorkspace: workspaces.any(
+        (row) => row.permissionActive && row.sessionAccess,
+      ),
+      onSelect: _select,
+    );
+    final model = models;
+    if (model == null) return guide();
+    return ListenableBuilder(listenable: model, builder: (_, _) => guide());
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      if (PersonalNavigation.guideOf(context) case final key?) _guide(key),
       if (models != null) ...[
         SectionTarget(
           PersonalSection.models,
@@ -144,12 +203,9 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
       ],
       SectionTarget(
         PersonalSection.account,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            PersonalAccountPanel(handle: widget.host.handle),
-            PersonalJobPanel(handle: widget.host.handle),
-          ],
+        child: PersonalAccountArea(
+          key: accountPanel,
+          handle: widget.host.handle,
         ),
       ),
       const SizedBox(height: 16),

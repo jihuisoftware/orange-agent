@@ -742,6 +742,24 @@ void main() {
           });
       await tester.pumpWidget(OrangeDesktopApp(connect: () async => host));
       await until(tester, () => find.text('导入模型文件').evaluate().isNotEmpty);
+      Future<void> guideAction(String name) async {
+        final button = find.byKey(ValueKey(name));
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await guideAction('guide-path-local');
+      expect(find.textContaining('尚未导入模型'), findsOneWidget);
+      await guideAction('guide-models');
+      expect(find.text('本地模型').hitTestable(), findsOneWidget);
+      expect(released, isEmpty);
+      expect(
+        (await inspectModelService(handle: host.handle)).instanceId,
+        isNull,
+      );
+      debugPrint('GUIDE_NO_IMPLICIT_MODEL_OR_GRANT');
       Future<void> press(String label) async {
         final button = find.text(label);
         await tester.ensureVisible(button);
@@ -801,6 +819,16 @@ void main() {
         () => find.text('检测到权重文件正在被读取').evaluate().isNotEmpty,
       );
       expect(find.text('权重摘要已核验'), findsOneWidget);
+      await guideAction('open-first-run-guide');
+      await guideAction('guide-path-local');
+      expect(find.textContaining('模型服务已就绪'), findsOneWidget);
+      await guideAction('guide-workspace');
+      expect(find.text('选择文件夹').hitTestable(), findsOneWidget);
+      expect(
+        await listWorkspaces(handle: host.handle, includeRevoked: false),
+        isEmpty,
+      );
+      debugPrint('GUIDE_READY_MODEL_EXPLICIT_WORKSPACE');
       await tester.ensureVisible(find.text('选择文件夹'));
       await tester.tap(find.text('选择文件夹'));
       await tester.pumpAndSettle();

@@ -8,6 +8,7 @@ import 'src/rust/frb_generated.dart';
 import 'local_agent_shell.dart';
 import 'personal_navigation.dart';
 import 'desktop_connection.dart';
+import 'first_run_guide.dart';
 
 Future<String> applicationDataDirectory() async {
   if (Platform.isMacOS) {
@@ -46,7 +47,12 @@ void main() {
       applicationDataDirectory: await applicationDataDirectory(),
     ),
   );
-  runApp(OrangeDesktopApp(connect: connection.connect));
+  runApp(
+    OrangeDesktopApp(
+      connect: connection.connect,
+      guidePreference: const LocalGuidePreference(applicationDataDirectory),
+    ),
+  );
 }
 
 class OrangeDesktopApp extends StatefulWidget {
@@ -54,7 +60,9 @@ class OrangeDesktopApp extends StatefulWidget {
     super.key,
     required this.connect,
     this.modelServiceDirectory,
+    this.guidePreference,
   });
+  final GuidePreference? guidePreference;
   final Future<HostView> Function() connect;
   final Future<String> Function()? modelServiceDirectory;
   @override
@@ -78,7 +86,10 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
           child: Padding(
-            padding: const EdgeInsets.all(32),
+            padding: EdgeInsets.symmetric(
+              horizontal: MediaQuery.sizeOf(context).width < 480 ? 12 : 28,
+              vertical: 12,
+            ),
             child: FutureBuilder<HostView>(
               future: host ??= Future.sync(widget.connect),
               builder: (context, snapshot) {
@@ -134,23 +145,35 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
                 return PersonalNavigation(
                   key: ValueKey(info.handle),
                   showModels: widget.modelServiceDirectory == null,
+                  guideEnabled: true,
                   child: SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(Icons.auto_awesome_outlined, size: 48),
-                        const SizedBox(height: 24),
-                        Text(
-                          '本地记录已连接',
-                          style: Theme.of(context).textTheme.headlineMedium,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 12),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.check_circle_outline,
+                                size: 17,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  '本地记录已连接',
+                                  style: Theme.of(context).textTheme.labelLarge,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 12),
-                        const Text('可导入本地模型，按授权处理文件，或用个人只读密钥查看钱包和预算。'),
-                        const SizedBox(height: 28),
                         LocalAgentShell(
                           key: ValueKey(info.handle),
                           host: info,
+                          guidePreference: widget.guidePreference,
                           manageService: widget.modelServiceDirectory == null,
                           serviceDirectory:
                               widget.modelServiceDirectory ??
