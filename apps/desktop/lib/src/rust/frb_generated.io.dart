@@ -213,6 +213,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HostWorkspaceRef dco_decode_host_workspace_ref(dynamic raw);
 
   @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
@@ -540,6 +543,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace dco_decode_schedule_workspace(dynamic raw);
 
   @protected
+  SupplyAuthorization dco_decode_supply_authorization(dynamic raw);
+
+  @protected
   SupplyChange dco_decode_supply_change(dynamic raw);
 
   @protected
@@ -815,6 +821,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HostWorkspaceRef sse_decode_host_workspace_ref(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
@@ -1234,6 +1243,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace sse_decode_schedule_workspace(SseDeserializer deserializer);
 
   @protected
+  SupplyAuthorization sse_decode_supply_authorization(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SupplyChange sse_decode_supply_change(SseDeserializer deserializer);
 
   @protected
@@ -1288,9 +1302,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WorkspaceView sse_decode_workspace_view(SseDeserializer deserializer);
-
-  @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
@@ -1582,6 +1593,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     HostWorkspaceRef self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
@@ -2121,6 +2135,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_supply_authorization(
+    SupplyAuthorization self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_supply_change(SupplyChange self, SseSerializer serializer);
 
   @protected
@@ -2191,9 +2211,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_workspace_view(WorkspaceView self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
 }
 
 // Section: wire_class

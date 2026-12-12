@@ -45,13 +45,21 @@ fn device_valid(device: &SupplyDevice, scope: Purpose) -> bool {
         )
         && matches!(
             device.occupancy.as_str(),
-            "idle" | "offered" | "running" | "unknown"
+            "idle" | "offered" | "running" | "unknown" | "stopping"
         )
         && matches!(device.mode.as_str(), "enabled" | "paused" | "draining")
         && (!device.ready || (base && device.mode == "enabled"))
         && (!device.can_resume || (base && device.mode != "enabled" && scope == Purpose::Control))
-        && (!matches!(device.occupancy.as_str(), "offered" | "running")
-            || (device.connection == "live" && device.node_state == "online"))
+        && device.interrupt_token.as_deref().is_none_or(|token| {
+            scope == Purpose::Interrupt
+                && device.occupancy == "running"
+                && orange_protocol::valid_digest(token)
+        })
+        && (device.occupancy != "stopping" || scope == Purpose::Interrupt)
+        && (!matches!(
+            device.occupancy.as_str(),
+            "offered" | "running" | "stopping"
+        ) || (device.connection == "live" && device.node_state == "online"))
 }
 pub(crate) async fn read(
     handle: &str,
@@ -61,7 +69,7 @@ pub(crate) async fn read(
     let _permit = READS
         .try_acquire()
         .map_err(|_| failure("ACCOUNT_READ_BUSY"))?;
-    let (client, auth, scope) = supply_access(handle, reference, false).await?;
+    let (client, auth, scope) = supply_access(handle, reference, None).await?;
     let (mut url, _) = account::profile()?;
     url.set_path(PATH);
     if let Some(cursor) = after {
@@ -87,7 +95,7 @@ pub(crate) async fn read(
     {
         return Err(invalid());
     }
-    supply_access(handle, reference, false).await?;
+    supply_access(handle, reference, None).await?;
     Ok(page)
 }
 #[derive(Deserialize)]
@@ -104,20 +112,25 @@ pub(crate) async fn change(
     reference: &str,
     change: SupplyChange,
 ) -> Result<String, BridgeError> {
-    if !id(&change.node_id)
-        || !matches!(change.action.as_str(), "pause" | "drain" | "resume")
-        || revision(&change.node_version, 1).is_none()
-    {
+    let required = match (change.action.as_str(), change.interrupt_token.as_deref()) {
+        ("interrupt", Some(token)) if orange_protocol::valid_digest(token) => Purpose::Interrupt,
+        ("pause" | "drain" | "resume", None) => Purpose::Control,
+        _ => return Err(failure("SUPPLY_CHANGE_INVALID")),
+    };
+    if !id(&change.node_id) || revision(&change.node_version, 1).is_none() {
         return Err(failure("SUPPLY_CHANGE_INVALID"));
     }
     let next = revision(&change.expected_revision, 0)
         .and_then(|v| v.checked_add(1))
         .ok_or_else(|| failure("SUPPLY_CHANGE_INVALID"))?;
-    let (client, auth, _) = supply_access(handle, reference, true).await?;
+    let (client, auth, _) = supply_access(handle, reference, Some(required)).await?;
     let request = Uuid::new_v4().to_string();
     let (mut url, _) = account::profile()?;
     url.set_path(&format!("{PATH}/{}", change.node_id));
-    let body = serde_json::json!({"action":change.action,"node_version":change.node_version,"expected_revision":change.expected_revision});
+    let mut body = serde_json::json!({"action":change.action,"node_version":change.node_version,"expected_revision":change.expected_revision});
+    if let Some(token) = change.interrupt_token.as_deref() {
+        body["interrupt_token"] = serde_json::json!(token);
+    }
     let mut response = client
         .put(url)
         .header(header::AUTHORIZATION, auth)
@@ -159,7 +172,7 @@ pub(crate) async fn change(
     {
         return Err(unknown());
     }
-    supply_access(handle, reference, true)
+    supply_access(handle, reference, Some(required))
         .await
         .map_err(|_| unknown())?;
     Ok(receipt.revision)

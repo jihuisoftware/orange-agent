@@ -32,7 +32,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   PersonalApiEndpoint? _endpoint;
   JobLogin? _login;
   bool _linked = false;
-  bool _manage = false;
+  SupplyAuthorization _authority = SupplyAuthorization.read;
+  bool get _manage => _authority == SupplyAuthorization.manage;
+  bool get _interrupt => _authority == SupplyAuthorization.interrupt;
   bool _busy = false;
   bool _expanded = false;
   bool _manual = false;
@@ -70,11 +72,15 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
 
   bool _current(int ticket) => mounted && _expanded && ticket == _generation;
 
-  Future<bool> _retire(String handle, JobLogin login, bool manage) async {
+  Future<bool> _retire(
+    String handle,
+    JobLogin login,
+    SupplyAuthorization authorization,
+  ) async {
     try {
       await disconnectSupplyLogin(
         handle: handle,
-        manage: manage,
+        authorization: authorization,
         pairingHandle: login.pairingHandle,
       );
       return true;
@@ -103,7 +109,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     if (login != null) {
       final ticket = _generation;
       unawaited(
-        _retire(handle ?? widget.handle, login, _manage).then((ok) {
+        _retire(handle ?? widget.handle, login, _authority).then((ok) {
           if (!ok && mounted && ticket == _generation) {
             setState(() => _notice = '${_notice ?? ""}本机授权已清空，服务端撤销未确认。');
           }
@@ -162,7 +168,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     });
   }
 
-  Future<void> _begin(bool manage) async {
+  Future<void> _begin(SupplyAuthorization authorization) async {
     final target = _endpoint;
     if (target == null || _busy || _login != null || !_expanded) return;
     final ticket = ++_generation;
@@ -170,16 +176,20 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     final pem = _certificate.text.trim();
     setState(() {
       _busy = true;
-      _manage = manage;
+      _authority = authorization;
       _notice = null;
     });
     try {
       final login = await beginSupplyLogin(
         handle: handle,
-        manage: manage,
+        authorization: authorization,
         localCertificatePem: pem.isEmpty ? null : pem,
       );
-      final route = manage ? 'desktop-supply-control' : 'desktop-supply';
+      final route = switch (authorization) {
+        SupplyAuthorization.read => 'desktop-supply',
+        SupplyAuthorization.manage => 'desktop-supply-control',
+        SupplyAuthorization.interrupt => 'desktop-supply-interrupt',
+      };
       final prefix =
           '${target.origin}/api/v1/auth/$route?grant=${login.pairingId}&verifier=';
       if (!_current(ticket) ||
@@ -190,7 +200,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           !login.loginUrl.startsWith(prefix) ||
           !RegExp(r'^[0-9a-f]{64}$')
               .hasMatch(login.loginUrl.substring(prefix.length))) {
-        await _retire(handle, login, manage);
+        await _retire(handle, login, authorization);
         throw StateError('untrusted login destination');
       }
       setState(() {
@@ -226,7 +236,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     try {
       final seconds = await confirmSupplyLogin(
         handle: widget.handle,
-        manage: _manage,
+        authorization: _authority,
         pairingHandle: login.pairingHandle,
         proof: proof,
       );
@@ -277,7 +287,12 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         setState(() => _clear(notice: accountConflict));
         return;
       }
-      if (page.scope != (_manage ? 'supply:manage' : 'supply:read')) {
+      final requiredScope = switch (_authority) {
+        SupplyAuthorization.read => 'supply:read',
+        SupplyAuthorization.manage => 'supply:manage',
+        SupplyAuthorization.interrupt => 'supply:interrupt',
+      };
+      if (page.scope != requiredScope) {
         setState(() => _clear(notice: '授权范围变化，请重新登录。'));
         return;
       }
@@ -310,7 +325,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
 
   Future<void> _apply(SupplyDevice device, String action) async {
     if (!_linked ||
-        !_manage ||
+        (action == "interrupt"
+            ? !_interrupt || device.interruptToken == null
+            : !_manage) ||
         _busy ||
         !_expanded ||
         _intent != (device: device, action: action) ||
@@ -335,10 +352,11 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           nodeVersion: device.nodeVersion,
           expectedRevision: device.revision,
           action: action,
+          interruptToken: action == "interrupt" ? device.interruptToken : null,
         ),
       );
       if (!_current(ticket)) return;
-      _notice = '服务端已记录变更。';
+      _notice = action == "interrupt" ? '已请求取消并暂停接单。请核对最新任务占用状态。' : '服务端已记录变更。';
     } catch (error) {
       if (!_current(ticket)) return;
       if (_denied(error)) {
@@ -357,7 +375,12 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     await _read(_after);
   }
 
-  static const _verbs = {'pause': '暂停接单', 'drain': '排空任务', 'resume': '恢复接单'};
+  static const _verbs = {
+    'interrupt': '立即暂停',
+    'pause': '暂停接单',
+    'drain': '排空任务',
+    'resume': '恢复接单',
+  };
   Widget _choose(SupplyDevice device, String action) => OutlinedButton(
     key: ValueKey('supply-$action-${device.nodeId}'),
     onPressed: _busy
@@ -388,6 +411,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       'idle': '无待处理派单',
       'offered': '待确认派单',
       'running': '任务执行中',
+      'stopping': '取消中，等待回收确认',
       'unknown': '占用未知',
     }[device.occupancy];
     final policy = const {
@@ -409,19 +433,26 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           '$policy · ${device.ready ? "接单通道就绪" : "接单通道未就绪"}',
           key: ValueKey('policy-${device.nodeId}'),
         ),
-        if (_manage && device.nodeState != 'revoked')
+        if ((_manage || (_interrupt && device.interruptToken != null)) &&
+            device.nodeState != 'revoked')
           if (action == null)
             Wrap(
               spacing: 8,
               children: [
-                if (device.mode != 'paused') _choose(device, 'pause'),
-                if (device.mode != 'draining') _choose(device, 'drain'),
-                if (device.canResume) _choose(device, 'resume'),
+                if (_interrupt)
+                  _choose(device, 'interrupt')
+                else ...[
+                  if (device.mode != 'paused') _choose(device, 'pause'),
+                  if (device.mode != 'draining') _choose(device, 'drain'),
+                  if (device.canResume) _choose(device, 'resume'),
+                ],
               ],
             )
           else ...[
             Text(
-              '对 ${device.nodeId} 执行「${_verbs[action]}」？${action == "resume" ? "新任务可能使用处理器、内存和网络。" : "停止新派单，已获准的任务仍可继续。"}',
+              action == 'interrupt'
+                  ? '立即暂停 ${device.nodeId} 并取消当前任务？未交付的任务可能没有收益。设备将停止接单，须另行授权恢复。'
+                  : '对 ${device.nodeId} 执行「${_verbs[action]}」？${action == "resume" ? "新任务可能使用处理器、内存和网络。" : "停止新派单，已获准的任务仍可继续。"}',
             ),
             Wrap(
               spacing: 8,
@@ -478,20 +509,33 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
               children: [
                 FilledButton(
                   key: const ValueKey('supply-read'),
-                  onPressed: _busy ? null : () => _begin(false),
+                  onPressed: _busy
+                      ? null
+                      : () => _begin(SupplyAuthorization.read),
                   child: const Text('只读查看设备'),
                 ),
                 OutlinedButton(
                   key: const ValueKey('supply-manage'),
-                  onPressed: _busy ? null : () => _begin(true),
+                  onPressed: _busy
+                      ? null
+                      : () => _begin(SupplyAuthorization.manage),
                   child: const Text('管理接单策略'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('supply-interrupt-login'),
+                  onPressed: _busy
+                      ? null
+                      : () => _begin(SupplyAuthorization.interrupt),
+                  child: const Text('授权中断当前任务'),
                 ),
               ],
             ),
           ] else if (!_linked) ...[
             SelectableText('配对编号 ${_login!.pairingId}'),
             Text(
-              _manage
+              _interrupt
+                  ? '请在浏览器核对用途和编号。此授权允许查看设备、请求取消正在运行的任务并暂停接单，不能恢复接单。每次中断均须确认。'
+                  : _manage
                   ? '请在浏览器登录并核对编号。管理授权允许查看、暂停、排空和恢复本人设备的接单。每项变更须另行确认。'
                   : '请在浏览器登录并核对编号。只读授权仅允许查看本人设备状态。',
             ),
@@ -513,7 +557,13 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                   onPressed: _busy || _proof.text.trim().isEmpty
                       ? null
                       : _confirm,
-                  child: Text(_manage ? '确认设备管理授权' : '确认设备只读授权'),
+                  child: Text(
+                    _interrupt
+                        ? '确认中断授权'
+                        : _manage
+                        ? '确认设备管理授权'
+                        : '确认设备只读授权',
+                  ),
                 ),
                 TextButton(
                   onPressed: () => setState(() => _clear()),
@@ -522,7 +572,17 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
               ],
             ),
           ] else ...[
-            Text(_manage ? '设备管理授权 · 不会启停本机 Worker' : '设备只读授权'),
+            Text(
+              _interrupt
+                  ? '设备中断授权'
+                  : _manage
+                  ? '设备管理授权 · 不会启停本机 Worker'
+                  : '设备只读授权',
+            ),
+            if (_interrupt)
+              const Text(
+                '只有已核对且运行中的 CPU 任务可立即暂停。无法确认占用时请勿重复操作。只需停止新派单或恢复接单，请断开后选择管理接单策略。',
+              ),
             if (_manage)
               const Text('暂停和排空都停止新派单，运行中的任务可以完成。恢复接单需要新的有效心跳且没有未决任务。'),
             Wrap(

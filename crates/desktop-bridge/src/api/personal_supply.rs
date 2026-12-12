@@ -19,6 +19,7 @@ pub struct SupplyDevice {
     pub node_version: String,
     pub ready: bool,
     pub can_resume: bool,
+    pub interrupt_token: Option<String>,
 }
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,36 +36,43 @@ pub struct SupplyChange {
     pub node_version: String,
     pub expected_revision: String,
     pub action: String,
+    pub interrupt_token: Option<String>,
 }
-fn purpose(manage: bool) -> Purpose {
-    if manage {
-        Purpose::Control
-    } else {
-        Purpose::Status
+#[derive(Clone, Copy, Debug)]
+pub enum SupplyAuthorization {
+    Read,
+    Manage,
+    Interrupt,
+}
+fn purpose(authorization: SupplyAuthorization) -> Purpose {
+    match authorization {
+        SupplyAuthorization::Read => Purpose::Status,
+        SupplyAuthorization::Manage => Purpose::Control,
+        SupplyAuthorization::Interrupt => Purpose::Interrupt,
     }
 }
 
 pub async fn begin_supply_login(
     handle: String,
-    manage: bool,
+    authorization: SupplyAuthorization,
     local_certificate_pem: Option<String>,
 ) -> Result<JobLogin, BridgeError> {
-    personal_jobs::begin(purpose(manage), handle, local_certificate_pem).await
+    personal_jobs::begin(purpose(authorization), handle, local_certificate_pem).await
 }
 pub async fn confirm_supply_login(
     handle: String,
-    manage: bool,
+    authorization: SupplyAuthorization,
     pairing_handle: String,
     proof: String,
 ) -> Result<u32, BridgeError> {
-    personal_jobs::confirm(purpose(manage), handle, pairing_handle, proof).await
+    personal_jobs::confirm(purpose(authorization), handle, pairing_handle, proof).await
 }
 pub async fn disconnect_supply_login(
     handle: String,
-    manage: bool,
+    authorization: SupplyAuthorization,
     pairing_handle: String,
 ) -> Result<(), BridgeError> {
-    personal_jobs::disconnect(purpose(manage), handle, pairing_handle).await
+    personal_jobs::disconnect(purpose(authorization), handle, pairing_handle).await
 }
 pub async fn read_personal_supply(
     handle: String,

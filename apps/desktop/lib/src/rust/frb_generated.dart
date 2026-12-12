@@ -284,7 +284,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<JobLogin> crateApiPersonalSupplyBeginSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     String? localCertificatePem,
   });
 
@@ -340,7 +340,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<int> crateApiPersonalSupplyConfirmSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     required String pairingHandle,
     required String proof,
   });
@@ -380,7 +380,7 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiPersonalSupplyDisconnectSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     required String pairingHandle,
   });
 
@@ -2211,7 +2211,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<JobLogin> crateApiPersonalSupplyBeginSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     String? localCertificatePem,
   }) {
     return handler.executeNormal(
@@ -2219,7 +2219,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(handle, serializer);
-          sse_encode_bool(manage, serializer);
+          sse_encode_supply_authorization(authorization, serializer);
           sse_encode_opt_String(localCertificatePem, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -2233,7 +2233,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiPersonalSupplyBeginSupplyLoginConstMeta,
-        argValues: [handle, manage, localCertificatePem],
+        argValues: [handle, authorization, localCertificatePem],
         apiImpl: this,
       ),
     );
@@ -2242,7 +2242,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPersonalSupplyBeginSupplyLoginConstMeta =>
       const TaskConstMeta(
         debugName: "begin_supply_login",
-        argNames: ["handle", "manage", "localCertificatePem"],
+        argNames: ["handle", "authorization", "localCertificatePem"],
       );
 
   @override
@@ -2596,7 +2596,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<int> crateApiPersonalSupplyConfirmSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     required String pairingHandle,
     required String proof,
   }) {
@@ -2605,7 +2605,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(handle, serializer);
-          sse_encode_bool(manage, serializer);
+          sse_encode_supply_authorization(authorization, serializer);
           sse_encode_String(pairingHandle, serializer);
           sse_encode_String(proof, serializer);
           pdeCallFfi(
@@ -2620,7 +2620,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiPersonalSupplyConfirmSupplyLoginConstMeta,
-        argValues: [handle, manage, pairingHandle, proof],
+        argValues: [handle, authorization, pairingHandle, proof],
         apiImpl: this,
       ),
     );
@@ -2629,7 +2629,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPersonalSupplyConfirmSupplyLoginConstMeta =>
       const TaskConstMeta(
         debugName: "confirm_supply_login",
-        argNames: ["handle", "manage", "pairingHandle", "proof"],
+        argNames: ["handle", "authorization", "pairingHandle", "proof"],
       );
 
   @override
@@ -2877,7 +2877,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @override
   Future<void> crateApiPersonalSupplyDisconnectSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     required String pairingHandle,
   }) {
     return handler.executeNormal(
@@ -2885,7 +2885,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(handle, serializer);
-          sse_encode_bool(manage, serializer);
+          sse_encode_supply_authorization(authorization, serializer);
           sse_encode_String(pairingHandle, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -2899,7 +2899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiPersonalSupplyDisconnectSupplyLoginConstMeta,
-        argValues: [handle, manage, pairingHandle],
+        argValues: [handle, authorization, pairingHandle],
         apiImpl: this,
       ),
     );
@@ -2908,7 +2908,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiPersonalSupplyDisconnectSupplyLoginConstMeta =>
       const TaskConstMeta(
         debugName: "disconnect_supply_login",
-        argNames: ["handle", "manage", "pairingHandle"],
+        argNames: ["handle", "authorization", "pairingHandle"],
       );
 
   @override
@@ -7728,6 +7728,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
   PlatformInt64 dco_decode_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dcoDecodeI64(raw);
@@ -8895,16 +8901,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SupplyAuthorization dco_decode_supply_authorization(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return SupplyAuthorization.values[raw as int];
+  }
+
+  @protected
   SupplyChange dco_decode_supply_change(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return SupplyChange(
       nodeId: dco_decode_String(arr[0]),
       nodeVersion: dco_decode_String(arr[1]),
       expectedRevision: dco_decode_String(arr[2]),
       action: dco_decode_String(arr[3]),
+      interruptToken: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -8912,8 +8925,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SupplyDevice dco_decode_supply_device(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return SupplyDevice(
       nodeId: dco_decode_String(arr[0]),
       region: dco_decode_String(arr[1]),
@@ -8925,6 +8938,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       nodeVersion: dco_decode_String(arr[7]),
       ready: dco_decode_bool(arr[8]),
       canResume: dco_decode_bool(arr[9]),
+      interruptToken: dco_decode_opt_String(arr[10]),
     );
   }
 
@@ -9876,6 +9890,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       permissionVersion: var_permissionVersion,
       sessionToken: var_sessionToken,
     );
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
   }
 
   @protected
@@ -11501,17 +11521,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SupplyAuthorization sse_decode_supply_authorization(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return SupplyAuthorization.values[inner];
+  }
+
+  @protected
   SupplyChange sse_decode_supply_change(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_nodeId = sse_decode_String(deserializer);
     var var_nodeVersion = sse_decode_String(deserializer);
     var var_expectedRevision = sse_decode_String(deserializer);
     var var_action = sse_decode_String(deserializer);
+    var var_interruptToken = sse_decode_opt_String(deserializer);
     return SupplyChange(
       nodeId: var_nodeId,
       nodeVersion: var_nodeVersion,
       expectedRevision: var_expectedRevision,
       action: var_action,
+      interruptToken: var_interruptToken,
     );
   }
 
@@ -11528,6 +11559,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_nodeVersion = sse_decode_String(deserializer);
     var var_ready = sse_decode_bool(deserializer);
     var var_canResume = sse_decode_bool(deserializer);
+    var var_interruptToken = sse_decode_opt_String(deserializer);
     return SupplyDevice(
       nodeId: var_nodeId,
       region: var_region,
@@ -11539,6 +11571,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       nodeVersion: var_nodeVersion,
       ready: var_ready,
       canResume: var_canResume,
+      interruptToken: var_interruptToken,
     );
   }
 
@@ -11716,12 +11749,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sessionAccess: var_sessionAccess,
       sessionToken: var_sessionToken,
     );
-  }
-
-  @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
   }
 
   @protected
@@ -12339,6 +12366,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.workspaceId, serializer);
     sse_encode_String(self.permissionVersion, serializer);
     sse_encode_String(self.sessionToken, serializer);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
   }
 
   @protected
@@ -13579,12 +13612,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_supply_authorization(
+    SupplyAuthorization self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_supply_change(SupplyChange self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.nodeId, serializer);
     sse_encode_String(self.nodeVersion, serializer);
     sse_encode_String(self.expectedRevision, serializer);
     sse_encode_String(self.action, serializer);
+    sse_encode_opt_String(self.interruptToken, serializer);
   }
 
   @protected
@@ -13600,6 +13643,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.nodeVersion, serializer);
     sse_encode_bool(self.ready, serializer);
     sse_encode_bool(self.canResume, serializer);
+    sse_encode_opt_String(self.interruptToken, serializer);
   }
 
   @protected
@@ -13740,11 +13784,5 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.permissionActive, serializer);
     sse_encode_bool(self.sessionAccess, serializer);
     sse_encode_opt_String(self.sessionToken, serializer);
-  }
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
   }
 }

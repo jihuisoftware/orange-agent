@@ -18,6 +18,9 @@ class SupplyApi implements RustLibApi {
   bool wrongRoute = false, revoked = false;
   String version = '7';
   bool control = false;
+  bool interrupt = false;
+  String? token = 'a' * 64;
+  String occupancy = 'running';
   int reads = 0;
   Completer<SupplyPage>? stalled;
   PersonalIdentity? other;
@@ -31,12 +34,17 @@ class SupplyApi implements RustLibApi {
   @override
   Future<JobLogin> crateApiPersonalSupplyBeginSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     String? localCertificatePem,
   }) async {
     const id = '5f5d9997-e68a-428d-9638-d447f06b8352';
-    control = manage;
-    final route = manage != wrongRoute ? 'supply-control' : 'supply';
+    control = authorization == SupplyAuthorization.manage;
+    interrupt = authorization == SupplyAuthorization.interrupt;
+    final route = interrupt
+        ? 'supply-interrupt'
+        : control != wrongRoute
+        ? 'supply-control'
+        : 'supply';
     return JobLogin(
       pairingId: id,
       pairingHandle: 'opaque',
@@ -48,18 +56,19 @@ class SupplyApi implements RustLibApi {
   @override
   Future<int> crateApiPersonalSupplyConfirmSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     required String pairingHandle,
     required String proof,
   }) async {
-    expect(manage, control);
+    expect(authorization == SupplyAuthorization.manage, control);
+    expect(authorization == SupplyAuthorization.interrupt, interrupt);
     return 60;
   }
 
   @override
   Future<void> crateApiPersonalSupplyDisconnectSupplyLogin({
     required String handle,
-    required bool manage,
+    required SupplyAuthorization authorization,
     required String pairingHandle,
   }) async {
     retired.add(handle);
@@ -68,14 +77,19 @@ class SupplyApi implements RustLibApi {
   SupplyPage page() => SupplyPage(
     userId: 'user',
     ownerId: 'owner',
-    scope: control ? 'supply:manage' : 'supply:read',
+    scope: interrupt
+        ? 'supply:interrupt'
+        : control
+        ? 'supply:manage'
+        : 'supply:read',
     data: [
       SupplyDevice(
         nodeId: 'device',
         region: 'us',
         nodeState: 'online',
         connection: 'live',
-        occupancy: 'unknown',
+        occupancy: interrupt ? occupancy : 'unknown',
+        interruptToken: interrupt ? token : null,
         mode: 'enabled',
         revision: '2',
         nodeVersion: version,
@@ -126,6 +140,7 @@ void main() {
   Future<SupplyApi> start(
     WidgetTester t, {
     bool manage = true,
+    bool interrupt = false,
     bool wrongRoute = false,
     bool conflict = false,
   }) async {
@@ -154,16 +169,66 @@ void main() {
     );
     await tap(t, '个人供给设备');
     await t.pumpAndSettle();
-    await tap(t, manage ? '管理接单策略' : '只读查看设备');
+    await tap(
+      t,
+      interrupt
+          ? '授权中断当前任务'
+          : manage
+          ? '管理接单策略'
+          : '只读查看设备',
+    );
     await t.pumpAndSettle();
     expect(api.reads, 0);
     if (wrongRoute) return api;
     await t.enterText(find.byKey(const ValueKey('supply-proof')), 'd' * 32);
     await t.pump();
-    await tap(t, manage ? '确认设备管理授权' : '确认设备只读授权');
+    await tap(
+      t,
+      interrupt
+          ? '确认中断授权'
+          : manage
+          ? '确认设备管理授权'
+          : '确认设备只读授权',
+    );
     await t.pumpAndSettle();
     return api;
   }
+
+  testWidgets(
+    'an interrupt requires current task confirmation and is never automatically replayed',
+    (t) async {
+      final api = await start(t, interrupt: true);
+      expect(find.text('暂停接单'), findsNothing);
+      expect(find.text('恢复接单'), findsNothing);
+      expect(find.text('排空任务'), findsNothing);
+      expect(find.textContaining('a' * 64), findsNothing);
+      await tap(t, '立即暂停');
+      expect(api.writes, isEmpty);
+      expect(find.textContaining('未交付的任务可能没有收益'), findsOneWidget);
+      await tap(t, '取消变更');
+      await tap(t, '立即暂停');
+      api.token = 'b' * 64;
+      await t.pump(const Duration(seconds: 5));
+      await t.pump();
+      expect(find.text('确认立即暂停'), findsNothing);
+      expect(api.writes, isEmpty);
+      await tap(t, '立即暂停');
+      await tap(t, '确认立即暂停');
+      await t.pumpAndSettle();
+      expect(api.writes.single.action, 'interrupt');
+      expect(api.writes.single.interruptToken, 'b' * 64);
+      expect(find.textContaining('未自动重试'), findsOneWidget);
+      api.token = null;
+      api.occupancy = 'stopping';
+      await t.pump(const Duration(seconds: 5));
+      await t.pump();
+      expect(find.textContaining('等待回收确认'), findsOneWidget);
+      expect(find.text('立即暂停'), findsNothing);
+      expect(api.writes.length, 1);
+      await tap(t, '断开设备授权');
+      await t.pumpAndSettle();
+    },
+  );
 
   testWidgets('different purpose is refused before launch', (t) async {
     final api = await start(t, manage: false, wrongRoute: true);

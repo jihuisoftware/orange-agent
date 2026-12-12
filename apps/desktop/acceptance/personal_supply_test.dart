@@ -13,6 +13,7 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final tmp = Directory(Platform.environment['ORANGE_PAIR_WORK']!);
+  final interruptJob = Platform.environment['ORANGE_TEST_INTERRUPT_JOB'] == '1';
   final live = Platform.environment['ORANGE_TEST_WORKER_PID'];
   late host.HostView session;
   setUpAll(() async {
@@ -55,7 +56,7 @@ void main() {
         }
         expect(call.method, 'openPersonalJobLogin');
         final launch = call.arguments as String;
-        expect(RegExp(r'o[jsc]1\.').hasMatch(launch), isFalse);
+        expect(RegExp(r'o[jsci]1\.').hasMatch(launch), isFalse);
         File('${tmp.path}/start.pending')
             .writeAsStringSync(launch, flush: true);
         File('${tmp.path}/start.pending').renameSync('${tmp.path}/start');
@@ -104,13 +105,32 @@ void main() {
         await wait(find.textContaining('指定进程的签名与所选文件均匹配'));
         expect(find.textContaining('desktop-device'), findsNothing);
       }
-      Future<void> pair(bool manage) async {
+      Future<void> signalAndWait(String signal, String acknowledgement) async {
+        File('${tmp.path}/$signal').createSync();
+        await tester.runAsync(() async {
+          final deadline = DateTime.now().add(const Duration(seconds: 40));
+          while (!File('${tmp.path}/$acknowledgement').existsSync()) {
+            if (DateTime.now().isAfter(deadline)) {
+              fail('No acknowledgement for $signal');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        });
+      }
+
+      Future<void> pair(bool manage, {bool interrupt = false}) async {
         await tester.enterText(
           field('supply-ca'),
           File('${tmp.path}/ca.pem').readAsStringSync(),
         );
         await tester.pump();
-        await tap(manage ? '管理接单策略' : '只读查看设备');
+        await tap(
+          interrupt
+              ? '授权中断当前任务'
+              : manage
+              ? '管理接单策略'
+              : '只读查看设备',
+        );
         await wait(field('supply-proof'));
         tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.inactive,
@@ -142,7 +162,13 @@ void main() {
         expect(find.textContaining('desktop-device'), findsNothing);
         await tester.enterText(field('supply-proof'), data['proof'] as String);
         await tester.pump();
-        await tap(manage ? '确认设备管理授权' : '确认设备只读授权');
+        await tap(
+          interrupt
+              ? '确认中断授权'
+              : manage
+              ? '确认设备管理授权'
+              : '确认设备只读授权',
+        );
         await wait(field('policy-desktop-device'));
         expect(find.text('desktop-device · us'), findsOneWidget);
         if (live == null) {
@@ -153,7 +179,11 @@ void main() {
         }
         expect(find.textContaining('hidden'), findsNothing);
         expect(find.textContaining('wrong-environment'), findsNothing);
-        expect(find.text('允许接单 · 接单通道就绪'), findsOneWidget);
+        if (interruptJob && manage) {
+          expect(find.text('已暂停接单 · 接单通道未就绪'), findsOneWidget);
+        } else {
+          expect(find.text('允许接单 · 接单通道就绪'), findsOneWidget);
+        }
       }
 
       await pair(false);
@@ -170,7 +200,42 @@ void main() {
       }
       await tap('断开设备授权');
       await wait(field('supply-manage'));
+      await pair(false, interrupt: true);
+      expect(find.text('设备中断授权'), findsOneWidget);
+      expect(find.text('暂停接单'), findsNothing);
+      expect(find.text('恢复接单'), findsNothing);
+      if (live == null) {
+        await tap('立即暂停');
+        await tap('取消变更');
+        await tap('立即暂停');
+        await tap('确认立即暂停');
+        await wait(find.textContaining('取消中，等待回收确认'));
+        expect(find.text('立即暂停'), findsNothing);
+        expect(find.textContaining('已请求取消并暂停接单'), findsOneWidget);
+      } else if (interruptJob) {
+        expect(find.text('立即暂停'), findsNothing);
+        await signalAndWait('run-order', 'running-order');
+        await tap('刷新设备');
+        await wait(field('supply-interrupt-desktop-device'));
+        await tap('立即暂停');
+        expect(find.textContaining('未交付的任务可能没有收益'), findsOneWidget);
+        await tap('确认立即暂停');
+        await wait(find.textContaining('已请求取消并暂停接单'));
+        await signalAndWait('cancel-order', 'order-cleaned');
+        await wait(field('policy-desktop-device'));
+        await tap('刷新设备');
+        await wait(find.text('已暂停接单 · 接单通道未就绪'));
+        expect(find.text('已上线 · 连接有效 · 无待处理派单'), findsOneWidget);
+        expect(find.text('立即暂停'), findsNothing);
+        expect(find.text('恢复接单'), findsNothing);
+      } else {
+        expect(find.text('立即暂停'), findsNothing);
+      }
+      await tap('断开设备授权');
+      await wait(field('supply-manage'));
       await pair(true);
+      expect(find.text('立即暂停'), findsNothing);
+      expect(field('supply-resume-interrupt-device'), findsNothing);
       Future<void> choose(String action) async {
         final button = field('supply-$action-desktop-device');
         await wait(button);
@@ -179,11 +244,23 @@ void main() {
         await tester.pump();
       }
 
+      if (interruptJob) {
+        await choose('resume');
+        await tap('确认恢复接单');
+        await wait(find.text('允许接单 · 接单通道就绪'));
+      }
       await choose('drain');
       await tap('取消变更');
       await choose('pause');
       await tap('确认暂停接单');
-      await wait(find.text('已暂停接单 · 接单通道未就绪'));
+      await wait(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              w.key == const ValueKey('policy-desktop-device') &&
+              w.data == '已暂停接单 · 接单通道未就绪',
+        ),
+      );
       if (live == null) {
         expect(field('supply-resume-desktop-device'), findsNothing);
         File('${tmp.path}/heartbeat').createSync();

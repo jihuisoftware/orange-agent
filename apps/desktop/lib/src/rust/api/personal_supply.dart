@@ -11,37 +11,37 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'personal_jobs.dart';
 
 // These functions are ignored because they are not marked as `pub`: `purpose`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<JobLogin> beginSupplyLogin({
   required String handle,
-  required bool manage,
+  required SupplyAuthorization authorization,
   String? localCertificatePem,
 }) => RustLib.instance.api.crateApiPersonalSupplyBeginSupplyLogin(
   handle: handle,
-  manage: manage,
+  authorization: authorization,
   localCertificatePem: localCertificatePem,
 );
 
 Future<int> confirmSupplyLogin({
   required String handle,
-  required bool manage,
+  required SupplyAuthorization authorization,
   required String pairingHandle,
   required String proof,
 }) => RustLib.instance.api.crateApiPersonalSupplyConfirmSupplyLogin(
   handle: handle,
-  manage: manage,
+  authorization: authorization,
   pairingHandle: pairingHandle,
   proof: proof,
 );
 
 Future<void> disconnectSupplyLogin({
   required String handle,
-  required bool manage,
+  required SupplyAuthorization authorization,
   required String pairingHandle,
 }) => RustLib.instance.api.crateApiPersonalSupplyDisconnectSupplyLogin(
   handle: handle,
-  manage: manage,
+  authorization: authorization,
   pairingHandle: pairingHandle,
 );
 
@@ -65,17 +65,21 @@ Future<String> changePersonalSupply({
   change: change,
 );
 
+enum SupplyAuthorization { read, manage, interrupt }
+
 class SupplyChange {
   final String nodeId;
   final String nodeVersion;
   final String expectedRevision;
   final String action;
+  final String? interruptToken;
 
   const SupplyChange({
     required this.nodeId,
     required this.nodeVersion,
     required this.expectedRevision,
     required this.action,
+    this.interruptToken,
   });
 
   @override
@@ -83,7 +87,8 @@ class SupplyChange {
       nodeId.hashCode ^
       nodeVersion.hashCode ^
       expectedRevision.hashCode ^
-      action.hashCode;
+      action.hashCode ^
+      interruptToken.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -93,7 +98,8 @@ class SupplyChange {
           nodeId == other.nodeId &&
           nodeVersion == other.nodeVersion &&
           expectedRevision == other.expectedRevision &&
-          action == other.action;
+          action == other.action &&
+          interruptToken == other.interruptToken;
 }
 
 class SupplyDevice {
@@ -107,6 +113,7 @@ class SupplyDevice {
   final String nodeVersion;
   final bool ready;
   final bool canResume;
+  final String? interruptToken;
 
   const SupplyDevice({
     required this.nodeId,
@@ -119,6 +126,7 @@ class SupplyDevice {
     required this.nodeVersion,
     required this.ready,
     required this.canResume,
+    this.interruptToken,
   });
 
   @override
@@ -132,7 +140,8 @@ class SupplyDevice {
       revision.hashCode ^
       nodeVersion.hashCode ^
       ready.hashCode ^
-      canResume.hashCode;
+      canResume.hashCode ^
+      interruptToken.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -148,7 +157,8 @@ class SupplyDevice {
           revision == other.revision &&
           nodeVersion == other.nodeVersion &&
           ready == other.ready &&
-          canResume == other.canResume;
+          canResume == other.canResume &&
+          interruptToken == other.interruptToken;
 }
 
 class SupplyPage {

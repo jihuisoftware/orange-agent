@@ -368,6 +368,7 @@ pub(crate) enum Purpose {
     Job,
     Status,
     Control,
+    Interrupt,
 }
 impl Purpose {
     pub(super) fn scope(self) -> &'static str {
@@ -375,6 +376,7 @@ impl Purpose {
             Self::Job => "jobs:read",
             Self::Status => "supply:read",
             Self::Control => "supply:manage",
+            Self::Interrupt => "supply:interrupt",
         }
     }
     fn prefix(self) -> &'static str {
@@ -382,6 +384,7 @@ impl Purpose {
             Self::Job => "oj1.",
             Self::Status => "os1.",
             Self::Control => "oc1.",
+            Self::Interrupt => "oi1.",
         }
     }
     fn route(self) -> &'static str {
@@ -389,6 +392,7 @@ impl Purpose {
             Self::Job => "job",
             Self::Status => "supply",
             Self::Control => "supply-control",
+            Self::Interrupt => "supply-interrupt",
         }
     }
     fn slot(self, host: &mut super::Host) -> &mut Option<Pairing> {
@@ -631,7 +635,7 @@ pub(crate) async fn disconnect(purpose: Purpose, handle: String, reference: Stri
 pub(super) async fn supply_access(
     handle: &str,
     reference: &str,
-    write: bool,
+    required: Option<Purpose>,
 ) -> Result<(Client, header::HeaderValue, Purpose)> {
     let id = handle.to_owned();
     let reference = reference.to_owned();
@@ -642,7 +646,7 @@ pub(super) async fn supply_access(
             .as_ref()
             .filter(|p| p.active && p.reference == reference && p.purpose != Purpose::Job)
             .ok_or_else(changed)?;
-        if write && p.purpose != Purpose::Control {
+        if required.is_some_and(|expected| expected != p.purpose) {
             return Err(failure("ACCOUNT_SCOPE_DENIED"));
         }
         Ok((p.client.clone(), p.header.clone(), p.purpose))

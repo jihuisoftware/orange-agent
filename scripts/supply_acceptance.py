@@ -18,7 +18,11 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
                ORANGE_PAIR_LIBRARY=str(bridge.resolve(strict=True)))
     if live is not None:
         env.update(live.inspection_environment())
-    actions = "pause,resume,drain,resume" if live is not None else "pause,resume"
+    interrupt_job = live is not None and hasattr(live, "submit_order")
+    prefix = "interrupt,resume," if interrupt_job else ""
+    if interrupt_job:
+        env["ORANGE_TEST_INTERRUPT_JOB"] = "1"
+    actions = prefix + ("pause,resume,drain,resume" if live is not None else "pause,resume")
     with tempfile.TemporaryDirectory(prefix="orange-device-") as private, tempfile.TemporaryFile() as log:
         tmp = Path(private).resolve()
         (tmp / "host").mkdir(mode=0o700)
@@ -28,7 +32,7 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
                "--reporter", "expanded", "acceptance/personal_supply_test.dart"]
         child = subprocess.Popen(cmd, cwd=APP, env=env, stdout=log, stderr=subprocess.STDOUT)
         codes = []
-        scopes = (("supply", "supply:read"), ("supply-control", "supply:manage"))
+        scopes = (("supply", "supply:read"), ("supply-interrupt", "supply:interrupt"), ("supply-control", "supply:manage"))
         changes = ("SELECT string_agg(action,',' ORDER BY applied_revision) "
                    "FROM personal_supply_changes WHERE node_id='desktop-device'")
         active = "SELECT count(*) FROM personal_job_grants WHERE desktop_scope LIKE 'supply:%' AND NOT revoked"
@@ -49,8 +53,14 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
                     codes.append(code)
                     assert sql(f"SELECT user_id,owner_id,desktop_scope FROM personal_job_pairings "
                                f"WHERE pairing_id='{grant}' AND NOT accepted") == f"{user}|{owner}|{scope}"
-                    assert sql(active) == "0" and not sql(changes)
+                    assert sql(active) == "0"
+                    if interrupt_job and scope == "supply:manage":
+                        assert sql(changes) == "interrupt"
+                    else:
+                        assert not sql(changes)
                     if live is None:
+                        sql("UPDATE worker_sessions SET last_seen_at=clock_timestamp(),"
+                            "expires_at=clock_timestamp()+interval '45 seconds' WHERE node_id='interrupt-device'")
                         sql("UPDATE worker_sessions SET last_seen_at=clock_timestamp(),"
                             "expires_at=clock_timestamp()+interval '45 seconds' WHERE node_id='desktop-device'")
                     else:
@@ -59,6 +69,16 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
                     pending.touch(mode=0o600)
                     pending.write_text(json.dumps(dict(proof=code, grant=grant)))
                     pending.replace(tmp / "input.json")
+                if interrupt_job and (tmp / "run-order").is_file():
+                    (tmp / "run-order").unlink()
+                    assert len(codes)==2 and sql(active)=="1" and not sql(changes)
+                    live.submit_order()
+                    (tmp / "running-order").touch()
+                if interrupt_job and (tmp / "cancel-order").is_file():
+                    (tmp / "cancel-order").unlink()
+                    assert sql(changes)=="interrupt"
+                    live.check_cancelled()
+                    (tmp / "order-cleaned").touch()
                 if (tmp / "heartbeat").exists():
                     assert live is None and sql(changes) == "pause"
                     assert sql(active) == "1"
@@ -66,14 +86,14 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
                     sql("UPDATE worker_sessions SET last_seen_at=clock_timestamp(),"
                         "expires_at=clock_timestamp()+interval '45 seconds' WHERE node_id='desktop-device'")
                 if live is not None and (tmp / "stop-worker").exists():
-                    assert sql(changes) == "pause,resume,drain"
+                    assert sql(changes) == prefix + "pause,resume,drain"
                     (tmp / "stop-worker").unlink()
                     live.stop()
                 if live is not None and (tmp / "restart-worker").exists():
-                    assert sql(changes) == "pause,resume,drain"
+                    assert sql(changes) == prefix + "pause,resume,drain"
                     (tmp / "restart-worker").unlink()
                     live.restart()
-                if len(codes) == 2 and not (tmp / "revoked").exists() and sql(changes) == actions:
+                if len(codes) == 3 and not (tmp / "revoked").exists() and sql(changes) == actions:
                     if sql(active) == "0":
                         (tmp / "revoked").touch()
                 if time.monotonic() > end:
@@ -83,15 +103,15 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
             report = log.read().decode(errors="replace")
             for code in codes:
                 report = report.replace(code, "[redacted]")
-            print(re.sub(r"o[jsc]1\.[a-f0-9.-]+", "[redacted]", report), flush=True)
+            print(re.sub(r"o[jsci]1\.[a-f0-9.-]+", "[redacted]", report), flush=True)
             assert child.returncode == 0 and "+1: All tests passed!" in report
-            assert len(codes) == 2 and sql(changes) == actions
+            assert len(codes) == 3 and sql(changes) == actions
             assert sql(active) == "0" and sql("SELECT count(*) FROM job_settlements") == "0"
-            assert sql("SELECT mode,revision FROM personal_supply_policy WHERE node_id='desktop-device'") == ("enabled|4" if live is not None else "enabled|2")
+            assert sql("SELECT mode,revision FROM personal_supply_policy WHERE node_id='desktop-device'") == ("enabled|6" if interrupt_job else "enabled|4" if live is not None else "enabled|2")
             for record in (tmp / "host").rglob("*.sqlite*"):
                 content = record.read_bytes()
                 assert all(code.encode() not in content for code in codes)
-                assert not re.search(rb"o[sc]1\.[a-f0-9-]{36}\.", content)
+                assert not re.search(rb"o[sci]1\.[a-f0-9-]{36}\.", content)
         finally:
             if child.poll() is None:
                 child.terminate()

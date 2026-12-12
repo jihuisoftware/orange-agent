@@ -1299,7 +1299,8 @@ fn wire__crate__api__personal_supply__begin_supply_login_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_manage = <bool>::sse_decode(&mut deserializer);
+            let api_authorization =
+                <crate::api::personal_supply::SupplyAuthorization>::sse_decode(&mut deserializer);
             let api_local_certificate_pem = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
@@ -1307,7 +1308,7 @@ fn wire__crate__api__personal_supply__begin_supply_login_impl(
                     (move || async move {
                         let output_ok = crate::api::personal_supply::begin_supply_login(
                             api_handle,
-                            api_manage,
+                            api_authorization,
                             api_local_certificate_pem,
                         )
                         .await?;
@@ -1741,7 +1742,8 @@ fn wire__crate__api__personal_supply__confirm_supply_login_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_manage = <bool>::sse_decode(&mut deserializer);
+            let api_authorization =
+                <crate::api::personal_supply::SupplyAuthorization>::sse_decode(&mut deserializer);
             let api_pairing_handle = <String>::sse_decode(&mut deserializer);
             let api_proof = <String>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -1750,7 +1752,7 @@ fn wire__crate__api__personal_supply__confirm_supply_login_impl(
                     (move || async move {
                         let output_ok = crate::api::personal_supply::confirm_supply_login(
                             api_handle,
-                            api_manage,
+                            api_authorization,
                             api_pairing_handle,
                             api_proof,
                         )
@@ -2063,7 +2065,8 @@ fn wire__crate__api__personal_supply__disconnect_supply_login_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_manage = <bool>::sse_decode(&mut deserializer);
+            let api_authorization =
+                <crate::api::personal_supply::SupplyAuthorization>::sse_decode(&mut deserializer);
             let api_pairing_handle = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
@@ -2071,7 +2074,7 @@ fn wire__crate__api__personal_supply__disconnect_supply_login_impl(
                     (move || async move {
                         let output_ok = crate::api::personal_supply::disconnect_supply_login(
                             api_handle,
-                            api_manage,
+                            api_authorization,
                             api_pairing_handle,
                         )
                         .await?;
@@ -7269,6 +7272,13 @@ impl SseDecode for crate::api::host::HostWorkspaceRef {
     }
 }
 
+impl SseDecode for i32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_i32::<NativeEndian>().unwrap()
+    }
+}
+
 impl SseDecode for i64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8905,6 +8915,19 @@ impl SseDecode for crate::api::schedules::ScheduleWorkspace {
     }
 }
 
+impl SseDecode for crate::api::personal_supply::SupplyAuthorization {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::personal_supply::SupplyAuthorization::Read,
+            1 => crate::api::personal_supply::SupplyAuthorization::Manage,
+            2 => crate::api::personal_supply::SupplyAuthorization::Interrupt,
+            _ => unreachable!("Invalid variant for SupplyAuthorization: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::personal_supply::SupplyChange {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8912,11 +8935,13 @@ impl SseDecode for crate::api::personal_supply::SupplyChange {
         let mut var_nodeVersion = <String>::sse_decode(deserializer);
         let mut var_expectedRevision = <String>::sse_decode(deserializer);
         let mut var_action = <String>::sse_decode(deserializer);
+        let mut var_interruptToken = <Option<String>>::sse_decode(deserializer);
         return crate::api::personal_supply::SupplyChange {
             node_id: var_nodeId,
             node_version: var_nodeVersion,
             expected_revision: var_expectedRevision,
             action: var_action,
+            interrupt_token: var_interruptToken,
         };
     }
 }
@@ -8934,6 +8959,7 @@ impl SseDecode for crate::api::personal_supply::SupplyDevice {
         let mut var_nodeVersion = <String>::sse_decode(deserializer);
         let mut var_ready = <bool>::sse_decode(deserializer);
         let mut var_canResume = <bool>::sse_decode(deserializer);
+        let mut var_interruptToken = <Option<String>>::sse_decode(deserializer);
         return crate::api::personal_supply::SupplyDevice {
             node_id: var_nodeId,
             region: var_region,
@@ -8945,6 +8971,7 @@ impl SseDecode for crate::api::personal_supply::SupplyDevice {
             node_version: var_nodeVersion,
             ready: var_ready,
             can_resume: var_canResume,
+            interrupt_token: var_interruptToken,
         };
     }
 }
@@ -9129,13 +9156,6 @@ impl SseDecode for crate::api::host::WorkspaceView {
             session_access: var_sessionAccess,
             session_token: var_sessionToken,
         };
-    }
-}
-
-impl SseDecode for i32 {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        deserializer.cursor.read_i32::<NativeEndian>().unwrap()
     }
 }
 
@@ -11666,6 +11686,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::schedules::ScheduleWorkspace>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyAuthorization {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Read => 0.into_dart(),
+            Self::Manage => 1.into_dart(),
+            Self::Interrupt => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_supply::SupplyAuthorization
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SupplyAuthorization>
+    for crate::api::personal_supply::SupplyAuthorization
+{
+    fn into_into_dart(self) -> crate::api::personal_supply::SupplyAuthorization {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyChange {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -11673,6 +11715,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyChange
             self.node_version.into_into_dart().into_dart(),
             self.expected_revision.into_into_dart().into_dart(),
             self.action.into_into_dart().into_dart(),
+            self.interrupt_token.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -11702,6 +11745,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyDevice
             self.node_version.into_into_dart().into_dart(),
             self.ready.into_into_dart().into_dart(),
             self.can_resume.into_into_dart().into_dart(),
+            self.interrupt_token.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12312,6 +12356,13 @@ impl SseEncode for crate::api::host::HostWorkspaceRef {
         <String>::sse_encode(self.workspace_id, serializer);
         <String>::sse_encode(self.permission_version, serializer);
         <String>::sse_encode(self.session_token, serializer);
+    }
+}
+
+impl SseEncode for i32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
     }
 }
 
@@ -13398,6 +13449,23 @@ impl SseEncode for crate::api::schedules::ScheduleWorkspace {
     }
 }
 
+impl SseEncode for crate::api::personal_supply::SupplyAuthorization {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::personal_supply::SupplyAuthorization::Read => 0,
+                crate::api::personal_supply::SupplyAuthorization::Manage => 1,
+                crate::api::personal_supply::SupplyAuthorization::Interrupt => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::personal_supply::SupplyChange {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13405,6 +13473,7 @@ impl SseEncode for crate::api::personal_supply::SupplyChange {
         <String>::sse_encode(self.node_version, serializer);
         <String>::sse_encode(self.expected_revision, serializer);
         <String>::sse_encode(self.action, serializer);
+        <Option<String>>::sse_encode(self.interrupt_token, serializer);
     }
 }
 
@@ -13421,6 +13490,7 @@ impl SseEncode for crate::api::personal_supply::SupplyDevice {
         <String>::sse_encode(self.node_version, serializer);
         <bool>::sse_encode(self.ready, serializer);
         <bool>::sse_encode(self.can_resume, serializer);
+        <Option<String>>::sse_encode(self.interrupt_token, serializer);
     }
 }
 
@@ -13544,13 +13614,6 @@ impl SseEncode for crate::api::host::WorkspaceView {
         <bool>::sse_encode(self.permission_active, serializer);
         <bool>::sse_encode(self.session_access, serializer);
         <Option<String>>::sse_encode(self.session_token, serializer);
-    }
-}
-
-impl SseEncode for i32 {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
     }
 }
 
