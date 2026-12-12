@@ -26,12 +26,16 @@ def main():
     parser.add_argument("--prior-release",type=Path,help="Install the previous three SDK archives for an actual N-1 client check on the live User API")
     parser.add_argument("--prior-sha256",help="Expected previous release manifest digest")
     parser.add_argument("--legacy-server",action="store_true",help="Also build and exercise the unchanged service from the verified previous release")
+    parser.add_argument("--personal-platform",type=Path,help="Use an installed platform archive for two independently funded personal customers")
+    parser.add_argument("--personal-platform-sha256",help="Expected SHA-256 of the installed personal platform archive")
     parser.add_argument("--settled-earnings",action="store_true",help="Exercise all three installed SDKs on two actual 0.5B settlements")
     parser.add_argument("--pre-earnings-platform",type=Path,help="Prove that 0.3 clients do not fall back on a schema 111 User API")
     parser.add_argument("--pre-earnings-sha256")
     args=parser.parse_args()
     if bool(args.pre_earnings_platform)!=bool(args.pre_earnings_sha256) or (args.pre_earnings_platform and not args.prior_release):
         parser.error("The absent-earnings compatibility check requires the pinned server and previous SDK archives")
+    if bool(args.personal_platform)!=bool(args.personal_platform_sha256) or (args.personal_platform and not args.settled_earnings):
+        parser.error("Personal platform verification requires the locked archive, its SHA-256, and --settled-earnings")
     if args.settled_earnings and not args.environment:parser.error("Settled earnings require the development environment")
     if args.legacy_server and not args.prior_release:parser.error("A fixed prior release is required for the legacy server")
     if bool(args.prior_release)!=bool(args.prior_sha256) or (args.prior_release and not args.environment):
@@ -166,11 +170,18 @@ def main():
                 assert active["languages"]==revoked["languages"]==sorted(commands) and revoked["legacy_server"]==unversioned and revoked["revoked"]
                 report["legacy_service"]=dict(source=prior["source"],authorized=active,revoked=revoked)
             if args.settled_earnings:
-                target=Path(env.get("CARGO_TARGET_DIR",base.parent/"service-target")).resolve()
-                run([cargo,"build","--locked","--offline","-p","orange-control-plane","--bin","orange-user-api","--target-dir",target],ROOT)
-                probe=subprocess.run([sys.executable,"scripts/check-small-text-journeys.py","--environment",private,
-                    "--income-sdks",cfg,"--user-api",target/"debug/orange-user-api"],cwd=ROOT,env=env,text=True,
-                    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=2400)
+                def check_orders(binary, *options):
+                    return subprocess.run([sys.executable,"scripts/check-small-text-journeys.py","--environment",private,
+                        "--income-sdks",cfg,"--user-api",binary,*options],cwd=ROOT,env=env,text=True,
+                        stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=2400)
+                if args.personal_platform:
+                    from verified_platform_archive import unpack_archive
+                    with unpack_archive(args.personal_platform.resolve(strict=True),args.personal_platform_sha256) as release:
+                        probe=check_orders(release/"bin/orange-user-api","--personal-only")
+                else:
+                    target=Path(env.get("CARGO_TARGET_DIR",base.parent/"service-target")).resolve()
+                    run([cargo,"build","--locked","--offline","-p","orange-control-plane","--bin","orange-user-api","--target-dir",target],ROOT)
+                    probe=check_orders(target/"debug/orange-user-api")
                 print(probe.stdout,end="",flush=True)
                 if probe.returncode==77:raise SystemExit(77)
                 probe.check_returncode()
