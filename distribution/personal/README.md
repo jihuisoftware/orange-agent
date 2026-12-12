@@ -1,0 +1,23 @@
+# Orange Agent 个人服务开发包
+
+本地 macOS ARM64 验证使用三个程序。用户 API、Worker 网关和供给 Worker 分别按需运行。用户 API 仍包含历史共享路由。本包只验证个人场景，不能据此认定其他功能已隔离或通过验收。
+
+## 验证与启动
+
+1. 先将 `shasum -a 256 <压缩包路径>` 的结果与独立回执核对。解压后进入 `orange-platform`，执行 `python3.12 -I verify.py`。包内清单只能核对完整性。生产签名和公证尚未完成。
+2. 使用独立的本机开发 PostgreSQL 数据库和已配置的个人 OIDC 服务。将 `config/user-oidc.example.json` 复制到包外的私有目录，按部署环境替换占位符。配置文件权限为 0600，目录权限为 0700。不要把真实凭据放入本包。
+3. 在启动进程的私有环境设置 `DATABASE_URL` 和 `ORANGE_USER_CONFIG_FILE`。配置中的登录回调和用户 origin 需与开发部署一致。首次迁移只允许使用空库或经验证的个人版 114 开发库，已存在其他分支的 115 迁移时请停止。
+4. 运行以下命令启动本机用户 API。前端连接要求在固定地址提供受信任的 HTTPS。下列回环端口是 API 后端端口，不能直接用作桌面 TLS 入口。
+
+```sh
+export ORANGE_ENV=development
+export ORANGE_USER_BIND=127.0.0.1:43123
+bin/orange-user-api --migrate-development
+bin/orange-user-api
+```
+
+5. 有供给任务时，先按 `config/worker-gateway.example.json` 准备独立的 mTLS 配置，设置 `ORANGE_WORKER_GATEWAY_BIND` 和 `ORANGE_WORKER_GATEWAY_CONFIG` 后启动 `bin/orange-worker-gateway`。Worker 主机需要经过登记、授权和模型校验，用 `bin/orange-worker /absolute/path/to/private-worker.json` 启动。不要在同一端口重复运行两个网关。当前归档不包含设备凭据、用户数据或模型权重。
+
+## 作业恢复
+
+在私有目录运行 `python3.12 -I personal-key.py prepare job.json --scope jobs:read --label 本机查询 --ttl-seconds 600`。授权必须由已登录的同一用户确认，登记时仅发送输出的校验请求，并带个人会话、Origin 和 CSRF 验证信息。参见 [作业接口](contracts/openapi/personal-job-recovery.v1.json) 和 [认证约束](docs/user-job-queries.md)。关闭桌面窗口不会停止供给，已有订单按原编号查询。正式服务切换、生产数据迁移与多域接管尚未验收。
