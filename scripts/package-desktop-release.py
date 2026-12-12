@@ -51,8 +51,8 @@ def inspect(app):
     marker=json.loads((contents/"Resources/orange-model-embed.json").read_bytes())
     if marker.get("personal_api_origin")!=json.loads((ROOT/"config/personal-account-origin.json").read_bytes())["user_api_origin"]:
         raise ValueError("Desktop login origin was not bound at packaging")
-    pin=json.loads((ROOT/"config/personal-worker.lock.json").read_bytes())
-    if marker.get("personal_worker")!=pin:
+    worker_pin=json.loads((ROOT/"config/personal-worker.lock.json").read_bytes())
+    if marker.get("personal_worker")!=worker_pin:
         raise ValueError("Desktop Worker build pin differs from the selected release")
     if marker["configuration"]!="Release":raise ValueError("Release build required")
     archs=subprocess.check_output(["xcrun","lipo","-archs",exe],text=True).split()
@@ -61,9 +61,9 @@ def inspect(app):
     result=subprocess.run([exe,"--verify-installation"],capture_output=True,text=True,timeout=35,check=True)
     receipt=json.loads(result.stdout)
     dart=(APP/"lib/src/rust/frb_generated.dart").read_text()
-    pin=int(re.search(r"int get rustContentHash => (-?\d+);",dart)[1])
-    if receipt!={"bundle_id":info["CFBundleIdentifier"],"bridge_content_hash":pin}:raise ValueError("Installed bridge ABI mismatch")
-    return {"worker_pin":pin,"app_bundle_id":info["CFBundleIdentifier"],"version":info["CFBundleShortVersionString"],
+    bridge_hash=int(re.search(r"int get rustContentHash => (-?\d+);",dart)[1])
+    if receipt!={"bundle_id":info["CFBundleIdentifier"],"bridge_content_hash":bridge_hash}:raise ValueError("Installed bridge ABI mismatch")
+    return {"worker_pin":worker_pin,"app_bundle_id":info["CFBundleIdentifier"],"version":info["CFBundleShortVersionString"],
             "architectures":archs,"app_minimum_macos":info.get("LSMinimumSystemVersion"),"model_backend_minimum_macos":model["minimum_macos"],
             "runtime_commit":model["runtime_commit"],"sandboxed":True,"bridge_probe":receipt,"local_signature_verified":True}
 
