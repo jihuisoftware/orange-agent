@@ -79,7 +79,7 @@ pub(super) async fn terminate(child: &mut Child) {
         "Worker must await cleanup before successful shutdown"
     );
 }
-async fn ready_model(root: &std::path::Path) {
+pub(super) async fn ready_model(root: &std::path::Path) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let Ok(bytes) = std::fs::read(root.join("model/process.json"))

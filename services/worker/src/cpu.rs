@@ -225,7 +225,12 @@ async fn engine(
         },
         Err(_) => (None, Some("MODEL_UNAVAILABLE")),
     };
-    let stopped = match model.shutdown().await {
+    let shutdown = if error == Some("MODEL_CANCELLED") {
+        model.shutdown_cancelled().await
+    } else {
+        model.shutdown().await
+    };
+    let stopped = match shutdown {
         Ok(()) => Some(model.record().clone()),
         Err(_) => None,
     };

@@ -727,3 +727,36 @@ fn local_cpu_allocation_is_in_the_execution_identity() {
     assert!(p.execution_digest_with_threads(0).is_err());
     assert!(p.execution_digest_with_threads(17).is_err());
 }
+
+#[tokio::test]
+async fn cancelled_worker_forces_an_unresponsive_owned_child_before_releasing_its_slot() {
+    let fixture = Fixture::new(b"GGUF-ignore-term");
+    let mut model = ManagedCpuModel::launch(&fixture.root, fixture.profile())
+        .await
+        .unwrap();
+    let old = model.record().instance_id.clone();
+    let start = tokio::time::Instant::now();
+    {
+        let stop = model.shutdown_cancelled();
+        tokio::pin!(stop);
+        tokio::select! {
+            early=&mut stop=>panic!("unexpected early exit: {early:?}"),
+            _=tokio::time::sleep(Duration::from_millis(250))=>{}
+        }
+        assert_eq!(fixture.record().phase, "draining");
+        assert!(matches!(
+            ManagedCpuModel::launch(&fixture.root, fixture.profile()).await,
+            Err(ProcessError::Busy)
+        ));
+        stop.await.unwrap();
+    }
+    assert!((Duration::from_secs(6)..=Duration::from_secs(10)).contains(&start.elapsed()));
+    assert_eq!(fixture.record().instance_id, old);
+    assert_eq!(fixture.record().phase, "stopped");
+    assert!(!fixture.root.join("api.key").exists());
+    let mut next = ManagedCpuModel::launch(&fixture.root, fixture.profile())
+        .await
+        .unwrap();
+    assert_ne!(next.record().instance_id, old);
+    next.shutdown().await.unwrap();
+}

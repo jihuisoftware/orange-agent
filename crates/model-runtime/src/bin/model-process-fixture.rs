@@ -44,6 +44,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("CPU bounds missing".into());
     }
     let model = std::fs::read(args.get("--model").ok_or("model")?)?;
+    // Test-only uncooperative child. Install the handler before reporting
+    // readiness and deliberately never consume its TERM notification.
+    let _term_guard = if model == b"GGUF-ignore-term" {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let listener = runtime.block_on(async {
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        })?;
+        Some((runtime, listener))
+    } else {
+        None
+    };
     if model == b"GGUF-exit" {
         std::process::exit(17);
     }

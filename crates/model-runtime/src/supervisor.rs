@@ -325,21 +325,45 @@ impl ManagedCpuModel {
         self.client.as_ref().ok_or(ProcessError::Startup)
     }
     pub async fn shutdown(&mut self) -> Result<(), ProcessError> {
+        self.stop(false).await
+    }
+
+    /// Only a cancelled Worker request gets a cooperative exit window. Never
+    /// signal a PID from a journal or a desktop observation. Until the kernel
+    /// confirms exit the lease and the ambiguous slot remain occupied.
+    pub async fn shutdown_cancelled(&mut self) -> Result<(), ProcessError> {
+        self.stop(true).await
+    }
+
+    async fn stop(&mut self, graceful: bool) -> Result<(), ProcessError> {
         if self.stopped {
             return Ok(());
         }
         self.record.phase = "draining".into();
         save_record(&self.root, &self.record)?;
         self.client.take();
-        let status = match self.child.try_wait()? {
-            Some(status) => status,
-            None => {
-                self.child.start_kill()?;
-                tokio::time::timeout(Duration::from_secs(10), self.child.wait())
-                    .await
-                    .map_err(|_| ProcessError::CleanupUnknown)??
-            }
-        };
+        if let Some(status) = self.child.try_wait()? {
+            return self.finish(status);
+        }
+        let started = tokio::time::Instant::now();
+        let deadline = started + Duration::from_secs(10);
+        // try_wait(None) left this direct child unreaped. The PID cannot be
+        // reused while we own it. Leave four seconds to force and reap.
+        if graceful
+            && let Some(pid) = self
+                .child
+                .id()
+                .and_then(|raw| rustix::process::Pid::from_raw(raw as i32))
+            && rustix::process::kill_process(pid, rustix::process::Signal::TERM).is_ok()
+            && let Ok(result) =
+                tokio::time::timeout_at(started + Duration::from_secs(6), self.child.wait()).await
+        {
+            return self.finish(result?);
+        }
+        self.child.start_kill()?;
+        let status = tokio::time::timeout_at(deadline, self.child.wait())
+            .await
+            .map_err(|_| ProcessError::CleanupUnknown)??;
         self.finish(status)
     }
     fn finish(&mut self, status: ExitStatus) -> Result<(), ProcessError> {

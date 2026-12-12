@@ -27,7 +27,7 @@ def uid():
 
 
 def connect(ctx,fixture,role):
-    prefix,scope={"job":("oj1.","jobs:read"),"supply":("os1.","supply:read"),"supply-control":("oc1.","supply:manage")}[role]
+    prefix,scope={"job":("oj1.","jobs:read"),"supply":("os1.","supply:read"),"supply-control":("oc1.","supply:manage"),"supply-interrupt":("oi1.","supply:interrupt")}[role]
     key=uid()
     token=prefix+key+"."+secrets.token_hex(32)
     url="/api/v1/auth/desktop-"+role+"?"+urlencode(dict(grant=key,verifier=H["digest"](token)))
@@ -74,6 +74,45 @@ def attempt(sql,owner,user):
         clock_timestamp()+interval '15 seconds','{'e'*64}','x'::bytea FROM worker_sessions WHERE node_id='personal-a';"""
 
 
+def interrupt_fixture(sql, owner, user):
+    # A metadata-only attempt. There is no real supervisor and no valid
+    # cleanup proof. It must stay occupied, including after a lost connection.
+    node_state(sql,owner,user,"interrupt-device")
+    sql(attempt(sql,owner,user).replace("'personal-a'","'interrupt-device'"))
+    sql(f"""BEGIN;
+        WITH legacy_fixture AS (INSERT INTO model_legacy_profile_pins(execution_profile_id,model_version_id,model_sha256,execution_profile_digest)
+            VALUES('interrupt-profile','test-only','{'d'*64}','{'e'*64}')
+            RETURNING execution_profile_id,model_version_id,model_sha256,execution_profile_digest)
+        INSERT INTO reviewed_execution_profiles(execution_profile_id,model_version_id,model_sha256,execution_profile_digest)
+            SELECT * FROM legacy_fixture;
+        INSERT INTO reviewed_cpu_profiles(execution_profile_id,executable_sha256,model_bytes,context_tokens,startup_timeout_ms)
+            VALUES('interrupt-profile','{'a'*64}',1024,4096,30000);
+        INSERT INTO quote_execution_plans(quote_id,target_node_id,execution_profile_id,request_projection_digest,job_deadline)
+            SELECT j.quote_id,a.node_id,'interrupt-profile','{'a'*64}',clock_timestamp()+interval '3 minutes'
+            FROM jobs j JOIN worker_execution_attempts a USING(job_id) WHERE a.node_id='interrupt-device';
+        UPDATE worker_execution_attempts SET state='started',ack_digest='fixture',execution_journal_id='journal',
+           broker_grant_id='grant',broker_epoch=1,slot_generation=1,start_budget_ms=12000,renewal_sequence=1,
+           supervisor_instance_id='fixture-supervisor',lease_expires_at=clock_timestamp()+interval '3 minutes'
+           WHERE node_id='interrupt-device';
+        UPDATE jobs SET execution_state='running' WHERE job_id IN
+            (SELECT job_id FROM worker_execution_attempts WHERE node_id='interrupt-device');
+        COMMIT;""")
+
+
+def verify_interrupted_fixture(sql):
+    assert sql("SELECT action,applied_revision FROM personal_supply_changes WHERE node_id='interrupt-device'")=="interrupt|1"
+    assert sql("SELECT execution_state,settlement_state FROM jobs JOIN worker_execution_attempts USING(job_id) WHERE node_id='interrupt-device'")=="cancelling|pending"
+    for phase in ("started", "unknown"):
+        sql(f"UPDATE worker_execution_attempts SET state='{phase}' WHERE node_id='interrupt-device'")
+        sql("""DO $$ BEGIN
+            UPDATE worker_execution_attempts SET state='closed' WHERE node_id='interrupt-device';
+            RAISE EXCEPTION 'interrupted slot reused without cleanup';
+            EXCEPTION WHEN SQLSTATE 'OA128' THEN NULL; END $$;""")
+    assert sql("SELECT state FROM worker_execution_attempts WHERE node_id='interrupt-device'")=="unknown"
+    assert sql("SELECT count(*) FROM job_cleanup_releases")=="0"
+    print("PASS current interrupt confirmed, missing cleanup holds both started and unknown attempts, no ledger release",flush=True)
+
+
 def denied_dispatch(sql,statement):
     sql("DO $$ BEGIN "+statement+" RAISE EXCEPTION 'dispatch was not stopped'; EXCEPTION WHEN SQLSTATE 'OA127' THEN NULL; END $$;")
 
@@ -84,6 +123,9 @@ def exercise(ctx,fixture,sql):
     assert request(ctx,"GET",BASE,job)[0]==401
     read,revoke_read=connect(ctx,fixture,"supply")
     control,revoke_control=connect(ctx,fixture,"supply-control")
+    interrupt,revoke_interrupt=connect(ctx,fixture,"supply-interrupt")
+    assert request(ctx,"DELETE",revoke_control,interrupt)[0]==401
+    assert request(ctx,"DELETE",revoke_interrupt,control)[0]==401
     def page(token=control,suffix=""):
         code,headers,data=request(ctx,"GET",BASE+suffix,token)
         assert code==200,code
@@ -116,6 +158,21 @@ def exercise(ctx,fixture,sql):
         assert code==expected,(action,code,expected)
         return json.loads(data)
     assert current()["ready"]
+    assert page(interrupt)["scope"]=="supply:interrupt"
+    assert all("interrupt_token" not in item for auth in (read,control,interrupt) for item in page(auth)["data"])
+    forged=dict(interrupt_token="e"*64)
+    for limited in (read,control):
+        mutate("interrupt",0,403,token=limited,extra=forged)
+    for action in ("pause","resume","drain"):
+        mutate(action,0,403,token=interrupt)
+    mutate("pause",0,422,extra=forged)
+    mutate("interrupt",0,422,token=interrupt)
+    for malformed in [None,0,"f"*63,"A"*64]:
+        mutate("interrupt",0,422,token=interrupt,extra=dict(interrupt_token=malformed))
+    mutate("interrupt",0,409,token=interrupt,extra=forged)
+    mutate("interrupt",0,404,token=interrupt,extra=forged,node="hidden")
+    mutate("interrupt",0,404,token=interrupt,extra=forged,node="wrong-environment")
+    print("PASS purpose-bound interrupt approval, invalid and stale token refusal, no authority widening",flush=True)
     mutate("pause",0,403,token=read)
     mutate("pause",0,404,node="hidden")
     mutate("pause",0,404,node="wrong-environment")
@@ -155,6 +212,10 @@ def exercise(ctx,fixture,sql):
     assert current()["occupancy"]=="unknown" and not current()["can_resume"]
     sql("UPDATE worker_execution_attempts SET state='unknown' WHERE state='started'")
     mutate("resume",5,409)
+    assert all("interrupt_token" not in item for item in page(interrupt)["data"])
+    mutate("interrupt",5,409,token=interrupt,extra=forged)
+    assert request(ctx,"DELETE",revoke_interrupt,interrupt)[0]==204
+    mutate("interrupt",5,401,token=interrupt,extra=forged)
     assert current()["occupancy"]=="unknown" and sql("SELECT count(*) FROM personal_supply_changes")=="5"
     sql("UPDATE worker_sessions SET expires_at=clock_timestamp()-interval '1 second' WHERE node_id='personal-a'")
     assert current()["connection"]=="expired" and not current()["ready"]
@@ -180,6 +241,7 @@ def main():
     cli.add_argument("--environment",type=Path,required=True)
     cli.add_argument("--server-binary",type=Path,required=True)
     cli.add_argument("--prior",type=Path,required=True)
+    cli.add_argument("--prior-version",type=int,choices=(126,127),default=126)
     cli.add_argument("--desktop",type=Path,required=True)
     cli.add_argument("--bridge",type=Path)
     cli.add_argument("--ingress",type=Path,default=ROOT/"distribution/personal/job-ingress.py")
@@ -194,18 +256,20 @@ def main():
         tls=Path(tmp)/"tls"
         subprocess.run([sys.executable,"-B",a.desktop/"scripts/prepare-personal-account-dev-tls.py","--output",tls],check=True)
         subprocess.run([a.prior,"--migrate-development"],env=env,check=True)
-        history="SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE version<=126 AND success ORDER BY version"
+        history=f"SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE version<={a.prior_version} AND success ORDER BY version"
         old=sql(history)
-        assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="126"
+        assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(a.prior_version)
         with listening(a.server_binary,env,"User API") as api,runpy.run_path(str(a.ingress))["running"](tls,urlsplit(api).port):
-            assert sql(history)==old and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="127"
+            assert sql(history)==old and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="128"
             ctx=ssl.create_default_context(cafile=str(tls/"ca.pem"))
             user,owner=exercise(ctx,fixture,sql)
             if a.bridge:
                 sys.path.insert(0,str(a.desktop.resolve()/"scripts"))
                 from supply_acceptance import qualify
                 node_state(sql,owner,user,"desktop-device")
+                interrupt_fixture(sql,owner,user)
                 qualify(sql,lambda url:H["login"](ctx,url,fixture),tls,a.bridge,user,owner)
+                verify_interrupted_fixture(sql)
 
 
 if __name__=="__main__":

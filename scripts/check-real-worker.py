@@ -30,6 +30,8 @@ elif os.environ.get('ORANGE_UNAVAILABLE_RENEWAL_TEST'):
     print('PASS actual pinned CPU engine joined after loss of renewal authority, no output or charge, cleanup confirmed')
 elif os.environ.get('ORANGE_WEB_COMPUTE_TESTS'):
     print('PASS actual Chrome/User API/Worker/fixed model/counter/PG settlement and cleanup, with post-deletion content denial; identity/price/enrollment fixtures, no real payment certification')
+elif os.environ.get("ORANGE_PERSONAL_INTERRUPT_TEST"):
+    print("PASS personal interrupt and delivery ordering with CPU Worker, private approval/enrollment and pricing fixtures")
 elif os.environ.get('ORANGE_CANCEL_REAL_TESTS'):
     print('PASS actual current-user HTTP cancellation, owned CPU exit, independent cleanup/hold release, and preserved delivered settlement after late cancel; identity/admission fixtures, no GPU or payment certification')
 elif os.environ.get('ORANGE_CLEANUP_REAL_TESTS'):

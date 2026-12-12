@@ -21,6 +21,7 @@ struct Access {
     user: String,
     expiry: i64,
     scope: DesktopScope,
+    grant: String,
 }
 impl Access {
     async fn open(
@@ -33,6 +34,11 @@ impl Access {
             .is_some_and(|v| v.as_bytes().starts_with(b"Bearer oc1."))
         {
             DesktopScope::Control
+        } else if headers
+            .get(header::AUTHORIZATION)
+            .is_some_and(|v| v.as_bytes().starts_with(b"Bearer oi1."))
+        {
+            DesktopScope::Interrupt
         } else {
             DesktopScope::Supply
         };
@@ -52,12 +58,13 @@ impl Access {
         if database_time(&mut tx).await? >= expiry {
             return Err(AuthError::Unauthenticated.into());
         }
-        if write && scope != DesktopScope::Control {
+        if write && !matches!(scope, DesktopScope::Control | DesktopScope::Interrupt) {
             return Err(AuthError::Forbidden.into());
         }
         Ok(Self {
             tx,
             scope,
+            grant: id.to_owned(),
             expiry,
             environment: identity.config.environment.clone(),
             owner: row.try_get("owner_id")?,
@@ -90,6 +97,10 @@ struct Device {
     node_version: String,
     ready: bool,
     can_resume: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interrupt_token: Option<String>,
+    #[serde(skip)]
+    attempt: Option<String>,
 }
 fn identifier(value: &str) -> bool {
     valid_id(value) && !matches!(value, "." | "..")
@@ -111,7 +122,18 @@ async fn devices(
           coalesce(s.reported_capability_snapshot_id IS NOT NULL AND s.reported_capability_snapshot_id<>''
               AND s.execution_control_version=2 AND s.renewal_version=1 AND s.input_artifacts_version=1
               AND s.output_version=1 AND s.cpu_cleanup_version=1,false) AS verified,
-          coalesce(s.last_seen_at>p.changed_at,false) AS refreshed,
+          coalesce(s.last_seen_at>p.changed_at AND NOT EXISTS (
+              SELECT FROM personal_supply_changes ch JOIN worker_cpu_cleanup_receipts rec
+                ON rec.attempt_id=ch.interrupt_attempt
+              WHERE ch.node_id=n.node_id AND ch.interrupt_attempt IS NOT NULL AND rec.created_at>=s.last_seen_at
+          ),false) AS refreshed,
+          a.attempt_id,a.session_id,a.connection_epoch,a.lease_id,a.fencing_token,a.supervisor_instance_id,
+          j.execution_state AS job_state,
+          coalesce(j.execution_state='running' AND j.settlement_state='pending'
+              AND a.supervisor_instance_id IS NOT NULL AND a.renewal_sequence>0
+              AND EXISTS(SELECT FROM quote_execution_plans plan JOIN reviewed_cpu_profiles prof USING(execution_profile_id)
+                         WHERE plan.quote_id=j.quote_id AND plan.target_node_id=n.node_id)
+              AND NOT EXISTS(SELECT FROM job_response_commits cmt WHERE cmt.job_id=j.job_id),false) AS interruptible,
           CASE WHEN a.node_id IS NULL THEN 'idle'
                WHEN a.state='unknown' OR a.session_id IS DISTINCT FROM s.session_id OR a.connection_epoch IS DISTINCT FROM s.connection_epoch
                  OR a.lease_expires_at<=t.now OR a.policy_generation<>n.policy_generation
@@ -122,6 +144,7 @@ async fn devices(
       LEFT JOIN worker_sessions s ON s.node_id=n.node_id
       LEFT JOIN worker_credentials c ON c.node_id=n.node_id AND c.certificate_sha256=s.certificate_sha256 AND c.enrollment_user_id=$2
       LEFT JOIN worker_execution_attempts a ON a.node_id=n.node_id AND a.state IN ('offered','started','unknown')
+      LEFT JOIN jobs j ON j.job_id=a.job_id
       WHERE n.owner_id=$1 AND n.environment=$5 AND n.node_id>$3 AND ($4::text IS NULL OR n.node_id=$4)
       ORDER BY n.node_id LIMIT 17"#)
       .bind(&access.owner).bind(&access.user).bind(after).bind(only).bind(&access.environment).fetch_all(&mut *access.tx).await?;
@@ -140,10 +163,20 @@ async fn devices(
             "expired" => "expired",
             _ => "untrusted",
         };
+        let attempt: Option<String> = row.try_get("attempt_id")?;
+        let interrupt = access.scope == DesktopScope::Interrupt;
+        let stopping =
+            interrupt && row.try_get::<Option<&str>, _>("job_state")? == Some("cancelling");
         let occupancy = match row.try_get::<&str, _>("work")? {
             "idle" => "idle",
             "offered" if connection == "live" && state == "online" => "offered",
-            "running" if connection == "live" && state == "online" => "running",
+            "running" if connection == "live" && state == "online" => {
+                if stopping {
+                    "stopping"
+                } else {
+                    "running"
+                }
+            }
             _ => "unknown",
         };
         let free = state == "online"
@@ -155,7 +188,38 @@ async fn devices(
             && mode != "enabled"
             && row.try_get::<bool, _>("refreshed")?
             && access.scope == DesktopScope::Control;
+        // No buyer identifiers, lease or execution IDs leave this boundary.
+        // A refresh mints the same intent only for this login and exact attempt.
+        let interrupt_token = if interrupt
+            && occupancy == "running"
+            && row.try_get::<bool, _>("verified")?
+            && row.try_get::<bool, _>("interruptible")?
+        {
+            Some(
+                orange_protocol::request_digest(
+                    "personal.interrupt.v1",
+                    &(
+                        &access.grant,
+                        &access.owner,
+                        &node_id,
+                        row.try_get::<i64, _>("version")?.to_string(),
+                        row.try_get::<i64, _>("revision")?.to_string(),
+                        &attempt,
+                        row.try_get::<String, _>("session_id")?,
+                        row.try_get::<i64, _>("connection_epoch")?.to_string(),
+                        row.try_get::<String, _>("lease_id")?,
+                        row.try_get::<i64, _>("fencing_token")?.to_string(),
+                        row.try_get::<String, _>("supervisor_instance_id")?,
+                    ),
+                )
+                .map_err(|_| AuthError::Unavailable)?,
+            )
+        } else {
+            None
+        };
         data.push(Device {
+            interrupt_token,
+            attempt,
             node_id,
             region,
             node_state: state,
@@ -197,9 +261,91 @@ async fn list(
 #[serde(deny_unknown_fields)]
 struct Mutation {
     action: String,
+    #[serde(default, deserialize_with = "present_token")]
+    interrupt_token: Option<String>,
     expected_revision: String,
     node_version: String,
 }
+fn present_token<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+fn stale() -> UserApiError {
+    UserApiError(StatusCode::CONFLICT, "SUPPLY_EXECUTION_CHANGED")
+}
+
+// The provider owns the locked device, not the buyer's account. Only the
+// currently granted attempt can move a pending Job to cancelling. Cleanup
+// remains responsible for releasing the hold and closing the attempt.
+async fn interrupt(
+    access: &mut Access,
+    node: &str,
+    device: &Device,
+    token: &str,
+) -> Result<(), UserApiError> {
+    if device.interrupt_token.as_deref() != Some(token) {
+        return Err(stale());
+    }
+    let attempt = device.attempt.as_deref().ok_or_else(stale)?;
+    let target = sqlx::query(
+        "SELECT j.job_id,j.owner_id,j.root_budget_id FROM worker_execution_attempts a
+        JOIN jobs j USING(job_id) WHERE a.attempt_id=$1 AND a.node_id=$2 AND a.state='started'",
+    )
+    .bind(attempt)
+    .bind(node)
+    .fetch_optional(&mut *access.tx)
+    .await?
+    .ok_or_else(stale)?;
+    let job: String = target.try_get("job_id")?;
+    let buyer: String = target.try_get("owner_id")?;
+    sqlx::query("SELECT root_budget_id FROM budget_roots WHERE root_budget_id=$1 FOR SHARE")
+        .bind(target.try_get::<String, _>("root_budget_id")?)
+        .fetch_one(&mut *access.tx)
+        .await?;
+    sqlx::query("SELECT job_id FROM jobs WHERE job_id=$1 FOR UPDATE")
+        .bind(&job)
+        .fetch_one(&mut *access.tx)
+        .await?;
+    sqlx::query("SELECT attempt_id FROM worker_execution_attempts WHERE attempt_id=$1 FOR UPDATE")
+        .bind(attempt)
+        .fetch_one(&mut *access.tx)
+        .await?;
+    // Re-read the exact lease and credentials after any lock wait.
+    let fresh = devices(access, "", Some(node))
+        .await?
+        .pop()
+        .ok_or_else(stale)?;
+    if fresh.interrupt_token.as_deref() != Some(token) || fresh.attempt != device.attempt {
+        return Err(stale());
+    }
+    let changed = sqlx::query(
+        "UPDATE jobs SET execution_state='cancelling'
+        WHERE job_id=$1 AND owner_id=$2 AND execution_state='running' AND settlement_state='pending'
+          AND EXISTS(SELECT FROM worker_execution_attempts a WHERE a.job_id=$1 AND a.attempt_id=$3
+                     AND a.state='started' AND a.lease_expires_at>clock_timestamp())
+          AND NOT EXISTS(SELECT FROM job_response_commits c WHERE c.job_id=$1)",
+    )
+    .bind(&job)
+    .bind(&buyer)
+    .bind(attempt)
+    .execute(&mut *access.tx)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(stale());
+    }
+    let digest = orange_protocol::request_digest("supply.cancel_requested.v1", &(attempt, &job))
+        .map_err(|_| AuthError::Unavailable)?;
+    crate::events::append(
+        &mut access.tx,
+        &buyer,
+        &job,
+        "job.cancel_requested",
+        &digest,
+    )
+    .await?;
+    Ok(())
+}
+
 fn version(text: &str) -> Result<i64, UserApiError> {
     text.parse::<i64>()
         .ok()
@@ -222,8 +368,20 @@ async fn change(
     if !identifier(&node) || epoch == 0 || prior == i64::MAX {
         return Err(AuthError::Invalid.into());
     }
+    let stopping = input.action == "interrupt";
+    if stopping != (access.scope == DesktopScope::Interrupt) {
+        return Err(AuthError::Forbidden.into());
+    }
+    if stopping != input.interrupt_token.is_some()
+        || input
+            .interrupt_token
+            .as_deref()
+            .is_some_and(|s| !orange_protocol::valid_digest(s))
+    {
+        return Err(AuthError::Invalid.into());
+    }
     let mode = match input.action.as_str() {
-        "pause" => "paused",
+        "pause" | "interrupt" => "paused",
         "drain" => "draining",
         "resume" => "enabled",
         _ => return Err(AuthError::Invalid.into()),
@@ -253,6 +411,7 @@ async fn change(
             || row.try_get::<String, _>("action")? != input.action
             || row.try_get::<i64, _>("prior_revision")? != prior
             || row.try_get::<i64, _>("node_version")? != epoch
+            || row.try_get::<Option<String>, _>("interrupt_token")? != input.interrupt_token
         {
             return Err(UserApiError(StatusCode::CONFLICT, "SUPPLY_INTENT_CONFLICT"));
         }
@@ -263,16 +422,22 @@ async fn change(
             .ok_or(AuthError::Unavailable)?;
         if current.revision != input.expected_revision
             || current.node_version != input.node_version
-            || current.mode == mode
+            || (!stopping && current.mode == mode)
         {
             return Err(UserApiError(StatusCode::CONFLICT, "SUPPLY_VERSION_CHANGED"));
         }
         if current.node_state == "revoked" || (mode == "enabled" && !current.can_resume) {
             return Err(UserApiError(StatusCode::CONFLICT, "SUPPLY_HEALTH_REQUIRED"));
         }
-        let result=sqlx::query("INSERT INTO personal_supply_changes(owner_id,user_id,request_id,node_id,action,prior_revision,node_version,applied_revision)
-            VALUES($1,$2,$3::text::uuid,$4,$5,$6,$7,$6+1) ON CONFLICT DO NOTHING")
-            .bind(&access.owner).bind(&access.user).bind(request).bind(&node).bind(&input.action).bind(prior).bind(epoch)
+        let target = if let Some(token) = input.interrupt_token.as_deref() {
+            interrupt(&mut access, &node, &current, token).await?;
+            current.attempt.as_deref()
+        } else {
+            None
+        };
+        let result=sqlx::query("INSERT INTO personal_supply_changes(owner_id,user_id,request_id,node_id,action,prior_revision,node_version,applied_revision,interrupt_attempt,interrupt_token)
+            VALUES($1,$2,$3::text::uuid,$4,$5,$6,$7,$6+1,$8,$9) ON CONFLICT DO NOTHING")
+            .bind(&access.owner).bind(&access.user).bind(request).bind(&node).bind(&input.action).bind(prior).bind(epoch).bind(target).bind(&input.interrupt_token)
             .execute(&mut *access.tx).await?;
         if result.rows_affected() != 1 {
             return Err(UserApiError(StatusCode::CONFLICT, "SUPPLY_INTENT_CONFLICT"));
@@ -288,7 +453,11 @@ async fn change(
             &mut access.tx,
             &access.owner,
             &node,
-            "supply.policy_changed",
+            if stopping {
+                "supply.interrupt_requested"
+            } else {
+                "supply.policy_changed"
+            },
             mode,
         )
         .await?;

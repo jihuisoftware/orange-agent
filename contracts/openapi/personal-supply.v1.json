@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange Personal Supply",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Personal Worker status and admission control. Pairings are purpose-specific and valid for at most ten minutes."
   },
   "paths": {
@@ -203,6 +203,9 @@
           },
           {
             "SupplyControlBearer": []
+          },
+          {
+            "SupplyInterruptBearer": []
           }
         ],
         "description": "Personal owner and service environment only. One snapshot per request. Unknown occupancy is never eligible for resume.",
@@ -255,9 +258,12 @@
         "security": [
           {
             "SupplyControlBearer": []
+          },
+          {
+            "SupplyInterruptBearer": []
           }
         ],
-        "description": "Pause and drain block new grants without terminating started work. Resume may admit jobs. Explicitly authorize each intent. Identical replays return the original receipt. After an ambiguous reply re-read current state.",
+        "description": "Pause and drain block new grants without terminating started work. Resume may admit jobs. Explicitly authorize each intent. Identical replays return the original receipt. After an ambiguous reply re-read current state. The interrupt-only grant requires a current task token and cannot resume, drain or change a different attempt. Only this scope can send interrupt. A committed cancellation request is not a cleanup receipt.",
         "parameters": [
           {
             "name": "node",
@@ -326,6 +332,100 @@
           }
         }
       }
+    },
+    "/api/v1/auth/desktop-supply-interrupt": {
+      "get": {
+        "operationId": "beginSupplyInterruptPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply-interrupt-pairing": {
+      "post": {
+        "operationId": "confirmSupplyInterruptPairing",
+        "security": [
+          {
+            "SupplyInterruptBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed oi1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyInterruptConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyInterruptApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectSupplyInterruptPairing",
+        "security": [
+          {
+            "SupplyInterruptBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -341,6 +441,12 @@
         "scheme": "bearer",
         "bearerFormat": "oc1.<lowercase UUIDv4>.<64 lowercase hex>",
         "description": "supply:manage only. Generated and retained by the native client. No cookies or browser Origin."
+      },
+      "SupplyInterruptBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "oi1.<lowercase UUIDv4>.<64 lowercase hex>",
+        "description": "supply:interrupt only. Generated and retained by the native client. No cookies or browser Origin."
       }
     },
     "schemas": {
@@ -486,7 +592,8 @@
               "idle",
               "offered",
               "running",
-              "unknown"
+              "unknown",
+              "stopping"
             ]
           },
           "mode": {
@@ -514,6 +621,35 @@
           "can_resume": {
             "type": "boolean",
             "description": "Management only. Requires live idle Worker with a heartbeat after the policy change."
+          },
+          "interrupt_token": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Opaque scoped confirmation for this running CPU attempt. Do not persist or log."
+          }
+        },
+        "if": {
+          "required": [
+            "interrupt_token"
+          ]
+        },
+        "then": {
+          "properties": {
+            "node_state": {
+              "const": "online"
+            },
+            "connection": {
+              "const": "live"
+            },
+            "occupancy": {
+              "const": "running"
+            },
+            "ready": {
+              "const": false
+            },
+            "can_resume": {
+              "const": false
+            }
           }
         }
       },
@@ -552,7 +688,8 @@
             "type": "string",
             "enum": [
               "supply:read",
-              "supply:manage"
+              "supply:manage",
+              "supply:interrupt"
             ]
           },
           "data": {
@@ -595,7 +732,8 @@
             "enum": [
               "pause",
               "drain",
-              "resume"
+              "resume",
+              "interrupt"
             ]
           },
           "expected_revision": {
@@ -607,6 +745,30 @@
             "type": "string",
             "pattern": "^[1-9][0-9]{0,18}$",
             "description": "Canonical positive signed int64 decimal"
+          },
+          "interrupt_token": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Opaque scoped confirmation for this running CPU attempt. Do not persist or log."
+          }
+        },
+        "if": {
+          "properties": {
+            "action": {
+              "const": "interrupt"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "interrupt_token"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "interrupt_token"
+            ]
           }
         }
       },
@@ -640,13 +802,54 @@
             "enum": [
               "pause",
               "drain",
-              "resume"
+              "resume",
+              "interrupt"
             ]
           },
           "revision": {
             "type": "string",
             "pattern": "^[1-9][0-9]{0,18}$",
             "description": "Canonical positive signed int64 decimal"
+          }
+        }
+      },
+      "SupplyInterruptApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:interrupt"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "SupplyInterruptConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:interrupt"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
           }
         }
       }

@@ -177,7 +177,7 @@ fn supply_contract_denies_extra_fields_and_noncanonical_intent() {
             assert!(operations.insert(operation["operationId"].as_str().unwrap()));
         }
     }
-    assert_eq!(operations.len(), 8);
+    assert_eq!(operations.len(), 11);
     let schema = |name: &str| {
         let wrapper = json!({
             "$schema":"https://json-schema.org/draft/2020-12/schema",
@@ -205,6 +205,14 @@ fn supply_contract_denies_extra_fields_and_noncanonical_intent() {
     }
     request["action"] = json!("resume");
     assert!(change.is_valid(&request));
+    request["interrupt_token"] = json!("a".repeat(64));
+    assert!(!change.is_valid(&request));
+    request["action"] = json!("interrupt");
+    assert!(change.is_valid(&request));
+    request["interrupt_token"] = Value::Null;
+    assert!(!change.is_valid(&request));
+    request.as_object_mut().unwrap().remove("interrupt_token");
+    assert!(!change.is_valid(&request));
     let approval = json!({"scope":"supply:read","proof":"0".repeat(32)});
     assert!(schema("SupplyReadConfirmation").is_valid(&approval));
     assert!(!schema("SupplyControlConfirmation").is_valid(&approval));

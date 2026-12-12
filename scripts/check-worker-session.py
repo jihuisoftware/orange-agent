@@ -60,7 +60,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         placement=environment.get('ORANGE_PLACEMENT_BIN') and environment.get('ORANGE_TEXT_PLACEMENT_TEST')
         closure=environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get('ORANGE_BUDGET_CLOSE_MODEL') and environment.get('ORANGE_CANCEL_REAL_TESTS')
         personal = environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get('ORANGE_PERSONAL_COMPUTE_TEST') and environment.get('ORANGE_TEXT_JOURNEY_TEST')
-        if not (host or placement or closure or personal) or not environment.get('ORANGE_REAL_WORKER_PROFILE'):
+        interrupt=environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') and environment.get("ORANGE_PERSONAL_INTERRUPT_TEST") and environment.get("ORANGE_PRICED_WORKER_TESTS")
+        if not (host or placement or closure or personal or interrupt) or not environment.get('ORANGE_REAL_WORKER_PROFILE'):
             raise ValueError('The extracted binary selector requires the full host suite')
         bin_dir=Path(environment.get('ORANGE_TEST_ISOLATION_PACKAGE_BIN') or environment['ORANGE_PLACEMENT_BIN']).resolve(strict=True)
         for name,var in [('orange-worker','ORANGE_WORKER_BINARY'),('orange-user-api','ORANGE_USER_API_BINARY')]:
@@ -186,6 +187,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         command+=['transcription_observation::','--','--test-threads=1']
     elif environment.get('ORANGE_REAL_WORKER_PROFILE'):
         if environment.get('ORANGE_WEB_COMPUTE_TESTS'):command+=['input_cases::cpu_cases::pricing_cases::browser_cases','--','--test-threads=1']
+        elif environment.get('ORANGE_PERSONAL_INTERRUPT_TEST'):command+=['input_cases::cpu_cases::pricing_cases::interrupt_real::','--','--test-threads=1','--nocapture']
         elif environment.get('ORANGE_CANCEL_REAL_TESTS'):command+=['input_cases::cpu_cases::pricing_cases::cancel_real','--','--test-threads=1']
         elif environment.get('ORANGE_CLEANUP_REAL_TESTS'):command+=['input_cases::cpu_cases::pricing_cases::cleanup_real','--','--test-threads=1']
         elif environment.get('ORANGE_SUPPLIER_RATE_TEST') and environment.get('ORANGE_PRICED_WORKER_TESTS'):

@@ -6,6 +6,8 @@ use orange_protocol::pricing::{CreateTextQuote, TextQuoteView};
 #[cfg(feature = "web-compute-tests")]
 #[path = "browser_cases.rs"]
 mod browser_cases;
+#[path = "interrupt_real.rs"]
+mod interrupt_real;
 #[path = "cancel_real.rs"]
 mod cancel_real;
 #[path = "cleanup_real.rs"]
