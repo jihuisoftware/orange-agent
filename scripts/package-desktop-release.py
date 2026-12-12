@@ -49,6 +49,8 @@ def inspect(app):
         raise ValueError("Unexpected desktop release entitlements")
     model=verify_embedded(contents)
     marker=json.loads((contents/"Resources/orange-model-embed.json").read_bytes())
+    if marker.get("personal_api_origin")!=json.loads((ROOT/"config/personal-account-origin.json").read_bytes())["user_api_origin"]:
+        raise ValueError("Desktop login origin was not bound at packaging")
     if marker["configuration"]!="Release":raise ValueError("Release build required")
     archs=subprocess.check_output(["xcrun","lipo","-archs",exe],text=True).split()
     if archs!=["arm64"]:raise ValueError("Only the qualified arm64 build may use this package")

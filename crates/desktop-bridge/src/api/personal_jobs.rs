@@ -35,3 +35,29 @@ pub async fn forget_personal_job(
     crate::host::personal_jobs::forget(handle, credential, local_certificate_pem, expected_job_id)
         .await
 }
+
+#[derive(Clone)]
+pub struct JobLogin {
+    pub pairing_id: String,
+    pub login_url: String,
+    pub pairing_handle: String,
+}
+pub async fn begin_job_login(
+    handle: String,
+    local_certificate_pem: Option<String>,
+) -> Result<JobLogin, BridgeError> {
+    crate::host::personal_jobs::begin(handle, local_certificate_pem).await
+}
+pub async fn confirm_job_login(
+    handle: String,
+    pairing_handle: String,
+    proof: String,
+) -> Result<u32, BridgeError> {
+    crate::host::personal_jobs::confirm(handle, pairing_handle, proof).await
+}
+pub async fn disconnect_job_login(
+    handle: String,
+    pairing_handle: String,
+) -> Result<(), BridgeError> {
+    crate::host::personal_jobs::disconnect(handle, pairing_handle).await
+}

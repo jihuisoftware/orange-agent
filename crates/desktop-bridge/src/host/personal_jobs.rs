@@ -187,22 +187,35 @@ impl Access {
     async fn authenticate(handle: &str, credential: String, pem: Option<String>) -> Result<Self> {
         let ticket = Uuid::new_v4();
         let id = handle.to_owned();
-        actor::call(id.clone(), move |registry, _| {
-            registry.current(&id)?.job_read = Some(ticket);
-            Ok(())
+        let reference = credential.strip_prefix("paired:").map(str::to_owned);
+        let pair = actor::call(id.clone(), move |registry, _| {
+            let host = registry.current(&id)?;
+            let pair = if let Some(reference) = reference {
+                Some(
+                    host.job_login
+                        .as_ref()
+                        .filter(|p| p.active && p.reference == reference)
+                        .ok_or_else(changed)?
+                        .clone(),
+                )
+            } else {
+                None
+            };
+            host.job_read = Some(ticket);
+            Ok(pair)
         })
         .await?;
         let (mut origin, endpoint) = account::profile()?;
-        let header = account::authorization(&credential, "oj1.")?;
-        let client = account::transport(pem.as_deref(), &endpoint)?;
-        let service = hex::encode(Sha256::digest(
-            format!(
-                "{}\n{}",
-                endpoint.origin,
-                pem.as_deref().unwrap_or("").trim()
-            )
-            .as_bytes(),
-        ));
+        let (client, header, service) = if let Some(pair) = pair {
+            if pem.is_some() {
+                return Err(changed());
+            }
+            (pair.client, pair.header, pair.service)
+        } else {
+            let header = account::authorization(&credential, "oj1.")?;
+            let client = account::transport(pem.as_deref(), &endpoint)?;
+            (client, header, binding(&endpoint.origin, pem.as_deref()))
+        };
         origin.set_path(ENDPOINT);
         let (identity, _) = get::<Identity>(&client, origin.clone(), &header, false).await?;
         if identity.scope != "jobs:read" || !valid(&identity.user_id) || !valid(&identity.owner_id)
@@ -348,4 +361,220 @@ pub(crate) async fn read(
         charge: result.charge.map(Into::into),
         version,
     })
+}
+
+const PAIRING: &str = "/api/v1/automation/job-pairing";
+#[derive(Clone)]
+pub(super) struct Pairing {
+    reference: String,
+    grant: String,
+    header: header::HeaderValue,
+    client: Client,
+    service: String,
+    active: bool,
+    confirming: bool,
+    created: std::time::Instant,
+}
+fn binding(endpoint: &str, pem: Option<&str>) -> String {
+    hex::encode(Sha256::digest(
+        format!("{}\n{}", endpoint, pem.unwrap_or("").trim()).as_bytes(),
+    ))
+}
+fn pairing_url() -> Result<Url> {
+    let (mut url, _) = account::profile()?;
+    url.set_path(PAIRING);
+    Ok(url)
+}
+pub(crate) async fn begin(
+    handle: String,
+    pem: Option<String>,
+) -> Result<crate::api::personal_jobs::JobLogin> {
+    let (mut url, endpoint) = account::profile()?;
+    let client = account::transport(pem.as_deref(), &endpoint)?;
+    let grant = Uuid::new_v4().to_string();
+    let key = format!(
+        "oj1.{grant}.{}{}",
+        Uuid::new_v4().simple(),
+        Uuid::new_v4().simple()
+    );
+    let verifier = hex::encode(Sha256::digest(key.as_bytes()));
+    url.set_path("/api/v1/auth/desktop-job");
+    url.query_pairs_mut()
+        .append_pair("grant", &grant)
+        .append_pair("verifier", &verifier);
+    let reference = Uuid::new_v4().to_string();
+    let pairing = Pairing {
+        reference: reference.clone(),
+        grant: grant.clone(),
+        header: account::authorization(&key, "oj1.")?,
+        client,
+        service: binding(&endpoint.origin, pem.as_deref()),
+        active: false,
+        confirming: false,
+        created: std::time::Instant::now(),
+    };
+    actor::call(handle.clone(), move |registry, _| {
+        let host = registry.current(&handle)?;
+        if host
+            .job_login
+            .as_ref()
+            .is_some_and(|p| p.active || p.confirming)
+        {
+            return Err(failure("JOB_LOGIN_ACTIVE"));
+        }
+        host.job_read = None;
+        host.job_login = Some(pairing);
+        Ok(())
+    })
+    .await?;
+    Ok(crate::api::personal_jobs::JobLogin {
+        pairing_id: grant,
+        login_url: url.to_string(),
+        pairing_handle: reference,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approved {
+    grant_id: String,
+    scope: String,
+    expires_unix: String,
+}
+
+async fn exchange(pair: &Pairing, proof: String) -> Result<u32> {
+    let mut response = pair
+        .client
+        .post(pairing_url()?)
+        .header(header::AUTHORIZATION, pair.header.clone())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(serde_json::json!({"proof":proof,"scope":"jobs:read"}).to_string())
+        .send()
+        .await
+        .map_err(|_| failure("ACCOUNT_CONNECTION_FAILED"))?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(failure(match response.status().as_u16() {
+            401 | 409 | 422 => "JOB_LOGIN_REFUSED",
+            404 | 405 => "JOB_LOGIN_UNSUPPORTED",
+            _ => "ACCOUNT_READ_UNCONFIRMED",
+        }));
+    }
+    if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        != Some("application/json")
+    {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| failure("ACCOUNT_CONNECTION_FAILED"))?
+    {
+        if chunk.len() > 1024 - bytes.len() {
+            return Err(invalid());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let accepted: Approved = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let expires = accepted
+        .expires_unix
+        .parse::<u64>()
+        .map_err(|_| invalid())?;
+    if accepted.grant_id != pair.grant
+        || accepted.scope != "jobs:read"
+        || expires.to_string() != accepted.expires_unix
+    {
+        return Err(invalid());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| invalid())?
+        .as_secs();
+    let remaining = expires.saturating_sub(now).min(600);
+    if remaining == 0 {
+        return Err(failure("JOB_LOGIN_EXPIRED"));
+    }
+    Ok(remaining as u32)
+}
+
+async fn revoke(pair: &Pairing) -> Result<()> {
+    let response = pair
+        .client
+        .delete(pairing_url()?)
+        .header(header::AUTHORIZATION, pair.header.clone())
+        .send()
+        .await
+        .map_err(|_| failure("JOB_LOGOUT_UNCONFIRMED"))?;
+    if response.status() == reqwest::StatusCode::NO_CONTENT {
+        Ok(())
+    } else {
+        Err(failure("JOB_LOGOUT_UNCONFIRMED"))
+    }
+}
+
+pub(crate) async fn confirm(handle: String, reference: String, proof: String) -> Result<u32> {
+    if proof.len() != 32
+        || !proof
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Err(failure("JOB_LOGIN_CODE_INVALID"));
+    }
+    let id = handle.clone();
+    let saved = reference.clone();
+    let pair = actor::call(handle.clone(), move |registry, _| {
+        let pair = registry
+            .current(&id)?
+            .job_login
+            .as_mut()
+            .filter(|p| p.reference == saved)
+            .ok_or_else(changed)?;
+        if pair.active || pair.confirming || pair.created.elapsed().as_secs() >= 480 {
+            return Err(failure("JOB_LOGIN_REFUSED"));
+        }
+        pair.confirming = true;
+        Ok(pair.clone())
+    })
+    .await?;
+    let result = exchange(&pair, proof).await;
+    let success = result.is_ok();
+    let activation = actor::call(handle.clone(), move |registry, _| {
+        let host = registry.current(&handle)?;
+        let pair = host
+            .job_login
+            .as_mut()
+            .filter(|p| p.reference == reference && p.confirming)
+            .ok_or_else(changed)?;
+        pair.confirming = false;
+        pair.active = success;
+        host.job_read = None;
+        Ok(())
+    })
+    .await;
+    if activation.is_err() && success {
+        revoke(&pair).await?;
+    }
+    activation?;
+    result
+}
+
+pub(crate) async fn disconnect(handle: String, reference: String) -> Result<()> {
+    let pair = actor::call(handle.clone(), move |registry, _| {
+        let host = registry.current(&handle)?;
+        if !host
+            .job_login
+            .as_ref()
+            .is_some_and(|p| p.reference == reference)
+        {
+            return Err(changed());
+        }
+        host.job_read = None;
+        host.job_login.take().ok_or_else(changed)
+    })
+    .await?;
+    revoke(&pair).await
 }

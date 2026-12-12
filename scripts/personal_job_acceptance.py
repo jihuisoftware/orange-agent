@@ -58,13 +58,13 @@ def relay(api, tls, calls):
         finally:server.shutdown();worker.join(5)
 
 
-def qualify(api,job,credential,other,revoke,sql):
+def qualify(api,job,credential,other,revoke,sql,*,target=None,bridge=None):
     env,tools=tool_environment()
     env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="1",CARGO_INCREMENTAL="0",
                CARGO_PROFILE_DEV_DEBUG="0",CARGO_PROFILE_TEST_DEBUG="0")
-    target=ROOT/"target/debug"
+    target=(target or ROOT/"target").resolve(strict=True)/"debug"
     probe=target/"examples/personal-job-probe"
-    library=target/"liborange_desktop_bridge.dylib"
+    library=bridge.resolve(strict=True) if bridge else target/"liborange_desktop_bridge.dylib"
     if not probe.is_file() or not library.is_file():
         raise RuntimeError("Build the personal job probe and current desktop bridge first")
     calls=[]

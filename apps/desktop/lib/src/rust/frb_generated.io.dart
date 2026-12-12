@@ -212,6 +212,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  JobLogin dco_decode_job_login(dynamic raw);
+
+  @protected
   KnowledgeHit dco_decode_knowledge_hit(dynamic raw);
 
   @protected
@@ -794,6 +797,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  JobLogin sse_decode_job_login(SseDeserializer deserializer);
 
   @protected
   KnowledgeHit sse_decode_knowledge_hit(SseDeserializer deserializer);
@@ -1538,6 +1544,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_job_login(JobLogin self, SseSerializer serializer);
 
   @protected
   void sse_encode_knowledge_hit(KnowledgeHit self, SseSerializer serializer);

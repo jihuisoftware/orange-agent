@@ -1,0 +1,17 @@
+import Foundation
+
+enum PersonalLoginURL {
+  static func checked(_ supplied: String, origin: String) -> URL? {
+    let start = origin + "/api/v1/auth/desktop-job?grant="
+    guard let target = URLComponents(string: origin), target.scheme == "https",
+          target.host != nil, target.user == nil, target.password == nil,
+          target.path.isEmpty, target.query == nil, target.fragment == nil,
+          supplied.hasPrefix(start), supplied.utf8.count <= 1024 else { return nil }
+    let fields = supplied.dropFirst(start.count).components(separatedBy: "&verifier=")
+    guard fields.count == 2, let grant = UUID(uuidString: fields[0]),
+          grant.uuidString.lowercased() == fields[0],
+          fields[1].utf8.count == 64, fields[1].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+          let result = URL(string: supplied), result.absoluteString == supplied else { return nil }
+    return result
+  }
+}

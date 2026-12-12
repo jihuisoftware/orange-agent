@@ -264,12 +264,16 @@
     },
     "personal_jobs": {
       "classes": [
+        "JobLogin",
         "PersonalJobStatus"
       ],
       "functions": [
-        "readPersonalJob",
+        "beginJobLogin",
         "clearPersonalJobRead",
-        "forgetPersonalJob"
+        "confirmJobLogin",
+        "disconnectJobLogin",
+        "forgetPersonalJob",
+        "readPersonalJob"
       ]
     }
   }

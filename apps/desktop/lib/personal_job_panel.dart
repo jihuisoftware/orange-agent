@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
@@ -18,12 +19,19 @@ class PersonalJobPanel extends StatefulWidget {
 
 class _PersonalJobPanelState extends State<PersonalJobPanel>
     with WidgetsBindingObserver {
+  final _proof = TextEditingController();
+  jobs.JobLogin? _login;
+  bool _linked = false;
+  bool _manualLink = false;
+  String get _access =>
+      _linked ? 'paired:${_login!.pairingHandle}' : _credential.text;
   final _credential = TextEditingController();
   final _certificate = TextEditingController();
   final _job = TextEditingController();
   PersonalApiEndpoint? _endpoint;
   jobs.PersonalJobStatus? _result;
   Timer? _timer;
+  Timer? _loginTimer;
   int _generation = 0;
   bool _expanded = false;
   bool _busy = false;
@@ -35,7 +43,11 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
     WidgetsBinding.instance.addObserver(this);
   }
 
-  void _invalidate({String? handle, bool reset = false}) {
+  void _invalidate({
+    String? handle,
+    bool reset = false,
+    bool awaitingBrowser = false,
+  }) {
     _timer?.cancel();
     _generation++;
     if (_busy) {
@@ -45,6 +57,15 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
     _result = null;
     _notice = null;
     if (reset) {
+      _proof.clear();
+      if (!awaitingBrowser) {
+        _loginTimer?.cancel();
+        final login = _login;
+        _linked = false;
+        _login = null;
+        _manualLink = false;
+        if (login != null) unawaited(_retire(handle ?? widget.handle, login));
+      }
       _credential.clear();
       _certificate.clear();
       _job.clear();
@@ -63,7 +84,8 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _invalidate();
+    _invalidate(reset: true);
+    _proof.dispose();
     _credential.dispose();
     _certificate.dispose();
     _job.dispose();
@@ -82,7 +104,8 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
-      setState(() => _invalidate(reset: true));
+      final waiting = _login != null && !_linked && !_busy;
+      setState(() => _invalidate(reset: true, awaitingBrowser: waiting));
     } else if (_expanded && _endpoint == null) {
       _discover();
     }
@@ -90,14 +113,14 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
 
   bool current(int ticket) => mounted && _expanded && _generation == ticket;
 
-  Future<void> _discover() async {
+  Future<void> _discover({bool keepNotice = false}) async {
     final ticket = ++_generation;
     try {
       final target = await personalApiEndpoint(handle: widget.handle);
       if (current(ticket)) {
         setState(() {
           _endpoint = target;
-          _notice = null;
+          if (!keepNotice) _notice = null;
         });
       }
     } catch (_) {
@@ -105,8 +128,160 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
     }
   }
 
+  Future<bool> _retire(String handle, jobs.JobLogin login) async {
+    try {
+      await jobs.disconnectJobLogin(
+        handle: handle,
+        pairingHandle: login.pairingHandle,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _expireAfter(jobs.JobLogin login, Duration lifetime) {
+    _loginTimer?.cancel();
+    _loginTimer = Timer(lifetime, () {
+      if (!mounted || _login != login) return;
+      final connected = _linked;
+      setState(() {
+        _invalidate(reset: true);
+        _notice = connected ? '本机只读授权已到期，请重新登录。' : '配对已超时，请重新开始。';
+      });
+      if (_expanded) _discover(keepNotice: true);
+    });
+  }
+
+  Future<void> _startLogin() async {
+    final target = _endpoint;
+    if (_busy || target == null || _login != null || !_expanded) return;
+    final pem = _certificate.text.trim();
+    final handle = widget.handle;
+    _invalidate();
+    final ticket = ++_generation;
+    setState(() {
+      _busy = true;
+      _credential.clear();
+      _job.clear();
+    });
+    try {
+      final login = await jobs.beginJobLogin(
+        handle: handle,
+        localCertificatePem: pem.isEmpty ? null : pem,
+      );
+      if (!current(ticket)) {
+        await _retire(handle, login);
+        return;
+      }
+      final uri = Uri.tryParse(login.loginUrl);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.userInfo.isNotEmpty ||
+          uri.origin != target.origin ||
+          uri.path != '/api/v1/auth/desktop-job' ||
+          uri.hasFragment ||
+          uri.queryParameters['grant'] != login.pairingId ||
+          uri.queryParametersAll.length != 2 ||
+          uri.queryParametersAll.values.any((values) => values.length != 1) ||
+          !RegExp(r'^[a-f0-9]{64}$')
+              .hasMatch(uri.queryParameters['verifier'] ?? '')) {
+        await _retire(handle, login);
+        throw StateError('Invalid login target');
+      }
+      if (!current(ticket)) return;
+      setState(() {
+        _login = login;
+        _busy = false;
+        _certificate.clear();
+        _manualLink = true;
+      });
+      _expireAfter(login, const Duration(minutes: 8));
+      try {
+        final opened = await const MethodChannel('orange_agent/platform')
+            .invokeMethod<bool>('openPersonalJobLogin', login.loginUrl);
+        if (mounted && _login == login && opened == true) {
+          setState(() => _manualLink = false);
+        }
+      } on PlatformException {
+        // Show only the verified login URL if the system could not launch it.
+      } on MissingPluginException {
+        // The user may open the bound URL in their browser on other platforms.
+      }
+    } catch (_) {
+      if (current(ticket)) {
+        setState(() {
+          _busy = false;
+          _notice = '无法开始配对，请核对服务地址与证书。';
+        });
+      }
+    }
+  }
+
+  Future<void> _confirmLogin() async {
+    final login = _login;
+    if (login == null || _linked || _busy || !_expanded) return;
+    final code = _proof.text.trim();
+    final ticket = ++_generation;
+    setState(() {
+      _proof.clear();
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      final lifetime = await jobs.confirmJobLogin(
+        handle: widget.handle,
+        pairingHandle: login.pairingHandle,
+        proof: code,
+      );
+      if (current(ticket)) {
+        setState(() {
+          _expireAfter(login, Duration(seconds: lifetime));
+          _linked = true;
+          _busy = false;
+        });
+      }
+    } catch (error) {
+      if (!current(ticket)) return;
+      setState(() {
+        _busy = false;
+        final code = error is BridgeError ? error.code : '';
+        _notice = switch (code) {
+          'JOB_LOGIN_CODE_INVALID' ||
+          'JOB_LOGIN_REFUSED' => '配对码无效或已过期。请核对配对编号，必要时取消后重新登录。',
+          'JOB_LOGIN_EXPIRED' => '本机配对已到期，请取消后重新开始。',
+          'JOB_LOGIN_UNSUPPORTED' => '当前服务版本不支持桌面登录。',
+          _ => '授权结果未确认。请取消配对后重新登录。',
+        };
+      });
+    }
+  }
+
+  Future<void> _endLogin() async {
+    final login = _login;
+    if (login == null) return;
+    final handle = widget.handle;
+    _invalidate();
+    final ticket = ++_generation;
+    setState(() {
+      _login = null;
+      _linked = false;
+      _busy = true;
+      _proof.clear();
+      _job.clear();
+    });
+    _loginTimer?.cancel();
+    final closed = await _retire(handle, login);
+    if (current(ticket)) {
+      setState(() {
+        _busy = false;
+        _notice = closed ? '本机配对已断开。' : '本机已清空授权，服务端撤销尚未确认。授权最长有效十分钟。';
+      });
+    }
+  }
+
   Future<void> _query({bool refresh = false, bool forget = false}) async {
-    if (!_expanded || _busy || _endpoint == null || _credential.text.isEmpty) {
+    if (!_expanded || _busy || _endpoint == null || _access.isEmpty) {
       return;
     }
     final previous = _result;
@@ -124,7 +299,7 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
       if (forget) {
         await jobs.forgetPersonalJob(
           handle: widget.handle,
-          credential: _credential.text,
+          credential: _access,
           localCertificatePem: pem.isEmpty ? null : pem,
           expectedJobId: previous!.jobId,
         );
@@ -138,7 +313,7 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
       }
       final job = await jobs.readPersonalJob(
         handle: widget.handle,
-        credential: _credential.text,
+        credential: _access,
         localCertificatePem: pem.isEmpty ? null : pem,
         jobId: refresh
             ? previous!.jobId
@@ -166,6 +341,13 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
       setState(() {
         _result = null;
         if (code == 'ACCOUNT_KEY_INACTIVE' || code == 'ACCOUNT_SCOPE_DENIED') {
+          final login = _login;
+          if (login != null) {
+            _loginTimer?.cancel();
+            _linked = false;
+            _login = null;
+            unawaited(_retire(widget.handle, login));
+          }
           _credential.clear();
           _job.clear();
         }
@@ -217,7 +399,7 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
         if (_endpoint case final endpoint?) ...[
           Text('只读查询 · ${endpoint.origin}'),
           const Text('每个账户在本机记住最近一次查询的作业。编号留空可恢复该记录，不会重新下单。'),
-          if (endpoint.allowLocalDevelopmentCertificate)
+          if (_login == null && endpoint.allowLocalDevelopmentCertificate)
             TextField(
               key: const ValueKey('job-ca'),
               controller: _certificate,
@@ -227,47 +409,87 @@ class _PersonalJobPanelState extends State<PersonalJobPanel>
               decoration: const InputDecoration(labelText: '作业服务开发证书'),
               onChanged: (_) => setState(() => _invalidate()),
             ),
-          TextField(
-            key: const ValueKey('job-grant'),
-            controller: _credential,
-            obscureText: true,
-            enableSuggestions: false,
-            autocorrect: false,
-            enableIMEPersonalizedLearning: false,
-            decoration: const InputDecoration(labelText: '作业只读密钥（oj1）'),
-            onChanged: (_) => setState(() => _invalidate()),
-          ),
-          TextField(
-            key: const ValueKey('job-id'),
-            controller: _job,
-            decoration: const InputDecoration(labelText: '原作业编号（可留空）'),
-            onChanged: (_) => setState(() => _invalidate()),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              FilledButton(
-                onPressed: _busy || _credential.text.isEmpty
-                    ? null
-                    : () => _query(),
-                child: const Text('查询原作业'),
-              ),
-              TextButton(
-                onPressed: () {
-                  setState(() => _invalidate(reset: true));
-                  _discover();
-                },
-                child: const Text('清除作业密钥和结果'),
-              ),
-              if (_result != null)
-                TextButton(
-                  onPressed: _busy ? null : () => _query(forget: true),
-                  child: const Text('忘记本机作业记录'),
+          if (_login == null) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const ValueKey('job-login'),
+              onPressed: _busy ? null : _startLogin,
+              icon: const Icon(Icons.open_in_browser),
+              label: const Text('登录并配对桌面端'),
+            ),
+            TextField(
+              key: const ValueKey('job-grant'),
+              controller: _credential,
+              obscureText: true,
+              enableSuggestions: false,
+              autocorrect: false,
+              enableIMEPersonalizedLearning: false,
+              decoration: const InputDecoration(labelText: '作业只读密钥（oj1）'),
+              onChanged: (_) => setState(() => _invalidate()),
+            ),
+          ] else if (!_linked) ...[
+            const SizedBox(height: 12),
+            SelectableText('配对编号 ${_login!.pairingId}'),
+            const Text('在系统浏览器完成登录，核对编号。确认后仅可查看本人作业状态与费用，最长十分钟，不能下单、取消或读取文件。'),
+            if (_manualLink) SelectableText(_login!.loginUrl),
+            TextField(
+              key: const ValueKey('job-proof'),
+              controller: _proof,
+              enableSuggestions: false,
+              autocorrect: false,
+              obscureText: true,
+              enableIMEPersonalizedLearning: false,
+              decoration: const InputDecoration(labelText: '一次性配对码（三分钟内有效）'),
+              onChanged: (_) => setState(() {}),
+            ),
+            Wrap(
+              spacing: 12,
+              children: [
+                FilledButton(
+                  onPressed: _busy || _proof.text.trim().isEmpty
+                      ? null
+                      : _confirmLogin,
+                  child: const Text('确认只读授权'),
                 ),
-            ],
-          ),
+                TextButton(onPressed: _endLogin, child: const Text('取消配对')),
+              ],
+            ),
+          ] else ...[
+            const Text('已连接个人作业服务 · 只读授权'),
+            TextButton(onPressed: _endLogin, child: const Text('断开授权')),
+          ],
+          if (_login == null || _linked) ...[
+            TextField(
+              key: const ValueKey('job-id'),
+              controller: _job,
+              decoration: const InputDecoration(labelText: '原作业编号（可留空）'),
+              onChanged: (_) => setState(() => _invalidate()),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: _busy || _access.isEmpty ? null : () => _query(),
+                  child: const Text('查询原作业'),
+                ),
+                if (_login == null)
+                  TextButton(
+                    onPressed: () {
+                      setState(() => _invalidate(reset: true));
+                      _discover();
+                    },
+                    child: const Text('清除作业密钥和结果'),
+                  ),
+                if (_result != null)
+                  TextButton(
+                    onPressed: _busy ? null : () => _query(forget: true),
+                    child: const Text('忘记本机作业记录'),
+                  ),
+              ],
+            ),
+          ],
         ] else if (_expanded && _notice != null)
           TextButton(onPressed: _discover, child: const Text('重试核对作业服务')),
         if (_busy && _result == null) const LinearProgressIndicator(),

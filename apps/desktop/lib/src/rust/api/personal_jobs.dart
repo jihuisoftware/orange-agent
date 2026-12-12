@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`
 
 /// A missing job_id reopens the last locally remembered job after authentication.
 Future<PersonalJobStatus> readPersonalJob({
@@ -40,6 +40,57 @@ Future<void> forgetPersonalJob({
   localCertificatePem: localCertificatePem,
   expectedJobId: expectedJobId,
 );
+
+Future<JobLogin> beginJobLogin({
+  required String handle,
+  String? localCertificatePem,
+}) => RustLib.instance.api.crateApiPersonalJobsBeginJobLogin(
+  handle: handle,
+  localCertificatePem: localCertificatePem,
+);
+
+Future<int> confirmJobLogin({
+  required String handle,
+  required String pairingHandle,
+  required String proof,
+}) => RustLib.instance.api.crateApiPersonalJobsConfirmJobLogin(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  proof: proof,
+);
+
+Future<void> disconnectJobLogin({
+  required String handle,
+  required String pairingHandle,
+}) => RustLib.instance.api.crateApiPersonalJobsDisconnectJobLogin(
+  handle: handle,
+  pairingHandle: pairingHandle,
+);
+
+class JobLogin {
+  final String pairingId;
+  final String loginUrl;
+  final String pairingHandle;
+
+  const JobLogin({
+    required this.pairingId,
+    required this.loginUrl,
+    required this.pairingHandle,
+  });
+
+  @override
+  int get hashCode =>
+      pairingId.hashCode ^ loginUrl.hashCode ^ pairingHandle.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is JobLogin &&
+          runtimeType == other.runtimeType &&
+          pairingId == other.pairingId &&
+          loginUrl == other.loginUrl &&
+          pairingHandle == other.pairingHandle;
+}
 
 class PersonalJobStatus {
   final String userId;

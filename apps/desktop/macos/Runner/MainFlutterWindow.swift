@@ -71,6 +71,19 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     platformChannel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
+      if call.method == "openPersonalJobLogin" {
+        guard let supplied = call.arguments as? String,
+              let marker = Bundle.main.url(forResource: "orange-model-embed", withExtension: "json"),
+              let data = try? Data(contentsOf: marker),
+              let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let origin = manifest["personal_api_origin"] as? String,
+              let url = PersonalLoginURL.checked(supplied, origin: origin) else {
+          result(FlutterError(code: "JOB_LOGIN_URL_INVALID", message: nil, details: nil))
+          return
+        }
+        result(NSWorkspace.shared.open(url))
+        return
+      }
       if call.method == "diagnosticVersions" {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         result([
