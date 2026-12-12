@@ -8,6 +8,8 @@ mod cloud_approvals;
 mod cloud_runs;
 #[path = "job_grants.rs"]
 mod job_grants;
+#[path = "job_pairing.rs"]
+mod job_pairing;
 #[path = "model_manifests.rs"]
 mod model_manifests;
 #[path = "owner_route.rs"]
@@ -302,6 +304,7 @@ pub fn router(identity: UserIdentity) -> Router {
             get(team_budgets::read).post(team_budgets::adjust),
         )
         .merge(job_grants::router())
+        .merge(job_pairing::router())
         .merge(personal_keys::Registry::Personal.router())
         .merge(personal_keys::Registry::Provider.router())
         .route(
@@ -464,17 +467,24 @@ async fn callback(
     }
     let browser = cookie(&headers, USER_FLOW_COOKIE)?;
     let token = identity
-        .callback(
+        .complete_login(
             &query.state,
             query.code.as_deref().ok_or(AuthError::Invalid)?,
             &browser,
+            true,
         )
         .await?;
-    let mut response = Redirect::to("/organizations").into_response();
-    response.headers_mut().append(
-        header::SET_COOKIE,
-        set_cookie(USER_COOKIE, &token, 8 * 3600)?,
-    );
+    let mut response = match token {
+        users::LoginOutcome::Web(token) => {
+            let mut response = Redirect::to("/organizations").into_response();
+            response.headers_mut().append(
+                header::SET_COOKIE,
+                set_cookie(USER_COOKIE, &token, 8 * 3600)?,
+            );
+            response
+        }
+        users::LoginOutcome::Desktop { id, proof } => job_pairing::instructions(&id, &proof),
+    };
     response
         .headers_mut()
         .append(header::SET_COOKIE, set_cookie(USER_FLOW_COOKIE, "", 0)?);

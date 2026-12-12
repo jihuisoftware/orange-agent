@@ -51,7 +51,7 @@ def main():
     for path in ("README.md","verify.py"):
         files[path]=git("show",packaging+":distribution/personal/"+path)
     migrations=git("ls-tree","-r","--name-only",native,"--","services/control-plane/migrations").decode().splitlines()
-    if len(migrations)!=115 or not migrations[-1].endswith("0115_personal_job_grants.sql"):
+    if len(migrations)!=116 or not migrations[-2].endswith("0115_personal_job_grants.sql") or not migrations[-1].endswith("0126_personal_job_pairing.sql"):
         raise ValueError("Unexpected schema inventory")
     for entry in migrations:
         files["migrations/"+Path(entry).name]=blob(entry)
@@ -76,7 +76,7 @@ def main():
             raise ValueError("Unverified release executable")
         files["bin/"+name]=payload
     manifest=dict(profile="personal-macos-arm64-v1",native_source=native,packaging=packaging,
-        schema_version=115,sha256={name:sha(data) for name,data in files.items()})
+        schema_version=126,sha256={name:sha(data) for name,data in files.items()})
     files["manifest.json"]=(json.dumps(manifest,indent=2,sort_keys=True)+"\n").encode()
     with tempfile.TemporaryDirectory(dir=folder) as work:
         work=Path(work)
@@ -100,7 +100,7 @@ def main():
             raise ValueError("Conflicting archive")
         print(json.dumps(dict(archive=name,bytes=archive.stat().st_size,sha256=digest,locked=count,
             missing=missing,identical_archives=2,native_source=native,packaging=packaging,
-            migrations=len(migrations),tampered_copy_refused=True)))
+            schema_version=126,migrations=len(migrations),tampered_copy_refused=True)))
 
 
 if __name__=="__main__":

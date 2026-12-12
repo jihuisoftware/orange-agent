@@ -1,0 +1,181 @@
+//! Job-only desktop sign-in. Browser proof and the application-held key
+//! must meet in one transaction before any read permission exists.
+use super::*;
+use sqlx::Row;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Challenge {
+    grant: String,
+    verifier: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    proof: String,
+    scope: String,
+}
+
+pub(super) fn router() -> Router<Arc<UserIdentity>> {
+    Router::new()
+        .route("/api/v1/auth/desktop-job", get(begin))
+        .route(
+            "/api/v1/automation/job-pairing",
+            axum::routing::post(approve).delete(disconnect),
+        )
+}
+
+async fn begin(
+    State(identity): State<Arc<UserIdentity>>,
+    query: Result<Query<Challenge>, QueryRejection>,
+) -> Result<Response, UserApiError> {
+    let Query(request) = query.map_err(|_| AuthError::Invalid)?;
+    if !job_grants::id(&request.grant) || !orange_protocol::valid_digest(&request.verifier) {
+        return Err(AuthError::Invalid.into());
+    }
+    let flow = identity
+        .begin_login(Some((&request.grant, &request.verifier)))
+        .await?;
+    let mut response = Redirect::to(&flow.authorization_url).into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        set_cookie(USER_FLOW_COOKIE, &flow.browser_secret, 300)?,
+    );
+    Ok(response)
+}
+
+pub(super) fn instructions(id: &str, proof: &str) -> Response {
+    // Plain text avoids embedding executable markup or third-party resources.
+    let mut response=format!("Orange Agent · 个人作业只读授权\n\n配对编号 {id}\n\n请与本机桌面中的编号核对。只在发起登录的设备中输入下方配对码，三分钟内有效。\n\n{proof}\n\n确认后可以读取作业状态与费用，最长十分钟。不能下单、读取输入或结果。\n如果不是你发起的登录，请关闭此窗口，不要转发配对码。").into_response();
+    response.headers_mut().insert(
+        "content-security-policy",
+        HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'; base-uri 'none'"),
+    );
+    response
+        .headers_mut()
+        .insert("x-frame-options", HeaderValue::from_static("DENY"));
+    response
+}
+
+fn application(headers: &HeaderMap) -> Result<(&str, String), UserApiError> {
+    if headers.contains_key(header::COOKIE)
+        || headers.contains_key(header::ORIGIN)
+        || headers.contains_key("sec-fetch-site")
+        || headers.get_all(header::AUTHORIZATION).iter().count() != 1
+    {
+        return Err(AuthError::Unauthenticated.into());
+    }
+    let key = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .ok_or(AuthError::Unauthenticated)?;
+    let (id, secret) = key
+        .strip_prefix("oj1.")
+        .and_then(|v| v.split_once('.'))
+        .ok_or(AuthError::Unauthenticated)?;
+    if !job_grants::id(id) || !orange_protocol::valid_digest(secret) {
+        return Err(AuthError::Unauthenticated.into());
+    }
+    Ok((id, hash_secret(key)))
+}
+
+async fn approve(
+    State(identity): State<Arc<UserIdentity>>,
+    headers: HeaderMap,
+    body: Result<Json<Approval>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, UserApiError> {
+    let (id, verifier) = application(&headers)?;
+    let Json(approval) = body.map_err(|_| AuthError::Invalid)?;
+    if approval.scope != "jobs:read"
+        || approval.proof.len() != 32
+        || !approval
+            .proof
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    {
+        return Err(AuthError::Invalid.into());
+    }
+    let mut tx = identity.pool.begin().await?;
+    let row = sqlx::query(
+        "SELECT p.session_id,p.user_id,p.owner_id,p.expires_unix,
+            least(s.idle_expires_at,s.absolute_expires_at) AS until_unix
+        FROM personal_job_pairings p
+        JOIN user_sessions s ON s.session_id=p.session_id AND s.user_id=p.user_id
+        JOIN users u ON u.user_id=p.user_id AND u.personal_owner_id=p.owner_id
+        JOIN owners o ON o.owner_id=p.owner_id
+        WHERE p.pairing_id=$1::text::uuid AND p.verifier=$2 AND p.proof_hash=$3 AND NOT p.accepted
+            AND NOT s.revoked AND u.active AND o.state='active'
+        FOR UPDATE OF p FOR SHARE OF s,u,o",
+    )
+    .bind(id)
+    .bind(&verifier)
+    .bind(hash_secret(&approval.proof))
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AuthError::Unauthenticated)?;
+    let now = database_time(&mut tx).await?;
+    let deadline: i64 = row.try_get("expires_unix")?;
+    let expiry: i64 = row.try_get("until_unix")?;
+    if now >= deadline.min(expiry) {
+        return Err(AuthError::Unauthenticated.into());
+    }
+    let session: String = row.try_get("session_id")?;
+    let user: String = row.try_get("user_id")?;
+    let owner: String = row.try_get("owner_id")?;
+    let inserted=sqlx::query("INSERT INTO personal_job_grants(grant_id,session_id,user_id,owner_id,verifier,created_unix,expires_unix)
+        VALUES ($1::text::uuid,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING")
+        .bind(id).bind(&session).bind(&user).bind(&owner).bind(verifier).bind(now).bind(expiry.min(now+600))
+        .execute(&mut *tx).await?;
+    if inserted.rows_affected() != 1 {
+        return Err(UserApiError(StatusCode::CONFLICT, "JOB_GRANT_CONFLICT"));
+    }
+    sqlx::query("UPDATE personal_job_pairings SET accepted=true,proof_hash=NULL WHERE pairing_id=$1::text::uuid")
+        .bind(id).execute(&mut *tx).await?;
+    crate::events::append(&mut tx, &owner, id, "job_grant.registered", "jobs:read").await?;
+    if database_time(&mut tx).await? >= deadline.min(expiry) {
+        return Err(AuthError::Unauthenticated.into());
+    }
+    tx.commit().await?;
+    Ok(Json(
+        serde_json::json!({"grant_id":id,"scope":"jobs:read","expires_unix":expiry.min(now+600).to_string()}),
+    ))
+}
+
+async fn disconnect(
+    State(identity): State<Arc<UserIdentity>>,
+    headers: HeaderMap,
+) -> Result<StatusCode, UserApiError> {
+    let (id, verifier) = application(&headers)?;
+    let mut tx = identity.pool.begin().await?;
+    // Only the dedicated child login can be ended by a pairing key. Ordinary
+    // automation credentials have no matching row and cannot log anyone out.
+    let row = sqlx::query(
+        "SELECT session_id,owner_id FROM personal_job_pairings
+          WHERE pairing_id=$1::text::uuid AND verifier=$2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(verifier)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if let Some(row) = row {
+        let session: String = row.try_get("session_id")?;
+        let owner: String = row.try_get("owner_id")?;
+        let changed = sqlx::query(
+            "UPDATE user_sessions SET revoked=true WHERE session_id=$1 AND NOT revoked",
+        )
+        .bind(&session)
+        .execute(&mut *tx)
+        .await?;
+        if changed.rows_affected() == 1 {
+            crate::events::append(&mut tx, &owner, id, "job_grant.withdrawn", "jobs:read").await?;
+        }
+        sqlx::query("DELETE FROM personal_job_pairings WHERE pairing_id=$1::text::uuid")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}

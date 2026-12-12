@@ -37,6 +37,8 @@ def main():
     cli.add_argument("--environment",type=Path,default=ROOT/".local")
     cli.add_argument("--server-binary",type=Path,required=True)
     cli.add_argument("--desktop",type=Path)
+    cli.add_argument("--desktop-target",type=Path,help="Explicit desktop debug target for a private probe build")
+    cli.add_argument("--bridge",type=Path,help="Verified desktop release framework to load in Flutter")
     cli.add_argument("--previous-api",type=Path,help="Verified schema 114 executable for an isolated upgrade rehearsal")
     args=cli.parse_args()
     assert __debug__
@@ -66,13 +68,14 @@ def main():
                 SELECT '{digest(secrets.token_hex(32))}','{sid}','{legacy}','{secrets.token_hex(32)}',n,n+900,n+3600
                 FROM (SELECT floor(extract(epoch FROM now()))::bigint n)t;""")
         with listening(args.server_binary.resolve(strict=True),env,"User API") as api:
-            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="115"
+            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="126"
+            assert sql("SELECT count(*) FROM _sqlx_migrations WHERE success AND version<=115")=="115"
             if before is not None:
                 assert sql(inventory)==before
                 assert sql(f"SELECT gift FROM wallets WHERE owner_id='{owner}'")=="317"
                 assert sql(f"SELECT count(*) FROM user_sessions WHERE session_id='{sid}' AND NOT revoked")=="1"
                 assert sql("SELECT count(*) FROM personal_job_grants")=="0"
-                print("PASS 114 to 115, historical checksums, wallet and login preserved, no implicit job grant",flush=True)
+                print("PASS 114 to personal 115 and 126, historical checksums, wallet and login preserved, no implicit job grant",flush=True)
             address=urlsplit(api)
             def request(path,status,headers,method="GET",body=None):
                 connection=http.client.HTTPConnection(address.hostname,address.port,timeout=12)
@@ -164,7 +167,7 @@ def main():
             if args.desktop:
                 sys.path.insert(0,str(args.desktop.resolve()/"scripts"))
                 from personal_job_acceptance import qualify
-                qualify(api,a["job"],key,other,revoke,sql)
+                qualify(api,a["job"],key,other,revoke,sql,target=args.desktop_target,bridge=args.bridge)
             else:
                 revoke()
             request(status(a),401,auth(key))

@@ -30,6 +30,11 @@ pub struct UserIdentity {
     pub s3_sources: crate::s3_sources::Sources,
     pub pg_sources: crate::pg_view_sources::Sources,
 }
+pub(super) enum LoginOutcome {
+    Web(String),
+    Desktop { id: String, proof: String },
+}
+
 pub struct UserLoginStart {
     pub authorization_url: String,
     pub browser_secret: String,
@@ -101,10 +106,23 @@ impl UserIdentity {
         })
     }
     pub async fn start(&self) -> Result<UserLoginStart, AuthError> {
+        self.begin_login(None).await
+    }
+    pub(super) async fn begin_login(
+        &self,
+        pairing: Option<(&str, &str)>,
+    ) -> Result<UserLoginStart, AuthError> {
         let auth = self.provider.start(&self.config.required_acr)?;
         let browser = random_secret();
-        sqlx::query("INSERT INTO user_auth_flows(state_hash,browser_hash,nonce,pkce_verifier,expires_at) VALUES($1,$2,$3,$4,FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint+300)")
-            .bind(hash_secret(&auth.state)).bind(hash_secret(&browser)).bind(auth.nonce).bind(auth.verifier).execute(&self.pool).await?;
+        // Prior services only compare hash_secret(browser). A context prefix
+        // containing '/' cannot be supplied through the cookie alphabet.
+        let browser_hash = if pairing.is_some() {
+            hash_secret(&format!("desktop-job/v1/{browser}"))
+        } else {
+            hash_secret(&browser)
+        };
+        sqlx::query("INSERT INTO user_auth_flows(state_hash,browser_hash,nonce,pkce_verifier,expires_at,job_pairing_id,job_pairing_verifier) VALUES($1,$2,$3,$4,FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint+300,$5::text::uuid,$6)")
+            .bind(hash_secret(&auth.state)).bind(browser_hash).bind(auth.nonce).bind(auth.verifier).bind(pairing.map(|p|p.0)).bind(pairing.map(|p|p.1)).execute(&self.pool).await?;
         Ok(UserLoginStart {
             authorization_url: auth.authorization_url,
             browser_secret: browser,
@@ -116,11 +134,23 @@ impl UserIdentity {
         code: &str,
         browser: &str,
     ) -> Result<String, AuthError> {
+        match self.complete_login(state, code, browser, false).await? {
+            LoginOutcome::Web(token) => Ok(token),
+            LoginOutcome::Desktop { .. } => Err(AuthError::Unauthenticated),
+        }
+    }
+    pub(super) async fn complete_login(
+        &self,
+        state: &str,
+        code: &str,
+        browser: &str,
+        allow_pairing: bool,
+    ) -> Result<LoginOutcome, AuthError> {
         if state.len() > 256 || code.is_empty() || code.len() > 4096 {
             return Err(AuthError::Invalid);
         }
-        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier")
-            .bind(hash_secret(state)).bind(hash_secret(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
+        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=$3)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier")
+            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(hash_secret(&format!("desktop-job/v1/{browser}"))).bind(allow_pairing).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
         let claims = self
             .provider
             .exchange(code, flow.try_get("pkce_verifier")?, flow.try_get("nonce")?)
@@ -176,12 +206,37 @@ impl UserIdentity {
         };
         let token = random_secret();
         let session = Uuid::new_v4().to_string();
-        let absolute = claims.expires_at().min(now + 8 * 3600);
+        let pairing: Option<String> = flow.try_get("pairing")?;
+        let absolute = claims
+            .expires_at()
+            .min(now + if pairing.is_some() { 600 } else { 8 * 3600 });
         sqlx::query("INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at) VALUES($1,$2,$3,$4,$5,$6,$7)")
             .bind(hash_secret(&token)).bind(&session).bind(&user_id).bind(random_secret()).bind(auth_time).bind((now+900).min(absolute)).bind(absolute).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO user_auth_audit(event_id,user_id,session_id,event_type,occurred_at) VALUES($1,$2,$3,'session.established',$4)").bind(Uuid::new_v4().to_string()).bind(user_id).bind(session).bind(now).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO user_auth_audit(event_id,user_id,session_id,event_type,occurred_at) VALUES($1,$2,$3,'session.established',$4)").bind(Uuid::new_v4().to_string()).bind(&user_id).bind(&session).bind(now).execute(&mut *tx).await?;
+        let result = if let Some(id) = pairing {
+            // Only a new, short-lived session backs this grant. Never deliver
+            // its cookie or CSRF token to either the desktop or browser.
+            let proof = Uuid::new_v4().simple().to_string();
+            let verifier: String = flow.try_get("job_pairing_verifier")?;
+            sqlx::query("DELETE FROM personal_job_pairings WHERE pairing_id IN
+                (SELECT pairing_id FROM personal_job_pairings WHERE NOT accepted AND expires_unix<=$1
+                 ORDER BY expires_unix LIMIT 32 FOR UPDATE SKIP LOCKED)")
+                .bind(now).execute(&mut *tx).await?;
+            let inserted=sqlx::query("INSERT INTO personal_job_pairings(pairing_id,session_id,user_id,owner_id,verifier,proof_hash,expires_unix)
+                SELECT $1::text::uuid,$2,user_id,personal_owner_id,$3,$4,$5 FROM users WHERE user_id=$6
+                AND NOT EXISTS (SELECT 1 FROM personal_job_grants WHERE grant_id=$1::text::uuid)
+                ON CONFLICT DO NOTHING")
+                .bind(&id).bind(&session).bind(verifier).bind(hash_secret(&proof)).bind(absolute.min(now+180)).bind(&user_id)
+                .execute(&mut *tx).await?;
+            if inserted.rows_affected() != 1 {
+                return Err(AuthError::Invalid);
+            }
+            LoginOutcome::Desktop { id, proof }
+        } else {
+            LoginOutcome::Web(token)
+        };
         tx.commit().await?;
-        Ok(token)
+        Ok(result)
     }
     /// Resolves HTTP identity and CSRF before creating a nonserializable storage
     /// actor. Storage rechecks this session and current ACL after every object I/O.

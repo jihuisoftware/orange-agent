@@ -27,7 +27,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         )
 }
 
-fn id(value: &str) -> bool {
+pub(super) fn id(value: &str) -> bool {
     Uuid::parse_str(value).is_ok_and(|id| {
         id.get_version_num() == 4
             && id.get_variant() == uuid::Variant::RFC4122

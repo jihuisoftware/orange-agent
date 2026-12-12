@@ -37,3 +37,25 @@ GET `/api/v1/owners/{owner}/jobs/by-invocation/{invocation}`只读核对原提�
 在服务端构建 `orange-user-api`。执行 `python3.12 -B scripts/check-personal-job-grants.py --environment .local --server-binary target/debug/orange-user-api` 可验证个人授权。可选 `--previous-api` 使用已验证的 114 版二进制在临时库演练升级。可选 `--desktop` 接受准备完毕的独立桌面 checkout，使用真实回环 TLS 和专用测试进程验证异常退出与恢复。测试用户、登录会话及最初的零费用排队作业为开发夹具。此测试不运行模型。
 
 当前迁移只在个人分支上从 114 验证。已部署其他 115 或更高版本迁移的数据库不得直接套用该分支。上线前还需完成历史分支编号核对、切换权限核验和过期授权行的保留策略。不要将此开发版本作为生产升级包。
+
+## 系统浏览器登录和一次性配对
+
+个人版 126 的桌面授权入口复用既有的 OIDC 回调地址和身份验证强度。正常个人登录与配对登录在数据库中按不同的浏览器凭据摘要匹配。旧服务无法把桌面配对流程消费成普通登录。进入确认前，服务端只保存待配对的身份、一次性证明的摘要、设备挑战摘要和截至时间，不授予作业权限。
+
+1. 桌面 Rust 宿主生成短期凭据和独立的本机句柄，登录地址只带随机编号和校验摘要。系统浏览器执行 PKCE 授权并重新核对身份。桌面端无需用户名、密码、浏览器 Cookie 或 OIDC 客户端密钥。
+2. 回调以禁止缓存的纯文本展示编号和一次性配对码。请核对编号，不向其他人转发配对码。有效期不超过三分钟。在发起登录的设备上确认“只读授权”才创建读取许可。数据库锁使同一份证明只有一次成功机会，过期、取消、禁用账户或登录失效均拒绝确认。
+3. 有效期自登录回调开始，最多十分钟，并受上游身份过期时间限制。桌面确认后按服务器期限清除本机句柄。撤回只影响配对专用会话。断开时若无法确认服务端状态，界面会说明本地已清空及服务器状态未知。登录不会安装后台服务或切换真实资金账户。
+4. 迁移 126 需要个人版 115。已发布个人版 115 的文件与编号保持原样。SQLx 检查发现旧分支校验冲突时必须停用该目标库，另选独立的个人开发库。在真实分支合并前仍需要专用的迁移方案。
+
+### 独立验收
+
+`scripts/check-personal-pairing.py` 需要开发 PostgreSQL、专用本机 Keycloak 用户夹具和已安装的 Chrome。脚本在每次身份交换时创建隔离的临时环境，仅访问本机身份服务，验证返回地址和 state，再由本机测试驱动将回调交给 User API。测试不使用用户 Web 或 Admin 项目。将固定的 playwright-core 1.62.1 发行归档放在本仓库私有 `.local/login-fixture/playwright-core-1.62.1.tgz`。脚本在解包到临时目录之前验证固定 SHA-512。开发驱动使用 Node 22.23.2。
+
+```sh
+python3.12 -B scripts/check-personal-pairing.py \
+  --environment /path/to/private-development \
+  --previous-api /path/to/verified-115/bin/orange-user-api \
+  --server-binary /path/to/126/bin/orange-user-api
+```
+
+增加 `--desktop` 指向匹配的桌面源码并通过 `--bridge` 传入已编译的框架二进制，可验证 Flutter、Rust、临时回环 TLS 和服务端的完整授权交接。测试驱动负责代替系统打开浏览器和输入配对码，未覆盖人工操作或信任私有证书的配置。
