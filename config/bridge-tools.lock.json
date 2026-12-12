@@ -261,6 +261,16 @@
         "tickLocalSummary",
         "withdrawLocalSummary"
       ]
+    },
+    "personal_jobs": {
+      "classes": [
+        "PersonalJobStatus"
+      ],
+      "functions": [
+        "readPersonalJob",
+        "clearPersonalJobRead",
+        "forgetPersonalJob"
+      ]
     }
   }
 }

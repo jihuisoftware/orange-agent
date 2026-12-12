@@ -7,6 +7,7 @@ import 'editing_panel.dart';
 import 'model_controller.dart';
 import 'model_panel.dart';
 import 'personal_account_panel.dart';
+import 'personal_job_panel.dart';
 import 'personal_diagnostics.dart';
 import 'personal_navigation.dart';
 import 'memory_controller.dart';
@@ -143,7 +144,13 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
       ],
       SectionTarget(
         PersonalSection.account,
-        child: PersonalAccountPanel(handle: widget.host.handle),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PersonalAccountPanel(handle: widget.host.handle),
+            PersonalJobPanel(handle: widget.host.handle),
+          ],
+        ),
       ),
       const SizedBox(height: 16),
       SectionTarget(

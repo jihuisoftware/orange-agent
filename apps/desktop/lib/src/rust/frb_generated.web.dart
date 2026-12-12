@@ -10,6 +10,7 @@ import 'api/account.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/memory.dart';
+import 'api/personal_jobs.dart';
 import 'api/schedules.dart';
 
 import 'dart:async';
@@ -458,6 +459,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PersonalApiEndpoint dco_decode_personal_api_endpoint(dynamic raw);
+
+  @protected
+  PersonalJobStatus dco_decode_personal_job_status(dynamic raw);
 
   @protected
   RecoveryDecisionView dco_decode_recovery_decision_view(dynamic raw);
@@ -1099,6 +1103,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PersonalApiEndpoint sse_decode_personal_api_endpoint(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PersonalJobStatus sse_decode_personal_job_status(
     SseDeserializer deserializer,
   );
 
@@ -1928,6 +1937,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_personal_api_endpoint(
     PersonalApiEndpoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_personal_job_status(
+    PersonalJobStatus self,
     SseSerializer serializer,
   );
 

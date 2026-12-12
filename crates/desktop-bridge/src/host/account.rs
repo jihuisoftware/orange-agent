@@ -16,7 +16,7 @@ struct Profile {
     allow_local_development_certificate: bool,
 }
 
-fn profile() -> Result<(Url, PersonalApiEndpoint), BridgeError> {
+pub(super) fn profile() -> Result<(Url, PersonalApiEndpoint), BridgeError> {
     parse_profile(include_str!(
         "../../../../config/personal-account-origin.json"
     ))
@@ -45,7 +45,10 @@ pub(crate) fn endpoint(handle: &str) -> Result<PersonalApiEndpoint, BridgeError>
     Ok(profile()?.1)
 }
 
-fn authorization(credential: &str, prefix: &str) -> Result<header::HeaderValue, BridgeError> {
+pub(super) fn authorization(
+    credential: &str,
+    prefix: &str,
+) -> Result<header::HeaderValue, BridgeError> {
     let (id, secret) = credential
         .strip_prefix(prefix)
         .and_then(|v| v.split_once('.'))
@@ -69,7 +72,10 @@ fn authorization(credential: &str, prefix: &str) -> Result<header::HeaderValue, 
     Ok(header)
 }
 
-fn transport(pairing: Option<&str>, endpoint: &PersonalApiEndpoint) -> Result<Client, BridgeError> {
+pub(super) fn transport(
+    pairing: Option<&str>,
+    endpoint: &PersonalApiEndpoint,
+) -> Result<Client, BridgeError> {
     let mut builder = Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .https_only(true)

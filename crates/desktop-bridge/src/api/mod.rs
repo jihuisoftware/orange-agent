@@ -6,3 +6,5 @@ pub mod memory;
 pub mod knowledge;
 
 pub mod schedules;
+
+pub mod personal_jobs;

@@ -1,0 +1,7 @@
+{
+  "producer_repository": "orange-agent-server",
+  "producer_commit": "0e7fb68395139cd4f6cc4958d5b4eed6226055f1",
+  "source": "contracts/openapi/personal-job-recovery.v1.json",
+  "sha256": "40a0ae40fa6e3d08494838955c632bfa0f5c9aaa74704e71bad350c4209a78cc",
+  "snapshot": "contracts/personal-account/job-recovery.v1.json"
+}
