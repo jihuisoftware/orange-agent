@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
+import ssl
 import secrets
 import shutil
 import subprocess
@@ -62,16 +64,19 @@ def sign_in(location,fixture):
 
 
 def request(api,method,path,headers=None,body=None):
-    endpoint=urlsplit(api)
-    assert endpoint.hostname=="127.0.0.1" and path.startswith("/api/v1/")
-    connection=http.client.HTTPConnection(endpoint.hostname,endpoint.port,timeout=15)
+    if isinstance(api,ssl.SSLContext):
+        connection=http.client.HTTPSConnection("127.0.0.1",43122,context=api,timeout=15)
+    else:
+        endpoint=urlsplit(api)
+        assert endpoint.hostname=="127.0.0.1" and path.startswith("/api/v1/")
+        connection=http.client.HTTPConnection(endpoint.hostname,endpoint.port,timeout=15)
     try:
         hdr=dict(headers or {})
         if body is not None:hdr["Content-Type"]="application/json"
         connection.request(method,path,None if body is None else json.dumps(body),hdr)
         r=connection.getresponse()
         reply=r.read(65537)
-        assert r.getheader("Cache-Control")=="no-store"
+        assert r.headers.get_all("Cache-Control") and set(r.headers.get_all("Cache-Control"))=={"no-store"}
         return r.status,r.headers,reply
     finally:
         connection.close()
@@ -92,6 +97,7 @@ def login(api,path,account,check_flow=False,sql=None):
     callback=sign_in(h["Location"],account)
     if check_flow:
         assert request(api,"GET",callback)[0]==401
+    if isinstance(api,ssl.SSLContext):flow="unused=ignored; "+flow+"; ignored=another"
     status,headers,raw=request(api,"GET",callback,{"Cookie":flow})
     assert status==200 and headers["Content-Type"].startswith("text/plain"),status
     assert len(headers.get_all("Set-Cookie"))==1 and headers["Set-Cookie"].startswith("__Host-orange-user-flow=;")
@@ -181,6 +187,34 @@ def test_api(api,sql,account):
     print("PASS desktop flow separated from ordinary personal login; cookie alone cannot query a job grant",flush=True)
 
 
+def test_tls_ingress(api,account,tool,desktop):
+    ingress=runpy.run_path(str(tool))
+    with tempfile.TemporaryDirectory(prefix="orange-login-gateway-") as scratch:
+        tls=Path(scratch)/"tls"
+        subprocess.run([sys.executable,"-B",desktop/"scripts/prepare-personal-account-dev-tls.py","--output",tls],check=True)
+        ctx=ssl.create_default_context(cafile=str(tls/"ca.pem"))
+        for port in (80,43122,65536):
+            try:ingress["settings"](tls,port)
+            except ValueError:pass
+            else:raise AssertionError("Invalid target accepted")
+        with ingress["running"](tls,urlsplit(api).port) as listener:
+            for path in ("/","/metrics","/api/v1/session","/api/v1/auth/start","/api/v1/account/api-keys",
+                         "/api/v1/automation/job-recovery/owners/one/jobs/two/result"):
+                assert request(ctx,"GET",path)[0]==404,path
+            assert request(ctx,"POST",WHO)[0]==405
+            assert request(ctx,"GET",WHO,{"Host":"other.invalid"})[0]==421
+            gid,token,path=challenge()
+            proof=login(ctx,path,account)
+            auth={"Authorization":"Bearer "+token}
+            assert request(ctx,"GET",WHO,auth)[0]==401
+            assert request(ctx,"POST",PAIR,auth,dict(proof=proof,scope="jobs:read"))[0]==200
+            assert request(ctx,"GET",WHO,auth)[0]==200
+            assert request(ctx,"DELETE",PAIR,auth)[0]==204
+            assert request(ctx,"GET",WHO,auth)[0]==401
+            assert listener.poll() is None
+    print("PASS local HTTPS ingress, TLS login handoff and precisely scoped personal routes",flush=True)
+
+
 def main():
     cli=argparse.ArgumentParser()
     cli.add_argument("--environment",type=Path,required=True)
@@ -188,6 +222,7 @@ def main():
     cli.add_argument("--previous-api",type=Path)
     cli.add_argument("--desktop",type=Path)
     cli.add_argument("--bridge",type=Path)
+    cli.add_argument("--ingress",type=Path)
     args=cli.parse_args()
     private=args.environment.resolve(strict=True)
     cfg=private/"identity/user-config.json"
@@ -217,6 +252,8 @@ def main():
             if args.previous_api:
                 assert before==sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE version<=115 ORDER BY version")
             test_api(api,sql,account)
+            if args.ingress:
+                test_tls_ingress(api,account,args.ingress,args.desktop)
             if args.desktop:
                 sys.path.insert(0,str(args.desktop.resolve(strict=True)/"scripts"))
                 from job_login_acceptance import qualify

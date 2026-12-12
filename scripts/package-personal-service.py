@@ -48,7 +48,7 @@ def main():
     files["personal-key.py"]=blob("distribution/platform/personal-key.py")
     for name in ("user-oidc.example.json","worker-gateway.example.json"):
         files["config/"+name]=blob("distribution/platform/config/"+name)
-    for path in ("README.md","verify.py"):
+    for path in ("README.md","verify.py","job-ingress.py"):
         files[path]=git("show",packaging+":distribution/personal/"+path)
     migrations=git("ls-tree","-r","--name-only",native,"--","services/control-plane/migrations").decode().splitlines()
     if len(migrations)!=116 or not migrations[-2].endswith("0115_personal_job_grants.sql") or not migrations[-1].endswith("0126_personal_job_pairing.sql"):

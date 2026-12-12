@@ -18,6 +18,16 @@ bin/orange-user-api
 
 5. 有供给任务时，先按 `config/worker-gateway.example.json` 准备独立的 mTLS 配置，设置 `ORANGE_WORKER_GATEWAY_BIND` 和 `ORANGE_WORKER_GATEWAY_CONFIG` 后启动 `bin/orange-worker-gateway`。Worker 主机需要经过登记、授权和模型校验，用 `bin/orange-worker /absolute/path/to/private-worker.json` 启动。不要在同一端口重复运行两个网关。当前归档不包含设备凭据、用户数据或模型权重。
 
+## 本机桌面 HTTPS 入口
+
+开发包内提供 macOS 专用的前台转发程序。使用普通账户运行，保持 User API 只监听 127.0.0.1。在包外的私有目录中提供证书 `cert.pem` 和私钥 `key.pem`，目录权限为 0700、私钥权限为 0600。证书需覆盖 127.0.0.1，使用前请确认系统浏览器及桌面客户端信任签发者。不要关闭证书验证。启动命令如下。
+
+```sh
+python3.12 -I job-ingress.py --tls /absolute/path/to/private-tls --api-port 43123
+```
+
+程序使用系统 Apache，在 `https://127.0.0.1:43122` 开放桌面配对、登录回调、作业和账户只读查询。只允许配对接口接受 POST 和 DELETE。个人登录 origin 与 OIDC 回调地址须与此入口一致。进程使用临时配置，不修改系统 Apache 配置或信任库。停止时按 Ctrl+C。若该端口已由其他服务占用，请先核对部署，不要并行启动第二个入口。仅用于本机开发，不能用于公开部署。
+
 ## 桌面登录与作业恢复
 
 可在桌面“个人账户”里展开“恢复个人远程作业”，选择“登录并配对桌面端”。系统浏览器需要信任部署提供的 HTTPS 地址。完成登录后，核对浏览器和桌面端的配对编号，仅在发起请求的设备上粘贴三分钟内有效的配对码并确认。服务端只授权本人作业状态和费用查询，最长十分钟。断开授权后重新登录才可继续查询。授权不会给桌面端签发用户登录 Cookie。
