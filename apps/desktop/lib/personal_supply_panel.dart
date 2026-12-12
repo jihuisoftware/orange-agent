@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'local_worker_check.dart';
 import 'personal_identity.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
@@ -457,6 +458,8 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_expanded && _login == null)
+          LocalWorkerCheck(key: ValueKey(widget.handle)),
         if (_endpoint case final endpoint?) ...[
           Text('供给服务 · ${endpoint.origin}'),
           const Text('查看本人已登记的设备。接单通道就绪仅表示调度条件满足，模型、硬件和实际容量仍需单独核验。'),

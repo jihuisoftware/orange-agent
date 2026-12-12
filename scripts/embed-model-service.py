@@ -39,6 +39,7 @@ def record_build_output(model_manifest):
         if len(old) > 65536 or json.loads(old).get('schema') != 'orange-model-embed-v1':
             raise SystemExit('Unknown model embedding marker refused')
     value = {'schema': 'orange-model-embed-v1', 'configuration': configuration,
+             'personal_worker': json.loads((ROOT/'config/personal-worker.lock.json').read_bytes()),
              'personal_api_origin': json.loads((ROOT/'config/personal-account-origin.json').read_bytes())['user_api_origin'],
              'runtime_commit': current_runtime()['origin_commit'],
              'model_manifest_sha256': digest(target / 'manifest.json') if model_manifest else None,

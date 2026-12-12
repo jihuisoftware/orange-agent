@@ -142,6 +142,9 @@ void main() {
         await ready(field('supply-read'));
         expect(find.text('个人供给设备').hitTestable(), findsOneWidget);
         expect(field('supply-manage'), findsOneWidget);
+        expect(field('inspect-local-worker'), findsOneWidget);
+        expect(field('local-worker-pid'), findsNothing);
+        expect(find.textContaining('所选文件与 Worker 开发版'), findsNothing);
         expect(field('supply-proof'), findsNothing);
         await choose('provider', 'earnings');
         expect(

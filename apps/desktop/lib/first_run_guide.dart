@@ -269,7 +269,7 @@ class FirstRunGuideState extends State<FirstRunGuide> {
         ],
       ),
       _Path.provider => (
-        '供给状态未知。提供算力需要单独登记设备、核对资源并启动 Worker。接单可能占用处理器、内存和网络。\n打开指南不会启用或停止供给。设备面板可单独授权查看状态或管理接单。查看收益需要收益只读密钥。',
+        '供给状态未知。提供算力需要单独登记设备、核对资源并启动 Worker。接单可能占用处理器、内存和网络。\n打开指南不会启用或停止供给。设备面板可离线核验本机程序，也可单独登录查看设备或管理接单。查看收益需要收益只读密钥。',
         [
           _action(GuideTarget.supply, '查看供给设备', primary: true),
           _action(GuideTarget.earnings, '查看供给收益'),

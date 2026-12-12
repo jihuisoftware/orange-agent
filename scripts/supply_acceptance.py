@@ -11,11 +11,14 @@ import uuid
 from environment import APP, tool_environment
 
 
-def qualify(sql, login, tls, bridge, user, owner):
+def qualify(sql, login, tls, bridge, user, owner, *, live=None):
     env, tools = tool_environment()
     env.update(CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="1", CARGO_INCREMENTAL="0",
                CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0",
                ORANGE_PAIR_LIBRARY=str(bridge.resolve(strict=True)))
+    if live is not None:
+        env.update(live.inspection_environment())
+    actions = "pause,resume,drain,resume" if live is not None else "pause,resume"
     with tempfile.TemporaryDirectory(prefix="orange-device-") as private, tempfile.TemporaryFile() as log:
         tmp = Path(private).resolve()
         (tmp / "host").mkdir(mode=0o700)
@@ -47,20 +50,30 @@ def qualify(sql, login, tls, bridge, user, owner):
                     assert sql(f"SELECT user_id,owner_id,desktop_scope FROM personal_job_pairings "
                                f"WHERE pairing_id='{grant}' AND NOT accepted") == f"{user}|{owner}|{scope}"
                     assert sql(active) == "0" and not sql(changes)
-                    # Inject a current heartbeat for the test device only.
-                    sql("UPDATE worker_sessions SET last_seen_at=clock_timestamp(),"
-                        "expires_at=clock_timestamp()+interval '45 seconds' WHERE node_id='desktop-device'")
+                    if live is None:
+                        sql("UPDATE worker_sessions SET last_seen_at=clock_timestamp(),"
+                            "expires_at=clock_timestamp()+interval '45 seconds' WHERE node_id='desktop-device'")
+                    else:
+                        live.assert_connected()
                     pending = tmp / "input.pending"
                     pending.touch(mode=0o600)
                     pending.write_text(json.dumps(dict(proof=code, grant=grant)))
                     pending.replace(tmp / "input.json")
                 if (tmp / "heartbeat").exists():
-                    assert sql(changes) == "pause"
+                    assert live is None and sql(changes) == "pause"
                     assert sql(active) == "1"
                     (tmp / "heartbeat").unlink()
                     sql("UPDATE worker_sessions SET last_seen_at=clock_timestamp(),"
                         "expires_at=clock_timestamp()+interval '45 seconds' WHERE node_id='desktop-device'")
-                if len(codes) == 2 and not (tmp / "revoked").exists() and sql(changes) == "pause,resume":
+                if live is not None and (tmp / "stop-worker").exists():
+                    assert sql(changes) == "pause,resume,drain"
+                    (tmp / "stop-worker").unlink()
+                    live.stop()
+                if live is not None and (tmp / "restart-worker").exists():
+                    assert sql(changes) == "pause,resume,drain"
+                    (tmp / "restart-worker").unlink()
+                    live.restart()
+                if len(codes) == 2 and not (tmp / "revoked").exists() and sql(changes) == actions:
                     if sql(active) == "0":
                         (tmp / "revoked").touch()
                 if time.monotonic() > end:
@@ -72,9 +85,9 @@ def qualify(sql, login, tls, bridge, user, owner):
                 report = report.replace(code, "[redacted]")
             print(re.sub(r"o[jsc]1\.[a-f0-9.-]+", "[redacted]", report), flush=True)
             assert child.returncode == 0 and "+1: All tests passed!" in report
-            assert len(codes) == 2 and sql(changes) == "pause,resume"
+            assert len(codes) == 2 and sql(changes) == actions
             assert sql(active) == "0" and sql("SELECT count(*) FROM job_settlements") == "0"
-            assert sql("SELECT mode,revision FROM personal_supply_policy WHERE node_id='desktop-device'") == "enabled|2"
+            assert sql("SELECT mode,revision FROM personal_supply_policy WHERE node_id='desktop-device'") == ("enabled|4" if live is not None else "enabled|2")
             for record in (tmp / "host").rglob("*.sqlite*"):
                 content = record.read_bytes()
                 assert all(code.encode() not in content for code in codes)
@@ -83,4 +96,8 @@ def qualify(sql, login, tls, bridge, user, owner):
             if child.poll() is None:
                 child.terminate()
                 child.wait(timeout=15)
+    if live is not None:
+        live.assert_connected()
+        print("PASS Flutter and native verifier, real mTLS Worker heartbeats, pause, resume, drain across process exit, reconnect, explicit resume and revocation", flush=True)
+        return
     print("PASS Flutter + native bridge + HTTPS + OIDC + PostgreSQL, separate scopes, pages, cancel, pause, heartbeat fixture, resume and disconnect", flush=True)

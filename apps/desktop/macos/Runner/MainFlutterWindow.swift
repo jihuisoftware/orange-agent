@@ -71,6 +71,48 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     platformChannel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
+      if call.method == "inspectLocalWorker" {
+        guard !self.pickerActive, self.attachedSheet == nil else {
+          result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))
+          return
+        }
+        guard let input = call.arguments as? String,
+              input.isEmpty || WorkerInspection.parsePID(input) != nil else {
+          result(FlutterError(code: "INVALID_WORKER_PID", message: nil, details: nil))
+          return
+        }
+        guard let pin = WorkerInspection.bundledPin() else {
+          result(["state": "invalidPin"])
+          return
+        }
+        let pid = WorkerInspection.parsePID(input)
+        let panel = NSOpenPanel()
+        panel.resolvesAliases = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.prompt = "核验程序"
+        panel.message = "请选择个人服务包中的 bin/orange-worker。仅检查文件，不读取配置或启动进程。"
+        self.pickerActive = true
+        panel.beginSheetModal(for: self) { response in
+          guard response == .OK, let url = panel.url else {
+            self.pickerActive = false
+            result(nil)
+            return
+          }
+          DispatchQueue.global(qos: .userInitiated).async {
+            let scoped = url.startAccessingSecurityScopedResource()
+            let report = WorkerInspection.inspect(url, pin: pin, pid: pid)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            DispatchQueue.main.async {
+              self.pickerActive = false
+              result(report)
+            }
+          }
+        }
+        return
+      }
       if call.method == "openPersonalJobLogin" {
         guard let supplied = call.arguments as? String,
               let marker = Bundle.main.url(forResource: "orange-model-embed", withExtension: "json"),

@@ -13,6 +13,7 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final tmp = Directory(Platform.environment['ORANGE_PAIR_WORK']!);
+  final live = Platform.environment['ORANGE_TEST_WORKER_PID'];
   late host.HostView session;
   setUpAll(() async {
     await RustLib.init(
@@ -39,6 +40,19 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
+        if (live != null && call.method == 'inspectLocalWorker') {
+          expect(call.arguments, live);
+          final probe = Process.runSync(
+            Platform.environment['ORANGE_TEST_FILE_INSPECTOR']!,
+            [
+              Platform.environment['ORANGE_TEST_WORKER_LOCK']!,
+              Platform.environment['ORANGE_TEST_WORKER_FILE']!,
+              live,
+            ],
+          );
+          expect(probe.exitCode, 0);
+          return jsonDecode(probe.stdout as String);
+        }
         expect(call.method, 'openPersonalJobLogin');
         final launch = call.arguments as String;
         expect(RegExp(r'o[jsc]1\.').hasMatch(launch), isFalse);
@@ -82,6 +96,14 @@ void main() {
       await tap('个人供给设备');
       await wait(field('supply-ca'));
       await tester.pumpAndSettle();
+      if (live != null) {
+        await tap('同时核验进程');
+        await tester.enterText(field('local-worker-pid'), live);
+        await tester.pump();
+        await tap('选择并核验程序');
+        await wait(find.textContaining('指定进程的签名与所选文件均匹配'));
+        expect(find.textContaining('desktop-device'), findsNothing);
+      }
       Future<void> pair(bool manage) async {
         await tester.enterText(
           field('supply-ca'),
@@ -123,7 +145,12 @@ void main() {
         await tap(manage ? '确认设备管理授权' : '确认设备只读授权');
         await wait(field('policy-desktop-device'));
         expect(find.text('desktop-device · us'), findsOneWidget);
-        expect(find.textContaining('占用未知'), findsOneWidget);
+        if (live == null) {
+          expect(find.textContaining('占用未知'), findsOneWidget);
+        } else {
+          expect(find.text('已上线 · 连接有效 · 无待处理派单'), findsOneWidget);
+          expect(find.textContaining('指定进程的签名'), findsNothing);
+        }
         expect(find.textContaining('hidden'), findsNothing);
         expect(find.textContaining('wrong-environment'), findsNothing);
         expect(find.text('允许接单 · 接单通道就绪'), findsOneWidget);
@@ -131,12 +158,16 @@ void main() {
 
       await pair(false);
       expect(find.text('暂停接单'), findsNothing);
-      await tap('下一页设备');
-      await wait(find.text('回到设备首页'));
-      await wait(find.text('z-9 · us'));
-      expect(field('policy-desktop-device'), findsNothing);
-      await tap('回到设备首页');
-      await wait(field('policy-desktop-device'));
+      if (live == null) {
+        await tap('下一页设备');
+        await wait(find.text('回到设备首页'));
+        await wait(find.text('z-9 · us'));
+        expect(field('policy-desktop-device'), findsNothing);
+        await tap('回到设备首页');
+        await wait(field('policy-desktop-device'));
+      } else {
+        expect(find.text('下一页设备'), findsNothing);
+      }
       await tap('断开设备授权');
       await wait(field('supply-manage'));
       await pair(true);
@@ -153,12 +184,30 @@ void main() {
       await choose('pause');
       await tap('确认暂停接单');
       await wait(find.text('已暂停接单 · 接单通道未就绪'));
-      expect(field('supply-resume-desktop-device'), findsNothing);
-      File('${tmp.path}/heartbeat').createSync();
+      if (live == null) {
+        expect(field('supply-resume-desktop-device'), findsNothing);
+        File('${tmp.path}/heartbeat').createSync();
+      }
       await wait(field('supply-resume-desktop-device'));
       await choose('resume');
       await tap('确认恢复接单');
       await wait(find.text('允许接单 · 接单通道就绪'));
+      if (live != null) {
+        await choose('drain');
+        await tap('确认排空任务');
+        await wait(find.text('已要求排空 · 接单通道未就绪'));
+        File('${tmp.path}/stop-worker').createSync();
+        await wait(find.textContaining('离线 · '));
+        expect(field('supply-resume-desktop-device'), findsNothing);
+        expect(find.text('已要求排空 · 接单通道未就绪'), findsOneWidget);
+        File('${tmp.path}/restart-worker').createSync();
+        await wait(field('supply-resume-desktop-device'));
+        expect(find.text('已上线 · 连接有效 · 无待处理派单'), findsOneWidget);
+        expect(find.text('已要求排空 · 接单通道未就绪'), findsOneWidget);
+        await choose('resume');
+        await tap('确认恢复接单');
+        await wait(find.text('允许接单 · 接单通道就绪'));
+      }
       await tap('断开设备授权');
       await wait(field('supply-read'));
       expect(find.textContaining('desktop-device'), findsNothing);
@@ -174,6 +223,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     timeout: const Timeout(Duration(minutes: 4)),
   );
 }

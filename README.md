@@ -37,3 +37,11 @@ Rust Host及生成的FRB接口另已实现Run创建/查看/批准/推进/取消�
 设备页每五秒刷新，按账户分别核对节点、连接、调度策略和任务占用。设备的“接单通道就绪”不保证某个模型可用。占用未知时不允许恢复接单。暂停和排空都阻止新派单，允许已获准任务继续。接到新的有效心跳且任务结束后可手动恢复。收到不确定响应时仅重新读取状态。断开授权、收起面板或切到后台会清除查询结果，不会停止设备上独立运行的 Worker。
 
 [接口快照](contracts/personal-account/supply.v1.json) 由 [版本锁](config/personal-supply-api.lock.json) 固定。执行 `python3 scripts/verify-personal-supply-contract.py` 离线验证快照。可选参数 `--server-repo` 用于核对指定 Git 仓库内的固定提交。构建不依赖相邻仓库。控件回归和本机临时服务联测分别见 `apps/desktop/test/personal_supply_test.dart` 和 `apps/desktop/acceptance/personal_supply_test.dart`。
+
+### 在 macOS 核对本机 Worker
+
+从“个人供给设备”进入“本机 Worker”，选择“选择并核验程序”，在已解压的个人服务包中选择 `bin/orange-worker`。此操作无需登录。程序参考[固定版本](config/personal-worker.lock.json)检查文件类型、权限、字节数及 SHA-256，拒绝链接和检查期间被替换的文件。文件位置由系统选择窗口提供，不会发送给服务端。选择操作不会读取设备的私钥或配置，也不会启动或停止进程。
+
+若已手动启动 Worker，可在选择文件前点击“同时核验进程”，填写该进程的 PID。桌面只向系统查询该 PID，核对签名和文件身份。文件副本、进程已退出、签名不符或系统拒绝查询时均无法确认匹配。核验结果只代表检查时的状态，最多显示一分钟，切到后台或收起面板即清除。某个 Worker 进程存在不保证它已完成登记、连接、模型准入或 GPU 回收。
+
+本地开发服务包固定为 macOS ARM64 的提交 `aa67e920120112b125234759b5166e1f8ba01eaf`。更新时要先复核独立双构建的 Worker 摘要与服务压缩包，再更新版本记录、重跑 `python3.12 scripts/check-worker-inspection.py --archive <服务包>` 并重新构建桌面。客户端构建只使用已提交的版本记录。该检查不提供公信签名或公证。
