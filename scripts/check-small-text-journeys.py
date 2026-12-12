@@ -53,6 +53,7 @@ def main():
             assert record["settlements"]==record["foreign_cursors_denied"]==record["original_inputs_deleted"]==record["derivative_reads_denied"]==2
             assert len(record["charges"])==len(record["pending_income"])==2 and min(record["charges"]+record["pending_income"])>0
             assert record["remaining_holds"]==0
+            assert result.stdout.count("PERSONAL_JOB_RESTORED reads=2 denied_revoked=2 denied_foreign=2 jobs=1 settlements=1")==2
         else:
             assert "two_text_orders_bind_same_people_to_six_product_journeys" in result.stdout and "test result: ok. 1 passed; 0 failed" in result.stdout
             rows=[json.loads(line.partition("text_journey_receipt ")[2]) for line in result.stdout.splitlines() if "text_journey_receipt {" in line]

@@ -10,6 +10,9 @@ mod browser_cases;
 mod cancel_real;
 #[path = "cleanup_real.rs"]
 mod cleanup_real;
+#[cfg(feature = "text-journey-tests")]
+#[path = "personal_reconnect.rs"]
+mod personal_reconnect;
 #[path = "provider_floors.rs"]
 mod provider_floors;
 struct Case {
@@ -1415,6 +1418,19 @@ async fn run_native_priced_case(
         .expect("job");
     assert_eq!(result.settlement_state, "settled");
     assert!(result.charge.expect("charge").0.units() > 0);
+    #[cfg(feature = "text-journey-tests")]
+    if std::env::var_os("ORANGE_PERSONAL_COMPUTE_TEST").is_some() {
+        personal_reconnect::verify(
+            c.f.d.store.pool(),
+            http,
+            &c.f.user,
+            &c.f.owner,
+            &c.f.d.user,
+            &job,
+            &result,
+        )
+        .await;
+    }
     let view: orange_protocol::artifacts::ArtifactView = client
         .get(format!("{base}/jobs/{}/result", job.job_id))
         .headers(headers.clone())
