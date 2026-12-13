@@ -300,6 +300,28 @@
         "updateSupplyFloor",
         "updateSupplyWindow"
       ]
+    },
+    "personal_order": {
+      "classes": [
+        "OrderBudget",
+        "OrderContext",
+        "OrderDraft",
+        "OrderModel",
+        "OrderQuote",
+        "OrderReceipt",
+        "OrderReference"
+      ],
+      "functions": [
+        "beginOrderLogin",
+        "confirmOrderLogin",
+        "disconnectOrderLogin",
+        "readOrderContext",
+        "listOrderModels",
+        "prepareTextOrder",
+        "submitTextOrder",
+        "recoverTextOrder",
+        "discardTextQuote"
+      ]
     }
   }
 }

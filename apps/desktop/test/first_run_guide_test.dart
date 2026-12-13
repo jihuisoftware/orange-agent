@@ -122,7 +122,8 @@ void main() {
           expect(key('guide-models'), findsOneWidget);
         } else if (id == 'remote') {
           expect(find.textContaining('WSL'), findsNothing);
-          expect(find.textContaining('暂不支持在桌面新建远程订单'), findsOneWidget);
+          expect(find.textContaining('先确认上传文本，再确认费用和下单'), findsOneWidget);
+          expect(key('guide-orders'), findsOneWidget);
           expect(key('guide-models'), findsNothing);
         } else {
           expect(find.textContaining('供给状态未知'), findsOneWidget);
@@ -190,7 +191,7 @@ void main() {
       expect(paths, [GuideTarget.workspace]);
     },
   );
-  testWidgets('a narrow desktop with large text can reach all eight actions', (
+  testWidgets('a narrow desktop with large text can reach all nine actions', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(350, 450));
@@ -198,7 +199,7 @@ void main() {
     await tester.pumpWidget(guide(scale: 1.75));
     const destinations = {
       'local': ['models', 'workspace', 'task'],
-      'remote': ['jobs', 'wallet', 'budgets'],
+      'remote': ['orders', 'jobs', 'wallet', 'budgets'],
       'provider': ['earnings', 'supply'],
     };
     for (final page in destinations.entries) {

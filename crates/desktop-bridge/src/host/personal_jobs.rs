@@ -51,7 +51,7 @@ struct Entry {
     job: String,
     bookmark: JobBookmark,
 }
-fn open(root: &Path) -> Result<Connection> {
+pub(super) fn open(root: &Path) -> Result<Connection> {
     let file = root.join("personal-jobs.sqlite");
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let path = root.join(format!("personal-jobs.sqlite{suffix}"));
@@ -371,6 +371,7 @@ pub(crate) enum Purpose {
     Interrupt,
     Settings,
     Statement,
+    Order,
 }
 impl Purpose {
     pub(super) fn scope(self) -> &'static str {
@@ -381,6 +382,7 @@ impl Purpose {
             Self::Interrupt => "supply:interrupt",
             Self::Settings => "supply:settings",
             Self::Statement => "supply:statement",
+            Self::Order => "text:order",
         }
     }
     fn prefix(self) -> &'static str {
@@ -391,6 +393,7 @@ impl Purpose {
             Self::Interrupt => "oi1.",
             Self::Settings => "ow1.",
             Self::Statement => "oh1.",
+            Self::Order => "ot1.",
         }
     }
     fn route(self) -> &'static str {
@@ -401,11 +404,14 @@ impl Purpose {
             Self::Interrupt => "supply-interrupt",
             Self::Settings => "supply-settings",
             Self::Statement => "supply-statement",
+            Self::Order => "text-order",
         }
     }
     fn slot(self, host: &mut super::Host) -> &mut Option<Pairing> {
         if self == Self::Job {
             &mut host.job_login
+        } else if self == Self::Order {
+            &mut host.order_login
         } else {
             &mut host.supply_login
         }
@@ -473,7 +479,9 @@ pub(crate) async fn begin(
         {
             return Err(failure("JOB_LOGIN_ACTIVE"));
         }
-        if purpose == Purpose::Job {
+        if purpose == Purpose::Order {
+            host.order_state = Default::default();
+        } else if purpose == Purpose::Job {
             host.job_read = None;
         }
         *purpose.slot(host) = Some(pairing);
@@ -608,7 +616,9 @@ pub(crate) async fn confirm(
             .ok_or_else(changed)?;
         pair.confirming = false;
         pair.active = success;
-        if purpose == Purpose::Job {
+        if purpose == Purpose::Order {
+            host.order_state = Default::default();
+        } else if purpose == Purpose::Job {
             host.job_read = None;
         }
         Ok(())
@@ -631,7 +641,9 @@ pub(crate) async fn disconnect(purpose: Purpose, handle: String, reference: Stri
         {
             return Err(changed());
         }
-        if purpose == Purpose::Job {
+        if purpose == Purpose::Order {
+            host.order_state = Default::default();
+        } else if purpose == Purpose::Job {
             host.job_read = None;
         }
         purpose.slot(host).take().ok_or_else(changed)
@@ -662,4 +674,20 @@ pub(super) async fn supply_access(
         Ok((p.client.clone(), p.header.clone(), p.purpose))
     })
     .await
+}
+
+pub(super) fn order_session(
+    host: &super::Host,
+    reference: &str,
+) -> Result<(Client, header::HeaderValue, String)> {
+    let pair = host
+        .order_login
+        .as_ref()
+        .filter(|p| p.purpose == Purpose::Order && p.active && p.reference == reference)
+        .ok_or_else(|| failure("ORDER_SESSION_CHANGED"))?;
+    Ok((
+        pair.client.clone(),
+        pair.header.clone(),
+        pair.service.clone(),
+    ))
 }

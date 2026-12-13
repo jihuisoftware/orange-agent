@@ -49,6 +49,7 @@ enum GuideTarget {
   models,
   workspace,
   task,
+  orders,
   jobs,
   wallet,
   budgets,
@@ -67,7 +68,7 @@ enum LocalModelState {
 
 enum _Path {
   local(Icons.laptop_mac_outlined, '在本机工作', '用本地模型处理文件，无需登录'),
-  remote(Icons.cloud_outlined, '使用远程算力', '恢复已有作业，核对费用和个人预算'),
+  remote(Icons.cloud_outlined, '使用远程算力', '新建个人文本任务，恢复作业并核对费用'),
   provider(Icons.dns_outlined, '提供本机算力', '查看设备状态、接单策略与收益');
 
   const _Path(this.icon, this.title, this.subtitle);
@@ -261,9 +262,10 @@ class FirstRunGuideState extends State<FirstRunGuide> {
         ],
       ),
       _Path.remote => (
-        '查询远程作业无需安装本地模型或供给组件。登录配对后，可按原作业编号查看执行状态和费用。钱包与预算需各自的只读密钥。\n此版本暂不支持在桌面新建远程订单。查询不会上传本机文件或再次扣费。',
+        '查询远程作业无需安装本地模型或供给组件。登录配对后，可按原作业编号查看执行状态和费用。钱包与预算需各自的只读密钥。\n新建远程订单需独立授权。先确认上传文本，再确认费用和下单。查询不会上传本机文件或再次扣费。',
         [
-          _action(GuideTarget.jobs, '恢复远程作业', primary: true),
+          _action(GuideTarget.orders, '新建远程文本任务', primary: true),
+          _action(GuideTarget.jobs, '恢复远程作业'),
           _action(GuideTarget.wallet, '查看钱包'),
           _action(GuideTarget.budgets, '核对预算'),
         ],

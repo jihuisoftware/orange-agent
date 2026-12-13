@@ -4,6 +4,7 @@ import 'personal_account_panel.dart';
 import 'personal_job_panel.dart';
 
 import 'personal_supply_panel.dart';
+import 'personal_order_panel.dart';
 
 /// Independent readers keep their credentials separate. Never show one
 /// person's job charges next to another person's balance.
@@ -17,10 +18,12 @@ class PersonalAccountArea extends StatefulWidget {
 class PersonalAccountAreaState extends State<PersonalAccountArea> {
   final _funds = GlobalKey<PersonalAccountPanelState>();
   final _supply = GlobalKey<PersonalSupplyPanelState>();
+  final _orders = GlobalKey<PersonalOrderPanelState>();
   final _jobs = GlobalKey<PersonalJobPanelState>();
 
   void openScope(PersonalReadScope scope) =>
       _funds.currentState?.openScope(scope);
+  void showOrder() => _orders.currentState?.showOrder();
   void showSupply() => _supply.currentState?.showSupply();
   void showRecovery() => _jobs.currentState?.showRecovery();
 
@@ -33,13 +36,23 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         showStatement: showSupply,
         handle: widget.handle,
         otherIdentity: () =>
+            _orders.currentState?.visibleIdentity ??
             _jobs.currentState?.visibleIdentity ??
+            _supply.currentState?.visibleIdentity,
+      ),
+      PersonalOrderPanel(
+        key: _orders,
+        handle: widget.handle,
+        otherIdentity: () =>
+            _jobs.currentState?.visibleIdentity ??
+            _funds.currentState?.visibleIdentity ??
             _supply.currentState?.visibleIdentity,
       ),
       PersonalJobPanel(
         key: _jobs,
         handle: widget.handle,
         otherIdentity: () =>
+            _orders.currentState?.visibleIdentity ??
             _funds.currentState?.visibleIdentity ??
             _supply.currentState?.visibleIdentity,
       ),
@@ -47,6 +60,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _supply,
         handle: widget.handle,
         otherIdentity: () =>
+            _orders.currentState?.visibleIdentity ??
             _jobs.currentState?.visibleIdentity ??
             _funds.currentState?.visibleIdentity,
       ),

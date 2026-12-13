@@ -144,6 +144,8 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         PersonalNavigation.jumpTo(context, PersonalSection.workspace);
       case GuideTarget.task:
         PersonalNavigation.jumpTo(context, PersonalSection.task);
+      case GuideTarget.orders:
+        accountPanel.currentState?.showOrder();
       case GuideTarget.jobs:
         accountPanel.currentState?.showRecovery();
       case GuideTarget.wallet:

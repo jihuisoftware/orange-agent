@@ -22,6 +22,7 @@ mod export_retirement;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
 pub(crate) mod personal_jobs;
+pub(crate) mod personal_order;
 pub(crate) mod personal_supply;
 #[cfg(target_vendor = "apple")]
 pub(crate) use export_restoration::*;
@@ -127,6 +128,8 @@ struct Host {
     job_read: Option<Uuid>,
     job_login: Option<personal_jobs::Pairing>,
     supply_login: Option<personal_jobs::Pairing>,
+    order_login: Option<personal_jobs::Pairing>,
+    order_state: personal_order::State,
     grants: std::collections::HashMap<String, workspace::WorkspaceGrant>,
     access_tokens: std::collections::HashMap<String, String>,
     knowledge: std::collections::HashMap<String, knowledge::Session>,
@@ -235,6 +238,8 @@ impl HostRegistry {
             job_read: None,
             job_login: None,
             supply_login: None,
+            order_login: None,
+            order_state: personal_order::State::default(),
             grants: std::collections::HashMap::new(),
             knowledge: std::collections::HashMap::new(),
             closed_knowledge: std::collections::HashSet::new(),
@@ -761,7 +766,7 @@ mod tests {
         assert!(registry.inspect("another-handle").is_err());
         assert_eq!(
             first.runtime_source_commit,
-            "0f772b2e918c2b948926c9d8066a8f8b7077e680"
+            "7daf7fbbdff37e6712e01a5dd8964a3726966dbe"
         );
         assert_eq!(
             registry

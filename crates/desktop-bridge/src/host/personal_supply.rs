@@ -529,10 +529,10 @@ mod statement_tests {
         let mut missing = page.clone();
         missing["data"][0]
             .as_object_mut()
-            .unwrap()
+            .expect("statement entry object")
             .remove("released_unix");
         assert!(!valid(missing));
-        let typed = serde_json::from_value(page).unwrap();
+        let typed = serde_json::from_value(page).expect("valid personal statement fixture");
         assert!(!valid_statement(&typed, "all", Some(&reference)));
     }
 }

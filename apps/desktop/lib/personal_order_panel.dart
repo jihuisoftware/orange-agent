@@ -1,0 +1,911 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'personal_identity.dart';
+import 'src/rust/api/account.dart'
+    show PersonalApiEndpoint, personalApiEndpoint;
+import 'src/rust/api/host.dart' show BridgeError;
+import 'src/rust/api/personal_jobs.dart' show JobLogin;
+import 'src/rust/api/personal_order.dart';
+
+class PersonalOrderPanel extends StatefulWidget {
+  const PersonalOrderPanel({
+    super.key,
+    required this.handle,
+    this.otherIdentity,
+  });
+  final String handle;
+  final VisibleIdentity? otherIdentity;
+  @override
+  State<PersonalOrderPanel> createState() => PersonalOrderPanelState();
+}
+
+class PersonalOrderPanelState extends State<PersonalOrderPanel>
+    with WidgetsBindingObserver {
+  final _expand = ExpansibleController();
+  final _focus = FocusNode(skipTraversal: true);
+  final _pem = TextEditingController();
+  final _proof = TextEditingController();
+  final _prompt = TextEditingController();
+  final _limit = TextEditingController(text: '128');
+  final _ceiling = TextEditingController();
+  PersonalApiEndpoint? _endpoint;
+  JobLogin? _login;
+  OrderContext? _page;
+  List<OrderModel> _models = [];
+  OrderModel? _model;
+  OrderBudget? _budget;
+  final _pages = <String?>[];
+  String? _after;
+  String? _region;
+  String? _notice;
+  bool _expanded = false,
+      _busy = false,
+      _manual = false,
+      _linked = false,
+      _sending = false;
+  int _epoch = 0;
+  OrderDraft? _draft;
+  OrderQuote? _quote;
+  OrderReceipt? _receipt;
+  Timer? _expiry, _countdown, _refresh;
+  int _seconds = 0;
+  String get _ref => _login!.pairingHandle;
+  PersonalIdentity? get visibleIdentity =>
+      _page == null ? null : (userId: _page!.userId, ownerId: _page!.ownerId);
+
+  void showOrder() {
+    if (!_expand.isExpanded) _expand.expand();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_expanded) return;
+      _focus.requestFocus();
+      Scrollable.ensureVisible(context);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didUpdateWidget(covariant PersonalOrderPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.handle != widget.handle) {
+      _reset(oldHandle: oldWidget.handle);
+      _endpoint = null;
+      if (_expanded) _discover();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      if (_login != null && !_linked && !_busy) {
+        _proof.clear();
+        return;
+      }
+      setState(() {
+        _reset();
+        _endpoint = null;
+      });
+    } else if (_expanded && _endpoint == null) {
+      _discover();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reset();
+    for (final c in [_proof, _pem, _prompt, _ceiling, _limit]) {
+      c.dispose();
+    }
+    _focus.dispose();
+    _expand.dispose();
+    super.dispose();
+  }
+
+  bool _current(int epoch) => mounted && _expanded && epoch == _epoch;
+  bool _compatible() =>
+      _page != null &&
+      canDisplayPersonalRead(
+        widget.otherIdentity,
+        _page!.userId,
+        _page!.ownerId,
+      );
+  Future<void> _retire(String handle, JobLogin login, int epoch) async {
+    try {
+      await disconnectOrderLogin(
+        handle: handle,
+        pairingHandle: login.pairingHandle,
+      );
+    } catch (_) {
+      if (_current(epoch)) {
+        setState(() => _notice = '${_notice ?? ""} 本机已断开，服务端撤销尚未确认。');
+      }
+    }
+  }
+
+  void _reset({String? oldHandle, String? message}) {
+    ++_epoch;
+    _expiry?.cancel();
+    _countdown?.cancel();
+    _refresh?.cancel();
+    _notice = _sending ? '提交结果待核对。请重新登录后查询原调用编号。' : message;
+    final login = _login;
+    _login = null;
+    _linked = false;
+    _manual = false;
+    _busy = false;
+    _sending = false;
+    _pem.clear();
+    _proof.clear();
+    _prompt.clear();
+    _ceiling.clear();
+    _limit.text = '128';
+    _page = null;
+    _budget = null;
+    _after = null;
+    _pages.clear();
+    _models = [];
+    _model = null;
+    _region = null;
+    _draft = null;
+    _quote = null;
+    _receipt = null;
+    if (login != null) {
+      unawaited(_retire(oldHandle ?? widget.handle, login, _epoch));
+    }
+  }
+
+  void _expire(int seconds) {
+    _expiry?.cancel();
+    _expiry = Timer(Duration(seconds: seconds), () {
+      if (mounted) setState(() => _reset(message: '下单授权已到期，请重新登录。'));
+    });
+  }
+
+  Future<void> _discover() async {
+    final epoch = _epoch;
+    try {
+      final endpoint = await personalApiEndpoint(handle: widget.handle);
+      if (_current(epoch)) setState(() => _endpoint = endpoint);
+    } catch (_) {
+      if (_current(epoch)) setState(() => _notice = '无法核对下单服务地址。');
+    }
+  }
+
+  Future<void> _begin() async {
+    if (_busy || _login != null || _endpoint == null) return;
+    final epoch = ++_epoch;
+    final handle = widget.handle;
+    final origin = _endpoint!.origin;
+    final pem = _pem.text.trim();
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      final login = await beginOrderLogin(
+        handle: handle,
+        localCertificatePem: pem.isEmpty ? null : pem,
+      );
+      final prefix =
+          '$origin/api/v1/auth/desktop-text-order?grant=${login.pairingId}&verifier=';
+      if (!_current(epoch) ||
+          !RegExp(
+            r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+          ).hasMatch(login.pairingId) ||
+          !login.loginUrl.startsWith(prefix) ||
+          !RegExp(r'^[a-f0-9]{64}$')
+              .hasMatch(login.loginUrl.substring(prefix.length))) {
+        await _retire(handle, login, epoch);
+        throw StateError('Invalid login destination');
+      }
+      setState(() {
+        _busy = false;
+        _login = login;
+        _pem.clear();
+        _manual = true;
+      });
+      _expire(480);
+      final opened = await const MethodChannel('orange_agent/platform')
+          .invokeMethod<bool>('openPersonalJobLogin', login.loginUrl);
+      if (_current(epoch) && opened == true) setState(() => _manual = false);
+    } catch (_) {
+      if (_current(epoch) && _login == null) {
+        setState(() => _reset(message: '无法开始下单授权，请核对服务和证书。'));
+      }
+    }
+  }
+
+  String _error(Object e) => switch (e is BridgeError ? e.code : '') {
+    'ORDER_NO_CAPACITY' => '所选地区没有符合上限的可用设备。请检查地区、额度和输出长度。',
+    'ORDER_EXPIRED' => '报价已过期，未创建新订单。请重新询价。',
+    'ORDER_FUNDING_CHANGED' => '冻结来源已变化，未创建订单。请重新询价并确认。',
+    'ORDER_BALANCE' => '个人可用余额不足，未冻结额度。',
+    'ORDER_BUDGET' => '预算剩余额度不足或已关闭。',
+    'ORDER_PAUSED' => '此账户目前不能支出。',
+    'ORDER_REJECTED' => '服务端拒绝本次提交，请核对原订单。',
+    'ORDER_NOT_VISIBLE' => '暂未查到回执，仍可能在处理中。请稍后查询原编号，避免重复下单。',
+    'ORDER_STORAGE_UNAVAILABLE' => '本地订单记录不可用，请核对磁盘空间和目录权限。',
+    'ORDER_INPUT_INVALID' => '请检查文本、模型版本和费用上限。',
+    'ORDER_MODEL_UNAVAILABLE' => '所选模型当前不可用，请刷新。',
+    'ORDER_RESPONSE_INVALID' => '无法核对返回的报价或任务，已停止本次操作。',
+    _ => '无法确认服务响应，请检查连接后重试查询。',
+  };
+  bool _denied(Object e) =>
+      e is BridgeError &&
+      const {
+        'ACCOUNT_KEY_INACTIVE',
+        'ORDER_SESSION_CHANGED',
+        'ACCOUNT_SCOPE_DENIED',
+        'JOB_SESSION_CHANGED',
+      }.contains(e.code);
+
+  Future<void> _confirm() async {
+    if (_busy || _login == null || _linked) return;
+    final epoch = ++_epoch;
+    final proof = _proof.text.trim();
+    setState(() {
+      _busy = true;
+      _proof.clear();
+      _notice = null;
+    });
+    try {
+      final seconds = await confirmOrderLogin(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        proof: proof,
+      );
+      if (!_current(epoch)) return;
+      if (seconds <= 0 || seconds > 600) throw StateError('Invalid session');
+      _linked = true;
+      _expire(seconds);
+      await _load();
+    } catch (_) {
+      if (_current(epoch)) setState(() => _reset(message: '下单配对未确认，请重新登录。'));
+    }
+  }
+
+  Future<void> _load({
+    String? after,
+    bool previous = false,
+    bool next = false,
+    String? message,
+  }) async {
+    if (!_linked) return;
+    final epoch = ++_epoch;
+    final old = _after;
+    var loaded = false;
+    setState(() {
+      _busy = true;
+      _notice = message;
+      _draft = null;
+      _quote = null;
+      _countdown?.cancel();
+    });
+    try {
+      final page = await readOrderContext(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        after: after,
+      );
+      if (!_current(epoch)) return;
+      if (!canDisplayPersonalRead(
+            widget.otherIdentity,
+            page.userId,
+            page.ownerId,
+          ) ||
+          (_page != null &&
+              visibleIdentity !=
+                  (userId: page.userId, ownerId: page.ownerId))) {
+        setState(() => _reset(message: accountConflict));
+        return;
+      }
+      setState(() {
+        _page = page;
+        _after = after;
+        if (previous) _pages.removeLast();
+        if (next) _pages.add(old);
+        if (!previous && !next && after == null) _pages.clear();
+        _budget = page.budgets.length == 1 ? page.budgets.first : null;
+        _models = [];
+        _model = null;
+      });
+      loaded = true;
+      final models = await listOrderModels(
+        handle: widget.handle,
+        pairingHandle: _ref,
+      );
+      if (!_current(epoch)) return;
+      setState(() {
+        _models = models;
+        _model = models.length == 1 ? models.first : null;
+        _busy = false;
+      });
+    } catch (e) {
+      if (!_current(epoch)) return;
+      setState(() {
+        if (_denied(e) || !loaded) {
+          _reset(message: '个人下单授权或预算查询失败，请重新登录。');
+        } else {
+          _busy = false;
+          _notice = message ?? '当前无法获取模型，仍可查询原订单。';
+        }
+      });
+    }
+    if (_current(epoch)) _poll();
+  }
+
+  void _poll() {
+    _refresh?.cancel();
+    _refresh = Timer(const Duration(seconds: 10), () async {
+      if (!_linked || !mounted) return;
+      if (_busy) {
+        _poll();
+        return;
+      }
+      final epoch = _epoch;
+      try {
+        final page = await readOrderContext(
+          handle: widget.handle,
+          pairingHandle: _ref,
+          after: _after,
+        );
+        if (!_current(epoch)) return;
+        if (visibleIdentity != (userId: page.userId, ownerId: page.ownerId) ||
+            !_compatible()) {
+          setState(() => _reset(message: accountConflict));
+          return;
+        }
+      } catch (_) {
+        if (_current(epoch)) {
+          setState(() => _reset(message: '无法重新确认个人下单权限，已清空会话。'));
+        }
+        return;
+      }
+      if (_current(epoch)) _poll();
+    });
+  }
+
+  void _preview() {
+    if (!_compatible()) {
+      setState(() => _reset(message: accountConflict));
+      return;
+    }
+    final limit = int.tryParse(_limit.text);
+    final ceiling = BigInt.tryParse(_ceiling.text);
+    if (_budget == null ||
+        _model == null ||
+        _region == null ||
+        limit == null ||
+        limit < 1 ||
+        limit > 4096 ||
+        limit >= _model!.contextTokens ||
+        ceiling == null ||
+        ceiling.toString() != _ceiling.text ||
+        ceiling.isNegative ||
+        ceiling > BigInt.parse('9223372036854775807') ||
+        _prompt.text.trim().isEmpty ||
+        utf8.encode(_prompt.text).length > 65536) {
+      setState(
+        () => _notice =
+            '请选好预算、模型和地区。文本不可为空且最多 64 KiB，输出上限为 1 至 4096 个 token，费用上限为非负整数。',
+      );
+      return;
+    }
+    setState(() {
+      _receipt = null;
+      _notice = null;
+      _draft = OrderDraft(
+        userId: _page!.userId,
+        ownerId: _page!.ownerId,
+        budgetId: _budget!.id,
+        modelVersion: _model!.modelVersion,
+        modelSha256: _model!.modelSha256,
+        region: _region!,
+        prompt: _prompt.text,
+        outputLimit: limit,
+        ceiling: _ceiling.text,
+        consentToUpload: false,
+      );
+    });
+  }
+
+  Future<void> _review() async {
+    final draft = _draft;
+    if (draft == null || _busy || _quote != null) return;
+    if (!_compatible()) {
+      setState(() => _reset(message: accountConflict));
+      return;
+    }
+    final epoch = ++_epoch;
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      final quote = await prepareTextOrder(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        draft: OrderDraft(
+          userId: draft.userId,
+          ownerId: draft.ownerId,
+          budgetId: draft.budgetId,
+          modelVersion: draft.modelVersion,
+          modelSha256: draft.modelSha256,
+          region: draft.region,
+          prompt: draft.prompt,
+          outputLimit: draft.outputLimit,
+          ceiling: draft.ceiling,
+          consentToUpload: true,
+        ),
+      );
+      if (!_current(epoch)) return;
+      if (!_compatible() ||
+          quote.userId != draft.userId ||
+          quote.ownerId != draft.ownerId ||
+          quote.budgetId != draft.budgetId ||
+          quote.modelVersion != draft.modelVersion ||
+          quote.region != draft.region ||
+          quote.outputLimit != draft.outputLimit.toString() ||
+          quote.remainingSeconds <= 0 ||
+          quote.remainingSeconds > 60 ||
+          BigInt.parse(quote.maximum) > BigInt.parse(draft.ceiling) ||
+          BigInt.parse(quote.gift) +
+                  BigInt.parse(quote.earned) +
+                  BigInt.parse(quote.purchased) !=
+              BigInt.parse(quote.maximum)) {
+        setState(() => _reset(message: '报价与上传内容或账户不符，已断开。'));
+        return;
+      }
+      setState(() {
+        _quote = quote;
+        _seconds = quote.remainingSeconds;
+        _busy = false;
+      });
+      final started = Stopwatch()..start();
+      _countdown = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (!_current(epoch)) {
+          timer.cancel();
+          return;
+        }
+        final elapsed = started.elapsed.inSeconds > timer.tick
+            ? started.elapsed.inSeconds
+            : timer.tick;
+        if (elapsed >= quote.remainingSeconds) {
+          _edit('报价已过期，请重新询价。');
+          return;
+        }
+        setState(() => _seconds = quote.remainingSeconds - elapsed);
+      });
+    } catch (e) {
+      if (!_current(epoch)) return;
+      if (_denied(e)) {
+        setState(() => _reset(message: '下单授权已失效。'));
+        return;
+      }
+      _edit(_error(e));
+    }
+    if (_current(epoch)) _poll();
+  }
+
+  Future<void> _edit([String? notice]) async {
+    final epoch = ++_epoch;
+    _countdown?.cancel();
+    final discard = _quote != null;
+    setState(() {
+      _busy = discard;
+      _quote = null;
+      _draft = null;
+      _notice = notice;
+    });
+    if (discard) {
+      try {
+        await discardTextQuote(handle: widget.handle, pairingHandle: _ref);
+        if (!_current(epoch)) return;
+        setState(() => _busy = false);
+      } catch (_) {
+        if (_current(epoch)) {
+          setState(() => _reset(message: '无法清除报价，已断开。'));
+        }
+        return;
+      }
+    }
+    _poll();
+  }
+
+  Future<void> _submit() async {
+    final quote = _quote;
+    if (_busy || quote == null || _seconds <= 0) return;
+    if (!_compatible()) {
+      setState(() => _reset(message: accountConflict));
+      return;
+    }
+    final epoch = ++_epoch;
+    _countdown?.cancel();
+    setState(() {
+      _sending = true;
+      _busy = true;
+      _draft = null;
+      _quote = null;
+      _prompt.clear();
+      _receipt = null;
+      _notice = null;
+    });
+    String? message;
+    try {
+      final receipt = await submitTextOrder(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        confirmation: quote.confirmation,
+        consentToHold: true,
+      );
+      if (!_current(epoch)) return;
+      if (receipt.invocationId != quote.invocationId || !_compatible()) {
+        setState(() => _reset(message: accountConflict));
+        return;
+      }
+      _receipt = receipt;
+    } catch (e) {
+      if (!_current(epoch)) return;
+      if (_denied(e)) {
+        setState(() => _reset());
+        return;
+      }
+      message =
+          e is BridgeError &&
+              const {
+                'ORDER_REJECTED',
+                'ORDER_EXPIRED',
+                'ORDER_FUNDING_CHANGED',
+                'ORDER_PAUSED',
+                'ORDER_BUDGET',
+                'ORDER_BALANCE',
+                'ORDER_INPUT_INVALID',
+              }.contains(e.code)
+          ? _error(e)
+          : '提交结果待核对。请只读查询原编号 ${quote.invocationId}，不要重复下单。';
+    }
+    _sending = false;
+    await _load(after: _after, message: message);
+  }
+
+  Future<void> _recover(String invocation) async {
+    if (_busy) return;
+    final epoch = ++_epoch;
+    setState(() {
+      _busy = true;
+      _notice = null;
+      _receipt = null;
+    });
+    try {
+      final job = await recoverTextOrder(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        invocationId: invocation,
+      );
+      if (!_current(epoch)) return;
+      if (!_compatible() || job.invocationId != invocation) {
+        setState(() => _reset(message: accountConflict));
+        return;
+      }
+      _receipt = job;
+    } catch (e) {
+      if (!_current(epoch)) return;
+      if (_denied(e)) {
+        setState(() => _reset(message: '下单授权已失效。'));
+        return;
+      }
+      _notice = _error(e);
+    }
+    setState(() => _busy = false);
+    _poll();
+  }
+
+  static const _regions = {'us': '美国', 'jp': '日本', 'cn': '中国内地', 'hk': '中国香港'};
+  Widget _block(String title, List<Widget> contents, {bool emphasis = false}) =>
+      Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: emphasis
+              ? Theme.of(context).colorScheme.primaryContainer
+                    .withValues(alpha: .35)
+              : Theme.of(context).colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 10,
+          children: [
+            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            ...contents,
+          ],
+        ),
+      );
+  Widget _pick<T extends Object>(
+    String id,
+    String title,
+    T? value,
+    Map<T, String> choices,
+    ValueChanged<T?> set,
+  ) => DropdownButtonFormField<T>(
+    key: ValueKey((id, value)),
+    initialValue: value,
+    isExpanded: true,
+    decoration: InputDecoration(labelText: title),
+    items: [
+      for (final option in choices.entries)
+        DropdownMenuItem(
+          value: option.key,
+          child: Text(option.value, overflow: TextOverflow.ellipsis),
+        ),
+    ],
+    onChanged: _busy ? null : (v) => setState(() => set(v)),
+  );
+  Widget _amount(String key, String label, TextEditingController controller) =>
+      TextField(
+        key: ValueKey(key),
+        enabled: !_busy,
+        controller: controller,
+        keyboardType: TextInputType.number,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(19),
+        ],
+        decoration: InputDecoration(labelText: label),
+      );
+  Widget _compose(OrderContext page) => _block('新建文本任务', [
+    if (page.budgets.isEmpty) const Text('本页没有可用的个人预算。请先在个人账户中创建预算，或查看下一页。'),
+    if (page.budgets.isNotEmpty)
+      _pick<OrderBudget>('budget', '使用的个人预算', _budget, {
+        for (final b in page.budgets) b: '${b.label} · 剩余 ${b.remaining} 微积分',
+      }, (b) => _budget = b),
+    if (_budget != null) SelectableText('预算编号 ${_budget!.id}'),
+    if (page.nextCursor != null || _pages.isNotEmpty)
+      Wrap(
+        children: [
+          if (_pages.isNotEmpty)
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => _load(after: _pages.last, previous: true),
+              child: const Text('上一页预算'),
+            ),
+          if (page.nextCursor != null)
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => _load(after: page.nextCursor, next: true),
+              child: const Text('下一页预算'),
+            ),
+        ],
+      ),
+    if (_models.isEmpty && !_busy) const Text('暂无可用的已审核模型，无法发起询价。'),
+    if (_models.isNotEmpty)
+      _pick<OrderModel>('model', '模型版本', _model, {
+        for (final m in _models) m: '${m.modelVersion} · ${m.repository}',
+      }, (m) => _model = m),
+    _pick<String>('region', '推理设备地区', _region, _regions, (v) => _region = v),
+    Wrap(
+      spacing: 16,
+      runSpacing: 8,
+      children: [
+        SizedBox(
+          width: 204,
+          child: _amount('order-limit', '最多输出 token 数', _limit),
+        ),
+        SizedBox(
+          width: 204,
+          child: _amount('order-ceiling', '最高费用（开发微积分）', _ceiling),
+        ),
+      ],
+    ),
+    TextField(
+      key: const ValueKey('order-prompt'),
+      controller: _prompt,
+      enabled: !_busy,
+      minLines: 3,
+      maxLines: 8,
+      enableSuggestions: false,
+      autocorrect: false,
+      enableIMEPersonalizedLearning: false,
+      decoration: const InputDecoration(
+        labelText: '发送给远程模型的文本',
+        hintText: '请勿输入密码、密钥或敏感信息',
+        border: OutlineInputBorder(),
+      ),
+    ),
+    const Text('仅上传这条消息。不会附带对话历史、工具或工作区文件。'),
+    Wrap(
+      spacing: 10,
+      children: [
+        FilledButton.icon(
+          key: const ValueKey('order-preview'),
+          onPressed: _busy || _models.isEmpty || page.budgets.isEmpty
+              ? null
+              : _preview,
+          icon: const Icon(Icons.preview_outlined),
+          label: const Text('核对上传内容'),
+        ),
+        TextButton(
+          onPressed: _busy ? null : () => _load(after: _after),
+          child: const Text('刷新预算与模型'),
+        ),
+      ],
+    ),
+  ]);
+  Widget _reviewCard(
+    OrderDraft d,
+    OrderQuote? q,
+  ) => _block(q == null ? '第一步 · 确认上传询价' : '第二步 · 确认费用和下单', [
+    Text(
+      '${d.modelVersion}  ·  ${_regions[d.region]}  ·  最多输出 ${d.outputLimit} 个 token',
+    ),
+    SelectableText('预算 ${d.budgetId}'),
+    SelectableText(d.prompt, key: const ValueKey('order-exact-input')),
+    if (q == null) ...[
+      Text(
+        '询价将把上方文本上传并保存到 ${_endpoint!.origin}。取消询价不会自动删除已上传的内容。费用上限为 ${d.ceiling} 开发微积分，询价不会冻结余额。',
+      ),
+    ] else ...[
+      const Divider(),
+      Text(
+        '最高冻结 ${q.maximum} 开发微积分',
+        style: Theme.of(context).textTheme.titleLarge,
+      ),
+      Text('赠送 ${q.gift}  ·  供给收益 ${q.earned}  ·  购买 ${q.purchased}'),
+      Text(
+        '当前预算可用 ${q.remaining} 微积分。输入 ${q.inputUnits} 个 token，每千个 ${q.inputPrice} 微积分。输出每千个 ${q.outputPrice} 微积分。',
+      ),
+      SelectableText('设备 ${q.nodeId}\n调用编号 ${q.invocationId}'),
+      const Text('提交后第三方推理设备将收到上方文本。冻结额是费用上限，最终费用以服务端结算为准。'),
+      Text('报价剩余 $_seconds 秒', style: Theme.of(context).textTheme.labelLarge),
+    ],
+    Wrap(
+      spacing: 10,
+      children: [
+        if (q == null)
+          FilledButton(
+            key: const ValueKey('order-upload'),
+            onPressed: _busy ? null : _review,
+            child: const Text('同意上传并询价'),
+          )
+        else
+          FilledButton(
+            key: const ValueKey('order-submit'),
+            onPressed: _busy || _seconds <= 0 ? null : _submit,
+            child: const Text('确认冻结并提交'),
+          ),
+        OutlinedButton(
+          key: const ValueKey('order-edit'),
+          onPressed: _busy ? null : () => _edit(),
+          child: const Text('返回修改'),
+        ),
+      ],
+    ),
+  ], emphasis: true);
+  Widget _result(OrderReceipt r) {
+    const states = {
+      'queued': '排队中',
+      'running': '推理中',
+      'cancelling': '取消中',
+      'cancelled': '已取消',
+      'failed': '失败',
+      'succeeded': '成功',
+    };
+    const settlements = {'pending': '未结算', 'settled': '已结算', 'reversed': '已冲正'};
+    return _block('服务端订单回执', [
+      SelectableText('作业编号 ${r.jobId}\n调用编号 ${r.invocationId}'),
+      Text(
+        '${states[r.execution] ?? "未知状态"} · ${settlements[r.settlement] ?? "待核对"} · 预留 ${r.reserved} · 实际费用 ${r.charge ?? "待确认"}',
+      ),
+      TextButton(
+        onPressed: _busy ? null : () => _recover(r.invocationId),
+        child: const Text('查询最新状态'),
+      ),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: ExpansionTile(
+      controller: _expand,
+      title: Focus(focusNode: _focus, child: const Text('个人远程文本任务')),
+      leading: const Icon(Icons.cloud_outlined),
+      onExpansionChanged: (expanded) {
+        setState(() {
+          _expanded = expanded;
+          _endpoint = null;
+          _reset();
+        });
+        if (expanded) _discover();
+      },
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_endpoint case final endpoint?) ...[
+          Text('个人推理服务 · ${endpoint.origin}'),
+          if (_login == null) ...[
+            const Text('下单需单独授权。配对后可查看预算、上传文本询价并提交个人订单，授权最长十分钟。'),
+            if (endpoint.allowLocalDevelopmentCertificate)
+              TextField(
+                key: const ValueKey('order-ca'),
+                controller: _pem,
+                minLines: 2,
+                maxLines: 4,
+                enabled: !_busy,
+                decoration: const InputDecoration(labelText: '个人服务开发证书'),
+              ),
+            const SizedBox(height: 10),
+            FilledButton(
+              key: const ValueKey('order-login'),
+              onPressed: _busy ? null : _begin,
+              child: const Text('登录并授权个人下单'),
+            ),
+          ] else if (!_linked) ...[
+            SelectableText('在系统浏览器内核对配对编号 ${_login!.pairingId}'),
+            if (_manual) SelectableText(_login!.loginUrl),
+            TextField(
+              key: const ValueKey('order-proof'),
+              controller: _proof,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              enabled: !_busy,
+              decoration: const InputDecoration(labelText: '一次性配对码'),
+            ),
+            FilledButton(
+              key: const ValueKey('order-confirm-login'),
+              onPressed: _busy ? null : _confirm,
+              child: const Text('完成下单配对'),
+            ),
+          ],
+          if (_login != null)
+            TextButton(
+              key: const ValueKey('order-disconnect'),
+              onPressed: () => setState(() => _reset()),
+              child: const Text('断开下单授权'),
+            ),
+        ],
+        if (_busy) const LinearProgressIndicator(),
+        if (_notice != null)
+          Semantics(liveRegion: true, child: SelectableText(_notice!)),
+        if (_page case final p?) ...[
+          SelectableText('用户 ${p.userId}  ·  个人账户 ${p.ownerId}'),
+          if (_receipt case final r?) _result(r),
+          if (_draft case final d?)
+            _reviewCard(d, _quote)
+          else if (!_sending) ...[
+            if (p.recent.isNotEmpty)
+              _block('本机最近的订单', [
+                for (final ref in p.recent)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(ref.jobId ?? '提交结果待核对'),
+                    subtitle: SelectableText(ref.invocationId),
+                    trailing: TextButton(
+                      key: ValueKey('order-read-${ref.invocationId}'),
+                      onPressed: _busy
+                          ? null
+                          : () => _recover(ref.invocationId),
+                      child: const Text('只读查询'),
+                    ),
+                  ),
+              ]),
+            _compose(p),
+          ],
+        ],
+      ],
+    ),
+  );
+}

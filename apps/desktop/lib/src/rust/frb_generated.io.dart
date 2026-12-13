@@ -8,6 +8,7 @@ import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/memory.dart';
 import 'api/personal_jobs.dart';
+import 'api/personal_order.dart';
 import 'api/personal_supply.dart';
 import 'api/schedules.dart';
 
@@ -80,6 +81,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemorySelection dco_decode_box_autoadd_memory_selection(dynamic raw);
+
+  @protected
+  OrderDraft dco_decode_box_autoadd_order_draft(dynamic raw);
 
   @protected
   RemovalReview dco_decode_box_autoadd_removal_review(dynamic raw);
@@ -295,6 +299,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MemorySummary> dco_decode_list_memory_summary(dynamic raw);
 
   @protected
+  List<OrderBudget> dco_decode_list_order_budget(dynamic raw);
+
+  @protected
+  List<OrderModel> dco_decode_list_order_model(dynamic raw);
+
+  @protected
+  List<OrderReference> dco_decode_list_order_reference(dynamic raw);
+
+  @protected
   List<OwnerEntry> dco_decode_list_owner_entry(dynamic raw);
 
   @protected
@@ -482,6 +495,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalSourceReference>? dco_decode_opt_list_local_source_reference(
     dynamic raw,
   );
+
+  @protected
+  OrderBudget dco_decode_order_budget(dynamic raw);
+
+  @protected
+  OrderContext dco_decode_order_context(dynamic raw);
+
+  @protected
+  OrderDraft dco_decode_order_draft(dynamic raw);
+
+  @protected
+  OrderModel dco_decode_order_model(dynamic raw);
+
+  @protected
+  OrderQuote dco_decode_order_quote(dynamic raw);
+
+  @protected
+  OrderReceipt dco_decode_order_receipt(dynamic raw);
+
+  @protected
+  OrderReference dco_decode_order_reference(dynamic raw);
 
   @protected
   OwnerEntry dco_decode_owner_entry(dynamic raw);
@@ -705,6 +739,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemorySelection sse_decode_box_autoadd_memory_selection(
     SseDeserializer deserializer,
   );
+
+  @protected
+  OrderDraft sse_decode_box_autoadd_order_draft(SseDeserializer deserializer);
 
   @protected
   RemovalReview sse_decode_box_autoadd_removal_review(
@@ -976,6 +1013,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<OrderBudget> sse_decode_list_order_budget(SseDeserializer deserializer);
+
+  @protected
+  List<OrderModel> sse_decode_list_order_model(SseDeserializer deserializer);
+
+  @protected
+  List<OrderReference> sse_decode_list_order_reference(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<OwnerEntry> sse_decode_list_owner_entry(SseDeserializer deserializer);
 
   @protected
@@ -1203,6 +1251,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalSourceReference>? sse_decode_opt_list_local_source_reference(
     SseDeserializer deserializer,
   );
+
+  @protected
+  OrderBudget sse_decode_order_budget(SseDeserializer deserializer);
+
+  @protected
+  OrderContext sse_decode_order_context(SseDeserializer deserializer);
+
+  @protected
+  OrderDraft sse_decode_order_draft(SseDeserializer deserializer);
+
+  @protected
+  OrderModel sse_decode_order_model(SseDeserializer deserializer);
+
+  @protected
+  OrderQuote sse_decode_order_quote(SseDeserializer deserializer);
+
+  @protected
+  OrderReceipt sse_decode_order_receipt(SseDeserializer deserializer);
+
+  @protected
+  OrderReference sse_decode_order_reference(SseDeserializer deserializer);
 
   @protected
   OwnerEntry sse_decode_owner_entry(SseDeserializer deserializer);
@@ -1482,6 +1551,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_memory_selection(
     MemorySelection self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_order_draft(
+    OrderDraft self,
     SseSerializer serializer,
   );
 
@@ -1825,6 +1900,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_order_budget(
+    List<OrderBudget> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_order_model(
+    List<OrderModel> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_order_reference(
+    List<OrderReference> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_owner_entry(
     List<OwnerEntry> self,
     SseSerializer serializer,
@@ -2124,6 +2217,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_list_local_source_reference(
     List<LocalSourceReference>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_order_budget(OrderBudget self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_context(OrderContext self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_draft(OrderDraft self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_model(OrderModel self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_quote(OrderQuote self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_receipt(OrderReceipt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_reference(
+    OrderReference self,
     SseSerializer serializer,
   );
 

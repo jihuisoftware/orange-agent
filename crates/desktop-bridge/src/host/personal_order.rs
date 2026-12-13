@@ -1,0 +1,832 @@
+//! The app receives an opaque confirmation handle. The original quote, source
+//! split and signed-in client stay together in this host until consumed.
+use super::{Host, account, failure, personal_jobs};
+use crate::{
+    actor,
+    api::{host::BridgeError, personal_order::*},
+};
+use orange_protocol::{
+    ApiError, JobView, Money,
+    account::PersonalBudgetList,
+    personal_order::{Approval, Consent, Prepare, Review, ReviewError, UploadConsent},
+    pricing::{MarketModelList, TextCapacityView, TextPlacement, TextPriceView},
+    valid_digest, valid_id,
+};
+use reqwest::{Client, Url, header};
+use rusqlite::{Connection, params};
+use serde::{Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use std::{path::Path, time::Instant};
+use uuid::Uuid;
+type Result<T> = std::result::Result<T, BridgeError>;
+fn invalid() -> BridgeError {
+    failure("ORDER_RESPONSE_INVALID")
+}
+fn changed() -> BridgeError {
+    failure("ORDER_SESSION_CHANGED")
+}
+fn storage<T>(_: T) -> BridgeError {
+    failure("ORDER_STORAGE_UNAVAILABLE")
+}
+fn valid(id: &str) -> bool {
+    valid_id(id) && !matches!(id, "." | "..")
+}
+fn review_error(e: ReviewError) -> BridgeError {
+    failure(match e {
+        ReviewError::Budget => "ORDER_BUDGET",
+        ReviewError::Balance => "ORDER_BALANCE",
+        ReviewError::Expired => "ORDER_EXPIRED",
+        ReviewError::DifferentAccount => "ORDER_SESSION_CHANGED",
+        ReviewError::Invalid => "ORDER_RESPONSE_INVALID",
+    })
+}
+
+#[derive(Default)]
+pub(super) struct State {
+    identity: Option<(String, String)>,
+    generation: Option<Uuid>,
+    quote: Option<Pending>,
+}
+struct Pending {
+    confirmation: String,
+    review: Review,
+    started: Instant,
+}
+struct Access {
+    handle: String,
+    reference: String,
+    client: Client,
+    auth: header::HeaderValue,
+    service: String,
+}
+impl Access {
+    async fn open(handle: String, reference: String) -> Result<Self> {
+        actor::call(handle.clone(), move |registry, _| {
+            let (client, auth, service) =
+                personal_jobs::order_session(registry.current(&handle)?, &reference)?;
+            Ok(Self {
+                handle,
+                reference,
+                client,
+                auth,
+                service,
+            })
+        })
+        .await
+    }
+    async fn local<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Host) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let handle = self.handle.clone();
+        let reference = self.reference.clone();
+        actor::call(handle.clone(), move |registry, _| {
+            let host = registry.current(&handle)?;
+            personal_jobs::order_session(host, &reference)?;
+            f(host)
+        })
+        .await
+    }
+    async fn check(&self, generation: Uuid) -> Result<()> {
+        self.local(move |h| h.order_state.check(generation)).await
+    }
+    async fn read<T: DeserializeOwned>(&self, route: &str, pairs: &[(&str, &str)]) -> Result<T> {
+        let mut url = endpoint(route)?;
+        if !pairs.is_empty() {
+            url.query_pairs_mut().extend_pairs(pairs);
+        }
+        self.send(self.client.get(url)).await
+    }
+    async fn post<T: DeserializeOwned>(
+        &self,
+        route: &str,
+        id: &str,
+        body: &impl Serialize,
+    ) -> Result<T> {
+        let bytes = serde_json::to_vec(body).map_err(|_| invalid())?;
+        self.send(
+            self.client
+                .post(endpoint(route)?)
+                .header("idempotency-key", id)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(bytes),
+        )
+        .await
+    }
+    async fn send<T: DeserializeOwned>(&self, builder: reqwest::RequestBuilder) -> Result<T> {
+        let mut response = builder
+            .header(header::AUTHORIZATION, self.auth.clone())
+            .header(header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(|_| failure("ACCOUNT_CONNECTION_FAILED"))?;
+        let code = response.status().as_u16();
+        if matches!(code, 401 | 403) {
+            return Err(failure("ACCOUNT_KEY_INACTIVE"));
+        }
+        const LIMIT: usize = 256 * 1024;
+        if response.content_length().is_some_and(|n| n > LIMIT as u64)
+            || response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|h| h.to_str().ok())
+                .and_then(|s| s.split(';').next())
+                != Some("application/json")
+        {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| failure("ACCOUNT_CONNECTION_FAILED"))?
+        {
+            if chunk.len() > LIMIT - bytes.len() {
+                return Err(invalid());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if code != 200 {
+            let err: ApiError = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            return Err(failure(match (code, err.code.as_str()) {
+                (409, "FUNDING_CHANGED") => "ORDER_FUNDING_CHANGED",
+                (409, "QUOTE_EXPIRED") => "ORDER_EXPIRED",
+                (409, "INSUFFICIENT_BUDGET" | "BUDGET_EXCEEDED") => "ORDER_BUDGET",
+                (409, "INSUFFICIENT_FUNDS") => "ORDER_BALANCE",
+                (409, "SPENDING_PAUSED") => "ORDER_PAUSED",
+                (409, "ORDER_REJECTED") => "ORDER_REJECTED",
+                (404, _) => "ORDER_NOT_VISIBLE",
+                (422, _) => "ORDER_INPUT_INVALID",
+                _ => "ORDER_UNAVAILABLE",
+            }));
+        }
+        serde_json::from_slice(&bytes).map_err(|_| invalid())
+    }
+}
+fn endpoint(route: &str) -> Result<Url> {
+    let mut url = account::profile()?.0;
+    url.set_path(&format!("/api/v1/automation/text-order/{route}"));
+    Ok(url)
+}
+impl State {
+    fn check(&self, generation: Uuid) -> Result<()> {
+        if self.generation != Some(generation) {
+            return Err(changed());
+        }
+        Ok(())
+    }
+    fn scope(&self, service: &str) -> Result<String> {
+        let (user, owner) = self.identity.as_ref().ok_or_else(changed)?;
+        Ok(hex::encode(Sha256::digest(
+            format!("personal-order/v1\n{service}\n{user}\n{owner}").as_bytes(),
+        )))
+    }
+    fn invalidate(&mut self) {
+        self.generation = None;
+        self.quote = None;
+    }
+}
+fn db(root: &Path) -> Result<Connection> {
+    let db = personal_jobs::open(root)?;
+    db.execute_batch(
+        "PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS personal_text_orders(
+            seq INTEGER PRIMARY KEY, scope TEXT NOT NULL, invocation TEXT NOT NULL,
+            budget TEXT NOT NULL, maximum INTEGER NOT NULL CHECK(maximum>=0),
+            job TEXT, UNIQUE(scope,invocation));",
+    )
+    .map_err(storage)?;
+    Ok(db)
+}
+fn recent(db: &Connection, scope: &str) -> Result<Vec<OrderReference>> {
+    let mut query=db.prepare("SELECT invocation,job FROM personal_text_orders WHERE scope=?1 ORDER BY seq DESC LIMIT 32").map_err(storage)?;
+    let mut rows = query.query([scope]).map_err(storage)?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next().map_err(storage)? {
+        let invocation_id: String = row.get(0).map_err(storage)?;
+        let job_id: Option<String> = row.get(1).map_err(storage)?;
+        if !valid(&invocation_id) || job_id.as_deref().is_some_and(|j| !valid(j)) {
+            return Err(invalid());
+        }
+        result.push(OrderReference {
+            invocation_id,
+            job_id,
+        });
+    }
+    Ok(result)
+}
+pub(crate) async fn context(
+    handle: String,
+    reference: String,
+    after: Option<String>,
+) -> Result<OrderContext> {
+    let access = Access::open(handle, reference).await?;
+    let page: PersonalBudgetList = if let Some(cursor) = after {
+        if !valid(&cursor) {
+            return Err(invalid());
+        }
+        access.read("budgets", &[("after", &cursor)]).await?
+    } else {
+        access.read("budgets", &[]).await?
+    };
+    if !valid(&page.user_id)
+        || !valid(&page.owner_id)
+        || page.data.len() > 32
+        || page.next_cursor.as_deref().is_some_and(|v| !valid(v))
+    {
+        return Err(invalid());
+    }
+    let mut budgets = Vec::new();
+    for b in page.data {
+        if !valid(&b.root_budget_id) || !valid(&b.scope_id) {
+            return Err(invalid());
+        }
+        if b.status != "active" {
+            continue;
+        }
+        let remaining = b
+            .limit
+            .0
+            .checked_sub(b.spent.0)
+            .and_then(|v| v.checked_sub(b.reserved.0))
+            .map_err(|_| invalid())?;
+        budgets.push(OrderBudget {
+            id: b.root_budget_id,
+            label: b.scope_id,
+            remaining: remaining.to_string(),
+        });
+    }
+    let service = access.service.clone();
+    access
+        .local(move |host| {
+            let state = &mut host.order_state;
+            let identity = (page.user_id.clone(), page.owner_id.clone());
+            if state.identity.as_ref().is_some_and(|old| old != &identity) {
+                state.invalidate();
+                return Err(changed());
+            }
+            state.identity = Some(identity);
+            let recent = recent(&db(&host.root)?, &state.scope(&service)?)?;
+            Ok(OrderContext {
+                user_id: page.user_id,
+                owner_id: page.owner_id,
+                budgets,
+                next_cursor: page.next_cursor,
+                recent,
+            })
+        })
+        .await
+}
+async fn catalog(access: &Access) -> Result<MarketModelList> {
+    let market: MarketModelList = access.read("models", &[]).await?;
+    if market.data.len() > 100
+        || market.data.iter().any(|v| {
+            !valid(&v.model_version)
+                || !valid_digest(&v.model_sha256)
+                || v.repository.len() > 256
+                || v.repository.chars().any(char::is_control)
+                || v.context_tokens == 0
+                || v.offers.len() > 100
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(market)
+}
+pub(crate) async fn models(handle: String, reference: String) -> Result<Vec<OrderModel>> {
+    let access = Access::open(handle, reference).await?;
+    let list = catalog(&access).await?;
+    access.local(|_| Ok(())).await?;
+    Ok(list
+        .data
+        .into_iter()
+        .map(|m| OrderModel {
+            model_version: m.model_version,
+            model_sha256: m.model_sha256,
+            repository: m.repository,
+            context_tokens: m.context_tokens,
+        })
+        .collect())
+}
+pub(crate) async fn discard(handle: String, reference: String) -> Result<()> {
+    Access::open(handle, reference)
+        .await?
+        .local(|h| {
+            h.order_state.invalidate();
+            Ok(())
+        })
+        .await
+}
+fn price_matches(a: &TextPriceView, b: &TextPriceView) -> bool {
+    a.model_version == b.model_version
+        && a.node_id == b.node_id
+        && a.price_version == b.price_version
+        && a.fee_bps == b.fee_bps
+        && a.meter_profile_digest == b.meter_profile_digest
+        && a.input_price == b.input_price
+        && a.output_price == b.output_price
+        && a.output_limit == b.output_limit
+}
+fn checked_review(input: &Prepare, price: &TextPriceView, review: &Review) -> Result<()> {
+    let terms = &review.terms;
+    input.matches(terms).map_err(review_error)?;
+    if terms.node_id != price.node_id
+        || terms.fee_bps != price.fee_bps
+        || terms.input_price != price.input_price
+        || terms.output_price != price.output_price
+        || terms.quote.meter_profile_digest != price.meter_profile_digest
+        || terms.quote.price_version != price.price_version
+        || terms.placement.model_version != price.model_version
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+pub(crate) async fn prepare(
+    handle: String,
+    reference: String,
+    d: OrderDraft,
+) -> Result<OrderQuote> {
+    if !d.consent_to_upload {
+        return Err(failure("ORDER_UPLOAD_CONSENT_REQUIRED"));
+    }
+    let ceiling = Money::try_from(d.ceiling.clone()).map_err(|_| failure("ORDER_INPUT_INVALID"))?;
+    let placement = TextPlacement {
+        model_version: d.model_version,
+        region_id: d.region,
+        max_amount: ceiling,
+    };
+    if !placement.valid()
+        || !(1..=4096).contains(&d.output_limit)
+        || !valid(&d.budget_id)
+        || !valid_digest(&d.model_sha256)
+        || d.prompt.trim().is_empty()
+        || d.prompt.len() > 65536
+    {
+        return Err(failure("ORDER_INPUT_INVALID"));
+    }
+    let access = Access::open(handle, reference).await?;
+    let identity = (d.user_id.clone(), d.owner_id.clone());
+    let ticket = Uuid::new_v4();
+    access
+        .local(move |host| {
+            let s = &mut host.order_state;
+            s.invalidate();
+            if s.identity.as_ref() != Some(&identity) {
+                return Err(changed());
+            }
+            s.generation = Some(ticket);
+            Ok(())
+        })
+        .await?;
+    let market = catalog(&access).await?;
+    let model = market
+        .data
+        .iter()
+        .find(|m| m.model_version == placement.model_version && m.model_sha256 == d.model_sha256)
+        .ok_or_else(|| failure("ORDER_MODEL_UNAVAILABLE"))?;
+    // One unit is a discovery lower bound, never a billable measurement.
+    let capacity: TextCapacityView = access
+        .read(
+            "capacity",
+            &[
+                ("model_version", &placement.model_version),
+                ("region_id", &placement.region_id),
+                ("output_limit", &d.output_limit.to_string()),
+                ("estimated_input_units", "1"),
+                ("max_amount", &d.ceiling),
+            ],
+        )
+        .await?;
+    let price = capacity
+        .candidates
+        .into_iter()
+        .find(|c| {
+            c.region_id == placement.region_id
+                && c.price.model_version == placement.model_version
+                && c.estimated_max_amount.0 <= ceiling.0
+                && c.price
+                    .output_limit
+                    .parse::<u32>()
+                    .is_ok_and(|v| v >= d.output_limit)
+                && model.offers.iter().any(|v| price_matches(v, &c.price))
+        })
+        .ok_or_else(|| failure("ORDER_NO_CAPACITY"))?
+        .price;
+    let request = Prepare {
+        user_id: d.user_id,
+        owner_id: d.owner_id,
+        invocation_id: Uuid::new_v4().to_string(),
+        root_budget_id: d.budget_id,
+        price_version: price.price_version.clone(),
+        placement,
+        output_limit: d.output_limit,
+        prompt: d.prompt,
+        consent: UploadConsent::UploadSingleMessageForQuoteV1,
+    };
+    let bytes = request
+        .input()
+        .map_err(|_| failure("ORDER_INPUT_INVALID"))?;
+    if bytes.len() > model.max_request_bytes as usize {
+        return Err(failure("ORDER_INPUT_INVALID"));
+    }
+    access.check(ticket).await?;
+    let started = Instant::now();
+    let review: Review = access
+        .post("review", &request.invocation_id, &request)
+        .await?;
+    checked_review(&request, &price, &review)?;
+    let confirmation = Uuid::new_v4().to_string();
+    access
+        .local(move |h| {
+            h.order_state.check(ticket)?;
+            let terms = &review.terms;
+            let q = &terms.quote;
+            let hold = review
+                .preview(&request.user_id, &request.owner_id, started.elapsed())
+                .map_err(review_error)?;
+            let remaining_seconds = review
+                .remaining(started.elapsed())
+                .map_err(review_error)?
+                .as_secs() as u32;
+            if remaining_seconds == 0 {
+                return Err(failure("ORDER_EXPIRED"));
+            }
+            let view = OrderQuote {
+                confirmation: confirmation.clone(),
+                invocation_id: q.invocation_id.clone(),
+                user_id: request.user_id,
+                owner_id: request.owner_id,
+                budget_id: q.root_budget_id.clone(),
+                remaining: review.budget_remaining.0.to_string(),
+                model_version: terms.placement.model_version.clone(),
+                region: terms.placement.region_id.clone(),
+                node_id: terms.node_id.clone(),
+                input_units: q.input_units.clone(),
+                output_limit: q.output_limit.clone(),
+                input_price: terms.input_price.0.to_string(),
+                output_price: terms.output_price.0.to_string(),
+                maximum: q.max_amount.0.to_string(),
+                gift: hold.gift.0.to_string(),
+                earned: hold.earned.0.to_string(),
+                purchased: hold.purchased.0.to_string(),
+                remaining_seconds,
+            };
+            h.order_state.quote = Some(Pending {
+                confirmation,
+                review,
+                started,
+            });
+            Ok(view)
+        })
+        .await
+}
+
+fn authorize(s: &mut State, confirmation: &str, consent: bool) -> Result<Approval> {
+    if !consent {
+        return Err(failure("ORDER_HOLD_CONSENT_REQUIRED"));
+    }
+    if !s
+        .quote
+        .as_ref()
+        .is_some_and(|q| q.confirmation == confirmation)
+    {
+        return Err(failure("ORDER_CONFIRMATION_INVALID"));
+    }
+    let pending = s.quote.take().ok_or_else(changed)?;
+    s.generation = None;
+    let (user, owner) = s.identity.as_ref().ok_or_else(changed)?;
+    let hold = pending
+        .review
+        .preview(user, owner, pending.started.elapsed())
+        .map_err(review_error)?;
+    Ok(Approval {
+        terms: pending.review.terms,
+        hold,
+        consent: Consent::RemoteTextAndPersonalHoldV1,
+    })
+}
+fn remember(db: &Connection, scope: &str, a: &Approval) -> Result<()> {
+    let q = &a.terms.quote;
+    db.execute(
+        "INSERT INTO personal_text_orders(scope,invocation,budget,maximum) VALUES(?1,?2,?3,?4)",
+        params![
+            scope,
+            q.invocation_id,
+            q.root_budget_id,
+            q.max_amount.0.units()
+        ],
+    )
+    .map_err(storage)?;
+    Ok(())
+}
+fn record(db: &Connection, scope: &str, invocation: &str, job: JobView) -> Result<OrderReceipt> {
+    if job.invocation_id != invocation
+        || !valid(&job.job_id)
+        || !valid(&job.root_budget_id)
+        || !matches!(
+            job.execution_state.as_str(),
+            "queued" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled"
+        )
+        || !matches!(
+            job.settlement_state.as_str(),
+            "pending" | "settled" | "reversed"
+        )
+        || (job.settlement_state == "settled" && job.charge.is_none())
+    {
+        return Err(invalid());
+    }
+    let n = db
+        .execute(
+            "UPDATE personal_text_orders SET job=?1 WHERE scope=?2 AND invocation=?3 AND budget=?4
+        AND maximum>=?5 AND maximum>=?6 AND (job IS NULL OR job=?1)",
+            params![
+                job.job_id,
+                scope,
+                invocation,
+                job.root_budget_id,
+                job.reserved.0.units(),
+                job.charge.map_or(0, |m| m.0.units())
+            ],
+        )
+        .map_err(storage)?;
+    if n != 1 {
+        return Err(invalid());
+    }
+    Ok(OrderReceipt {
+        invocation_id: job.invocation_id,
+        job_id: job.job_id,
+        reserved: job.reserved.0.to_string(),
+        charge: job.charge.map(|m| m.0.to_string()),
+        execution: job.execution_state,
+        settlement: job.settlement_state,
+    })
+}
+pub(crate) async fn submit(
+    handle: String,
+    reference: String,
+    confirmation: String,
+    consent: bool,
+) -> Result<OrderReceipt> {
+    let access = Access::open(handle, reference).await?;
+    let service = access.service.clone();
+    let (scope, approval) = access
+        .local(move |h| {
+            let scope = h.order_state.scope(&service)?;
+            let approval = authorize(&mut h.order_state, &confirmation, consent)?;
+            // Commit a minimal bookmark before dispatch. Neither approval nor text
+            // is stored, so restart has no means of silently repeating the POST.
+            remember(&db(&h.root)?, &scope, &approval)?;
+            Ok((scope, approval))
+        })
+        .await?;
+    let invocation = approval.terms.quote.invocation_id.clone();
+    let response = access.post("submit", &invocation, &approval).await;
+    access.local(move|h|{
+        let db=db(&h.root)?;
+        match response{
+            Ok(job)=>record(&db,&scope,&invocation,job).map_err(|_|failure("ORDER_UNCONFIRMED")),
+            Err(e) if matches!(e.code.as_str(),"ORDER_FUNDING_CHANGED"|"ORDER_BALANCE"|"ORDER_BUDGET"|"ORDER_PAUSED"|"ORDER_EXPIRED"|"ORDER_REJECTED"|"ORDER_INPUT_INVALID")=>{
+                db.execute("DELETE FROM personal_text_orders WHERE scope=?1 AND invocation=?2 AND job IS NULL",params![scope,invocation]).map_err(storage)?;
+                Err(e)
+            }
+            Err(e) if e.code=="ACCOUNT_KEY_INACTIVE"=>Err(e),
+            Err(_)=>Err(failure("ORDER_UNCONFIRMED")),
+        }
+    }).await
+}
+pub(crate) async fn recover(
+    handle: String,
+    reference: String,
+    invocation: String,
+) -> Result<OrderReceipt> {
+    if !valid(&invocation) {
+        return Err(invalid());
+    }
+    let access = Access::open(handle, reference).await?;
+    let service = access.service.clone();
+    let id = invocation.clone();
+    let scope=access.local(move|h|{
+        let scope=h.order_state.scope(&service)?;
+        let exists:bool=db(&h.root)?.query_row("SELECT EXISTS(SELECT 1 FROM personal_text_orders WHERE scope=?1 AND invocation=?2)",
+            params![scope,id],|row|row.get(0)).map_err(storage)?;
+        if !exists{return Err(failure("ORDER_NOT_VISIBLE"));}
+        Ok(scope)
+    }).await?;
+    let job = access.read(&format!("orders/{invocation}"), &[]).await?;
+    access
+        .local(move |h| record(&db(&h.root)?, &scope, &invocation, job))
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orange_protocol::personal_order::{Sources, Terms};
+    use orange_protocol::pricing::TextQuoteView;
+    fn money(v: &str) -> Money {
+        Money::try_from(v.to_owned()).expect("canonical credits")
+    }
+    fn sample() -> (Prepare, TextPriceView, State) {
+        let placement = TextPlacement {
+            model_version: "qwen-05b".into(),
+            region_id: "jp".into(),
+            max_amount: money("300"),
+        };
+        let request = Prepare {
+            user_id: "alice".into(),
+            owner_id: "personal".into(),
+            invocation_id: "original".into(),
+            root_budget_id: "budget".into(),
+            price_version: "v1".into(),
+            placement: placement.clone(),
+            output_limit: 32,
+            prompt: "Private single message".into(),
+            consent: UploadConsent::UploadSingleMessageForQuoteV1,
+        };
+        let price = TextPriceView {
+            price_version: "v1".into(),
+            model_version: "qwen-05b".into(),
+            node_id: "device".into(),
+            meter_profile_digest: "d".repeat(64),
+            input_price: money("2000"),
+            output_price: money("6000"),
+            output_limit: "32".into(),
+            fee_bps: 2000,
+        };
+        let review = Review {
+            terms: Terms {
+                user_id: "alice".into(),
+                owner_id: "personal".into(),
+                input_version_id: "v".into(),
+                input_sha256: hex::encode(Sha256::digest(request.input().expect("single message"))),
+                quote: TextQuoteView {
+                    quote_id: "q".into(),
+                    root_budget_id: "budget".into(),
+                    invocation_id: "original".into(),
+                    request_projection_digest: "e".repeat(64),
+                    price_version: "v1".into(),
+                    meter_profile_digest: "d".repeat(64),
+                    input_units: "34".into(),
+                    output_limit: "32".into(),
+                    max_amount: money("260"),
+                    expires_at_unix: "160".into(),
+                },
+                placement,
+                node_id: "device".into(),
+                input_price: price.input_price,
+                output_price: price.output_price,
+                fee_bps: 2000,
+            },
+            observed_unix: "100".into(),
+            budget_remaining: money("280"),
+            available: Sources {
+                gift: money("100"),
+                earned: money("80"),
+                purchased: money("200"),
+            },
+        };
+        let state = State {
+            identity: Some(("alice".into(), "personal".into())),
+            generation: Some(Uuid::new_v4()),
+            quote: Some(Pending {
+                confirmation: "one-use".into(),
+                review,
+                started: Instant::now(),
+            }),
+        };
+        (request, price, state)
+    }
+    fn job() -> JobView {
+        JobView {
+            job_id: "job-1".into(),
+            invocation_id: "original".into(),
+            root_budget_id: "budget".into(),
+            execution_state: "queued".into(),
+            settlement_state: "pending".into(),
+            reserved: money("260"),
+            charge: None,
+        }
+    }
+    #[test]
+    fn quote_bound_to_input_model_region_price_and_recipient() {
+        let (mut req, price, state) = sample();
+        let review = state.quote.expect("review").review;
+        checked_review(&req, &price, &review).expect("consistent quote");
+        for field in [
+            "model",
+            "price",
+            "region",
+            "input",
+            "recipient",
+            "version",
+            "meter",
+        ] {
+            let mut r = review.clone();
+            match field {
+                "model" => r.terms.placement.model_version = "other".into(),
+                "price" => r.terms.fee_bps = 2001,
+                "region" => r.terms.placement.region_id = "us".into(),
+                "input" => r.terms.input_sha256 = "0".repeat(64),
+                "recipient" => r.terms.node_id = "elsewhere".into(),
+                "version" => r.terms.quote.price_version = "v2".into(),
+                _ => r.terms.quote.meter_profile_digest = "0".repeat(64),
+            }
+            assert!(checked_review(&req, &price, &r).is_err(), "{field}");
+        }
+        req.prompt.push('!');
+        assert!(checked_review(&req, &price, &review).is_err());
+    }
+    #[test]
+    fn explicit_one_use_confirmation_expires_and_cannot_cross_accounts() {
+        let (_, _, mut state) = sample();
+        assert!(authorize(&mut state, "one-use", false).is_err());
+        assert!(authorize(&mut state, "other", true).is_err());
+        assert_eq!(
+            authorize(&mut state, "one-use", true)
+                .expect("approved")
+                .hold
+                .units(),
+            [100, 80, 80]
+        );
+        assert!(authorize(&mut state, "one-use", true).is_err());
+        let (_, _, mut state) = sample();
+        state.identity = Some(("bob".into(), "personal".into()));
+        assert!(authorize(&mut state, "one-use", true).is_err());
+        let (_, _, mut state) = sample();
+        state.quote.as_mut().expect("pending").started -= std::time::Duration::from_secs(59);
+        assert_eq!(
+            authorize(&mut state, "one-use", true)
+                .expect_err("expired")
+                .code,
+            "ORDER_EXPIRED"
+        );
+        let (_, _, mut state) = sample();
+        state.invalidate();
+        assert!(authorize(&mut state, "one-use", true).is_err());
+    }
+    #[test]
+    fn crash_bookmark_cannot_reconstruct_a_post_or_accept_another_job() {
+        let dir = tempfile::tempdir().expect("private temp");
+        // Match the Host's canonical root, including macOS /var -> /private/var.
+        let root = dir.path().canonicalize().expect("host storage path");
+        let (_, _, mut state) = sample();
+        let scope = state.scope("service").expect("bound");
+        let a = authorize(&mut state, "one-use", true).expect("approved");
+        {
+            let store = db(&root).expect("open");
+            remember(&store, &scope, &a).expect("persist before post");
+            assert!(remember(&store, &scope, &a).is_err());
+        }
+        let store = db(&root).expect("reopen");
+        let rows = recent(&store, &scope).expect("recover");
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].job_id.is_none());
+        assert!(
+            recent(&store, &state.scope("another").expect("other service"))
+                .expect("read")
+                .is_empty()
+        );
+        state.identity = Some(("bob".into(), "personal".into()));
+        let other = state.scope("service").expect("different account");
+        assert!(recent(&store, &other).expect("read").is_empty());
+        assert!(record(&store, &other, "original", job()).is_err());
+        let mut bad = job();
+        bad.charge = Some(money("261"));
+        assert!(record(&store, &scope, "original", bad).is_err());
+        let mut bad = job();
+        bad.root_budget_id = "new".into();
+        assert!(record(&store, &scope, "original", bad).is_err());
+        record(&store, &scope, "original", job()).expect("validated job");
+        let mut bad = job();
+        bad.job_id = "swapped".into();
+        assert!(record(&store, &scope, "original", bad).is_err());
+        assert_eq!(
+            recent(&store, &scope).expect("one")[0].job_id.as_deref(),
+            Some("job-1")
+        );
+        drop(store);
+        let bytes = std::fs::read(root.join("personal-jobs.sqlite")).expect("database");
+        for denied in [
+            "Private single message",
+            "one-use",
+            "qwen-05b",
+            "alice",
+            "ot1.",
+        ] {
+            assert!(!bytes.windows(denied.len()).any(|v| v == denied.as_bytes()));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_order_bookmarks_fail_closed() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path().canonicalize().expect("host storage path");
+        let source = root.join("unrelated");
+        std::fs::write(&source, b"keep").expect("create fixture");
+        std::os::unix::fs::symlink(&source, root.join("personal-jobs.sqlite")).expect("test link");
+        assert!(db(&root).is_err());
+        assert_eq!(std::fs::read(&source).expect("unchanged"), b"keep");
+    }
+}

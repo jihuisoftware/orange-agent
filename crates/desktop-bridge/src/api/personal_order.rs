@@ -1,0 +1,132 @@
+//! Single-message, explicitly approved personal text orders.
+use super::{host::BridgeError, personal_jobs::JobLogin};
+use crate::host::{
+    personal_jobs::{self, Purpose},
+    personal_order as orders,
+};
+
+#[derive(Clone)]
+pub struct OrderBudget {
+    pub id: String,
+    pub label: String,
+    pub remaining: String,
+}
+#[derive(Clone)]
+pub struct OrderReference {
+    pub invocation_id: String,
+    pub job_id: Option<String>,
+}
+#[derive(Clone)]
+pub struct OrderContext {
+    pub user_id: String,
+    pub owner_id: String,
+    pub budgets: Vec<OrderBudget>,
+    pub next_cursor: Option<String>,
+    pub recent: Vec<OrderReference>,
+}
+#[derive(Clone)]
+pub struct OrderModel {
+    pub model_version: String,
+    pub model_sha256: String,
+    pub repository: String,
+    pub context_tokens: u32,
+}
+pub struct OrderDraft {
+    pub user_id: String,
+    pub owner_id: String,
+    pub budget_id: String,
+    pub model_version: String,
+    pub model_sha256: String,
+    pub region: String,
+    pub prompt: String,
+    pub output_limit: u32,
+    pub ceiling: String,
+    pub consent_to_upload: bool,
+}
+#[derive(Clone)]
+pub struct OrderQuote {
+    pub confirmation: String,
+    pub invocation_id: String,
+    pub user_id: String,
+    pub owner_id: String,
+    pub budget_id: String,
+    pub remaining: String,
+    pub model_version: String,
+    pub region: String,
+    pub node_id: String,
+    pub input_units: String,
+    pub output_limit: String,
+    pub input_price: String,
+    pub output_price: String,
+    pub maximum: String,
+    pub gift: String,
+    pub earned: String,
+    pub purchased: String,
+    pub remaining_seconds: u32,
+}
+#[derive(Clone)]
+pub struct OrderReceipt {
+    pub invocation_id: String,
+    pub job_id: String,
+    pub reserved: String,
+    pub charge: Option<String>,
+    pub execution: String,
+    pub settlement: String,
+}
+pub async fn begin_order_login(
+    handle: String,
+    local_certificate_pem: Option<String>,
+) -> Result<JobLogin, BridgeError> {
+    personal_jobs::begin(Purpose::Order, handle, local_certificate_pem).await
+}
+pub async fn confirm_order_login(
+    handle: String,
+    pairing_handle: String,
+    proof: String,
+) -> Result<u32, BridgeError> {
+    personal_jobs::confirm(Purpose::Order, handle, pairing_handle, proof).await
+}
+pub async fn disconnect_order_login(
+    handle: String,
+    pairing_handle: String,
+) -> Result<(), BridgeError> {
+    personal_jobs::disconnect(Purpose::Order, handle, pairing_handle).await
+}
+pub async fn read_order_context(
+    handle: String,
+    pairing_handle: String,
+    after: Option<String>,
+) -> Result<OrderContext, BridgeError> {
+    orders::context(handle, pairing_handle, after).await
+}
+pub async fn list_order_models(
+    handle: String,
+    pairing_handle: String,
+) -> Result<Vec<OrderModel>, BridgeError> {
+    orders::models(handle, pairing_handle).await
+}
+pub async fn prepare_text_order(
+    handle: String,
+    pairing_handle: String,
+    draft: OrderDraft,
+) -> Result<OrderQuote, BridgeError> {
+    orders::prepare(handle, pairing_handle, draft).await
+}
+pub async fn discard_text_quote(handle: String, pairing_handle: String) -> Result<(), BridgeError> {
+    orders::discard(handle, pairing_handle).await
+}
+pub async fn submit_text_order(
+    handle: String,
+    pairing_handle: String,
+    confirmation: String,
+    consent_to_hold: bool,
+) -> Result<OrderReceipt, BridgeError> {
+    orders::submit(handle, pairing_handle, confirmation, consent_to_hold).await
+}
+pub async fn recover_text_order(
+    handle: String,
+    pairing_handle: String,
+    invocation_id: String,
+) -> Result<OrderReceipt, BridgeError> {
+    orders::recover(handle, pairing_handle, invocation_id).await
+}

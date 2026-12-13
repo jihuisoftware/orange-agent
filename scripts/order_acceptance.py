@@ -1,0 +1,101 @@
+"""Drive only local OIDC handoff. Database barriers independently check the Flutter operations."""
+import json
+import re
+import subprocess
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit,parse_qs
+
+from environment import APP,tool_environment
+
+
+def qualify(sql,login,tls,bridge,user,owner,on_delivery):
+    env,tools=tool_environment()
+    env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",CARGO_PROFILE_DEV_DEBUG="0",
+               ORANGE_ORDER_BRIDGE=str(bridge.resolve(strict=True)))
+    with tempfile.TemporaryDirectory(prefix="oa-order-ui-") as folder,tempfile.TemporaryFile() as log:
+        tmp=Path(folder).resolve()
+        (tmp/"host").mkdir(mode=0o700)
+        (tmp/"ca.pem").write_bytes((tls/"ca.pem").read_bytes())
+        env["ORANGE_ORDER_WORK"]=str(tmp)
+        child=subprocess.Popen([tools["flutter"],"--suppress-analytics","test","--no-pub","--reporter",
+                 "expanded","acceptance/personal_order_test.dart"],cwd=APP,env=env,stdout=log,stderr=subprocess.STDOUT)
+        grants=[]
+        proofs=[]
+        stages=[]
+        def signal(name,body=None):
+            target=tmp/"new"
+            target.touch(mode=0o600)
+            target.write_text(json.dumps(body))
+            target.replace(tmp/name)
+            stages.append(name)
+        def take(name):
+            if not (tmp/name).is_file():
+                return False
+            (tmp/name).unlink()
+            return True
+        facts=None
+        try:
+            end=time.monotonic()+300
+            while child.poll() is None:
+                if (tmp/"url").is_file():
+                    assert len(grants)<2
+                    address=urlsplit((tmp/"url").read_text())
+                    (tmp/"url").unlink()
+                    assert address.scheme=="https" and address.netloc=="127.0.0.1:43122"
+                    assert address.path=="/api/v1/auth/desktop-text-order" and not address.fragment
+                    fields=parse_qs(address.query,strict_parsing=True)
+                    assert set(fields)=={"grant","verifier"} and all(len(values)==1 for values in fields.values())
+                    assert re.fullmatch("[a-f0-9]{64}",fields["verifier"][0])
+                    grant=str(uuid.UUID(fields["grant"][0]))
+                    assert grant not in grants
+                    proof=login(address.path+"?"+address.query)
+                    grants.append(grant)
+                    proofs.append(proof)
+                    assert sql(f"SELECT user_id,owner_id,desktop_scope FROM personal_job_pairings "
+                               f"WHERE pairing_id='{grant}' AND NOT accepted")==f"{user}|{owner}|text:order"
+                    signal("confirmation",dict(proof=proof,grant=grant))
+                if take("before-upload"):
+                    assert sql("SELECT count(*) FROM artifacts")=="0"
+                    assert sql("SELECT count(*) FROM quotes")=="0"
+                    signal("no-upload")
+                if take("reviewed"):
+                    assert sql(f"SELECT count(*) FROM artifacts WHERE owner_id='{owner}' AND state='available'")=="1"
+                    assert sql("SELECT count(*) FROM personal_text_previews")=="1"
+                    assert sql("SELECT count(*) FROM jobs")=="0"
+                    assert sql(f"SELECT reserved_gift+reserved_earned+reserved_purchased FROM wallets WHERE owner_id='{owner}'")=="0"
+                    maximum=int(sql(f"SELECT max_amount FROM quotes WHERE owner_id='{owner}'"))
+                    assert 180<maximum<=990
+                    signal("terms",{"max":str(maximum),"purchased":str(maximum-180)})
+                if take("submitted"):
+                    job=str(uuid.UUID(sql(f"SELECT job_id FROM jobs WHERE owner_id='{owner}'")))
+                    facts=on_delivery(job,maximum)
+                    signal("settled",dict(job=job,charge=facts["charged"]))
+                if facts and "session-ended" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[0]}'")=="t":
+                    signal("session-ended")
+                if take("withdraw"):
+                    assert len(grants)==2 and facts
+                    sql(f"UPDATE user_sessions SET revoked=true WHERE session_id IN (SELECT session_id FROM personal_job_grants WHERE grant_id='{grants[-1]}')")
+                    assert sql("SELECT count(*) FROM personal_job_grants WHERE NOT revoked")=="0"
+                    signal("revoked")
+                if time.monotonic()>end:
+                    raise TimeoutError("Order UI driver timed out")
+                time.sleep(.08)
+            log.seek(0)
+            text=log.read().decode(errors="replace")
+            for secret in proofs:
+                text=text.replace(secret,"[redacted]")
+            print(re.sub(r"o[a-z]1\.[a-f0-9.-]+","[redacted]",text),flush=True)
+            assert child.returncode==0 and "+1: All tests passed!" in text, stages
+            assert stages==["confirmation","no-upload","terms","settled","session-ended","confirmation","revoked"]
+            for file in (tmp/"host").rglob("*.sqlite*"):
+                data=file.read_bytes()
+                assert b"ot1." not in data and b"Say a short greeting." not in data
+                assert all(p.encode() not in data for p in proofs)
+            return facts
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=20)
