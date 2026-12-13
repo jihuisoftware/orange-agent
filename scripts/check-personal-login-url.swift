@@ -6,7 +6,7 @@ import Foundation
     let start = service + "/api/v1/auth/desktop-job?grant=" + UUID().uuidString.lowercased() + "&verifier="
     let safe = start + String(repeating: "b", count: 64)
     precondition(PersonalLoginURL.checked(safe, origin: service)?.absoluteString == safe)
-    for route in ["desktop-supply","desktop-supply-control", "desktop-supply-interrupt", "desktop-supply-settings","desktop-supply-statement", "desktop-text-order"] {
+    for route in ["desktop-supply","desktop-supply-control", "desktop-supply-interrupt", "desktop-supply-settings","desktop-supply-statement", "desktop-text-order", "desktop-test-checkout"] {
       let personal = safe.replacingOccurrences(of: "desktop-job", with: route)
       precondition(PersonalLoginURL.checked(personal, origin: service)?.absoluteString == personal)
       precondition(PersonalLoginURL.checked(personal + "&grant=x", origin: service) == nil)
@@ -20,6 +20,19 @@ import Foundation
                 start + String(repeating: "x", count: 64), safe + "\n"] {
       precondition(PersonalLoginURL.checked(bad, origin: service) == nil)
     }
+    let checkout = "https://checkout.stripe.com/c/pay/cs_test_Example1#opaque"
+    precondition(PersonalLoginURL.testCheckout(checkout)?.absoluteString == checkout)
+    for bad in [safe, checkout.replacingOccurrences(of: "cs_test", with: "cs_live"),
+                checkout.replacingOccurrences(of: "stripe.com", with: "stripe.com.invalid"),
+                checkout.replacingOccurrences(of: "checkout.", with: "user@checkout."),
+                checkout.replacingOccurrences(of: "/c/", with: ":443/c/"),
+                checkout.replacingOccurrences(of: "#opaque", with: "?return=bad"),
+                checkout.replacingOccurrences(of: "Example1", with: ""),
+                checkout.replacingOccurrences(of: "Example1", with: "a%2Fb"),
+                checkout + "\n", checkout + String(repeating: "x", count: 8192)] {
+      precondition(PersonalLoginURL.testCheckout(bad) == nil)
+    }
+    print("PASS test-only Stripe destination and rejection of ten invalid transitions")
     print("PASS pinned macOS login route and rejection of eight unexpected destinations")
   }
 }

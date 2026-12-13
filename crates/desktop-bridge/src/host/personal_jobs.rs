@@ -372,6 +372,7 @@ pub(crate) enum Purpose {
     Settings,
     Statement,
     Order,
+    Checkout,
 }
 impl Purpose {
     pub(super) fn scope(self) -> &'static str {
@@ -383,6 +384,7 @@ impl Purpose {
             Self::Settings => "supply:settings",
             Self::Statement => "supply:statement",
             Self::Order => "text:order",
+            Self::Checkout => "checkout:test",
         }
     }
     fn prefix(self) -> &'static str {
@@ -394,6 +396,7 @@ impl Purpose {
             Self::Settings => "ow1.",
             Self::Statement => "oh1.",
             Self::Order => "ot1.",
+            Self::Checkout => "op1.",
         }
     }
     fn route(self) -> &'static str {
@@ -405,11 +408,14 @@ impl Purpose {
             Self::Settings => "supply-settings",
             Self::Statement => "supply-statement",
             Self::Order => "text-order",
+            Self::Checkout => "test-checkout",
         }
     }
     fn slot(self, host: &mut super::Host) -> &mut Option<Pairing> {
         if self == Self::Job {
             &mut host.job_login
+        } else if self == Self::Checkout {
+            &mut host.checkout_login
         } else if self == Self::Order {
             &mut host.order_login
         } else {
@@ -479,7 +485,9 @@ pub(crate) async fn begin(
         {
             return Err(failure("JOB_LOGIN_ACTIVE"));
         }
-        if purpose == Purpose::Order {
+        if purpose == Purpose::Checkout {
+            host.checkout_state = Default::default();
+        } else if purpose == Purpose::Order {
             host.order_state = Default::default();
         } else if purpose == Purpose::Job {
             host.job_read = None;
@@ -616,7 +624,9 @@ pub(crate) async fn confirm(
             .ok_or_else(changed)?;
         pair.confirming = false;
         pair.active = success;
-        if purpose == Purpose::Order {
+        if purpose == Purpose::Checkout {
+            host.checkout_state = Default::default();
+        } else if purpose == Purpose::Order {
             host.order_state = Default::default();
         } else if purpose == Purpose::Job {
             host.job_read = None;
@@ -641,7 +651,9 @@ pub(crate) async fn disconnect(purpose: Purpose, handle: String, reference: Stri
         {
             return Err(changed());
         }
-        if purpose == Purpose::Order {
+        if purpose == Purpose::Checkout {
+            host.checkout_state = Default::default();
+        } else if purpose == Purpose::Order {
             host.order_state = Default::default();
         } else if purpose == Purpose::Job {
             host.job_read = None;
@@ -690,4 +702,16 @@ pub(super) fn order_session(
         pair.header.clone(),
         pair.service.clone(),
     ))
+}
+
+pub(super) fn checkout_session(
+    host: &super::Host,
+    reference: &str,
+) -> Result<(Client, header::HeaderValue)> {
+    let p = host
+        .checkout_login
+        .as_ref()
+        .filter(|p| p.active && p.purpose == Purpose::Checkout && p.reference == reference)
+        .ok_or_else(|| failure("CHECKOUT_SESSION_CHANGED"))?;
+    Ok((p.client.clone(), p.header.clone()))
 }

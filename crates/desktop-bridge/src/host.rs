@@ -21,6 +21,7 @@ mod export_restoration;
 mod export_retirement;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
+pub(crate) mod personal_checkout;
 pub(crate) mod personal_jobs;
 pub(crate) mod personal_order;
 pub(crate) mod personal_supply;
@@ -129,6 +130,8 @@ struct Host {
     job_login: Option<personal_jobs::Pairing>,
     supply_login: Option<personal_jobs::Pairing>,
     order_login: Option<personal_jobs::Pairing>,
+    checkout_login: Option<personal_jobs::Pairing>,
+    checkout_state: personal_checkout::State,
     order_state: personal_order::State,
     grants: std::collections::HashMap<String, workspace::WorkspaceGrant>,
     access_tokens: std::collections::HashMap<String, String>,
@@ -239,6 +242,8 @@ impl HostRegistry {
             job_login: None,
             supply_login: None,
             order_login: None,
+            checkout_login: None,
+            checkout_state: Default::default(),
             order_state: personal_order::State::default(),
             grants: std::collections::HashMap::new(),
             knowledge: std::collections::HashMap::new(),

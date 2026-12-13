@@ -322,6 +322,25 @@
         "recoverTextOrder",
         "discardTextQuote"
       ]
+    },
+    "personal_checkout": {
+      "classes": [
+        "CheckoutOffer",
+        "CheckoutRecord",
+        "CheckoutPage",
+        "CheckoutReply"
+      ],
+      "functions": [
+        "beginCheckoutLogin",
+        "confirmCheckoutLogin",
+        "disconnectCheckoutLogin",
+        "readCheckoutPage",
+        "createTestCheckout",
+        "readTestCheckout",
+        "openTestCheckout",
+        "cancelTestCheckout",
+        "reconcileTestCheckout"
+      ]
     }
   }
 }

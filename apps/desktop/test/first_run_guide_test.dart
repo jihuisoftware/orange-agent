@@ -191,7 +191,7 @@ void main() {
       expect(paths, [GuideTarget.workspace]);
     },
   );
-  testWidgets('a narrow desktop with large text can reach all nine actions', (
+  testWidgets('a narrow desktop with large text can reach all ten actions', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(350, 450));
@@ -199,7 +199,7 @@ void main() {
     await tester.pumpWidget(guide(scale: 1.75));
     const destinations = {
       'local': ['models', 'workspace', 'task'],
-      'remote': ['orders', 'jobs', 'wallet', 'budgets'],
+      'remote': ['orders', 'jobs', 'wallet', 'checkout', 'budgets'],
       'provider': ['earnings', 'supply'],
     };
     for (final page in destinations.entries) {

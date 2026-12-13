@@ -12,3 +12,5 @@ pub mod personal_jobs;
 pub mod personal_supply;
 
 pub mod personal_order;
+
+pub mod personal_checkout;

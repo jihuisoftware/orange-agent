@@ -113,6 +113,15 @@ class MainFlutterWindow: NSWindow {
         }
         return
       }
+      if call.method == "openPersonalTestCheckout" {
+        guard let supplied = call.arguments as? String,
+              let url = PersonalLoginURL.testCheckout(supplied) else {
+          result(FlutterError(code: "CHECKOUT_DESTINATION_INVALID", message: nil, details: nil))
+          return
+        }
+        result(NSWorkspace.shared.open(url))
+        return
+      }
       if call.method == "openPersonalJobLogin" {
         guard let supplied = call.arguments as? String,
               let marker = Bundle.main.url(forResource: "orange-model-embed", withExtension: "json"),

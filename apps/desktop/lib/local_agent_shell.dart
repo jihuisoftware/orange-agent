@@ -148,6 +148,8 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         accountPanel.currentState?.showOrder();
       case GuideTarget.jobs:
         accountPanel.currentState?.showRecovery();
+      case GuideTarget.checkout:
+        accountPanel.currentState?.showCheckout();
       case GuideTarget.wallet:
         accountPanel.currentState?.openScope(PersonalReadScope.wallet);
       case GuideTarget.budgets:

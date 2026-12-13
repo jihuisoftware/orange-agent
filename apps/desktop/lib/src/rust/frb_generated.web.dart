@@ -10,6 +10,7 @@ import 'api/account.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/memory.dart';
+import 'api/personal_checkout.dart';
 import 'api/personal_jobs.dart';
 import 'api/personal_order.dart';
 import 'api/personal_supply.dart';
@@ -41,6 +42,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CheckoutOffer dco_decode_box_autoadd_checkout_offer(dynamic raw);
 
   @protected
   CheckpointHistoryCursorView
@@ -129,6 +133,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeError dco_decode_bridge_error(dynamic raw);
+
+  @protected
+  CheckoutOffer dco_decode_checkout_offer(dynamic raw);
+
+  @protected
+  CheckoutPage dco_decode_checkout_page(dynamic raw);
+
+  @protected
+  CheckoutRecord dco_decode_checkout_record(dynamic raw);
+
+  @protected
+  CheckoutReply dco_decode_checkout_reply(dynamic raw);
 
   @protected
   CheckpointHistoryCursorView dco_decode_checkpoint_history_cursor_view(
@@ -250,6 +266,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<CheckoutOffer> dco_decode_list_checkout_offer(dynamic raw);
+
+  @protected
+  List<CheckoutRecord> dco_decode_list_checkout_record(dynamic raw);
 
   @protected
   List<CreationAccessView> dco_decode_list_creation_access_view(dynamic raw);
@@ -681,6 +703,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CheckoutOffer sse_decode_box_autoadd_checkout_offer(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CheckpointHistoryCursorView
   sse_decode_box_autoadd_checkpoint_history_cursor_view(
     SseDeserializer deserializer,
@@ -805,6 +832,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
+
+  @protected
+  CheckoutOffer sse_decode_checkout_offer(SseDeserializer deserializer);
+
+  @protected
+  CheckoutPage sse_decode_checkout_page(SseDeserializer deserializer);
+
+  @protected
+  CheckoutRecord sse_decode_checkout_record(SseDeserializer deserializer);
+
+  @protected
+  CheckoutReply sse_decode_checkout_reply(SseDeserializer deserializer);
 
   @protected
   CheckpointHistoryCursorView sse_decode_checkpoint_history_cursor_view(
@@ -940,6 +979,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<CheckoutOffer> sse_decode_list_checkout_offer(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CheckoutRecord> sse_decode_list_checkout_record(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<CreationAccessView> sse_decode_list_creation_access_view(
@@ -1479,6 +1528,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_checkout_offer(
+    CheckoutOffer self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_checkpoint_history_cursor_view(
     CheckpointHistoryCursorView self,
     SseSerializer serializer,
@@ -1633,6 +1688,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_checkout_offer(CheckoutOffer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_checkout_page(CheckoutPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_checkout_record(
+    CheckoutRecord self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_checkout_reply(CheckoutReply self, SseSerializer serializer);
 
   @protected
   void sse_encode_checkpoint_history_cursor_view(
@@ -1810,6 +1880,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_checkout_offer(
+    List<CheckoutOffer> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_checkout_record(
+    List<CheckoutRecord> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_creation_access_view(

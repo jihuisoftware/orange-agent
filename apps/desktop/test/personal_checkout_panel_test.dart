@@ -1,0 +1,341 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/personal_checkout_panel.dart';
+import 'package:orange_desktop/personal_identity.dart';
+import 'package:orange_desktop/src/rust/api/account.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' show BridgeError;
+import 'package:orange_desktop/src/rust/api/personal_checkout.dart';
+import 'package:orange_desktop/src/rust/api/personal_jobs.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+class SandboxApi implements RustLibApi {
+  static const pack = CheckoutOffer(
+    offerId: 'dev-pack',
+    currency: 'usd',
+    amountMinor: '500',
+    microcredits: '9000',
+  );
+  int creates = 0,
+      opens = 0,
+      reads = 0,
+      cancels = 0,
+      reconciles = 0,
+      retired = 0;
+  String state = 'created',
+      owner = 'personal',
+      url = 'https://checkout.stripe.com/c/pay/cs_test_Example1#opaque';
+  bool revoked = false, wrongRoute = false, unknown = false;
+  Completer<CheckoutReply>? delayed;
+  PersonalIdentity? other;
+  final destinations = <String>[];
+  CheckoutRecord get record =>
+      CheckoutRecord(orderId: 'order-1', offer: pack, state: state);
+
+  @override
+  Future<PersonalApiEndpoint> crateApiAccountPersonalApiEndpoint({
+    required String handle,
+  }) async => const PersonalApiEndpoint(
+    origin: 'https://personal.invalid',
+    allowLocalDevelopmentCertificate: false,
+  );
+  @override
+  Future<JobLogin> crateApiPersonalCheckoutBeginCheckoutLogin({
+    required String handle,
+    String? localCertificatePem,
+  }) async {
+    const id = '5f5d9997-e68a-428d-9638-d447f06b8352';
+    return JobLogin(
+      pairingId: id,
+      pairingHandle: 'ref',
+      loginUrl:
+          'https://personal.invalid/api/v1/auth/desktop-${wrongRoute ? "text-order" : "test-checkout"}?grant=$id&verifier=${"a" * 64}',
+    );
+  }
+
+  @override
+  Future<int> crateApiPersonalCheckoutConfirmCheckoutLogin({
+    required String handle,
+    required String pairingHandle,
+    required String proof,
+  }) async {
+    expect(proof, 'a' * 32);
+    expect(pairingHandle, 'ref');
+    return 600;
+  }
+
+  @override
+  Future<void> crateApiPersonalCheckoutDisconnectCheckoutLogin({
+    required String handle,
+    required String pairingHandle,
+  }) async {
+    retired++;
+  }
+
+  @override
+  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutPage({
+    required String handle,
+    required String pairingHandle,
+    String? after,
+  }) async => CheckoutPage(
+    userId: 'alice',
+    ownerId: owner,
+    merchantId: 'acct_merchant',
+    confirmation: 'ticket',
+    offers: const [pack],
+    orders: [if (creates > 0) record],
+  );
+  @override
+  Future<CheckoutRecord> crateApiPersonalCheckoutCreateTestCheckout({
+    required String handle,
+    required String pairingHandle,
+    required String confirmation,
+    required CheckoutOffer offer,
+  }) async {
+    creates++;
+    expect(confirmation, 'ticket');
+    expect(offer, pack);
+    return record;
+  }
+
+  @override
+  Future<CheckoutRecord> crateApiPersonalCheckoutReadTestCheckout({
+    required String handle,
+    required String pairingHandle,
+    required String orderId,
+  }) async {
+    reads++;
+    expect(orderId, 'order-1');
+    if (revoked) {
+      throw const BridgeError(code: 'ACCOUNT_KEY_INACTIVE', correlationId: 'x');
+    }
+    return record;
+  }
+
+  @override
+  Future<CheckoutReply> crateApiPersonalCheckoutOpenTestCheckout({
+    required String handle,
+    required String pairingHandle,
+    required String orderId,
+  }) async {
+    opens++;
+    expect(orderId, 'order-1');
+    if (delayed != null) return delayed!.future;
+    if (unknown) {
+      state = 'unknown';
+      throw const BridgeError(code: 'CHECKOUT_UNCONFIRMED', correlationId: 'x');
+    }
+    state = 'open';
+    return CheckoutReply(record: record, checkoutUrl: url);
+  }
+
+  @override
+  Future<CheckoutRecord> crateApiPersonalCheckoutCancelTestCheckout({
+    required String handle,
+    required String pairingHandle,
+    required String orderId,
+  }) async {
+    expect(orderId, 'order-1');
+    cancels++;
+    state = 'cancelled';
+    return record;
+  }
+
+  @override
+  Future<CheckoutRecord> crateApiPersonalCheckoutReconcileTestCheckout({
+    required String handle,
+    required String pairingHandle,
+    required String orderId,
+  }) async {
+    expect(orderId, 'order-1');
+    reconciles++;
+    state = 'credited';
+    return record;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  Finder key(String id) => find.byKey(ValueKey('checkout-$id'));
+  Future<void> tap(WidgetTester t, Finder target) async {
+    await t.ensureVisible(target);
+    await t.pumpAndSettle();
+    await t.tap(target);
+    await t.pump();
+  }
+
+  Future<SandboxApi> start(
+    WidgetTester t, {
+    bool wrong = false,
+    bool conflict = false,
+  }) async {
+    final api = SandboxApi()..wrongRoute = wrong;
+    if (conflict) api.other = (userId: 'other', ownerId: 'different');
+    RustLib.initMock(api: api);
+    addTearDown(RustLib.dispose);
+    const channel = MethodChannel('orange_agent/platform');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'openPersonalTestCheckout') {
+        api.destinations.add(call.arguments as String);
+        return true;
+      }
+      expect(call.method, 'openPersonalJobLogin');
+      expect(call.arguments, contains('desktop-test-checkout?'));
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: PersonalCheckoutPanel(
+              handle: 'host',
+              otherIdentity: () => api.other,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tap(t, find.text('个人测试充值'));
+    await t.pumpAndSettle();
+    await tap(t, key('login'));
+    await t.pumpAndSettle();
+    if (wrong) return api;
+    await t.enterText(key('proof'), 'a' * 32);
+    await tap(t, find.text('确认测试充值配对'));
+    await t.pumpAndSettle();
+    return api;
+  }
+
+  Future<void> create(WidgetTester t, SandboxApi api) async {
+    await tap(t, key('offer-dev-pack'));
+    await t.pumpAndSettle();
+    expect(api.creates, 0);
+    expect(api.opens, 0);
+    await tap(t, key('create'));
+    await t.pumpAndSettle();
+    expect(api.creates, 1);
+    expect(api.opens, 0);
+    expect(api.destinations, isEmpty);
+  }
+
+  Future<void> dispose(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox.shrink());
+    await t.pump();
+  }
+
+  testWidgets(
+    'return only reads the original order, never credits or opens another page',
+    (t) async {
+      final api = await start(t);
+      await create(t, api);
+      await tap(t, key('open'));
+      await t.pumpAndSettle();
+      expect(api.destinations, [api.url]);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      expect(find.text('等待商户确认'), findsNothing);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(api.reads, 1);
+      expect(api.reconciles, 0);
+      expect(api.opens, 1);
+      expect(find.text('服务端已确认入账'), findsNothing);
+      await tap(t, key('reconcile'));
+      await t.pumpAndSettle();
+      expect(find.text('服务端已确认入账'), findsOneWidget);
+      expect(api.reconciles, 1);
+      expect(key('reconcile'), findsNothing);
+      expect(key('open'), findsNothing);
+      api.revoked = true;
+      await t.pump(const Duration(seconds: 13));
+      await t.pumpAndSettle();
+      expect(api.retired, 1);
+      expect(find.text('服务端已确认入账'), findsNothing);
+      await dispose(t);
+    },
+  );
+  testWidgets('an unknown merchant effect cannot be dispatched again', (
+    t,
+  ) async {
+    final api = await start(t)
+      ..unknown = true;
+    await create(t, api);
+    await tap(t, key('open'));
+    await t.pumpAndSettle();
+    expect(key('open'), findsNothing);
+    expect(api.destinations, isEmpty);
+    await tap(t, key('read'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('支付会话待核对'), findsOneWidget);
+    expect(key('open'), findsNothing);
+    expect(key('reconcile'), findsNothing);
+    expect(api.creates, 1);
+    expect(api.opens, 1);
+    await dispose(t);
+  });
+  testWidgets('a live-mode destination never reaches the platform', (t) async {
+    final api = await start(t)
+      ..url = 'https://checkout.stripe.com/c/pay/cs_live_AAA';
+    await create(t, api);
+    await tap(t, key('open'));
+    await t.pumpAndSettle();
+    expect(api.destinations, isEmpty);
+    expect(api.retired, 1);
+    expect(find.textContaining('拒绝不受信任'), findsOneWidget);
+    await dispose(t);
+  });
+  testWidgets('late session result is discarded after disconnect', (t) async {
+    final api = await start(t)
+      ..delayed = Completer<CheckoutReply>();
+    await create(t, api);
+    await t.ensureVisible(key('open'));
+    await t.pumpAndSettle();
+    await t.tap(key('open'));
+    await t.tap(key('open'));
+    await t.pump();
+    expect(api.opens, 1);
+    await t.ensureVisible(find.text('断开测试充值授权'));
+    await t.pump();
+    await t.tap(find.text('断开测试充值授权'));
+    await t.pump();
+    api.state = 'open';
+    api.delayed!.complete(
+      CheckoutReply(record: api.record, checkoutUrl: api.url),
+    );
+    await t.pumpAndSettle();
+    expect(api.destinations, isEmpty);
+    expect(api.retired, 1);
+    await dispose(t);
+  });
+  testWidgets('cancel before dispatch avoids provider operations', (t) async {
+    final api = await start(t);
+    await create(t, api);
+    await tap(t, find.text('取消未支付订单'));
+    await t.pumpAndSettle();
+    expect(find.text('已取消'), findsOneWidget);
+    expect(api.cancels, 1);
+    expect(api.opens, 0);
+    expect(key('open'), findsNothing);
+    await dispose(t);
+  });
+  testWidgets('checkout authorization cannot mix personal owners', (t) async {
+    final api = await start(t, conflict: true);
+    expect(find.text(accountConflict), findsOneWidget);
+    expect(api.retired, 1);
+    expect(key('offer-dev-pack'), findsNothing);
+    await dispose(t);
+  });
+  testWidgets('a text-order challenge is not a checkout challenge', (t) async {
+    final api = await start(t, wrong: true);
+    expect(api.retired, 1);
+    expect(key('proof'), findsNothing);
+    await dispose(t);
+  });
+}
