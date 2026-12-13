@@ -6,6 +6,7 @@ import 'personal_job_panel.dart';
 import 'personal_supply_panel.dart';
 import 'personal_order_panel.dart';
 import 'personal_checkout_panel.dart';
+import 'personal_wallet_panel.dart';
 
 /// Independent readers keep their credentials separate. Never show one
 /// person's job charges next to another person's balance.
@@ -19,12 +20,14 @@ class PersonalAccountArea extends StatefulWidget {
 class PersonalAccountAreaState extends State<PersonalAccountArea> {
   final _funds = GlobalKey<PersonalAccountPanelState>();
   final _supply = GlobalKey<PersonalSupplyPanelState>();
+  final _activity = GlobalKey<PersonalWalletPanelState>();
   final _checkout = GlobalKey<PersonalCheckoutPanelState>();
   final _orders = GlobalKey<PersonalOrderPanelState>();
   final _jobs = GlobalKey<PersonalJobPanelState>();
 
   void openScope(PersonalReadScope scope) =>
       _funds.currentState?.openScope(scope);
+  void showActivity() => _activity.currentState?.showActivity();
   void showCheckout() => _checkout.currentState?.showCheckout();
   void showOrder() => _orders.currentState?.showOrder();
   void showSupply() => _supply.currentState?.showSupply();
@@ -39,6 +42,17 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         showStatement: showSupply,
         handle: widget.handle,
         otherIdentity: () =>
+            _activity.currentState?.visibleIdentity ??
+            _checkout.currentState?.visibleIdentity ??
+            _orders.currentState?.visibleIdentity ??
+            _jobs.currentState?.visibleIdentity ??
+            _supply.currentState?.visibleIdentity,
+      ),
+      PersonalWalletPanel(
+        key: _activity,
+        handle: widget.handle,
+        otherIdentity: () =>
+            _funds.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??
             _jobs.currentState?.visibleIdentity ??
@@ -48,6 +62,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _checkout,
         handle: widget.handle,
         otherIdentity: () =>
+            _activity.currentState?.visibleIdentity ??
             _funds.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??
             _jobs.currentState?.visibleIdentity ??
@@ -57,6 +72,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _orders,
         handle: widget.handle,
         otherIdentity: () =>
+            _activity.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _jobs.currentState?.visibleIdentity ??
             _funds.currentState?.visibleIdentity ??
@@ -66,6 +82,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _jobs,
         handle: widget.handle,
         otherIdentity: () =>
+            _activity.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??
             _funds.currentState?.visibleIdentity ??
@@ -75,6 +92,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _supply,
         handle: widget.handle,
         otherIdentity: () =>
+            _activity.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??
             _jobs.currentState?.visibleIdentity ??

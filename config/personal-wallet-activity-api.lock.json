@@ -1,0 +1,7 @@
+{
+  "producer_repository": "orange-agent-server",
+  "producer_commit": "9f822c95e0a10e70e68efbf2dffe693f9129612e",
+  "source": "contracts/openapi/personal-wallet-activity.v1.json",
+  "snapshot": "contracts/personal-account/wallet-activity.v1.json",
+  "sha256": "35514f55f05f5cb7a45ce641c69f9f3a6506e474281c189584cb378d03c416c0"
+}

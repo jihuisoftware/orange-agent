@@ -14,6 +14,7 @@ import 'api/personal_checkout.dart';
 import 'api/personal_jobs.dart';
 import 'api/personal_order.dart';
 import 'api/personal_supply.dart';
+import 'api/personal_wallet.dart';
 import 'api/schedules.dart';
 
 import 'dart:async';
@@ -35,10 +36,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  ActivityBalance dco_decode_activity_balance(dynamic raw);
+
+  @protected
+  ActivityChange dco_decode_activity_change(dynamic raw);
+
+  @protected
+  ActivityRefund dco_decode_activity_refund(dynamic raw);
+
+  @protected
   AgentRunView dco_decode_agent_run_view(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  ActivityRefund dco_decode_box_autoadd_activity_refund(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -268,6 +281,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<ActivityChange> dco_decode_list_activity_change(dynamic raw);
+
+  @protected
   List<CheckoutOffer> dco_decode_list_checkout_offer(dynamic raw);
 
   @protected
@@ -380,6 +396,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<UserQuestionView> dco_decode_list_user_question_view(dynamic raw);
 
   @protected
+  List<WalletMovement> dco_decode_list_wallet_movement(dynamic raw);
+
+  @protected
   List<WorkspaceView> dco_decode_list_workspace_view(dynamic raw);
 
   @protected
@@ -456,6 +475,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  ActivityRefund? dco_decode_opt_box_autoadd_activity_refund(dynamic raw);
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
@@ -688,16 +710,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   UserQuestionView dco_decode_user_question_view(dynamic raw);
 
   @protected
+  WalletActivityPage dco_decode_wallet_activity_page(dynamic raw);
+
+  @protected
+  WalletMovement dco_decode_wallet_movement(dynamic raw);
+
+  @protected
   WorkspaceView dco_decode_workspace_view(dynamic raw);
 
   @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  ActivityBalance sse_decode_activity_balance(SseDeserializer deserializer);
+
+  @protected
+  ActivityChange sse_decode_activity_change(SseDeserializer deserializer);
+
+  @protected
+  ActivityRefund sse_decode_activity_refund(SseDeserializer deserializer);
+
+  @protected
   AgentRunView sse_decode_agent_run_view(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  ActivityRefund sse_decode_box_autoadd_activity_refund(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
@@ -981,6 +1023,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<ActivityChange> sse_decode_list_activity_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<CheckoutOffer> sse_decode_list_checkout_offer(
     SseDeserializer deserializer,
   );
@@ -1137,6 +1184,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<WalletMovement> sse_decode_list_wallet_movement(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WorkspaceView> sse_decode_list_workspace_view(
     SseDeserializer deserializer,
   );
@@ -1227,6 +1279,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  ActivityRefund? sse_decode_opt_box_autoadd_activity_refund(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
@@ -1513,16 +1570,48 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   UserQuestionView sse_decode_user_question_view(SseDeserializer deserializer);
 
   @protected
+  WalletActivityPage sse_decode_wallet_activity_page(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletMovement sse_decode_wallet_movement(SseDeserializer deserializer);
+
+  @protected
   WorkspaceView sse_decode_workspace_view(SseDeserializer deserializer);
 
   @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_activity_balance(
+    ActivityBalance self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_activity_change(
+    ActivityChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_activity_refund(
+    ActivityRefund self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_agent_run_view(AgentRunView self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_activity_refund(
+    ActivityRefund self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
@@ -1882,6 +1971,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_activity_change(
+    List<ActivityChange> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_checkout_offer(
     List<CheckoutOffer> self,
     SseSerializer serializer,
@@ -2086,6 +2181,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_wallet_movement(
+    List<WalletMovement> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_workspace_view(
     List<WorkspaceView> self,
     SseSerializer serializer,
@@ -2216,6 +2317,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_activity_refund(
+    ActivityRefund? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
@@ -2571,6 +2678,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_user_question_view(
     UserQuestionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_activity_page(
+    WalletActivityPage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_movement(
+    WalletMovement self,
     SseSerializer serializer,
   );
 

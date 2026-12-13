@@ -373,6 +373,7 @@ pub(crate) enum Purpose {
     Statement,
     Order,
     Checkout,
+    Activity,
 }
 impl Purpose {
     pub(super) fn scope(self) -> &'static str {
@@ -385,6 +386,7 @@ impl Purpose {
             Self::Statement => "supply:statement",
             Self::Order => "text:order",
             Self::Checkout => "checkout:test",
+            Self::Activity => "wallet:activity",
         }
     }
     fn prefix(self) -> &'static str {
@@ -397,6 +399,7 @@ impl Purpose {
             Self::Statement => "oh1.",
             Self::Order => "ot1.",
             Self::Checkout => "op1.",
+            Self::Activity => "ov1.",
         }
     }
     fn route(self) -> &'static str {
@@ -409,11 +412,14 @@ impl Purpose {
             Self::Statement => "supply-statement",
             Self::Order => "text-order",
             Self::Checkout => "test-checkout",
+            Self::Activity => "wallet-activity",
         }
     }
     fn slot(self, host: &mut super::Host) -> &mut Option<Pairing> {
         if self == Self::Job {
             &mut host.job_login
+        } else if self == Self::Activity {
+            &mut host.activity_login
         } else if self == Self::Checkout {
             &mut host.checkout_login
         } else if self == Self::Order {
@@ -714,4 +720,22 @@ pub(super) fn checkout_session(
         .filter(|p| p.active && p.purpose == Purpose::Checkout && p.reference == reference)
         .ok_or_else(|| failure("CHECKOUT_SESSION_CHANGED"))?;
     Ok((p.client.clone(), p.header.clone()))
+}
+
+pub(super) async fn activity_access(
+    handle: &str,
+    reference: &str,
+) -> Result<(Client, header::HeaderValue)> {
+    let handle = handle.to_owned();
+    let reference = reference.to_owned();
+    actor::call(handle.clone(), move |registry, _| {
+        let p = registry
+            .current(&handle)?
+            .activity_login
+            .as_ref()
+            .filter(|p| p.active && p.purpose == Purpose::Activity && p.reference == reference)
+            .ok_or_else(|| failure("WALLET_SESSION_CHANGED"))?;
+        Ok((p.client.clone(), p.header.clone()))
+    })
+    .await
 }

@@ -25,6 +25,7 @@ pub(crate) mod personal_checkout;
 pub(crate) mod personal_jobs;
 pub(crate) mod personal_order;
 pub(crate) mod personal_supply;
+pub(crate) mod personal_wallet;
 #[cfg(target_vendor = "apple")]
 pub(crate) use export_restoration::*;
 #[cfg(target_vendor = "apple")]
@@ -131,6 +132,7 @@ struct Host {
     supply_login: Option<personal_jobs::Pairing>,
     order_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
+    activity_login: Option<personal_jobs::Pairing>,
     checkout_state: personal_checkout::State,
     order_state: personal_order::State,
     grants: std::collections::HashMap<String, workspace::WorkspaceGrant>,
@@ -243,6 +245,7 @@ impl HostRegistry {
             supply_login: None,
             order_login: None,
             checkout_login: None,
+            activity_login: None,
             checkout_state: Default::default(),
             order_state: personal_order::State::default(),
             grants: std::collections::HashMap::new(),

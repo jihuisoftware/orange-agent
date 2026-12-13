@@ -341,6 +341,21 @@
         "cancelTestCheckout",
         "reconcileTestCheckout"
       ]
+    },
+    "personal_wallet": {
+      "classes": [
+        "ActivityBalance",
+        "ActivityChange",
+        "ActivityRefund",
+        "WalletMovement",
+        "WalletActivityPage"
+      ],
+      "functions": [
+        "beginActivityLogin",
+        "confirmActivityLogin",
+        "disconnectActivityLogin",
+        "readWalletActivity"
+      ]
     }
   }
 }
