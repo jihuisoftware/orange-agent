@@ -62,8 +62,18 @@ void main() {
             final bytes = call.arguments['content'] as Uint8List;
             expect(bytes, file('sample.$ext').readAsBytesSync());
             file('received.$ext').writeAsBytesSync(bytes, flush: true);
-            file('digest.$ext').writeAsStringSync(saveDigest!, flush: true);
-            return true;
+            file('digest.$ext.pending')
+                .writeAsStringSync(saveDigest!, flush: true);
+            file('digest.$ext.pending').renameSync(file('digest.$ext').path);
+            final deadline = DateTime.now().add(const Duration(seconds: 15));
+            while (!file('saved.$ext.ok').existsSync()) {
+              if (DateTime.now().isAfter(deadline)) {
+                fail('Native save was not confirmed');
+              }
+              await Future<void>.delayed(const Duration(milliseconds: 40));
+            }
+            return file('saved.$ext').existsSync() &&
+                file('saved.$ext').lengthSync() == bytes.length;
           default:
             throw StateError('Unexpected native operation');
         }
