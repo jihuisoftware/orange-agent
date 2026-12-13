@@ -68,14 +68,14 @@ def main():
                 SELECT '{digest(secrets.token_hex(32))}','{sid}','{legacy}','{secrets.token_hex(32)}',n,n+900,n+3600
                 FROM (SELECT floor(extract(epoch FROM now()))::bigint n)t;""")
         with listening(args.server_binary.resolve(strict=True),env,"User API") as api:
-            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="129"
+            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="130"
             assert sql("SELECT count(*) FROM _sqlx_migrations WHERE success AND version<=115")=="115"
             if before is not None:
                 assert sql(inventory)==before
                 assert sql(f"SELECT gift FROM wallets WHERE owner_id='{owner}'")=="317"
                 assert sql(f"SELECT count(*) FROM user_sessions WHERE session_id='{sid}' AND NOT revoked")=="1"
                 assert sql("SELECT count(*) FROM personal_job_grants")=="0"
-                print("PASS 114 to personal 115, 126, 127, 128 and 129, historical checksums, wallet and login preserved, no implicit job grant",flush=True)
+                print("PASS 114 to personal 115, 126, 127, 128, 129 and 130, historical checksums, wallet and login preserved, no implicit job grant",flush=True)
             address=urlsplit(api)
             def request(path,status,headers,method="GET",body=None):
                 connection=http.client.HTTPConnection(address.hostname,address.port,timeout=12)

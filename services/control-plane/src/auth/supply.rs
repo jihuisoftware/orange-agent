@@ -6,10 +6,13 @@ use sqlx::{Postgres, Row, Transaction};
 use users::DesktopScope;
 #[path = "supply/settings.rs"]
 mod settings;
+#[path = "supply/statement.rs"]
+mod statement;
 
 pub(super) fn router() -> Router<Arc<UserIdentity>> {
     Router::new()
         .route("/api/v1/automation/supply", get(list))
+        .route("/api/v1/automation/supply-statement", get(statement::list))
         .route(
             "/api/v1/automation/supply/{node}/settings",
             axum::routing::put(settings::write),
@@ -57,6 +60,15 @@ impl Access {
         } else {
             DesktopScope::Supply
         };
+        Self::scoped(identity, headers, scope, write).await
+    }
+
+    async fn scoped(
+        identity: &UserIdentity,
+        headers: &HeaderMap,
+        scope: DesktopScope,
+        write: bool,
+    ) -> Result<Self, UserApiError> {
         let (id, hash) = job_pairing::application(headers, scope)?;
         let mut tx = identity.pool.begin().await?;
         let row=sqlx::query("SELECT g.owner_id,g.user_id,least(g.expires_unix,s.idle_expires_at,s.absolute_expires_at) AS expiry

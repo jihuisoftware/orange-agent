@@ -177,7 +177,7 @@ fn supply_contract_denies_extra_fields_and_noncanonical_intent() {
             assert!(operations.insert(operation["operationId"].as_str().unwrap()));
         }
     }
-    assert_eq!(operations.len(), 16);
+    assert_eq!(operations.len(), 20);
     let schema = |name: &str| {
         let wrapper = json!({
             "$schema":"https://json-schema.org/draft/2020-12/schema",
@@ -189,6 +189,30 @@ fn supply_contract_denies_extra_fields_and_noncanonical_intent() {
     for name in api["components"]["schemas"].as_object().unwrap().keys() {
         let _ = schema(name);
     }
+    let statement = schema("SupplyStatement");
+    let mut snapshot = json!({"user_id":"person","owner_id":"supplier","scope":"supply:statement",
+        "category":"all","withdrawable":false,"available":"9007199254740993","reserved":"1","pending":"98","next_cursor":null,
+        "data":[{"reference":Uuid::new_v4().to_string(),"category":"unsuccessful","state":"failed","modality":"text",
+                 "recorded_unix":"1700000000","units":"0","eligible_unix":null,"released_unix":null}]});
+    assert!(statement.is_valid(&snapshot));
+    for (field, value) in [
+        ("withdrawable", json!(true)),
+        ("available", json!(1)),
+        ("pending", json!("01")),
+        ("scope", json!("supply:read")),
+    ] {
+        let mut altered = snapshot.clone();
+        altered[field] = value;
+        assert!(!statement.is_valid(&altered));
+    }
+    snapshot["data"][0]["units"] = json!("98");
+    assert!(!statement.is_valid(&snapshot));
+    snapshot["data"][0]["category"] = json!("delivered");
+    snapshot["data"][0]["state"] = json!("pending");
+    snapshot["data"][0]["eligible_unix"] = json!("1700086400");
+    assert!(statement.is_valid(&snapshot));
+    snapshot["data"][0]["job_id"] = json!("private");
+    assert!(!statement.is_valid(&snapshot));
     let change = schema("SupplyChange");
     let mut request = json!({"action":"pause","expected_revision":"0","node_version":"1"});
     assert!(change.is_valid(&request));

@@ -26,6 +26,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("supply-control", DesktopScope::Control),
         ("supply-interrupt", DesktopScope::Interrupt),
         ("supply-settings", DesktopScope::Settings),
+        ("supply-statement", DesktopScope::Statement),
     ] {
         router = router.merge(
             Router::new()
@@ -70,6 +71,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::Supply => (
             "个人供给状态只读授权",
             "仅可查看本人设备的连接、接单和任务占用状态，不能更改接单策略。",
+        ),
+        DesktopScope::Statement => (
+            "个人供给账单只读授权",
+            "可查看本人收益的可用、预留和待确认余额，以及供给任务的交付、失败和取消记录。不能修改设备或订单，微积分不可提现。",
         ),
         DesktopScope::Settings => (
             "个人供给条件设置",

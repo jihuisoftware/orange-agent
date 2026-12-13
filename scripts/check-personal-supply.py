@@ -244,7 +244,7 @@ def main():
     cli.add_argument("--environment",type=Path,required=True)
     cli.add_argument("--server-binary",type=Path,required=True)
     cli.add_argument("--prior",type=Path,required=True)
-    cli.add_argument("--prior-version",type=int,choices=(126,127,128),default=126)
+    cli.add_argument("--prior-version",type=int,choices=(126,127,128,129),default=126)
     cli.add_argument("--desktop",type=Path,required=True)
     cli.add_argument("--bridge",type=Path)
     cli.add_argument("--ingress",type=Path,default=ROOT/"distribution/personal/job-ingress.py")
@@ -263,7 +263,7 @@ def main():
         old=sql(history)
         assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(a.prior_version)
         with listening(a.server_binary,env,"User API") as api,runpy.run_path(str(a.ingress))["running"](tls,urlsplit(api).port):
-            assert sql(history)==old and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="129"
+            assert sql(history)==old and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="130"
             ctx=ssl.create_default_context(cafile=str(tls/"ca.pem"))
             user,owner=exercise(ctx,fixture,sql)
             if a.bridge:
