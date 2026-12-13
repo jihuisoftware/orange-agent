@@ -9,10 +9,80 @@ import 'package:orange_desktop/src/rust/api/account.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' show BridgeError;
 import 'package:orange_desktop/src/rust/api/personal_jobs.dart';
 import 'package:orange_desktop/src/rust/api/personal_order.dart';
+import 'package:orange_desktop/src/rust/api/personal_result.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 class Orders implements RustLibApi {
   PersonalIdentity? other;
+  bool completed = false;
+  int answerLogins = 0, answerReads = 0, answerRetired = 0;
+  Completer<TextAnswer>? slowAnswer;
+  static const answer = TextAnswer(
+    commitId: 'commit',
+    text: '<b>私有回复</b>',
+    textSha256: 'test',
+  );
+
+  @override
+  Future<JobLogin> crateApiPersonalResultBeginResultLogin({
+    required String handle,
+    String? localCertificatePem,
+  }) async {
+    expect(retired, 1);
+    answerLogins++;
+    const id = '51051332-54a6-4dc4-b417-4185eae17a4f';
+    return JobLogin(
+      pairingId: id,
+      pairingHandle: 'only-read',
+      loginUrl:
+          'https://personal.invalid/api/v1/auth/desktop-text-result?grant=$id&verifier=${"a" * 64}',
+    );
+  }
+
+  @override
+  Future<int> crateApiPersonalResultConfirmResultLogin({
+    required String handle,
+    required String pairingHandle,
+    required String proof,
+  }) async {
+    expect(pairingHandle, 'only-read');
+    expect(proof, 'c' * 32);
+    return 600;
+  }
+
+  @override
+  Future<TextAnswer> crateApiPersonalResultReadTextAnswer({
+    required String handle,
+    required String pairingHandle,
+    required TextResultKey key,
+  }) async {
+    expect(pairingHandle, 'only-read');
+    expect(
+      key,
+      const TextResultKey(
+        userId: 'alice',
+        ownerId: 'personal',
+        invocationId: 'original',
+        jobId: 'job-1',
+      ),
+    );
+    answerReads++;
+    if (revoked) {
+      throw const BridgeError(code: 'ACCOUNT_KEY_INACTIVE', correlationId: 'x');
+    }
+    if (slowAnswer != null) return slowAnswer!.future;
+    return answer;
+  }
+
+  @override
+  Future<void> crateApiPersonalResultDisconnectResultLogin({
+    required String handle,
+    required String pairingHandle,
+  }) async {
+    expect(pairingHandle, 'only-read');
+    answerRetired++;
+  }
+
   int uploads = 0, submits = 0, reads = 0, retired = 0, discarded = 0;
   bool expired = false,
       unconfirmed = false,
@@ -73,7 +143,10 @@ class Orders implements RustLibApi {
       userId: 'alice',
       ownerId: 'personal',
       budgets: const [OrderBudget(id: 'b', label: '工作', remaining: '500')],
-      recent: [if (submits > 0) const OrderReference(invocationId: 'original')],
+      recent: [
+        if (submits > 0 || completed)
+          const OrderReference(invocationId: 'original'),
+      ],
     );
   }
 
@@ -162,6 +235,16 @@ class Orders implements RustLibApi {
   }) async {
     expect(invocationId, 'original');
     reads++;
+    if (completed) {
+      return const OrderReceipt(
+        invocationId: 'original',
+        jobId: 'job-1',
+        reserved: '260',
+        charge: '100',
+        execution: 'succeeded',
+        settlement: 'settled',
+      );
+    }
     return receipt;
   }
 
@@ -180,10 +263,13 @@ void main() {
 
   Future<Orders> start(
     WidgetTester t, {
+    bool completed = false,
     bool wrong = false,
     bool conflict = false,
   }) async {
-    final api = Orders()..wrongOrigin = wrong;
+    final api = Orders()
+      ..wrongOrigin = wrong
+      ..completed = completed;
     if (conflict) api.other = (userId: 'bob', ownerId: 'personal');
     RustLib.initMock(api: api);
     addTearDown(RustLib.dispose);
@@ -192,7 +278,14 @@ void main() {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
       expect(call.method, 'openPersonalJobLogin');
-      expect(call.arguments, contains('desktop-text-order?'));
+      expect(
+        call.arguments,
+        contains(
+          api.answerLogins == 0
+              ? 'desktop-text-order?'
+              : 'desktop-text-result?',
+        ),
+      );
       return true;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -328,6 +421,86 @@ void main() {
     expect(key('submit'), findsNothing);
     expect(api.retired, 1);
     expect(api.submits, 0);
+    await finish(t);
+  });
+
+  Future<Orders> answerFlow(WidgetTester t, {bool slow = false}) async {
+    final api = await start(t, completed: true);
+    await tap(t, key('read-original'));
+    await t.pumpAndSettle();
+    await tap(t, key('view-answer'));
+    await t.pumpAndSettle();
+    expect(api.retired, 1);
+    expect(api.answerReads, 0);
+    expect(key('prompt'), findsNothing);
+    await tap(t, key('login'));
+    await t.pumpAndSettle();
+    expect(api.answerLogins, 1);
+    expect(api.answerReads, 0);
+    await t.enterText(key('proof'), 'c' * 32);
+    if (slow) api.slowAnswer = Completer();
+    await tap(t, key('confirm-login'));
+    await t.pump();
+    expect(api.answerReads, 1);
+    expect(api.submits, 0);
+    expect(api.uploads, 0);
+    return api;
+  }
+
+  testWidgets(
+    'successful receipt switches to a separate read grant and wipes revoked text',
+    (t) async {
+      final api = await answerFlow(t);
+      expect(find.text(Orders.answer.text), findsOneWidget);
+      api.revoked = true;
+      await t.pump(const Duration(seconds: 10));
+      await t.pump();
+      expect(api.answerReads, 2);
+      expect(key('answer'), findsNothing);
+      expect(api.answerRetired, 1);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+
+  testWidgets('losing foreground discards an answer still in flight', (
+    t,
+  ) async {
+    final api = await answerFlow(t, slow: true);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await t.pump();
+    api.slowAnswer!.complete(Orders.answer);
+    await t.pump();
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pump();
+    expect(api.answerRetired, 1);
+    expect(key('answer'), findsNothing);
+    await finish(t);
+  });
+
+  testWidgets('no stale answer while grant revalidation stalls', (t) async {
+    final api = await answerFlow(t);
+    expect(key('answer'), findsOneWidget);
+    api.slowAnswer = Completer();
+    await t.pump(const Duration(seconds: 10));
+    await t.pump(const Duration(seconds: 5));
+    expect(key('answer'), findsNothing);
+    api.slowAnswer!.complete(Orders.answer);
+    await t.pump();
+    expect(key('answer'), findsNothing);
+    expect(api.answerRetired, 1);
+    await finish(t);
+  });
+  testWidgets('account conflict keeps a delayed reply out of the new session', (
+    t,
+  ) async {
+    final api = await answerFlow(t, slow: true);
+    api.other = (userId: 'another', ownerId: 'other');
+    api.slowAnswer!.complete(Orders.answer);
+    await t.pump();
+    expect(key('answer'), findsNothing);
+    expect(find.text(accountConflict), findsOneWidget);
+    expect(api.answerRetired, 1);
     await finish(t);
   });
 }

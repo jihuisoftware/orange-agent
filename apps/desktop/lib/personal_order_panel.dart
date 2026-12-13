@@ -10,6 +10,7 @@ import 'src/rust/api/account.dart'
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/personal_jobs.dart' show JobLogin;
 import 'src/rust/api/personal_order.dart';
+import 'src/rust/api/personal_result.dart';
 
 class PersonalOrderPanel extends StatefulWidget {
   const PersonalOrderPanel({
@@ -51,11 +52,17 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   OrderDraft? _draft;
   OrderQuote? _quote;
   OrderReceipt? _receipt;
+  TextResultKey? _resultKey;
+  TextAnswer? _answer;
+  Timer? _visibilityDeadline;
   Timer? _expiry, _countdown, _refresh;
   int _seconds = 0;
   String get _ref => _login!.pairingHandle;
-  PersonalIdentity? get visibleIdentity =>
-      _page == null ? null : (userId: _page!.userId, ownerId: _page!.ownerId);
+  PersonalIdentity? get visibleIdentity => _resultKey != null
+      ? (userId: _resultKey!.userId, ownerId: _resultKey!.ownerId)
+      : _page == null
+      ? null
+      : (userId: _page!.userId, ownerId: _page!.ownerId);
 
   void showOrder() {
     if (!_expand.isExpanded) _expand.expand();
@@ -119,9 +126,14 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         _page!.userId,
         _page!.ownerId,
       );
-  Future<void> _retire(String handle, JobLogin login, int epoch) async {
+  Future<void> _retire(
+    String handle,
+    JobLogin login,
+    int epoch,
+    bool reading,
+  ) async {
     try {
-      await disconnectOrderLogin(
+      await (reading ? disconnectResultLogin : disconnectOrderLogin)(
         handle: handle,
         pairingHandle: login.pairingHandle,
       );
@@ -139,6 +151,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _refresh?.cancel();
     _notice = _sending ? '提交结果待核对。请重新登录后查询原调用编号。' : message;
     final login = _login;
+    final reading = _resultKey != null;
+    _visibilityDeadline?.cancel();
+    _answer = null;
+    _resultKey = null;
     _login = null;
     _linked = false;
     _manual = false;
@@ -160,14 +176,20 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _quote = null;
     _receipt = null;
     if (login != null) {
-      unawaited(_retire(oldHandle ?? widget.handle, login, _epoch));
+      unawaited(_retire(oldHandle ?? widget.handle, login, _epoch, reading));
     }
   }
 
   void _expire(int seconds) {
     _expiry?.cancel();
     _expiry = Timer(Duration(seconds: seconds), () {
-      if (mounted) setState(() => _reset(message: '下单授权已到期，请重新登录。'));
+      if (mounted) {
+        setState(
+          () => _reset(
+            message: _resultKey == null ? '下单授权已到期，请重新登录。' : '回复授权已到期，已清除正文。',
+          ),
+        );
+      }
     });
   }
 
@@ -186,18 +208,20 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     final epoch = ++_epoch;
     final handle = widget.handle;
     final origin = _endpoint!.origin;
+    final reading = _resultKey != null;
+    final purpose = reading ? 'text-result' : 'text-order';
     final pem = _pem.text.trim();
     setState(() {
       _busy = true;
       _notice = null;
     });
     try {
-      final login = await beginOrderLogin(
+      final login = await (reading ? beginResultLogin : beginOrderLogin)(
         handle: handle,
         localCertificatePem: pem.isEmpty ? null : pem,
       );
       final prefix =
-          '$origin/api/v1/auth/desktop-text-order?grant=${login.pairingId}&verifier=';
+          '$origin/api/v1/auth/desktop-$purpose?grant=${login.pairingId}&verifier=';
       if (!_current(epoch) ||
           !RegExp(
             r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
@@ -205,7 +229,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           !login.loginUrl.startsWith(prefix) ||
           !RegExp(r'^[a-f0-9]{64}$')
               .hasMatch(login.loginUrl.substring(prefix.length))) {
-        await _retire(handle, login, epoch);
+        await _retire(handle, login, epoch, reading);
         throw StateError('Invalid login destination');
       }
       setState(() {
@@ -220,7 +244,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       if (_current(epoch) && opened == true) setState(() => _manual = false);
     } catch (_) {
       if (_current(epoch) && _login == null) {
-        setState(() => _reset(message: '无法开始下单授权，请核对服务和证书。'));
+        setState(
+          () => _reset(
+            message: reading ? '无法开始回复授权，请核对服务和证书。' : '无法开始下单授权，请核对服务和证书。',
+          ),
+        );
       }
     }
   }
@@ -259,18 +287,99 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _notice = null;
     });
     try {
-      final seconds = await confirmOrderLogin(
-        handle: widget.handle,
-        pairingHandle: _ref,
-        proof: proof,
-      );
+      final seconds =
+          await (_resultKey == null ? confirmOrderLogin : confirmResultLogin)(
+            handle: widget.handle,
+            pairingHandle: _ref,
+            proof: proof,
+          );
       if (!_current(epoch)) return;
       if (seconds <= 0 || seconds > 600) throw StateError('Invalid session');
       _linked = true;
       _expire(seconds);
-      await _load();
+      if (_resultKey case final key?) {
+        await _readAnswer(key, epoch);
+      } else {
+        await _load();
+      }
     } catch (_) {
-      if (_current(epoch)) setState(() => _reset(message: '下单配对未确认，请重新登录。'));
+      if (_current(epoch)) {
+        setState(
+          () => _reset(
+            message: _resultKey == null ? '下单配对未确认，请重新登录。' : '回复配对未确认，未读取正文。',
+          ),
+        );
+      }
+    }
+  }
+
+  void _selectAnswer(OrderReceipt receipt) {
+    if (_busy ||
+        receipt.execution != 'succeeded' ||
+        _receipt != receipt ||
+        !_compatible()) {
+      return;
+    }
+    final key = TextResultKey(
+      userId: _page!.userId,
+      ownerId: _page!.ownerId,
+      invocationId: receipt.invocationId,
+      jobId: receipt.jobId,
+    );
+    setState(() {
+      _reset();
+      _resultKey = key;
+    });
+  }
+
+  Future<void> _readAnswer(TextResultKey key, int epoch) async {
+    if (!_current(epoch) || !_linked || _resultKey != key) return;
+    bool permitted() =>
+        canDisplayPersonalRead(widget.otherIdentity, key.userId, key.ownerId);
+    if (!permitted()) {
+      setState(() => _reset(message: accountConflict));
+      return;
+    }
+    try {
+      final fresh = await readTextAnswer(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        key: key,
+      );
+      if (!_current(epoch)) return;
+      if (!permitted()) {
+        setState(() => _reset(message: accountConflict));
+        return;
+      }
+      if (_answer != null && _answer != fresh) {
+        setState(() => _reset(message: '同一作业的回复发生变化，已停止显示。'));
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _answer = fresh;
+      });
+      _visibilityDeadline?.cancel();
+      _visibilityDeadline = Timer(const Duration(seconds: 15), () {
+        if (_current(epoch)) {
+          setState(() => _reset(message: '未能及时核对访问权限，已清除正文。'));
+        }
+      });
+      _refresh = Timer(
+        const Duration(seconds: 10),
+        () => _readAnswer(key, epoch),
+      );
+    } catch (e) {
+      if (!_current(epoch)) return;
+      final message = switch (e is BridgeError ? e.code : '') {
+        'ACCOUNT_KEY_INACTIVE' => '授权或原始输入已失效，已清除正文。',
+        'RESULT_NOT_VISIBLE' => '没有可见的回复，请只读查询原订单状态。',
+        'RESULT_EXPIRED' => '回复已过期或删除，无法恢复。',
+        'RESULT_UNKNOWN_ORDER' => '未找到与本机账户和服务匹配的订单。',
+        'RESULT_INVALID' => '无法验证回复内容，已停止显示。',
+        _ => '无法核对回复，已清除正文。请检查连接。',
+      };
+      setState(() => _reset(message: message));
     }
   }
 
@@ -280,7 +389,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     bool next = false,
     String? message,
   }) async {
-    if (!_linked) return;
+    if (!_linked || _resultKey != null) return;
     final epoch = ++_epoch;
     final old = _after;
     var loaded = false;
@@ -347,7 +456,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   void _poll() {
     _refresh?.cancel();
     _refresh = Timer(const Duration(seconds: 10), () async {
-      if (!_linked || !mounted) return;
+      if (!_linked || !mounted || _resultKey != null) return;
       if (_busy) {
         _poll();
         return;
@@ -813,6 +922,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         onPressed: _busy ? null : () => _recover(r.invocationId),
         child: const Text('查询最新状态'),
       ),
+      if (r.execution == 'succeeded' && _draft == null) ...[
+        const Text('切换到只读模式会断开下单授权并清空未提交的草稿。'),
+        OutlinedButton.icon(
+          key: const ValueKey('order-view-answer'),
+          onPressed: _busy ? null : () => _selectAnswer(r),
+          icon: const Icon(Icons.article_outlined),
+          label: const Text('切换到只读模式查看回复'),
+        ),
+      ],
     ]);
   }
 
@@ -835,8 +953,24 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       children: [
         if (_endpoint case final endpoint?) ...[
           Text('个人推理服务 · ${endpoint.origin}'),
+          if (_resultKey case final key?) ...[
+            SelectableText('个人账户 ${key.ownerId} · 作业 ${key.jobId}'),
+            if (_answer case final answer?)
+              _block('模型回复', [
+                SelectableText(
+                  answer.text.isEmpty ? '（空回复）' : answer.text,
+                  key: const ValueKey('order-answer'),
+                ),
+                const Text('仅按纯文本显示。离开应用或断开授权将清除正文。'),
+                SelectableText('提交编号 ${answer.commitId}'),
+              ]),
+          ],
           if (_login == null) ...[
-            const Text('下单需单独授权。配对后可查看预算、上传文本询价并提交个人订单，授权最长十分钟。'),
+            Text(
+              _resultKey == null
+                  ? '下单需单独授权。配对后可查看预算、上传文本询价并提交个人订单，授权最长十分钟。'
+                  : '回复需独立只读配对。请登录原账户，核对编号后读取。不会重新下单。',
+            ),
             if (endpoint.allowLocalDevelopmentCertificate)
               TextField(
                 key: const ValueKey('order-ca'),
@@ -850,7 +984,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             FilledButton(
               key: const ValueKey('order-login'),
               onPressed: _busy ? null : _begin,
-              child: const Text('登录并授权个人下单'),
+              child: Text(_resultKey == null ? '登录并授权个人下单' : '登录并授权读取回复'),
             ),
           ] else if (!_linked) ...[
             SelectableText('在系统浏览器内核对配对编号 ${_login!.pairingId}'),
@@ -867,14 +1001,14 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             FilledButton(
               key: const ValueKey('order-confirm-login'),
               onPressed: _busy ? null : _confirm,
-              child: const Text('完成下单配对'),
+              child: Text(_resultKey == null ? '完成下单配对' : '确认配对并读取回复'),
             ),
           ],
-          if (_login != null)
+          if (_login != null || _resultKey != null)
             TextButton(
               key: const ValueKey('order-disconnect'),
               onPressed: () => setState(() => _reset()),
-              child: const Text('断开下单授权'),
+              child: Text(_resultKey == null ? '断开下单授权' : '关闭回复并断开只读授权'),
             ),
         ],
         if (_busy) const LinearProgressIndicator(),
