@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "releases": [
+    {
+      "archive_sha256": "0321c2ea10fa8a0e3135de3d40e068d1f8eb02e299de115a3dcbb0e446c45f5e",
+      "bytes": 28010571,
+      "label": "checkout",
+      "schema": 132,
+      "source": "3942bb35f62ccb5862960e01a413c0d3da9de2cd",
+      "tree_sha256": "abe6711c2bebe41dc91f00fd2fa5dce91571ad8a9ce2422a9d01858c492fb47c",
+      "verification": {
+        "app_bundle_id": "dev.orangeagent.orangeDesktop",
+        "app_minimum_macos": "12.0",
+        "architectures": [
+          "arm64"
+        ],
+        "bridge_probe": {
+          "bridge_content_hash": -579605731,
+          "bundle_id": "dev.orangeagent.orangeDesktop"
+        },
+        "local_signature_verified": true,
+        "model_backend_minimum_macos": "27.2",
+        "runtime_commit": "7daf7fbbdff37e6712e01a5dd8964a3726966dbe",
+        "sandboxed": true,
+        "version": "0.1.0",
+        "worker_pin": {
+          "archive_sha256": "47e0c1977f55f023ffa43d54369dd6eb4b7adeb8fde5616b8e36ea3c5f9b0e4a",
+          "bytes": 13862704,
+          "cdhash": "796a8c5ba7587f0b84841bf89df4efe84025d619",
+          "revision": "fe3a47755e56f8a62235c1736d25969a95b2ca6d",
+          "schema": "orange-personal-worker-v1",
+          "sha256": "c3cc315d447c0f8fb7a301d02dcc38844fc4fbaf995d12087f3c0e499bfa47b3",
+          "target": "aarch64-apple-darwin"
+        }
+      },
+      "verified_index_sha256": "fac93611299ac39f9375c7450de0df1b1cb2656274802bfa6c00109b0c9631d3"
+    },
+    {
+      "archive_sha256": "1bf2be75d818b15f393795a0f701089b90cdb9d7442a97a8de64f5e8cc38fa4b",
+      "bytes": 28062728,
+      "label": "wallet",
+      "schema": 133,
+      "source": "3c28649146b77174115311c0954ced294c16620f",
+      "tree_sha256": "1e0c8046e5b1168c7a29b93b0fc1e4af7cde0945b13078761ed431e8e43aab44",
+      "verification": {
+        "app_bundle_id": "dev.orangeagent.orangeDesktop",
+        "app_minimum_macos": "12.0",
+        "architectures": [
+          "arm64"
+        ],
+        "bridge_probe": {
+          "bridge_content_hash": -973000352,
+          "bundle_id": "dev.orangeagent.orangeDesktop"
+        },
+        "local_signature_verified": true,
+        "model_backend_minimum_macos": "27.2",
+        "runtime_commit": "7daf7fbbdff37e6712e01a5dd8964a3726966dbe",
+        "sandboxed": true,
+        "version": "0.1.0",
+        "worker_pin": {
+          "archive_sha256": "0b7bbd012b530e2bee43bfa2693d9744f5537e2bfeda0667f7cd49bdb4fb0e0e",
+          "bytes": 13862704,
+          "cdhash": "796a8c5ba7587f0b84841bf89df4efe84025d619",
+          "revision": "9f822c95e0a10e70e68efbf2dffe693f9129612e",
+          "schema": "orange-personal-worker-v1",
+          "sha256": "c3cc315d447c0f8fb7a301d02dcc38844fc4fbaf995d12087f3c0e499bfa47b3",
+          "target": "aarch64-apple-darwin"
+        }
+      },
+      "verified_index_sha256": "0e07f93a33a9cd4237015bcf23389d15b19f65ba0eabad5ed581a62892a1cbec"
+    }
+  ],
+  "scope": "local-macos-arm64-rehearsal"
+}
