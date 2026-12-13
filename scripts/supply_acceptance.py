@@ -32,7 +32,7 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
                "--reporter", "expanded", "acceptance/personal_supply_test.dart"]
         child = subprocess.Popen(cmd, cwd=APP, env=env, stdout=log, stderr=subprocess.STDOUT)
         codes = []
-        scopes = (("supply", "supply:read"), ("supply-interrupt", "supply:interrupt"), ("supply-control", "supply:manage"))
+        scopes = (("supply-settings", "supply:settings"), ("supply", "supply:read"), ("supply-interrupt", "supply:interrupt"), ("supply-control", "supply:manage"))
         changes = ("SELECT string_agg(action,',' ORDER BY applied_revision) "
                    "FROM personal_supply_changes WHERE node_id='desktop-device'")
         active = "SELECT count(*) FROM personal_job_grants WHERE desktop_scope LIKE 'supply:%' AND NOT revoked"
@@ -71,7 +71,7 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
                     pending.replace(tmp / "input.json")
                 if interrupt_job and (tmp / "run-order").is_file():
                     (tmp / "run-order").unlink()
-                    assert len(codes)==2 and sql(active)=="1" and not sql(changes)
+                    assert len(codes)==3 and sql(active)=="1" and not sql(changes)
                     live.submit_order()
                     (tmp / "running-order").touch()
                 if interrupt_job and (tmp / "cancel-order").is_file():
@@ -93,7 +93,7 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
                     assert sql(changes) == prefix + "pause,resume,drain"
                     (tmp / "restart-worker").unlink()
                     live.restart()
-                if len(codes) == 3 and not (tmp / "revoked").exists() and sql(changes) == actions:
+                if len(codes) == 4 and not (tmp / "revoked").exists() and sql(changes) == actions:
                     if sql(active) == "0":
                         (tmp / "revoked").touch()
                 if time.monotonic() > end:
@@ -103,15 +103,18 @@ def qualify(sql, login, tls, bridge, user, owner, *, live=None):
             report = log.read().decode(errors="replace")
             for code in codes:
                 report = report.replace(code, "[redacted]")
-            print(re.sub(r"o[jsci]1\.[a-f0-9.-]+", "[redacted]", report), flush=True)
+            print(re.sub(r"o[jsciw]1\.[a-f0-9.-]+", "[redacted]", report), flush=True)
             assert child.returncode == 0 and "+1: All tests passed!" in report
-            assert len(codes) == 3 and sql(changes) == actions
+            assert len(codes) == 4 and sql(changes) == actions
             assert sql(active) == "0" and sql("SELECT count(*) FROM job_settlements") == "0"
             assert sql("SELECT mode,revision FROM personal_supply_policy WHERE node_id='desktop-device'") == ("enabled|6" if interrupt_job else "enabled|4" if live is not None else "enabled|2")
+            assert sql("SELECT days,zone,revision FROM personal_setting_changes WHERE node_id='desktop-device' AND kind='window'") == "127|Asia/Tokyo|1"
+            assert sql("SELECT minimum_first,minimum_output FROM provider_rate_revisions WHERE node_id='desktop-device' AND modality='text'") == "1600|4800"
+            print("PASS Flutter confirmed independent weekly settings and two exact net price thresholds",flush=True)
             for record in (tmp / "host").rglob("*.sqlite*"):
                 content = record.read_bytes()
                 assert all(code.encode() not in content for code in codes)
-                assert not re.search(rb"o[sci]1\.[a-f0-9-]{36}\.", content)
+                assert not re.search(rb"o[sciw]1\.[a-f0-9-]{36}\.", content)
         finally:
             if child.poll() is None:
                 child.terminate()

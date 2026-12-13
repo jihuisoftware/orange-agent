@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'contribution_settings.dart';
 import 'local_worker_check.dart';
 import 'personal_identity.dart';
 import 'src/rust/api/account.dart'
@@ -33,6 +34,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   JobLogin? _login;
   bool _linked = false;
   SupplyAuthorization _authority = SupplyAuthorization.read;
+  bool get _settings => _authority == SupplyAuthorization.settings;
   bool get _manage => _authority == SupplyAuthorization.manage;
   bool get _interrupt => _authority == SupplyAuthorization.interrupt;
   bool _busy = false;
@@ -189,6 +191,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         SupplyAuthorization.read => 'desktop-supply',
         SupplyAuthorization.manage => 'desktop-supply-control',
         SupplyAuthorization.interrupt => 'desktop-supply-interrupt',
+        SupplyAuthorization.settings => 'desktop-supply-settings',
       };
       final prefix =
           '${target.origin}/api/v1/auth/$route?grant=${login.pairingId}&verifier=';
@@ -291,6 +294,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         SupplyAuthorization.read => 'supply:read',
         SupplyAuthorization.manage => 'supply:manage',
         SupplyAuthorization.interrupt => 'supply:interrupt',
+        SupplyAuthorization.settings => 'supply:settings',
       };
       if (page.scope != requiredScope) {
         setState(() => _clear(notice: '授权范围变化，请重新登录。'));
@@ -334,6 +338,35 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         _page?.data.contains(device) != true) {
       return;
     }
+    await _submit(
+      device,
+      action,
+      () => changePersonalSupply(
+        handle: widget.handle,
+        pairingHandle: _login!.pairingHandle,
+        change: SupplyChange(
+          nodeId: device.nodeId,
+          nodeVersion: device.nodeVersion,
+          expectedRevision: device.revision,
+          action: action,
+          interruptToken: action == "interrupt" ? device.interruptToken : null,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _submit(
+    SupplyDevice device,
+    String action,
+    Future<String> Function() write,
+  ) async {
+    if (!_linked ||
+        !_expanded ||
+        _busy ||
+        _page?.data.contains(device) != true ||
+        ((action == 'window' || action == 'rate') != _settings)) {
+      return;
+    }
     final ticket = ++_generation;
     _refresh?.cancel();
     setState(() {
@@ -344,17 +377,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       _notice = null;
     });
     try {
-      await changePersonalSupply(
-        handle: widget.handle,
-        pairingHandle: _login!.pairingHandle,
-        change: SupplyChange(
-          nodeId: device.nodeId,
-          nodeVersion: device.nodeVersion,
-          expectedRevision: device.revision,
-          action: action,
-          interruptToken: action == "interrupt" ? device.interruptToken : null,
-        ),
-      );
+      await write();
       if (!_current(ticket)) return;
       _notice = action == "interrupt" ? '已请求取消并暂停接单。请核对最新任务占用状态。' : '服务端已记录变更。';
     } catch (error) {
@@ -433,6 +456,39 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           '$policy · ${device.ready ? "接单通道就绪" : "接单通道未就绪"}',
           key: ValueKey('policy-${device.nodeId}'),
         ),
+        if (_settings && device.settings != null)
+          ContributionSettings(
+            key: ValueKey((
+              device.nodeId,
+              device.nodeVersion,
+              device.nodeState,
+              device.settings!.revision,
+            )),
+            device: device,
+            person: _bound!,
+            handle: widget.handle,
+            pairing: _login!.pairingHandle,
+            busy: _busy,
+            onInvalid: (reason) => setState(() => _clear(notice: reason)),
+            onWindow: (change) => _submit(
+              device,
+              'window',
+              () => updateSupplyWindow(
+                handle: widget.handle,
+                pairingHandle: _login!.pairingHandle,
+                change: change,
+              ),
+            ),
+            onFloor: (change) => _submit(
+              device,
+              'rate',
+              () => updateSupplyFloor(
+                handle: widget.handle,
+                pairingHandle: _login!.pairingHandle,
+                change: change,
+              ),
+            ),
+          ),
         if ((_manage || (_interrupt && device.interruptToken != null)) &&
             device.nodeState != 'revoked')
           if (action == null)
@@ -522,6 +578,13 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                   child: const Text('管理接单策略'),
                 ),
                 OutlinedButton(
+                  key: const ValueKey('supply-settings-login'),
+                  onPressed: _busy
+                      ? null
+                      : () => _begin(SupplyAuthorization.settings),
+                  child: const Text('设置时段与最低净价'),
+                ),
+                OutlinedButton(
                   key: const ValueKey('supply-interrupt-login'),
                   onPressed: _busy
                       ? null
@@ -533,7 +596,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           ] else if (!_linked) ...[
             SelectableText('配对编号 ${_login!.pairingId}'),
             Text(
-              _interrupt
+              _settings
+                  ? '请核对浏览器中的编号和用途。此授权可修改接单时段与最低净价。放宽条件后可能接到新任务，仍需逐项确认。'
+                  : _interrupt
                   ? '请在浏览器核对用途和编号。此授权允许查看设备、请求取消正在运行的任务并暂停接单，不能恢复接单。每次中断均须确认。'
                   : _manage
                   ? '请在浏览器登录并核对编号。管理授权允许查看、暂停、排空和恢复本人设备的接单。每项变更须另行确认。'
@@ -558,7 +623,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                       ? null
                       : _confirm,
                   child: Text(
-                    _interrupt
+                    _settings
+                        ? '确认供给设置授权'
+                        : _interrupt
                         ? '确认中断授权'
                         : _manage
                         ? '确认设备管理授权'
@@ -573,12 +640,16 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
             ),
           ] else ...[
             Text(
-              _interrupt
+              _settings
+                  ? '供给设置授权 · 不可中断或恢复任务'
+                  : _interrupt
                   ? '设备中断授权'
                   : _manage
                   ? '设备管理授权 · 不会启停本机 Worker'
                   : '设备只读授权',
             ),
+            if (_settings)
+              const Text('时段和净价同时生效，不能绕过本机空闲、供电或手动授权条件。当前不支持功耗上限设置。'),
             if (_interrupt)
               const Text(
                 '只有已核对且运行中的 CPU 任务可立即暂停。无法确认占用时请勿重复操作。只需停止新派单或恢复接单，请断开后选择管理接单策略。',

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1311202053;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2066768003;
 
 // Section: executor
 
@@ -4857,6 +4857,53 @@ fn wire__crate__api__host__read_run_checkpoint_impl(
         },
     )
 }
+fn wire__crate__api__personal_supply__read_supply_rates_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "read_supply_rates",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_node_id = <String>::sse_decode(&mut deserializer);
+            let api_modality = <String>::sse_decode(&mut deserializer);
+            let api_after = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_supply::read_supply_rates(
+                            api_handle,
+                            api_pairing_handle,
+                            api_node_id,
+                            api_modality,
+                            api_after,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__knowledge__reconcile_saved_knowledge_cleanup_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -6586,6 +6633,94 @@ fn wire__crate__api__host__uninstall_local_package_impl(
         },
     )
 }
+fn wire__crate__api__personal_supply__update_supply_floor_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "update_supply_floor",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_change =
+                <crate::api::personal_supply::SupplyFloorUpdate>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_supply::update_supply_floor(
+                            api_handle,
+                            api_pairing_handle,
+                            api_change,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__personal_supply__update_supply_window_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "update_supply_window",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_change =
+                <crate::api::personal_supply::SupplyWindowUpdate>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_supply::update_supply_window(
+                            api_handle,
+                            api_pairing_handle,
+                            api_change,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__host__validate_amount_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -7672,6 +7807,20 @@ impl SseDecode for Vec<crate::api::personal_supply::SupplyDevice> {
     }
 }
 
+impl SseDecode for Vec<crate::api::personal_supply::SupplyRate> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::personal_supply::SupplyRate>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::memory::TaskMemoryRequirement> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8375,6 +8524,19 @@ impl SseDecode for Option<crate::api::host::RunPermissionSelection> {
     }
 }
 
+impl SseDecode for Option<crate::api::personal_supply::SupplySettings> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::personal_supply::SupplySettings>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -8923,6 +9085,7 @@ impl SseDecode for crate::api::personal_supply::SupplyAuthorization {
             0 => crate::api::personal_supply::SupplyAuthorization::Read,
             1 => crate::api::personal_supply::SupplyAuthorization::Manage,
             2 => crate::api::personal_supply::SupplyAuthorization::Interrupt,
+            3 => crate::api::personal_supply::SupplyAuthorization::Settings,
             _ => unreachable!("Invalid variant for SupplyAuthorization: {}", inner),
         };
     }
@@ -8959,6 +9122,8 @@ impl SseDecode for crate::api::personal_supply::SupplyDevice {
         let mut var_nodeVersion = <String>::sse_decode(deserializer);
         let mut var_ready = <bool>::sse_decode(deserializer);
         let mut var_canResume = <bool>::sse_decode(deserializer);
+        let mut var_settings =
+            <Option<crate::api::personal_supply::SupplySettings>>::sse_decode(deserializer);
         let mut var_interruptToken = <Option<String>>::sse_decode(deserializer);
         return crate::api::personal_supply::SupplyDevice {
             node_id: var_nodeId,
@@ -8971,7 +9136,32 @@ impl SseDecode for crate::api::personal_supply::SupplyDevice {
             node_version: var_nodeVersion,
             ready: var_ready,
             can_resume: var_canResume,
+            settings: var_settings,
             interrupt_token: var_interruptToken,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_supply::SupplyFloorUpdate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_nodeId = <String>::sse_decode(deserializer);
+        let mut var_nodeVersion = <String>::sse_decode(deserializer);
+        let mut var_expectedRevision = <String>::sse_decode(deserializer);
+        let mut var_priceVersion = <String>::sse_decode(deserializer);
+        let mut var_profile = <String>::sse_decode(deserializer);
+        let mut var_modality = <String>::sse_decode(deserializer);
+        let mut var_minimumFirst = <String>::sse_decode(deserializer);
+        let mut var_minimumOutput = <String>::sse_decode(deserializer);
+        return crate::api::personal_supply::SupplyFloorUpdate {
+            node_id: var_nodeId,
+            node_version: var_nodeVersion,
+            expected_revision: var_expectedRevision,
+            price_version: var_priceVersion,
+            profile: var_profile,
+            modality: var_modality,
+            minimum_first: var_minimumFirst,
+            minimum_output: var_minimumOutput,
         };
     }
 }
@@ -8991,6 +9181,100 @@ impl SseDecode for crate::api::personal_supply::SupplyPage {
             scope: var_scope,
             data: var_data,
             next_cursor: var_nextCursor,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_supply::SupplyRate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_priceVersion = <String>::sse_decode(deserializer);
+        let mut var_profile = <String>::sse_decode(deserializer);
+        let mut var_model = <String>::sse_decode(deserializer);
+        let mut var_revision = <String>::sse_decode(deserializer);
+        let mut var_feeBps = <i32>::sse_decode(deserializer);
+        let mut var_firstRate = <String>::sse_decode(deserializer);
+        let mut var_outputRate = <String>::sse_decode(deserializer);
+        let mut var_minimumFirst = <String>::sse_decode(deserializer);
+        let mut var_minimumOutput = <String>::sse_decode(deserializer);
+        let mut var_meets = <bool>::sse_decode(deserializer);
+        return crate::api::personal_supply::SupplyRate {
+            price_version: var_priceVersion,
+            profile: var_profile,
+            model: var_model,
+            revision: var_revision,
+            fee_bps: var_feeBps,
+            first_rate: var_firstRate,
+            output_rate: var_outputRate,
+            minimum_first: var_minimumFirst,
+            minimum_output: var_minimumOutput,
+            meets: var_meets,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_supply::SupplyRates {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_nodeId = <String>::sse_decode(deserializer);
+        let mut var_nodeVersion = <String>::sse_decode(deserializer);
+        let mut var_userId = <String>::sse_decode(deserializer);
+        let mut var_ownerId = <String>::sse_decode(deserializer);
+        let mut var_modality = <String>::sse_decode(deserializer);
+        let mut var_data = <Vec<crate::api::personal_supply::SupplyRate>>::sse_decode(deserializer);
+        let mut var_nextCursor = <Option<String>>::sse_decode(deserializer);
+        return crate::api::personal_supply::SupplyRates {
+            node_id: var_nodeId,
+            node_version: var_nodeVersion,
+            user_id: var_userId,
+            owner_id: var_ownerId,
+            modality: var_modality,
+            data: var_data,
+            next_cursor: var_nextCursor,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_supply::SupplySettings {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_localState = <String>::sse_decode(deserializer);
+        let mut var_windowOpen = <bool>::sse_decode(deserializer);
+        let mut var_zone = <String>::sse_decode(deserializer);
+        let mut var_days = <i32>::sse_decode(deserializer);
+        let mut var_startMinute = <i32>::sse_decode(deserializer);
+        let mut var_endMinute = <i32>::sse_decode(deserializer);
+        let mut var_revision = <String>::sse_decode(deserializer);
+        return crate::api::personal_supply::SupplySettings {
+            local_state: var_localState,
+            window_open: var_windowOpen,
+            zone: var_zone,
+            days: var_days,
+            start_minute: var_startMinute,
+            end_minute: var_endMinute,
+            revision: var_revision,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_supply::SupplyWindowUpdate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_nodeId = <String>::sse_decode(deserializer);
+        let mut var_nodeVersion = <String>::sse_decode(deserializer);
+        let mut var_expectedRevision = <String>::sse_decode(deserializer);
+        let mut var_zone = <String>::sse_decode(deserializer);
+        let mut var_days = <i32>::sse_decode(deserializer);
+        let mut var_startMinute = <i32>::sse_decode(deserializer);
+        let mut var_endMinute = <i32>::sse_decode(deserializer);
+        return crate::api::personal_supply::SupplyWindowUpdate {
+            node_id: var_nodeId,
+            node_version: var_nodeVersion,
+            expected_revision: var_expectedRevision,
+            zone: var_zone,
+            days: var_days,
+            start_minute: var_startMinute,
+            end_minute: var_endMinute,
         };
     }
 }
@@ -9510,142 +9794,160 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         112 => wire__crate__api__host__read_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        113 => wire__crate__api__knowledge__reconcile_saved_knowledge_cleanup_impl(
+        113 => wire__crate__api__personal_supply__read_supply_rates_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        114 => {
+        114 => wire__crate__api__knowledge__reconcile_saved_knowledge_cleanup_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        115 => {
             wire__crate__api__memory__reconcile_task_write_impl(port, ptr, rust_vec_len, data_len)
         }
-        115 => wire__crate__api__memory__restore_run_memory_impl(port, ptr, rust_vec_len, data_len),
-        116 => {
+        116 => wire__crate__api__memory__restore_run_memory_impl(port, ptr, rust_vec_len, data_len),
+        117 => {
             wire__crate__api__host__restore_workspace_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        117 => wire__crate__api__knowledge__retire_saved_knowledge_collection_impl(
+        118 => wire__crate__api__knowledge__retire_saved_knowledge_collection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        118 => wire__crate__api__memory__review_edit_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__host__review_local_package_impl(port, ptr, rust_vec_len, data_len),
-        120 => {
+        119 => wire__crate__api__memory__review_edit_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__host__review_local_package_impl(port, ptr, rust_vec_len, data_len),
+        121 => {
             wire__crate__api__host__revoke_creation_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        121 => {
+        122 => {
             wire__crate__api__host__revoke_editing_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        122 => wire__crate__api__host__revoke_workspace_impl(port, ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__memory__run_memory_requirements_impl(
+        123 => wire__crate__api__host__revoke_workspace_impl(port, ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__memory__run_memory_requirements_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        124 => wire__crate__api__host__save_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__knowledge__saved_knowledge_cleanup_pending_impl(
+        125 => wire__crate__api__host__save_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__knowledge__saved_knowledge_cleanup_pending_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        126 => wire__crate__api__knowledge__search_selected_knowledge_impl(
+        127 => wire__crate__api__knowledge__search_selected_knowledge_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        127 => {
+        128 => {
             wire__crate__api__host__set_local_skill_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        128 => wire__crate__api__memory__set_member_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__memory__set_scope_enabled_impl(port, ptr, rust_vec_len, data_len),
-        130 => wire__crate__api__host__start_creation_run_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__host__start_editing_run_impl(port, ptr, rust_vec_len, data_len),
-        132 => {
+        129 => wire__crate__api__memory__set_member_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__memory__set_scope_enabled_impl(port, ptr, rust_vec_len, data_len),
+        131 => wire__crate__api__host__start_creation_run_impl(port, ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__host__start_editing_run_impl(port, ptr, rust_vec_len, data_len),
+        133 => {
             wire__crate__api__host__start_interactive_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        133 => {
+        134 => {
             wire__crate__api__host__start_local_skill_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        134 => wire__crate__api__memory__start_memory_run_impl(port, ptr, rust_vec_len, data_len),
-        135 => wire__crate__api__host__start_model_service_impl(port, ptr, rust_vec_len, data_len),
-        136 => wire__crate__api__host__start_run_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__host__stop_model_service_impl(port, ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__host__suspend_creation_selection_impl(
+        135 => wire__crate__api__memory__start_memory_run_impl(port, ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__host__start_model_service_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__host__start_run_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__host__stop_model_service_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__host__suspend_creation_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        140 => wire__crate__api__host__suspend_editing_selection_impl(
+        141 => wire__crate__api__host__suspend_editing_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        141 => wire__crate__api__host__suspend_export_destination_impl(
+        142 => wire__crate__api__host__suspend_export_destination_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        142 => wire__crate__api__host__suspend_export_inspection_impl(
+        143 => wire__crate__api__host__suspend_export_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        143 => wire__crate__api__host__suspend_export_restoration_impl(
+        144 => wire__crate__api__host__suspend_export_restoration_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        144 => wire__crate__api__host__suspend_export_retirement_impl(
+        145 => wire__crate__api__host__suspend_export_retirement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        145 => wire__crate__api__host__suspend_recovery_inspection_impl(
+        146 => wire__crate__api__host__suspend_recovery_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        146 => wire__crate__api__host__suspend_recovery_write_selection_impl(
+        147 => wire__crate__api__host__suspend_recovery_write_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        147 => {
+        148 => {
             wire__crate__api__host__suspend_retention_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        148 => {
+        149 => {
             wire__crate__api__host__suspend_workspace_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        149 => wire__crate__api__host__suspend_workspace_selection_impl(
+        150 => wire__crate__api__host__suspend_workspace_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        150 => {
+        151 => {
             wire__crate__api__schedules__tick_local_summary_impl(port, ptr, rust_vec_len, data_len)
         }
-        151 => {
+        152 => {
             wire__crate__api__memory__uncertain_task_writes_impl(port, ptr, rust_vec_len, data_len)
         }
-        152 => {
+        153 => {
             wire__crate__api__host__uninstall_local_package_impl(port, ptr, rust_vec_len, data_len)
         }
-        153 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
-        154 => wire__crate__api__schedules__withdraw_local_summary_impl(
+        154 => wire__crate__api__personal_supply__update_supply_floor_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        155 => wire__crate__api__personal_supply__update_supply_window_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        156 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
+        157 => wire__crate__api__schedules__withdraw_local_summary_impl(
             port,
             ptr,
             rust_vec_len,
@@ -11692,6 +11994,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyAuthor
             Self::Read => 0.into_dart(),
             Self::Manage => 1.into_dart(),
             Self::Interrupt => 2.into_dart(),
+            Self::Settings => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -11745,6 +12048,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyDevice
             self.node_version.into_into_dart().into_dart(),
             self.ready.into_into_dart().into_dart(),
             self.can_resume.into_into_dart().into_dart(),
+            self.settings.into_into_dart().into_dart(),
             self.interrupt_token.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -11758,6 +12062,33 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SupplyDevice
     for crate::api::personal_supply::SupplyDevice
 {
     fn into_into_dart(self) -> crate::api::personal_supply::SupplyDevice {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyFloorUpdate {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.node_id.into_into_dart().into_dart(),
+            self.node_version.into_into_dart().into_dart(),
+            self.expected_revision.into_into_dart().into_dart(),
+            self.price_version.into_into_dart().into_dart(),
+            self.profile.into_into_dart().into_dart(),
+            self.modality.into_into_dart().into_dart(),
+            self.minimum_first.into_into_dart().into_dart(),
+            self.minimum_output.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_supply::SupplyFloorUpdate
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SupplyFloorUpdate>
+    for crate::api::personal_supply::SupplyFloorUpdate
+{
+    fn into_into_dart(self) -> crate::api::personal_supply::SupplyFloorUpdate {
         self
     }
 }
@@ -11782,6 +12113,113 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SupplyPage>
     for crate::api::personal_supply::SupplyPage
 {
     fn into_into_dart(self) -> crate::api::personal_supply::SupplyPage {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyRate {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.price_version.into_into_dart().into_dart(),
+            self.profile.into_into_dart().into_dart(),
+            self.model.into_into_dart().into_dart(),
+            self.revision.into_into_dart().into_dart(),
+            self.fee_bps.into_into_dart().into_dart(),
+            self.first_rate.into_into_dart().into_dart(),
+            self.output_rate.into_into_dart().into_dart(),
+            self.minimum_first.into_into_dart().into_dart(),
+            self.minimum_output.into_into_dart().into_dart(),
+            self.meets.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_supply::SupplyRate
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SupplyRate>
+    for crate::api::personal_supply::SupplyRate
+{
+    fn into_into_dart(self) -> crate::api::personal_supply::SupplyRate {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyRates {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.node_id.into_into_dart().into_dart(),
+            self.node_version.into_into_dart().into_dart(),
+            self.user_id.into_into_dart().into_dart(),
+            self.owner_id.into_into_dart().into_dart(),
+            self.modality.into_into_dart().into_dart(),
+            self.data.into_into_dart().into_dart(),
+            self.next_cursor.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_supply::SupplyRates
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SupplyRates>
+    for crate::api::personal_supply::SupplyRates
+{
+    fn into_into_dart(self) -> crate::api::personal_supply::SupplyRates {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplySettings {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.local_state.into_into_dart().into_dart(),
+            self.window_open.into_into_dart().into_dart(),
+            self.zone.into_into_dart().into_dart(),
+            self.days.into_into_dart().into_dart(),
+            self.start_minute.into_into_dart().into_dart(),
+            self.end_minute.into_into_dart().into_dart(),
+            self.revision.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_supply::SupplySettings
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SupplySettings>
+    for crate::api::personal_supply::SupplySettings
+{
+    fn into_into_dart(self) -> crate::api::personal_supply::SupplySettings {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SupplyWindowUpdate {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.node_id.into_into_dart().into_dart(),
+            self.node_version.into_into_dart().into_dart(),
+            self.expected_revision.into_into_dart().into_dart(),
+            self.zone.into_into_dart().into_dart(),
+            self.days.into_into_dart().into_dart(),
+            self.start_minute.into_into_dart().into_dart(),
+            self.end_minute.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_supply::SupplyWindowUpdate
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SupplyWindowUpdate>
+    for crate::api::personal_supply::SupplyWindowUpdate
+{
+    fn into_into_dart(self) -> crate::api::personal_supply::SupplyWindowUpdate {
         self
     }
 }
@@ -12651,6 +13089,16 @@ impl SseEncode for Vec<crate::api::personal_supply::SupplyDevice> {
     }
 }
 
+impl SseEncode for Vec<crate::api::personal_supply::SupplyRate> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::personal_supply::SupplyRate>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::memory::TaskMemoryRequirement> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13114,6 +13562,16 @@ impl SseEncode for Option<crate::api::host::RunPermissionSelection> {
     }
 }
 
+impl SseEncode for Option<crate::api::personal_supply::SupplySettings> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::personal_supply::SupplySettings>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<u32> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13457,6 +13915,7 @@ impl SseEncode for crate::api::personal_supply::SupplyAuthorization {
                 crate::api::personal_supply::SupplyAuthorization::Read => 0,
                 crate::api::personal_supply::SupplyAuthorization::Manage => 1,
                 crate::api::personal_supply::SupplyAuthorization::Interrupt => 2,
+                crate::api::personal_supply::SupplyAuthorization::Settings => 3,
                 _ => {
                     unimplemented!("");
                 }
@@ -13490,7 +13949,25 @@ impl SseEncode for crate::api::personal_supply::SupplyDevice {
         <String>::sse_encode(self.node_version, serializer);
         <bool>::sse_encode(self.ready, serializer);
         <bool>::sse_encode(self.can_resume, serializer);
+        <Option<crate::api::personal_supply::SupplySettings>>::sse_encode(
+            self.settings,
+            serializer,
+        );
         <Option<String>>::sse_encode(self.interrupt_token, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_supply::SupplyFloorUpdate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.node_id, serializer);
+        <String>::sse_encode(self.node_version, serializer);
+        <String>::sse_encode(self.expected_revision, serializer);
+        <String>::sse_encode(self.price_version, serializer);
+        <String>::sse_encode(self.profile, serializer);
+        <String>::sse_encode(self.modality, serializer);
+        <String>::sse_encode(self.minimum_first, serializer);
+        <String>::sse_encode(self.minimum_output, serializer);
     }
 }
 
@@ -13502,6 +13979,61 @@ impl SseEncode for crate::api::personal_supply::SupplyPage {
         <String>::sse_encode(self.scope, serializer);
         <Vec<crate::api::personal_supply::SupplyDevice>>::sse_encode(self.data, serializer);
         <Option<String>>::sse_encode(self.next_cursor, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_supply::SupplyRate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.price_version, serializer);
+        <String>::sse_encode(self.profile, serializer);
+        <String>::sse_encode(self.model, serializer);
+        <String>::sse_encode(self.revision, serializer);
+        <i32>::sse_encode(self.fee_bps, serializer);
+        <String>::sse_encode(self.first_rate, serializer);
+        <String>::sse_encode(self.output_rate, serializer);
+        <String>::sse_encode(self.minimum_first, serializer);
+        <String>::sse_encode(self.minimum_output, serializer);
+        <bool>::sse_encode(self.meets, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_supply::SupplyRates {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.node_id, serializer);
+        <String>::sse_encode(self.node_version, serializer);
+        <String>::sse_encode(self.user_id, serializer);
+        <String>::sse_encode(self.owner_id, serializer);
+        <String>::sse_encode(self.modality, serializer);
+        <Vec<crate::api::personal_supply::SupplyRate>>::sse_encode(self.data, serializer);
+        <Option<String>>::sse_encode(self.next_cursor, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_supply::SupplySettings {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.local_state, serializer);
+        <bool>::sse_encode(self.window_open, serializer);
+        <String>::sse_encode(self.zone, serializer);
+        <i32>::sse_encode(self.days, serializer);
+        <i32>::sse_encode(self.start_minute, serializer);
+        <i32>::sse_encode(self.end_minute, serializer);
+        <String>::sse_encode(self.revision, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_supply::SupplyWindowUpdate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.node_id, serializer);
+        <String>::sse_encode(self.node_version, serializer);
+        <String>::sse_encode(self.expected_revision, serializer);
+        <String>::sse_encode(self.zone, serializer);
+        <i32>::sse_encode(self.days, serializer);
+        <i32>::sse_encode(self.start_minute, serializer);
+        <i32>::sse_encode(self.end_minute, serializer);
     }
 }
 

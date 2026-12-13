@@ -280,14 +280,22 @@
       "classes": [
         "SupplyChange",
         "SupplyDevice",
-        "SupplyPage"
+        "SupplyFloorUpdate",
+        "SupplyPage",
+        "SupplyRate",
+        "SupplyRates",
+        "SupplySettings",
+        "SupplyWindowUpdate"
       ],
       "functions": [
         "beginSupplyLogin",
         "changePersonalSupply",
         "confirmSupplyLogin",
         "disconnectSupplyLogin",
-        "readPersonalSupply"
+        "readPersonalSupply",
+        "readSupplyRates",
+        "updateSupplyFloor",
+        "updateSupplyWindow"
       ]
     }
   }

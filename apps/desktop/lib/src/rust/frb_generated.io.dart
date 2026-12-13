@@ -102,6 +102,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SupplyChange dco_decode_box_autoadd_supply_change(dynamic raw);
 
   @protected
+  SupplyFloorUpdate dco_decode_box_autoadd_supply_floor_update(dynamic raw);
+
+  @protected
+  SupplySettings dco_decode_box_autoadd_supply_settings(dynamic raw);
+
+  @protected
+  SupplyWindowUpdate dco_decode_box_autoadd_supply_window_update(dynamic raw);
+
+  @protected
   TaskMemorySelection dco_decode_box_autoadd_task_memory_selection(dynamic raw);
 
   @protected
@@ -309,6 +318,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SupplyDevice> dco_decode_list_supply_device(dynamic raw);
 
   @protected
+  List<SupplyRate> dco_decode_list_supply_rate(dynamic raw);
+
+  @protected
   List<TaskMemoryRequirement> dco_decode_list_task_memory_requirement(
     dynamic raw,
   );
@@ -450,6 +462,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SupplySettings? dco_decode_opt_box_autoadd_supply_settings(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -552,7 +567,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SupplyDevice dco_decode_supply_device(dynamic raw);
 
   @protected
+  SupplyFloorUpdate dco_decode_supply_floor_update(dynamic raw);
+
+  @protected
   SupplyPage dco_decode_supply_page(dynamic raw);
+
+  @protected
+  SupplyRate dco_decode_supply_rate(dynamic raw);
+
+  @protected
+  SupplyRates dco_decode_supply_rates(dynamic raw);
+
+  @protected
+  SupplySettings dco_decode_supply_settings(dynamic raw);
+
+  @protected
+  SupplyWindowUpdate dco_decode_supply_window_update(dynamic raw);
 
   @protected
   TaskMemoryRequirement dco_decode_task_memory_requirement(dynamic raw);
@@ -694,6 +724,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SupplyChange sse_decode_box_autoadd_supply_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SupplyFloorUpdate sse_decode_box_autoadd_supply_floor_update(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SupplySettings sse_decode_box_autoadd_supply_settings(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SupplyWindowUpdate sse_decode_box_autoadd_supply_window_update(
     SseDeserializer deserializer,
   );
 
@@ -951,6 +996,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SupplyRate> sse_decode_list_supply_rate(SseDeserializer deserializer);
+
+  @protected
   List<TaskMemoryRequirement> sse_decode_list_task_memory_requirement(
     SseDeserializer deserializer,
   );
@@ -1122,6 +1170,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SupplySettings? sse_decode_opt_box_autoadd_supply_settings(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -1254,7 +1307,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SupplyDevice sse_decode_supply_device(SseDeserializer deserializer);
 
   @protected
+  SupplyFloorUpdate sse_decode_supply_floor_update(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SupplyPage sse_decode_supply_page(SseDeserializer deserializer);
+
+  @protected
+  SupplyRate sse_decode_supply_rate(SseDeserializer deserializer);
+
+  @protected
+  SupplyRates sse_decode_supply_rates(SseDeserializer deserializer);
+
+  @protected
+  SupplySettings sse_decode_supply_settings(SseDeserializer deserializer);
+
+  @protected
+  SupplyWindowUpdate sse_decode_supply_window_update(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TaskMemoryRequirement sse_decode_task_memory_requirement(
@@ -1426,6 +1498,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_supply_change(
     SupplyChange self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_supply_floor_update(
+    SupplyFloorUpdate self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_supply_settings(
+    SupplySettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_supply_window_update(
+    SupplyWindowUpdate self,
     SseSerializer serializer,
   );
 
@@ -1757,6 +1847,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_supply_rate(
+    List<SupplyRate> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_task_memory_requirement(
     List<TaskMemoryRequirement> self,
     SseSerializer serializer,
@@ -1982,6 +2078,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_supply_settings(
+    SupplySettings? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -2147,7 +2249,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_supply_device(SupplyDevice self, SseSerializer serializer);
 
   @protected
+  void sse_encode_supply_floor_update(
+    SupplyFloorUpdate self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_supply_page(SupplyPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_supply_rate(SupplyRate self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_supply_rates(SupplyRates self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_supply_settings(
+    SupplySettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_supply_window_update(
+    SupplyWindowUpdate self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_task_memory_requirement(

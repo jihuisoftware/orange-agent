@@ -4,7 +4,10 @@ use super::{
 };
 use crate::api::{
     host::BridgeError,
-    personal_supply::{SupplyChange, SupplyDevice, SupplyPage},
+    personal_supply::{
+        SupplyChange, SupplyDevice, SupplyFloorUpdate, SupplyPage, SupplyRate, SupplyRates,
+        SupplyWindowUpdate,
+    },
 };
 use reqwest::header;
 use serde::Deserialize;
@@ -31,7 +34,37 @@ fn unknown() -> BridgeError {
 fn device_valid(device: &SupplyDevice, scope: Purpose) -> bool {
     let base =
         device.node_state == "online" && device.connection == "live" && device.occupancy == "idle";
-    id(&device.node_id)
+    let settings_ok = match &device.settings {
+        None => scope != Purpose::Settings,
+        Some(gate) => {
+            scope == Purpose::Settings
+                && revision(&gate.revision, 0).is_some()
+                && valid_window(&gate.zone, gate.days, gate.start_minute, gate.end_minute)
+                && matches!(
+                    gate.local_state.as_str(),
+                    "legacy"
+                        | "stale"
+                        | "checking"
+                        | "busy"
+                        | "ready_auto"
+                        | "ready_manual"
+                        | "ready_continuous"
+                        | "manual_wait"
+                        | "user_active"
+                        | "idle_unavailable"
+                        | "power_unavailable"
+                        | "on_battery"
+                )
+                && (!device.ready
+                    || (gate.window_open
+                        && matches!(
+                            gate.local_state.as_str(),
+                            "legacy" | "ready_auto" | "ready_manual" | "ready_continuous"
+                        )))
+        }
+    };
+    settings_ok
+        && id(&device.node_id)
         && id(&device.region)
         && revision(&device.revision, 0).is_some()
         && revision(&device.node_version, 1).is_some()
@@ -120,17 +153,188 @@ pub(crate) async fn change(
     if !id(&change.node_id) || revision(&change.node_version, 1).is_none() {
         return Err(failure("SUPPLY_CHANGE_INVALID"));
     }
-    let next = revision(&change.expected_revision, 0)
+    let mut body = serde_json::json!({"action":change.action,"node_version":change.node_version,"expected_revision":change.expected_revision});
+    if let Some(token) = change.interrupt_token.as_deref() {
+        body["interrupt_token"] = serde_json::json!(token);
+    }
+    submit(
+        handle,
+        reference,
+        required,
+        &change.node_id,
+        &change.action,
+        &change.expected_revision,
+        body,
+    )
+    .await
+}
+
+fn valid_window(zone: &str, days: i32, start: i32, end: i32) -> bool {
+    if days == 0 {
+        return zone == "UTC" && start == 0 && end == 0;
+    }
+    (1..=127).contains(&days)
+        && (0..1440).contains(&start)
+        && (0..=1440).contains(&end)
+        && start != end
+        && zone.len() <= 80
+        && (zone == "UTC" || zone.contains('/'))
+        && zone
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b))
+}
+
+pub(crate) async fn window(
+    handle: &str,
+    reference: &str,
+    v: SupplyWindowUpdate,
+) -> Result<String, BridgeError> {
+    if !valid_window(&v.zone, v.days, v.start_minute, v.end_minute)
+        || revision(&v.node_version, 1).is_none()
+    {
+        return Err(failure("SUPPLY_CHANGE_INVALID"));
+    }
+    let body = serde_json::json!({"action":"window","expected_revision":v.expected_revision,"node_version":v.node_version,
+        "zone":v.zone,"days":v.days,"start_minute":v.start_minute,"end_minute":v.end_minute});
+    submit(
+        handle,
+        reference,
+        Purpose::Settings,
+        &v.node_id,
+        "window",
+        &v.expected_revision,
+        body,
+    )
+    .await
+}
+
+pub(crate) async fn floor(
+    handle: &str,
+    reference: &str,
+    v: SupplyFloorUpdate,
+) -> Result<String, BridgeError> {
+    if !id(&v.price_version)
+        || !id(&v.profile)
+        || revision(&v.node_version, 1).is_none()
+        || revision(&v.minimum_first, 0).is_none()
+        || revision(&v.minimum_output, 0).is_none()
+    {
+        return Err(failure("SUPPLY_CHANGE_INVALID"));
+    }
+    let minimum = match v.modality.as_str() {
+        "text" => {
+            serde_json::json!({"modality":"text","input_per_1000":v.minimum_first,"output_per_1000":v.minimum_output})
+        }
+        "transcription" if v.minimum_output == "0" => {
+            serde_json::json!({"modality":"transcription","per_minute":v.minimum_first})
+        }
+        _ => return Err(failure("SUPPLY_CHANGE_INVALID")),
+    };
+    let body = serde_json::json!({"action":"rate","expected_revision":v.expected_revision,"node_version":v.node_version,
+        "price_version":v.price_version,"profile":v.profile,"minimum":minimum});
+    submit(
+        handle,
+        reference,
+        Purpose::Settings,
+        &v.node_id,
+        "rate",
+        &v.expected_revision,
+        body,
+    )
+    .await
+}
+
+fn valid_rate(r: &SupplyRate, kind: &str) -> bool {
+    let Some([first, out, min_first, min_out]) = revision(&r.first_rate, 0)
+        .zip(revision(&r.output_rate, 0))
+        .zip(revision(&r.minimum_first, 0))
+        .zip(revision(&r.minimum_output, 0))
+        .map(|(((a, b), c), d)| [a, b, c, d])
+    else {
+        return false;
+    };
+    let meets = |gross: i64, floor: i64| {
+        i128::from(gross) * (10000 - i128::from(r.fee_bps)) >= i128::from(floor) * 10000
+    };
+    id(&r.price_version)
+        && id(&r.profile)
+        && id(&r.model)
+        && (0..=10000).contains(&r.fee_bps)
+        && revision(&r.revision, 0).is_some()
+        && (kind == "text" || (out == 0 && min_out == 0))
+        && r.meets == (meets(first, min_first) && meets(out, min_out))
+}
+
+pub(crate) async fn rates(
+    handle: &str,
+    reference: &str,
+    node: &str,
+    modality: &str,
+    after: Option<&str>,
+) -> Result<SupplyRates, BridgeError> {
+    if !id(node) || !matches!(modality, "text" | "transcription") || after.is_some_and(|v| !id(v)) {
+        return Err(failure("SUPPLY_CHANGE_INVALID"));
+    }
+    let _permit = READS
+        .try_acquire()
+        .map_err(|_| failure("ACCOUNT_READ_BUSY"))?;
+    let (client, auth, _) = supply_access(handle, reference, Some(Purpose::Settings)).await?;
+    let (mut url, _) = account::profile()?;
+    url.set_path(&format!("{PATH}/{node}/rates"));
+    url.query_pairs_mut().append_pair("modality", modality);
+    if let Some(v) = after {
+        url.query_pairs_mut().append_pair("after", v);
+    }
+    let (page, _) = get::<SupplyRates>(&client, url, &auth, false).await?;
+    if page.node_id != node
+        || page.modality != modality
+        || !id(&page.user_id)
+        || !id(&page.owner_id)
+        || revision(&page.node_version, 1).is_none()
+        || page.data.len() > 16
+        || page
+            .data
+            .iter()
+            .any(|r| !valid_rate(r, modality) || r.price_version.as_str() <= after.unwrap_or(""))
+        || page
+            .data
+            .windows(2)
+            .any(|p| p[0].price_version >= p[1].price_version)
+        || page
+            .next_cursor
+            .as_ref()
+            .is_some_and(|v| page.data.len() != 16 || v != &page.data[15].price_version)
+    {
+        return Err(invalid());
+    }
+    supply_access(handle, reference, Some(Purpose::Settings)).await?;
+    Ok(page)
+}
+
+async fn submit(
+    handle: &str,
+    reference: &str,
+    required: Purpose,
+    node: &str,
+    action: &str,
+    expected: &str,
+    body: serde_json::Value,
+) -> Result<String, BridgeError> {
+    if !id(node) {
+        return Err(failure("SUPPLY_CHANGE_INVALID"));
+    }
+    let next = revision(expected, 0)
         .and_then(|v| v.checked_add(1))
         .ok_or_else(|| failure("SUPPLY_CHANGE_INVALID"))?;
     let (client, auth, _) = supply_access(handle, reference, Some(required)).await?;
     let request = Uuid::new_v4().to_string();
     let (mut url, _) = account::profile()?;
-    url.set_path(&format!("{PATH}/{}", change.node_id));
-    let mut body = serde_json::json!({"action":change.action,"node_version":change.node_version,"expected_revision":change.expected_revision});
-    if let Some(token) = change.interrupt_token.as_deref() {
-        body["interrupt_token"] = serde_json::json!(token);
-    }
+    let suffix = if required == Purpose::Settings {
+        "/settings"
+    } else {
+        ""
+    };
+    url.set_path(&format!("{PATH}/{node}{suffix}"));
     let mut response = client
         .put(url)
         .header(header::AUTHORIZATION, auth)
@@ -166,8 +370,8 @@ pub(crate) async fn change(
     }
     let receipt: Receipt = serde_json::from_slice(&bytes).map_err(|_| unknown())?;
     if receipt.request_id != request
-        || receipt.node_id != change.node_id
-        || receipt.action != change.action
+        || receipt.node_id != node
+        || receipt.action != action
         || receipt.revision != next.to_string()
     {
         return Err(unknown());

@@ -369,6 +369,7 @@ pub(crate) enum Purpose {
     Status,
     Control,
     Interrupt,
+    Settings,
 }
 impl Purpose {
     pub(super) fn scope(self) -> &'static str {
@@ -377,6 +378,7 @@ impl Purpose {
             Self::Status => "supply:read",
             Self::Control => "supply:manage",
             Self::Interrupt => "supply:interrupt",
+            Self::Settings => "supply:settings",
         }
     }
     fn prefix(self) -> &'static str {
@@ -385,6 +387,7 @@ impl Purpose {
             Self::Status => "os1.",
             Self::Control => "oc1.",
             Self::Interrupt => "oi1.",
+            Self::Settings => "ow1.",
         }
     }
     fn route(self) -> &'static str {
@@ -393,6 +396,7 @@ impl Purpose {
             Self::Status => "supply",
             Self::Control => "supply-control",
             Self::Interrupt => "supply-interrupt",
+            Self::Settings => "supply-settings",
         }
     }
     fn slot(self, host: &mut super::Host) -> &mut Option<Pairing> {

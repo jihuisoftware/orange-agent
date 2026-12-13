@@ -35,12 +35,16 @@ def main():
     read = {"SupplyReadBearer": []}
     control = {"SupplyControlBearer": []}
     interrupt = {"SupplyInterruptBearer": []}
-    if (paths[base]["get"]["security"] != [read, control, interrupt]
+    settings = {"SupplySettingsBearer": []}
+    if (paths[base]["get"]["security"] != [read, control, interrupt, settings]
+            or paths[base + "/{node}/settings"]["put"]["security"] != [settings]
+            or paths[base + "/{node}/rates"]["get"]["security"] != [settings]
             or paths[base + "/{node}"]["put"]["security"] != [control, interrupt]):
         raise ValueError("Unreviewed device authority")
     for route, purpose, authority in (("supply", "supply:read", read),
                                        ("supply-control", "supply:manage", control),
-                                       ("supply-interrupt", "supply:interrupt", interrupt)):
+                                       ("supply-interrupt", "supply:interrupt", interrupt),
+                                       ("supply-settings", "supply:settings", settings)):
         login = paths["/api/v1/auth/desktop-" + route]
         pairing = paths["/api/v1/automation/" + route + "-pairing"]
         if (set(login) != {"get"} or set(pairing) != {"post", "delete"}

@@ -1,7 +1,7 @@
 {
   "producer_repository": "orange-agent-server",
-  "producer_commit": "f345b98f519a82d987b7a36a0b0e9c70e24606ec",
+  "producer_commit": "32c8fedf2df1a5e3cac5d653c0cf556ce561cf6d",
   "source": "contracts/openapi/personal-supply.v1.json",
-  "sha256": "61d7a62f1aca47315c578b3b0364bc51804a3ed648f2b1efb5106aad3fb22860",
+  "sha256": "a0fcdea0be1131e66314393373036d78f697dde60d21e3c1e42c2041f592ac3e",
   "snapshot": "contracts/personal-account/supply.v1.json"
 }

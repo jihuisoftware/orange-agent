@@ -19,6 +19,7 @@ pub struct SupplyDevice {
     pub node_version: String,
     pub ready: bool,
     pub can_resume: bool,
+    pub settings: Option<SupplySettings>,
     pub interrupt_token: Option<String>,
 }
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -43,12 +44,14 @@ pub enum SupplyAuthorization {
     Read,
     Manage,
     Interrupt,
+    Settings,
 }
 fn purpose(authorization: SupplyAuthorization) -> Purpose {
     match authorization {
         SupplyAuthorization::Read => Purpose::Status,
         SupplyAuthorization::Manage => Purpose::Control,
         SupplyAuthorization::Interrupt => Purpose::Interrupt,
+        SupplyAuthorization::Settings => Purpose::Settings,
     }
 }
 
@@ -87,4 +90,97 @@ pub async fn change_personal_supply(
     change: SupplyChange,
 ) -> Result<String, BridgeError> {
     personal_supply::change(&handle, &pairing_handle, change).await
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SupplySettings {
+    pub local_state: String,
+    pub window_open: bool,
+    pub zone: String,
+    pub days: i32,
+    pub start_minute: i32,
+    pub end_minute: i32,
+    pub revision: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SupplyWindowUpdate {
+    pub node_id: String,
+    pub node_version: String,
+    pub expected_revision: String,
+    pub zone: String,
+    pub days: i32,
+    pub start_minute: i32,
+    pub end_minute: i32,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SupplyRate {
+    pub price_version: String,
+    pub profile: String,
+    pub model: String,
+    pub revision: String,
+    pub fee_bps: i32,
+    pub first_rate: String,
+    pub output_rate: String,
+    pub minimum_first: String,
+    pub minimum_output: String,
+    pub meets: bool,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SupplyRates {
+    pub node_id: String,
+    pub node_version: String,
+    pub user_id: String,
+    pub owner_id: String,
+    pub modality: String,
+    pub data: Vec<SupplyRate>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SupplyFloorUpdate {
+    pub node_id: String,
+    pub node_version: String,
+    pub expected_revision: String,
+    pub price_version: String,
+    pub profile: String,
+    pub modality: String,
+    pub minimum_first: String,
+    pub minimum_output: String,
+}
+
+pub async fn read_supply_rates(
+    handle: String,
+    pairing_handle: String,
+    node_id: String,
+    modality: String,
+    after: Option<String>,
+) -> Result<SupplyRates, BridgeError> {
+    personal_supply::rates(
+        &handle,
+        &pairing_handle,
+        &node_id,
+        &modality,
+        after.as_deref(),
+    )
+    .await
+}
+pub async fn update_supply_window(
+    handle: String,
+    pairing_handle: String,
+    change: SupplyWindowUpdate,
+) -> Result<String, BridgeError> {
+    personal_supply::window(&handle, &pairing_handle, change).await
+}
+pub async fn update_supply_floor(
+    handle: String,
+    pairing_handle: String,
+    change: SupplyFloorUpdate,
+) -> Result<String, BridgeError> {
+    personal_supply::floor(&handle, &pairing_handle, change).await
 }

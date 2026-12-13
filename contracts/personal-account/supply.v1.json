@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange Personal Supply",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Personal Worker status and admission control. Pairings are purpose-specific and valid for at most ten minutes."
   },
   "paths": {
@@ -206,6 +206,9 @@
           },
           {
             "SupplyInterruptBearer": []
+          },
+          {
+            "SupplySettingsBearer": []
           }
         ],
         "description": "Personal owner and service environment only. One snapshot per request. Unknown occupancy is never eligible for resume.",
@@ -426,6 +429,262 @@
           }
         }
       }
+    },
+    "/api/v1/automation/supply-settings-pairing": {
+      "post": {
+        "operationId": "confirmSupplySettingsPairing",
+        "security": [
+          {
+            "SupplySettingsBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed oi1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplySettingsConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplySettingsApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectSupplySettingsPairing",
+        "security": [
+          {
+            "SupplySettingsBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/desktop-supply-settings": {
+      "get": {
+        "operationId": "beginSupplySettingsPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply/{node}/settings": {
+      "put": {
+        "operationId": "updateSupplySettings",
+        "security": [
+          {
+            "SupplySettingsBearer": []
+          }
+        ],
+        "description": "Only supply:settings. The weekly window uses the civil start day and excludes its end. Equal times are invalid except the UTC disabled form. Enabled price version and profile identify the minimum net rate for this device and modality. A successful edit cannot resume or interrupt work.",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+              "not": {
+                "enum": [
+                  ".",
+                  ".."
+                ]
+              }
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Original committed revision for this request identity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked authority"
+          },
+          "403": {
+            "description": "Insufficient permission"
+          },
+          "404": {
+            "description": "Device unavailable for this owner and environment"
+          },
+          "409": {
+            "description": "Idempotency conflict, changed policy or connection, or readiness required"
+          },
+          "422": {
+            "description": "Invalid request or unknown field"
+          },
+          "503": {
+            "description": "Unavailable. Clear stale results and re-read before choosing any new action."
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply/{node}/rates": {
+      "get": {
+        "operationId": "listSupplyRates",
+        "security": [
+          {
+            "SupplySettingsBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "node",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+              "not": {
+                "enum": [
+                  ".",
+                  ".."
+                ]
+              }
+            }
+          },
+          {
+            "in": "query",
+            "name": "modality",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "text",
+                "transcription"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+              "not": {
+                "enum": [
+                  ".",
+                  ".."
+                ]
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Enabled price snapshots and effective minimum net rates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyRates"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked authority"
+          },
+          "403": {
+            "description": "Insufficient permission"
+          },
+          "404": {
+            "description": "Device unavailable for this owner and environment"
+          },
+          "409": {
+            "description": "Idempotency conflict, changed policy or connection, or readiness required"
+          },
+          "422": {
+            "description": "Invalid request or unknown field"
+          },
+          "503": {
+            "description": "Unavailable. Clear stale results and re-read before choosing any new action."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -447,6 +706,12 @@
         "scheme": "bearer",
         "bearerFormat": "oi1.<lowercase UUIDv4>.<64 lowercase hex>",
         "description": "supply:interrupt only. Generated and retained by the native client. No cookies or browser Origin."
+      },
+      "SupplySettingsBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "ow1.<lowercase UUIDv4>.<64 lowercase hex>",
+        "description": "supply:settings only. Generated and retained by the native client. No cookies or browser Origin."
       }
     },
     "schemas": {
@@ -626,6 +891,9 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "description": "Opaque scoped confirmation for this running CPU attempt. Do not persist or log."
+          },
+          "settings": {
+            "$ref": "#/components/schemas/SupplySettings"
           }
         },
         "if": {
@@ -689,7 +957,8 @@
             "enum": [
               "supply:read",
               "supply:manage",
-              "supply:interrupt"
+              "supply:interrupt",
+              "supply:settings"
             ]
           },
           "data": {
@@ -715,6 +984,37 @@
                 "type": "null"
               }
             ]
+          }
+        },
+        "if": {
+          "properties": {
+            "scope": {
+              "const": "supply:settings"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "data": {
+              "items": {
+                "required": [
+                  "settings"
+                ]
+              }
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "data": {
+              "items": {
+                "not": {
+                  "required": [
+                    "settings"
+                  ]
+                }
+              }
+            }
           }
         }
       },
@@ -850,6 +1150,482 @@
           "proof": {
             "type": "string",
             "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "SupplySettingsConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:settings"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "SupplySettingsApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:settings"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "SupplySettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "local_state",
+          "window_open",
+          "revision",
+          "zone",
+          "days",
+          "start_minute",
+          "end_minute"
+        ],
+        "properties": {
+          "local_state": {
+            "type": "string",
+            "enum": [
+              "checking",
+              "ready_auto",
+              "ready_manual",
+              "ready_continuous",
+              "manual_wait",
+              "on_battery",
+              "user_active",
+              "idle_unavailable",
+              "power_unavailable",
+              "busy",
+              "stale",
+              "legacy"
+            ]
+          },
+          "window_open": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 decimal"
+          },
+          "zone": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^(UTC|[a-zA-Z0-9_+-]+(/[a-zA-Z0-9_+-]+)+)$",
+            "description": "UTC or recognized IANA zone"
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127,
+            "description": "Monday bit 0 through Sunday bit 6. Zero disables the time restriction."
+          },
+          "start_minute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1439
+          },
+          "end_minute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440
+          }
+        }
+      },
+      "WindowUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "node_version",
+          "expected_revision",
+          "zone",
+          "days",
+          "start_minute",
+          "end_minute"
+        ],
+        "properties": {
+          "action": {
+            "const": "window"
+          },
+          "node_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed int64 decimal"
+          },
+          "expected_revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 decimal"
+          },
+          "zone": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^(UTC|[a-zA-Z0-9_+-]+(/[a-zA-Z0-9_+-]+)+)$",
+            "description": "UTC or recognized IANA zone"
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127,
+            "description": "Monday bit 0 through Sunday bit 6. Zero disables the time restriction."
+          },
+          "start_minute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1439
+          },
+          "end_minute": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1440
+          }
+        },
+        "if": {
+          "properties": {
+            "days": {
+              "const": 0
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "zone": {
+              "const": "UTC"
+            },
+            "start_minute": {
+              "const": 0
+            },
+            "end_minute": {
+              "const": 0
+            }
+          }
+        }
+      },
+      "RateUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "node_version",
+          "expected_revision",
+          "price_version",
+          "profile",
+          "minimum"
+        ],
+        "properties": {
+          "action": {
+            "const": "rate"
+          },
+          "node_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed int64 decimal"
+          },
+          "expected_revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 decimal"
+          },
+          "price_version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "profile": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "minimum": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "modality",
+                  "input_per_1000",
+                  "output_per_1000"
+                ],
+                "properties": {
+                  "modality": {
+                    "const": "text"
+                  },
+                  "input_per_1000": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,18})$",
+                    "description": "Nonnegative microcredits, canonical decimal string, up to signed int64 max"
+                  },
+                  "output_per_1000": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,18})$",
+                    "description": "Nonnegative microcredits, canonical decimal string, up to signed int64 max"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "modality",
+                  "per_minute"
+                ],
+                "properties": {
+                  "modality": {
+                    "const": "transcription"
+                  },
+                  "per_minute": {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,18})$",
+                    "description": "Nonnegative microcredits, canonical decimal string, up to signed int64 max"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "SettingUpdate": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WindowUpdate"
+          },
+          {
+            "$ref": "#/components/schemas/RateUpdate"
+          }
+        ]
+      },
+      "SettingReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "node_id",
+          "action",
+          "revision"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "window",
+              "rate"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed int64 decimal"
+          }
+        }
+      },
+      "SupplyRate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "price_version",
+          "profile",
+          "model",
+          "revision",
+          "fee_bps",
+          "first_rate",
+          "output_rate",
+          "minimum_first",
+          "minimum_output",
+          "meets"
+        ],
+        "properties": {
+          "price_version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "profile": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 decimal"
+          },
+          "fee_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "first_rate": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Nonnegative microcredits, canonical decimal string, up to signed int64 max"
+          },
+          "output_rate": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Nonnegative microcredits, canonical decimal string, up to signed int64 max"
+          },
+          "minimum_first": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Nonnegative microcredits, canonical decimal string, up to signed int64 max"
+          },
+          "minimum_output": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Nonnegative microcredits, canonical decimal string, up to signed int64 max"
+          },
+          "meets": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SupplyRates": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node_id",
+          "node_version",
+          "user_id",
+          "owner_id",
+          "modality",
+          "data",
+          "next_cursor"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "node_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed int64 decimal"
+          },
+          "user_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "modality": {
+            "type": "string",
+            "enum": [
+              "text",
+              "transcription"
+            ]
+          },
+          "data": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/SupplyRate"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+                "not": {
+                  "enum": [
+                    ".",
+                    ".."
+                  ]
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       }

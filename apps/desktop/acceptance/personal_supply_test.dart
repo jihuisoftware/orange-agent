@@ -7,6 +7,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/personal_supply_panel.dart';
+import 'package:orange_desktop/contribution_settings.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
@@ -56,7 +57,7 @@ void main() {
         }
         expect(call.method, 'openPersonalJobLogin');
         final launch = call.arguments as String;
-        expect(RegExp(r'o[jsci]1\.').hasMatch(launch), isFalse);
+        expect(RegExp(r'o[jsciw]1\.').hasMatch(launch), isFalse);
         File('${tmp.path}/start.pending')
             .writeAsStringSync(launch, flush: true);
         File('${tmp.path}/start.pending').renameSync('${tmp.path}/start');
@@ -118,14 +119,20 @@ void main() {
         });
       }
 
-      Future<void> pair(bool manage, {bool interrupt = false}) async {
+      Future<void> pair(
+        bool manage, {
+        bool interrupt = false,
+        bool settings = false,
+      }) async {
         await tester.enterText(
           field('supply-ca'),
           File('${tmp.path}/ca.pem').readAsStringSync(),
         );
         await tester.pump();
         await tap(
-          interrupt
+          settings
+              ? '设置时段与最低净价'
+              : interrupt
               ? '授权中断当前任务'
               : manage
               ? '管理接单策略'
@@ -163,7 +170,9 @@ void main() {
         await tester.enterText(field('supply-proof'), data['proof'] as String);
         await tester.pump();
         await tap(
-          interrupt
+          settings
+              ? '确认供给设置授权'
+              : interrupt
               ? '确认中断授权'
               : manage
               ? '确认设备管理授权'
@@ -186,7 +195,51 @@ void main() {
         }
       }
 
+      await pair(false, settings: true);
+      expect(find.text('立即暂停'), findsNothing);
+      expect(find.text('暂停接单'), findsNothing);
+      Future<void> gateTap(String key) async {
+        final f = field('gate-$key-desktop-device');
+        await wait(f);
+        await tester.ensureVisible(f);
+        await tester.tap(f);
+        await tester.pump();
+      }
+
+      Future<void> type(String key, String value) async {
+        final f = field('gate-$key-desktop-device');
+        await tester.ensureVisible(f);
+        await tester.enterText(f, value);
+        await tester.pump();
+      }
+
+      await gateTap('edit');
+      await type('zone', 'Asia/Tokyo');
+      await type('from', '00:00');
+      await type('until', '24:00');
+      await gateTap('review');
+      await gateTap('save');
+      await wait(find.textContaining('Asia/Tokyo · 时段开放'));
+      await gateTap('text');
+      final rate = find.descendant(
+        of: find.byType(ContributionSettings).first,
+        matching: find.text('编辑最低净价'),
+      );
+      await wait(rate);
+      await tester.ensureVisible(rate);
+      await tester.tap(rate);
+      await tester.pump();
+      await type('first', '1600');
+      await type('output', '4800');
+      await gateTap('rate-review');
+      await gateTap('rate-save');
+      await wait(field('policy-desktop-device'));
+      await gateTap('text');
+      await wait(find.textContaining('最低净价 输入 1600 / 输出 4800'));
+      await tap('断开设备授权');
+      await wait(field('supply-read'));
       await pair(false);
+      expect(find.byType(ContributionSettings), findsNothing);
       expect(find.text('暂停接单'), findsNothing);
       if (live == null) {
         await tap('下一页设备');

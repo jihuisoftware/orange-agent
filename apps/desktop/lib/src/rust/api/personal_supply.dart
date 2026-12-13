@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'personal_jobs.dart';
 
 // These functions are ignored because they are not marked as `pub`: `purpose`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<JobLogin> beginSupplyLogin({
   required String handle,
@@ -65,7 +65,41 @@ Future<String> changePersonalSupply({
   change: change,
 );
 
-enum SupplyAuthorization { read, manage, interrupt }
+Future<SupplyRates> readSupplyRates({
+  required String handle,
+  required String pairingHandle,
+  required String nodeId,
+  required String modality,
+  String? after,
+}) => RustLib.instance.api.crateApiPersonalSupplyReadSupplyRates(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  nodeId: nodeId,
+  modality: modality,
+  after: after,
+);
+
+Future<String> updateSupplyWindow({
+  required String handle,
+  required String pairingHandle,
+  required SupplyWindowUpdate change,
+}) => RustLib.instance.api.crateApiPersonalSupplyUpdateSupplyWindow(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  change: change,
+);
+
+Future<String> updateSupplyFloor({
+  required String handle,
+  required String pairingHandle,
+  required SupplyFloorUpdate change,
+}) => RustLib.instance.api.crateApiPersonalSupplyUpdateSupplyFloor(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  change: change,
+);
+
+enum SupplyAuthorization { read, manage, interrupt, settings }
 
 class SupplyChange {
   final String nodeId;
@@ -113,6 +147,7 @@ class SupplyDevice {
   final String nodeVersion;
   final bool ready;
   final bool canResume;
+  final SupplySettings? settings;
   final String? interruptToken;
 
   const SupplyDevice({
@@ -126,6 +161,7 @@ class SupplyDevice {
     required this.nodeVersion,
     required this.ready,
     required this.canResume,
+    this.settings,
     this.interruptToken,
   });
 
@@ -141,6 +177,7 @@ class SupplyDevice {
       nodeVersion.hashCode ^
       ready.hashCode ^
       canResume.hashCode ^
+      settings.hashCode ^
       interruptToken.hashCode;
 
   @override
@@ -158,7 +195,55 @@ class SupplyDevice {
           nodeVersion == other.nodeVersion &&
           ready == other.ready &&
           canResume == other.canResume &&
+          settings == other.settings &&
           interruptToken == other.interruptToken;
+}
+
+class SupplyFloorUpdate {
+  final String nodeId;
+  final String nodeVersion;
+  final String expectedRevision;
+  final String priceVersion;
+  final String profile;
+  final String modality;
+  final String minimumFirst;
+  final String minimumOutput;
+
+  const SupplyFloorUpdate({
+    required this.nodeId,
+    required this.nodeVersion,
+    required this.expectedRevision,
+    required this.priceVersion,
+    required this.profile,
+    required this.modality,
+    required this.minimumFirst,
+    required this.minimumOutput,
+  });
+
+  @override
+  int get hashCode =>
+      nodeId.hashCode ^
+      nodeVersion.hashCode ^
+      expectedRevision.hashCode ^
+      priceVersion.hashCode ^
+      profile.hashCode ^
+      modality.hashCode ^
+      minimumFirst.hashCode ^
+      minimumOutput.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SupplyFloorUpdate &&
+          runtimeType == other.runtimeType &&
+          nodeId == other.nodeId &&
+          nodeVersion == other.nodeVersion &&
+          expectedRevision == other.expectedRevision &&
+          priceVersion == other.priceVersion &&
+          profile == other.profile &&
+          modality == other.modality &&
+          minimumFirst == other.minimumFirst &&
+          minimumOutput == other.minimumOutput;
 }
 
 class SupplyPage {
@@ -194,4 +279,188 @@ class SupplyPage {
           scope == other.scope &&
           data == other.data &&
           nextCursor == other.nextCursor;
+}
+
+class SupplyRate {
+  final String priceVersion;
+  final String profile;
+  final String model;
+  final String revision;
+  final int feeBps;
+  final String firstRate;
+  final String outputRate;
+  final String minimumFirst;
+  final String minimumOutput;
+  final bool meets;
+
+  const SupplyRate({
+    required this.priceVersion,
+    required this.profile,
+    required this.model,
+    required this.revision,
+    required this.feeBps,
+    required this.firstRate,
+    required this.outputRate,
+    required this.minimumFirst,
+    required this.minimumOutput,
+    required this.meets,
+  });
+
+  @override
+  int get hashCode =>
+      priceVersion.hashCode ^
+      profile.hashCode ^
+      model.hashCode ^
+      revision.hashCode ^
+      feeBps.hashCode ^
+      firstRate.hashCode ^
+      outputRate.hashCode ^
+      minimumFirst.hashCode ^
+      minimumOutput.hashCode ^
+      meets.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SupplyRate &&
+          runtimeType == other.runtimeType &&
+          priceVersion == other.priceVersion &&
+          profile == other.profile &&
+          model == other.model &&
+          revision == other.revision &&
+          feeBps == other.feeBps &&
+          firstRate == other.firstRate &&
+          outputRate == other.outputRate &&
+          minimumFirst == other.minimumFirst &&
+          minimumOutput == other.minimumOutput &&
+          meets == other.meets;
+}
+
+class SupplyRates {
+  final String nodeId;
+  final String nodeVersion;
+  final String userId;
+  final String ownerId;
+  final String modality;
+  final List<SupplyRate> data;
+  final String? nextCursor;
+
+  const SupplyRates({
+    required this.nodeId,
+    required this.nodeVersion,
+    required this.userId,
+    required this.ownerId,
+    required this.modality,
+    required this.data,
+    this.nextCursor,
+  });
+
+  @override
+  int get hashCode =>
+      nodeId.hashCode ^
+      nodeVersion.hashCode ^
+      userId.hashCode ^
+      ownerId.hashCode ^
+      modality.hashCode ^
+      data.hashCode ^
+      nextCursor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SupplyRates &&
+          runtimeType == other.runtimeType &&
+          nodeId == other.nodeId &&
+          nodeVersion == other.nodeVersion &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          modality == other.modality &&
+          data == other.data &&
+          nextCursor == other.nextCursor;
+}
+
+class SupplySettings {
+  final String localState;
+  final bool windowOpen;
+  final String zone;
+  final int days;
+  final int startMinute;
+  final int endMinute;
+  final String revision;
+
+  const SupplySettings({
+    required this.localState,
+    required this.windowOpen,
+    required this.zone,
+    required this.days,
+    required this.startMinute,
+    required this.endMinute,
+    required this.revision,
+  });
+
+  @override
+  int get hashCode =>
+      localState.hashCode ^
+      windowOpen.hashCode ^
+      zone.hashCode ^
+      days.hashCode ^
+      startMinute.hashCode ^
+      endMinute.hashCode ^
+      revision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SupplySettings &&
+          runtimeType == other.runtimeType &&
+          localState == other.localState &&
+          windowOpen == other.windowOpen &&
+          zone == other.zone &&
+          days == other.days &&
+          startMinute == other.startMinute &&
+          endMinute == other.endMinute &&
+          revision == other.revision;
+}
+
+class SupplyWindowUpdate {
+  final String nodeId;
+  final String nodeVersion;
+  final String expectedRevision;
+  final String zone;
+  final int days;
+  final int startMinute;
+  final int endMinute;
+
+  const SupplyWindowUpdate({
+    required this.nodeId,
+    required this.nodeVersion,
+    required this.expectedRevision,
+    required this.zone,
+    required this.days,
+    required this.startMinute,
+    required this.endMinute,
+  });
+
+  @override
+  int get hashCode =>
+      nodeId.hashCode ^
+      nodeVersion.hashCode ^
+      expectedRevision.hashCode ^
+      zone.hashCode ^
+      days.hashCode ^
+      startMinute.hashCode ^
+      endMinute.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SupplyWindowUpdate &&
+          runtimeType == other.runtimeType &&
+          nodeId == other.nodeId &&
+          nodeVersion == other.nodeVersion &&
+          expectedRevision == other.expectedRevision &&
+          zone == other.zone &&
+          days == other.days &&
+          startMinute == other.startMinute &&
+          endMinute == other.endMinute;
 }
