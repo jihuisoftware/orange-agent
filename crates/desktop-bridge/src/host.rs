@@ -24,6 +24,7 @@ pub(crate) mod memory;
 pub(crate) mod personal_checkout;
 pub(crate) mod personal_jobs;
 pub(crate) mod personal_order;
+pub(crate) mod personal_result;
 pub(crate) mod personal_supply;
 pub(crate) mod personal_wallet;
 #[cfg(target_vendor = "apple")]
@@ -131,6 +132,7 @@ struct Host {
     job_login: Option<personal_jobs::Pairing>,
     supply_login: Option<personal_jobs::Pairing>,
     order_login: Option<personal_jobs::Pairing>,
+    result_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
     activity_login: Option<personal_jobs::Pairing>,
     checkout_state: personal_checkout::State,
@@ -244,6 +246,7 @@ impl HostRegistry {
             job_login: None,
             supply_login: None,
             order_login: None,
+            result_login: None,
             checkout_login: None,
             activity_login: None,
             checkout_state: Default::default(),
@@ -774,7 +777,7 @@ mod tests {
         assert!(registry.inspect("another-handle").is_err());
         assert_eq!(
             first.runtime_source_commit,
-            "7daf7fbbdff37e6712e01a5dd8964a3726966dbe"
+            "a76cd8503be8bcdb1acfa25f79745e50bc18a983"
         );
         assert_eq!(
             registry

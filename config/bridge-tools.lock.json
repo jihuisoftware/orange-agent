@@ -356,6 +356,18 @@
         "disconnectActivityLogin",
         "readWalletActivity"
       ]
+    },
+    "personal_result": {
+      "classes": [
+        "TextResultKey",
+        "TextAnswer"
+      ],
+      "functions": [
+        "beginResultLogin",
+        "confirmResultLogin",
+        "disconnectResultLogin",
+        "readTextAnswer"
+      ]
     }
   }
 }

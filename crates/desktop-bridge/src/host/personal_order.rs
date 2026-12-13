@@ -177,14 +177,30 @@ impl State {
     }
     fn scope(&self, service: &str) -> Result<String> {
         let (user, owner) = self.identity.as_ref().ok_or_else(changed)?;
-        Ok(hex::encode(Sha256::digest(
-            format!("personal-order/v1\n{service}\n{user}\n{owner}").as_bytes(),
-        )))
+        Ok(bookmark_scope(service, user, owner))
     }
     fn invalidate(&mut self) {
         self.generation = None;
         self.quote = None;
     }
+}
+fn bookmark_scope(service: &str, user: &str, owner: &str) -> String {
+    hex::encode(Sha256::digest(
+        format!("personal-order/v1\n{service}\n{user}\n{owner}").as_bytes(),
+    ))
+}
+
+pub(super) fn known_order(
+    root: &Path,
+    service: &str,
+    user: &str,
+    owner: &str,
+    invocation: &str,
+    job: &str,
+) -> Result<bool> {
+    let scope = bookmark_scope(service, user, owner);
+    db(root)?.query_row("SELECT EXISTS(SELECT 1 FROM personal_text_orders WHERE scope=?1 AND invocation=?2 AND job=?3)",
+        params![scope,invocation,job],|row|row.get(0)).map_err(storage)
 }
 fn db(root: &Path) -> Result<Connection> {
     let db = personal_jobs::open(root)?;
@@ -783,6 +799,10 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].job_id.is_none());
         assert!(
+            !known_order(&root, "service", "alice", "personal", "original", "job-1")
+                .expect("pending")
+        );
+        assert!(
             recent(&store, &state.scope("another").expect("other service"))
                 .expect("read")
                 .is_empty()
@@ -806,6 +826,21 @@ mod tests {
             Some("job-1")
         );
         drop(store);
+        assert!(
+            known_order(&root, "service", "alice", "personal", "original", "job-1")
+                .expect("bound result")
+        );
+        for (service, user, owner, invocation, job) in [
+            ("new", "alice", "personal", "original", "job-1"),
+            ("service", "bob", "personal", "original", "job-1"),
+            ("service", "alice", "other", "original", "job-1"),
+            ("service", "alice", "personal", "other", "job-1"),
+            ("service", "alice", "personal", "original", "job-2"),
+        ] {
+            assert!(
+                !known_order(&root, service, user, owner, invocation, job).expect("unbound result")
+            );
+        }
         let bytes = std::fs::read(root.join("personal-jobs.sqlite")).expect("database");
         for denied in [
             "Private single message",

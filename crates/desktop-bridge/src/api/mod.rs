@@ -16,3 +16,5 @@ pub mod personal_order;
 pub mod personal_checkout;
 
 pub mod personal_wallet;
+
+pub mod personal_result;

@@ -13,6 +13,7 @@ import 'api/memory.dart';
 import 'api/personal_checkout.dart';
 import 'api/personal_jobs.dart';
 import 'api/personal_order.dart';
+import 'api/personal_result.dart';
 import 'api/personal_supply.dart';
 import 'api/personal_wallet.dart';
 import 'api/schedules.dart';
@@ -135,6 +136,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskMemorySelection dco_decode_box_autoadd_task_memory_selection(dynamic raw);
+
+  @protected
+  TextResultKey dco_decode_box_autoadd_text_result_key(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
@@ -686,6 +690,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TaskMemorySelection dco_decode_task_memory_selection(dynamic raw);
 
   @protected
+  TextAnswer dco_decode_text_answer(dynamic raw);
+
+  @protected
+  TextResultKey dco_decode_text_result_key(dynamic raw);
+
+  @protected
   ToolApprovalView dco_decode_tool_approval_view(dynamic raw);
 
   @protected
@@ -861,6 +871,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TaskMemorySelection sse_decode_box_autoadd_task_memory_selection(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TextResultKey sse_decode_box_autoadd_text_result_key(
     SseDeserializer deserializer,
   );
 
@@ -1542,6 +1557,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TextAnswer sse_decode_text_answer(SseDeserializer deserializer);
+
+  @protected
+  TextResultKey sse_decode_text_result_key(SseDeserializer deserializer);
+
+  @protected
   ToolApprovalView sse_decode_tool_approval_view(SseDeserializer deserializer);
 
   @protected
@@ -1763,6 +1784,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_task_memory_selection(
     TaskMemorySelection self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_text_result_key(
+    TextResultKey self,
     SseSerializer serializer,
   );
 
@@ -2644,6 +2671,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     TaskMemorySelection self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_text_answer(TextAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_result_key(TextResultKey self, SseSerializer serializer);
 
   @protected
   void sse_encode_tool_approval_view(
