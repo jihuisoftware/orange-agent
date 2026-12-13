@@ -1,0 +1,267 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Text Results",
+    "version": "0.1.0",
+    "description": "Read a single committed plain-text answer with a dedicated personal grant. No prompt access, listing, signed URLs, order creation, payment or device control."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-text-result": {
+      "get": {
+        "operationId": "beginTextResultPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-result-pairing": {
+      "post": {
+        "operationId": "confirmTextResultPairing",
+        "security": [
+          {
+            "TextResultBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed oy1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextResultConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextResultApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectTextResultPairing",
+        "security": [
+          {
+            "TextResultBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-result/orders/{invocation}/jobs/{job}": {
+      "get": {
+        "operationId": "readPersonalTextResult",
+        "description": "No query parameters. Bind both IDs to the current personal owner, submitter and approved order. Recheck authority and live source content after storage I/O. Cache-Control no-store.",
+        "parameters": [
+          {
+            "name": "invocation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "TextResultBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful immutable text result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalTextResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired dedicated authorization"
+          },
+          "403": {
+            "description": "Access withdrawn"
+          },
+          "404": {
+            "description": "No visible committed personal answer for this pair"
+          },
+          "410": {
+            "description": "Content no longer available"
+          },
+          "422": {
+            "description": "Invalid request or result integrity mismatch"
+          },
+          "503": {
+            "description": "Read unavailable"
+          },
+          "409": {
+            "description": "Transfer busy or version conflict"
+          },
+          "408": {
+            "description": "Transfer deadline exceeded"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "TextResultBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "oy1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "TextResultApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "text:result"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "TextResultConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "text:result"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "PersonalTextResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "invocation_id",
+          "job_id",
+          "commit_id",
+          "text",
+          "text_sha256"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "commit_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 1048576,
+            "description": "Plain untrusted UTF-8 text up to 1048576 bytes. Never execute or render as HTML."
+          },
+          "text_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the exact UTF-8 bytes without normalization."
+          }
+        }
+      }
+    }
+  }
+}

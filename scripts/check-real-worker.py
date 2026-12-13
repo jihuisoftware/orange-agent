@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory(prefix='oa-worker-profile-') as directory:
     profile.write_text(json.dumps({'executable':str(backend),'executable_sha256':build['executable_sha256'],'model':str(model),'model_sha256':lock['model']['sha256'],'model_bytes':lock['model']['bytes']}));profile.chmod(0o600)
     env=os.environ.copy();env['ORANGE_REAL_WORKER_PROFILE']=str(profile)
     subprocess.run([os.sys.executable,str(ROOT/'scripts/check-worker-session.py')],cwd=ROOT,env=env,check=True)
-if os.environ.get("ORANGE_PERSONAL_ORDER_TEST"):
+if os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="result":
+    print("PASS personal answer HTTP router with grant and candidate fixtures, PostgreSQL, 0.5B CPU meter and mTLS. No model generation or payment.")
+elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST"):
     print("PASS personal text order HTTP router, real CPU meter, mTLS and PostgreSQL. No inference delivery or real payment.")
 elif os.environ.get("ORANGE_TEST_INSTALLED_VERSIONED_CPU"):
     print("PASS extracted Worker and User API delivered a real CPU model result from a leased input to a pinned output version")

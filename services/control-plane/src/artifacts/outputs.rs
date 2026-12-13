@@ -6,7 +6,7 @@ use orange_protocol::{
     grpc::worker,
 };
 use prost::Message;
-const MEDIA: &str = "application/vnd.orange.model-response+json";
+pub(super) const MEDIA: &str = "application/vnd.orange.model-response+json";
 struct OutputScope {
     job: String,
     owner: String,

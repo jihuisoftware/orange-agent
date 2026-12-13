@@ -2,6 +2,8 @@
 //! Neither a development owner header nor a Worker credential grants access.
 #[path = "personal_order.rs"]
 mod personal_order;
+#[path = "personal_result.rs"]
+mod personal_result;
 #[path = "job_socket.rs"]
 mod socket;
 use super::*;
@@ -40,6 +42,7 @@ pub fn build_router(
     let connectors = crate::auth::routes::hosted_connector_router(identity.clone(), store.clone());
     Router::new()
         .merge(personal_order::routes())
+        .merge(personal_result::routes())
         .route(
             "/api/v1/owners/{owner}/worker-offers/{kind}",
             get(provider_offers),

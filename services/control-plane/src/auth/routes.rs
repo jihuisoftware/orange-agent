@@ -623,3 +623,12 @@ pub(crate) async fn checkout_access(
         .finance_guard(grant, &verifier, users::DesktopScope::Checkout)
         .await
 }
+
+pub(crate) async fn text_result_access(
+    identity: &UserIdentity,
+    headers: &HeaderMap,
+) -> Result<users::UserSessionGuard, AuthError> {
+    let (id, verifier) = job_pairing::application(headers, users::DesktopScope::TextResult)
+        .map_err(|_| AuthError::Unauthenticated)?;
+    identity.result_guard(id, &verifier).await
+}

@@ -3,7 +3,7 @@ use orange_protocol::personal_order::{Approval, Consent, Prepare, Review, Upload
 use orange_protocol::pricing::TextPlacement;
 use serde_json::{Value, json};
 
-async fn call(
+pub(super) async fn call(
     c: &Case,
     token: &str,
     route: &str,

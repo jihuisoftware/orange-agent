@@ -6,12 +6,12 @@ use orange_protocol::pricing::{CreateTextQuote, TextQuoteView};
 #[cfg(feature = "web-compute-tests")]
 #[path = "browser_cases.rs"]
 mod browser_cases;
-#[path = "interrupt_real.rs"]
-mod interrupt_real;
 #[path = "cancel_real.rs"]
 mod cancel_real;
 #[path = "cleanup_real.rs"]
 mod cleanup_real;
+#[path = "interrupt_real.rs"]
+mod interrupt_real;
 #[cfg(feature = "text-journey-tests")]
 #[path = "personal_admission.rs"]
 mod personal_admission;
@@ -1763,3 +1763,6 @@ mod placement_cases;
 
 #[path = "personal_order.rs"]
 mod personal_order;
+
+#[path = "personal_result.rs"]
+mod personal_result;
