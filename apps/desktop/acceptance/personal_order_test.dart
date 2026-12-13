@@ -169,6 +169,15 @@ void main() {
       await waitFor(find.text('服务端订单回执'));
       File('${tmp.path}/submitted').createSync();
       if (cancelling) {
+        // A receipt is visible before the post-submit account refresh ends.
+        await waitFor(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is OutlinedButton &&
+                widget.key == const ValueKey('order-cancel-review') &&
+                widget.onPressed != null,
+          ),
+        );
         await tap('核对并取消任务');
         await waitFor(key('order-ca'));
         expect(key('order-prompt'), findsNothing);
