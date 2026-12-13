@@ -146,7 +146,9 @@ void main() {
       await t.enterText(
         key('order-prompt'),
         cancelling
-            ? 'Count from 1 to 10000, one number per line. Continue until every number has been written.'
+            ? 'Continue the following sequence all the way to 10000, number by number. '
+                  'Use one number per line. Do not skip numbers or summarize. Start directly with 151.\n'
+                  '${List.generate(150, (i) => i + 1).join("\n")}\n'
             : 'Say a short greeting.',
       );
       await t.enterText(key('order-limit'), cancelling ? '512' : '32');
