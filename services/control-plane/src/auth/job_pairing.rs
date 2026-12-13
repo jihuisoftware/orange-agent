@@ -27,6 +27,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("supply-interrupt", DesktopScope::Interrupt),
         ("supply-settings", DesktopScope::Settings),
         ("supply-statement", DesktopScope::Statement),
+        ("media", DesktopScope::Media),
         ("text-stream", DesktopScope::TextStream),
         ("text-cancel", DesktopScope::TextCancel),
         ("text-result", DesktopScope::TextResult),
@@ -88,6 +89,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::Checkout => (
             "个人测试充值授权",
             "允许查看本人测试充值方案和桌面订单、创建和核对测试支付会话、取消尚未发起支付的订单。仅供开发环境，不可使用真实卡片，不授权推理下单、退款或提现。",
+        ),
+        DesktopScope::Media => (
+            "个人附件管理授权",
+            "允许列出、上传、下载和删除本人通过个人附件入口保存的文件。不能读取其他任务输入或回复，不能发起推理或付款。请核对设备和配对编号。",
         ),
         DesktopScope::TextStream => (
             "个人文本实时预览授权",

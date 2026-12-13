@@ -597,7 +597,7 @@ pub(crate) async fn text_order_actor(
         "SELECT session_id,user_id,owner_id FROM personal_job_grants WHERE grant_id=$1::text::uuid
          AND desktop_scope='text:order' AND verifier=$2 AND NOT revoked AND expires_unix>extract(epoch FROM clock_timestamp())")
         .bind(id).bind(&verifier).fetch_optional(&identity.pool).await?.ok_or(AuthError::Unauthenticated)?;
-    let order = Some(crate::artifacts::OrderGrant {
+    let order = Some(crate::artifacts::DesktopGrant {
         id: id.into(),
         verifier,
         owner: owner.clone(),
@@ -607,6 +607,7 @@ pub(crate) async fn text_order_actor(
             user,
             session,
             order,
+            media: None,
             write: true,
         },
         owner,
@@ -649,4 +650,32 @@ pub(crate) async fn text_stream_access(
     let (id, verifier) = job_pairing::application(headers, users::DesktopScope::TextStream)
         .map_err(|_| AuthError::Unauthenticated)?;
     identity.stream_guard(id, &verifier).await
+}
+
+pub(crate) async fn media_actor(
+    identity: &UserIdentity,
+    headers: &HeaderMap,
+    write: bool,
+) -> Result<(crate::artifacts::ArtifactActor, String), AuthError> {
+    let (id, verifier) = job_pairing::application(headers, users::DesktopScope::Media)
+        .map_err(|_| AuthError::Unauthenticated)?;
+    let (session,user,owner):(String,String,String)=sqlx::query_as(
+        "SELECT session_id,user_id,owner_id FROM personal_job_grants WHERE grant_id=$1::text::uuid
+         AND desktop_scope='media:manage' AND verifier=$2 AND NOT revoked AND expires_unix>extract(epoch FROM clock_timestamp())")
+        .bind(id).bind(&verifier).fetch_optional(&identity.pool).await?.ok_or(AuthError::Unauthenticated)?;
+    let grant = crate::artifacts::DesktopGrant {
+        id: id.into(),
+        verifier,
+        owner: owner.clone(),
+    };
+    Ok((
+        crate::artifacts::ArtifactActor {
+            user,
+            session,
+            order: None,
+            media: Some(grant),
+            write,
+        },
+        owner,
+    ))
 }

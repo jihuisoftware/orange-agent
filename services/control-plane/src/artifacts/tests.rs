@@ -40,6 +40,7 @@ async fn fixture() -> Fixture {
             session,
             write: true,
             order: None,
+            media: None,
         },
         owner,
         root,

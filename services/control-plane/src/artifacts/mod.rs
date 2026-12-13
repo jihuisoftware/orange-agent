@@ -135,10 +135,11 @@ pub struct ArtifactActor {
     pub(crate) user: String,
     pub(crate) session: String,
     pub(crate) write: bool,
-    pub(crate) order: Option<OrderGrant>,
+    pub(crate) order: Option<DesktopGrant>,
+    pub(crate) media: Option<DesktopGrant>,
 }
 #[derive(Clone)]
-pub(crate) struct OrderGrant {
+pub(crate) struct DesktopGrant {
     pub(crate) id: String,
     pub(crate) verifier: String,
     pub(crate) owner: String,
@@ -152,6 +153,7 @@ impl ArtifactActor {
             user: view.user_id.clone(),
             session: view.session_id.clone(),
             order: None,
+            media: None,
             write,
         }
     }
@@ -351,6 +353,16 @@ impl ArtifactStore {
         }
         sqlx::query("INSERT INTO artifacts(artifact_id,version_id,root_id,owner_id,creator_id,resource_id,sha256,size_bytes,media_type) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)").bind(&artifact).bind(&version).bind(&self.inner.objects.root_id).bind(owner).bind(&actor.user).bind(role.map(|_|artifact.clone())).bind(&req.sha256).bind(size as i64).bind(&req.media_type).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO artifact_uploads(owner_id,upload_id,artifact_id,request_digest) VALUES($1,$2,$3,$4)").bind(owner).bind(&req.upload_id).bind(&artifact).bind(&digest).execute(&mut *tx).await?;
+        if actor.media.is_some() {
+            sqlx::query(
+                "INSERT INTO personal_media_uploads(artifact_id,user_id,owner_id) VALUES($1,$2,$3)",
+            )
+            .bind(&artifact)
+            .bind(&actor.user)
+            .bind(owner)
+            .execute(&mut *tx)
+            .await?;
+        }
         sqlx::query("UPDATE artifact_capacity SET records=records+1 WHERE root_id=$1")
             .bind(&self.inner.objects.root_id)
             .execute(&mut *tx)

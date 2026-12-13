@@ -12,7 +12,7 @@ pub(crate) async fn scope(
         return Err(ArtifactError::Forbidden);
     }
     let personal = authenticated_personal(tx, actor).await?;
-    if actor.order.is_some() && owner != personal {
+    if (actor.order.is_some() || actor.media.is_some()) && owner != personal {
         return Err(ArtifactError::Forbidden);
     }
     user_scope(tx, &actor.user, owner, write).await
@@ -23,7 +23,7 @@ pub(super) async fn authenticated_personal(
 ) -> Result<String, ArtifactError> {
     let personal:Option<String>=sqlx::query_scalar("SELECT u.personal_owner_id FROM user_sessions s JOIN users u USING(user_id) JOIN owners o ON o.owner_id=u.personal_owner_id WHERE s.session_id=$1 AND s.user_id=$2 AND NOT s.revoked AND s.idle_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND s.absolute_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND u.active AND o.state='active' FOR SHARE OF s,u,o").bind(&actor.session).bind(&actor.user).fetch_optional(&mut **tx).await?;
     let personal = personal.ok_or(ArtifactError::Forbidden)?;
-    check_order_grant(tx, actor, &personal).await?;
+    check_desktop_grant(tx, actor, &personal).await?;
     Ok(personal)
 }
 pub(crate) async fn user_scope(
@@ -60,6 +60,11 @@ pub(crate) async fn resource(
         return Err(ArtifactError::NotFound);
     }
     let role = scope(tx, actor, owner, write).await?;
+    if actor.media.is_some() {
+        sqlx::query("SELECT 1 FROM personal_media_uploads WHERE artifact_id=$1 AND owner_id=$2 AND user_id=$3")
+            .bind(row.try_get::<&str,_>("artifact_id")?).bind(owner).bind(&actor.user)
+            .fetch_optional(&mut **tx).await?.ok_or(ArtifactError::NotFound)?;
+    }
     resource_role(tx, &actor.user, owner, row, role, write, deleted_metadata).await
 }
 pub(super) async fn resource_role(
@@ -124,8 +129,8 @@ pub(super) async fn resource_role(
 }
 pub(crate) async fn finish(mut tx: Tx<'_>, actor: &ArtifactActor) -> Result<(), ArtifactError> {
     let live:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_sessions WHERE session_id=$1 AND user_id=$2 AND NOT revoked AND idle_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND absolute_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint)").bind(&actor.session).bind(&actor.user).fetch_one(&mut *tx).await?;
-    if let Some(grant) = &actor.order {
-        check_order_grant(&mut tx, actor, &grant.owner).await?;
+    if let Some(grant) = actor.order.as_ref().or(actor.media.as_ref()) {
+        check_desktop_grant(&mut tx, actor, &grant.owner).await?;
     }
     if !live {
         return Err(ArtifactError::Forbidden);
@@ -153,13 +158,16 @@ pub(super) async fn stamp(
     }
 }
 
-async fn check_order_grant(
+async fn check_desktop_grant(
     tx: &mut Tx<'_>,
     actor: &ArtifactActor,
     personal: &str,
 ) -> Result<(), ArtifactError> {
-    let Some(g) = &actor.order else {
-        return Ok(());
+    let (g, purpose) = match (&actor.order, &actor.media) {
+        (Some(g), None) => (g, "text:order"),
+        (None, Some(g)) => (g, "media:manage"),
+        (None, None) => return Ok(()),
+        _ => return Err(ArtifactError::Forbidden),
     };
     if personal != g.owner {
         return Err(ArtifactError::Forbidden);
@@ -172,9 +180,9 @@ async fn check_order_grant(
         JOIN users u ON u.user_id=s.user_id AND u.personal_owner_id=g.owner_id
         JOIN owners o ON o.owner_id=g.owner_id
         WHERE g.grant_id=$1::text::uuid AND g.verifier=$2 AND g.session_id=$3 AND g.user_id=$4
-        AND g.owner_id=$5 AND g.desktop_scope='text:order' AND NOT g.revoked AND NOT s.revoked
+        AND g.owner_id=$5 AND g.desktop_scope=$6 AND NOT g.revoked AND NOT s.revoked
         AND u.active AND o.state='active' FOR SHARE OF g,p,s,u,o")
-        .bind(&g.id).bind(&g.verifier).bind(&actor.session).bind(&actor.user).bind(personal)
+        .bind(&g.id).bind(&g.verifier).bind(&actor.session).bind(&actor.user).bind(personal).bind(purpose)
         .fetch_optional(&mut **tx).await?;
     let now: i64 =
         sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")

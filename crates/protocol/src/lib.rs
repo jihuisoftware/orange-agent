@@ -20,6 +20,7 @@ pub mod node_control;
 pub mod owner_authority;
 pub mod personal_job;
 pub mod personal_keys;
+pub mod personal_media;
 pub mod personal_order;
 pub mod personal_result;
 pub mod personal_stream;

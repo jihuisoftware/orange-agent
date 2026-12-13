@@ -2,6 +2,8 @@
 //! Neither a development owner header nor a Worker credential grants access.
 #[path = "personal_cancel.rs"]
 mod personal_cancel;
+#[path = "personal_media.rs"]
+mod personal_media;
 #[path = "personal_order.rs"]
 mod personal_order;
 #[path = "personal_result.rs"]
@@ -26,6 +28,7 @@ struct Api {
     identity: UserIdentity,
     store: ArtifactStore,
     downloads: Arc<Semaphore>,
+    media_inputs: Arc<Semaphore>,
     event_connections: socket::Admissions,
     #[cfg(unix)]
     audio: Option<AudioMeter>,
@@ -45,6 +48,7 @@ pub fn build_router(
 ) -> Router {
     let connectors = crate::auth::routes::hosted_connector_router(identity.clone(), store.clone());
     Router::new()
+        .merge(personal_media::routes())
         .merge(personal_cancel::routes())
         .merge(personal_stream::routes())
         .merge(personal_order::routes())
@@ -202,6 +206,7 @@ pub fn build_router(
             identity,
             store,
             downloads: Arc::new(Semaphore::new(2)),
+            media_inputs: Arc::new(Semaphore::new(2)),
             event_connections: socket::Admissions::new(),
             #[cfg(unix)]
             audio,
@@ -925,6 +930,15 @@ async fn download(
 ) -> Result<Response, Error> {
     let actor = api.identity.artifact_actor(&headers, false).await?;
     let Query(query) = query.map_err(|_| ArtifactError::Invalid)?;
+    download_as(api, actor, owner, upload, query.version_id).await
+}
+async fn download_as(
+    api: Api,
+    actor: ArtifactActor,
+    owner: String,
+    upload: String,
+    version: String,
+) -> Result<Response, Error> {
     let permit = api
         .downloads
         .clone()
@@ -932,7 +946,7 @@ async fn download(
         .map_err(|_| ArtifactError::Busy)?;
     let (view, data, stamp) = tokio::time::timeout(
         Duration::from_secs(60),
-        api.store.read(&actor, &owner, &upload, &query.version_id),
+        api.store.read(&actor, &owner, &upload, &version),
     )
     .await
     .map_err(|_| ArtifactError::Expired)??;

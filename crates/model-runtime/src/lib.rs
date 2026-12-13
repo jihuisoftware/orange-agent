@@ -9,6 +9,8 @@ pub mod llama;
 pub mod manifest;
 pub mod meter_service;
 pub mod metering;
+#[cfg(feature = "image-artifact")]
+pub mod personal_media;
 mod responses;
 pub mod stream;
 #[cfg(unix)]
