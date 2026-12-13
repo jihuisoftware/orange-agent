@@ -6,6 +6,8 @@ mod personal_cancel;
 mod personal_order;
 #[path = "personal_result.rs"]
 mod personal_result;
+#[path = "personal_stream.rs"]
+mod personal_stream;
 #[path = "job_socket.rs"]
 mod socket;
 use super::*;
@@ -44,6 +46,7 @@ pub fn build_router(
     let connectors = crate::auth::routes::hosted_connector_router(identity.clone(), store.clone());
     Router::new()
         .merge(personal_cancel::routes())
+        .merge(personal_stream::routes())
         .merge(personal_order::routes())
         .merge(personal_result::routes())
         .route(

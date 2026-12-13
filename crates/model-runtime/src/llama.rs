@@ -324,7 +324,18 @@ impl LlamaClient {
     pub async fn generate_measured(
         &self,
         request: &GenerateRequest,
+        cancellation: watch::Receiver<bool>,
+    ) -> Result<(ResponseCandidate, StreamTiming), ModelError> {
+        self.generate_observed(request, cancellation, None).await
+    }
+
+    /// A bounded latest-value channel never blocks inference. This output
+    /// cannot be used for tool dispatch, persistent history or accounting.
+    pub async fn generate_observed(
+        &self,
+        request: &GenerateRequest,
         mut cancellation: watch::Receiver<bool>,
+        preview: Option<watch::Sender<String>>,
     ) -> Result<(ResponseCandidate, StreamTiming), ModelError> {
         if *cancellation.borrow() {
             return Err(ModelError::Cancelled);
@@ -332,12 +343,13 @@ impl LlamaClient {
         // Dropped cancellation authority also fails closed. No network-level inference retries.
         tokio::select! {
             _=cancellation.changed()=>Err(ModelError::Cancelled),
-            result=self.generate_inner(request)=>result,
+            result=self.generate_inner(request,preview.filter(|_|request.tools.is_empty()))=>result,
         }
     }
     async fn generate_inner(
         &self,
         request: &GenerateRequest,
+        preview: Option<watch::Sender<String>>,
     ) -> Result<(ResponseCandidate, StreamTiming), ModelError> {
         self.input_tokens(request).await?;
         let body = self.request(request, true)?;
@@ -373,6 +385,23 @@ impl LlamaClient {
                 match self.protocol {
                     LocalTextProtocol::ChatCompletions => chat.event(&event)?,
                     LocalTextProtocol::Responses => responses.event(&event)?,
+                }
+                if let Some(sender) = &preview {
+                    let text = match self.protocol {
+                        LocalTextProtocol::ChatCompletions => chat.visible_prefix(),
+                        LocalTextProtocol::Responses => responses.visible_prefix(),
+                    };
+                    if let Some(text) = text.filter(|s| {
+                        !s.is_empty() && s.len() <= orange_protocol::personal_stream::PREVIEW_LIMIT
+                    }) {
+                        sender.send_if_modified(|old| {
+                            if text.len() <= old.len() || !text.starts_with(old.as_str()) {
+                                return false;
+                            }
+                            old.push_str(&text[old.len()..]);
+                            true
+                        });
+                    }
                 }
                 if first_visible_text_us.is_none()
                     && match self.protocol {

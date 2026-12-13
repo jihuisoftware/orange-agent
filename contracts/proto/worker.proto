@@ -3,7 +3,11 @@ package orange.worker.v1;
 import "google/protobuf/timestamp.proto";
 
 // Transport peer identity comes from mTLS, never from node_id alone.
-service WorkerGateway { rpc ReportIsolationObservation(IsolationObservation) returns (IsolationObservationReceipt); rpc ReadTranscriptionInput(TranscriptionInputRead) returns (TranscriptionInputChunk); rpc ReportTranscriptionObservation(TranscriptionObservation) returns (TranscriptionObservationReceipt); rpc Control(stream WorkerFrame) returns (stream ServerFrame); rpc ReadInput(InputReadRequest) returns (InputReadReply); rpc AuthorizeInputDownload(InputDownloadRequest) returns (InputDownloadReply); rpc RenewExecution(ExecutionRenewalRequest) returns (ExecutionRenewalReply); rpc CommitOutput(stream OutputFrame) returns (OutputReceipt); rpc QueryOutput(OutputQuery) returns (OutputReceipt); rpc ConfirmCpuCleanup(CpuCleanupRequest) returns (CpuCleanupReceipt); }
+service WorkerGateway { rpc ReportIsolationObservation(IsolationObservation) returns (IsolationObservationReceipt); rpc ReadTranscriptionInput(TranscriptionInputRead) returns (TranscriptionInputChunk); rpc ReportTranscriptionObservation(TranscriptionObservation) returns (TranscriptionObservationReceipt); rpc Control(stream WorkerFrame) returns (stream ServerFrame); rpc ReadInput(InputReadRequest) returns (InputReadReply); rpc AuthorizeInputDownload(InputDownloadRequest) returns (InputDownloadReply); rpc RenewExecution(ExecutionRenewalRequest) returns (ExecutionRenewalReply); rpc CommitOutput(stream OutputFrame) returns (OutputReceipt); rpc QueryOutput(OutputQuery) returns (OutputReceipt); rpc ConfirmCpuCleanup(CpuCleanupRequest) returns (CpuCleanupReceipt);
+  // Optional, best-effort. Probe with sequence=0 and empty text before
+  // sending any content. Never an execution, delivery or billing receipt.
+  rpc PublishTextPreview(TextPreviewRequest) returns (TextPreviewAck);
+}
 message Lease {
   string lease_id = 1;
   string job_id = 2;
@@ -217,4 +221,20 @@ message IsolationObservationReceipt {
   string disposition = 7;
   bool supply_authorized = 8;
   bool wasm_enabled = 9;
+}
+
+// Latest complete UTF-8 prefix, at most 32768 bytes. Higher sequences
+// may skip coalesced frames, but cannot change an already accepted prefix.
+message TextPreviewRequest {
+  uint32 version = 1;
+  string session_id = 2;
+  Acknowledge accepted = 3;
+  string supervisor_instance_id = 4;
+  uint64 sequence = 5;
+  string text = 6;
+}
+message TextPreviewAck {
+  uint32 version = 1;
+  string attempt_id = 2;
+  uint64 sequence = 3;
 }

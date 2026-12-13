@@ -1,14 +1,25 @@
 //! Resolve immutable IDs from a personal approval. Never accept a user-supplied
 //! object locator. No authority lock is held during storage I/O.
 use super::*;
-use crate::auth::routes::text_result_access;
+use crate::auth::routes::{text_result_access, text_stream_access};
+
+#[derive(Clone, Copy)]
+enum Purpose {
+    ResultOnly,
+    Stream,
+}
 use orange_protocol::personal_result::{MAX_BYTES, PersonalTextResult, result_id};
 
 pub(super) fn routes() -> Router<Api> {
-    Router::new().route(
-        "/api/v1/automation/text-result/orders/{invocation}/jobs/{job}",
-        get(answer),
-    )
+    Router::new()
+        .route(
+            "/api/v1/automation/text-result/orders/{invocation}/jobs/{job}",
+            get(answer).layer(axum::Extension(Purpose::ResultOnly)),
+        )
+        .route(
+            "/api/v1/automation/text-stream/orders/{invocation}/jobs/{job}/committed",
+            get(answer).layer(axum::Extension(Purpose::Stream)),
+        )
 }
 
 #[derive(PartialEq, Eq)]
@@ -19,12 +30,16 @@ struct Binding {
 }
 
 async fn authorize(
+    purpose: Purpose,
     api: &Api,
     headers: &HeaderMap,
     invocation: &str,
     job: &str,
 ) -> Result<(ArtifactActor, Binding), Error> {
-    let mut guard = text_result_access(&api.identity, headers).await?;
+    let mut guard = match purpose {
+        Purpose::ResultOnly => text_result_access(&api.identity, headers).await?,
+        Purpose::Stream => text_stream_access(&api.identity, headers).await?,
+    };
     let actor = ArtifactActor::from_verified_session(guard.view(), false);
     let owner = guard.view().personal_owner_id.clone();
     let tx = guard.transaction();
@@ -76,6 +91,7 @@ async fn authorize(
 }
 
 async fn answer(
+    axum::Extension(purpose): axum::Extension<Purpose>,
     State(api): State<Api>,
     headers: HeaderMap,
     Path((invocation, job)): Path<(String, String)>,
@@ -94,7 +110,7 @@ async fn answer(
         .clone()
         .try_acquire_owned()
         .map_err(|_| ArtifactError::Busy)?;
-    let (actor, binding) = authorize(&api, &headers, &invocation, &job).await?;
+    let (actor, binding) = authorize(purpose, &api, &headers, &invocation, &job).await?;
     let v = &binding.artifact;
     let (actual, data, _) = api
         .store
@@ -115,7 +131,7 @@ async fn answer(
     .ok_or(ArtifactError::Integrity)?;
     let response = private(Json(output).into_response());
     // Serialize before the final gate. Never deliver data on a stale grant.
-    let (fresh, current) = authorize(&api, &headers, &invocation, &job).await?;
+    let (fresh, current) = authorize(purpose, &api, &headers, &invocation, &job).await?;
     if current != binding || actor.user != fresh.user || actor.session != fresh.session {
         return Err(ArtifactError::Forbidden.into());
     }

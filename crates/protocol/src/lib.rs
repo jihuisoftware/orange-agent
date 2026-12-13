@@ -22,6 +22,7 @@ pub mod personal_job;
 pub mod personal_keys;
 pub mod personal_order;
 pub mod personal_result;
+pub mod personal_stream;
 pub mod pricing;
 pub mod provider_rates;
 pub mod provider_route;

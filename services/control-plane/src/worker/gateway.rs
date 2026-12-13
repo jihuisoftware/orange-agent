@@ -32,6 +32,7 @@ struct Gateway {
     store: WorkerSessionStore,
     slots: Arc<Semaphore>,
     input_slots: Arc<Semaphore>,
+    preview_slots: Arc<Semaphore>,
     shutdown: watch::Receiver<bool>,
     artifacts: Option<crate::artifacts::ArtifactReader>,
     writer: Option<crate::artifacts::ArtifactStore>,
@@ -86,6 +87,7 @@ async fn serve_storage(
         store,
         slots: Arc::new(Semaphore::new(128)),
         input_slots: Arc::new(Semaphore::new(16)),
+        preview_slots: Arc::new(Semaphore::new(4)),
         shutdown: receiver,
         artifacts,
         writer,
@@ -387,6 +389,39 @@ impl WorkerGateway for Gateway {
             .await
             .map_err(output_error)?;
         Ok(Response::new(receipt))
+    }
+    async fn publish_text_preview(
+        &self,
+        request: Request<worker::TextPreviewRequest>,
+    ) -> Result<Response<worker::TextPreviewAck>, Status> {
+        if *self.shutdown.borrow() {
+            return Err(Status::unavailable("gateway stopping"));
+        }
+        let store = self
+            .writer
+            .as_ref()
+            .ok_or_else(|| Status::unimplemented("no preview writer"))?;
+        let _permit = self
+            .preview_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Status::resource_exhausted("preview limit"))?;
+        let peer = fingerprint(&request)?;
+        let frame = request.into_inner();
+        let result = tokio::time::timeout(Duration::from_secs(1), async {
+            let session = self
+                .store
+                .input_peer(&peer, &frame.session_id)
+                .await
+                .map_err(status)?;
+            store
+                .publish_preview(&self.store, &session, frame)
+                .await
+                .map_err(status)
+        })
+        .await
+        .map_err(|_| Status::deadline_exceeded("preview deadline"))??;
+        Ok(Response::new(result))
     }
     async fn renew_execution(
         &self,

@@ -19,6 +19,7 @@ pub(crate) mod inputs;
 mod job_events;
 mod maintenance;
 mod outputs;
+mod preview;
 mod pricing;
 mod provider_rates;
 mod quarantine;
@@ -160,6 +161,7 @@ pub struct ArtifactStore {
     inner: Arc<Inner>,
 }
 struct Inner {
+    previews: Arc<preview::Buffer>,
     #[cfg(feature = "transcription-input-tests")]
     transcript_publish_gate: Mutex<
         Option<(
@@ -259,6 +261,7 @@ impl ArtifactStore {
         }
         Ok(Self {
             inner: Arc::new(Inner {
+                previews: Default::default(),
                 #[cfg(feature = "transcription-input-tests")]
                 transcript_publish_gate: Default::default(),
                 pool,

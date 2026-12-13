@@ -139,6 +139,14 @@ pub(crate) struct ResponsesAssembler {
     closed: bool,
 }
 impl ResponsesAssembler {
+    // Only a single continuous assistant message is eligible. Never expose
+    // function arguments, later output variants, or unfinished item metadata.
+    pub(crate) fn visible_prefix(&self) -> Option<&str> {
+        match self.items.as_slice() {
+            [item] if item.start["type"] == "message" => Some(&item.text),
+            _ => None,
+        }
+    }
     pub(crate) fn has_visible_text(&self) -> bool {
         self.items
             .iter()

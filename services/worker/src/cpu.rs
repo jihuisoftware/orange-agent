@@ -198,6 +198,7 @@ async fn engine(
     request: orange_protocol::model::GenerateRequest,
     cancel: watch::Receiver<bool>,
     ready: mpsc::Sender<()>,
+    preview: Option<(crate::control::preview::Publisher, watch::Sender<String>)>,
 ) -> EngineResult {
     let mut model =
         match ManagedCpuModel::launch_from_host(&root, profile, cancel.clone(), Some(instance))
@@ -216,8 +217,12 @@ async fn engine(
             }
         };
     let _ = ready.send(()).await;
+    let (_publisher, sender) = preview.unzip();
     let (response, error) = match model.client() {
-        Ok(client) => match client.generate_measured(&request, cancel.clone()).await {
+        Ok(client) => match client
+            .generate_observed(&request, cancel.clone(), sender)
+            .await
+        {
             Ok(response) => (Some(response), None),
             Err(orange_model_runtime::ModelError::Cancelled) => (None, Some("MODEL_CANCELLED")),
             Err(orange_model_runtime::ModelError::Limit) => (None, Some("MODEL_LIMIT")),
@@ -489,14 +494,22 @@ async fn run(
     let _ = progress.send(CpuPhase::Starting);
     let (ready, mut readiness) = mpsc::channel(1);
     let mut task = match (spec.backend, request) {
-        (Backend::Text(p), Input::Text(req)) => tokio::spawn(engine(
-            spec.runtime_directory.clone(),
-            p,
-            instance.clone(),
-            req,
-            user_cancel.clone(),
-            ready,
-        )),
+        (Backend::Text(p), Input::Text(req)) => {
+            let preview = if req.tools.is_empty() && req.messages.len() == 1 {
+                r.connection.preview(&record)
+            } else {
+                None
+            };
+            tokio::spawn(engine(
+                spec.runtime_directory.clone(),
+                p,
+                instance.clone(),
+                req,
+                user_cancel.clone(),
+                ready,
+                preview,
+            ))
+        }
         (Backend::Audio(client, fact), Input::Audio(req)) => tokio::spawn(audio_engine(
             client,
             fact,

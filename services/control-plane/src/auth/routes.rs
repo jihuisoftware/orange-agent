@@ -641,3 +641,12 @@ pub(crate) async fn text_cancel_access(
         .map_err(|_| AuthError::Unauthenticated)?;
     identity.cancellation_guard(id, &verifier).await
 }
+
+pub(crate) async fn text_stream_access(
+    identity: &UserIdentity,
+    headers: &HeaderMap,
+) -> Result<users::UserSessionGuard, AuthError> {
+    let (id, verifier) = job_pairing::application(headers, users::DesktopScope::TextStream)
+        .map_err(|_| AuthError::Unauthenticated)?;
+    identity.stream_guard(id, &verifier).await
+}

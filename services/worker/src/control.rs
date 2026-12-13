@@ -5,6 +5,8 @@ mod execution;
 mod inputs;
 mod isolation_observation;
 mod outputs;
+#[cfg(unix)]
+pub(crate) mod preview;
 mod rejections;
 mod renewals;
 #[cfg(unix)]

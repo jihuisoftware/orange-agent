@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory(prefix='oa-worker-profile-') as directory:
     profile.write_text(json.dumps({'executable':str(backend),'executable_sha256':build['executable_sha256'],'model':str(model),'model_sha256':lock['model']['sha256'],'model_bytes':lock['model']['bytes']}));profile.chmod(0o600)
     env=os.environ.copy();env['ORANGE_REAL_WORKER_PROFILE']=str(profile)
     subprocess.run([os.sys.executable,str(ROOT/'scripts/check-worker-session.py')],cwd=ROOT,env=env,check=True)
-if os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="cancel":
+if os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="stream":
+    print("PASS temporary prefix and authorization with mTLS, real 0.5B meter and PostgreSQL. Fixture text only.")
+elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="cancel":
     print("PASS personal text cancellation using PostgreSQL, 0.5B meter, mTLS and authority fixtures. No physical process cleanup claim.")
 elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="result":
     print("PASS personal answer HTTP router with grant and candidate fixtures, PostgreSQL, 0.5B CPU meter and mTLS. No model generation or payment.")

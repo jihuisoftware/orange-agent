@@ -1768,3 +1768,6 @@ mod personal_order;
 
 #[path = "personal_result.rs"]
 mod personal_result;
+
+#[path = "personal_stream.rs"]
+mod personal_stream;

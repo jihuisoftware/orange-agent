@@ -71,6 +71,9 @@ pub struct ChatAssembler {
     failed: bool,
 }
 impl ChatAssembler {
+    pub(crate) fn visible_prefix(&self) -> Option<&str> {
+        (self.tools.is_empty() && !self.failed).then_some(self.text.as_str())
+    }
     pub(crate) fn has_visible_text(&self) -> bool {
         !self.text.is_empty()
     }

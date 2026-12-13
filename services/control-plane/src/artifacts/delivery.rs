@@ -62,6 +62,7 @@ impl ArtifactReader {
             audio_pause: Default::default(),
             store: ArtifactStore {
                 inner: Arc::new(Inner {
+                    previews: Default::default(),
                     #[cfg(feature = "transcription-input-tests")]
                     transcript_publish_gate: Default::default(),
                     pool,
