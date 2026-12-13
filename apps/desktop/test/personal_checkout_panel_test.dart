@@ -338,4 +338,67 @@ void main() {
     expect(key('proof'), findsNothing);
     await dispose(t);
   });
+
+  testWidgets(
+    'account changed while opening a session cannot hand off an old checkout',
+    (t) async {
+      final api = await start(t)
+        ..delayed = Completer<CheckoutReply>();
+      await create(t, api);
+      await tap(t, key('open'));
+      expect(api.opens, 1);
+      api.other = (userId: 'other', ownerId: 'other-account');
+      api.state = 'open';
+      api.delayed!.complete(
+        CheckoutReply(record: api.record, checkoutUrl: api.url),
+      );
+      await t.pumpAndSettle();
+      expect(api.destinations, isEmpty);
+      expect(find.textContaining('订单 order-1'), findsNothing);
+      expect(key('open'), findsNothing);
+      expect(api.retired, 1);
+      expect(api.reconciles, 0);
+      await dispose(t);
+    },
+  );
+  testWidgets(
+    'catalog owner change invalidates a selected offer before creation',
+    (t) async {
+      final api = await start(t);
+      await tap(t, key('offer-dev-pack'));
+      await t.pumpAndSettle();
+      expect(key('create'), findsOneWidget);
+      api.owner = 'different';
+      await t.pump(const Duration(seconds: 13));
+      await t.pumpAndSettle();
+      expect(find.text(accountConflict), findsOneWidget);
+      expect(api.retired, 1);
+      expect(api.creates, 0);
+      expect(key('create'), findsNothing);
+      expect(key('offer-dev-pack'), findsNothing);
+      await dispose(t);
+    },
+  );
+  testWidgets(
+    'a changed account during browser return suppresses all reads and old amounts',
+    (t) async {
+      final api = await start(t);
+      await create(t, api);
+      await tap(t, key('open'));
+      await t.pumpAndSettle();
+      expect(api.destinations, [api.url]);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      api.other = (userId: 'bob', ownerId: 'personal');
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(api.reads, 0);
+      expect(api.reconciles, 0);
+      expect(api.retired, 1);
+      expect(find.textContaining('9000'), findsNothing);
+      expect(find.textContaining('订单 order-1'), findsNothing);
+      expect(api.destinations, [api.url]);
+      await dispose(t);
+    },
+  );
 }
