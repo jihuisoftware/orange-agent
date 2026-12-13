@@ -11,10 +11,113 @@ import 'package:orange_desktop/src/rust/api/personal_jobs.dart';
 import 'package:orange_desktop/src/rust/api/personal_cancel.dart';
 import 'package:orange_desktop/src/rust/api/personal_order.dart';
 import 'package:orange_desktop/src/rust/api/personal_result.dart';
+import 'package:orange_desktop/src/rust/api/personal_stream.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 class Orders implements RustLibApi {
   PersonalIdentity? other;
+  int streamBegins = 0, streamReads = 0, streamRetired = 0;
+  LiveTextFrame? nextFrame;
+  Completer<LiveTextFrame>? lateFrame;
+  String? streamError;
+  static LiveTextFrame frame({
+    String generation = 'gen-1',
+    String? prefix = "临时",
+    String number = '1',
+    int attempt = 1,
+    String phase = 'running',
+    String? committed,
+  }) {
+    return LiveTextFrame(
+      receipt: OrderReceipt(
+        jobId: 'job-1',
+        invocationId: 'original',
+        reserved: '260',
+        execution: phase,
+        settlement: committed == null ? 'pending' : 'settled',
+        charge: committed == null ? null : '110',
+      ),
+      connectionGeneration: generation,
+      streamId: 'stream',
+      eventSeq: attempt == 1 ? '6' : '7',
+      version: committed == null ? '2' : '3',
+      attemptNumber: attempt,
+      attemptId: 'attempt-$attempt',
+      attemptReset: attempt > 1,
+      temporary: prefix,
+      previewSeq: prefix == null ? null : number,
+      committed: committed == null
+          ? null
+          : TextAnswer(
+              commitId: 'verified',
+              text: committed,
+              textSha256: 'test',
+            ),
+    );
+  }
+
+  @override
+  Future<JobLogin> crateApiPersonalStreamBeginStreamLogin({
+    required String handle,
+    String? localCertificatePem,
+  }) async {
+    expect(retired, 1);
+    streamBegins++;
+    const id = '63b90a08-9eb7-4e21-82b5-453aeef09771';
+    return JobLogin(
+      pairingId: id,
+      pairingHandle: 'stream-only-$streamBegins',
+      loginUrl:
+          'https://personal.invalid/api/v1/auth/desktop-text-stream?grant=$id&verifier=${"a" * 64}',
+    );
+  }
+
+  @override
+  Future<int> crateApiPersonalStreamConfirmStreamLogin({
+    required String handle,
+    required String pairingHandle,
+    required String proof,
+  }) async {
+    expect(pairingHandle, 'stream-only-$streamBegins');
+    expect(proof, 'f' * 32);
+    return 600;
+  }
+
+  @override
+  Future<LiveTextFrame> crateApiPersonalStreamObservePersonalText({
+    required String handle,
+    required String pairingHandle,
+    required TextResultKey key,
+  }) async {
+    expect(pairingHandle, 'stream-only-$streamBegins');
+    expect(
+      key,
+      const TextResultKey(
+        userId: 'alice',
+        ownerId: 'personal',
+        invocationId: 'original',
+        jobId: 'job-1',
+      ),
+    );
+    streamReads++;
+    if (streamError != null) {
+      throw BridgeError(code: streamError!, correlationId: 'x');
+    }
+    if (lateFrame != null) {
+      return lateFrame!.future;
+    }
+    return nextFrame ?? frame();
+  }
+
+  @override
+  Future<void> crateApiPersonalStreamDisconnectStreamLogin({
+    required String handle,
+    required String pairingHandle,
+  }) async {
+    expect(pairingHandle, startsWith('stream-only-'));
+    streamRetired++;
+  }
+
   bool completed = false, queued = false;
   int cancelLogins = 0, cancelReads = 0, cancelPosts = 0, cancelEnded = 0;
   String? cancelFailure;
@@ -390,7 +493,9 @@ void main() {
       expect(
         call.arguments,
         contains(
-          api.cancelLogins > 0
+          api.streamBegins > 0 && api.cancelLogins == 0
+              ? 'desktop-text-stream?'
+              : api.cancelLogins > 0
               ? 'desktop-text-cancel?'
               : api.answerLogins == 0
               ? 'desktop-text-order?'
@@ -752,6 +857,145 @@ void main() {
       expect(api.cancelPosts, 0);
       expect(api.cancelEnded, 1);
       expect(find.text(accountConflict), findsOneWidget);
+      await finish(t);
+    },
+  );
+
+  Future<void> pairStream(WidgetTester t) async {
+    await tap(t, key('login'));
+    await t.pumpAndSettle();
+    await t.enterText(key('proof'), 'f' * 32);
+    await tap(t, key('confirm-login'));
+    await t.pumpAndSettle();
+  }
+
+  Future<Orders> streaming(WidgetTester t) async {
+    final api = await start(t, queued: true);
+    await tap(t, key('read-original'));
+    await t.pumpAndSettle();
+    await tap(t, key('view-stream'));
+    await t.pumpAndSettle();
+    expect(api.retired, 1);
+    expect(api.streamReads, 0);
+    await pairStream(t);
+    expect(api.streamReads, 1);
+    expect(find.byKey(const ValueKey('stream-temporary')), findsOneWidget);
+    return api;
+  }
+
+  Future<void> tick(WidgetTester t) async {
+    await t.pump(const Duration(milliseconds: 310));
+    await t.pump();
+  }
+
+  testWidgets(
+    'duplicate cumulative frames replace, reset and then yield to the verified commit',
+    (t) async {
+      final api = await streaming(t);
+      await tick(t);
+      expect(find.text('临时'), findsOneWidget);
+      expect(find.text('临时临时'), findsNothing);
+      api.nextFrame = Orders.frame(prefix: '临时🍊', number: '2');
+      await tick(t);
+      expect(find.text('临时🍊'), findsOneWidget);
+      api.nextFrame = Orders.frame(attempt: 2, prefix: '新尝试');
+      await tick(t);
+      expect(find.text('临时🍊'), findsNothing);
+      expect(find.text('新尝试'), findsOneWidget);
+      expect(find.textContaining('上一轮的临时内容已清除'), findsOneWidget);
+      api.nextFrame = Orders.frame(
+        attempt: 2,
+        prefix: null,
+        phase: 'succeeded',
+        committed: '最终回复',
+      );
+      await tick(t);
+      expect(find.text('新尝试'), findsNothing);
+      expect(find.text('最终回复'), findsOneWidget);
+      expect(find.textContaining('实际费用 110'), findsOneWidget);
+      expect(api.submits, 0);
+      expect(api.cancelPosts, 0);
+      await finish(t);
+      expect(api.streamRetired, 1);
+    },
+  );
+  testWidgets(
+    'reconnect discards the expired display and pairs for the original job only',
+    (t) async {
+      final api = await streaming(t)
+        ..streamError = 'STREAM_UNAVAILABLE';
+      await tick(t);
+      expect(find.text('临时'), findsNothing);
+      expect(find.textContaining('连接中断'), findsOneWidget);
+      expect(api.streamRetired, 1);
+      api.streamError = null;
+      api.nextFrame = Orders.frame(generation: 'gen-2', prefix: '恢复的进度');
+      await pairStream(t);
+      expect(find.text('恢复的进度'), findsOneWidget);
+      expect(api.streamBegins, 2);
+      expect(api.submits, 0);
+      expect(api.reads, 1);
+      api.streamError = 'ACCOUNT_KEY_INACTIVE';
+      await tick(t);
+      expect(find.text('恢复的进度'), findsNothing);
+      expect(api.streamRetired, 2);
+      await finish(t);
+    },
+  );
+  testWidgets(
+    'old generation and missing progress never retain untrusted text',
+    (t) async {
+      final api = await streaming(t);
+      api.nextFrame = Orders.frame(generation: 'stale', prefix: '迟到内容');
+      await tick(t);
+      expect(find.text('临时'), findsNothing);
+      expect(find.text('迟到内容'), findsNothing);
+      expect(api.streamRetired, 1);
+      await finish(t);
+    },
+  );
+  testWidgets(
+    'pending read timeout removes content and ignores late committed text',
+    (t) async {
+      final api = await streaming(t)
+        ..lateFrame = Completer();
+      await tick(t);
+      await t.pump(const Duration(seconds: 4));
+      api.lateFrame!.complete(
+        Orders.frame(prefix: null, phase: 'succeeded', committed: '晚到'),
+      );
+      await t.pump();
+      expect(find.text('临时'), findsNothing);
+      expect(find.text('晚到'), findsNothing);
+      expect(api.streamRetired, 1);
+      await finish(t);
+    },
+  );
+  testWidgets('stream to cancellation requires a separate fresh pairing', (
+    t,
+  ) async {
+    final api = await streaming(t);
+    await tap(t, find.byKey(const ValueKey('stream-to-cancel')));
+    await t.pumpAndSettle();
+    expect(find.text('临时'), findsNothing);
+    expect(api.streamRetired, 1);
+    expect(find.text('登录并授权取消任务'), findsOneWidget);
+    expect(api.cancelPosts, 0);
+    expect(api.cancelReads, 0);
+    await finish(t);
+  });
+  testWidgets(
+    'empty result replaces the preview without inventing a final token',
+    (t) async {
+      final api = await streaming(t);
+      api.nextFrame = Orders.frame(
+        prefix: null,
+        phase: 'succeeded',
+        committed: '',
+      );
+      await tick(t);
+      expect(find.text('临时'), findsNothing);
+      expect(find.text('（空回复）'), findsOneWidget);
       await finish(t);
     },
   );

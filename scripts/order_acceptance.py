@@ -11,15 +11,20 @@ from urllib.parse import urlsplit,parse_qs
 from environment import APP,tool_environment
 
 
-def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None):
+def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False):
     env,tools=tool_environment()
     env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",CARGO_PROFILE_DEV_DEBUG="0",
                ORANGE_ORDER_BRIDGE=str(bridge.resolve(strict=True)))
     if not __debug__:
         raise RuntimeError("Assertions required")
+    env.pop("ORANGE_STREAM_TEXT",None)
     env.pop("ORANGE_CANCEL_RUNNING",None)
     env.pop("ORANGE_READ_REPLY",None)
     scopes=["text:order","text:order"]
+    if stream:
+        assert not cancel_hooks and not read_reply
+        env["ORANGE_STREAM_TEXT"]="1"
+        scopes=["text:order","text:stream","text:stream"]
     if cancel_hooks is not None:
         assert not read_reply
         env["ORANGE_CANCEL_RUNNING"]="1"
@@ -49,12 +54,13 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
             (tmp/name).unlink()
             return True
         facts=None
+        job=None
         try:
             end=time.monotonic()+300
             while child.poll() is None:
                 # A fast UI can announce the second pairing in the same tick
                 # as the submission. Hold that handoff until the Worker is live.
-                if (tmp/"url").is_file() and not (cancel_hooks and len(grants)==1 and facts is None):
+                if (tmp/"url").is_file() and not ((cancel_hooks or stream) and len(grants)==1 and job is None):
                     assert len(grants)<len(scopes)
                     scope=scopes[len(grants)]
                     address=urlsplit((tmp/"url").read_text())
@@ -71,6 +77,9 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                     proofs.append(proof)
                     assert sql(f"SELECT user_id,owner_id,desktop_scope FROM personal_job_pairings "
                                f"WHERE pairing_id='{grant}' AND NOT accepted")==f"{user}|{owner}|{scope}"
+                    if scope=="text:stream":
+                        assert job and len(grants) in (2,3)
+                        assert sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[-2]}'")=="t"
                     if scope=="text:cancel":
                         assert len(grants)==2 and facts is not None
                         assert sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[0]}'")=="t"
@@ -85,10 +94,12 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                     assert sql("SELECT count(*) FROM jobs")=="0"
                     assert sql(f"SELECT reserved_gift+reserved_earned+reserved_purchased FROM wallets WHERE owner_id='{owner}'")=="0"
                     maximum=int(sql(f"SELECT max_amount FROM quotes WHERE owner_id='{owner}'"))
-                    assert 180<maximum<=(4990 if cancel_hooks else 990)
+                    assert 180<maximum<=(4990 if cancel_hooks or stream else 990)
                     signal("terms",{"max":str(maximum),"purchased":str(maximum-180)})
                 if take("submitted"):
                     job=str(uuid.UUID(sql(f"SELECT job_id FROM jobs WHERE owner_id='{owner}'")))
+                    if stream:
+                        continue
                     facts=on_delivery(job,maximum)
                     if cancel_hooks:
                         continue
@@ -97,6 +108,20 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                         assert re.fullmatch(r"[0-9a-f]{64}",facts["reply_sha256"])
                         settled.update(commit=facts["commit"],digest=facts["reply_sha256"])
                     signal("settled",settled)
+                if stream and take("prefixes"):
+                    assert len(grants)==2 and job
+                    row=sql(f"""SELECT j.execution_state,j.settlement_state,a.state,a.renewal_sequence>0,
+                        (SELECT count(*) FROM job_response_commits WHERE job_id=j.job_id),
+                        (SELECT count(*) FROM job_settlements WHERE job_id=j.job_id)
+                        FROM jobs j JOIN worker_execution_attempts a USING(job_id)
+                        WHERE j.job_id='{job}' AND j.owner_id='{owner}' AND j.submitting_user_id='{user}'""")
+                    assert row=="running|pending|started|t|0|0",row
+                    print("PASS two visible prefixes during live execution, no commit and no charge",flush=True)
+                    signal("still-running")
+                if stream and take("resumed"):
+                    assert "still-running" in stages and len(grants)==3 and job
+                    facts=on_delivery(job,maximum)
+                    signal("settled",dict(job=job,charge=facts["charged"],commit=facts["commit"],digest=facts["reply_sha256"]))
                 if cancel_hooks:
                     if take("cancel-reviewed"):
                         assert facts and len(grants)==2
@@ -111,7 +136,7 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                     if len(grants)==3 and "revoked" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[2]}'")=="t":
                         assert sql("SELECT count(*) FROM personal_job_grants WHERE NOT revoked")=="0"
                         signal("revoked")
-                if not cancel_hooks and facts and "session-ended" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[0]}'")=="t":
+                if not stream and not cancel_hooks and facts and "session-ended" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[0]}'")=="t":
                     signal("session-ended")
                 if take("withdraw"):
                     assert len(grants)==len(scopes) and facts
@@ -128,6 +153,13 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
             print(re.sub(r"o[a-z]1\.[a-f0-9.-]+","[redacted]",text),flush=True)
             assert child.returncode==0 and "+1: All tests passed!" in text, stages
             expected=["confirmation","no-upload","terms","settled","session-ended","confirmation"]
+            if stream:
+                expected=["confirmation","no-upload","terms","confirmation","still-running","confirmation","settled"]
+                assert "VERIFIED live prefixes before commit, reconnected original, final digest and revocation" in text
+                sizes,=re.findall(r"LIVE_PREFIX_BYTES (\d+) (\d+) (\d+) (\d+)",text)
+                sizes=list(map(int,sizes))
+                assert 0<sizes[0]<sizes[1]<=sizes[2]<=sizes[3]==facts["reply_bytes"] and sizes[1]<sizes[3]
+                facts.update(visible_bytes=sizes,precommit_charges=0,precommit_commits=0,reconnected=True)
             if cancel_hooks:
                 expected=["confirmation","no-upload","terms","confirmation","confirm-allowed","released","session-ended","confirmation"]
                 assert "VERIFIED running to cancelling to cancelled after cleanup and original order recovery" in text
@@ -137,6 +169,7 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
             assert stages==expected+["revoked"]
             for file in (tmp/"host").rglob("*.sqlite*"):
                 data=file.read_bytes()
+                assert b"of1." not in data and b"Write a short story" not in data
                 assert b"oz1." not in data and b"Count from 1 to 10000" not in data
                 assert b"oy1." not in data and b"ot1." not in data and b"Say a short greeting." not in data
                 assert all(p.encode() not in data for p in proofs)

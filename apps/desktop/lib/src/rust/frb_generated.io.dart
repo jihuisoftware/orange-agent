@@ -12,6 +12,7 @@ import 'api/personal_checkout.dart';
 import 'api/personal_jobs.dart';
 import 'api/personal_order.dart';
 import 'api/personal_result.dart';
+import 'api/personal_stream.dart';
 import 'api/personal_supply.dart';
 import 'api/personal_wallet.dart';
 import 'api/schedules.dart';
@@ -137,7 +138,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TaskMemorySelection dco_decode_box_autoadd_task_memory_selection(dynamic raw);
 
   @protected
+  TextAnswer dco_decode_box_autoadd_text_answer(dynamic raw);
+
+  @protected
   TextResultKey dco_decode_box_autoadd_text_result_key(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
@@ -408,6 +415,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WorkspaceView> dco_decode_list_workspace_view(dynamic raw);
 
   @protected
+  LiveTextFrame dco_decode_live_text_frame(dynamic raw);
+
+  @protected
   LocalPackageReview dco_decode_local_package_review(dynamic raw);
 
   @protected
@@ -531,6 +541,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SupplySettings? dco_decode_opt_box_autoadd_supply_settings(dynamic raw);
+
+  @protected
+  TextAnswer? dco_decode_opt_box_autoadd_text_answer(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
@@ -877,9 +893,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TextAnswer sse_decode_box_autoadd_text_answer(SseDeserializer deserializer);
+
+  @protected
   TextResultKey sse_decode_box_autoadd_text_result_key(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
@@ -1216,6 +1238,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  LiveTextFrame sse_decode_live_text_frame(SseDeserializer deserializer);
+
+  @protected
   LocalPackageReview sse_decode_local_package_review(
     SseDeserializer deserializer,
   );
@@ -1365,6 +1390,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SupplySettings? sse_decode_opt_box_autoadd_supply_settings(
     SseDeserializer deserializer,
   );
+
+  @protected
+  TextAnswer? sse_decode_opt_box_autoadd_text_answer(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
@@ -1795,10 +1828,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_text_answer(
+    TextAnswer self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_text_result_key(
     TextResultKey self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
@@ -2233,6 +2275,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_live_text_frame(LiveTextFrame self, SseSerializer serializer);
+
+  @protected
   void sse_encode_local_package_review(
     LocalPackageReview self,
     SseSerializer serializer,
@@ -2432,6 +2477,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SupplySettings? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_text_answer(
+    TextAnswer? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);

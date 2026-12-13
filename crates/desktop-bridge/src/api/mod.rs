@@ -20,3 +20,5 @@ pub mod personal_checkout;
 pub mod personal_wallet;
 
 pub mod personal_result;
+
+pub mod personal_stream;

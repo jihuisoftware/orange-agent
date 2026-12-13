@@ -13,6 +13,7 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final cancelling = Platform.environment['ORANGE_CANCEL_RUNNING'] == '1';
+  final streaming = Platform.environment['ORANGE_STREAM_TEXT'] == '1';
   final tmp = Directory(Platform.environment['ORANGE_ORDER_WORK']!);
   late host.HostView session;
   setUpAll(() async {
@@ -30,7 +31,9 @@ void main() {
     RustLib.dispose();
   });
   testWidgets(
-    cancelling
+    streaming
+        ? 'personal live prefixes before commit, new pairing and exact final bytes'
+        : cancelling
         ? 'personal task cancellation requires a fresh review and waits for release'
         : 'personal order requires two decisions and reopens the original receipt after a new login',
     (t) async {
@@ -47,6 +50,7 @@ void main() {
         expect(launch.contains('ot1.'), isFalse);
         expect(launch.contains('oy1.'), isFalse);
         expect(launch.contains('oz1.'), isFalse);
+        expect(launch.contains('of1.'), isFalse);
         final pending = File('${tmp.path}/url.pending')
           ..writeAsStringSync(launch, flush: true);
         pending.renameSync('${tmp.path}/url');
@@ -89,7 +93,7 @@ void main() {
         return f;
       }
 
-      Future<void> signedIn({bool cancel = false}) async {
+      Future<void> signedIn({bool cancel = false, bool stream = false}) async {
         await waitFor(key('order-ca'));
         await t.pumpAndSettle();
         await t.enterText(
@@ -97,7 +101,13 @@ void main() {
           File('${tmp.path}/ca.pem').readAsStringSync(),
         );
         await t.pump();
-        await tap(cancel ? '登录并授权取消任务' : '登录并授权个人下单');
+        await tap(
+          stream
+              ? '登录并授权实时预览'
+              : cancel
+              ? '登录并授权取消任务'
+              : '登录并授权个人下单',
+        );
         await waitFor(key('order-proof'));
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
         await t.pump();
@@ -116,6 +126,10 @@ void main() {
         );
         await t.enterText(key('order-proof'), data['proof'] as String);
         await t.pump();
+        if (stream) {
+          await tap('确认配对并查看进度');
+          return;
+        }
         if (cancel) {
           await tap('完成配对并核对状态');
           await waitFor(key('order-cancel-confirm'));
@@ -145,14 +159,22 @@ void main() {
       await t.pumpAndSettle();
       await t.enterText(
         key('order-prompt'),
-        cancelling
+        streaming
+            ? 'Write a short story of about 200 words about an orange tree in a garden. Give only the story.'
+            : cancelling
             ? 'Continue the following sequence all the way to 10000, number by number. '
                   'Use one number per line. Do not skip numbers or summarize. Start directly with 151.\n'
                   '${List.generate(150, (i) => i + 1).join("\n")}\n'
             : 'Say a short greeting.',
       );
-      await t.enterText(key('order-limit'), cancelling ? '512' : '32');
-      await t.enterText(key('order-ceiling'), cancelling ? '4990' : '990');
+      await t.enterText(
+        key('order-limit'),
+        (cancelling || streaming) ? '512' : '32',
+      );
+      await t.enterText(
+        key('order-ceiling'),
+        (cancelling || streaming) ? '4990' : '990',
+      );
       await tap('核对上传内容');
       await waitFor(key('order-upload'));
       expect(key('order-submit'), findsNothing);
@@ -170,6 +192,80 @@ void main() {
       await tap('确认冻结并提交');
       await waitFor(find.text('服务端订单回执'));
       File('${tmp.path}/submitted').createSync();
+      if (streaming) {
+        await waitFor(
+          find.byWidgetPredicate(
+            (w) =>
+                w is OutlinedButton &&
+                w.key == const ValueKey('order-view-stream') &&
+                w.onPressed != null,
+          ),
+        );
+        await tap('查看实时进度');
+        await signedIn(stream: true);
+        final provisional = key('stream-temporary');
+        final committed = key('stream-committed');
+        await waitFor(provisional);
+        final first = t.widget<SelectableText>(provisional).data!;
+        expect(first.isNotEmpty, isTrue);
+        expect(committed, findsNothing);
+        await waitFor(
+          find.byWidgetPredicate(
+            (w) =>
+                w is SelectableText &&
+                w.key == const ValueKey('stream-temporary') &&
+                w.data!.startsWith(first) &&
+                w.data!.length > first.length,
+          ),
+        );
+        final second = t.widget<SelectableText>(provisional).data!;
+        File('${tmp.path}/prefixes').createSync();
+        await file('still-running');
+        await tap('重新连接原任务');
+        await waitFor(key('order-ca'));
+        expect(provisional, findsNothing);
+        expect(committed, findsNothing);
+        await signedIn(stream: true);
+        await waitFor(provisional);
+        final resumed = t.widget<SelectableText>(provisional).data!;
+        expect(resumed.startsWith(second), isTrue);
+        File('${tmp.path}/resumed').createSync();
+        await waitFor(committed);
+        final delivered = jsonDecode(
+          (await file('settled')).readAsStringSync(),
+        );
+        final answer = t.widget<SelectableText>(committed).data!;
+        expect(
+          answer.startsWith(resumed) && answer.length > second.length,
+          isTrue,
+        );
+        expect(provisional, findsNothing);
+        final digest = await t.runAsync(() async {
+          final hash = await Process.start('/usr/bin/shasum', ['-a', '256']);
+          hash.stdin.add(utf8.encode(answer));
+          await hash.stdin.close();
+          final raw = await hash.stdout.transform(utf8.decoder).join();
+          expect(await hash.exitCode, 0);
+          return raw.split(' ').first;
+        });
+        expect(digest, delivered['digest']);
+        expect(find.text('提交编号 ${delivered["commit"]}'), findsOneWidget);
+        debugPrint(
+          'LIVE_PREFIX_BYTES ${utf8.encode(first).length} ${utf8.encode(second).length} ${utf8.encode(resumed).length} ${utf8.encode(answer).length}',
+        );
+        File('${tmp.path}/withdraw').createSync();
+        await file('revoked');
+        await t.pump(const Duration(seconds: 11));
+        await waitFor(find.text('登录并授权个人下单'));
+        expect(provisional, findsNothing);
+        expect(committed, findsNothing);
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.pumpAndSettle();
+        debugPrint(
+          'VERIFIED live prefixes before commit, reconnected original, final digest and revocation',
+        );
+        return;
+      }
       if (cancelling) {
         // A receipt is visible before the post-submit account refresh ends.
         await waitFor(

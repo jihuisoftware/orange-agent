@@ -1,0 +1,524 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Text Stream",
+    "version": "0.1.0",
+    "description": "Per-order authenticated latest-value preview snapshots, separate durable metadata cursor and committed result. No tool calls, prompt, device IDs or signed URLs. No cancellation or ordering."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-text-stream": {
+      "get": {
+        "operationId": "beginTextStreamPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-stream-pairing": {
+      "post": {
+        "operationId": "confirmTextStreamPairing",
+        "security": [
+          {
+            "TextStreamBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed of1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextStreamConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextStreamApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectTextStreamPairing",
+        "security": [
+          {
+            "TextStreamBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-stream/orders/{invocation}/jobs/{job}": {
+      "get": {
+        "operationId": "observePersonalText",
+        "description": "No-store. Poll at most four times per second. A different attempt replaces all temporary output. seq is the durable job watermark, temporary.sequence orders only the current prefix.",
+        "parameters": [
+          {
+            "name": "invocation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-Connection-Generation",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "TextStreamBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current job, attempt and optional temporary text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Observation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired dedicated authorization"
+          },
+          "403": {
+            "description": "Access withdrawn"
+          },
+          "404": {
+            "description": "No visible committed personal answer for this pair"
+          },
+          "410": {
+            "description": "Content no longer available"
+          },
+          "422": {
+            "description": "Invalid request or result integrity mismatch"
+          },
+          "503": {
+            "description": "Read unavailable"
+          },
+          "409": {
+            "description": "Transfer busy or version conflict"
+          },
+          "408": {
+            "description": "Transfer deadline exceeded"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-stream/orders/{invocation}/jobs/{job}/committed": {
+      "get": {
+        "operationId": "readStreamCommittedResult",
+        "description": "Only after success. Recheck the original source, current grant and immutable response commit.",
+        "parameters": [
+          {
+            "name": "invocation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "TextStreamBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful immutable text result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalTextResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired dedicated authorization"
+          },
+          "403": {
+            "description": "Access withdrawn"
+          },
+          "404": {
+            "description": "No visible committed personal answer for this pair"
+          },
+          "410": {
+            "description": "Content no longer available"
+          },
+          "422": {
+            "description": "Invalid request or result integrity mismatch"
+          },
+          "503": {
+            "description": "Read unavailable"
+          },
+          "409": {
+            "description": "Transfer busy or version conflict"
+          },
+          "408": {
+            "description": "Transfer deadline exceeded"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "TextStreamBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "of1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "TextStreamApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "text:stream"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "TextStreamConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "text:stream"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "PersonalTextResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "invocation_id",
+          "job_id",
+          "commit_id",
+          "text",
+          "text_sha256"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "commit_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 1048576,
+            "description": "Plain untrusted UTF-8 text up to 1048576 bytes. Never execute or render as HTML."
+          },
+          "text_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the exact UTF-8 bytes without normalization."
+          }
+        }
+      },
+      "JobView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "root_budget_id",
+          "invocation_id",
+          "execution_state",
+          "settlement_state",
+          "reserved",
+          "charge"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "execution_state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "settlement_state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "settled",
+              "reversed"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Checked signed64-bit nonnegative credit units."
+          },
+          "charge": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "description": "Checked signed64-bit nonnegative credit units."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Preview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sequence": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed 64-bit revision"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768,
+            "description": "Untrusted cumulative UTF-8 prefix, maximum 32768 bytes. Replace, do not append. Never a committed result."
+          }
+        },
+        "required": [
+          "sequence",
+          "text"
+        ]
+      },
+      "Attempt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "state": {
+            "enum": [
+              "offered",
+              "started",
+              "closed",
+              "unknown",
+              "rejected"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state"
+        ]
+      },
+      "Observation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "connection_generation": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "stream_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "seq": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed 64-bit revision"
+          },
+          "job_version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed 64-bit revision"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobView"
+          },
+          "attempt": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Attempt"
+              }
+            ]
+          },
+          "temporary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/Preview"
+              }
+            ]
+          }
+        },
+        "required": [
+          "user_id",
+          "owner_id",
+          "connection_generation",
+          "stream_id",
+          "seq",
+          "job_version",
+          "job",
+          "attempt",
+          "temporary"
+        ]
+      }
+    }
+  }
+}

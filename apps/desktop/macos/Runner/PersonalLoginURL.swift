@@ -2,7 +2,7 @@ import Foundation
 
 enum PersonalLoginURL {
   static func checked(_ supplied: String, origin: String) -> URL? {
-    let starts = ["desktop-job", "desktop-supply", "desktop-supply-control", "desktop-supply-interrupt", "desktop-supply-settings","desktop-supply-statement", "desktop-text-order", "desktop-text-result", "desktop-text-cancel", "desktop-test-checkout", "desktop-wallet-activity"].map { origin + "/api/v1/auth/" + $0 + "?grant=" }
+    let starts = ["desktop-job", "desktop-supply", "desktop-supply-control", "desktop-supply-interrupt", "desktop-supply-settings","desktop-supply-statement", "desktop-text-order", "desktop-text-result", "desktop-text-stream", "desktop-text-cancel", "desktop-test-checkout", "desktop-wallet-activity"].map { origin + "/api/v1/auth/" + $0 + "?grant=" }
     guard let target = URLComponents(string: origin), target.scheme == "https",
           target.host != nil, target.user == nil, target.password == nil,
           target.path.isEmpty, target.query == nil, target.fragment == nil,

@@ -12,8 +12,9 @@ import 'src/rust/api/personal_cancel.dart';
 import 'src/rust/api/personal_jobs.dart' show JobLogin;
 import 'src/rust/api/personal_order.dart';
 import 'src/rust/api/personal_result.dart';
+import 'src/rust/api/personal_stream.dart';
 
-enum _Mode { order, answer, cancellation }
+enum _Mode { order, answer, cancellation, stream }
 
 class PersonalOrderPanel extends StatefulWidget {
   const PersonalOrderPanel({
@@ -61,6 +62,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   bool _cancelSent = false;
   bool _cancelInFlight = false;
   TextAnswer? _answer;
+  LiveTextFrame? _frame;
+  bool _attemptReset = false;
   Timer? _visibilityDeadline;
   Timer? _expiry, _countdown, _refresh;
   int _seconds = 0;
@@ -142,6 +145,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     try {
       final disconnect = switch (mode) {
         _Mode.order => disconnectOrderLogin,
+        _Mode.stream => disconnectStreamLogin,
         _Mode.answer => disconnectResultLogin,
         _Mode.cancellation => disconnectCancellationLogin,
       };
@@ -170,6 +174,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _cancellation = null;
     _visibilityDeadline?.cancel();
     _answer = null;
+    _frame = null;
+    _attemptReset = false;
     _selected = null;
     _login = null;
     _linked = false;
@@ -231,11 +237,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     final mode = _mode;
     final purpose = switch (mode) {
       _Mode.order => 'text-order',
+      _Mode.stream => 'text-stream',
       _Mode.answer => 'text-result',
       _Mode.cancellation => 'text-cancel',
     };
     final begin = switch (mode) {
       _Mode.order => beginOrderLogin,
+      _Mode.stream => beginStreamLogin,
       _Mode.answer => beginResultLogin,
       _Mode.cancellation => beginCancellationLogin,
     };
@@ -277,6 +285,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           () => _reset(
             message: switch (mode) {
               _Mode.cancellation => '无法开始取消授权，请核对服务和证书。',
+              _Mode.stream => '无法开始预览授权，请核对服务和证书。',
               _Mode.answer => '无法开始回复授权，请核对服务和证书。',
               _Mode.order => '无法开始下单授权，请核对服务和证书。',
             },
@@ -322,6 +331,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     try {
       final confirm = switch (_mode) {
         _Mode.order => confirmOrderLogin,
+        _Mode.stream => confirmStreamLogin,
         _Mode.answer => confirmResultLogin,
         _Mode.cancellation => confirmCancellationLogin,
       };
@@ -334,7 +344,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       if (seconds <= 0 || seconds > 600) throw StateError('Invalid session');
       _linked = true;
       _expire(seconds);
-      if (_mode == _Mode.cancellation) {
+      if (_mode == _Mode.stream) {
+        await _observe(_selected!, epoch);
+      } else if (_mode == _Mode.cancellation) {
         _busy = false;
         await _checkCancellation();
       } else if (_selected case final key?) {
@@ -346,7 +358,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       if (_current(epoch)) {
         setState(
           () => _reset(
-            message: _mode == _Mode.cancellation
+            message: _mode == _Mode.stream
+                ? '预览配对未确认，未读取正文。'
+                : _mode == _Mode.cancellation
                 ? '取消配对未确认，未发送取消请求。'
                 : _selected == null
                 ? '下单配对未确认，请重新登录。'
@@ -360,7 +374,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   void _select(OrderReceipt receipt, _Mode mode) {
     if (_busy ||
         (mode == _Mode.answer && receipt.execution != 'succeeded') ||
-        (mode == _Mode.cancellation && !_canCancel(receipt)) ||
+        ((mode == _Mode.cancellation || mode == _Mode.stream) &&
+            !_canCancel(receipt)) ||
         _receipt != receipt ||
         !_compatible()) {
       return;
@@ -508,6 +523,158 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         onPressed: _busy ? null : () => _checkCancellation(),
         child: const Text('只读核对原任务'),
       ),
+    ]);
+  }
+
+  void _leaveStream(
+    TextResultKey key, {
+    required String message,
+    bool retry = false,
+  }) {
+    setState(() {
+      _reset(message: message);
+      if (retry) {
+        _selected = key;
+        _mode = _Mode.stream;
+      }
+    });
+  }
+
+  Future<void> _observe(TextResultKey key, int epoch) async {
+    if (!_current(epoch) ||
+        _mode != _Mode.stream ||
+        _selected != key ||
+        !_linked) {
+      return;
+    }
+    bool permitted() =>
+        canDisplayPersonalRead(widget.otherIdentity, key.userId, key.ownerId);
+    if (!permitted()) {
+      _leaveStream(key, message: accountConflict);
+      return;
+    }
+    try {
+      final fresh = await observePersonalText(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        key: key,
+      );
+      if (!_current(epoch)) return;
+      if (!permitted()) {
+        _leaveStream(key, message: accountConflict);
+        return;
+      }
+      final prior = _frame;
+      if (fresh.receipt.jobId != key.jobId ||
+          fresh.receipt.invocationId != key.invocationId ||
+          (prior != null &&
+              (fresh.connectionGeneration != prior.connectionGeneration ||
+                  fresh.streamId != prior.streamId)) ||
+          (fresh.temporary != null &&
+              (fresh.receipt.execution != 'running' ||
+                  fresh.attemptId == null ||
+                  fresh.previewSeq == null)) ||
+          (fresh.receipt.execution == 'succeeded') !=
+              (fresh.committed != null)) {
+        _leaveStream(key, message: '预览与原任务不一致，已清除内容。');
+        return;
+      }
+      if (prior != fresh || _busy) {
+        setState(() {
+          _busy = false;
+          _frame = fresh;
+          _attemptReset |= fresh.attemptReset;
+        });
+      }
+      final active =
+          _canCancel(fresh.receipt) || fresh.receipt.execution == 'cancelling';
+      _visibilityDeadline?.cancel();
+      _visibilityDeadline = Timer(Duration(seconds: active ? 4 : 15), () {
+        if (_current(epoch)) {
+          _leaveStream(key, message: '未能及时核对任务状态，已清除内容。请重新配对原任务。', retry: true);
+        }
+      });
+      _refresh = Timer(
+        active
+            ? const Duration(milliseconds: 300)
+            : const Duration(seconds: 10),
+        () {
+          if (_current(epoch)) unawaited(_observe(key, epoch));
+        },
+      );
+    } catch (e) {
+      if (!_current(epoch)) return;
+      final code = e is BridgeError ? e.code : '';
+      final retry = const {
+        'STREAM_UNAVAILABLE',
+        'ACCOUNT_READ_UNCONFIRMED',
+        'ACCOUNT_CONNECTION_FAILED',
+      }.contains(code);
+      _leaveStream(
+        key,
+        retry: retry,
+        message: switch (code) {
+          'ACCOUNT_KEY_INACTIVE' => '预览授权或原始输入已失效，已清除内容。',
+          'RESULT_EXPIRED' => '回复已删除或过期。',
+          'RESULT_NOT_VISIBLE' => '没有可见的原任务或回复。',
+          _ => retry ? '连接中断，已清除预览。请重新配对原任务，不会重复下单。' : '无法验证当前预览，已清除内容。',
+        },
+      );
+    }
+  }
+
+  Widget _streamPanel(TextResultKey key, LiveTextFrame frame) {
+    final r = frame.receipt;
+    return _block('实时进度', [
+      _stateLine(r),
+      if (frame.attemptNumber != null)
+        Text('第 ${frame.attemptNumber} 次执行 · 事件序号 ${frame.eventSeq}'),
+      if (_attemptReset) const Text('已切换执行尝试，上一轮的临时内容已清除。'),
+      if (frame.committed case final answer?) ...[
+        const Text('已提交的回复'),
+        SelectableText(
+          answer.text.isEmpty ? '（空回复）' : answer.text,
+          key: const ValueKey('stream-committed'),
+        ),
+        SelectableText('提交编号 ${answer.commitId}'),
+      ] else if (frame.temporary case final prefix?) ...[
+        Text('生成中 · 临时内容可能撤回 · 片段 ${frame.previewSeq}'),
+        SelectableText(prefix, key: const ValueKey('stream-temporary')),
+      ] else if (_canCancel(r))
+        const Text('等待实时内容。设备未提供预览时，完成后会显示已提交的回复。')
+      else if (r.execution == 'cancelling')
+        const Text('取消中，等待设备清理和结算。')
+      else
+        const Text('本次执行已结束，没有可显示的回复。'),
+      TextButton(
+        key: const ValueKey('stream-reconnect'),
+        onPressed: () {
+          if (_selected != key || !_linked) return;
+          _leaveStream(key, message: '已断开预览。请重新配对以读取原作业的当前进度。', retry: true);
+        },
+        child: const Text('重新连接原任务'),
+      ),
+      if (_canCancel(r))
+        TextButton(
+          key: const ValueKey('stream-to-cancel'),
+          onPressed: () {
+            if (_selected != key || _frame != frame || !_linked) return;
+            if (!canDisplayPersonalRead(
+              widget.otherIdentity,
+              key.userId,
+              key.ownerId,
+            )) {
+              _leaveStream(key, message: accountConflict);
+              return;
+            }
+            setState(() {
+              _reset();
+              _selected = key;
+              _mode = _Mode.cancellation;
+            });
+          },
+          child: const Text('关闭预览并核对取消权限'),
+        ),
     ]);
   }
 
@@ -1119,6 +1286,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _stateLine(r),
       if (r.execution == 'cancelling') const Text('等待执行设备清理和结算，状态会自动更新。'),
       if (_canCancel(r) && _draft == null) ...[
+        const Text('查看实时进度将断开下单会话并清空草稿。预览仅供查看。'),
+        OutlinedButton.icon(
+          key: const ValueKey('order-view-stream'),
+          onPressed: _busy ? null : () => _select(r, _Mode.stream),
+          icon: const Icon(Icons.stream_outlined),
+          label: const Text('查看实时进度'),
+        ),
         const Text('切换到取消授权将断开下单会话并清空草稿。核对最新状态后，需再次确认才会取消。'),
         OutlinedButton.icon(
           key: const ValueKey('order-cancel-review'),
@@ -1165,6 +1339,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           if (_selected case final key?) ...[
             SelectableText('个人账户 ${key.ownerId} · 作业 ${key.jobId}'),
             if (_mode == _Mode.cancellation && _linked) _cancelPanel(),
+            if (_frame case final frame?) _streamPanel(key, frame),
             if (_answer case final answer?)
               _block('模型回复', [
                 SelectableText(
@@ -1177,7 +1352,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           ],
           if (_login == null) ...[
             Text(
-              _mode == _Mode.cancellation
+              _mode == _Mode.stream
+                  ? '使用原账户授权查看临时片段和最终回复。预览不会自动执行命令或发起新任务。'
+                  : _mode == _Mode.cancellation
                   ? '请用原账户单独授权。配对后仅显示任务信息，确认前不会取消。'
                   : _selected == null
                   ? '下单需单独授权。配对后可查看预算、上传文本询价并提交个人订单，授权最长十分钟。'
@@ -1197,7 +1374,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
               key: const ValueKey('order-login'),
               onPressed: _busy ? null : _begin,
               child: Text(
-                _mode == _Mode.cancellation
+                _mode == _Mode.stream
+                    ? '登录并授权实时预览'
+                    : _mode == _Mode.cancellation
                     ? '登录并授权取消任务'
                     : _selected == null
                     ? '登录并授权个人下单'
@@ -1220,7 +1399,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
               key: const ValueKey('order-confirm-login'),
               onPressed: _busy ? null : _confirm,
               child: Text(
-                _mode == _Mode.cancellation
+                _mode == _Mode.stream
+                    ? '确认配对并查看进度'
+                    : _mode == _Mode.cancellation
                     ? '完成配对并核对状态'
                     : _selected == null
                     ? '完成下单配对'
@@ -1233,7 +1414,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
               key: const ValueKey('order-disconnect'),
               onPressed: () => setState(() => _reset()),
               child: Text(
-                _mode == _Mode.cancellation
+                _mode == _Mode.stream
+                    ? '关闭预览并断开授权'
+                    : _mode == _Mode.cancellation
                     ? '退出取消流程并断开授权'
                     : _selected == null
                     ? '断开下单授权'

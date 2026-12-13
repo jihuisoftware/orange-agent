@@ -380,6 +380,17 @@
         "reviewTextCancellation",
         "requestTextCancellation"
       ]
+    },
+    "personal_stream": {
+      "classes": [
+        "LiveTextFrame"
+      ],
+      "functions": [
+        "beginStreamLogin",
+        "confirmStreamLogin",
+        "disconnectStreamLogin",
+        "observePersonalText"
+      ]
     }
   }
 }

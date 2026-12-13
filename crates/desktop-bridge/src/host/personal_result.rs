@@ -10,7 +10,7 @@ use crate::{
 use orange_protocol::personal_result::{MAX_BYTES, PersonalTextResult, result_id};
 use reqwest::{Client, header};
 
-const MAX_WIRE: usize = MAX_BYTES + 8192;
+pub(super) const MAX_WIRE: usize = MAX_BYTES + 8192;
 static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 fn invalid() -> BridgeError {
@@ -56,7 +56,7 @@ async fn session(
     .await
 }
 
-fn decode(key: &TextResultKey, bytes: &[u8]) -> Result<TextAnswer, BridgeError> {
+pub(super) fn decode(key: &TextResultKey, bytes: &[u8]) -> Result<TextAnswer, BridgeError> {
     if bytes.len() > MAX_WIRE {
         return Err(invalid());
     }
@@ -81,13 +81,23 @@ pub(crate) async fn read(
     let (client, auth) = session(&handle, &reference, &key).await?;
     let mut url = account::profile()?.0;
     url.set_path(&path);
-    let mut response = client
+    let response = client
         .get(url)
         .header(header::AUTHORIZATION, auth)
         .header(header::ACCEPT, "application/json")
         .send()
         .await
         .map_err(|_| failure("ACCOUNT_CONNECTION_FAILED"))?;
+    let bytes = checked_body(response, MAX_WIRE).await?;
+    let answer = decode(&key, &bytes)?;
+    session(&handle, &reference, &key).await?;
+    Ok(answer)
+}
+
+pub(super) async fn checked_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, BridgeError> {
     match response.status().as_u16() {
         200 => (),
         401 | 403 => return Err(failure("ACCOUNT_KEY_INACTIVE")),
@@ -96,9 +106,7 @@ pub(crate) async fn read(
         422 => return Err(invalid()),
         _ => return Err(failure("ACCOUNT_READ_UNCONFIRMED")),
     }
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_WIRE as u64)
+    if response.content_length().is_some_and(|n| n > limit as u64)
         || response
             .headers()
             .get(header::CONTENT_TYPE)
@@ -121,14 +129,12 @@ pub(crate) async fn read(
         .await
         .map_err(|_| failure("ACCOUNT_CONNECTION_FAILED"))?
     {
-        if chunk.len() > MAX_WIRE - bytes.len() {
+        if chunk.len() > limit - bytes.len() {
             return Err(invalid());
         }
         bytes.extend_from_slice(&chunk);
     }
-    let answer = decode(&key, &bytes)?;
-    session(&handle, &reference, &key).await?;
-    Ok(answer)
+    Ok(bytes)
 }
 
 #[cfg(test)]
