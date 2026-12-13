@@ -16,7 +16,8 @@ enum PersonalSection {
   memory('记忆', Icons.psychology_outlined, LogicalKeyboardKey.digit6),
   recovery('运行恢复', Icons.restore, LogicalKeyboardKey.digit7),
   retention('保留原件', Icons.inventory_2_outlined, LogicalKeyboardKey.digit8),
-  diagnostics('本机诊断', Icons.troubleshoot_outlined, LogicalKeyboardKey.digit9);
+  diagnostics('本机诊断', Icons.troubleshoot_outlined, LogicalKeyboardKey.digit9),
+  updates('版本与更新', Icons.system_update_alt, LogicalKeyboardKey.digit0);
 
   const PersonalSection(this.label, this.icon, this.shortcut);
   final String label;
@@ -124,7 +125,7 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
                               Expanded(child: Text(section.label)),
                               const SizedBox(width: 8),
                               Text(
-                                '${mac ? "⌘" : "Ctrl+"}${section.index + 1}',
+                                '${mac ? "⌘" : "Ctrl+"}${(section.index + 1) % 10}',
                                 style: Theme.of(context).textTheme.labelMedium,
                               ),
                             ],

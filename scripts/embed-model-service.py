@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from desktop_update_policy import policy
 from model_bundle import ROOT, STAGED, verify_bundle, verify_embedded, current_runtime, digest
 
 requested = Path(sys.argv[1]).absolute()
@@ -39,6 +40,7 @@ def record_build_output(model_manifest):
         if len(old) > 65536 or json.loads(old).get('schema') != 'orange-model-embed-v1':
             raise SystemExit('Unknown model embedding marker refused')
     value = {'schema': 'orange-model-embed-v1', 'configuration': configuration,
+             'desktop_update': policy(),
              'personal_worker': json.loads((ROOT/'config/personal-worker.lock.json').read_bytes()),
              'personal_api_origin': json.loads((ROOT/'config/personal-account-origin.json').read_bytes())['user_api_origin'],
              'runtime_commit': current_runtime()['origin_commit'],

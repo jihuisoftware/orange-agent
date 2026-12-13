@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'contribution_settings.dart';
 import 'local_worker_check.dart';
 import 'personal_identity.dart';
+import 'worker_drain.dart';
 import 'supply_statement_view.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
@@ -47,6 +48,16 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   Timer? _expiry;
   Timer? _refresh;
   SupplyPage? _page;
+  Stopwatch? _observation;
+
+  WorkerDrain get drain {
+    final elapsed = _observation?.elapsed;
+    if (!_expanded || !_linked || _writing || _statement || elapsed == null) {
+      return WorkerDrain.unverified;
+    }
+    return observeDrain(_page, elapsed, after: _after);
+  }
+
   SupplyStatement? _history;
   String _category = 'all';
   final _back = <String?>[];
@@ -411,6 +422,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           _notice = '设备状态已变化，请重新选择操作。';
         }
         _page = page;
+        _observation = Stopwatch()..start();
         _bound = person;
         _busy = false;
       });

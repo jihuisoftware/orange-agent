@@ -31,6 +31,7 @@
 		A93B772011CC3D011A500A22 /* DesktopExitMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A21 /* DesktopExitMenu.swift */; };
 		A93B772011CC3D011A500A32 /* PersonalLoginURL.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */; };
 		A93B772011CC3D011A500A42 /* WorkerInspection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A41 /* WorkerInspection.swift */; };
+		A93B772011CC3D011A500A52 /* DesktopUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A51 /* DesktopUpdate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 /* End PBXBuildFile section */
 
@@ -79,6 +80,7 @@
 		A93B772011CC3D011A500A21 /* DesktopExitMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopExitMenu.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalLoginURL.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500A41 /* WorkerInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkerInspection.swift; sourceTree = "<group>"; };
+		A93B772011CC3D011A500A51 /* DesktopUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopUpdate.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
 		33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Flutter-Generated.xcconfig"; path = "ephemeral/Flutter-Generated.xcconfig"; sourceTree = "<group>"; };
@@ -180,6 +182,7 @@
 				A93B772011CC3D011A500A21 /* DesktopExitMenu.swift */,
 				A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */,
 				A93B772011CC3D011A500A41 /* WorkerInspection.swift */,
+				A93B772011CC3D011A500A51 /* DesktopUpdate.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -323,8 +326,11 @@
 				"$(DERIVED_FILE_DIR)/orange-flutter-embedded.stamp",
 				"$(SRCROOT)/../../../scripts/embed-model-service.py",
 				"$(SRCROOT)/../../../scripts/model_bundle.py",
+				"$(SRCROOT)/../../../scripts/desktop_update_policy.py",
 				"$(SRCROOT)/../../../config/runtime.lock.json",
 				"$(SRCROOT)/../../../config/personal-worker.lock.json",
+				"$(SRCROOT)/../../../config/personal-update.json",
+				"$(SRCROOT)/../../../config/desktop-rehearsal.lock.json",
 			);
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/orange-model-embed.json",
@@ -392,6 +398,7 @@
 				A93B772011CC3D011A500A22 /* DesktopExitMenu.swift in Sources */,
 				A93B772011CC3D011A500A32 /* PersonalLoginURL.swift in Sources */,
 				A93B772011CC3D011A500A42 /* WorkerInspection.swift in Sources */,
+				A93B772011CC3D011A500A52 /* DesktopUpdate.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

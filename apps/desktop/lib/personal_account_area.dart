@@ -7,6 +7,7 @@ import 'personal_supply_panel.dart';
 import 'personal_order_panel.dart';
 import 'personal_checkout_panel.dart';
 import 'personal_wallet_panel.dart';
+import 'worker_drain.dart';
 
 /// Independent readers keep their credentials separate. Never show one
 /// person's job charges next to another person's balance.
@@ -30,6 +31,8 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
   void showActivity() => _activity.currentState?.showActivity();
   void showCheckout() => _checkout.currentState?.showCheckout();
   void showOrder() => _orders.currentState?.showOrder();
+  WorkerDrain get drain =>
+      _supply.currentState?.drain ?? WorkerDrain.unverified;
   void showSupply() => _supply.currentState?.showSupply();
   void showRecovery() => _jobs.currentState?.showRecovery();
 

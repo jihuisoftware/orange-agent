@@ -8,6 +8,7 @@ class MainFlutterWindow: NSWindow {
   private var modelActivityChannel: FlutterMethodChannel?
   private var selections: [String: (URL, Bool, String)] = [:]
   private var pickerActive = false
+  private var updateBusy = false
   private(set) lazy var exitMenu = DesktopExitMenu(window: self)
   private var modelActivities: [String: NSObjectProtocol] = [:]
 
@@ -32,6 +33,13 @@ class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
     if Array(CommandLine.arguments.dropFirst()) == ["--verify-installation"] {
       verifyInstallation()
+    }
+    if Array(CommandLine.arguments.dropFirst()) == ["--verify-update"] {
+      guard let current = try? DesktopUpdate.running(),
+            var data = try? JSONSerialization.data(withJSONObject: current.report) else { exit(6) }
+      data.append(10)
+      FileHandle.standardOutput.write(data)
+      exit(0)
     }
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -71,6 +79,65 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     platformChannel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
+      if ["desktopUpdateStatus", "checkDesktopUpdate", "inspectDesktopPackage", "downloadDesktopUpdate"].contains(call.method) {
+        guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {
+          result(FlutterError(code: "UPDATE_BUSY", message: nil, details: nil))
+          return
+        }
+        self.updateBusy = true
+        let finish: (DesktopUpdate.Report?) -> Void = { [weak self] report in
+          DispatchQueue.main.async {
+            self?.updateBusy = false
+            result(report)
+          }
+        }
+        if call.method == "desktopUpdateStatus" {
+          DispatchQueue.global(qos: .userInitiated).async {
+            do { finish(try DesktopUpdate.running().report) } catch { finish(DesktopUpdate.failure(error)) }
+          }
+        } else if call.method == "checkDesktopUpdate" {
+          DispatchQueue.global(qos: .userInitiated).async { DesktopUpdate.check(completion: finish) }
+        } else if call.method == "inspectDesktopPackage" {
+          let panel = NSOpenPanel()
+          panel.resolvesAliases = false
+          panel.canChooseFiles = true
+          panel.canChooseDirectories = false
+          panel.allowsMultipleSelection = false
+          panel.canCreateDirectories = false
+          panel.treatsFilePackagesAsDirectories = false
+          panel.prompt = "核验版本"
+          panel.message = "选择已下载的开发归档或解压后的应用。只读核对，不安装或启动。"
+          self.pickerActive = true
+          panel.beginSheetModal(for: self) { response in
+            self.pickerActive = false
+            guard response == .OK, let url = panel.url else { finish(nil); return }
+            DispatchQueue.global(qos: .userInitiated).async {
+              let scoped = url.startAccessingSecurityScopedResource()
+              defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+              do {
+                let running = try DesktopUpdate.running()
+                finish(try DesktopUpdate.inspect(url, policy: running.policy, system: running.system))
+              } catch { finish(DesktopUpdate.failure(error)) }
+            }
+          }
+        } else {
+          guard let hash = call.arguments as? String, DesktopUpdate.matches(hash, "[a-f0-9]{64}") else {
+            finish(["state": "invalidManifest"]); return
+          }
+          let panel = NSSavePanel()
+          panel.nameFieldStringValue = "orange-desktop-" + String(hash.prefix(16)) + ".tar.gz"
+          panel.message = "选择新的文件名。下载后核对签名与摘要，不覆盖已有文件或自动安装。"
+          self.pickerActive = true
+          panel.beginSheetModal(for: self) { response in
+            self.pickerActive = false
+            guard response == .OK, let url = panel.url else { finish(nil); return }
+            DispatchQueue.global(qos: .utility).async {
+              DesktopUpdate.check(confirmed: hash, destination: url, completion: finish)
+            }
+          }
+        }
+        return
+      }
       if call.method == "inspectLocalWorker" {
         guard !self.pickerActive, self.attachedSheet == nil else {
           result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build two private Apple Silicon release apps, inspect signatures/ABI, compare and archive."""
 from desktop_release_receipts import publish as publish_receipt
+from desktop_update_policy import policy as update_policy
 import argparse
 import fcntl
 import gzip
@@ -58,6 +59,7 @@ def inspect(app):
     if marker.get("personal_worker")!=worker_pin:
         raise ValueError("Desktop Worker build pin differs from the selected release")
     if marker["configuration"]!="Release":raise ValueError("Release build required")
+    if marker.get("desktop_update")!=update_policy():raise ValueError("Desktop update policy differs from package inputs")
     archs=subprocess.check_output(["xcrun","lipo","-archs",exe],text=True).split()
     if archs!=["arm64"]:raise ValueError("Only the qualified arm64 build may use this package")
     if any(p.is_file() for p in app.rglob("*.gguf")):raise ValueError("Weights are separate from the desktop distribution")
@@ -66,7 +68,21 @@ def inspect(app):
     dart=(APP/"lib/src/rust/frb_generated.dart").read_text()
     bridge_hash=int(re.search(r"int get rustContentHash => (-?\d+);",dart)[1])
     if receipt!={"bundle_id":info["CFBundleIdentifier"],"bridge_content_hash":bridge_hash}:raise ValueError("Installed bridge ABI mismatch")
-    return {"worker_pin":worker_pin,"app_bundle_id":info["CFBundleIdentifier"],"version":info["CFBundleShortVersionString"],
+    status=json.loads(subprocess.check_output([exe,"--verify-update"],timeout=40))
+    if (status.get("state")!="current" or status.get("platform")!="macos-arm64" or status.get("protocol")!="1" or
+            status.get("version")!=info["CFBundleShortVersionString"] or status.get("build")!=info["CFBundleVersion"] or
+            status.get("runtime")!=model["runtime_commit"] or status.get("worker")!=worker_pin["revision"] or
+            status.get("minimumOS")!=info.get("LSMinimumSystemVersion") or status.get("modelOS")!=model["minimum_macos"]):
+        raise ValueError("Desktop update probe compatibility mismatch")
+    code=subprocess.check_output(["codesign","-dvvv",app],stderr=subprocess.STDOUT,text=True)
+    cdhash,=re.findall(r"^CDHash=([0-9a-f]{40})$",code,re.M)
+    if status.get("identity")!=cdhash:raise ValueError("Desktop update identity mismatch")
+    if update_policy()["feed"] is None:
+        if status["channel"]!="unconfigured" or status["signature"]!="local":
+            raise ValueError("No publisher registered for this build")
+    elif status["channel"]!="configured" or status["signature"]!="publisher":
+        raise ValueError("Publisher identity required for an online channel")
+    return {"update_probe":status,"worker_pin":worker_pin,"app_bundle_id":info["CFBundleIdentifier"],"version":info["CFBundleShortVersionString"],
             "architectures":archs,"app_minimum_macos":info.get("LSMinimumSystemVersion"),"model_backend_minimum_macos":model["minimum_macos"],
             "runtime_commit":model["runtime_commit"],"sandboxed":True,"bridge_probe":receipt,"local_signature_verified":True}
 

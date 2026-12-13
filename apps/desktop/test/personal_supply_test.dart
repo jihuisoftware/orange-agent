@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/personal_identity.dart';
 import 'package:orange_desktop/personal_supply_panel.dart';
+import 'package:orange_desktop/worker_drain.dart';
 import 'package:orange_desktop/src/rust/api/account.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' show BridgeError;
 import 'package:orange_desktop/src/rust/api/personal_jobs.dart';
@@ -21,6 +22,7 @@ class SupplyApi implements RustLibApi {
   bool interrupt = false;
   String? token = 'a' * 64;
   String occupancy = 'running';
+  bool draining = false;
   int reads = 0;
   Completer<SupplyPage>? stalled;
   PersonalIdentity? other;
@@ -88,9 +90,9 @@ class SupplyApi implements RustLibApi {
         region: 'us',
         nodeState: 'online',
         connection: 'live',
-        occupancy: interrupt ? occupancy : 'unknown',
+        occupancy: interrupt || draining ? occupancy : 'unknown',
         interruptToken: interrupt ? token : null,
-        mode: 'enabled',
+        mode: draining ? 'draining' : 'enabled',
         revision: '2',
         nodeVersion: version,
         ready: false,
@@ -227,6 +229,31 @@ void main() {
       expect(api.writes.length, 1);
       await tap(t, '断开设备授权');
       await t.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'update observation follows supply acknowledgement and revocation without a write',
+    (t) async {
+      final api = await start(t);
+      final panel = t.state<PersonalSupplyPanelState>(
+        find.byType(PersonalSupplyPanel),
+      );
+      expect(panel.drain, WorkerDrain.stale);
+      api.draining = true;
+      await t.pump(const Duration(seconds: 5));
+      await t.pump();
+      expect(panel.drain, WorkerDrain.pending);
+      api.occupancy = 'idle';
+      await t.pump(const Duration(seconds: 5));
+      await t.pump();
+      expect(panel.drain, WorkerDrain.drained);
+      api.revoked = true;
+      await t.pump(const Duration(seconds: 5));
+      await t.pumpAndSettle();
+      expect(panel.drain, WorkerDrain.unverified);
+      expect(api.writes, isEmpty);
+      expect(api.retired, ['host']);
     },
   );
 
