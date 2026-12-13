@@ -30,7 +30,10 @@ def policy():
                 or len(base64.b64decode(feed["publicKey"],validate=True))!=32):
             raise ValueError("Invalid publisher configuration")
     pins=json.loads(raw)["releases"]
-    for item,release in zip(config["local"],pins,strict=True):
+    # Xcode's embedding phase may invoke the system Python 3.9.
+    if not isinstance(config["local"],list) or len(config["local"])!=len(pins):
+        raise ValueError("Local release inventory differs")
+    for item,release in zip(config["local"],pins):
         if item["label"]!=release["label"] or not re.fullmatch("[0-9a-f]{40}",item["cdhash"]):
             raise ValueError("Invalid historical code identity")
         check=release["verification"]
