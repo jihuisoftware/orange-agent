@@ -39,6 +39,7 @@ pub struct DeviceSession {
     pub output_version: u32,
     pub cpu_cleanup_version: u32,
     pub node_policy_generation: u64,
+    pub local_admission_version: u32,
 }
 #[derive(Clone)]
 pub struct WorkerSessionStore {
@@ -128,6 +129,7 @@ impl WorkerSessionStore {
             output_version,
             cpu_cleanup_version,
             node_policy_generation: policy_generation as u64,
+            local_admission_version: hello.local_admission_version,
         };
         sqlx::query("UPDATE nodes SET state=CASE WHEN state='offline' THEN 'online' ELSE state END,version=version+1 WHERE node_id=$1").bind(node).execute(&mut *tx).await?;
         // Mark the exact session claimed by a gateway that checks inference routes.
@@ -143,6 +145,19 @@ impl WorkerSessionStore {
                 ON CONFLICT(node_id) DO UPDATE SET gateway_instance_id=excluded.gateway_instance_id,session_id=excluded.session_id,
                     connection_epoch=excluded.connection_epoch,certificate_sha256=excluded.certificate_sha256")
                 .bind(node).bind(&session.session_id).execute(&mut *tx).await?;
+        }
+        if hello.local_admission_version == 1 {
+            sqlx::query(
+                "INSERT INTO worker_admission(node_id,session_id,connection_epoch,observation)
+                 VALUES($1,$2,$3,'checking') ON CONFLICT(node_id) DO UPDATE SET
+                 session_id=excluded.session_id,connection_epoch=excluded.connection_epoch,
+                 observation='checking',observed_at=clock_timestamp()",
+            )
+            .bind(node)
+            .bind(&session.session_id)
+            .bind(session.connection_epoch)
+            .execute(&mut *tx)
+            .await?;
         }
         audit(&mut tx, &session, "session.claimed").await?;
         finish(tx, &session).await?;
@@ -171,7 +186,14 @@ impl WorkerSessionStore {
         node: &str,
         epoch: u64,
         snapshot: &str,
+        admission: &str,
     ) -> Result<DeviceSession, SessionError> {
+        if !orange_protocol::worker_capabilities::valid_admission(
+            session.local_admission_version,
+            admission,
+        ) {
+            return Err(SessionError::Invalid);
+        }
         if node != session.node_id
             || i64::try_from(epoch).ok() != Some(session.connection_epoch)
             || !valid_id(snapshot)
@@ -182,6 +204,21 @@ impl WorkerSessionStore {
         authorize(&mut tx, node, &session.certificate_sha256).await?;
         current(&mut tx, session).await?;
         let expires:i64=sqlx::query_scalar("UPDATE worker_sessions SET last_seen_at=clock_timestamp(),expires_at=clock_timestamp()+interval '45 seconds',reported_capability_snapshot_id=$2 WHERE node_id=$1 RETURNING floor(extract(epoch FROM expires_at))::bigint").bind(node).bind(snapshot).fetch_one(&mut *tx).await?;
+        if session.local_admission_version == 1 {
+            let updated = sqlx::query(
+                "UPDATE worker_admission SET observation=$4,observed_at=clock_timestamp()
+                    WHERE node_id=$1 AND session_id=$2 AND connection_epoch=$3",
+            )
+            .bind(node)
+            .bind(&session.session_id)
+            .bind(session.connection_epoch)
+            .bind(admission)
+            .execute(&mut *tx)
+            .await?;
+            if updated.rows_affected() != 1 {
+                return Err(SessionError::Stale);
+            }
+        }
         let mut renewed = session.clone();
         renewed.expires_at_unix = expires;
         let policy_generation: i64 =

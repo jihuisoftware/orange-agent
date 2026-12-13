@@ -14,6 +14,13 @@ use uuid::Uuid;
 type Tx<'a> = Transaction<'a, Postgres>;
 // Historical upgrade tests run against schemas predating personal policy.
 async fn accepting(tx: &mut Tx<'_>, node: &str) -> Result<bool, SessionError> {
+    let gated:bool=sqlx::query_scalar("SELECT to_regprocedure('public.personal_gate_allows(text,timestamp with time zone)') IS NOT NULL")
+        .fetch_one(&mut **tx).await?;
+    if gated {
+        return Ok(sqlx::query_scalar("SELECT public.personal_gate_allows($1,clock_timestamp())
+            AND NOT EXISTS(SELECT FROM personal_supply_policy WHERE node_id=$1 AND mode<>'enabled')")
+            .bind(node).fetch_one(&mut **tx).await?);
+    }
     let installed: bool =
         sqlx::query_scalar("SELECT to_regclass('public.personal_supply_policy') IS NOT NULL")
             .fetch_one(&mut **tx)

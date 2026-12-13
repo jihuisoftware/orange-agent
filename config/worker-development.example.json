@@ -9,6 +9,7 @@
   "private_key": "/ABSOLUTE/PRIVATE/tls/worker.key",
   "node_id": "REPLACE_ENROLLED_NODE_ID",
   "allow_remote_contribution": false,
+  "contribution": {"mode":"automatic","idle_minutes":10},
   "profile_id": "REPLACE_REVIEWED_PROFILE_ID",
   "profile": {
     "executable": "/ABSOLUTE/VERIFIED/llama-server",

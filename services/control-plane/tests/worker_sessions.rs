@@ -196,6 +196,7 @@ impl Running {
 fn hello(node: &str) -> worker::WorkerFrame {
     worker::WorkerFrame {
         body: Some(worker_frame::Body::Hello(worker::Hello {
+            local_admission_version: 0,
             node_id: node.into(),
             protocol_version: 1,
             capabilities_digest: "a".repeat(64),
@@ -277,6 +278,7 @@ async fn heartbeat(
                 node_id: node.into(),
                 connection_epoch: w.connection_epoch,
                 capability_snapshot_id: "snapshot-test".into(),
+                local_admission: String::new(),
             })),
         })
         .await;

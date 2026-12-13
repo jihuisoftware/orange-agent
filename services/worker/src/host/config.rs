@@ -22,6 +22,10 @@ pub struct WorkerConfig {
     pub node_id: String,
     pub allow_remote_contribution: bool,
     #[serde(default)]
+    pub contribution: Contribution,
+    #[serde(skip)]
+    pub(super) manual_armed: bool,
+    #[serde(default)]
     pub transcription_observation: Option<TranscriptionObservationConfig>,
     #[serde(default)]
     pub isolation_diagnostics: Option<IsolationDiagnostics>,
@@ -142,6 +146,13 @@ impl WorkerConfig {
         config.validate()?;
         Ok(config)
     }
+    pub fn arm_one_offer(&mut self) -> Result<(), HostError> {
+        if !matches!(self.contribution, Contribution::Manual {}) || self.manual_armed {
+            return Err(HostError::Configuration);
+        }
+        self.manual_armed = true;
+        Ok(())
+    }
     pub(super) fn validate(&self) -> Result<(), HostError> {
         let endpoint = tonic::transport::Endpoint::from_shared(self.endpoint.clone())
             .map_err(|_| HostError::Configuration)?;
@@ -149,6 +160,7 @@ impl WorkerConfig {
         if self.protocol != 1
             || self.environment != "development"
             || !self.allow_remote_contribution
+            || !self.contribution.valid()
             || uri.scheme_str() != Some("https")
             || !matches!(
                 uri.host(),

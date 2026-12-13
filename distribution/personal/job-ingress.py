@@ -40,7 +40,7 @@ def settings(tls, upstream):
     for module in ("mpm_event","unixd","authz_core","ssl","proxy","proxy_http","rewrite","headers"):
         if "mod_"+module+".c" in built or module=="unixd" and "unixd.c" in built:continue
         modules.append(f'LoadModule {module}_module "/usr/libexec/apache2/mod_{module}.so"')
-    allow=(r"^/api/v1/(?:auth/(?:desktop-(?:job|supply|supply-control|supply-interrupt)|callback)|automation/(?:(?:job|supply|supply-control|supply-interrupt)-pairing|supply(?:/[a-zA-Z0-9_.:-]{1,128})?|job-recovery"
+    allow=(r"^/api/v1/(?:auth/(?:desktop-(?:job|supply|supply-control|supply-interrupt|supply-settings)|callback)|automation/(?:(?:job|supply|supply-control|supply-interrupt|supply-settings)-pairing|supply(?:/[a-zA-Z0-9_.:-]{1,128}(?:/(?:rates|settings))?)?|job-recovery"
            r"(?:/owners/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128})?"
            r"|account/(?:wallet|earnings|budgets(?:/[a-zA-Z0-9_.:-]{1,128}/closure)?)))$")
     return "\n".join([*modules,
@@ -56,12 +56,12 @@ def settings(tls, upstream):
         "RewriteEngine On",r"RewriteCond %{HTTP_HOST} !^127\.0\.0\.1:43122$",
         "RewriteRule ^ - [R=421,L]",f"RewriteCond %{{REQUEST_URI}} !{allow}",
         "RewriteRule ^ - [R=404,L]",
-        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt)-pairing$",
-        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/supply/[^/]+$",
+        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings)-pairing$",
+        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/supply/[^/]+(?:/settings)?$",
         "RewriteCond %{REQUEST_METHOD} !^GET$","RewriteRule ^ - [R=405,L]",
-        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/supply/[^/]+$",
+        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/supply/[^/]+(?:/settings)?$",
         "RewriteCond %{REQUEST_METHOD} !^PUT$","RewriteRule ^ - [R=405,L]",
-        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt)-pairing$",
+        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings)-pairing$",
         "RewriteCond %{REQUEST_METHOD} !^(?:POST|DELETE)$","RewriteRule ^ - [R=405,L]",
         "RequestHeader unset Proxy","RequestHeader unset Forwarded","RequestHeader unset X-Forwarded-Host",
         "RequestHeader unset X-Forwarded-For","RequestHeader unset X-Forwarded-Proto",

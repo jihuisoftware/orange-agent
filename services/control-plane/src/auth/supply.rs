@@ -4,10 +4,20 @@ use super::*;
 use serde::Serialize;
 use sqlx::{Postgres, Row, Transaction};
 use users::DesktopScope;
+#[path = "supply/settings.rs"]
+mod settings;
 
 pub(super) fn router() -> Router<Arc<UserIdentity>> {
     Router::new()
         .route("/api/v1/automation/supply", get(list))
+        .route(
+            "/api/v1/automation/supply/{node}/settings",
+            axum::routing::put(settings::write),
+        )
+        .route(
+            "/api/v1/automation/supply/{node}/rates",
+            get(settings::rates),
+        )
         .route(
             "/api/v1/automation/supply/{node}",
             axum::routing::put(change),
@@ -39,6 +49,11 @@ impl Access {
             .is_some_and(|v| v.as_bytes().starts_with(b"Bearer oi1."))
         {
             DesktopScope::Interrupt
+        } else if headers
+            .get(header::AUTHORIZATION)
+            .is_some_and(|v| v.as_bytes().starts_with(b"Bearer ow1."))
+        {
+            DesktopScope::Settings
         } else {
             DesktopScope::Supply
         };
@@ -99,6 +114,8 @@ struct Device {
     can_resume: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     interrupt_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    settings: Option<settings::Settings>,
     #[serde(skip)]
     attempt: Option<String>,
 }
@@ -113,6 +130,7 @@ async fn devices(
 ) -> Result<Vec<Device>, UserApiError> {
     let rows=sqlx::query(r#"WITH instant AS MATERIALIZED (SELECT clock_timestamp() AS now)
       SELECT n.node_id,n.region_id,n.state,n.version,
+          g.local_state,g.window_open,g.zone,g.days,g.start_minute,g.end_minute,g.revision AS window_revision,
           coalesce(p.mode,'enabled') AS mode,coalesce(p.revision,0) AS revision,
           CASE WHEN s.node_id IS NULL THEN 'unseen'
                WHEN s.expires_at<=t.now OR s.last_seen_at<=t.now-interval '45 seconds' THEN 'expired'
@@ -139,7 +157,7 @@ async fn devices(
                  OR a.lease_expires_at<=t.now OR a.policy_generation<>n.policy_generation
                  OR (a.state='offered' AND a.ack_deadline<=t.now) THEN 'unknown'
                WHEN a.state='offered' THEN 'offered' ELSE 'running' END AS work
-      FROM nodes n CROSS JOIN instant t
+      FROM nodes n CROSS JOIN instant t CROSS JOIN LATERAL public.personal_gate(n.node_id,t.now) g
       LEFT JOIN personal_supply_policy p ON p.node_id=n.node_id AND p.owner_id=n.owner_id
       LEFT JOIN worker_sessions s ON s.node_id=n.node_id
       LEFT JOIN worker_credentials c ON c.node_id=n.node_id AND c.certificate_sha256=s.certificate_sha256 AND c.enrollment_user_id=$2
@@ -179,7 +197,9 @@ async fn devices(
             }
             _ => "unknown",
         };
-        let free = state == "online"
+        let eligibility = settings::Settings::read(&row)?;
+        let free = eligibility.allows()
+            && state == "online"
             && connection == "live"
             && occupancy == "idle"
             && row.try_get::<bool, _>("verified")?;
@@ -218,6 +238,7 @@ async fn devices(
             None
         };
         data.push(Device {
+            settings: (access.scope == DesktopScope::Settings).then_some(eligibility),
             interrupt_token,
             attempt,
             node_id,

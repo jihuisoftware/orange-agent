@@ -177,7 +177,7 @@ fn supply_contract_denies_extra_fields_and_noncanonical_intent() {
             assert!(operations.insert(operation["operationId"].as_str().unwrap()));
         }
     }
-    assert_eq!(operations.len(), 11);
+    assert_eq!(operations.len(), 16);
     let schema = |name: &str| {
         let wrapper = json!({
             "$schema":"https://json-schema.org/draft/2020-12/schema",
@@ -216,6 +216,17 @@ fn supply_contract_denies_extra_fields_and_noncanonical_intent() {
     let approval = json!({"scope":"supply:read","proof":"0".repeat(32)});
     assert!(schema("SupplyReadConfirmation").is_valid(&approval));
     assert!(!schema("SupplyControlConfirmation").is_valid(&approval));
+    let settings = schema("SettingUpdate");
+    let mut window = json!({"action":"window","node_version":"1","expected_revision":"0","days":1,
+                "zone":"America/New_York","start_minute":1320,"end_minute":120});
+    assert!(settings.is_valid(&window));
+    window["days"] = json!(0);
+    assert!(!settings.is_valid(&window));
+    let mut rate = json!({"action":"rate","node_version":"1","expected_revision":"0","price_version":"price",
+                "profile":"reviewed","minimum":{"modality":"transcription","per_minute":"100"}});
+    assert!(settings.is_valid(&rate));
+    rate["minimum"]["output_per_1000"] = json!("0");
+    assert!(!settings.is_valid(&rate));
     let page = schema("SupplyPage");
     let mut snapshot = json!({"scope":"supply:read","owner_id":"example","user_id":"user","next_cursor":null,"data":[
         {"node_id":"device","region":"us","revision":"1","node_version":"8","node_state":"online",

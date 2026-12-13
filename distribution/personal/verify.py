@@ -21,7 +21,7 @@ def main():
         if p.is_file():
             files.add(p.relative_to(root).as_posix())
     manifest=json.loads((root/"manifest.json").read_bytes(),object_pairs_hook=unique)
-    if manifest["profile"]!="personal-macos-arm64-v1" or manifest["schema_version"]!=128:
+    if manifest["profile"]!="personal-macos-arm64-v1" or manifest["schema_version"]!=129:
         raise ValueError("Wrong personal distribution")
     expected=manifest["sha256"]
     if files!=set(expected)|{"manifest.json"}:

@@ -15,6 +15,7 @@ import uuid
 from urllib.parse import urlsplit,urlencode
 
 from owned_postgres import database
+from personal_contribution_cases import exercise_settings, offers
 from platform_package_smoke import listening
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -27,7 +28,7 @@ def uid():
 
 
 def connect(ctx,fixture,role):
-    prefix,scope={"job":("oj1.","jobs:read"),"supply":("os1.","supply:read"),"supply-control":("oc1.","supply:manage"),"supply-interrupt":("oi1.","supply:interrupt")}[role]
+    prefix,scope={"job":("oj1.","jobs:read"),"supply":("os1.","supply:read"),"supply-control":("oc1.","supply:manage"),"supply-interrupt":("oi1.","supply:interrupt"),"supply-settings":("ow1.","supply:settings")}[role]
     key=uid()
     token=prefix+key+"."+secrets.token_hex(32)
     url="/api/v1/auth/desktop-"+role+"?"+urlencode(dict(grant=key,verifier=H["digest"](token)))
@@ -226,6 +227,8 @@ def exercise(ctx,fixture,sql):
     assert len(first["data"])==16 and first["next_cursor"]==first["data"][-1]["node_id"]
     last=page(suffix="?"+urlencode(dict(after=first["next_cursor"])))
     assert last["next_cursor"] is None and len(set(n["node_id"] for n in first["data"]+last["data"]))==19
+    settings,revoke_settings=connect(ctx,fixture,"supply-settings")
+    exercise_settings(ctx,sql,owner,user,settings,revoke_settings,(read,control),request,node_state,attempt)
     assert request(ctx,"DELETE",revoke_control,control)[0]==204
     assert request(ctx,"GET",BASE,control)[0]==401
     mutate("resume",5,401)
@@ -241,7 +244,7 @@ def main():
     cli.add_argument("--environment",type=Path,required=True)
     cli.add_argument("--server-binary",type=Path,required=True)
     cli.add_argument("--prior",type=Path,required=True)
-    cli.add_argument("--prior-version",type=int,choices=(126,127),default=126)
+    cli.add_argument("--prior-version",type=int,choices=(126,127,128),default=126)
     cli.add_argument("--desktop",type=Path,required=True)
     cli.add_argument("--bridge",type=Path)
     cli.add_argument("--ingress",type=Path,default=ROOT/"distribution/personal/job-ingress.py")
@@ -260,13 +263,14 @@ def main():
         old=sql(history)
         assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")==str(a.prior_version)
         with listening(a.server_binary,env,"User API") as api,runpy.run_path(str(a.ingress))["running"](tls,urlsplit(api).port):
-            assert sql(history)==old and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="128"
+            assert sql(history)==old and sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="129"
             ctx=ssl.create_default_context(cafile=str(tls/"ca.pem"))
             user,owner=exercise(ctx,fixture,sql)
             if a.bridge:
                 sys.path.insert(0,str(a.desktop.resolve()/"scripts"))
                 from supply_acceptance import qualify
                 node_state(sql,owner,user,"desktop-device")
+                offers(sql,"desktop-device","desktop-fixture")
                 interrupt_fixture(sql,owner,user)
                 qualify(sql,lambda url:H["login"](ctx,url,fixture),tls,a.bridge,user,owner)
                 verify_interrupted_fixture(sql)

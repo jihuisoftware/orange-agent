@@ -75,6 +75,7 @@ pub struct ControlConnection {
     execution_control_version: u32,
     rejection_receipts_version: u32,
     busy_retry_supported: bool,
+    pub(crate) local_admission: &'static str,
     input_artifacts_version: u32,
     transcription_input_version: u32,
     transcription_output_version: u32,
@@ -224,6 +225,7 @@ impl ControlConnection {
             renewal_version,
             output_version,
             cpu_cleanup_version,
+            local_admission_version,
         } = versions;
         let mut client = WorkerGatewayClient::new(channel)
             .max_decoding_message_size(64 * 1024)
@@ -297,6 +299,11 @@ impl ControlConnection {
             renewal_version,
             output_version,
             cpu_cleanup_version,
+            local_admission: if local_admission_version == 1 {
+                "checking"
+            } else {
+                ""
+            },
             direct_input: direct_input::DirectInput::configured()?,
             input_client: client,
             offered: None,
@@ -451,6 +458,7 @@ impl ControlConnection {
                         node_id: self.identity.node_id.clone(),
                         connection_epoch: self.identity.connection_epoch,
                         capability_snapshot_id: capability_snapshot.into(),
+                        local_admission: self.local_admission.into(),
                     })),
                 })
                 .await

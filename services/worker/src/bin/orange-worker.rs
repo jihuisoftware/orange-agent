@@ -203,6 +203,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    #[cfg(unix)]
+    if command.as_deref() == Some(std::ffi::OsStr::new("probe-contribution")) {
+        if args.next().is_some() {
+            return Err("usage: orange-worker probe-contribution".into());
+        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let report = runtime.block_on(orange_worker::host::probe_contribution());
+        println!("{report}");
+        return Ok(());
+    }
     serve()
 }
 #[cfg(unix)]
@@ -241,10 +253,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!();
         return Ok(());
     }
-    if args.next().is_some() {
-        return Err("one private configuration path required".into());
+    let flag = args.next();
+    if flag
+        .as_deref()
+        .is_some_and(|v| v != std::ffi::OsStr::new("--allow-one"))
+        || args.next().is_some()
+    {
+        return Err("usage: orange-worker CONFIG [--allow-one]".into());
     }
-    let config = orange_worker::host::WorkerConfig::read(std::path::Path::new(&path))?;
+    let mut config = orange_worker::host::WorkerConfig::read(std::path::Path::new(&path))?;
+    if flag.is_some() {
+        config.arm_one_offer()?;
+    }
     let (shutdown, stop) = tokio::sync::watch::channel(false);
     let (events, mut receiver) = tokio::sync::mpsc::channel(32);
     let mut terminate = signal(SignalKind::terminate())?;

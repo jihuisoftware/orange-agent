@@ -120,6 +120,34 @@ impl ControlConnection {
         )
         .await
     }
+    #[cfg(unix)]
+    pub(crate) async fn connect_contributor(
+        config: ControlConfig,
+        node: &mut NodeJournal,
+        journal: &mut ExecutionJournal,
+        outputs: bool,
+        cleanup: bool,
+        audio: bool,
+    ) -> Result<Self, ControlError> {
+        Self::connect_execution_mode(
+            config,
+            node,
+            journal,
+            ControlVersions {
+                input_artifacts_version: 1,
+                renewal_version: 1,
+                rejection_receipts_version: 1,
+                output_version: u32::from(outputs),
+                cpu_cleanup_version: u32::from(cleanup),
+                transcription_input_version: u32::from(audio),
+                transcription_output_version: u32::from(audio),
+                local_admission_version: 1,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
     pub(super) async fn connect_execution_mode(
         config: ControlConfig,
         node_journal: &mut NodeJournal,

@@ -39,6 +39,7 @@ impl WorkerSessionStore {
             output_version: row.try_get::<i32, _>("output_version")? as u32,
             cpu_cleanup_version: row.try_get::<i32, _>("cpu_cleanup_version")? as u32,
             node_policy_generation: 0,
+            local_admission_version: 0, // read side cannot submit heartbeat observations
         };
         let mut tx = self.pool.begin().await?;
         self.authorize_in(&mut tx, &s).await?;

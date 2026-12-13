@@ -18,6 +18,7 @@ pub struct ControlVersions {
     pub renewal_version: u32,
     pub output_version: u32,
     pub cpu_cleanup_version: u32,
+    pub local_admission_version: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +37,7 @@ impl ControlVersions {
             self.renewal_version,
             self.output_version,
             self.cpu_cleanup_version,
+            self.local_admission_version,
         ];
         if major != PROTOCOL_MAJOR
             || self.node_control_version > 2
@@ -52,6 +54,8 @@ impl ControlVersions {
             || self.rejection_receipts_version == 1;
         if (needs_current_authority
             && (self.node_control_version != 2 || self.execution_control_version != 2))
+            || (self.local_admission_version == 1
+                && (self.rejection_receipts_version != 1 || self.renewal_version != 1))
             || (self.output_version == 1
                 && (self.renewal_version != 1 || self.input_artifacts_version != 1))
             || (self.renewal_version == 1 && self.input_artifacts_version != 1)
@@ -75,6 +79,7 @@ impl ControlVersions {
             renewal_version: self.renewal_version,
             output_version: self.output_version,
             cpu_cleanup_version: self.cpu_cleanup_version,
+            local_admission_version: self.local_admission_version,
         }
     }
     pub fn matches_welcome(self, w: &Welcome) -> bool {
@@ -88,6 +93,7 @@ impl ControlVersions {
             && self.transcription_output_version == w.transcription_output_version
             && self.renewal_version == w.renewal_version
             && self.output_version == w.output_version
+            && self.local_admission_version == w.local_admission_version
             && self.cpu_cleanup_version == w.cpu_cleanup_version
     }
 }
@@ -104,7 +110,30 @@ impl From<&Hello> for ControlVersions {
             renewal_version: h.renewal_version,
             output_version: h.output_version,
             cpu_cleanup_version: h.cpu_cleanup_version,
+            local_admission_version: h.local_admission_version,
         }
+    }
+}
+
+/// Admission observations are coarse and session-bound. Activity times, input
+/// events and device power readings never belong in a control frame.
+pub fn valid_admission(version: u32, state: &str) -> bool {
+    match version {
+        0 => state.is_empty(),
+        1 => matches!(
+            state,
+            "ready_auto"
+                | "ready_manual"
+                | "ready_continuous"
+                | "checking"
+                | "manual_wait"
+                | "on_battery"
+                | "power_unavailable"
+                | "idle_unavailable"
+                | "user_active"
+                | "busy"
+        ),
+        _ => false,
     }
 }
 
@@ -128,6 +157,7 @@ mod tests {
                         renewal_version: bit(4),
                         output_version: bit(5),
                         cpu_cleanup_version: bit(6),
+                        local_admission_version: 0,
                     };
                     assert_eq!(
                         ControlVersions::from(&v.hello("node".into(), "a".repeat(64))),
@@ -149,6 +179,40 @@ mod tests {
             }
         }
         assert_eq!(accepted, 40, "v1 capability compatibility changed");
+    }
+    #[test]
+    fn admission_requires_negotiated_feedback_and_current_authority() {
+        let mut versions = ControlVersions {
+            node_control_version: 2,
+            execution_control_version: 2,
+            renewal_version: 1,
+            input_artifacts_version: 1,
+            local_admission_version: 1,
+            ..Default::default()
+        };
+        assert!(versions.validate(1).is_err());
+        versions.rejection_receipts_version = 1;
+        assert!(versions.validate(1).is_ok());
+        assert_eq!(
+            ControlVersions::from(&versions.hello("device".into(), "a".repeat(64))),
+            versions
+        );
+        let mut welcome = Welcome {
+            protocol_version: 1,
+            node_control_version: 2,
+            execution_control_version: 2,
+            input_artifacts_version: 1,
+            renewal_version: 1,
+            rejection_receipts_version: 1,
+            ..Default::default()
+        };
+        assert!(!versions.matches_welcome(&welcome));
+        welcome.local_admission_version = 1;
+        assert!(versions.matches_welcome(&welcome));
+        assert!(
+            valid_admission(0, "") && !valid_admission(1, "") && !valid_admission(0, "ready_auto")
+        );
+        assert!(!valid_admission(1, "unknown") && !valid_admission(2, "ready_auto"));
     }
     #[test]
     fn future_major_and_silent_capability_changes_are_rejected() {

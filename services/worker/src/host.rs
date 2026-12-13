@@ -1,6 +1,8 @@
 //! Development-only persistent Unix CPU owner. No enrollment, output commit,
 //! automatic orphan recovery, arbitrary peer authentication or GPU certificate.
 mod config;
+mod contribution;
+pub use contribution::{Contribution, probe_contribution};
 mod transcription_profile;
 pub use transcription_profile::probe as probe_transcription;
 #[cfg(test)]
@@ -85,26 +87,18 @@ async fn flush_cleanups(
     }
     for command in resources.journal.pending_cleanups()? {
         if !resources.connection.is_current_locally() {
-            let fresh = if config
-                .transcription_observation
-                .as_ref()
-                .is_some_and(|o| o.allow_remote_execution)
-            {
-                ControlConnection::connect_managed_transcription(
-                    config.control(capabilities)?,
-                    &mut resources.node_journal,
-                    &mut resources.journal,
-                )
-                .await?
-            } else {
-                ControlConnection::connect_managed_cpu(
-                    config.control(capabilities)?,
-                    &mut resources.node_journal,
-                    &mut resources.journal,
-                    config.commit_outputs,
-                )
-                .await?
-            };
+            let fresh = ControlConnection::connect_contributor(
+                config.control(capabilities)?,
+                &mut resources.node_journal,
+                &mut resources.journal,
+                config.commit_outputs,
+                config.confirm_cleanup,
+                config
+                    .transcription_observation
+                    .as_ref()
+                    .is_some_and(|o| o.allow_remote_execution),
+            )
+            .await?;
             std::mem::replace(&mut resources.connection, fresh).close();
         }
         resources
@@ -278,46 +272,23 @@ pub async fn run(
             },
         )
         .await?;
-    if !broker.node_policy()?.platform_blocked {
-        broker.set_remote_allowed(config.allow_remote_contribution)?;
-    }
+    broker.set_remote_allowed(false)?;
+    let mut gate = contribution::Gate::new(config.contribution.clone(), config.manual_armed);
     let supervisor = broker.register_supervisor(peer)?;
     if *stop.borrow() {
         return Ok(());
     }
-    let connection = if observation
-        .as_ref()
-        .is_some_and(|(settings, _, _)| settings.allow_remote_execution)
-    {
-        ControlConnection::connect_managed_transcription(
-            config.control(&capabilities)?,
-            &mut node,
-            &mut journal,
-        )
-        .await?
-    } else if config.confirm_cleanup {
-        ControlConnection::connect_managed_cpu(
-            config.control(&capabilities)?,
-            &mut node,
-            &mut journal,
-            config.commit_outputs,
-        )
-        .await?
-    } else if config.commit_outputs {
-        ControlConnection::connect_output_execution(
-            config.control(&capabilities)?,
-            &mut node,
-            &mut journal,
-        )
-        .await?
-    } else {
-        ControlConnection::connect_renewable_execution(
-            config.control(&capabilities)?,
-            &mut node,
-            &mut journal,
-        )
-        .await?
-    };
+    let connection = ControlConnection::connect_contributor(
+        config.control(&capabilities)?,
+        &mut node,
+        &mut journal,
+        config.commit_outputs,
+        config.confirm_cleanup,
+        observation
+            .as_ref()
+            .is_some_and(|(settings, _, _)| settings.allow_remote_execution),
+    )
+    .await?;
     let mut resources = CpuResources {
         connection,
         node_journal: node,
@@ -416,6 +387,7 @@ pub async fn run(
                 Err(ObservationFailure::Control(e)) => return Err(e.into()),
             }
         }
+        resources.connection.local_admission = gate.sample().await;
         let poll = tokio::select! {
             _=stop.changed()=>break,
             poll=resources.connection.poll_execution("cpu-host",&mut resources.node_journal,&mut resources.journal)=>poll?,
@@ -447,6 +419,17 @@ pub async fn run(
             if pending_output.is_some() {
                 return Err(HostError::Configuration);
             }
+            // The previous heartbeat may have been sampled before a user
+            // returned or the host woke. Never reserve on that observation.
+            let state = gate.sample().await;
+            let allowed = state == resources.connection.local_admission
+                && !resources.broker.node_policy()?.platform_blocked
+                && gate.consume(state);
+            if *stop.borrow() {
+                break;
+            }
+            resources.broker.set_remote_allowed(allowed)?;
+            resources.connection.local_admission = if allowed { "busy" } else { state };
             let mut execution = if record.assignment.transcription_input.is_some() {
                 let (settings, client, fact) = observation
                     .as_ref()

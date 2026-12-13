@@ -163,6 +163,7 @@ fn welcome(s: &DeviceSession) -> worker::ServerFrame {
     worker::ServerFrame {
         body: Some(server_frame::Body::Welcome(worker::Welcome {
             busy_retry_supported: s.rejection_receipts_version == 1,
+            local_admission_version: s.local_admission_version,
             session_id: s.session_id.clone(),
             connection_epoch: s.connection_epoch as u64,
             protocol_version: 1,
@@ -731,6 +732,7 @@ async fn handle(
                     &heartbeat.node_id,
                     heartbeat.connection_epoch,
                     &heartbeat.capability_snapshot_id,
+                    &heartbeat.local_admission,
                 )
                 .await
                 .map_err(status)?;

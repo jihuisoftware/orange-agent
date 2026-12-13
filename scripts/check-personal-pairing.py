@@ -248,7 +248,7 @@ def main():
             subprocess.run([args.previous_api,"--migrate-development"],env=server_env(url),check=True)
             before=sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations ORDER BY version")
         with listening(args.server_binary,server_env(url),"User API") as api:
-            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="128"
+            assert sql("SELECT max(version) FROM _sqlx_migrations WHERE success")=="129"
             if args.previous_api:
                 assert before==sql("SELECT version,encode(checksum,'hex') FROM _sqlx_migrations WHERE version<=115 ORDER BY version")
             test_api(api,sql,account)
