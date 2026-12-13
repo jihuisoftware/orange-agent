@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange Personal Supply",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "Personal Worker status and admission control. Pairings are purpose-specific and valid for at most ten minutes."
   },
   "paths": {
@@ -685,6 +685,157 @@
           }
         }
       }
+    },
+    "/api/v1/auth/desktop-supply-statement": {
+      "get": {
+        "operationId": "beginSupplyStatementPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply-statement-pairing": {
+      "post": {
+        "operationId": "confirmSupplyStatementPairing",
+        "security": [
+          {
+            "SupplyStatementBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed oi1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyStatementConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyStatementApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectSupplyStatementPairing",
+        "security": [
+          {
+            "SupplyStatementBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/supply-statement": {
+      "get": {
+        "operationId": "readSupplyStatement",
+        "security": [
+          {
+            "SupplyStatementBearer": []
+          }
+        ],
+        "description": "Personal-only read through a separate OIDC pairing. Descending posting time, then opaque reference. No buyer, job, device or payment identifiers.",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "delivered",
+                "unsuccessful"
+              ],
+              "default": "all"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "description": "Exclusive reference belonging to this provider and selected category."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Account totals and personal statement entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyStatement"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid, expired or revoked approval"
+          },
+          "422": {
+            "description": "Invalid query or cursor"
+          },
+          "503": {
+            "description": "Snapshot unavailable. Discard stale results."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -712,6 +863,12 @@
         "scheme": "bearer",
         "bearerFormat": "ow1.<lowercase UUIDv4>.<64 lowercase hex>",
         "description": "supply:settings only. Generated and retained by the native client. No cookies or browser Origin."
+      },
+      "SupplyStatementBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "oh1.<lowercase UUIDv4>.<64 lowercase hex>",
+        "description": "supply:statement only. Generated and retained by the native client. No cookies or browser Origin."
       }
     },
     "schemas": {
@@ -1628,6 +1785,343 @@
             ]
           }
         }
+      },
+      "SupplyStatementConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:statement"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "SupplyStatementApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "supply:statement"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "StatementEntry": {
+        "type": "object",
+        "required": [
+          "reference",
+          "category",
+          "modality",
+          "state",
+          "recorded_unix",
+          "units",
+          "eligible_unix",
+          "released_unix"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "delivered",
+              "unsuccessful"
+            ]
+          },
+          "modality": {
+            "type": "string",
+            "enum": [
+              "text",
+              "transcription"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "review",
+              "available",
+              "failed",
+              "cancelled",
+              "zero",
+              "unconfirmed",
+              "reversed"
+            ]
+          },
+          "recorded_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$",
+            "description": "UTC Unix seconds, up to 253402300799."
+          },
+          "units": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "description": "Canonical nonnegative signed int64 development microcredits."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "eligible_unix": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,11}$",
+                "description": "UTC Unix seconds, up to 253402300799."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "released_unix": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,11}$",
+                "description": "UTC Unix seconds, up to 253402300799."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "description": "Reference is private to the original provider. A historical available row is a past posting, not a current wallet balance.",
+        "oneOf": [
+          {
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "review"
+                ]
+              },
+              "units": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              "eligible_unix": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,11}$",
+                "description": "UTC Unix seconds, up to 253402300799."
+              },
+              "released_unix": {
+                "type": "null"
+              },
+              "category": {
+                "const": "delivered"
+              }
+            }
+          },
+          {
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "available"
+                ]
+              },
+              "units": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
+              },
+              "eligible_unix": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,11}$",
+                "description": "UTC Unix seconds, up to 253402300799."
+              },
+              "released_unix": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,11}$",
+                "description": "UTC Unix seconds, up to 253402300799."
+              },
+              "category": {
+                "const": "delivered"
+              }
+            }
+          },
+          {
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              "units": {
+                "const": "0"
+              },
+              "eligible_unix": {
+                "type": "null"
+              },
+              "released_unix": {
+                "type": "null"
+              },
+              "category": {
+                "const": "unsuccessful"
+              }
+            }
+          },
+          {
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "zero"
+                ]
+              },
+              "units": {
+                "const": "0"
+              },
+              "eligible_unix": {
+                "type": "null"
+              },
+              "released_unix": {
+                "type": "null"
+              },
+              "category": {
+                "const": "delivered"
+              }
+            }
+          },
+          {
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unconfirmed",
+                  "reversed"
+                ]
+              },
+              "units": {
+                "type": "null"
+              },
+              "eligible_unix": {
+                "type": "null"
+              },
+              "released_unix": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      },
+      "SupplyStatement": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "owner_id",
+          "scope",
+          "category",
+          "withdrawable",
+          "available",
+          "reserved",
+          "pending",
+          "data",
+          "next_cursor"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
+          },
+          "scope": {
+            "const": "supply:statement"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "all",
+              "delivered",
+              "unsuccessful"
+            ]
+          },
+          "withdrawable": {
+            "const": false
+          },
+          "available": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 development microcredits."
+          },
+          "reserved": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 development microcredits."
+          },
+          "pending": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical nonnegative signed int64 development microcredits."
+          },
+          "data": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/StatementEntry"
+            }
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "description": "One account snapshot. Only available can be spent. Pending includes review. Balance buckets are independent of the filter and page."
       }
     }
   }

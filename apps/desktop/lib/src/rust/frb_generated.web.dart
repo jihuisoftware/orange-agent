@@ -317,6 +317,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> dco_decode_list_run_summary(dynamic raw);
 
   @protected
+  List<StatementEntry> dco_decode_list_statement_entry(dynamic raw);
+
+  @protected
   List<SupplyDevice> dco_decode_list_supply_device(dynamic raw);
 
   @protected
@@ -560,6 +563,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace dco_decode_schedule_workspace(dynamic raw);
 
   @protected
+  StatementEntry dco_decode_statement_entry(dynamic raw);
+
+  @protected
   SupplyAuthorization dco_decode_supply_authorization(dynamic raw);
 
   @protected
@@ -582,6 +588,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SupplySettings dco_decode_supply_settings(dynamic raw);
+
+  @protected
+  SupplyStatement dco_decode_supply_statement(dynamic raw);
 
   @protected
   SupplyWindowUpdate dco_decode_supply_window_update(dynamic raw);
@@ -993,6 +1002,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> sse_decode_list_run_summary(SseDeserializer deserializer);
 
   @protected
+  List<StatementEntry> sse_decode_list_statement_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SupplyDevice> sse_decode_list_supply_device(
     SseDeserializer deserializer,
   );
@@ -1298,6 +1312,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace sse_decode_schedule_workspace(SseDeserializer deserializer);
 
   @protected
+  StatementEntry sse_decode_statement_entry(SseDeserializer deserializer);
+
+  @protected
   SupplyAuthorization sse_decode_supply_authorization(
     SseDeserializer deserializer,
   );
@@ -1324,6 +1341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SupplySettings sse_decode_supply_settings(SseDeserializer deserializer);
+
+  @protected
+  SupplyStatement sse_decode_supply_statement(SseDeserializer deserializer);
 
   @protected
   SupplyWindowUpdate sse_decode_supply_window_update(
@@ -1843,6 +1863,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_statement_entry(
+    List<StatementEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_supply_device(
     List<SupplyDevice> self,
     SseSerializer serializer,
@@ -2239,6 +2265,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_statement_entry(
+    StatementEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_supply_authorization(
     SupplyAuthorization self,
     SseSerializer serializer,
@@ -2268,6 +2300,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_supply_settings(
     SupplySettings self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_supply_statement(
+    SupplyStatement self,
     SseSerializer serializer,
   );
 

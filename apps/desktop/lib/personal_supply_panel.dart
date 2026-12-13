@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'contribution_settings.dart';
 import 'local_worker_check.dart';
 import 'personal_identity.dart';
+import 'supply_statement_view.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -34,6 +35,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   JobLogin? _login;
   bool _linked = false;
   SupplyAuthorization _authority = SupplyAuthorization.read;
+  bool get _statement => _authority == SupplyAuthorization.statement;
   bool get _settings => _authority == SupplyAuthorization.settings;
   bool get _manage => _authority == SupplyAuthorization.manage;
   bool get _interrupt => _authority == SupplyAuthorization.interrupt;
@@ -45,11 +47,15 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   Timer? _expiry;
   Timer? _refresh;
   SupplyPage? _page;
+  SupplyStatement? _history;
+  String _category = 'all';
+  final _back = <String?>[];
   String? _after;
   String? _notice;
   ({SupplyDevice device, String action})? _intent;
   PersonalIdentity? _bound;
-  PersonalIdentity? get visibleIdentity => _page == null ? null : _bound;
+  PersonalIdentity? get visibleIdentity =>
+      _page == null && _history == null ? null : _bound;
 
   void showSupply() {
     if (!_expansion.isExpanded) _expansion.expand();
@@ -97,6 +103,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     _proof.clear();
     _certificate.clear();
     _page = null;
+    _history = null;
+    _back.clear();
+    _category = 'all';
     _intent = null;
     _after = null;
     _bound = null;
@@ -166,7 +175,12 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   void _expire(int seconds) {
     _expiry?.cancel();
     _expiry = Timer(Duration(seconds: seconds), () {
-      if (mounted) setState(() => _clear(notice: '设备授权已超时，请重新登录。'));
+      if (mounted) {
+        setState(
+          () =>
+              _clear(notice: _statement ? '账单授权已超时，请重新登录。' : '设备授权已超时，请重新登录。'),
+        );
+      }
     });
   }
 
@@ -192,6 +206,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         SupplyAuthorization.manage => 'desktop-supply-control',
         SupplyAuthorization.interrupt => 'desktop-supply-interrupt',
         SupplyAuthorization.settings => 'desktop-supply-settings',
+        SupplyAuthorization.statement => 'desktop-supply-statement',
       };
       final prefix =
           '${target.origin}/api/v1/auth/$route?grant=${login.pairingId}&verifier=';
@@ -247,9 +262,18 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       _expire(seconds);
       _linked = true;
       _busy = false;
-      await _read(null);
+      if (_statement) {
+        await _statementPage();
+      } else {
+        await _read(null);
+      }
     } catch (_) {
-      if (_current(ticket)) setState(() => _clear(notice: '未确认设备授权，请重新配对。'));
+      if (_current(ticket)) {
+        setState(
+          () =>
+              _clear(notice: _statement ? '未确认账单授权，请重新配对。' : '未确认设备授权，请重新配对。'),
+        );
+      }
     }
   }
 
@@ -261,7 +285,87 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         'JOB_LOGIN_EXPIRED',
       }.contains(error.code);
 
+  Future<void> _statementPage({
+    String? category,
+    bool previous = false,
+    bool next = false,
+    bool periodic = false,
+  }) async {
+    if (!_statement || !_linked || !_expanded || _busy) return;
+    if ((previous && _back.isEmpty) || (next && _history?.nextCursor == null)) {
+      return;
+    }
+    final old = _after;
+    final filter = category ?? _category;
+    final String? after = category != null
+        ? null
+        : next
+        ? _history!.nextCursor
+        : previous
+        ? _back.last
+        : _after;
+    final ticket = ++_generation;
+    _refresh?.cancel();
+    setState(() {
+      _busy = true;
+      _notice = null;
+      if (!periodic) _history = null;
+    });
+    try {
+      final page = await readSupplyStatement(
+        handle: widget.handle,
+        pairingHandle: _login!.pairingHandle,
+        category: filter,
+        after: after,
+      ).timeout(const Duration(seconds: 5));
+      if (!_current(ticket)) return;
+      final identity = (userId: page.userId, ownerId: page.ownerId);
+      if ((_bound != null && _bound != identity) ||
+          !canDisplayPersonalRead(
+            widget.otherIdentity,
+            page.userId,
+            page.ownerId,
+          )) {
+        setState(() => _clear(notice: accountConflict));
+        return;
+      }
+      if (page.category != filter ||
+          page.scope != 'supply:statement' ||
+          page.withdrawable) {
+        setState(() => _clear(notice: '账单授权范围或状态异常，请重新登录。'));
+        return;
+      }
+      setState(() {
+        if (category != null) _back.clear();
+        if (previous) _back.removeLast();
+        if (next) _back.add(old);
+        _after = after;
+        _category = filter;
+        _bound = identity;
+        _history = page;
+        _busy = false;
+      });
+      _refresh = Timer(const Duration(seconds: 5), () {
+        if (_current(ticket)) _statementPage(periodic: true);
+      });
+    } catch (error) {
+      if (!_current(ticket)) return;
+      setState(() {
+        if (_denied(error)) {
+          _clear(notice: '账单授权已失效，请重新登录。');
+        } else {
+          _history = null;
+          _after = null;
+          _back.clear();
+          _busy = false;
+          _notice = '无法核对账单，旧数据已清除。请刷新后重试。';
+        }
+      });
+    }
+  }
+
   Future<void> _read(String? after, {bool periodic = false}) async {
+    if (_statement) return;
     if (_busy || !_linked || !_expanded) return;
     final ticket = ++_generation;
     _refresh?.cancel();
@@ -295,6 +399,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         SupplyAuthorization.manage => 'supply:manage',
         SupplyAuthorization.interrupt => 'supply:interrupt',
         SupplyAuthorization.settings => 'supply:settings',
+        SupplyAuthorization.statement => 'supply:statement',
       };
       if (page.scope != requiredScope) {
         setState(() => _clear(notice: '授权范围变化，请重新登录。'));
@@ -549,7 +654,8 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           LocalWorkerCheck(key: ValueKey(widget.handle)),
         if (_endpoint case final endpoint?) ...[
           Text('供给服务 · ${endpoint.origin}'),
-          const Text('查看本人已登记的设备。接单通道就绪仅表示调度条件满足，模型、硬件和实际容量仍需单独核验。'),
+          if (!_statement || _login == null)
+            const Text('查看本人已登记的设备。接单通道就绪仅表示调度条件满足，模型、硬件和实际容量仍需单独核验。'),
           if (_login == null) ...[
             if (endpoint.allowLocalDevelopmentCertificate)
               TextField(
@@ -569,6 +675,14 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                       ? null
                       : () => _begin(SupplyAuthorization.read),
                   child: const Text('只读查看设备'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('statement-login'),
+                  onPressed: _busy
+                      ? null
+                      : () => _begin(SupplyAuthorization.statement),
+                  icon: const Icon(Icons.receipt_long_outlined),
+                  label: const Text('查看收益与失败任务'),
                 ),
                 OutlinedButton(
                   key: const ValueKey('supply-manage'),
@@ -596,7 +710,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           ] else if (!_linked) ...[
             SelectableText('配对编号 ${_login!.pairingId}'),
             Text(
-              _settings
+              _statement
+                  ? '请核对浏览器的配对编号。仅授权查看本人收益余额和任务明细，不能修改接单状态、下单或提现。'
+                  : _settings
                   ? '请核对浏览器中的编号和用途。此授权可修改接单时段与最低净价。放宽条件后可能接到新任务，仍需逐项确认。'
                   : _interrupt
                   ? '请在浏览器核对用途和编号。此授权允许查看设备、请求取消正在运行的任务并暂停接单，不能恢复接单。每次中断均须确认。'
@@ -613,7 +729,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
               enableSuggestions: false,
               enableIMEPersonalizedLearning: false,
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(labelText: '设备一次性配对码'),
+              decoration: InputDecoration(
+                labelText: _statement ? '账单一次性配对码' : '设备一次性配对码',
+              ),
             ),
             Wrap(
               spacing: 12,
@@ -623,7 +741,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                       ? null
                       : _confirm,
                   child: Text(
-                    _settings
+                    _statement
+                        ? '确认账单只读授权'
+                        : _settings
                         ? '确认供给设置授权'
                         : _interrupt
                         ? '确认中断授权'
@@ -634,10 +754,65 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                 ),
                 TextButton(
                   onPressed: () => setState(() => _clear()),
-                  child: const Text('取消设备配对'),
+                  child: Text(_statement ? '取消账单配对' : '取消设备配对'),
                 ),
               ],
             ),
+          ] else if (_statement) ...[
+            const Text('个人供给账单 · 只读授权'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final filter in const {
+                  'all': '全部明细',
+                  'delivered': '已交付',
+                  'unsuccessful': '失败与取消',
+                }.entries)
+                  ChoiceChip(
+                    label: Text(filter.value),
+                    selected: _category == filter.key,
+                    onSelected: _busy
+                        ? null
+                        : (_) => _statementPage(category: filter.key),
+                  ),
+              ],
+            ),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: _busy ? null : () => _statementPage(),
+                  child: const Text('刷新账单'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _clear(notice: '本机账单授权已清空。')),
+                  child: const Text('断开账单授权'),
+                ),
+              ],
+            ),
+            if (_history case final page?) ...[
+              SupplyStatementView(page: page),
+              Wrap(
+                spacing: 8,
+                children: [
+                  if (_back.isNotEmpty)
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _statementPage(previous: true),
+                      child: const Text('上一页明细'),
+                    ),
+                  if (page.nextCursor != null)
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _statementPage(next: true),
+                      child: const Text('下一页明细'),
+                    ),
+                ],
+              ),
+            ],
           ] else ...[
             Text(
               _settings
@@ -687,7 +862,8 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           ],
         ] else if (_expanded && _notice != null)
           TextButton(onPressed: _discover, child: const Text('重试核对供给服务')),
-        if (_busy && _page == null) const LinearProgressIndicator(),
+        if (_busy && _page == null && _history == null)
+          const LinearProgressIndicator(),
         if (_notice case final notice?) Text(notice),
         if (_page case final page?) ...[
           Text('设备归属账户 ${page.ownerId}'),

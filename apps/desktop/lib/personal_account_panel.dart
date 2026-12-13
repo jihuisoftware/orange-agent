@@ -14,8 +14,10 @@ class PersonalAccountPanel extends StatefulWidget {
     super.key,
     required this.handle,
     this.otherIdentity,
+    this.showStatement,
   });
   final VisibleIdentity? otherIdentity;
+  final VoidCallback? showStatement;
   final String handle;
   @override
   State<PersonalAccountPanel> createState() => PersonalAccountPanelState();
@@ -409,6 +411,15 @@ class PersonalAccountPanelState extends State<PersonalAccountPanel>
               '预留（微积分）　赠送 ${w.reservedGift} · 收益 ${w.reservedEarned} · 购买 ${w.reservedPurchased}',
             ),
             Text('待确认收益　${w.pendingEarned} 微积分'),
+          ],
+          if (_scope == 'earnings') ...[
+            const Text('历史入账金额可能已经使用或预留。待确认和待复核收益暂不可消费，微积分不可提现。'),
+            if (widget.showStatement != null)
+              TextButton.icon(
+                onPressed: widget.showStatement,
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('前往设备面板查看完整供给账单'),
+              ),
           ],
           if (_earnings case final income?) ...[
             const Text('算力提供者 · 只读收益'),

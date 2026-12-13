@@ -370,6 +370,7 @@ pub(crate) enum Purpose {
     Control,
     Interrupt,
     Settings,
+    Statement,
 }
 impl Purpose {
     pub(super) fn scope(self) -> &'static str {
@@ -379,6 +380,7 @@ impl Purpose {
             Self::Control => "supply:manage",
             Self::Interrupt => "supply:interrupt",
             Self::Settings => "supply:settings",
+            Self::Statement => "supply:statement",
         }
     }
     fn prefix(self) -> &'static str {
@@ -388,6 +390,7 @@ impl Purpose {
             Self::Control => "oc1.",
             Self::Interrupt => "oi1.",
             Self::Settings => "ow1.",
+            Self::Statement => "oh1.",
         }
     }
     fn route(self) -> &'static str {
@@ -397,6 +400,7 @@ impl Purpose {
             Self::Control => "supply-control",
             Self::Interrupt => "supply-interrupt",
             Self::Settings => "supply-settings",
+            Self::Statement => "supply-statement",
         }
     }
     fn slot(self, host: &mut super::Host) -> &mut Option<Pairing> {
@@ -650,7 +654,9 @@ pub(super) async fn supply_access(
             .as_ref()
             .filter(|p| p.active && p.reference == reference && p.purpose != Purpose::Job)
             .ok_or_else(changed)?;
-        if required.is_some_and(|expected| expected != p.purpose) {
+        if required.map_or(p.purpose == Purpose::Statement, |expected| {
+            expected != p.purpose
+        }) {
             return Err(failure("ACCOUNT_SCOPE_DENIED"));
         }
         Ok((p.client.clone(), p.header.clone(), p.purpose))

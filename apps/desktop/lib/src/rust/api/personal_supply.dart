@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'personal_jobs.dart';
 
 // These functions are ignored because they are not marked as `pub`: `purpose`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<JobLogin> beginSupplyLogin({
   required String handle,
@@ -99,7 +99,66 @@ Future<String> updateSupplyFloor({
   change: change,
 );
 
-enum SupplyAuthorization { read, manage, interrupt, settings }
+Future<SupplyStatement> readSupplyStatement({
+  required String handle,
+  required String pairingHandle,
+  required String category,
+  String? after,
+}) => RustLib.instance.api.crateApiPersonalSupplyReadSupplyStatement(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  category: category,
+  after: after,
+);
+
+class StatementEntry {
+  final String reference;
+  final String category;
+  final String modality;
+  final String state;
+  final String recordedUnix;
+  final String? units;
+  final String? eligibleUnix;
+  final String? releasedUnix;
+
+  const StatementEntry({
+    required this.reference,
+    required this.category,
+    required this.modality,
+    required this.state,
+    required this.recordedUnix,
+    this.units,
+    this.eligibleUnix,
+    this.releasedUnix,
+  });
+
+  @override
+  int get hashCode =>
+      reference.hashCode ^
+      category.hashCode ^
+      modality.hashCode ^
+      state.hashCode ^
+      recordedUnix.hashCode ^
+      units.hashCode ^
+      eligibleUnix.hashCode ^
+      releasedUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatementEntry &&
+          runtimeType == other.runtimeType &&
+          reference == other.reference &&
+          category == other.category &&
+          modality == other.modality &&
+          state == other.state &&
+          recordedUnix == other.recordedUnix &&
+          units == other.units &&
+          eligibleUnix == other.eligibleUnix &&
+          releasedUnix == other.releasedUnix;
+}
+
+enum SupplyAuthorization { read, manage, interrupt, settings, statement }
 
 class SupplyChange {
   final String nodeId;
@@ -420,6 +479,61 @@ class SupplySettings {
           startMinute == other.startMinute &&
           endMinute == other.endMinute &&
           revision == other.revision;
+}
+
+class SupplyStatement {
+  final String userId;
+  final String ownerId;
+  final String scope;
+  final String category;
+  final bool withdrawable;
+  final String available;
+  final String reserved;
+  final String pending;
+  final List<StatementEntry> data;
+  final String? nextCursor;
+
+  const SupplyStatement({
+    required this.userId,
+    required this.ownerId,
+    required this.scope,
+    required this.category,
+    required this.withdrawable,
+    required this.available,
+    required this.reserved,
+    required this.pending,
+    required this.data,
+    this.nextCursor,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      ownerId.hashCode ^
+      scope.hashCode ^
+      category.hashCode ^
+      withdrawable.hashCode ^
+      available.hashCode ^
+      reserved.hashCode ^
+      pending.hashCode ^
+      data.hashCode ^
+      nextCursor.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SupplyStatement &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          scope == other.scope &&
+          category == other.category &&
+          withdrawable == other.withdrawable &&
+          available == other.available &&
+          reserved == other.reserved &&
+          pending == other.pending &&
+          data == other.data &&
+          nextCursor == other.nextCursor;
 }
 
 class SupplyWindowUpdate {

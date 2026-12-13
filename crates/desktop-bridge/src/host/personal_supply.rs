@@ -381,3 +381,158 @@ async fn submit(
         .map_err(|_| unknown())?;
     Ok(receipt.revision)
 }
+
+use crate::api::personal_supply::{StatementEntry, SupplyStatement};
+
+fn valid_reference(value: &str) -> bool {
+    Uuid::parse_str(value).is_ok_and(|id| {
+        id.get_version_num() == 4
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.to_string() == value
+    })
+}
+fn statement_category(value: &str) -> bool {
+    matches!(value, "all" | "delivered" | "unsuccessful")
+}
+fn valid_timestamp(value: &str) -> Option<i64> {
+    revision(value, 1).filter(|v| *v <= 253402300799)
+}
+fn valid_entry(item: &StatementEntry) -> bool {
+    let Some(recorded) = valid_timestamp(&item.recorded_unix) else {
+        return false;
+    };
+    if !valid_reference(&item.reference)
+        || !matches!(item.modality.as_str(), "text" | "transcription")
+        || !matches!(item.category.as_str(), "delivered" | "unsuccessful")
+    {
+        return false;
+    }
+    let no_dates = item.eligible_unix.is_none() && item.released_unix.is_none();
+    match item.state.as_str() {
+        "pending" | "review" | "available" => {
+            item.category == "delivered"
+                && item.units.as_deref().and_then(|s| revision(s, 1)).is_some()
+                && item.eligible_unix.as_deref().and_then(valid_timestamp) == Some(recorded + 86400)
+                && (if item.state == "available" {
+                    item.released_unix
+                        .as_deref()
+                        .and_then(valid_timestamp)
+                        .is_some_and(|v| v >= recorded)
+                } else {
+                    item.released_unix.is_none()
+                })
+        }
+        "cancelled" | "failed" => {
+            item.category == "unsuccessful" && no_dates && item.units.as_deref() == Some("0")
+        }
+        "zero" => item.category == "delivered" && no_dates && item.units.as_deref() == Some("0"),
+        "unconfirmed" | "reversed" => item.units.is_none() && no_dates,
+        _ => false,
+    }
+}
+
+fn valid_statement(page: &SupplyStatement, category: &str, after: Option<&str>) -> bool {
+    let mut seen = HashSet::new();
+    id(&page.user_id)
+        && id(&page.owner_id)
+        && page.scope == Purpose::Statement.scope()
+        && page.category == category
+        && !page.withdrawable
+        && page.data.len() <= 16
+        && [&page.available, &page.pending, &page.reserved]
+            .iter()
+            .all(|s| revision(s, 0).is_some())
+        && page
+            .next_cursor
+            .as_ref()
+            .is_none_or(|c| page.data.len() == 16 && c == &page.data[15].reference)
+        && page.data.iter().all(|r| {
+            valid_entry(r)
+                && (category == "all" || category == r.category)
+                && Some(r.reference.as_str()) != after
+                && seen.insert(&r.reference)
+        })
+        && page
+            .data
+            .windows(2)
+            .all(|w| valid_timestamp(&w[0].recorded_unix) >= valid_timestamp(&w[1].recorded_unix))
+}
+
+pub(crate) async fn statement(
+    handle: &str,
+    reference: &str,
+    category: &str,
+    after: Option<&str>,
+) -> Result<SupplyStatement, BridgeError> {
+    if !statement_category(category) || after.is_some_and(|cursor| !valid_reference(cursor)) {
+        return Err(failure("ACCOUNT_CURSOR_INVALID"));
+    }
+    let _permit = READS
+        .try_acquire()
+        .map_err(|_| failure("ACCOUNT_READ_BUSY"))?;
+    let (client, auth, _) = supply_access(handle, reference, Some(Purpose::Statement)).await?;
+    let (mut url, _) = account::profile()?;
+    url.set_path("/api/v1/automation/supply-statement");
+    url.query_pairs_mut().append_pair("category", category);
+    if let Some(after) = after {
+        url.query_pairs_mut().append_pair("after", after);
+    }
+    let (page, _) = get::<SupplyStatement>(&client, url, &auth, false).await?;
+    if !valid_statement(&page, category, after) {
+        return Err(invalid());
+    }
+    supply_access(handle, reference, Some(Purpose::Statement)).await?;
+    Ok(page)
+}
+
+#[cfg(test)]
+mod statement_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn reject_widening_leaks_duplicates_and_unsafe_values() {
+        let reference = Uuid::new_v4().to_string();
+        let row = json!({"reference":reference,"category":"delivered","modality":"text","state":"pending",
+            "recorded_unix":"1700000000","units":"9007199254740993","eligible_unix":"1700086400","released_unix":null});
+        let page = json!({"user_id":"user","owner_id":"owner","category":"all","scope":"supply:statement","withdrawable":false,
+            "available":"0","pending":"9007199254740993","reserved":"0","next_cursor":null,"data":[row]});
+        let valid =
+            |p| serde_json::from_value(p).is_ok_and(|page| valid_statement(&page, "all", None));
+        assert!(valid(page.clone()));
+        for (key, v) in [
+            ("available", json!("01")),
+            ("pending", json!(1)),
+            ("reserved", json!("-1")),
+            ("category", json!("delivered")),
+            ("withdrawable", json!(true)),
+            ("scope", json!("supply:read")),
+            ("next_cursor", json!(reference)),
+            ("data", json!([row, row])),
+        ] {
+            let mut p = page.clone();
+            p[key] = v;
+            assert!(!valid(p));
+        }
+        for (key, v) in [
+            ("job_id", json!("hidden")),
+            ("eligible_unix", json!("1700000001")),
+            ("released_unix", json!("1700086400")),
+            ("units", json!("9223372036854775808")),
+            ("units", json!("0")),
+            ("category", json!("unsuccessful")),
+            ("state", json!("unknown")),
+        ] {
+            let mut p = page.clone();
+            p["data"][0][key] = v;
+            assert!(!valid(p));
+        }
+        let mut missing = page.clone();
+        missing["data"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("released_unix");
+        assert!(!valid(missing));
+        let typed = serde_json::from_value(page).unwrap();
+        assert!(!valid_statement(&typed, "all", Some(&reference)));
+    }
+}

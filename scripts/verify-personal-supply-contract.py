@@ -36,6 +36,15 @@ def main():
     control = {"SupplyControlBearer": []}
     interrupt = {"SupplyInterruptBearer": []}
     settings = {"SupplySettingsBearer": []}
+    statement = {"SupplyStatementBearer": []}
+    report=paths[base+"-statement"]
+    if set(report)!={"get"} or report["get"]["security"]!=[statement]:
+        raise ValueError("Unexpected provider statement authority")
+    fields=api["components"]["schemas"]["StatementEntry"]["properties"]
+    if set(fields)!={"reference","category","modality","state","recorded_unix","units","eligible_unix","released_unix"}:
+        raise ValueError("Unreviewed statement field")
+    if api["components"]["schemas"]["SupplyStatement"]["properties"]["withdrawable"]!={"const":False}:
+        raise ValueError("Unexpected withdrawal capability")
     if (paths[base]["get"]["security"] != [read, control, interrupt, settings]
             or paths[base + "/{node}/settings"]["put"]["security"] != [settings]
             or paths[base + "/{node}/rates"]["get"]["security"] != [settings]
@@ -44,7 +53,8 @@ def main():
     for route, purpose, authority in (("supply", "supply:read", read),
                                        ("supply-control", "supply:manage", control),
                                        ("supply-interrupt", "supply:interrupt", interrupt),
-                                       ("supply-settings", "supply:settings", settings)):
+                                       ("supply-settings", "supply:settings", settings),
+                                       ("supply-statement", "supply:statement", statement)):
         login = paths["/api/v1/auth/desktop-" + route]
         pairing = paths["/api/v1/automation/" + route + "-pairing"]
         if (set(login) != {"get"} or set(pairing) != {"post", "delete"}

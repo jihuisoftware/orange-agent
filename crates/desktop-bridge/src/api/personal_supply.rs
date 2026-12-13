@@ -45,6 +45,7 @@ pub enum SupplyAuthorization {
     Manage,
     Interrupt,
     Settings,
+    Statement,
 }
 fn purpose(authorization: SupplyAuthorization) -> Purpose {
     match authorization {
@@ -52,6 +53,7 @@ fn purpose(authorization: SupplyAuthorization) -> Purpose {
         SupplyAuthorization::Manage => Purpose::Control,
         SupplyAuthorization::Interrupt => Purpose::Interrupt,
         SupplyAuthorization::Settings => Purpose::Settings,
+        SupplyAuthorization::Statement => Purpose::Statement,
     }
 }
 
@@ -183,4 +185,43 @@ pub async fn update_supply_floor(
     change: SupplyFloorUpdate,
 ) -> Result<String, BridgeError> {
     personal_supply::floor(&handle, &pairing_handle, change).await
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatementEntry {
+    pub reference: String,
+    pub category: String,
+    pub modality: String,
+    pub state: String,
+    pub recorded_unix: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub units: Option<String>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub eligible_unix: Option<String>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub released_unix: Option<String>,
+}
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SupplyStatement {
+    pub user_id: String,
+    pub owner_id: String,
+    pub scope: String,
+    pub category: String,
+    pub withdrawable: bool,
+    pub available: String,
+    pub reserved: String,
+    pub pending: String,
+    pub data: Vec<StatementEntry>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub next_cursor: Option<String>,
+}
+pub async fn read_supply_statement(
+    handle: String,
+    pairing_handle: String,
+    category: String,
+    after: Option<String>,
+) -> Result<SupplyStatement, BridgeError> {
+    personal_supply::statement(&handle, &pairing_handle, &category, after.as_deref()).await
 }

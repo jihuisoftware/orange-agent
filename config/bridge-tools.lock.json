@@ -278,6 +278,7 @@
     },
     "personal_supply": {
       "classes": [
+        "StatementEntry",
         "SupplyChange",
         "SupplyDevice",
         "SupplyFloorUpdate",
@@ -285,6 +286,7 @@
         "SupplyRate",
         "SupplyRates",
         "SupplySettings",
+        "SupplyStatement",
         "SupplyWindowUpdate"
       ],
       "functions": [
@@ -294,6 +296,7 @@
         "disconnectSupplyLogin",
         "readPersonalSupply",
         "readSupplyRates",
+        "readSupplyStatement",
         "updateSupplyFloor",
         "updateSupplyWindow"
       ]

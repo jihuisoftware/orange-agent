@@ -30,6 +30,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
     children: [
       PersonalAccountPanel(
         key: _funds,
+        showStatement: showSupply,
         handle: widget.handle,
         otherIdentity: () =>
             _jobs.currentState?.visibleIdentity ??
