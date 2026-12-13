@@ -11,12 +11,19 @@ from urllib.parse import urlsplit,parse_qs
 from environment import APP,tool_environment
 
 
-def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False):
+def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None):
     env,tools=tool_environment()
     env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",CARGO_PROFILE_DEV_DEBUG="0",
                ORANGE_ORDER_BRIDGE=str(bridge.resolve(strict=True)))
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    env.pop("ORANGE_CANCEL_RUNNING",None)
     env.pop("ORANGE_READ_REPLY",None)
     scopes=["text:order","text:order"]
+    if cancel_hooks is not None:
+        assert not read_reply
+        env["ORANGE_CANCEL_RUNNING"]="1"
+        scopes=["text:order","text:cancel","text:order"]
     if read_reply:
         env["ORANGE_READ_REPLY"]="1"
         scopes.append("text:result")
@@ -45,7 +52,9 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False):
         try:
             end=time.monotonic()+300
             while child.poll() is None:
-                if (tmp/"url").is_file():
+                # A fast UI can announce the second pairing in the same tick
+                # as the submission. Hold that handoff until the Worker is live.
+                if (tmp/"url").is_file() and not (cancel_hooks and len(grants)==1 and facts is None):
                     assert len(grants)<len(scopes)
                     scope=scopes[len(grants)]
                     address=urlsplit((tmp/"url").read_text())
@@ -62,6 +71,9 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False):
                     proofs.append(proof)
                     assert sql(f"SELECT user_id,owner_id,desktop_scope FROM personal_job_pairings "
                                f"WHERE pairing_id='{grant}' AND NOT accepted")==f"{user}|{owner}|{scope}"
+                    if scope=="text:cancel":
+                        assert len(grants)==2 and facts is not None
+                        assert sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[0]}'")=="t"
                     signal("confirmation",dict(proof=proof,grant=grant))
                 if take("before-upload"):
                     assert sql("SELECT count(*) FROM artifacts")=="0"
@@ -73,17 +85,33 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False):
                     assert sql("SELECT count(*) FROM jobs")=="0"
                     assert sql(f"SELECT reserved_gift+reserved_earned+reserved_purchased FROM wallets WHERE owner_id='{owner}'")=="0"
                     maximum=int(sql(f"SELECT max_amount FROM quotes WHERE owner_id='{owner}'"))
-                    assert 180<maximum<=990
+                    assert 180<maximum<=(4990 if cancel_hooks else 990)
                     signal("terms",{"max":str(maximum),"purchased":str(maximum-180)})
                 if take("submitted"):
                     job=str(uuid.UUID(sql(f"SELECT job_id FROM jobs WHERE owner_id='{owner}'")))
                     facts=on_delivery(job,maximum)
+                    if cancel_hooks:
+                        continue
                     settled=dict(job=job,charge=facts["charged"])
                     if read_reply:
                         assert re.fullmatch(r"[0-9a-f]{64}",facts["reply_sha256"])
                         settled.update(commit=facts["commit"],digest=facts["reply_sha256"])
                     signal("settled",settled)
-                if facts and "session-ended" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[0]}'")=="t":
+                if cancel_hooks:
+                    if take("cancel-reviewed"):
+                        assert facts and len(grants)==2
+                        cancel_hooks[0](job,maximum)
+                        signal("confirm-allowed")
+                    if take("cancel-pending"):
+                        assert "confirm-allowed" in stages
+                        facts.update(cancel_hooks[1](job,maximum))
+                        signal("released")
+                    if "released" in stages and "session-ended" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[1]}'")=="t":
+                        signal("session-ended")
+                    if len(grants)==3 and "revoked" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[2]}'")=="t":
+                        assert sql("SELECT count(*) FROM personal_job_grants WHERE NOT revoked")=="0"
+                        signal("revoked")
+                if not cancel_hooks and facts and "session-ended" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[0]}'")=="t":
                     signal("session-ended")
                 if take("withdraw"):
                     assert len(grants)==len(scopes) and facts
@@ -100,12 +128,16 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False):
             print(re.sub(r"o[a-z]1\.[a-f0-9.-]+","[redacted]",text),flush=True)
             assert child.returncode==0 and "+1: All tests passed!" in text, stages
             expected=["confirmation","no-upload","terms","settled","session-ended","confirmation"]
+            if cancel_hooks:
+                expected=["confirmation","no-upload","terms","confirmation","confirm-allowed","released","session-ended","confirmation"]
+                assert "VERIFIED running to cancelling to cancelled after cleanup and original order recovery" in text
             if read_reply:
                 expected.append("confirmation")
                 assert "VERIFIED exact committed text and revoked view" in text
             assert stages==expected+["revoked"]
             for file in (tmp/"host").rglob("*.sqlite*"):
                 data=file.read_bytes()
+                assert b"oz1." not in data and b"Count from 1 to 10000" not in data
                 assert b"oy1." not in data and b"ot1." not in data and b"Say a short greeting." not in data
                 assert all(p.encode() not in data for p in proofs)
             return facts

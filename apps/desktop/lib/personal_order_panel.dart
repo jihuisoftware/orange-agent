@@ -8,9 +8,12 @@ import 'personal_identity.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
+import 'src/rust/api/personal_cancel.dart';
 import 'src/rust/api/personal_jobs.dart' show JobLogin;
 import 'src/rust/api/personal_order.dart';
 import 'src/rust/api/personal_result.dart';
+
+enum _Mode { order, answer, cancellation }
 
 class PersonalOrderPanel extends StatefulWidget {
   const PersonalOrderPanel({
@@ -52,14 +55,18 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   OrderDraft? _draft;
   OrderQuote? _quote;
   OrderReceipt? _receipt;
-  TextResultKey? _resultKey;
+  TextResultKey? _selected;
+  _Mode _mode = _Mode.order;
+  CancellationReview? _cancellation;
+  bool _cancelSent = false;
+  bool _cancelInFlight = false;
   TextAnswer? _answer;
   Timer? _visibilityDeadline;
   Timer? _expiry, _countdown, _refresh;
   int _seconds = 0;
   String get _ref => _login!.pairingHandle;
-  PersonalIdentity? get visibleIdentity => _resultKey != null
-      ? (userId: _resultKey!.userId, ownerId: _resultKey!.ownerId)
+  PersonalIdentity? get visibleIdentity => _selected != null
+      ? (userId: _selected!.userId, ownerId: _selected!.ownerId)
       : _page == null
       ? null
       : (userId: _page!.userId, ownerId: _page!.ownerId);
@@ -130,13 +137,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     String handle,
     JobLogin login,
     int epoch,
-    bool reading,
+    _Mode mode,
   ) async {
     try {
-      await (reading ? disconnectResultLogin : disconnectOrderLogin)(
-        handle: handle,
-        pairingHandle: login.pairingHandle,
-      );
+      final disconnect = switch (mode) {
+        _Mode.order => disconnectOrderLogin,
+        _Mode.answer => disconnectResultLogin,
+        _Mode.cancellation => disconnectCancellationLogin,
+      };
+      await disconnect(handle: handle, pairingHandle: login.pairingHandle);
     } catch (_) {
       if (_current(epoch)) {
         setState(() => _notice = '${_notice ?? ""} 本机已断开，服务端撤销尚未确认。');
@@ -151,10 +160,17 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _refresh?.cancel();
     _notice = _sending ? '提交结果待核对。请重新登录后查询原调用编号。' : message;
     final login = _login;
-    final reading = _resultKey != null;
+    final mode = _mode;
+    if (_cancelInFlight) {
+      _notice = '取消结果尚未确认。请只读查询原订单，不要重复提交。';
+    }
+    _mode = _Mode.order;
+    _cancelInFlight = false;
+    _cancelSent = false;
+    _cancellation = null;
     _visibilityDeadline?.cancel();
     _answer = null;
-    _resultKey = null;
+    _selected = null;
     _login = null;
     _linked = false;
     _manual = false;
@@ -176,7 +192,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _quote = null;
     _receipt = null;
     if (login != null) {
-      unawaited(_retire(oldHandle ?? widget.handle, login, _epoch, reading));
+      unawaited(_retire(oldHandle ?? widget.handle, login, _epoch, mode));
     }
   }
 
@@ -186,7 +202,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       if (mounted) {
         setState(
           () => _reset(
-            message: _resultKey == null ? '下单授权已到期，请重新登录。' : '回复授权已到期，已清除正文。',
+            message: _mode == _Mode.cancellation
+                ? '取消授权已到期，请只读查询原订单。'
+                : _selected == null
+                ? '下单授权已到期，请重新登录。'
+                : '回复授权已到期，已清除正文。',
           ),
         );
       }
@@ -208,15 +228,24 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     final epoch = ++_epoch;
     final handle = widget.handle;
     final origin = _endpoint!.origin;
-    final reading = _resultKey != null;
-    final purpose = reading ? 'text-result' : 'text-order';
+    final mode = _mode;
+    final purpose = switch (mode) {
+      _Mode.order => 'text-order',
+      _Mode.answer => 'text-result',
+      _Mode.cancellation => 'text-cancel',
+    };
+    final begin = switch (mode) {
+      _Mode.order => beginOrderLogin,
+      _Mode.answer => beginResultLogin,
+      _Mode.cancellation => beginCancellationLogin,
+    };
     final pem = _pem.text.trim();
     setState(() {
       _busy = true;
       _notice = null;
     });
     try {
-      final login = await (reading ? beginResultLogin : beginOrderLogin)(
+      final login = await begin(
         handle: handle,
         localCertificatePem: pem.isEmpty ? null : pem,
       );
@@ -229,7 +258,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           !login.loginUrl.startsWith(prefix) ||
           !RegExp(r'^[a-f0-9]{64}$')
               .hasMatch(login.loginUrl.substring(prefix.length))) {
-        await _retire(handle, login, epoch, reading);
+        await _retire(handle, login, epoch, mode);
         throw StateError('Invalid login destination');
       }
       setState(() {
@@ -246,7 +275,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       if (_current(epoch) && _login == null) {
         setState(
           () => _reset(
-            message: reading ? '无法开始回复授权，请核对服务和证书。' : '无法开始下单授权，请核对服务和证书。',
+            message: switch (mode) {
+              _Mode.cancellation => '无法开始取消授权，请核对服务和证书。',
+              _Mode.answer => '无法开始回复授权，请核对服务和证书。',
+              _Mode.order => '无法开始下单授权，请核对服务和证书。',
+            },
           ),
         );
       }
@@ -287,17 +320,24 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _notice = null;
     });
     try {
-      final seconds =
-          await (_resultKey == null ? confirmOrderLogin : confirmResultLogin)(
-            handle: widget.handle,
-            pairingHandle: _ref,
-            proof: proof,
-          );
+      final confirm = switch (_mode) {
+        _Mode.order => confirmOrderLogin,
+        _Mode.answer => confirmResultLogin,
+        _Mode.cancellation => confirmCancellationLogin,
+      };
+      final seconds = await confirm(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        proof: proof,
+      );
       if (!_current(epoch)) return;
       if (seconds <= 0 || seconds > 600) throw StateError('Invalid session');
       _linked = true;
       _expire(seconds);
-      if (_resultKey case final key?) {
+      if (_mode == _Mode.cancellation) {
+        _busy = false;
+        await _checkCancellation();
+      } else if (_selected case final key?) {
         await _readAnswer(key, epoch);
       } else {
         await _load();
@@ -306,16 +346,21 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       if (_current(epoch)) {
         setState(
           () => _reset(
-            message: _resultKey == null ? '下单配对未确认，请重新登录。' : '回复配对未确认，未读取正文。',
+            message: _mode == _Mode.cancellation
+                ? '取消配对未确认，未发送取消请求。'
+                : _selected == null
+                ? '下单配对未确认，请重新登录。'
+                : '回复配对未确认，未读取正文。',
           ),
         );
       }
     }
   }
 
-  void _selectAnswer(OrderReceipt receipt) {
+  void _select(OrderReceipt receipt, _Mode mode) {
     if (_busy ||
-        receipt.execution != 'succeeded' ||
+        (mode == _Mode.answer && receipt.execution != 'succeeded') ||
+        (mode == _Mode.cancellation && !_canCancel(receipt)) ||
         _receipt != receipt ||
         !_compatible()) {
       return;
@@ -328,12 +373,146 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     );
     setState(() {
       _reset();
-      _resultKey = key;
+      _selected = key;
+      _mode = mode;
     });
   }
 
+  bool _canCancel(OrderReceipt r) =>
+      r.settlement == 'pending' &&
+      (r.execution == 'queued' || r.execution == 'running');
+
+  Future<void> _checkCancellation({String? confirmation}) async {
+    final key = _selected;
+    if (_mode != _Mode.cancellation || key == null || !_linked || _busy) return;
+    if (confirmation != null &&
+        (_cancelSent ||
+            confirmation != _cancellation?.confirmation ||
+            !_canCancel(_cancellation!.receipt))) {
+      return;
+    }
+    bool permitted() =>
+        canDisplayPersonalRead(widget.otherIdentity, key.userId, key.ownerId);
+    if (!permitted()) {
+      setState(() => _reset(message: accountConflict));
+      return;
+    }
+    _refresh?.cancel();
+    final epoch = ++_epoch;
+    final writing = confirmation != null;
+    setState(() {
+      _busy = true;
+      _notice = null;
+      _cancelInFlight = writing;
+      _cancelSent |= writing;
+      if (writing) _cancellation = null;
+    });
+    try {
+      final value = writing
+          ? await requestTextCancellation(
+              handle: widget.handle,
+              pairingHandle: _ref,
+              confirmation: confirmation,
+              confirmed: true,
+            )
+          : await reviewTextCancellation(
+              handle: widget.handle,
+              pairingHandle: _ref,
+              key: key,
+            );
+      if (!_current(epoch)) return;
+      if (!permitted() ||
+          value.receipt.jobId != key.jobId ||
+          value.receipt.invocationId != key.invocationId) {
+        setState(() => _reset(message: accountConflict));
+        return;
+      }
+      setState(() {
+        _cancelInFlight = false;
+        _busy = false;
+        _cancellation = value;
+      });
+      final pending = value.receipt.settlement == 'pending';
+      _refresh = Timer(
+        Duration(
+          seconds:
+              pending &&
+                  (_cancelSent || value.receipt.execution == 'cancelling')
+              ? 3
+              : 10,
+        ),
+        () {
+          if (_current(epoch)) unawaited(_checkCancellation());
+        },
+      );
+    } catch (e) {
+      if (!_current(epoch)) return;
+      final code = e is BridgeError ? e.code : '';
+      _cancelInFlight = false;
+      if (_denied(e) ||
+          code == 'CANCEL_SESSION_CHANGED' ||
+          code == 'CANCEL_UNKNOWN_ORDER' ||
+          code == 'CANCEL_NOT_VISIBLE') {
+        setState(
+          () => _reset(
+            message: writing ? '无法确认取消结果，请只读查询原订单。' : '当前授权或订单已不可用，请重新核对。',
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _cancellation = null;
+        _notice = switch (code) {
+          'CANCEL_STALE' => '任务状态已变化。请查询最新状态，如仍需取消，请重新授权。',
+          'CANCEL_RESPONSE_INVALID' => '无法验证作业状态，已清空回执。请只读查询原订单。',
+          _ =>
+            _cancelSent ? '取消结果尚未确认。请只读核对原任务，不会自动重发。' : '无法读取任务状态，请检查连接后重新查询。',
+        };
+      });
+    }
+  }
+
+  Widget _cancelPanel() {
+    final review = _cancellation;
+    final receipt = review?.receipt;
+    return _block('核对取消请求', [
+      if (review != null && receipt != null) ...[
+        SelectableText('调用编号 ${receipt.invocationId} · 状态版本 ${review.version}'),
+        _stateLine(receipt),
+        if (receipt.execution == 'cancelling')
+          const Text('正在取消，等待执行设备完成清理。冻结额尚未确认释放。')
+        else if (_canCancel(receipt) &&
+            !_cancelSent &&
+            review.confirmation != null) ...[
+          const Text('确认后将请求停止此作业。若回复已交付，仍按实际用量结算。'),
+          FilledButton.icon(
+            key: const ValueKey('order-cancel-confirm'),
+            onPressed: _busy
+                ? null
+                : () => _checkCancellation(confirmation: review.confirmation),
+            icon: const Icon(Icons.stop_circle_outlined),
+            label: const Text('确认取消此任务'),
+          ),
+        ] else if (_canCancel(receipt) && _cancelSent)
+          const Text('作业仍在进行。如需再次请求取消，请重新授权并核对状态。')
+        else if (receipt.execution == 'succeeded')
+          const Text('任务已完成，保留原回复和结算记录。')
+        else if (receipt.execution == 'cancelled' &&
+            receipt.settlement == 'settled' &&
+            receipt.charge == '0')
+          const Text('取消已确认，未扣费。'),
+      ],
+      TextButton(
+        key: const ValueKey('order-cancel-read'),
+        onPressed: _busy ? null : () => _checkCancellation(),
+        child: const Text('只读核对原任务'),
+      ),
+    ]);
+  }
+
   Future<void> _readAnswer(TextResultKey key, int epoch) async {
-    if (!_current(epoch) || !_linked || _resultKey != key) return;
+    if (!_current(epoch) || !_linked || _selected != key) return;
     bool permitted() =>
         canDisplayPersonalRead(widget.otherIdentity, key.userId, key.ownerId);
     if (!permitted()) {
@@ -389,7 +568,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     bool next = false,
     String? message,
   }) async {
-    if (!_linked || _resultKey != null) return;
+    if (!_linked || _selected != null) return;
     final epoch = ++_epoch;
     final old = _after;
     var loaded = false;
@@ -456,7 +635,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   void _poll() {
     _refresh?.cancel();
     _refresh = Timer(const Duration(seconds: 10), () async {
-      if (!_linked || !mounted || _resultKey != null) return;
+      if (!_linked || !mounted || _selected != null) return;
       if (_busy) {
         _poll();
         return;
@@ -473,6 +652,22 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             !_compatible()) {
           setState(() => _reset(message: accountConflict));
           return;
+        }
+        final prior = _receipt;
+        if (prior != null && prior.settlement == 'pending' && _draft == null) {
+          final next = await recoverTextOrder(
+            handle: widget.handle,
+            pairingHandle: _ref,
+            invocationId: prior.invocationId,
+          );
+          if (!_current(epoch)) return;
+          if (!_compatible() ||
+              next.jobId != prior.jobId ||
+              next.invocationId != prior.invocationId) {
+            setState(() => _reset(message: accountConflict));
+            return;
+          }
+          setState(() => _receipt = next);
         }
       } catch (_) {
         if (_current(epoch)) {
@@ -903,7 +1098,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       ],
     ),
   ], emphasis: true);
-  Widget _result(OrderReceipt r) {
+  Widget _stateLine(OrderReceipt r) {
     const states = {
       'queued': '排队中',
       'running': '推理中',
@@ -913,11 +1108,25 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       'succeeded': '成功',
     };
     const settlements = {'pending': '未结算', 'settled': '已结算', 'reversed': '已冲正'};
+    return Text(
+      '${states[r.execution] ?? "未知状态"} · ${settlements[r.settlement] ?? "待核对"} · 预留 ${r.reserved} · 实际费用 ${r.charge ?? "待确认"}',
+    );
+  }
+
+  Widget _result(OrderReceipt r) {
     return _block('服务端订单回执', [
       SelectableText('作业编号 ${r.jobId}\n调用编号 ${r.invocationId}'),
-      Text(
-        '${states[r.execution] ?? "未知状态"} · ${settlements[r.settlement] ?? "待核对"} · 预留 ${r.reserved} · 实际费用 ${r.charge ?? "待确认"}',
-      ),
+      _stateLine(r),
+      if (r.execution == 'cancelling') const Text('等待执行设备清理和结算，状态会自动更新。'),
+      if (_canCancel(r) && _draft == null) ...[
+        const Text('切换到取消授权将断开下单会话并清空草稿。核对最新状态后，需再次确认才会取消。'),
+        OutlinedButton.icon(
+          key: const ValueKey('order-cancel-review'),
+          onPressed: _busy ? null : () => _select(r, _Mode.cancellation),
+          icon: const Icon(Icons.cancel_outlined),
+          label: const Text('核对并取消任务'),
+        ),
+      ],
       TextButton(
         onPressed: _busy ? null : () => _recover(r.invocationId),
         child: const Text('查询最新状态'),
@@ -926,7 +1135,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         const Text('切换到只读模式会断开下单授权并清空未提交的草稿。'),
         OutlinedButton.icon(
           key: const ValueKey('order-view-answer'),
-          onPressed: _busy ? null : () => _selectAnswer(r),
+          onPressed: _busy ? null : () => _select(r, _Mode.answer),
           icon: const Icon(Icons.article_outlined),
           label: const Text('切换到只读模式查看回复'),
         ),
@@ -953,8 +1162,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       children: [
         if (_endpoint case final endpoint?) ...[
           Text('个人推理服务 · ${endpoint.origin}'),
-          if (_resultKey case final key?) ...[
+          if (_selected case final key?) ...[
             SelectableText('个人账户 ${key.ownerId} · 作业 ${key.jobId}'),
+            if (_mode == _Mode.cancellation && _linked) _cancelPanel(),
             if (_answer case final answer?)
               _block('模型回复', [
                 SelectableText(
@@ -967,7 +1177,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           ],
           if (_login == null) ...[
             Text(
-              _resultKey == null
+              _mode == _Mode.cancellation
+                  ? '请用原账户单独授权。配对后仅显示任务信息，确认前不会取消。'
+                  : _selected == null
                   ? '下单需单独授权。配对后可查看预算、上传文本询价并提交个人订单，授权最长十分钟。'
                   : '回复需独立只读配对。请登录原账户，核对编号后读取。不会重新下单。',
             ),
@@ -984,7 +1196,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             FilledButton(
               key: const ValueKey('order-login'),
               onPressed: _busy ? null : _begin,
-              child: Text(_resultKey == null ? '登录并授权个人下单' : '登录并授权读取回复'),
+              child: Text(
+                _mode == _Mode.cancellation
+                    ? '登录并授权取消任务'
+                    : _selected == null
+                    ? '登录并授权个人下单'
+                    : '登录并授权读取回复',
+              ),
             ),
           ] else if (!_linked) ...[
             SelectableText('在系统浏览器内核对配对编号 ${_login!.pairingId}'),
@@ -1001,14 +1219,26 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             FilledButton(
               key: const ValueKey('order-confirm-login'),
               onPressed: _busy ? null : _confirm,
-              child: Text(_resultKey == null ? '完成下单配对' : '确认配对并读取回复'),
+              child: Text(
+                _mode == _Mode.cancellation
+                    ? '完成配对并核对状态'
+                    : _selected == null
+                    ? '完成下单配对'
+                    : '确认配对并读取回复',
+              ),
             ),
           ],
-          if (_login != null || _resultKey != null)
+          if (_login != null || _selected != null)
             TextButton(
               key: const ValueKey('order-disconnect'),
               onPressed: () => setState(() => _reset()),
-              child: Text(_resultKey == null ? '断开下单授权' : '关闭回复并断开只读授权'),
+              child: Text(
+                _mode == _Mode.cancellation
+                    ? '退出取消流程并断开授权'
+                    : _selected == null
+                    ? '断开下单授权'
+                    : '关闭回复并断开只读授权',
+              ),
             ),
         ],
         if (_busy) const LinearProgressIndicator(),

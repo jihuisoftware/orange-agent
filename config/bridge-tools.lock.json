@@ -368,6 +368,18 @@
         "disconnectResultLogin",
         "readTextAnswer"
       ]
+    },
+    "personal_cancel": {
+      "classes": [
+        "CancellationReview"
+      ],
+      "functions": [
+        "beginCancellationLogin",
+        "confirmCancellationLogin",
+        "disconnectCancellationLogin",
+        "reviewTextCancellation",
+        "requestTextCancellation"
+      ]
     }
   }
 }

@@ -8,13 +8,120 @@ import 'package:orange_desktop/personal_order_panel.dart';
 import 'package:orange_desktop/src/rust/api/account.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' show BridgeError;
 import 'package:orange_desktop/src/rust/api/personal_jobs.dart';
+import 'package:orange_desktop/src/rust/api/personal_cancel.dart';
 import 'package:orange_desktop/src/rust/api/personal_order.dart';
 import 'package:orange_desktop/src/rust/api/personal_result.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 class Orders implements RustLibApi {
   PersonalIdentity? other;
-  bool completed = false;
+  bool completed = false, queued = false;
+  int cancelLogins = 0, cancelReads = 0, cancelPosts = 0, cancelEnded = 0;
+  String? cancelFailure;
+  String phase = 'queued';
+  Completer<CancellationReview>? delayed;
+  CancellationReview review() {
+    final terminal = phase == 'cancelled' || phase == 'succeeded';
+    return CancellationReview(
+      receipt: OrderReceipt(
+        invocationId: 'original',
+        jobId: 'job-1',
+        reserved: '260',
+        execution: phase,
+        settlement: terminal ? 'settled' : 'pending',
+        charge: phase == 'cancelled'
+            ? '0'
+            : phase == 'succeeded'
+            ? '122'
+            : null,
+      ),
+      version: '7',
+      confirmation: phase == 'queued' || phase == 'running'
+          ? 'review-ticket'
+          : null,
+    );
+  }
+
+  @override
+  Future<JobLogin> crateApiPersonalCancelBeginCancellationLogin({
+    required String handle,
+    String? localCertificatePem,
+  }) async {
+    expect(retired, 1);
+    cancelLogins++;
+    const id = '330f77eb-59f1-4fb8-a5fc-21627d1c87fc';
+    return JobLogin(
+      pairingId: id,
+      pairingHandle: 'cancel-only',
+      loginUrl:
+          'https://personal.invalid/api/v1/auth/desktop-text-cancel?grant=$id&verifier=${"a" * 64}',
+    );
+  }
+
+  @override
+  Future<int> crateApiPersonalCancelConfirmCancellationLogin({
+    required String handle,
+    required String pairingHandle,
+    required String proof,
+  }) async {
+    expect(pairingHandle, 'cancel-only');
+    expect(proof, 'd' * 32);
+    return 600;
+  }
+
+  @override
+  Future<void> crateApiPersonalCancelDisconnectCancellationLogin({
+    required String handle,
+    required String pairingHandle,
+  }) async {
+    expect(pairingHandle, 'cancel-only');
+    cancelEnded++;
+  }
+
+  @override
+  Future<CancellationReview> crateApiPersonalCancelReviewTextCancellation({
+    required String handle,
+    required String pairingHandle,
+    required TextResultKey key,
+  }) async {
+    expect(
+      key,
+      const TextResultKey(
+        userId: 'alice',
+        ownerId: 'personal',
+        invocationId: 'original',
+        jobId: 'job-1',
+      ),
+    );
+    expect(pairingHandle, 'cancel-only');
+    cancelReads++;
+    if (revoked) {
+      throw const BridgeError(code: 'ACCOUNT_KEY_INACTIVE', correlationId: 'r');
+    }
+    return review();
+  }
+
+  @override
+  Future<CancellationReview> crateApiPersonalCancelRequestTextCancellation({
+    required String handle,
+    required String pairingHandle,
+    required String confirmation,
+    required bool confirmed,
+  }) async {
+    expect(confirmed, isTrue);
+    expect(confirmation, 'review-ticket');
+    expect(pairingHandle, 'cancel-only');
+    cancelPosts++;
+    if (cancelFailure != null) {
+      throw BridgeError(code: cancelFailure!, correlationId: 'r');
+    }
+    if (delayed != null) {
+      return delayed!.future;
+    }
+    phase = 'cancelling';
+    return review();
+  }
+
   int answerLogins = 0, answerReads = 0, answerRetired = 0;
   Completer<TextAnswer>? slowAnswer;
   static const answer = TextAnswer(
@@ -144,7 +251,7 @@ class Orders implements RustLibApi {
       ownerId: 'personal',
       budgets: const [OrderBudget(id: 'b', label: '工作', remaining: '500')],
       recent: [
-        if (submits > 0 || completed)
+        if (submits > 0 || completed || queued)
           const OrderReference(invocationId: 'original'),
       ],
     );
@@ -264,11 +371,13 @@ void main() {
   Future<Orders> start(
     WidgetTester t, {
     bool completed = false,
+    bool queued = false,
     bool wrong = false,
     bool conflict = false,
   }) async {
     final api = Orders()
       ..wrongOrigin = wrong
+      ..queued = queued
       ..completed = completed;
     if (conflict) api.other = (userId: 'bob', ownerId: 'personal');
     RustLib.initMock(api: api);
@@ -281,7 +390,9 @@ void main() {
       expect(
         call.arguments,
         contains(
-          api.answerLogins == 0
+          api.cancelLogins > 0
+              ? 'desktop-text-cancel?'
+              : api.answerLogins == 0
               ? 'desktop-text-order?'
               : 'desktop-text-result?',
         ),
@@ -503,4 +614,145 @@ void main() {
     expect(api.answerRetired, 1);
     await finish(t);
   });
+
+  Future<Orders> cancellation(WidgetTester t) async {
+    final api = await start(t, queued: true);
+    await tap(t, key('read-original'));
+    await t.pumpAndSettle();
+    await tap(t, key('cancel-review'));
+    await t.pumpAndSettle();
+    expect(api.retired, 1);
+    expect(api.cancelPosts, 0);
+    await tap(t, key('login'));
+    await t.pumpAndSettle();
+    expect(api.cancelLogins, 1);
+    expect(api.cancelReads, 0);
+    await t.enterText(key('proof'), 'd' * 32);
+    await tap(t, key('confirm-login'));
+    await t.pumpAndSettle();
+    expect(api.cancelReads, 1);
+    expect(api.cancelPosts, 0);
+    expect(key('cancel-confirm'), findsOneWidget);
+    return api;
+  }
+
+  testWidgets(
+    'cancel only after explicit consent and wait for real terminal status',
+    (t) async {
+      final api = await cancellation(t);
+      await tap(t, key('cancel-confirm'));
+      await t.pumpAndSettle();
+      expect(api.cancelPosts, 1);
+      expect(key('cancel-confirm'), findsNothing);
+      expect(find.textContaining('等待执行设备完成清理'), findsOneWidget);
+      expect(find.textContaining('取消已确认'), findsNothing);
+      api.phase = 'cancelled';
+      await t.pump(const Duration(seconds: 3));
+      await t.pump();
+      expect(find.text('取消已确认，未扣费。'), findsOneWidget);
+      expect(api.cancelReads, 2);
+      expect(api.cancelPosts, 1);
+      expect(api.submits, 0);
+      await finish(t);
+      expect(api.cancelEnded, 1);
+    },
+  );
+
+  testWidgets(
+    'pending order status is refreshed by GET and stops when settled',
+    (t) async {
+      final api = await start(t, queued: true);
+      await tap(t, key('read-original'));
+      await t.pumpAndSettle();
+      expect(key('cancel-review'), findsOneWidget);
+      api.completed = true;
+      await t.pump(const Duration(seconds: 11));
+      await t.pump();
+      expect(key('view-answer'), findsOneWidget);
+      expect(key('cancel-review'), findsNothing);
+      await t.pump(const Duration(seconds: 11));
+      expect(api.reads, 2);
+      expect(api.cancelPosts, 0);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+
+  testWidgets(
+    'uncertain cancellation reconciles without replay and preserves late delivery',
+    (t) async {
+      final api = await cancellation(t)
+        ..cancelFailure = 'CANCEL_UNCONFIRMED';
+      await tap(t, key('cancel-confirm'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('不会自动重发'), findsOneWidget);
+      expect(key('cancel-confirm'), findsNothing);
+      await tap(t, key('cancel-read'));
+      await t.pumpAndSettle();
+      expect(key('cancel-confirm'), findsNothing);
+      api.phase = 'succeeded';
+      await t.pump(const Duration(seconds: 4));
+      await t.pump();
+      expect(find.textContaining('实际费用 122'), findsOneWidget);
+      expect(find.textContaining('保留原回复'), findsOneWidget);
+      expect(api.cancelPosts, 1);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+
+  testWidgets('stale or revoked consent cannot be replayed', (t) async {
+    final api = await cancellation(t)
+      ..cancelFailure = 'CANCEL_STALE';
+    await tap(t, key('cancel-confirm'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('任务状态已变化'), findsOneWidget);
+    api.revoked = true;
+    await tap(t, key('cancel-read'));
+    await t.pumpAndSettle();
+    expect(key('cancel-confirm'), findsNothing);
+    expect(find.text('核对取消请求'), findsNothing);
+    expect(api.cancelPosts, 1);
+    expect(api.cancelEnded, 1);
+    await finish(t);
+  });
+
+  testWidgets(
+    'double click and backgrounding do not create a second cancellation',
+    (t) async {
+      final api = await cancellation(t)
+        ..delayed = Completer<CancellationReview>();
+      await t.ensureVisible(key('cancel-confirm'));
+      await t.pumpAndSettle();
+      await t.tap(key('cancel-confirm'));
+      await t.tap(key('cancel-confirm'));
+      await t.pump();
+      expect(api.cancelPosts, 1);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      api.phase = 'cancelled';
+      api.delayed!.complete(api.review());
+      await t.pump();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      expect(api.cancelEnded, 1);
+      expect(find.textContaining('取消结果尚未确认'), findsOneWidget);
+      expect(find.textContaining('取消已确认'), findsNothing);
+      await finish(t);
+    },
+  );
+
+  testWidgets(
+    'conflicting visible account blocks cancellation before sending',
+    (t) async {
+      final api = await cancellation(t)
+        ..other = (userId: 'other', ownerId: 'other');
+      await tap(t, key('cancel-confirm'));
+      await t.pumpAndSettle();
+      expect(api.cancelPosts, 0);
+      expect(api.cancelEnded, 1);
+      expect(find.text(accountConflict), findsOneWidget);
+      await finish(t);
+    },
+  );
 }

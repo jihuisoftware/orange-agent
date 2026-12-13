@@ -190,6 +190,16 @@ fn bookmark_scope(service: &str, user: &str, owner: &str) -> String {
     ))
 }
 
+pub(super) fn order_limits(
+    root: &Path,
+    service: &str,
+    key: &crate::api::personal_result::TextResultKey,
+) -> Result<(String, i64)> {
+    let scope = bookmark_scope(service, &key.user_id, &key.owner_id);
+    db(root)?.query_row("SELECT budget,maximum FROM personal_text_orders WHERE scope=?1 AND invocation=?2 AND job=?3",
+        params![scope,key.invocation_id,key.job_id],|row|Ok((row.get(0)?,row.get(1)?))).map_err(|_|failure("CANCEL_UNKNOWN_ORDER"))
+}
+
 pub(super) fn known_order(
     root: &Path,
     service: &str,

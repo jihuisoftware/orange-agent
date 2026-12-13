@@ -7,6 +7,7 @@ import 'api/account.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/memory.dart';
+import 'api/personal_cancel.dart';
 import 'api/personal_checkout.dart';
 import 'api/personal_jobs.dart';
 import 'api/personal_order.dart';
@@ -148,6 +149,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeError dco_decode_bridge_error(dynamic raw);
+
+  @protected
+  CancellationReview dco_decode_cancellation_review(dynamic raw);
 
   @protected
   CheckoutOffer dco_decode_checkout_offer(dynamic raw);
@@ -887,6 +891,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
+
+  @protected
+  CancellationReview sse_decode_cancellation_review(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CheckoutOffer sse_decode_checkout_offer(SseDeserializer deserializer);
@@ -1802,6 +1811,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_cancellation_review(
+    CancellationReview self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_checkout_offer(CheckoutOffer self, SseSerializer serializer);

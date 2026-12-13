@@ -12,6 +12,7 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final cancelling = Platform.environment['ORANGE_CANCEL_RUNNING'] == '1';
   final tmp = Directory(Platform.environment['ORANGE_ORDER_WORK']!);
   late host.HostView session;
   setUpAll(() async {
@@ -29,7 +30,9 @@ void main() {
     RustLib.dispose();
   });
   testWidgets(
-    'personal order requires two decisions and reopens the original receipt after a new login',
+    cancelling
+        ? 'personal task cancellation requires a fresh review and waits for release'
+        : 'personal order requires two decisions and reopens the original receipt after a new login',
     (t) async {
       t.view.physicalSize = const Size(1100, 1700);
       t.view.devicePixelRatio = 1;
@@ -43,6 +46,7 @@ void main() {
         final launch = call.arguments as String;
         expect(launch.contains('ot1.'), isFalse);
         expect(launch.contains('oy1.'), isFalse);
+        expect(launch.contains('oz1.'), isFalse);
         final pending = File('${tmp.path}/url.pending')
           ..writeAsStringSync(launch, flush: true);
         pending.renameSync('${tmp.path}/url');
@@ -85,7 +89,7 @@ void main() {
         return f;
       }
 
-      Future<void> signedIn() async {
+      Future<void> signedIn({bool cancel = false}) async {
         await waitFor(key('order-ca'));
         await t.pumpAndSettle();
         await t.enterText(
@@ -93,7 +97,7 @@ void main() {
           File('${tmp.path}/ca.pem').readAsStringSync(),
         );
         await t.pump();
-        await tap('登录并授权个人下单');
+        await tap(cancel ? '登录并授权取消任务' : '登录并授权个人下单');
         await waitFor(key('order-proof'));
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
         await t.pump();
@@ -112,6 +116,12 @@ void main() {
         );
         await t.enterText(key('order-proof'), data['proof'] as String);
         await t.pump();
+        if (cancel) {
+          await tap('完成配对并核对状态');
+          await waitFor(key('order-cancel-confirm'));
+          await t.pumpAndSettle();
+          return;
+        }
         await tap('完成下单配对');
         await waitFor(key('order-prompt'));
         await waitFor(find.textContaining('qwen-05b'));
@@ -133,9 +143,14 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('美国').last);
       await t.pumpAndSettle();
-      await t.enterText(key('order-prompt'), 'Say a short greeting.');
-      await t.enterText(key('order-limit'), '32');
-      await t.enterText(key('order-ceiling'), '990');
+      await t.enterText(
+        key('order-prompt'),
+        cancelling
+            ? 'Count from 1 to 10000, one number per line. Continue until every number has been written.'
+            : 'Say a short greeting.',
+      );
+      await t.enterText(key('order-limit'), cancelling ? '512' : '32');
+      await t.enterText(key('order-ceiling'), cancelling ? '4990' : '990');
       await tap('核对上传内容');
       await waitFor(key('order-upload'));
       expect(key('order-submit'), findsNothing);
@@ -153,6 +168,40 @@ void main() {
       await tap('确认冻结并提交');
       await waitFor(find.text('服务端订单回执'));
       File('${tmp.path}/submitted').createSync();
+      if (cancelling) {
+        await tap('核对并取消任务');
+        await waitFor(key('order-ca'));
+        expect(key('order-prompt'), findsNothing);
+        await signedIn(cancel: true);
+        expect(find.textContaining('推理中 · 未结算'), findsOneWidget);
+        File('${tmp.path}/cancel-reviewed').createSync();
+        await file('confirm-allowed');
+        await tap('确认取消此任务');
+        await waitFor(find.textContaining('正在取消，等待执行设备完成清理'));
+        expect(key('order-cancel-confirm'), findsNothing);
+        expect(find.text('取消已确认，未扣费。'), findsNothing);
+        File('${tmp.path}/cancel-pending').createSync();
+        await file('released');
+        await t.pump(const Duration(seconds: 4));
+        await waitFor(find.text('取消已确认，未扣费。'));
+        expect(find.textContaining('已取消 · 已结算'), findsOneWidget);
+        await tap('退出取消流程并断开授权');
+        await file('session-ended');
+        await signedIn();
+        await tap('只读查询');
+        await waitFor(find.textContaining('已取消 · 已结算'));
+        expect(find.textContaining('实际费用 0'), findsOneWidget);
+        expect(key('order-cancel-review'), findsNothing);
+        expect(key('order-view-answer'), findsNothing);
+        await tap('断开下单授权');
+        await file('revoked');
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.pumpAndSettle();
+        debugPrint(
+          'VERIFIED running to cancelling to cancelled after cleanup and original order recovery',
+        );
+        return;
+      }
       final delivered = jsonDecode((await file('settled')).readAsStringSync());
       await tap('断开下单授权');
       await waitFor(key('order-ca'));

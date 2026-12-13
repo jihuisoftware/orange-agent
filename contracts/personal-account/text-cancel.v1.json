@@ -1,0 +1,420 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Text Cancellation",
+    "version": "0.1.0",
+    "description": "Independent grant for inspecting and cancelling one specified personal text job at a time. No ordering, result, release, device or payment operations."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-text-cancel": {
+      "get": {
+        "operationId": "beginTextCancelPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-cancel-pairing": {
+      "post": {
+        "operationId": "confirmTextCancelPairing",
+        "security": [
+          {
+            "TextCancelBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed oy1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextCancelConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextCancelApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectTextCancelPairing",
+        "security": [
+          {
+            "TextCancelBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-cancel/orders/{invocation}/jobs/{job}": {
+      "get": {
+        "operationId": "reviewPersonalCancellation",
+        "description": "Read committed metadata for the current submitter and original order. No query or browser credentials. Never re-submit on uncertain transport.",
+        "parameters": [
+          {
+            "name": "invocation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "TextCancelBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state and revision, Cache-Control no-store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancellationStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No active cancellation grant"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "No matching approved order"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "503": {
+            "description": "Unavailable. Re-read status only."
+          }
+        }
+      }
+    },
+    "/api/v1/automation/text-cancel/orders/{invocation}/jobs/{job}/cancel": {
+      "post": {
+        "operationId": "cancelPersonalText",
+        "description": "Explicit consent, original IDs and reviewed revision required. Cancelling is not terminal. Only confirmed cleanup can release running work. Current terminal outcomes cannot be overwritten. Replaying the same operation returns current facts.",
+        "parameters": [
+          {
+            "name": "invocation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-Expected-Job-Version",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,18}$",
+              "description": "Canonical positive signed 64-bit revision"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "TextCancelBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelPersonalText"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current state and revision, Cache-Control no-store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancellationStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No active cancellation grant"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "No matching approved order"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "503": {
+            "description": "Unavailable. Re-read status only."
+          },
+          "409": {
+            "description": "Idempotency conflict or cancellation rejected"
+          },
+          "412": {
+            "description": "Stale revision, refresh and require new consent"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "TextCancelBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "oz1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "TextCancelApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "text:cancel"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "TextCancelConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "text:cancel"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "JobView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job_id",
+          "root_budget_id",
+          "invocation_id",
+          "execution_state",
+          "settlement_state",
+          "reserved",
+          "charge"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "execution_state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "settlement_state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "settled",
+              "reversed"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Checked signed64-bit nonnegative credit units."
+          },
+          "charge": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "description": "Checked signed64-bit nonnegative credit units."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "CancellationStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "version",
+          "job"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "description": "Canonical positive signed 64-bit revision"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobView"
+          }
+        }
+      },
+      "CancelPersonalText": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "consent"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "consent": {
+            "const": "cancel_personal_text_v1"
+          }
+        }
+      }
+    }
+  }
+}

@@ -21,6 +21,7 @@ mod export_restoration;
 mod export_retirement;
 pub(crate) mod knowledge;
 pub(crate) mod memory;
+pub(crate) mod personal_cancel;
 pub(crate) mod personal_checkout;
 pub(crate) mod personal_jobs;
 pub(crate) mod personal_order;
@@ -131,6 +132,8 @@ struct Host {
     job_read: Option<Uuid>,
     job_login: Option<personal_jobs::Pairing>,
     supply_login: Option<personal_jobs::Pairing>,
+    cancel_login: Option<personal_jobs::Pairing>,
+    cancel_state: personal_cancel::State,
     order_login: Option<personal_jobs::Pairing>,
     result_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
@@ -245,6 +248,8 @@ impl HostRegistry {
             job_read: None,
             job_login: None,
             supply_login: None,
+            cancel_login: None,
+            cancel_state: Default::default(),
             order_login: None,
             result_login: None,
             checkout_login: None,

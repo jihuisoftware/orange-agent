@@ -13,6 +13,8 @@ pub mod personal_supply;
 
 pub mod personal_order;
 
+pub mod personal_cancel;
+
 pub mod personal_checkout;
 
 pub mod personal_wallet;
