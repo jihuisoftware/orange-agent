@@ -606,3 +606,12 @@ pub(crate) async fn text_order_actor(
         owner,
     ))
 }
+
+pub(crate) async fn checkout_access(
+    identity: &UserIdentity,
+    headers: &HeaderMap,
+) -> Result<users::UserSessionGuard, AuthError> {
+    let (grant, verifier) = job_pairing::application(headers, users::DesktopScope::Checkout)
+        .map_err(|_| AuthError::Unauthenticated)?;
+    identity.checkout_guard(grant, &verifier).await
+}

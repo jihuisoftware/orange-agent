@@ -14,6 +14,7 @@ personal-key-browser-tests=["integration-tests"]
 account-sdk-tests = ["integration-tests"]
 job-revision-browser-tests=["integration-tests"]
 integration-tests = []
+personal-checkout-ui-tests = ["integration-tests"]
 processing-domain-tests = ["integration-tests"]
 processing-domain-pricing-tests = ["placement-tests"]
 issuer-directory-tests = ["integration-tests"]
@@ -43,6 +44,10 @@ queue-expiry-tests = ["integration-tests"]
 
 [[test]]
 name = "merchant_statement"
+required-features = ["integration-tests"]
+
+[[test]]
+name = "personal_checkout"
 required-features = ["integration-tests"]
 
 [[test]]

@@ -1,0 +1,41 @@
+#!/usr/bin/env python3.12
+"""One private DB per personal Checkout test. Never use external credentials."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from owned_postgres import database
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Assertions required")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--environment", type=Path, default=ROOT / ".local")
+    args = parser.parse_args()
+    private = args.environment.resolve(strict=True)
+    cfg = private / "identity/user-config.json"
+    profile = json.loads(cfg.read_bytes())
+    assert profile["issuer"] == "http://127.0.0.1:44180/realms/orange-dev" and profile["environment"] == "dev"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("STRIPE_", "ORANGE_"))}
+    env.update(CARGO_NET_OFFLINE="true", ORANGE_TEST_USER_CONFIG_FILE=str(cfg))
+    test = "desktop_checkout_single_dispatch_receipt_and_revocation"
+    with database(private / "database-url", "orange_personal_checkout_") as (_, url):
+        proc = subprocess.run(["cargo", "test", "-p", "orange-control-plane", "--locked", "--offline",
+                               "--features", "integration-tests", "--test", "personal_checkout", test,
+                               "--", "--exact", "--nocapture"], cwd=ROOT, env=dict(env, ORANGE_TEST_DATABASE_URL=url),
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
+        print(proc.stdout.replace(url, "[private database]"), flush=True)
+        if proc.returncode:
+            raise SystemExit(proc.returncode)
+        assert "1 passed; 0 failed" in proc.stdout
+        assert "personal_checkout: concurrent_posts=1 unknown_posts=1 forged_return_credit=0 credited_once=9000 revoked=denied" in proc.stdout
+
+
+if __name__ == "__main__":
+    main()

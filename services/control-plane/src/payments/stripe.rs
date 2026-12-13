@@ -109,8 +109,13 @@ impl Sandbox {
         price: &str,
         binding: &str,
         origin: &str,
+        desktop: bool,
     ) -> Result<Session, Error> {
-        let done = format!("{origin}/account?checkout_order={order}");
+        let done = if desktop {
+            format!("{origin}/api/v1/automation/test-checkout/return")
+        } else {
+            format!("{origin}/account?checkout_order={order}")
+        };
         let form = [
             ("mode", "payment"),
             ("payment_method_types[0]", "card"),

@@ -1,4 +1,5 @@
 //! Sandbox purchase orders. Only provider-authenticated reconciliation may advance external payment state.
+mod desktop;
 mod disputes;
 mod refund_work;
 mod refunds;
@@ -99,6 +100,7 @@ impl Payments {
     }
     pub fn router(&self) -> Router {
         Router::new()
+            .merge(desktop::routes())
             .route(
                 "/api/v1/owners/{owner}/spending-status",
                 get(disputes::spending_status),
@@ -200,7 +202,8 @@ fn key(h: &HeaderMap, id: &str) -> Result<(), Error> {
         Ok(())
     }
 }
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct Offer {
     offer_id: String,
     currency: String,
@@ -284,9 +287,19 @@ async fn create(
     h: HeaderMap,
     body: Result<Json<OrderRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, Error> {
-    let mut g = api.guard(&h, &owner, true).await?;
+    let g = api.guard(&h, &owner, true).await?;
     let Json(req) = body.map_err(|_| Error::Invalid)?;
     key(&h, &req.order_id)?;
+    create_order(&api, g, owner, req, None).await
+}
+
+async fn create_order(
+    api: &Payments,
+    mut g: UserSessionGuard,
+    owner: String,
+    req: OrderRequest,
+    expected: Option<&Offer>,
+) -> Result<Response, Error> {
     if !valid_id(&req.offer_id) {
         return Err(Error::Invalid);
     }
@@ -303,6 +316,11 @@ async fn create(
             .await?;
     if !known {
         let row=sqlx::query("SELECT * FROM test_credit_offers WHERE merchant_id=$1 AND offer_id=$2 AND enabled FOR SHARE").bind(merchant).bind(&req.offer_id).fetch_optional(&mut **g.transaction()).await?.ok_or(Error::NotFound)?;
+        if let Some(expected) = expected
+            && &offer(&row)? != expected
+        {
+            return Err(Error::Conflict);
+        }
         let digest = request_digest(
             "payment.test-order.v1",
             &(
@@ -318,7 +336,20 @@ async fn create(
         sqlx::query("INSERT INTO test_checkout_orders(order_id,owner_id,requester_id,merchant_id,offer_id,terms_digest,state) VALUES($1,$2,$3,$4,$5,$6,'created')")
            .bind(&req.order_id).bind(&owner).bind(user).bind(merchant).bind(&req.offer_id).bind(digest).execute(&mut **g.transaction()).await?;
     }
+    if expected.is_some() {
+        if !known {
+            sqlx::query("INSERT INTO personal_test_checkouts(order_id) VALUES($1)")
+                .bind(&req.order_id)
+                .execute(&mut **g.transaction())
+                .await?;
+        } else {
+            desktop::require_desktop(&mut g, &req.order_id).await?;
+        }
+    }
     let result = view(&order_row(&mut g, &owner, &req.order_id, merchant).await?)?;
+    if expected.is_some_and(|v| v != &result.offer) {
+        return Err(Error::Conflict);
+    }
     if result.offer.offer_id != req.offer_id {
         return Err(Error::Conflict);
     }
@@ -391,9 +422,20 @@ async fn dispatch(
     h: HeaderMap,
     body: Result<Json<Empty>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, Error> {
-    let mut g = api.guard(&h, &owner, true).await?;
+    let g = api.guard(&h, &owner, true).await?;
     let Json(Empty {}) = body.map_err(|_| Error::Invalid)?;
     key(&h, &order)?;
+    launch(&api, g, h, owner, order, None).await
+}
+
+async fn launch(
+    api: &Payments,
+    mut g: UserSessionGuard,
+    h: HeaderMap,
+    owner: String,
+    order: String,
+    intent: Option<&desktop::Intent>,
+) -> Result<Response, Error> {
     let row = order_row(&mut g, &owner, &order, &api.provider.merchant).await?;
     if row.try_get::<&str, _>("state")? != "created" {
         let current = view(&row)?;
@@ -406,7 +448,11 @@ async fn dispatch(
     g.finish().await?;
     // The account lookup is read-only. Failures at this point leave the order safe to retry.
     api.provider.account().await?;
-    let mut g = api.guard(&h, &owner, true).await?;
+    let mut g = if let Some(i) = intent {
+        desktop::checked(api, &h, &order, i).await?
+    } else {
+        api.guard(&h, &owner, true).await?
+    };
     let row = order_row(&mut g, &owner, &order, &api.provider.merchant).await?;
     let price: String = row.try_get("stripe_price")?;
     let binding = uuid::Uuid::new_v4().simple().to_string();
@@ -439,7 +485,13 @@ async fn dispatch(
         // A transport error can follow a successful remote creation. Never issue a second POST.
         let response = api
             .provider
-            .create(&order, &price, &binding, &api.identity.config.user_origin)
+            .create(
+                &order,
+                &price,
+                &binding,
+                &api.identity.config.user_origin,
+                intent.is_some(),
+            )
             .await;
         match response {
             Ok(session) => {
@@ -457,6 +509,9 @@ async fn dispatch(
             }
         }
     }
+    if let Some(i) = intent {
+        return desktop::current(api, &h, &order, i).await;
+    }
     Ok(private(
         Json(api.authorized_view(&h, &owner, &order).await?).into_response(),
     ))
@@ -467,9 +522,18 @@ async fn cancel(
     h: HeaderMap,
     body: Result<Json<Empty>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, Error> {
-    let mut g = api.guard(&h, &owner, true).await?;
+    let g = api.guard(&h, &owner, true).await?;
     let Json(Empty {}) = body.map_err(|_| Error::Invalid)?;
     key(&h, &order)?;
+    cancel_before_dispatch(&api, g, owner, order).await
+}
+
+async fn cancel_before_dispatch(
+    api: &Payments,
+    mut g: UserSessionGuard,
+    owner: String,
+    order: String,
+) -> Result<Response, Error> {
     order_row(&mut g, &owner, &order, &api.provider.merchant).await?;
     let changed=sqlx::query("UPDATE test_checkout_orders SET state='cancelled' WHERE order_id=$1 AND state IN('created','cancelled')")
         .bind(&order).execute(&mut **g.transaction()).await?.rows_affected();
@@ -486,9 +550,19 @@ async fn reconcile(
     h: HeaderMap,
     body: Result<Json<Empty>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, Error> {
-    let mut g = api.guard(&h, &owner, true).await?;
+    let g = api.guard(&h, &owner, true).await?;
     let Json(Empty {}) = body.map_err(|_| Error::Invalid)?;
     key(&h, &order)?;
+    reconcile_session(&api, g, h, owner, order, None).await
+}
+async fn reconcile_session(
+    api: &Payments,
+    mut g: UserSessionGuard,
+    h: HeaderMap,
+    owner: String,
+    order: String,
+    intent: Option<&desktop::Intent>,
+) -> Result<Response, Error> {
     let row = order_row(&mut g, &owner, &order, &api.provider.merchant).await?;
     let maybe: Option<String> = row.try_get("session_id")?;
     g.finish().await?;
@@ -501,6 +575,9 @@ async fn reconcile(
         if s.is_complete() {
             webhook::fulfill(&api.identity.pool, &api.provider.merchant, &order, &s).await?;
         }
+    }
+    if let Some(i) = intent {
+        return desktop::current(api, &h, &order, i).await;
     }
     Ok(private(
         Json(api.authorized_view(&h, &owner, &order).await?).into_response(),

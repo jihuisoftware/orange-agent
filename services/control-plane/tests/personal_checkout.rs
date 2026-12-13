@@ -1,0 +1,328 @@
+//! A local Stripe protocol double only. No card data, provider credentials or external requests.
+#[path = "support/stripe_merchant.rs"]
+mod merchant;
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::Request,
+};
+use orange_control_plane::{
+    auth::{
+        hash_secret,
+        users::{UserIdentity, UserOidcConfig},
+    },
+    payments::{Payments, Sandbox},
+    store::Store,
+};
+use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
+use tower::ServiceExt;
+use uuid::Uuid;
+const BASE: &str = "/api/v1/automation/test-checkout";
+
+fn uid() -> String {
+    Uuid::new_v4().to_string()
+}
+
+async fn db() -> Store {
+    let url = std::env::var("ORANGE_TEST_DATABASE_URL").expect("owned personal checkout DB");
+    let parsed = reqwest::Url::parse(&url).expect("database URL");
+    assert!(
+        matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+            && parsed.path().starts_with("/orange_personal_checkout_")
+    );
+    let db = Store::connect(&url).await.expect("local PostgreSQL");
+    db.migrate().await.expect("personal migrations");
+    sqlx::query(
+        "INSERT INTO test_credit_offers VALUES($1,'dev-pack','price_devUnits','usd',500,9000,true)",
+    )
+    .bind(merchant::MERCHANT)
+    .execute(db.pool())
+    .await
+    .expect("approved sandbox offer");
+    db
+}
+async fn app(db: &Store, addr: std::net::SocketAddr) -> Router {
+    let cfg: UserOidcConfig = serde_json::from_slice(
+        &std::fs::read(std::env::var("ORANGE_TEST_USER_CONFIG_FILE").expect("fixture path"))
+            .expect("read"),
+    )
+    .expect("config");
+    assert!(cfg.issuer.starts_with("http://127.0.0.1:") && cfg.environment == "dev");
+    let identity = UserIdentity::discover(db.pool().clone(), cfg)
+        .await
+        .expect("local OIDC discovery");
+    let p = Payments::new(
+        identity.clone(),
+        Sandbox::loopback_fixture(merchant::config(), addr).expect("loopback merchant"),
+    );
+    p.router()
+        .merge(orange_control_plane::auth::routes::router(identity))
+}
+struct Buyer {
+    owner: String,
+    user: String,
+    token: String,
+    grant: String,
+}
+impl Buyer {
+    async fn new(db: &Store) -> Self {
+        let owner = uid();
+        let user = uid();
+        let session = uid();
+        let grant = uid();
+        let token = format!("op1.{grant}.{}", hash_secret(&uid()));
+        let pool = db.pool();
+        sqlx::query("INSERT INTO owners(owner_id) VALUES($1)")
+            .bind(&owner)
+            .execute(pool)
+            .await
+            .expect("owner");
+        sqlx::query("INSERT INTO wallets(owner_id) VALUES($1)")
+            .bind(&owner)
+            .execute(pool)
+            .await
+            .expect("wallet");
+        sqlx::query("INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES($1,'personal-checkout',$1,$2)").bind(&user).bind(&owner).execute(pool).await.expect("buyer");
+        sqlx::query("INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at)
+            SELECT $1,$2,$3,$4,t,t+800,t+900 FROM (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint t)x")
+            .bind(hash_secret(&uid())).bind(&session).bind(&user).bind(uid()).execute(pool).await.expect("session");
+        sqlx::query("INSERT INTO personal_job_pairings(pairing_id,session_id,user_id,owner_id,verifier,expires_unix,accepted,desktop_scope)
+            VALUES ($1::text::uuid,$2,$3,$4,$5,floor(extract(epoch FROM clock_timestamp()))::bigint+180,true,'checkout:test')")
+            .bind(&grant).bind(session).bind(&user).bind(&owner).bind(hash_secret(&token)).execute(pool).await.expect("pairing");
+        sqlx::query("INSERT INTO personal_job_grants(grant_id,session_id,user_id,owner_id,verifier,created_unix,expires_unix,desktop_scope)
+            SELECT pairing_id,session_id,user_id,owner_id,verifier,expires_unix-180,expires_unix+400,desktop_scope FROM personal_job_pairings WHERE pairing_id=$1::text::uuid")
+            .bind(&grant).execute(pool).await.expect("grant");
+        Self {
+            owner,
+            user,
+            token,
+            grant,
+        }
+    }
+    fn intent(&self, id: &str, action: &str) -> Value {
+        json!({"user_id":self.user,"owner_id":self.owner,"merchant_id":merchant::MERCHANT,"order_id":id,
+            "offer":{"offer_id":"dev-pack","currency":"usd","amount_minor":"500","microcredits":"9000"},"action":action})
+    }
+    async fn call(&self, app: &Router, path: &str, body: Value, expected: u16) -> Value {
+        let mut req = Request::builder()
+            .uri(format!("{BASE}/{path}"))
+            .header("authorization", format!("Bearer {}", self.token));
+        if !body.is_null() {
+            req = req
+                .method("POST")
+                .header("content-type", "application/json")
+                .header("idempotency-key", body["order_id"].as_str().expect("id"));
+        }
+        let res = app
+            .clone()
+            .oneshot(req.body(Body::from(body.to_string())).expect("request"))
+            .await
+            .expect("router");
+        let status = res.status().as_u16();
+        assert!(
+            res.headers()["cache-control"]
+                .to_str()
+                .expect("cache control")
+                .contains("no-store")
+        );
+        let bytes = to_bytes(res.into_body(), 65536).await.expect("bounded");
+        assert_eq!(status, expected, "{path}");
+        assert!(!String::from_utf8_lossy(&bytes).contains(&self.token));
+        if path.starts_with("return") {
+            assert!(!String::from_utf8_lossy(&bytes).contains("forged"));
+            return Value::Null;
+        }
+        serde_json::from_slice(&bytes).expect("JSON")
+    }
+    async fn credits(&self, db: &Store) -> i64 {
+        sqlx::query_scalar("SELECT purchased FROM wallets WHERE owner_id=$1")
+            .bind(&self.owner)
+            .fetch_one(db.pool())
+            .await
+            .expect("credits")
+    }
+}
+
+#[tokio::test]
+async fn desktop_checkout_single_dispatch_receipt_and_revocation() {
+    let db = db().await;
+    let (p, addr, stop, server) = merchant::start().await;
+    let app = app(&db, addr).await;
+    let b = Buyer::new(&db).await;
+    let other = Buyer::new(&db).await;
+    let catalog = b.call(&app, "catalog", Value::Null, 200).await;
+    assert_eq!(catalog["test_mode"], true);
+    assert_eq!(catalog["owner_id"], b.owner);
+    assert_eq!(catalog["offers"][0]["microcredits"], "9000");
+    assert_eq!(catalog["orders"], json!([]));
+    let mut wrong = Buyer::new(&db).await;
+    wrong.token = wrong.token.replace("op1.", "ot1.");
+    wrong.call(&app, "catalog", Value::Null, 401).await;
+    let id = uid();
+    let read = format!("orders/{id}");
+    let open = format!("{read}/session");
+    let reconcile = format!("{read}/reconcile");
+    let create = b.intent(&id, "create");
+    let mut altered = create.clone();
+    altered["offer"]["amount_minor"] = json!("1");
+    b.call(&app, "orders", altered, 409).await;
+    let mut unsafe_field = create.clone();
+    unsafe_field["paid"] = json!(true);
+    b.call(&app, "orders", unsafe_field, 422).await;
+    other.call(&app, "orders", create.clone(), 403).await;
+    b.call(&app, &read, Value::Null, 404).await;
+    let created = b.call(&app, "orders", create.clone(), 201).await;
+    assert_eq!(created["state"], "created");
+    assert_eq!(b.call(&app, "orders", create, 201).await, created);
+    other.call(&app, &read, Value::Null, 404).await;
+    other
+        .call(&app, &open, other.intent(&id, "open"), 404)
+        .await;
+    b.call(&app, &open, b.intent(&id, "cancel"), 422).await;
+    let mut switched = b.intent(&id, "open");
+    switched["offer"]["microcredits"] = json!("99000");
+    b.call(&app, &open, switched, 409).await;
+    assert_eq!(p.posts.load(Ordering::SeqCst), 0);
+    let _ = tokio::join!(
+        b.call(&app, &open, b.intent(&id, "open"), 200),
+        b.call(&app, &open, b.intent(&id, "open"), 200)
+    );
+    let current = b.call(&app, &read, Value::Null, 200).await;
+    assert_eq!(current["state"], "open");
+    assert_eq!(p.posts.load(Ordering::SeqCst), 1);
+    let history = b.call(&app, "catalog", Value::Null, 200).await;
+    assert_eq!(history["orders"][0]["order_id"], id);
+    assert_eq!(history["orders"][0]["checkout_url"], Value::Null);
+    b.call(
+        &app,
+        "return?success=true&session_id=forged&amount=99999",
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(b.call(&app, &read, Value::Null, 200).await["state"], "open");
+    assert_eq!(b.credits(&db).await, 0);
+    p.mode.store(5, Ordering::SeqCst);
+    b.call(&app, &reconcile, b.intent(&id, "reconcile"), 409)
+        .await;
+    assert_eq!(b.credits(&db).await, 0);
+    p.mode.store(0, Ordering::SeqCst);
+    for _ in 0..2 {
+        let result = b
+            .call(&app, &reconcile, b.intent(&id, "reconcile"), 200)
+            .await;
+        assert_eq!(result["state"], "credited");
+        assert!(result["checkout_url"].is_null());
+        assert_eq!(b.credits(&db).await, 9000);
+    }
+    let cancelled = uid();
+    b.call(&app, "orders", b.intent(&cancelled, "create"), 201)
+        .await;
+    b.call(
+        &app,
+        &format!("orders/{cancelled}/cancel"),
+        b.intent(&cancelled, "cancel"),
+        200,
+    )
+    .await;
+    assert_eq!(
+        b.call(
+            &app,
+            &format!("orders/{cancelled}/session"),
+            b.intent(&cancelled, "open"),
+            200
+        )
+        .await["state"],
+        "cancelled"
+    );
+    p.mode.store(1, Ordering::SeqCst);
+    let lost = uid();
+    b.call(&app, "orders", b.intent(&lost, "create"), 201).await;
+    for _ in 0..2 {
+        let v = b
+            .call(
+                &app,
+                &format!("orders/{lost}/session"),
+                b.intent(&lost, "open"),
+                200,
+            )
+            .await;
+        assert_eq!(v["state"], "unknown");
+        assert!(v["checkout_url"].is_null());
+    }
+    assert_eq!(p.posts.load(Ordering::SeqCst), 2);
+    assert_eq!(other.credits(&db).await, 0);
+    assert_eq!(b.credits(&db).await, 9000);
+    sqlx::query("UPDATE personal_job_grants SET revoked=true WHERE grant_id=$1::text::uuid")
+        .bind(&b.grant)
+        .execute(db.pool())
+        .await
+        .expect("revoke");
+    b.call(&app, &read, Value::Null, 401).await;
+    b.call(&app, &reconcile, b.intent(&id, "reconcile"), 401)
+        .await;
+    assert_eq!(b.credits(&db).await, 9000);
+    assert_eq!(p.refunds.posts.load(Ordering::SeqCst), 0);
+    stop.send(()).expect("stop merchant");
+    server.await.expect("join");
+    println!(
+        "personal_checkout: concurrent_posts=1 unknown_posts=1 forged_return_credit=0 credited_once=9000 revoked=denied"
+    );
+}
+
+/// The executable under test serves the real personal router and protocol
+/// adapter. Only the external merchant is substituted, on an ephemeral port.
+#[cfg(feature = "personal-checkout-ui-tests")]
+#[tokio::test]
+async fn desktop_checkout_flutter_local_merchant() {
+    use std::{path::PathBuf, time::Duration};
+    let work =
+        PathBuf::from(std::env::var_os("ORANGE_CHECKOUT_FIXTURE_DIR").expect("private driver"));
+    assert!(work.is_absolute() && work.is_dir() && !work.is_symlink());
+    let db = db().await;
+    let (p, addr, stop, server) = merchant::start().await;
+    let router = app(&db, addr).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("local control plane");
+    let port = listener.local_addr().expect("port").port();
+    let serving =
+        tokio::spawn(async move { axum::serve(listener, router).await.expect("private server") });
+    std::fs::write(work.join("port.tmp"), port.to_string()).expect("write port");
+    std::fs::rename(work.join("port.tmp"), work.join("port")).expect("publish port");
+    tokio::time::timeout(Duration::from_secs(300), async {
+        while !work.join("verified").exists() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("desktop validation deadline");
+    assert_eq!(p.posts.load(Ordering::SeqCst), 1);
+    assert_eq!(p.refunds.posts.load(Ordering::SeqCst), 0);
+    let (orders, credited): (i64, i64) = sqlx::query_as(
+        "SELECT count(*),count(*) FILTER(WHERE state='credited') FROM test_checkout_orders",
+    )
+    .fetch_one(db.pool())
+    .await
+    .expect("checkout facts");
+    assert_eq!((orders, credited), (1, 1));
+    let credits: i64 = sqlx::query_scalar(
+        "SELECT purchased FROM wallets JOIN test_checkout_orders USING(owner_id)",
+    )
+    .fetch_one(db.pool())
+    .await
+    .expect("one wallet");
+    assert_eq!(credits, 9000);
+    let active: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM personal_job_grants WHERE NOT revoked")
+            .fetch_one(db.pool())
+            .await
+            .expect("active grants");
+    assert_eq!(active, 0);
+    serving.abort();
+    assert!(serving.await.expect_err("stopped router").is_cancelled());
+    stop.send(()).expect("stop");
+    server.await.expect("merchant");
+    println!("flutter_checkout: posts=1 orders=1 credited=9000 active_grants=0");
+}

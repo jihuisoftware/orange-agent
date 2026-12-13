@@ -39,6 +39,7 @@ pub(super) enum DesktopScope {
     Settings,
     Statement,
     Order,
+    Checkout,
 }
 impl DesktopScope {
     pub(super) fn name(self) -> &'static str {
@@ -50,6 +51,7 @@ impl DesktopScope {
             Self::Settings => "supply:settings",
             Self::Statement => "supply:statement",
             Self::Order => "text:order",
+            Self::Checkout => "checkout:test",
         }
     }
     pub(super) fn prefix(self) -> &'static str {
@@ -61,6 +63,7 @@ impl DesktopScope {
             Self::Settings => "ow1.",
             Self::Statement => "oh1.",
             Self::Order => "ot1.",
+            Self::Checkout => "op1.",
         }
     }
     fn browser_hash(self, browser: &str) -> String {
@@ -72,6 +75,7 @@ impl DesktopScope {
             Self::Settings => "desktop-supply-settings",
             Self::Statement => "desktop-supply-statement",
             Self::Order => "desktop-text-order",
+            Self::Checkout => "desktop-test-checkout",
         };
         hash_secret(&format!("{tag}/v1/{browser}"))
     }
@@ -84,6 +88,7 @@ impl DesktopScope {
             "supply:settings" => Ok(Self::Settings),
             "supply:statement" => Ok(Self::Statement),
             "text:order" => Ok(Self::Order),
+            "checkout:test" => Ok(Self::Checkout),
             _ => Err(AuthError::Invalid),
         }
     }
@@ -105,6 +110,7 @@ pub struct UserLoginStart {
 pub struct UserSessionGuard {
     transaction: Transaction<'static, Postgres>,
     view: UserSessionView,
+    desktop_deadline: Option<i64>,
 }
 impl UserSessionGuard {
     pub fn view(&self) -> &UserSessionView {
@@ -116,6 +122,11 @@ impl UserSessionGuard {
     pub async fn finish(mut self) -> Result<UserSessionView, AuthError> {
         let live:bool=sqlx::query_scalar("SELECT NOT revoked AND idle_expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint AND absolute_expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint FROM user_sessions WHERE session_id=$1")
             .bind(&self.view.session_id).fetch_one(&mut *self.transaction).await?;
+        if let Some(deadline) = self.desktop_deadline
+            && database_time(&mut self.transaction).await? >= deadline
+        {
+            return Err(AuthError::Unauthenticated);
+        }
         if !live {
             return Err(AuthError::Unauthenticated);
         }
@@ -211,8 +222,8 @@ impl UserIdentity {
         if state.len() > 256 || code.is_empty() || code.len() > 4096 {
             return Err(AuthError::Invalid);
         }
-        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
-            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
+        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 WHEN 'checkout:test' THEN $11 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
+            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).bind(DesktopScope::Checkout.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
         let claims = self
             .provider
             .exchange(code, flow.try_get("pkce_verifier")?, flow.try_get("nonce")?)
@@ -344,6 +355,7 @@ impl UserIdentity {
         Ok(UserSessionGuard {
             transaction: tx,
             view,
+            desktop_deadline: None,
         })
     }
     pub async fn revoke_self(&self, headers: &HeaderMap) -> Result<(), AuthError> {
@@ -369,5 +381,53 @@ impl UserIdentity {
         }
         tx.commit().await?;
         Ok(())
+    }
+}
+
+impl UserIdentity {
+    // Only called after parsing the dedicated bearer. Hold revocation locks for
+    // this operation only. A merchant round-trip requires a new grant check.
+    pub(super) async fn checkout_guard(
+        &self,
+        grant: &str,
+        verifier: &str,
+    ) -> Result<UserSessionGuard, AuthError> {
+        if self.config.environment != "dev" {
+            return Err(AuthError::Forbidden);
+        }
+        let mut tx = self.pool.begin().await?;
+        let row = sqlx::query(
+            "SELECT g.user_id,g.owner_id,g.session_id,
+             least(s.idle_expires_at,s.absolute_expires_at,g.expires_unix) AS deadline
+          FROM personal_job_grants g JOIN personal_job_pairings p ON p.pairing_id=g.grant_id
+             AND p.session_id=g.session_id AND p.user_id=g.user_id AND p.owner_id=g.owner_id
+             AND p.accepted AND p.verifier=g.verifier AND p.desktop_scope=g.desktop_scope
+          JOIN user_sessions s ON s.session_id=g.session_id AND s.user_id=g.user_id
+          JOIN users u ON u.user_id=g.user_id AND u.personal_owner_id=g.owner_id
+          JOIN owners o ON o.owner_id=g.owner_id
+          WHERE g.grant_id=$1::text::uuid AND g.verifier=$2 AND g.desktop_scope='checkout:test'
+            AND NOT g.revoked AND NOT s.revoked AND u.active AND o.state='active'
+          FOR SHARE OF g,p,s,u,o",
+        )
+        .bind(grant)
+        .bind(verifier)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AuthError::Unauthenticated)?;
+        let deadline: i64 = row.try_get("deadline")?;
+        if database_time(&mut tx).await? >= deadline {
+            return Err(AuthError::Unauthenticated);
+        }
+        Ok(UserSessionGuard {
+            transaction: tx,
+            desktop_deadline: Some(deadline),
+            view: UserSessionView {
+                user_id: row.try_get("user_id")?,
+                personal_owner_id: row.try_get("owner_id")?,
+                session_id: row.try_get("session_id")?,
+                expires_at: timestamp(deadline)?,
+                csrf_token: String::new(),
+            },
+        })
     }
 }

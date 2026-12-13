@@ -28,6 +28,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("supply-settings", DesktopScope::Settings),
         ("supply-statement", DesktopScope::Statement),
         ("text-order", DesktopScope::Order),
+        ("test-checkout", DesktopScope::Checkout),
     ] {
         router = router.merge(
             Router::new()
@@ -47,6 +48,9 @@ async fn begin(
     State(identity): State<Arc<UserIdentity>>,
     query: Result<Query<Challenge>, QueryRejection>,
 ) -> Result<Response, UserApiError> {
+    if scope == DesktopScope::Checkout && identity.config.environment != "dev" {
+        return Err(AuthError::Forbidden.into());
+    }
     let Query(request) = query.map_err(|_| AuthError::Invalid)?;
     if !job_grants::id(&request.grant) || !orange_protocol::valid_digest(&request.verifier) {
         return Err(AuthError::Invalid.into());
@@ -72,6 +76,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::Supply => (
             "个人供给状态只读授权",
             "仅可查看本人设备的连接、接单和任务占用状态，不能更改接单策略。",
+        ),
+        DesktopScope::Checkout => (
+            "个人测试充值授权",
+            "允许查看本人测试充值方案和桌面订单、创建和核对测试支付会话、取消尚未发起支付的订单。仅供开发环境，不可使用真实卡片，不授权推理下单、退款或提现。",
         ),
         DesktopScope::Order => (
             "个人远程文本下单授权",
