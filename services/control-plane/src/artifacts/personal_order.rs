@@ -1,0 +1,277 @@
+//! Dedicated text orders. Only a single user message may be uploaded for review.
+//! Nothing from the local session, tool catalog or workspace is inherited.
+use super::*;
+use crate::{
+    auth::routes::text_order_actor,
+    store::{Store, StoreError, personal_order::terms_digest},
+};
+use axum::{extract::rejection::JsonRejection, routing::post};
+use orange_protocol::{
+    Money,
+    personal_order::{Approval, Prepare, Review, Sources, Terms},
+    pricing::{
+        ConstrainedTextQuote, CreateConstrainedTextQuote, CreateTextQuote, TextCapacityQuery,
+    },
+};
+
+pub(super) fn routes() -> Router<Api> {
+    Router::new()
+        .route("/api/v1/automation/text-order/budgets", get(budgets))
+        .route("/api/v1/automation/text-order/models", get(models))
+        .route("/api/v1/automation/text-order/capacity", get(capacity))
+        .route("/api/v1/automation/text-order/review", post(prepare))
+        .route("/api/v1/automation/text-order/submit", post(submit))
+        .route(
+            "/api/v1/automation/text-order/orders/{invocation}",
+            get(recover),
+        )
+        .layer(DefaultBodyLimit::max(300 * 1024))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Page {
+    after: Option<String>,
+}
+async fn budgets(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    page: Result<Query<Page>, axum::extract::rejection::QueryRejection>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let Query(page) = page.map_err(|_| ArtifactError::Invalid)?;
+    let mut tx = api
+        .identity
+        .pool
+        .begin()
+        .await
+        .map_err(ArtifactError::Database)?;
+    authority::scope(&mut tx, &actor, &owner, false).await?;
+    let list = Store::budgets_for_owner(
+        &mut tx,
+        &actor.user,
+        &owner,
+        page.after.as_deref().unwrap_or(""),
+        32,
+    )
+    .await
+    .map_err(order_error)?;
+    authority::finish(tx, &actor).await?;
+    Ok(private(Json(list).into_response()))
+}
+async fn models(State(api): State<Api>, headers: HeaderMap) -> Result<Response, Error> {
+    let (actor, _) = text_order_actor(&api.identity, &headers).await?;
+    Ok(private(
+        Json(api.store.market_models(&actor).await?).into_response(),
+    ))
+}
+async fn capacity(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    query: Result<Query<TextCapacityQuery>, axum::extract::rejection::QueryRejection>,
+) -> Result<Response, Error> {
+    let (actor, _) = text_order_actor(&api.identity, &headers).await?;
+    let Query(q) = query.map_err(|_| ArtifactError::Invalid)?;
+    Ok(private(
+        Json(api.store.text_capacity(&actor, None, &q).await?.capacity).into_response(),
+    ))
+}
+fn invocation_key(headers: &HeaderMap, invocation: &str) -> Result<(), Error> {
+    if headers.get_all("idempotency-key").iter().count() != 1 {
+        return Err(ArtifactError::Invalid.into());
+    }
+    original_key(headers, invocation)
+}
+async fn prepare(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    body: Result<Json<Prepare>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let Json(r) = body.map_err(|_| ArtifactError::Invalid)?;
+    invocation_key(&headers, &r.invocation_id)?;
+    if r.user_id != actor.user || r.owner_id != owner {
+        return Err(ArtifactError::Forbidden.into());
+    }
+    let bytes = r.input().map_err(|_| ArtifactError::Invalid)?;
+    let upload_id = request_digest(
+        "personal.text.upload.v1",
+        &(&owner, &actor.user, &r.invocation_id),
+    )
+    .map_err(|_| ArtifactError::Invalid)?;
+    let upload = CreateUpload {
+        upload_id: upload_id.clone(),
+        sha256: hex::encode(Sha256::digest(&bytes)),
+        size_bytes: bytes.len().to_string(),
+        media_type: "application/json".into(),
+    };
+    let descriptor = api.store.begin_upload(&actor, &owner, &upload).await?;
+    if descriptor.state != "available" {
+        api.store
+            .put(
+                actor.clone(),
+                owner.clone(),
+                upload_id.clone(),
+                tokio_stream::iter([Ok(opendal::Buffer::from(bytes))]),
+            )
+            .await?;
+    }
+    let req = CreateConstrainedTextQuote {
+        request: CreateTextQuote {
+            request_id: upload_id.clone(),
+            root_budget_id: r.root_budget_id.clone(),
+            price_version: r.price_version.clone(),
+            input_upload_id: upload_id,
+            input_version_id: descriptor.version_id,
+            output_limit: r.output_limit,
+        },
+        placement: r.placement.clone(),
+    };
+    let quoted = api
+        .store
+        .constrained_text_quote(&actor, &owner, &req)
+        .await?;
+    let review = record_review(&api.identity.pool, &actor, &r, quoted).await?;
+    Ok(private(Json(review).into_response()))
+}
+
+fn money(n: i64) -> Result<Money, ArtifactError> {
+    Ok(Money(
+        orange_domain::Credits::new(n).map_err(|_| ArtifactError::Integrity)?,
+    ))
+}
+async fn record_review(
+    pool: &PgPool,
+    actor: &ArtifactActor,
+    r: &Prepare,
+    quoted: ConstrainedTextQuote,
+) -> Result<Review, ArtifactError> {
+    if actor.order.is_none() || r.user_id != actor.user {
+        return Err(ArtifactError::Forbidden);
+    }
+    let mut tx = pool.begin().await?;
+    authority::scope(&mut tx, actor, &r.owner_id, true).await?;
+    let row=sqlx::query("SELECT w.gift,w.earned,w.purchased,b.limit_amount-b.spent-b.reserved AS remaining,
+        m.input_version_id,m.input_price,m.output_price,m.fee_bps,a.sha256,p.target_node_id,
+        floor(extract(epoch FROM clock_timestamp()))::bigint AS observed
+        FROM quotes q JOIN budget_roots b USING(owner_id,root_budget_id)
+        JOIN wallets w USING(owner_id) JOIN quote_metering m ON m.quote_id=q.quote_id AND m.owner_id=q.owner_id
+        JOIN quote_execution_plans p ON p.quote_id=q.quote_id
+        JOIN artifacts a ON a.artifact_id=m.input_artifact_id AND a.version_id=m.input_version_id
+        WHERE q.owner_id=$1 AND q.quote_id=$2 AND m.requester_id=$3 AND b.state='active'
+        AND a.creator_id=m.requester_id AND a.owner_id=q.owner_id AND a.state='available' AND a.resource_id IS NULL
+        AND orange_artifact_content_live(a.artifact_id) AND q.expires_at>clock_timestamp()
+        AND NOT EXISTS(SELECT 1 FROM test_dispute_work d WHERE d.owner_id=q.owner_id AND d.blocks_spend AND q.max_amount>0)
+        FOR SHARE OF a")
+        .bind(&r.owner_id).bind(&quoted.quote.quote_id).bind(&actor.user).fetch_optional(&mut *tx).await?.ok_or(ArtifactError::NotReady)?;
+    let terms = Terms {
+        user_id: actor.user.clone(),
+        owner_id: r.owner_id.clone(),
+        input_version_id: row.try_get("input_version_id")?,
+        input_sha256: row.try_get("sha256")?,
+        quote: quoted.quote,
+        placement: quoted.placement,
+        node_id: row.try_get("target_node_id")?,
+        input_price: money(row.try_get("input_price")?)?,
+        output_price: money(row.try_get("output_price")?)?,
+        fee_bps: row
+            .try_get::<i32, _>("fee_bps")?
+            .try_into()
+            .map_err(|_| ArtifactError::Integrity)?,
+    };
+    r.matches(&terms).map_err(|_| ArtifactError::Integrity)?;
+    let digest = terms_digest(&terms).map_err(|_| ArtifactError::Integrity)?;
+    sqlx::query("INSERT INTO personal_text_reviews(quote_id,terms_digest) VALUES($1,$2) ON CONFLICT DO NOTHING")
+        .bind(&terms.quote.quote_id).bind(&digest).execute(&mut *tx).await?;
+    let prior: String =
+        sqlx::query_scalar("SELECT terms_digest FROM personal_text_reviews WHERE quote_id=$1")
+            .bind(&terms.quote.quote_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    if prior != digest {
+        return Err(ArtifactError::Conflict);
+    }
+    let review = Review {
+        terms,
+        observed_unix: row.try_get::<i64, _>("observed")?.to_string(),
+        budget_remaining: money(row.try_get("remaining")?)?,
+        available: Sources {
+            gift: money(row.try_get("gift")?)?,
+            earned: money(row.try_get("earned")?)?,
+            purchased: money(row.try_get("purchased")?)?,
+        },
+    };
+    if let Ok(hold) = review.preview(&actor.user, &r.owner_id, Duration::ZERO) {
+        let id = &review.terms.quote.quote_id;
+        let digest = crate::store::personal_order::preview_digest(actor, id, hold)
+            .map_err(|_| ArtifactError::Integrity)?;
+        sqlx::query("INSERT INTO personal_text_previews(quote_id,preview_digest) VALUES($1,$2) ON CONFLICT DO NOTHING")
+            .bind(id).bind(digest).execute(&mut *tx).await?;
+    }
+    authority::finish(tx, actor).await?;
+    Ok(review)
+}
+fn order_error(err: StoreError) -> Error {
+    match err {
+        StoreError::Forbidden => ArtifactError::Forbidden.into(),
+        StoreError::Invalid => ArtifactError::Invalid.into(),
+        StoreError::Database(_) | StoreError::Migration(_) => ArtifactError::Unavailable.into(),
+        StoreError::QuoteExpired => Error(StatusCode::CONFLICT, "QUOTE_EXPIRED"),
+        StoreError::QuoteAuthorityChanged => Error(StatusCode::CONFLICT, "FUNDING_CHANGED"),
+        StoreError::Balance => Error(StatusCode::CONFLICT, "INSUFFICIENT_FUNDS"),
+        StoreError::Budget | StoreError::BudgetClosing => {
+            Error(StatusCode::CONFLICT, "INSUFFICIENT_BUDGET")
+        }
+        StoreError::SpendingPaused => Error(StatusCode::CONFLICT, "SPENDING_PAUSED"),
+        _ => Error(StatusCode::CONFLICT, "ORDER_REJECTED"),
+    }
+}
+async fn submit(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    body: Result<Json<Approval>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (actor, _) = text_order_actor(&api.identity, &headers).await?;
+    let Json(order) = body.map_err(|_| ArtifactError::Invalid)?;
+    invocation_key(&headers, &order.terms.quote.invocation_id)?;
+    let job = Store::from_pool(api.identity.pool)
+        .submit_personal_order(&actor, &order)
+        .await
+        .map_err(order_error)?;
+    Ok(private(Json(job).into_response()))
+}
+
+/// Reconcile a lost response without creating an order or exposing a different
+/// job submitted by the same account through another channel.
+async fn recover(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Path(invocation): Path<String>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    if !valid_id(&invocation) || matches!(invocation.as_str(), "." | "..") {
+        return Err(ArtifactError::Invalid.into());
+    }
+    let mut tx = api
+        .identity
+        .pool
+        .begin()
+        .await
+        .map_err(ArtifactError::Database)?;
+    authority::scope(&mut tx, &actor, &owner, false).await?;
+    let row = sqlx::query(
+        "SELECT j.* FROM jobs j JOIN personal_text_approvals a
+        ON a.job_id=j.job_id AND a.quote_id=j.quote_id
+        WHERE j.owner_id=$1 AND j.submitting_user_id=$2 AND j.invocation_id=$3 FOR SHARE OF j",
+    )
+    .bind(&owner)
+    .bind(&actor.user)
+    .bind(invocation)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(ArtifactError::Database)?
+    .ok_or(ArtifactError::NotFound)?;
+    let job = crate::store::job_view(&row).map_err(order_error)?;
+    authority::finish(tx, &actor).await?;
+    Ok(private(Json(job).into_response()))
+}

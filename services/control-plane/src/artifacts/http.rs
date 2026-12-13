@@ -1,5 +1,7 @@
-//! Optional authenticated user object endpoints. No development owner-ID header
-//! or Worker credential can replace the current UserIdentity/CSRF boundary.
+//! User object endpoints and separate, scoped personal desktop orders.
+//! Neither a development owner header nor a Worker credential grants access.
+#[path = "personal_order.rs"]
+mod personal_order;
 #[path = "job_socket.rs"]
 mod socket;
 use super::*;
@@ -37,6 +39,7 @@ pub fn build_router(
 ) -> Router {
     let connectors = crate::auth::routes::hosted_connector_router(identity.clone(), store.clone());
     Router::new()
+        .merge(personal_order::routes())
         .route(
             "/api/v1/owners/{owner}/worker-offers/{kind}",
             get(provider_offers),

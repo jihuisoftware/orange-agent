@@ -134,6 +134,13 @@ pub struct ArtifactActor {
     pub(crate) user: String,
     pub(crate) session: String,
     pub(crate) write: bool,
+    pub(crate) order: Option<OrderGrant>,
+}
+#[derive(Clone)]
+pub(crate) struct OrderGrant {
+    pub(crate) id: String,
+    pub(crate) verifier: String,
+    pub(crate) owner: String,
 }
 impl ArtifactActor {
     pub(crate) fn from_verified_session(
@@ -143,6 +150,7 @@ impl ArtifactActor {
         Self {
             user: view.user_id.clone(),
             session: view.session_id.clone(),
+            order: None,
             write,
         }
     }

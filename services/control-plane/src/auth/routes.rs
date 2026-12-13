@@ -578,3 +578,31 @@ async fn create_organization(
     guard.finish().await?;
     Ok(Json(current))
 }
+
+/// Resolve only the dedicated desktop capability. Its transaction rechecks the
+/// live grant, pairing, session and personal account before committing effects.
+pub(crate) async fn text_order_actor(
+    identity: &UserIdentity,
+    headers: &HeaderMap,
+) -> Result<(crate::artifacts::ArtifactActor, String), AuthError> {
+    let (id, verifier) = job_pairing::application(headers, users::DesktopScope::Order)
+        .map_err(|_| AuthError::Unauthenticated)?;
+    let (session,user,owner):(String,String,String) = sqlx::query_as(
+        "SELECT session_id,user_id,owner_id FROM personal_job_grants WHERE grant_id=$1::text::uuid
+         AND desktop_scope='text:order' AND verifier=$2 AND NOT revoked AND expires_unix>extract(epoch FROM clock_timestamp())")
+        .bind(id).bind(&verifier).fetch_optional(&identity.pool).await?.ok_or(AuthError::Unauthenticated)?;
+    let order = Some(crate::artifacts::OrderGrant {
+        id: id.into(),
+        verifier,
+        owner: owner.clone(),
+    });
+    Ok((
+        crate::artifacts::ArtifactActor {
+            user,
+            session,
+            order,
+            write: true,
+        },
+        owner,
+    ))
+}

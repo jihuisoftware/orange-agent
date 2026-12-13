@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
             if not exe.is_file() or exe.is_symlink() or not os.access(exe,os.X_OK):
                 raise ValueError('Missing installed program: '+name)
             environment[var]=str(exe)
-    elif environment.get('ORANGE_REAL_WORKER_PROFILE'):
+    elif environment.get('ORANGE_REAL_WORKER_PROFILE') and not environment.get('ORANGE_PERSONAL_ORDER_TEST'):
         subprocess.run([str(cargo),'build','-p','orange-worker','--bin','orange-worker','--locked'],cwd=ROOT,env=environment,check=True)
         if environment.get('CARGO_BUILD_TARGET'):raise SystemExit('Actual Worker process tests require a native host build')
         metadata=json.loads(subprocess.check_output([str(cargo),'metadata','--no-deps','--format-version','1','--locked'],cwd=ROOT,env=environment,text=True))
@@ -111,7 +111,11 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     if environment.get('ORANGE_SUBMIT_CRASH_TEST'):features='submit-crash-tests'
     command=worker_tests(cargo,features)
     historical_only=environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY")
-    if environment.get('ORANGE_OBSERVED_MARKET_QUOTE_TEST'):
+    if environment.get("ORANGE_PERSONAL_ORDER_TEST"):
+        if not environment.get("ORANGE_REAL_WORKER_PROFILE") or features!="real-worker-tests":
+            raise ValueError("Personal orders require a pinned CPU meter")
+        command+=["input_cases::cpu_cases::pricing_cases::personal_order::review_requires_exact_funding_and_atomic_input","--","--exact","--nocapture"]
+    elif environment.get('ORANGE_OBSERVED_MARKET_QUOTE_TEST'):
         command+=['input_cases::cpu_cases::pricing_cases::placement_cases::observed_market_quote_rechecks_after_metering_and_recovers_original_receipt','--','--exact','--nocapture']
     elif environment.get('ORANGE_OWNER_MARKET_TEST'):
         command+=['input_cases::cpu_cases::pricing_cases::placement_cases::scoped_market_uses_team_domains_and_rechecks_membership_without_reserving_funds','--','--exact','--nocapture']
@@ -216,7 +220,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
             code=process.wait()
         if code:raise SystemExit(code)
         if not passed:raise SystemExit('No actual selected Worker tests passed; refusing an empty-filter success')
-    subprocess.run(worker_gateway(cargo),cwd=ROOT,env=environment,check=True)
+    if not environment.get("ORANGE_PERSONAL_ORDER_TEST"):
+        subprocess.run(worker_gateway(cargo),cwd=ROOT,env=environment,check=True)
 if environment.get("ORANGE_TEST_HISTORICAL_SCHEMA_ONLY"):print("PASS real historical gateway control session across migration from schema "+historical_only)
 elif environment.get('ORANGE_BUYER_DISPATCH_TEST'):print('PASS revoked buyer authority, tenant queue isolation and restoration on mTLS')
 elif environment.get('ORANGE_MODEL_EXECUTION_LIMIT_TEST'):print('PASS actual model concurrency authority, legacy subjects and migration')

@@ -1,5 +1,7 @@
 mod budget_closure;
 pub(crate) mod development_target;
+pub(crate) mod personal_order;
+use personal_order::Origin;
 mod queue_expiry;
 mod user_account;
 mod withdrawal;
@@ -235,7 +237,8 @@ impl Store {
         key: &str,
         req: &SubmitJob,
     ) -> Result<JobView, StoreError> {
-        self.submit_as(None, owner, key, req, None).await
+        self.submit_as(None, owner, key, req, Origin::Standard)
+            .await
     }
     pub async fn submit_for_user(
         &self,
@@ -244,7 +247,8 @@ impl Store {
         key: &str,
         req: &SubmitJob,
     ) -> Result<JobView, StoreError> {
-        self.submit_as(Some(actor), owner, key, req, None).await
+        self.submit_as(Some(actor), owner, key, req, Origin::Standard)
+            .await
     }
     pub fn from_pool(pool: PgPool) -> Self {
         Self { pool }
@@ -257,7 +261,7 @@ impl Store {
         req: &SubmitJob,
         run: &str,
     ) -> Result<JobView, StoreError> {
-        self.submit_as(Some(actor), owner, key, req, Some(run))
+        self.submit_as(Some(actor), owner, key, req, Origin::Cloud(run))
             .await
     }
     async fn submit_as(
@@ -266,7 +270,7 @@ impl Store {
         owner: &str,
         key: &str,
         req: &SubmitJob,
-        origin: Option<&str>,
+        origin: Origin<'_>,
     ) -> Result<JobView, StoreError> {
         if ![
             owner,
@@ -292,7 +296,7 @@ impl Store {
         key: &str,
         req: &SubmitJob,
         actor: Option<&crate::artifacts::ArtifactActor>,
-        origin: Option<&str>,
+        origin: Origin<'_>,
     ) -> Result<JobView, StoreError> {
         let digest = request_digest("submit_job", req).map_err(|_| StoreError::Invalid)?;
         let mut tx = self.begin().await?;
@@ -308,7 +312,11 @@ impl Store {
             owner,
             actor.map(|a| a.user.as_str()),
             req,
-            origin,
+            if let Origin::Cloud(run) = origin {
+                Some(run)
+            } else {
+                None
+            },
         )
         .await?;
         if let Some(actor) = actor {
@@ -359,6 +367,7 @@ impl Store {
         }
         if let Some(job) = prior(&mut tx, owner, "submit_job", key, &digest).await? {
             check_submit_actor(&mut tx, &job, actor).await?;
+            origin.replay(&mut tx, &job).await?;
             let view = job_in_tx(&mut tx, owner, &job).await?;
             finish_submit(tx, actor).await?;
             return Ok(view);
@@ -374,9 +383,13 @@ impl Store {
             }
             check_submit_actor(&mut tx, &row.try_get::<String, _>("job_id")?, actor).await?;
             let view = job_view(&row)?;
+            origin.replay(&mut tx,&view.job_id).await?;
             record_key(&mut tx, owner, "submit_job", key, &digest, &view.job_id).await?;
             finish_submit(tx, actor).await?;
             return Ok(view);
+        }
+        if priced_requester.is_some() || matches!(origin, Origin::Personal(_)) {
+            origin.admission(&mut tx, actor, &req.quote_id).await?;
         }
         withdrawal::check_not_withdrawn(&mut tx, owner, actor, &req.invocation_id).await?;
         if let Some(user) = asr_requester {
@@ -443,6 +456,7 @@ impl Store {
         let earned: i64 = wallet.try_get("earned")?;
         let purchased: i64 = wallet.try_get("purchased")?;
         let [hg, he, hp] = allocate(maximum.units(), [gift, earned, purchased])?;
+        origin.check_hold([hg, he, hp])?;
         sqlx::query("UPDATE wallets SET gift=gift-$2,earned=earned-$3,purchased=purchased-$4,reserved_gift=reserved_gift+$2,reserved_earned=reserved_earned+$3,reserved_purchased=reserved_purchased+$4 WHERE owner_id=$1")
             .bind(owner).bind(hg).bind(he).bind(hp).execute(&mut *tx).await?;
         sqlx::query("UPDATE budget_roots SET reserved=$2 WHERE root_budget_id=$1")
@@ -463,7 +477,8 @@ impl Store {
         ledger(&mut tx, owner, &format!("reserve:{job}"), entries).await?;
         record_key(&mut tx, owner, "submit_job", key, &digest, &job).await?;
         emit(&mut tx, owner, &job, "job.queued", &digest).await?;
-        if let Some(run) = origin {
+        origin.bind(&mut tx, &job).await?;
+        if let Origin::Cloud(run) = origin {
             crate::cloud_model::bind_submitted_input(&mut tx, run, &job).await?;
             sqlx::query("INSERT INTO cloud_model_jobs(job_id,run_id,quote_id) VALUES($1,$2,$3)")
                 .bind(&job)

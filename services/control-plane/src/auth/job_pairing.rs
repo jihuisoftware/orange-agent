@@ -27,6 +27,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("supply-interrupt", DesktopScope::Interrupt),
         ("supply-settings", DesktopScope::Settings),
         ("supply-statement", DesktopScope::Statement),
+        ("text-order", DesktopScope::Order),
     ] {
         router = router.merge(
             Router::new()
@@ -71,6 +72,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::Supply => (
             "个人供给状态只读授权",
             "仅可查看本人设备的连接、接单和任务占用状态，不能更改接单策略。",
+        ),
+        DesktopScope::Order => (
+            "个人远程文本下单授权",
+            "允许桌面端查看个人预算和可用余额、上传文本询价并提交推理订单。确认下单后会冻结个人额度，第三方算力设备将收到文本。请勿上传敏感信息。不能充值或提现。",
         ),
         DesktopScope::Statement => (
             "个人供给账单只读授权",

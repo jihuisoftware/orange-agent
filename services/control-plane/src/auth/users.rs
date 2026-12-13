@@ -38,6 +38,7 @@ pub(super) enum DesktopScope {
     Interrupt,
     Settings,
     Statement,
+    Order,
 }
 impl DesktopScope {
     pub(super) fn name(self) -> &'static str {
@@ -48,6 +49,7 @@ impl DesktopScope {
             Self::Interrupt => "supply:interrupt",
             Self::Settings => "supply:settings",
             Self::Statement => "supply:statement",
+            Self::Order => "text:order",
         }
     }
     pub(super) fn prefix(self) -> &'static str {
@@ -58,6 +60,7 @@ impl DesktopScope {
             Self::Interrupt => "oi1.",
             Self::Settings => "ow1.",
             Self::Statement => "oh1.",
+            Self::Order => "ot1.",
         }
     }
     fn browser_hash(self, browser: &str) -> String {
@@ -68,6 +71,7 @@ impl DesktopScope {
             Self::Interrupt => "desktop-supply-interrupt",
             Self::Settings => "desktop-supply-settings",
             Self::Statement => "desktop-supply-statement",
+            Self::Order => "desktop-text-order",
         };
         hash_secret(&format!("{tag}/v1/{browser}"))
     }
@@ -79,6 +83,7 @@ impl DesktopScope {
             "supply:interrupt" => Ok(Self::Interrupt),
             "supply:settings" => Ok(Self::Settings),
             "supply:statement" => Ok(Self::Statement),
+            "text:order" => Ok(Self::Order),
             _ => Err(AuthError::Invalid),
         }
     }
@@ -206,8 +211,8 @@ impl UserIdentity {
         if state.len() > 256 || code.is_empty() || code.len() > 4096 {
             return Err(AuthError::Invalid);
         }
-        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
-            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
+        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
+            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
         let claims = self
             .provider
             .exchange(code, flow.try_get("pkce_verifier")?, flow.try_get("nonce")?)

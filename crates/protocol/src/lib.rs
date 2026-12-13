@@ -20,6 +20,7 @@ pub mod node_control;
 pub mod owner_authority;
 pub mod personal_job;
 pub mod personal_keys;
+pub mod personal_order;
 pub mod pricing;
 pub mod provider_rates;
 pub mod provider_route;

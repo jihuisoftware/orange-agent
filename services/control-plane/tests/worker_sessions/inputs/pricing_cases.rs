@@ -1760,3 +1760,6 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
 #[cfg(feature = "placement-tests")]
 #[path = "placement_cases.rs"]
 mod placement_cases;
+
+#[path = "personal_order.rs"]
+mod personal_order;

@@ -11,7 +11,10 @@ pub(crate) async fn scope(
     if !valid_id(owner) || write && !actor.write {
         return Err(ArtifactError::Forbidden);
     }
-    authenticated_personal(tx, actor).await?;
+    let personal = authenticated_personal(tx, actor).await?;
+    if actor.order.is_some() && owner != personal {
+        return Err(ArtifactError::Forbidden);
+    }
     user_scope(tx, &actor.user, owner, write).await
 }
 pub(super) async fn authenticated_personal(
@@ -19,7 +22,9 @@ pub(super) async fn authenticated_personal(
     actor: &ArtifactActor,
 ) -> Result<String, ArtifactError> {
     let personal:Option<String>=sqlx::query_scalar("SELECT u.personal_owner_id FROM user_sessions s JOIN users u USING(user_id) JOIN owners o ON o.owner_id=u.personal_owner_id WHERE s.session_id=$1 AND s.user_id=$2 AND NOT s.revoked AND s.idle_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND s.absolute_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND u.active AND o.state='active' FOR SHARE OF s,u,o").bind(&actor.session).bind(&actor.user).fetch_optional(&mut **tx).await?;
-    personal.ok_or(ArtifactError::Forbidden)
+    let personal = personal.ok_or(ArtifactError::Forbidden)?;
+    check_order_grant(tx, actor, &personal).await?;
+    Ok(personal)
 }
 pub(crate) async fn user_scope(
     tx: &mut Tx<'_>,
@@ -119,6 +124,9 @@ pub(super) async fn resource_role(
 }
 pub(crate) async fn finish(mut tx: Tx<'_>, actor: &ArtifactActor) -> Result<(), ArtifactError> {
     let live:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_sessions WHERE session_id=$1 AND user_id=$2 AND NOT revoked AND idle_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint AND absolute_expires_at>floor(extract(epoch FROM clock_timestamp()))::bigint)").bind(&actor.session).bind(&actor.user).fetch_one(&mut *tx).await?;
+    if let Some(grant) = &actor.order {
+        check_order_grant(&mut tx, actor, &grant.owner).await?;
+    }
     if !live {
         return Err(ArtifactError::Forbidden);
     }
@@ -143,4 +151,37 @@ pub(super) async fn stamp(
             acl: None,
         })
     }
+}
+
+async fn check_order_grant(
+    tx: &mut Tx<'_>,
+    actor: &ArtifactActor,
+    personal: &str,
+) -> Result<(), ArtifactError> {
+    let Some(g) = &actor.order else {
+        return Ok(());
+    };
+    if personal != g.owner {
+        return Err(ArtifactError::Forbidden);
+    }
+    let expiry:Option<i64>=sqlx::query_scalar("SELECT least(g.expires_unix,s.idle_expires_at,s.absolute_expires_at)
+        FROM personal_job_grants g JOIN personal_job_pairings p ON p.pairing_id=g.grant_id
+        AND p.session_id=g.session_id AND p.owner_id=g.owner_id AND p.user_id=g.user_id AND p.accepted
+        AND p.desktop_scope=g.desktop_scope AND p.verifier=g.verifier
+        JOIN user_sessions s ON s.session_id=g.session_id AND s.user_id=g.user_id
+        JOIN users u ON u.user_id=s.user_id AND u.personal_owner_id=g.owner_id
+        JOIN owners o ON o.owner_id=g.owner_id
+        WHERE g.grant_id=$1::text::uuid AND g.verifier=$2 AND g.session_id=$3 AND g.user_id=$4
+        AND g.owner_id=$5 AND g.desktop_scope='text:order' AND NOT g.revoked AND NOT s.revoked
+        AND u.active AND o.state='active' FOR SHARE OF g,p,s,u,o")
+        .bind(&g.id).bind(&g.verifier).bind(&actor.session).bind(&actor.user).bind(personal)
+        .fetch_optional(&mut **tx).await?;
+    let now: i64 =
+        sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+            .fetch_one(&mut **tx)
+            .await?;
+    if expiry.is_none_or(|until| until <= now) {
+        return Err(ArtifactError::Forbidden);
+    }
+    Ok(())
 }
