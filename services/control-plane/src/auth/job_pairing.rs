@@ -27,6 +27,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("supply-interrupt", DesktopScope::Interrupt),
         ("supply-settings", DesktopScope::Settings),
         ("supply-statement", DesktopScope::Statement),
+        ("text-cancel", DesktopScope::TextCancel),
         ("text-result", DesktopScope::TextResult),
         ("text-order", DesktopScope::Order),
         ("test-checkout", DesktopScope::Checkout),
@@ -86,6 +87,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::Checkout => (
             "个人测试充值授权",
             "允许查看本人测试充值方案和桌面订单、创建和核对测试支付会话、取消尚未发起支付的订单。仅供开发环境，不可使用真实卡片，不授权推理下单、退款或提现。",
+        ),
+        DesktopScope::TextCancel => (
+            "个人文本任务取消授权",
+            "允许查看本人提交的个人文本订单状态和费用，并请求取消。不能新建订单或读取输入、回复。执行中的任务需等待清理确认，已完成的交付仍按原规则结算。",
         ),
         DesktopScope::TextResult => (
             "个人文本结果只读授权",

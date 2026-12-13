@@ -40,7 +40,7 @@ def settings(tls, upstream):
     for module in ("mpm_event","unixd","authz_core","ssl","proxy","proxy_http","rewrite","headers"):
         if "mod_"+module+".c" in built or module=="unixd" and "unixd.c" in built:continue
         modules.append(f'LoadModule {module}_module "/usr/libexec/apache2/mod_{module}.so"')
-    allow=(r"^/api/v1/(?:auth/(?:desktop-(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|text-order|text-result|test-checkout|wallet-activity)|callback)|automation/(?:(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|text-order|text-result|test-checkout|wallet-activity)-pairing|wallet-activity|test-checkout/(?:catalog|return|orders(?:/[a-f0-9-]{36}(?:/(?:session|cancel|reconcile))?)?)|text-result/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}|text-order/(?:budgets|models|capacity|review|submit|orders/[a-zA-Z0-9_.:-]{1,128})|supply-statement|supply(?:/[a-zA-Z0-9_.:-]{1,128}(?:/(?:rates|settings))?)?|job-recovery"
+    allow=(r"^/api/v1/(?:auth/(?:desktop-(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|text-order|text-result|text-cancel|test-checkout|wallet-activity)|callback)|automation/(?:(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|text-order|text-result|text-cancel|test-checkout|wallet-activity)-pairing|wallet-activity|test-checkout/(?:catalog|return|orders(?:/[a-f0-9-]{36}(?:/(?:session|cancel|reconcile))?)?)|text-cancel/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}(?:/cancel)?|text-result/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}|text-order/(?:budgets|models|capacity|review|submit|orders/[a-zA-Z0-9_.:-]{1,128})|supply-statement|supply(?:/[a-zA-Z0-9_.:-]{1,128}(?:/(?:rates|settings))?)?|job-recovery"
            r"(?:/owners/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128})?"
            r"|account/(?:wallet|earnings|budgets(?:/[a-zA-Z0-9_.:-]{1,128}/closure)?)))$")
     return "\n".join([*modules,
@@ -56,19 +56,19 @@ def settings(tls, upstream):
         "RewriteEngine On",r"RewriteCond %{HTTP_HOST} !^127\.0\.0\.1:43122$",
         "RewriteRule ^ - [R=421,L]",f"RewriteCond %{{REQUEST_URI}} !{allow}",
         "RewriteRule ^ - [R=404,L]",
-        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|text-order|text-result|test-checkout|wallet-activity)-pairing$",
+        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|text-order|text-result|text-cancel|test-checkout|wallet-activity)-pairing$",
         "RewriteCond %{REQUEST_URI} !^/api/v1/automation/supply/[^/]+(?:/settings)?$",
-        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/text-order/(?:review|submit)$",
+        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:text-order/(?:review|submit)|text-cancel/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}/cancel)$",
         "RewriteCond %{REQUEST_URI} !^/api/v1/automation/test-checkout/orders(?:/[a-f0-9-]{36}/(?:session|cancel|reconcile))?$",
         "RewriteCond %{REQUEST_METHOD} !^GET$","RewriteRule ^ - [R=405,L]",
         "RewriteCond %{REQUEST_URI} ^/api/v1/automation/test-checkout/orders(?:/[a-f0-9-]{36}/(?:session|cancel|reconcile))?$",
         "RewriteCond %{REQUEST_METHOD} !^POST$","RewriteRule ^ - [R=405,L]",
-        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/text-order/(?:review|submit)$",
+        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/(?:text-order/(?:review|submit)|text-cancel/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}/cancel)$",
         "RewriteCond %{REQUEST_METHOD} !^POST$","RewriteRule ^ - [R=405,L]",
         '<LocationMatch "^/api/v1/automation/text-order/review$">',"LimitRequestBody 307200","</LocationMatch>",
         "RewriteCond %{REQUEST_URI} ^/api/v1/automation/supply/[^/]+(?:/settings)?$",
         "RewriteCond %{REQUEST_METHOD} !^PUT$","RewriteRule ^ - [R=405,L]",
-        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|text-order|text-result|test-checkout|wallet-activity)-pairing$",
+        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|text-order|text-result|text-cancel|test-checkout|wallet-activity)-pairing$",
         "RewriteCond %{REQUEST_METHOD} !^(?:POST|DELETE)$","RewriteRule ^ - [R=405,L]",
         "RequestHeader unset Proxy","RequestHeader unset Forwarded","RequestHeader unset X-Forwarded-Host",
         "RequestHeader unset X-Forwarded-For","RequestHeader unset X-Forwarded-Proto",

@@ -1761,6 +1761,8 @@ async fn original_quote_funding_tracks_other_reservations_without_spending() {
 #[path = "placement_cases.rs"]
 mod placement_cases;
 
+#[path = "personal_cancel.rs"]
+mod personal_cancel;
 #[path = "personal_order.rs"]
 mod personal_order;
 

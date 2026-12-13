@@ -1,5 +1,7 @@
 //! User object endpoints and separate, scoped personal desktop orders.
 //! Neither a development owner header nor a Worker credential grants access.
+#[path = "personal_cancel.rs"]
+mod personal_cancel;
 #[path = "personal_order.rs"]
 mod personal_order;
 #[path = "personal_result.rs"]
@@ -41,6 +43,7 @@ pub fn build_router(
 ) -> Router {
     let connectors = crate::auth::routes::hosted_connector_router(identity.clone(), store.clone());
     Router::new()
+        .merge(personal_cancel::routes())
         .merge(personal_order::routes())
         .merge(personal_result::routes())
         .route(

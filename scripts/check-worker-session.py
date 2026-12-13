@@ -115,6 +115,7 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
         if not environment.get("ORANGE_REAL_WORKER_PROFILE") or features!="real-worker-tests":
             raise ValueError("Personal orders require a pinned CPU meter")
         selector={"1":"personal_order::review_requires_exact_funding_and_atomic_input",
+                  "cancel":"personal_cancel::approved_pair_only_and_exactly_once",
                   "result":"personal_result::only_current_personal_grant_can_read_approved_commit"}
         command+=["input_cases::cpu_cases::pricing_cases::"+selector[environment["ORANGE_PERSONAL_ORDER_TEST"]],"--","--exact","--nocapture"]
     elif environment.get('ORANGE_OBSERVED_MARKET_QUOTE_TEST'):

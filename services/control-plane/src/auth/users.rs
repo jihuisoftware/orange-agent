@@ -40,6 +40,7 @@ pub(super) enum DesktopScope {
     Statement,
     Order,
     TextResult,
+    TextCancel,
     Checkout,
     Activity,
 }
@@ -54,6 +55,7 @@ impl DesktopScope {
             Self::Statement => "supply:statement",
             Self::Order => "text:order",
             Self::TextResult => "text:result",
+            Self::TextCancel => "text:cancel",
             Self::Checkout => "checkout:test",
             Self::Activity => "wallet:activity",
         }
@@ -68,6 +70,7 @@ impl DesktopScope {
             Self::Statement => "oh1.",
             Self::Order => "ot1.",
             Self::TextResult => "oy1.",
+            Self::TextCancel => "oz1.",
             Self::Checkout => "op1.",
             Self::Activity => "ov1.",
         }
@@ -82,6 +85,7 @@ impl DesktopScope {
             Self::Statement => "desktop-supply-statement",
             Self::Order => "desktop-text-order",
             Self::TextResult => "desktop-text-result",
+            Self::TextCancel => "desktop-text-cancel",
             Self::Checkout => "desktop-test-checkout",
             Self::Activity => "desktop-wallet-activity",
         };
@@ -97,6 +101,7 @@ impl DesktopScope {
             "supply:statement" => Ok(Self::Statement),
             "text:order" => Ok(Self::Order),
             "text:result" => Ok(Self::TextResult),
+            "text:cancel" => Ok(Self::TextCancel),
             "checkout:test" => Ok(Self::Checkout),
             "wallet:activity" => Ok(Self::Activity),
             _ => Err(AuthError::Invalid),
@@ -232,8 +237,8 @@ impl UserIdentity {
         if state.len() > 256 || code.is_empty() || code.len() > 4096 {
             return Err(AuthError::Invalid);
         }
-        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 WHEN 'checkout:test' THEN $11 WHEN 'wallet:activity' THEN $12 WHEN 'text:result' THEN $13 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
-            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).bind(DesktopScope::Checkout.browser_hash(browser)).bind(DesktopScope::Activity.browser_hash(browser)).bind(DesktopScope::TextResult.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
+        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 WHEN 'checkout:test' THEN $11 WHEN 'wallet:activity' THEN $12 WHEN 'text:result' THEN $13 WHEN 'text:cancel' THEN $14 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
+            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).bind(DesktopScope::Checkout.browser_hash(browser)).bind(DesktopScope::Activity.browser_hash(browser)).bind(DesktopScope::TextResult.browser_hash(browser)).bind(DesktopScope::TextCancel.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
         let claims = self
             .provider
             .exchange(code, flow.try_get("pkce_verifier")?, flow.try_get("nonce")?)
@@ -420,6 +425,15 @@ impl UserIdentity {
             .await
     }
 
+    pub(super) async fn cancellation_guard(
+        &self,
+        grant: &str,
+        verifier: &str,
+    ) -> Result<UserSessionGuard, AuthError> {
+        self.paired_guard(grant, verifier, DesktopScope::TextCancel)
+            .await
+    }
+
     async fn paired_guard(
         &self,
         grant: &str,
@@ -427,6 +441,14 @@ impl UserIdentity {
         scope: DesktopScope,
     ) -> Result<UserSessionGuard, AuthError> {
         let mut tx = self.pool.begin().await?;
+        if scope == DesktopScope::TextCancel {
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("SET LOCAL lock_timeout='3s'")
+                .execute(&mut *tx)
+                .await?;
+        }
         let row = sqlx::query(
             "SELECT g.user_id,g.owner_id,g.session_id,
              least(s.idle_expires_at,s.absolute_expires_at,g.expires_unix) AS deadline

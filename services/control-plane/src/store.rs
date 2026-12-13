@@ -587,6 +587,42 @@ impl Store {
         actor: Option<&crate::artifacts::ArtifactActor>,
         expected: Option<crate::job_revision::Expected>,
     ) -> Result<JobView, StoreError> {
+        let mut tx = self.begin().await?;
+        sqlx::query("SET LOCAL lock_timeout='3s'")
+            .execute(&mut *tx)
+            .await?;
+        let view = Self::cancel_locked(&mut tx, owner, id, key, actor, expected).await?;
+        finish_submit(tx, actor).await?;
+        Ok(view)
+    }
+
+    /// The caller holds the paired grant and session locks until guard.finish().
+    /// The original job, approval and submitter must match even for an idempotent replay.
+    pub(crate) async fn cancel_personal_text(
+        guard: &mut crate::auth::users::UserSessionGuard,
+        invocation: &str,
+        id: &str,
+        key: &str,
+        expected: crate::job_revision::Expected,
+    ) -> Result<JobView, StoreError> {
+        let actor = crate::artifacts::ArtifactActor::from_verified_session(guard.view(), true);
+        let owner = guard.view().personal_owner_id.clone();
+        let tx = guard.transaction();
+        sqlx::query("SELECT 1 FROM jobs j JOIN personal_text_approvals p ON p.job_id=j.job_id AND p.quote_id=j.quote_id
+            WHERE j.owner_id=$1 AND j.submitting_user_id=$2 AND j.invocation_id=$3 AND j.job_id=$4")
+            .bind(&owner).bind(&actor.user).bind(invocation).bind(id)
+            .fetch_optional(&mut **tx).await?.ok_or(StoreError::NotFound)?;
+        Self::cancel_locked(tx, &owner, id, key, Some(&actor), Some(expected)).await
+    }
+
+    async fn cancel_locked(
+        tx: &mut Transaction<'_, Postgres>,
+        owner: &str,
+        id: &str,
+        key: &str,
+        actor: Option<&crate::artifacts::ArtifactActor>,
+        expected: Option<crate::job_revision::Expected>,
+    ) -> Result<JobView, StoreError> {
         let (operation, digest) = if let Some(actor) = actor {
             (
                 format!("user_cancel_job:{}", actor.user),
@@ -601,22 +637,18 @@ impl Store {
             digest
         };
         let digest = digest.map_err(|_| StoreError::Invalid)?;
-        let mut tx = self.begin().await?;
-        sqlx::query("SET LOCAL lock_timeout='3s'")
-            .execute(&mut *tx)
-            .await?;
         if let Some(actor) = actor {
             // Stop one's accepted work even after source ACL/spending revocation
             // or downgrade to viewer. No new effect or content read is granted.
-            crate::artifacts::authority::scope(&mut tx, actor, owner, false)
+            crate::artifacts::authority::scope(tx, actor, owner, false)
                 .await
                 .map_err(artifact_error)?;
         }
-        authorize(&mut tx, owner).await?;
+        authorize(tx, owner).await?;
         let lookup = sqlx::query("SELECT root_budget_id FROM jobs WHERE job_id=$1 AND owner_id=$2")
             .bind(id)
             .bind(owner)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?
             .ok_or(StoreError::NotFound)?;
         let root_id: String = lookup.try_get("root_budget_id")?;
@@ -625,26 +657,22 @@ impl Store {
         )
         .bind(&root_id)
         .bind(owner)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
         sqlx::query("SELECT owner_id FROM wallets WHERE owner_id=$1 FOR UPDATE")
             .bind(owner)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
         let row = sqlx::query("SELECT job_id,root_budget_id,invocation_id,execution_state,settlement_state,reserved,charge,owner_id,state_revision,held_gift,held_earned,held_purchased FROM jobs WHERE job_id=$1 AND owner_id=$2 FOR UPDATE")
             .bind(id)
             .bind(owner)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
         if actor.is_some() {
-            check_submit_actor(&mut tx, id, actor).await?;
+            check_submit_actor(tx, id, actor).await?;
         }
         let current = job_view(&row)?;
-        if prior(&mut tx, owner, &operation, key, &digest)
-            .await?
-            .is_some()
-        {
-            finish_submit(tx, actor).await?;
+        if prior(tx, owner, &operation, key, &digest).await?.is_some() {
             return Ok(current);
         }
         let revision: i64 = row.try_get("state_revision")?;
@@ -652,8 +680,7 @@ impl Store {
             return Err(StoreError::StaleJobVersion);
         }
         if current.execution_state == "cancelled" && current.settlement_state == "settled" {
-            record_key(&mut tx, owner, &operation, key, &digest, id).await?;
-            finish_submit(tx, actor).await?;
+            record_key(tx, owner, &operation, key, &digest, id).await?;
             return Ok(current);
         }
         if actor.is_some()
@@ -663,35 +690,29 @@ impl Store {
             )
         {
             // Delivery/cleanup/settlement remain the original terminal facts.
-            record_key(&mut tx, owner, &operation, key, &digest, id).await?;
-            finish_submit(tx, actor).await?;
+            record_key(tx, owner, &operation, key, &digest, id).await?;
             return Ok(current);
         }
         if actor.is_some() && matches!(current.execution_state.as_str(), "running" | "cancelling") {
             if current.settlement_state != "pending" {
                 return Err(StoreError::InvalidTransition);
             }
-            record_key(&mut tx, owner, &operation, key, &digest, id).await?;
+            record_key(tx, owner, &operation, key, &digest, id).await?;
             if current.execution_state == "running" {
                 sqlx::query("UPDATE jobs SET execution_state='cancelling' WHERE job_id=$1")
                     .bind(id)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
-                emit(&mut tx, owner, id, "job.cancel_requested", &digest).await?;
+                emit(tx, owner, id, "job.cancel_requested", &digest).await?;
             }
-            let view = job_in_tx(&mut tx, owner, id).await?;
-            finish_submit(tx, actor).await?;
-            return Ok(view);
+            return job_in_tx(tx, owner, id).await;
         }
         if current.execution_state != "queued" || current.settlement_state != "pending" {
             return Err(StoreError::InvalidTransition);
         }
-        queue_expiry::release_queue(&mut tx, &root, &row, queue_expiry::QueueEnd::Cancelled)
-            .await?;
-        record_key(&mut tx, owner, &operation, key, &digest, id).await?;
-        let view = job_in_tx(&mut tx, owner, id).await?;
-        finish_submit(tx, actor).await?;
-        Ok(view)
+        queue_expiry::release_queue(tx, &root, &row, queue_expiry::QueueEnd::Cancelled).await?;
+        record_key(tx, owner, &operation, key, &digest, id).await?;
+        job_in_tx(tx, owner, id).await
     }
 }
 

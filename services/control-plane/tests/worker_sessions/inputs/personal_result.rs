@@ -6,7 +6,23 @@ use orange_protocol::personal_order::{Approval, Consent, Prepare, Review, Upload
 use orange_protocol::pricing::TextPlacement;
 use serde_json::{Value, json};
 
-async fn grant(c: &Case, scope: &str, prefix: &str, user: &str, expired: bool) -> (String, String) {
+pub(super) async fn grant(
+    c: &Case,
+    scope: &str,
+    prefix: &str,
+    user: &str,
+    expired: bool,
+) -> (String, String) {
+    grant_seconds(c, scope, prefix, user, if expired { -10 } else { 540 }).await
+}
+
+pub(super) async fn grant_seconds(
+    c: &Case,
+    scope: &str,
+    prefix: &str,
+    user: &str,
+    seconds: i64,
+) -> (String, String) {
     let id = Uuid::new_v4().to_string();
     let token = format!("{prefix}.{id}.{}", "b".repeat(64));
     let pool = c.f.d.store.pool();
@@ -20,13 +36,13 @@ async fn grant(c: &Case, scope: &str, prefix: &str, user: &str, expired: bool) -
         .bind(&id).bind(hash_secret(&token)).bind(scope).bind(user).bind(&session).execute(pool).await.expect("pairing").rows_affected();
     assert_eq!(count, 1);
     sqlx::query("INSERT INTO personal_job_grants(grant_id,session_id,user_id,owner_id,verifier,created_unix,expires_unix,desktop_scope)
-        SELECT pairing_id,session_id,user_id,owner_id,verifier,expires_unix-200,expires_unix+$2,desktop_scope
+        SELECT pairing_id,session_id,user_id,owner_id,verifier,expires_unix-200,expires_unix-180+$2,desktop_scope
         FROM personal_job_pairings WHERE pairing_id=$1::text::uuid")
-        .bind(&id).bind(if expired{-190i64}else{360}).execute(pool).await.expect("grant");
+        .bind(&id).bind(seconds).execute(pool).await.expect("grant");
     (id, token)
 }
 
-async fn fetch(c: &Case, token: &str, route: &str, browser: bool) -> (u16, Value) {
+pub(super) async fn fetch(c: &Case, token: &str, route: &str, browser: bool) -> (u16, Value) {
     let app =
         orange_control_plane::artifacts::http::router(c.f.identity.clone(), c.f.objects.clone());
     let mut req = axum::http::Request::builder()
@@ -50,6 +66,39 @@ async fn fetch(c: &Case, token: &str, route: &str, browser: bool) -> (u16, Value
     (status, serde_json::from_slice(&bytes).expect("json"))
 }
 
+pub(super) async fn place(c: &mut Case, order: &str) -> Prepare {
+    let r = Prepare {
+        user_id: c.f.user.clone(),
+        owner_id: c.f.owner.clone(),
+        invocation_id: Uuid::new_v4().to_string(),
+        root_budget_id: c.budget.clone(),
+        price_version: c.price.clone(),
+        output_limit: 32,
+        prompt: "Say a short greeting.".into(),
+        placement: TextPlacement {
+            region_id: "jp".into(),
+            model_version: c.f.request.model_version.clone(),
+            max_amount: "990".to_owned().try_into().expect("ceiling"),
+        },
+        consent: UploadConsent::UploadSingleMessageForQuoteV1,
+    };
+    let key = Some(r.invocation_id.as_str());
+    let (code, view) = call(c, order, "review", key, &json!(r)).await;
+    assert_eq!(code, 200, "{view}");
+    let review: Review = serde_json::from_value(view).expect("review");
+    let approval = Approval {
+        hold: review
+            .preview(&c.f.user, &c.f.owner, std::time::Duration::ZERO)
+            .expect("hold"),
+        terms: review.terms,
+        consent: Consent::RemoteTextAndPersonalHoldV1,
+    };
+    let (code, submitted) = call(c, order, "submit", key, &json!(approval)).await;
+    assert_eq!(code, 200, "{submitted}");
+    c.f.job = submitted["job_id"].as_str().expect("job").into();
+    r
+}
+
 #[tokio::test]
 async fn only_current_personal_grant_can_read_approved_commit() {
     let mut c = setup_priced("client-aa").await;
@@ -69,35 +118,7 @@ async fn only_current_personal_grant_can_read_approved_commit() {
         call(&c, &result, "budgets", None, &Value::Null).await.0,
         401
     );
-    let r = Prepare {
-        user_id: c.f.user.clone(),
-        owner_id: c.f.owner.clone(),
-        invocation_id: Uuid::new_v4().to_string(),
-        root_budget_id: c.budget.clone(),
-        price_version: c.price.clone(),
-        output_limit: 32,
-        prompt: "Say a short greeting.".into(),
-        placement: TextPlacement {
-            region_id: "jp".into(),
-            model_version: c.f.request.model_version.clone(),
-            max_amount: "990".to_owned().try_into().expect("ceiling"),
-        },
-        consent: UploadConsent::UploadSingleMessageForQuoteV1,
-    };
-    let key = Some(r.invocation_id.as_str());
-    let (code, view) = call(&c, &order, "review", key, &json!(r)).await;
-    assert_eq!(code, 200, "{view}");
-    let review: Review = serde_json::from_value(view).expect("review");
-    let approval = Approval {
-        hold: review
-            .preview(&c.f.user, &c.f.owner, std::time::Duration::ZERO)
-            .expect("hold"),
-        terms: review.terms,
-        consent: Consent::RemoteTextAndPersonalHoldV1,
-    };
-    let (code, submitted) = call(&c, &order, "submit", key, &json!(approval)).await;
-    assert_eq!(code, 200, "{submitted}");
-    c.f.job = submitted["job_id"].as_str().expect("job").into();
+    let r = place(&mut c, &order).await;
     let path = format!(
         "/api/v1/automation/text-result/orders/{}/jobs/{}",
         r.invocation_id, c.f.job

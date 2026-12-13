@@ -43,6 +43,7 @@ def main():
     def blob(path):
         return git("show",native+":"+path)
     files={path:blob(path) for path in ("Cargo.lock","contracts/openapi/personal-job-recovery.v1.json","contracts/openapi/personal-supply.v1.json",
+        "contracts/openapi/personal-text-cancel.v1.json","docs/personal-text-cancel.md",
         "contracts/openapi/personal-text-result.v1.json","docs/personal-text-result.md","crates/protocol/src/personal_result.rs",
         "contracts/openapi/personal-wallet-activity.v1.json","docs/personal-wallet-activity.md",
         "contracts/openapi/personal-checkout.v1.json","docs/personal-checkout.md",
@@ -56,7 +57,7 @@ def main():
     for path in ("README.md","verify.py","job-ingress.py"):
         files[path]=git("show",packaging+":distribution/personal/"+path)
     migrations=git("ls-tree","-r","--name-only",native,"--","services/control-plane/migrations").decode().splitlines()
-    if len(migrations)!=124 or [Path(path).name for path in migrations[-10:]]!=["0115_personal_job_grants.sql","0126_personal_job_pairing.sql","0127_personal_supply.sql","0128_personal_supply_interrupt.sql","0129_personal_contribution.sql","0130_personal_supply_statement.sql","0131_personal_text_orders.sql","0132_personal_test_checkout.sql","0133_personal_wallet_activity.sql","0134_personal_text_result.sql"]:
+    if len(migrations)!=125 or [Path(path).name for path in migrations[-11:]]!=["0115_personal_job_grants.sql","0126_personal_job_pairing.sql","0127_personal_supply.sql","0128_personal_supply_interrupt.sql","0129_personal_contribution.sql","0130_personal_supply_statement.sql","0131_personal_text_orders.sql","0132_personal_test_checkout.sql","0133_personal_wallet_activity.sql","0134_personal_text_result.sql","0135_personal_text_cancel.sql"]:
         raise ValueError("Unexpected schema inventory")
     for entry in migrations:
         files["migrations/"+Path(entry).name]=blob(entry)
@@ -81,7 +82,7 @@ def main():
             raise ValueError("Unverified release executable")
         files["bin/"+name]=payload
     manifest=dict(profile="personal-macos-arm64-v1",native_source=native,packaging=packaging,
-        schema_version=134,sha256={name:sha(data) for name,data in files.items()})
+        schema_version=135,sha256={name:sha(data) for name,data in files.items()})
     files["manifest.json"]=(json.dumps(manifest,indent=2,sort_keys=True)+"\n").encode()
     with tempfile.TemporaryDirectory(dir=folder) as work:
         work=Path(work)
@@ -105,7 +106,7 @@ def main():
             raise ValueError("Conflicting archive")
         print(json.dumps(dict(archive=name,bytes=archive.stat().st_size,sha256=digest,locked=count,
             missing=missing,identical_archives=2,native_source=native,packaging=packaging,
-            schema_version=134,migrations=len(migrations),tampered_copy_refused=True)))
+            schema_version=135,migrations=len(migrations),tampered_copy_refused=True)))
 
 
 if __name__=="__main__":
