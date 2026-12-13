@@ -326,3 +326,10 @@ async fn desktop_checkout_flutter_local_merchant() {
     server.await.expect("merchant");
     println!("flutter_checkout: posts=1 orders=1 credited=9000 active_grants=0");
 }
+
+#[cfg(feature = "personal-checkout-ui-tests")]
+#[path = "support/payment_webhook.rs"]
+mod payment_webhook;
+#[cfg(feature = "personal-checkout-ui-tests")]
+#[path = "personal_checkout/funds_interactions.rs"]
+mod funds_interactions;
