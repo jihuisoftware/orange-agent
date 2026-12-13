@@ -26,6 +26,7 @@ from model_bundle import STAGED,digest,verify_bundle,verify_embedded
 def build():
     verify_locked_bridge(ROOT,APP)
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-order-contract.py"], check=True)
+    subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-result-contract.py"], check=True)
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-checkout-contract.py"], check=True)
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-wallet-activity-contract.py"], check=True)
     env,tools=tool_environment()
