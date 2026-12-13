@@ -11,10 +11,15 @@ from urllib.parse import urlsplit,parse_qs
 from environment import APP,tool_environment
 
 
-def qualify(sql,login,tls,bridge,user,owner,on_delivery):
+def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False):
     env,tools=tool_environment()
     env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",CARGO_PROFILE_DEV_DEBUG="0",
                ORANGE_ORDER_BRIDGE=str(bridge.resolve(strict=True)))
+    env.pop("ORANGE_READ_REPLY",None)
+    scopes=["text:order","text:order"]
+    if read_reply:
+        env["ORANGE_READ_REPLY"]="1"
+        scopes.append("text:result")
     with tempfile.TemporaryDirectory(prefix="oa-order-ui-") as folder,tempfile.TemporaryFile() as log:
         tmp=Path(folder).resolve()
         (tmp/"host").mkdir(mode=0o700)
@@ -41,11 +46,12 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery):
             end=time.monotonic()+300
             while child.poll() is None:
                 if (tmp/"url").is_file():
-                    assert len(grants)<2
+                    assert len(grants)<len(scopes)
+                    scope=scopes[len(grants)]
                     address=urlsplit((tmp/"url").read_text())
                     (tmp/"url").unlink()
                     assert address.scheme=="https" and address.netloc=="127.0.0.1:43122"
-                    assert address.path=="/api/v1/auth/desktop-text-order" and not address.fragment
+                    assert address.path=="/api/v1/auth/desktop-"+scope.replace(":","-") and not address.fragment
                     fields=parse_qs(address.query,strict_parsing=True)
                     assert set(fields)=={"grant","verifier"} and all(len(values)==1 for values in fields.values())
                     assert re.fullmatch("[a-f0-9]{64}",fields["verifier"][0])
@@ -55,7 +61,7 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery):
                     grants.append(grant)
                     proofs.append(proof)
                     assert sql(f"SELECT user_id,owner_id,desktop_scope FROM personal_job_pairings "
-                               f"WHERE pairing_id='{grant}' AND NOT accepted")==f"{user}|{owner}|text:order"
+                               f"WHERE pairing_id='{grant}' AND NOT accepted")==f"{user}|{owner}|{scope}"
                     signal("confirmation",dict(proof=proof,grant=grant))
                 if take("before-upload"):
                     assert sql("SELECT count(*) FROM artifacts")=="0"
@@ -72,11 +78,15 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery):
                 if take("submitted"):
                     job=str(uuid.UUID(sql(f"SELECT job_id FROM jobs WHERE owner_id='{owner}'")))
                     facts=on_delivery(job,maximum)
-                    signal("settled",dict(job=job,charge=facts["charged"]))
+                    settled=dict(job=job,charge=facts["charged"])
+                    if read_reply:
+                        assert re.fullmatch(r"[0-9a-f]{64}",facts["reply_sha256"])
+                        settled.update(commit=facts["commit"],digest=facts["reply_sha256"])
+                    signal("settled",settled)
                 if facts and "session-ended" not in stages and sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[0]}'")=="t":
                     signal("session-ended")
                 if take("withdraw"):
-                    assert len(grants)==2 and facts
+                    assert len(grants)==len(scopes) and facts
                     sql(f"UPDATE user_sessions SET revoked=true WHERE session_id IN (SELECT session_id FROM personal_job_grants WHERE grant_id='{grants[-1]}')")
                     assert sql("SELECT count(*) FROM personal_job_grants WHERE NOT revoked")=="0"
                     signal("revoked")
@@ -89,10 +99,14 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery):
                 text=text.replace(secret,"[redacted]")
             print(re.sub(r"o[a-z]1\.[a-f0-9.-]+","[redacted]",text),flush=True)
             assert child.returncode==0 and "+1: All tests passed!" in text, stages
-            assert stages==["confirmation","no-upload","terms","settled","session-ended","confirmation","revoked"]
+            expected=["confirmation","no-upload","terms","settled","session-ended","confirmation"]
+            if read_reply:
+                expected.append("confirmation")
+                assert "VERIFIED exact committed text and revoked view" in text
+            assert stages==expected+["revoked"]
             for file in (tmp/"host").rglob("*.sqlite*"):
                 data=file.read_bytes()
-                assert b"ot1." not in data and b"Say a short greeting." not in data
+                assert b"oy1." not in data and b"ot1." not in data and b"Say a short greeting." not in data
                 assert all(p.encode() not in data for p in proofs)
             return facts
         finally:

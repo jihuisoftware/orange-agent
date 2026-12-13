@@ -42,6 +42,7 @@ void main() {
         expect(call.method, 'openPersonalJobLogin');
         final launch = call.arguments as String;
         expect(launch.contains('ot1.'), isFalse);
+        expect(launch.contains('oy1.'), isFalse);
         final pending = File('${tmp.path}/url.pending')
           ..writeAsStringSync(launch, flush: true);
         pending.renameSync('${tmp.path}/url');
@@ -177,10 +178,59 @@ void main() {
         ),
         findsOneWidget,
       );
+      final reading = Platform.environment['ORANGE_READ_REPLY'] == '1';
+      if (reading) {
+        await tap('切换到只读模式查看回复');
+        await waitFor(key('order-ca'));
+        expect(key('order-prompt'), findsNothing);
+        await t.enterText(
+          key('order-ca'),
+          File('${tmp.path}/ca.pem').readAsStringSync(),
+        );
+        await t.pump();
+        await tap('登录并授权读取回复');
+        await waitFor(key('order-proof'));
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await t.pump();
+        final confirmation = await file('confirmation');
+        final proof = jsonDecode(confirmation.readAsStringSync());
+        confirmation.deleteSync();
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await t.pump();
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is SelectableText &&
+                (w.data ?? '').contains(proof['grant'] as String),
+          ),
+          findsOneWidget,
+        );
+        expect(key('order-answer'), findsNothing);
+        await t.enterText(key('order-proof'), proof['proof'] as String);
+        await t.pump();
+        await tap('确认配对并读取回复');
+        await waitFor(key('order-answer'));
+        final text = t.widget<SelectableText>(key('order-answer')).data!;
+        final digest = await t.runAsync(() async {
+          final hash = await Process.start('/usr/bin/shasum', ['-a', '256']);
+          hash.stdin.add(utf8.encode(text));
+          await hash.stdin.close();
+          final raw = await hash.stdout.transform(utf8.decoder).join();
+          expect(await hash.exitCode, 0);
+          return raw.split(' ').first;
+        });
+        expect(digest, delivered['digest']);
+        expect(find.text('提交编号 ${delivered["commit"]}'), findsOneWidget);
+      }
       File('${tmp.path}/withdraw').createSync();
       await file('revoked');
       await t.pump(const Duration(seconds: 11));
       await waitFor(find.text('登录并授权个人下单'));
+      if (reading) {
+        expect(key('order-answer'), findsNothing);
+        expect(find.textContaining('授权或原始输入已失效'), findsOneWidget);
+        debugPrint('VERIFIED exact committed text and revoked view');
+      }
       expect(find.text('服务端订单回执'), findsNothing);
       expect(key('order-prompt'), findsNothing);
       await t.pumpWidget(const SizedBox.shrink());
