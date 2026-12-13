@@ -13,6 +13,7 @@ import 'api/memory.dart';
 import 'api/personal_cancel.dart';
 import 'api/personal_checkout.dart';
 import 'api/personal_jobs.dart';
+import 'api/personal_media.dart';
 import 'api/personal_order.dart';
 import 'api/personal_result.dart';
 import 'api/personal_stream.dart';
@@ -49,6 +50,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AgentRunView dco_decode_agent_run_view(dynamic raw);
+
+  @protected
+  AttachmentDraft dco_decode_attachment_draft(dynamic raw);
+
+  @protected
+  AttachmentInfo dco_decode_attachment_info(dynamic raw);
+
+  @protected
+  AttachmentPage dco_decode_attachment_page(dynamic raw);
+
+  @protected
+  AttachmentPreview dco_decode_attachment_preview(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
@@ -191,6 +204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DailySummaryRequest dco_decode_daily_summary_request(dynamic raw);
 
   @protected
+  DownloadedAttachment dco_decode_downloaded_attachment(dynamic raw);
+
+  @protected
   EditPreviewView dco_decode_edit_preview_view(dynamic raw);
 
   @protected
@@ -299,6 +315,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ActivityChange> dco_decode_list_activity_change(dynamic raw);
 
   @protected
+  List<AttachmentInfo> dco_decode_list_attachment_info(dynamic raw);
+
+  @protected
   List<CheckoutOffer> dco_decode_list_checkout_offer(dynamic raw);
 
   @protected
@@ -364,6 +383,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<OwnerEntry> dco_decode_list_owner_entry(dynamic raw);
+
+  @protected
+  List<PendingAttachment> dco_decode_list_pending_attachment(dynamic raw);
+
+  @protected
+  Uint16List dco_decode_list_prim_u_16_strict(dynamic raw);
+
+  @protected
+  List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -442,6 +470,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSummaryTick dco_decode_local_summary_tick(dynamic raw);
+
+  @protected
+  MediaLimits dco_decode_media_limits(dynamic raw);
 
   @protected
   MemoryAccessView dco_decode_memory_access_view(dynamic raw);
@@ -589,6 +620,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnerEntry dco_decode_owner_entry(dynamic raw);
+
+  @protected
+  PendingAttachment dco_decode_pending_attachment(dynamic raw);
 
   @protected
   PersonalApiEndpoint dco_decode_personal_api_endpoint(dynamic raw);
@@ -762,6 +796,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AgentRunView sse_decode_agent_run_view(SseDeserializer deserializer);
+
+  @protected
+  AttachmentDraft sse_decode_attachment_draft(SseDeserializer deserializer);
+
+  @protected
+  AttachmentInfo sse_decode_attachment_info(SseDeserializer deserializer);
+
+  @protected
+  AttachmentPage sse_decode_attachment_page(SseDeserializer deserializer);
+
+  @protected
+  AttachmentPreview sse_decode_attachment_preview(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -954,6 +1000,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DownloadedAttachment sse_decode_downloaded_attachment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   EditPreviewView sse_decode_edit_preview_view(SseDeserializer deserializer);
 
   @protected
@@ -1074,6 +1125,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<AttachmentInfo> sse_decode_list_attachment_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<CheckoutOffer> sse_decode_list_checkout_offer(
     SseDeserializer deserializer,
   );
@@ -1169,6 +1225,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<OwnerEntry> sse_decode_list_owner_entry(SseDeserializer deserializer);
+
+  @protected
+  List<PendingAttachment> sse_decode_list_pending_attachment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer);
+
+  @protected
+  List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -1275,6 +1342,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSummaryTick sse_decode_local_summary_tick(SseDeserializer deserializer);
+
+  @protected
+  MediaLimits sse_decode_media_limits(SseDeserializer deserializer);
 
   @protected
   MemoryAccessView sse_decode_memory_access_view(SseDeserializer deserializer);
@@ -1440,6 +1510,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnerEntry sse_decode_owner_entry(SseDeserializer deserializer);
+
+  @protected
+  PendingAttachment sse_decode_pending_attachment(SseDeserializer deserializer);
 
   @protected
   PersonalApiEndpoint sse_decode_personal_api_endpoint(
@@ -1666,6 +1739,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_agent_run_view(AgentRunView self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_attachment_draft(
+    AttachmentDraft self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_attachment_info(
+    AttachmentInfo self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_attachment_page(
+    AttachmentPage self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_attachment_preview(
+    AttachmentPreview self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -1902,6 +1999,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_downloaded_attachment(
+    DownloadedAttachment self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_edit_preview_view(
     EditPreviewView self,
     SseSerializer serializer,
@@ -2061,6 +2164,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_attachment_info(
+    List<AttachmentInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_checkout_offer(
     List<CheckoutOffer> self,
     SseSerializer serializer,
@@ -2185,6 +2294,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<OwnerEntry> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_pending_attachment(
+    List<PendingAttachment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_16_strict(
+    Uint16List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -2326,6 +2450,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     LocalSummaryTick self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_media_limits(MediaLimits self, SseSerializer serializer);
 
   @protected
   void sse_encode_memory_access_view(
@@ -2533,6 +2660,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_owner_entry(OwnerEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pending_attachment(
+    PendingAttachment self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_personal_api_endpoint(

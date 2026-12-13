@@ -1,0 +1,8 @@
+{
+  "producer_repository": "orange-agent-server",
+  "producer_commit": "7b08ebf1dff408b5c0c74b604e0f595182099bb2",
+  "source": "contracts/openapi/personal-media.v1.json",
+  "sha256": "ae9e1cd9c154d20b114c889dc4d28b427525e52d2d1cb64650ffecde04ca59c8",
+  "snapshot": "contracts/personal-account/media.v1.json",
+  "runtime_commit": "7b08ebf1dff408b5c0c74b604e0f595182099bb2"
+}

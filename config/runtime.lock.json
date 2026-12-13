@@ -1,6 +1,6 @@
 {
   "schema": "orange-shared-runtime-source-v1",
-  "origin_commit": "4b1c497229bd525b11c1faa5fa4e2e6e7c6639e1",
+  "origin_commit": "7b08ebf1dff408b5c0c74b604e0f595182099bb2",
   "version": "0.1.0",
   "members": [
     "crates/domain",
@@ -9,8 +9,8 @@
     "crates/model-runtime",
     "crates/platform-files"
   ],
-  "archive_sha256": "020955d373c5db6b84bb193860f84f8867ff3030b4a92bdf5e1bee35ce43b22f",
-  "archive_bytes": 670646,
-  "release_manifest_sha256": "704c65f167ea674539b59c6362ab95ff0a902cf528f16ca9086e09840a0a0956",
-  "vendor_directory": "vendor/runtime-4b1c497"
+  "archive_sha256": "300c01b4cbc7abdc4e125084a5e4148256e73c78e6b051f7f9aff7f365d7a6e4",
+  "archive_bytes": 673719,
+  "release_manifest_sha256": "353cb0603f97c84050a15face4f658a499d6aa94664fec2f00155efd1a920dbe",
+  "vendor_directory": "vendor/runtime-7b08ebf"
 }

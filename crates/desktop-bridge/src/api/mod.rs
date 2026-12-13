@@ -22,3 +22,5 @@ pub mod personal_wallet;
 pub mod personal_result;
 
 pub mod personal_stream;
+
+pub mod personal_media;

@@ -29,6 +29,7 @@ def build():
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-result-contract.py"], check=True)
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-cancel-contract.py"], check=True)
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-stream-contract.py"], check=True)
+    subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-media-contract.py"], check=True)
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-personal-checkout-contract.py"], check=True)
     subprocess.run([sys.executable, "-B", ROOT / "scripts/verify-wallet-activity-contract.py"], check=True)
     env,tools=tool_environment()

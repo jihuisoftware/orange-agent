@@ -1,0 +1,842 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Media",
+    "version": "0.1.0",
+    "description": "Private attachments only. A storage grant never submits a job or authorizes a transfer to a model."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-media": {
+      "get": {
+        "operationId": "beginMediaPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/media-pairing": {
+      "post": {
+        "operationId": "confirmMediaPairing",
+        "security": [
+          {
+            "MediaBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed om1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectMediaPairing",
+        "security": [
+          {
+            "MediaBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/media": {
+      "get": {
+        "operationId": "listPersonalMedia",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "MediaBearer": []
+          }
+        ],
+        "description": "Original owner only. Newest first. After is the last upload_id of a previous page. Deleted objects are omitted.",
+        "responses": {
+          "200": {
+            "description": "Private no-store response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or revoked grant"
+          },
+          "403": {
+            "description": "Insufficient current authority"
+          },
+          "404": {
+            "description": "No visible attachment or cursor"
+          },
+          "408": {
+            "description": "Transfer deadline elapsed"
+          },
+          "409": {
+            "description": "In use, busy or immutable binding conflict"
+          },
+          "410": {
+            "description": "Deleted or retention expired"
+          },
+          "413": {
+            "description": "Attachment too large"
+          },
+          "422": {
+            "description": "Invalid request, format or bytes"
+          },
+          "503": {
+            "description": "Unknown transfer outcome. Query original upload ID."
+          },
+          "507": {
+            "description": "Storage capacity exhausted"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/media/uploads/{upload}": {
+      "put": {
+        "operationId": "uploadPersonalMedia",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-User",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-Owner",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-Media-Consent",
+            "required": true,
+            "schema": {
+              "const": "upload_personal_attachment_v1"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-SHA256",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Content-Length",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16777216
+            }
+          }
+        ],
+        "security": [
+          {
+            "MediaBearer": []
+          }
+        ],
+        "description": "Upload bytes only after confirmation. Idempotency-Key must equal the upload ID. Validate byte length, SHA-256 and file format before staging. No file names or URLs.",
+        "responses": {
+          "200": {
+            "description": "Private no-store response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Artifact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or revoked grant"
+          },
+          "403": {
+            "description": "Insufficient current authority"
+          },
+          "404": {
+            "description": "No visible attachment or cursor"
+          },
+          "408": {
+            "description": "Transfer deadline elapsed"
+          },
+          "409": {
+            "description": "In use, busy or immutable binding conflict"
+          },
+          "410": {
+            "description": "Deleted or retention expired"
+          },
+          "413": {
+            "description": "Attachment too large"
+          },
+          "422": {
+            "description": "Invalid request, format or bytes"
+          },
+          "503": {
+            "description": "Unknown transfer outcome. Query original upload ID."
+          },
+          "507": {
+            "description": "Storage capacity exhausted"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "text/plain": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "lookupPersonalMedia",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "MediaBearer": []
+          }
+        ],
+        "description": "Recover prior operation without writing. Includes tombstones.",
+        "responses": {
+          "200": {
+            "description": "Private no-store response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Artifact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or revoked grant"
+          },
+          "403": {
+            "description": "Insufficient current authority"
+          },
+          "404": {
+            "description": "No visible attachment or cursor"
+          },
+          "408": {
+            "description": "Transfer deadline elapsed"
+          },
+          "409": {
+            "description": "In use, busy or immutable binding conflict"
+          },
+          "410": {
+            "description": "Deleted or retention expired"
+          },
+          "413": {
+            "description": "Attachment too large"
+          },
+          "422": {
+            "description": "Invalid request, format or bytes"
+          },
+          "503": {
+            "description": "Unknown transfer outcome. Query original upload ID."
+          },
+          "507": {
+            "description": "Storage capacity exhausted"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/media/uploads/{upload}/{version}": {
+      "get": {
+        "operationId": "downloadPersonalMedia",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "security": [
+          {
+            "MediaBearer": []
+          }
+        ],
+        "description": "No redirects. Attachment only. Check exact length, ETag, digest and type before exporting.",
+        "responses": {
+          "200": {
+            "description": "Private no-store response",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or revoked grant"
+          },
+          "403": {
+            "description": "Insufficient current authority"
+          },
+          "404": {
+            "description": "No visible attachment or cursor"
+          },
+          "408": {
+            "description": "Transfer deadline elapsed"
+          },
+          "409": {
+            "description": "In use, busy or immutable binding conflict"
+          },
+          "410": {
+            "description": "Deleted or retention expired"
+          },
+          "413": {
+            "description": "Attachment too large"
+          },
+          "422": {
+            "description": "Invalid request, format or bytes"
+          },
+          "503": {
+            "description": "Unknown transfer outcome. Query original upload ID."
+          },
+          "507": {
+            "description": "Storage capacity exhausted"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deletePersonalMedia",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-User",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-Owner",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Orange-Media-Consent",
+            "required": true,
+            "schema": {
+              "const": "delete_personal_attachment_v1"
+            }
+          }
+        ],
+        "security": [
+          {
+            "MediaBearer": []
+          }
+        ],
+        "description": "Only the exact immutable version. Idempotency-Key is the upload ID. Active references prevent deletion.",
+        "responses": {
+          "200": {
+            "description": "Private no-store response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Artifact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or revoked grant"
+          },
+          "403": {
+            "description": "Insufficient current authority"
+          },
+          "404": {
+            "description": "No visible attachment or cursor"
+          },
+          "408": {
+            "description": "Transfer deadline elapsed"
+          },
+          "409": {
+            "description": "In use, busy or immutable binding conflict"
+          },
+          "410": {
+            "description": "Deleted or retention expired"
+          },
+          "413": {
+            "description": "Attachment too large"
+          },
+          "422": {
+            "description": "Invalid request, format or bytes"
+          },
+          "503": {
+            "description": "Unknown transfer outcome. Query original upload ID."
+          },
+          "507": {
+            "description": "Storage capacity exhausted"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "MediaBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "om1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "MediaApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "media:manage"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "MediaConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "media:manage"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "Capabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "formats": {
+            "type": "array",
+            "uniqueItems": true,
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "enum": [
+                "image/png",
+                "audio/wav",
+                "text/plain"
+              ]
+            }
+          },
+          "png_bytes": {
+            "const": 16777216
+          },
+          "png_side": {
+            "const": 4096
+          },
+          "png_pixels": {
+            "const": 8388608
+          },
+          "wav_bytes": {
+            "const": 16777216
+          },
+          "wav_seconds": {
+            "const": 600
+          },
+          "text_bytes": {
+            "const": 65536
+          },
+          "staging_seconds": {
+            "const": 3600
+          },
+          "published_seconds": {
+            "const": 86400
+          }
+        },
+        "required": [
+          "formats",
+          "png_bytes",
+          "png_side",
+          "png_pixels",
+          "wav_bytes",
+          "wav_seconds",
+          "text_bytes",
+          "staging_seconds",
+          "published_seconds"
+        ]
+      },
+      "Artifact": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "artifact_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "media_type": {
+            "enum": [
+              "image/png",
+              "audio/wav",
+              "text/plain"
+            ]
+          },
+          "state": {
+            "enum": [
+              "staging",
+              "available",
+              "deleted"
+            ]
+          }
+        },
+        "required": [
+          "upload_id",
+          "artifact_id",
+          "version_id",
+          "owner_id",
+          "sha256",
+          "size_bytes",
+          "media_type",
+          "state"
+        ]
+      },
+      "Retention": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "version_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "basis": {
+            "enum": [
+              "staging",
+              "published",
+              "last_reference_released",
+              "active_reference"
+            ]
+          },
+          "anchor_unix": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "due_unix": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "protected_by_reference": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "version_id",
+          "basis",
+          "anchor_unix",
+          "due_unix",
+          "protected_by_reference"
+        ]
+      },
+      "MediaRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/Artifact"
+          },
+          "retention": {
+            "$ref": "#/components/schemas/Retention"
+          },
+          "expired": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file",
+          "retention",
+          "expired"
+        ]
+      },
+      "Page": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/Capabilities"
+          },
+          "data": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/MediaRow"
+            }
+          },
+          "next_cursor": {
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "user_id",
+          "owner_id",
+          "capabilities",
+          "data",
+          "next_cursor"
+        ]
+      }
+    }
+  }
+}

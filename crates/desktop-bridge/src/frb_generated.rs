@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1479885669;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1264623378;
 
 // Section: executor
 
@@ -1399,6 +1399,47 @@ fn wire__crate__api__personal_jobs__begin_job_login_impl(
         },
     )
 }
+fn wire__crate__api__personal_media__begin_media_login_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "begin_media_login",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_local_certificate_pem = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::begin_media_login(
+                            api_handle,
+                            api_local_certificate_pem,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__personal_order__begin_order_login_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2137,6 +2178,49 @@ fn wire__crate__api__personal_jobs__confirm_job_login_impl(
         },
     )
 }
+fn wire__crate__api__personal_media__confirm_media_login_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "confirm_media_login",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_proof = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::confirm_media_login(
+                            api_handle,
+                            api_pairing_handle,
+                            api_proof,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__personal_order__confirm_order_login_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2476,6 +2560,92 @@ fn wire__crate__api__host__current_model_connection_impl(
         },
     )
 }
+fn wire__crate__api__personal_media__delete_attachment_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "delete_attachment",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_confirmation = <String>::sse_decode(&mut deserializer);
+            let api_confirmed = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::delete_attachment(
+                            api_handle,
+                            api_pairing_handle,
+                            api_confirmation,
+                            api_confirmed,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__personal_media__discard_attachment_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "discard_attachment",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::discard_attachment(
+                            api_handle,
+                            api_pairing_handle,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__host__discard_model_staging_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2799,6 +2969,47 @@ fn wire__crate__api__host__disconnect_local_model_impl(
         },
     )
 }
+fn wire__crate__api__personal_media__disconnect_media_login_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "disconnect_media_login",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::disconnect_media_login(
+                            api_handle,
+                            api_pairing_handle,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__personal_order__disconnect_order_login_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2956,6 +3167,51 @@ fn wire__crate__api__personal_supply__disconnect_supply_login_impl(
                             api_handle,
                             api_authorization,
                             api_pairing_handle,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__personal_media__download_attachment_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "download_attachment",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_upload_id = <String>::sse_decode(&mut deserializer);
+            let api_version_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::download_attachment(
+                            api_handle,
+                            api_pairing_handle,
+                            api_upload_id,
+                            api_version_id,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -3963,6 +4219,49 @@ fn wire__crate__api__host__install_local_package_impl(
                             api_manifest,
                             api_digest,
                             api_installation_revision,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__personal_media__list_attachments_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "list_attachments",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_after = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::list_attachments(
+                            api_handle,
+                            api_pairing_handle,
+                            api_after,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -5043,6 +5342,96 @@ fn wire__crate__api__account__personal_api_endpoint_impl(
                     let output_ok = crate::api::account::personal_api_endpoint(api_handle)?;
                     std::result::Result::Ok(output_ok)
                 })())
+            }
+        },
+    )
+}
+fn wire__crate__api__personal_media__prepare_attachment_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "prepare_attachment",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_extension = <String>::sse_decode(&mut deserializer);
+            let api_content = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::prepare_attachment(
+                            api_handle,
+                            api_pairing_handle,
+                            api_extension,
+                            api_content,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__personal_media__prepare_attachment_deletion_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "prepare_attachment_deletion",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_upload_id = <String>::sse_decode(&mut deserializer);
+            let api_version_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::prepare_attachment_deletion(
+                            api_handle,
+                            api_pairing_handle,
+                            api_upload_id,
+                            api_version_id,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
             }
         },
     )
@@ -6338,6 +6727,49 @@ fn wire__crate__api__personal_checkout__reconcile_test_checkout_impl(
                             api_handle,
                             api_pairing_handle,
                             api_order_id,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__personal_media__recover_attachment_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "recover_attachment",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_upload_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::recover_attachment(
+                            api_handle,
+                            api_pairing_handle,
+                            api_upload_id,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -8255,6 +8687,53 @@ fn wire__crate__api__personal_supply__update_supply_window_impl(
         },
     )
 }
+fn wire__crate__api__personal_media__upload_attachment_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "upload_attachment",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_confirmation = <String>::sse_decode(&mut deserializer);
+            let api_confirmed = <bool>::sse_decode(&mut deserializer);
+            let api_content = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_media::upload_attachment(
+                            api_handle,
+                            api_pairing_handle,
+                            api_confirmation,
+                            api_confirmed,
+                            api_content,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__host__validate_amount_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8431,6 +8910,97 @@ impl SseDecode for crate::api::host::AgentRunView {
             user_question: var_userQuestion,
             final_text: var_finalText,
             failure: var_failure,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_media::AttachmentDraft {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_uploadId = <String>::sse_decode(deserializer);
+        let mut var_confirmation = <String>::sse_decode(deserializer);
+        let mut var_preview =
+            <crate::api::personal_media::AttachmentPreview>::sse_decode(deserializer);
+        return crate::api::personal_media::AttachmentDraft {
+            upload_id: var_uploadId,
+            confirmation: var_confirmation,
+            preview: var_preview,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_media::AttachmentInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_uploadId = <String>::sse_decode(deserializer);
+        let mut var_versionId = <String>::sse_decode(deserializer);
+        let mut var_sha256 = <String>::sse_decode(deserializer);
+        let mut var_mediaType = <String>::sse_decode(deserializer);
+        let mut var_bytes = <u32>::sse_decode(deserializer);
+        let mut var_state = <String>::sse_decode(deserializer);
+        let mut var_dueUnix = <Option<String>>::sse_decode(deserializer);
+        let mut var_protected = <bool>::sse_decode(deserializer);
+        let mut var_expired = <bool>::sse_decode(deserializer);
+        return crate::api::personal_media::AttachmentInfo {
+            upload_id: var_uploadId,
+            version_id: var_versionId,
+            sha256: var_sha256,
+            media_type: var_mediaType,
+            bytes: var_bytes,
+            state: var_state,
+            due_unix: var_dueUnix,
+            protected: var_protected,
+            expired: var_expired,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_media::AttachmentPage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_userId = <String>::sse_decode(deserializer);
+        let mut var_ownerId = <String>::sse_decode(deserializer);
+        let mut var_items =
+            <Vec<crate::api::personal_media::AttachmentInfo>>::sse_decode(deserializer);
+        let mut var_limits = <crate::api::personal_media::MediaLimits>::sse_decode(deserializer);
+        let mut var_nextCursor = <Option<String>>::sse_decode(deserializer);
+        let mut var_pending =
+            <Vec<crate::api::personal_media::PendingAttachment>>::sse_decode(deserializer);
+        return crate::api::personal_media::AttachmentPage {
+            user_id: var_userId,
+            owner_id: var_ownerId,
+            items: var_items,
+            limits: var_limits,
+            next_cursor: var_nextCursor,
+            pending: var_pending,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_media::AttachmentPreview {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_bytes = <u32>::sse_decode(deserializer);
+        let mut var_sha256 = <String>::sse_decode(deserializer);
+        let mut var_mediaType = <String>::sse_decode(deserializer);
+        let mut var_width = <u32>::sse_decode(deserializer);
+        let mut var_height = <u32>::sse_decode(deserializer);
+        let mut var_rate = <u32>::sse_decode(deserializer);
+        let mut var_channels = <u16>::sse_decode(deserializer);
+        let mut var_durationMs = <u32>::sse_decode(deserializer);
+        let mut var_peaks = <Vec<u16>>::sse_decode(deserializer);
+        let mut var_characters = <u32>::sse_decode(deserializer);
+        return crate::api::personal_media::AttachmentPreview {
+            bytes: var_bytes,
+            sha256: var_sha256,
+            media_type: var_mediaType,
+            width: var_width,
+            height: var_height,
+            rate: var_rate,
+            channels: var_channels,
+            duration_ms: var_durationMs,
+            peaks: var_peaks,
+            characters: var_characters,
         };
     }
 }
@@ -8612,6 +9182,19 @@ impl SseDecode for crate::api::schedules::DailySummaryRequest {
             model_id: var_modelId,
             template_digest: var_templateDigest,
             template_revision: var_templateRevision,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_media::DownloadedAttachment {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_preview =
+            <crate::api::personal_media::AttachmentPreview>::sse_decode(deserializer);
+        let mut var_content = <Vec<u8>>::sse_decode(deserializer);
+        return crate::api::personal_media::DownloadedAttachment {
+            preview: var_preview,
+            content: var_content,
         };
     }
 }
@@ -9193,6 +9776,20 @@ impl SseDecode for Vec<crate::api::personal_wallet::ActivityChange> {
     }
 }
 
+impl SseDecode for Vec<crate::api::personal_media::AttachmentInfo> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::personal_media::AttachmentInfo>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::personal_checkout::CheckoutOffer> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9476,6 +10073,32 @@ impl SseDecode for Vec<crate::api::memory::OwnerEntry> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::memory::OwnerEntry>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::personal_media::PendingAttachment> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::personal_media::PendingAttachment>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<u16> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<u16>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -9875,6 +10498,32 @@ impl SseDecode for crate::api::schedules::LocalSummaryTick {
             phase: var_phase,
             skip_reason: var_skipReason,
             reconciliation_required: var_reconciliationRequired,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_media::MediaLimits {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_formats = <Vec<String>>::sse_decode(deserializer);
+        let mut var_pngBytes = <u32>::sse_decode(deserializer);
+        let mut var_pngSide = <u32>::sse_decode(deserializer);
+        let mut var_pngPixels = <u32>::sse_decode(deserializer);
+        let mut var_wavBytes = <u32>::sse_decode(deserializer);
+        let mut var_wavSeconds = <u32>::sse_decode(deserializer);
+        let mut var_textBytes = <u32>::sse_decode(deserializer);
+        let mut var_stagingSeconds = <u32>::sse_decode(deserializer);
+        let mut var_publishedSeconds = <u32>::sse_decode(deserializer);
+        return crate::api::personal_media::MediaLimits {
+            formats: var_formats,
+            png_bytes: var_pngBytes,
+            png_side: var_pngSide,
+            png_pixels: var_pngPixels,
+            wav_bytes: var_wavBytes,
+            wav_seconds: var_wavSeconds,
+            text_bytes: var_textBytes,
+            staging_seconds: var_stagingSeconds,
+            published_seconds: var_publishedSeconds,
         };
     }
 }
@@ -10599,6 +11248,18 @@ impl SseDecode for crate::api::memory::OwnerEntry {
             entry_id: var_entryId,
             version: var_version,
             enabled: var_enabled,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_media::PendingAttachment {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_uploadId = <String>::sse_decode(deserializer);
+        let mut var_deleting = <bool>::sse_decode(deserializer);
+        return crate::api::personal_media::PendingAttachment {
+            upload_id: var_uploadId,
+            deleting: var_deleting,
         };
     }
 }
@@ -11709,603 +12370,669 @@ fn pde_ffi_dispatcher_primary_impl(
         30 => {
             wire__crate__api__personal_jobs__begin_job_login_impl(port, ptr, rust_vec_len, data_len)
         }
-        31 => wire__crate__api__personal_order__begin_order_login_impl(
+        31 => wire__crate__api__personal_media__begin_media_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        32 => wire__crate__api__personal_result__begin_result_login_impl(
+        32 => wire__crate__api__personal_order__begin_order_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__personal_stream__begin_stream_login_impl(
+        33 => wire__crate__api__personal_result__begin_result_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        34 => wire__crate__api__personal_supply__begin_supply_login_impl(
+        34 => wire__crate__api__personal_stream__begin_stream_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        35 => wire__crate__api__host__cancel_model_start_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__host__cancel_run_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__personal_checkout__cancel_test_checkout_impl(
+        35 => wire__crate__api__personal_supply__begin_supply_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__personal_supply__change_personal_supply_impl(
+        36 => wire__crate__api__host__cancel_model_start_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__host__cancel_run_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__personal_checkout__cancel_test_checkout_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        39 => wire__crate__api__personal_jobs__clear_personal_job_read_impl(
+        39 => wire__crate__api__personal_supply__change_personal_supply_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        40 => wire__crate__api__host__close_host_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__knowledge__close_knowledge_collection_impl(
+        40 => wire__crate__api__personal_jobs__clear_personal_job_read_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__host__close_model_download_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__host__close_model_import_impl(port, ptr, rust_vec_len, data_len),
-        44 => {
+        41 => wire__crate__api__host__close_host_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__knowledge__close_knowledge_collection_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        43 => wire__crate__api__host__close_model_download_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__host__close_model_import_impl(port, ptr, rust_vec_len, data_len),
+        45 => {
             wire__crate__api__host__configure_model_service_impl(port, ptr, rust_vec_len, data_len)
         }
-        45 => wire__crate__api__personal_wallet__confirm_activity_login_impl(
+        46 => wire__crate__api__personal_wallet__confirm_activity_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        46 => wire__crate__api__personal_cancel__confirm_cancellation_login_impl(
+        47 => wire__crate__api__personal_cancel__confirm_cancellation_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        47 => wire__crate__api__personal_checkout__confirm_checkout_login_impl(
+        48 => wire__crate__api__personal_checkout__confirm_checkout_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__personal_jobs__confirm_job_login_impl(
+        49 => wire__crate__api__personal_jobs__confirm_job_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        49 => wire__crate__api__personal_order__confirm_order_login_impl(
+        50 => wire__crate__api__personal_media__confirm_media_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        50 => wire__crate__api__personal_result__confirm_result_login_impl(
+        51 => wire__crate__api__personal_order__confirm_order_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        51 => wire__crate__api__personal_stream__confirm_stream_login_impl(
+        52 => wire__crate__api__personal_result__confirm_result_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        52 => wire__crate__api__personal_supply__confirm_supply_login_impl(
+        53 => wire__crate__api__personal_stream__confirm_stream_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        53 => wire__crate__api__host__connect_local_model_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__memory__create_scope_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__personal_checkout__create_test_checkout_impl(
+        54 => wire__crate__api__personal_supply__confirm_supply_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        56 => {
+        55 => wire__crate__api__host__connect_local_model_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__memory__create_scope_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__personal_checkout__create_test_checkout_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        58 => {
             wire__crate__api__host__current_model_connection_impl(port, ptr, rust_vec_len, data_len)
         }
-        57 => wire__crate__api__host__discard_model_staging_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__personal_order__discard_text_quote_impl(
+        59 => wire__crate__api__personal_media__delete_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        59 => wire__crate__api__memory__discard_user_draft_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__personal_wallet__disconnect_activity_login_impl(
+        60 => wire__crate__api__personal_media__discard_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        61 => wire__crate__api__personal_cancel__disconnect_cancellation_login_impl(
+        61 => wire__crate__api__host__discard_model_staging_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__personal_order__discard_text_quote_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        62 => wire__crate__api__personal_checkout__disconnect_checkout_login_impl(
+        63 => wire__crate__api__memory__discard_user_draft_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__personal_wallet__disconnect_activity_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        63 => wire__crate__api__personal_jobs__disconnect_job_login_impl(
+        65 => wire__crate__api__personal_cancel__disconnect_cancellation_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => {
+        66 => wire__crate__api__personal_checkout__disconnect_checkout_login_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        67 => wire__crate__api__personal_jobs__disconnect_job_login_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        68 => {
             wire__crate__api__host__disconnect_local_model_impl(port, ptr, rust_vec_len, data_len)
         }
-        65 => wire__crate__api__personal_order__disconnect_order_login_impl(
+        69 => wire__crate__api__personal_media__disconnect_media_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        66 => wire__crate__api__personal_result__disconnect_result_login_impl(
+        70 => wire__crate__api__personal_order__disconnect_order_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        67 => wire__crate__api__personal_stream__disconnect_stream_login_impl(
+        71 => wire__crate__api__personal_result__disconnect_result_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        68 => wire__crate__api__personal_supply__disconnect_supply_login_impl(
+        72 => wire__crate__api__personal_stream__disconnect_stream_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        69 => wire__crate__api__host__download_model_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__personal_jobs__forget_personal_job_impl(
+        73 => wire__crate__api__personal_supply__disconnect_supply_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        71 => {
+        74 => wire__crate__api__personal_media__download_attachment_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        75 => wire__crate__api__host__download_model_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__personal_jobs__forget_personal_job_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        77 => {
             wire__crate__api__host__fork_run_at_checkpoint_impl(port, ptr, rust_vec_len, data_len)
         }
-        72 => {
+        78 => {
             wire__crate__api__schedules__grant_daily_summary_impl(port, ptr, rust_vec_len, data_len)
         }
-        73 => wire__crate__api__host__host_request_v1_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__host__import_model_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__host__init_app_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__host__initialize_host_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__memory__inspect_edit_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__host__inspect_export_files_impl(port, ptr, rust_vec_len, data_len),
-        79 => {
+        79 => wire__crate__api__host__host_request_v1_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__host__import_model_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__host__init_app_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__host__initialize_host_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__memory__inspect_edit_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__host__inspect_export_files_impl(port, ptr, rust_vec_len, data_len),
+        85 => {
             wire__crate__api__host__inspect_export_outcome_impl(port, ptr, rust_vec_len, data_len)
         }
-        80 => wire__crate__api__host__inspect_export_restoration_impl(
+        86 => wire__crate__api__host__inspect_export_restoration_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        81 => wire__crate__api__host__inspect_export_retirement_impl(
+        87 => wire__crate__api__host__inspect_export_retirement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        82 => wire__crate__api__host__inspect_fork_family_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__host__inspect_host_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__host__inspect_model_cache_impl(port, ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__host__inspect_model_service_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__host__inspect_recovery_impl(port, ptr, rust_vec_len, data_len),
-        87 => {
+        88 => wire__crate__api__host__inspect_fork_family_impl(port, ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__host__inspect_host_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__host__inspect_model_cache_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__host__inspect_model_service_impl(port, ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__host__inspect_recovery_impl(port, ptr, rust_vec_len, data_len),
+        93 => {
             wire__crate__api__host__inspect_recovery_outcome_impl(port, ptr, rust_vec_len, data_len)
         }
-        88 => wire__crate__api__memory__inspect_removal_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__host__inspect_retention_impl(port, ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__host__inspect_retention_outcome_impl(
+        94 => wire__crate__api__memory__inspect_removal_impl(port, ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__host__inspect_retention_impl(port, ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__host__inspect_retention_outcome_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        91 => wire__crate__api__host__inspect_run_impl(port, ptr, rust_vec_len, data_len),
-        92 => {
+        97 => wire__crate__api__host__inspect_run_impl(port, ptr, rust_vec_len, data_len),
+        98 => {
             wire__crate__api__host__inspect_run_checkpoint_impl(port, ptr, rust_vec_len, data_len)
         }
-        93 => wire__crate__api__host__install_local_package_impl(port, ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__host__list_creation_access_impl(port, ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__host__list_editing_access_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__memory__list_entries_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__host__list_export_outcomes_impl(port, ptr, rust_vec_len, data_len),
-        98 => {
+        99 => wire__crate__api__host__install_local_package_impl(port, ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__personal_media__list_attachments_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        101 => wire__crate__api__host__list_creation_access_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__host__list_editing_access_impl(port, ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__memory__list_entries_impl(port, ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__host__list_export_outcomes_impl(port, ptr, rust_vec_len, data_len),
+        105 => {
             wire__crate__api__host__list_export_restorations_impl(port, ptr, rust_vec_len, data_len)
         }
-        99 => {
+        106 => {
             wire__crate__api__host__list_export_retirements_impl(port, ptr, rust_vec_len, data_len)
         }
-        100 => wire__crate__api__host__list_local_skills_impl(port, ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__schedules__list_local_summaries_impl(
+        107 => wire__crate__api__host__list_local_skills_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__schedules__list_local_summaries_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        102 => wire__crate__api__schedules__list_local_summary_receipts_impl(
+        109 => wire__crate__api__schedules__list_local_summary_receipts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        103 => wire__crate__api__memory__list_members_impl(port, ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__personal_order__list_order_models_impl(
+        110 => wire__crate__api__memory__list_members_impl(port, ptr, rust_vec_len, data_len),
+        111 => wire__crate__api__personal_order__list_order_models_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        105 => wire__crate__api__host__list_retained_edits_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__host__list_run_checkpoints_impl(port, ptr, rust_vec_len, data_len),
-        107 => wire__crate__api__host__list_runs_impl(port, ptr, rust_vec_len, data_len),
-        108 => wire__crate__api__knowledge__list_saved_knowledge_collections_impl(
+        112 => wire__crate__api__host__list_retained_edits_impl(port, ptr, rust_vec_len, data_len),
+        113 => wire__crate__api__host__list_run_checkpoints_impl(port, ptr, rust_vec_len, data_len),
+        114 => wire__crate__api__host__list_runs_impl(port, ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__knowledge__list_saved_knowledge_collections_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        109 => wire__crate__api__memory__list_scopes_impl(port, ptr, rust_vec_len, data_len),
-        110 => {
+        116 => wire__crate__api__memory__list_scopes_impl(port, ptr, rust_vec_len, data_len),
+        117 => {
             wire__crate__api__host__list_unresolved_edits_impl(port, ptr, rust_vec_len, data_len)
         }
-        111 => wire__crate__api__host__list_workspaces_impl(port, ptr, rust_vec_len, data_len),
-        112 => wire__crate__api__personal_stream__observe_personal_text_impl(
+        118 => wire__crate__api__host__list_workspaces_impl(port, ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__personal_stream__observe_personal_text_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        113 => wire__crate__api__knowledge__open_knowledge_collection_impl(
+        120 => wire__crate__api__knowledge__open_knowledge_collection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        114 => wire__crate__api__knowledge__open_saved_knowledge_collection_impl(
+        121 => wire__crate__api__knowledge__open_saved_knowledge_collection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        115 => wire__crate__api__personal_checkout__open_test_checkout_impl(
+        122 => wire__crate__api__personal_checkout__open_test_checkout_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        116 => wire__crate__api__memory__owner_inventory_impl(port, ptr, rust_vec_len, data_len),
-        117 => {
+        123 => wire__crate__api__memory__owner_inventory_impl(port, ptr, rust_vec_len, data_len),
+        124 => {
             wire__crate__api__memory__pending_user_drafts_impl(port, ptr, rust_vec_len, data_len)
         }
-        118 => {
+        125 => {
             wire__crate__api__account__personal_api_endpoint_impl(port, ptr, rust_vec_len, data_len)
         }
-        119 => wire__crate__api__memory__prepare_edit_impl(port, ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__host__prepare_export_impl(port, ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__host__prepare_export_restoration_impl(
+        126 => wire__crate__api__personal_media__prepare_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        122 => wire__crate__api__host__prepare_export_retirement_impl(
+        127 => wire__crate__api__personal_media__prepare_attachment_deletion_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        123 => wire__crate__api__host__prepare_recovery_decision_impl(
+        128 => wire__crate__api__memory__prepare_edit_impl(port, ptr, rust_vec_len, data_len),
+        129 => wire__crate__api__host__prepare_export_impl(port, ptr, rust_vec_len, data_len),
+        130 => wire__crate__api__host__prepare_export_restoration_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        124 => wire__crate__api__memory__prepare_removal_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__host__prepare_retention_archive_impl(
+        131 => wire__crate__api__host__prepare_export_retirement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        126 => wire__crate__api__personal_order__prepare_text_order_impl(
+        132 => wire__crate__api__host__prepare_recovery_decision_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        127 => wire__crate__api__host__preview_editing_tool_impl(port, ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__memory__preview_run_memory_impl(port, ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__personal_checkout__read_checkout_page_impl(
+        133 => wire__crate__api__memory__prepare_removal_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__host__prepare_retention_archive_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        130 => wire__crate__api__memory__read_entry_impl(port, ptr, rust_vec_len, data_len),
-        131 => wire__crate__api__knowledge__read_knowledge_citation_impl(
+        135 => wire__crate__api__personal_order__prepare_text_order_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        132 => wire__crate__api__personal_order__read_order_context_impl(
+        136 => wire__crate__api__host__preview_editing_tool_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__memory__preview_run_memory_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__personal_checkout__read_checkout_page_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        133 => wire__crate__api__account__read_personal_budget_closure_impl(
+        139 => wire__crate__api__memory__read_entry_impl(port, ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__knowledge__read_knowledge_citation_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        134 => {
+        141 => wire__crate__api__personal_order__read_order_context_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        142 => wire__crate__api__account__read_personal_budget_closure_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        143 => {
             wire__crate__api__account__read_personal_budgets_impl(port, ptr, rust_vec_len, data_len)
         }
-        135 => wire__crate__api__personal_jobs__read_personal_job_impl(
+        144 => wire__crate__api__personal_jobs__read_personal_job_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        136 => wire__crate__api__personal_supply__read_personal_supply_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        137 => {
-            wire__crate__api__account__read_personal_wallet_impl(port, ptr, rust_vec_len, data_len)
-        }
-        138 => wire__crate__api__account__read_provider_earnings_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        139 => wire__crate__api__host__read_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__personal_supply__read_supply_rates_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        141 => wire__crate__api__personal_supply__read_supply_statement_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        142 => wire__crate__api__personal_checkout__read_test_checkout_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        143 => wire__crate__api__personal_result__read_text_answer_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        144 => wire__crate__api__personal_wallet__read_wallet_activity_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        145 => wire__crate__api__knowledge__reconcile_saved_knowledge_cleanup_impl(
+        145 => wire__crate__api__personal_supply__read_personal_supply_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
         146 => {
+            wire__crate__api__account__read_personal_wallet_impl(port, ptr, rust_vec_len, data_len)
+        }
+        147 => wire__crate__api__account__read_provider_earnings_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        148 => wire__crate__api__host__read_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
+        149 => wire__crate__api__personal_supply__read_supply_rates_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        150 => wire__crate__api__personal_supply__read_supply_statement_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        151 => wire__crate__api__personal_checkout__read_test_checkout_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        152 => wire__crate__api__personal_result__read_text_answer_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        153 => wire__crate__api__personal_wallet__read_wallet_activity_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        154 => wire__crate__api__knowledge__reconcile_saved_knowledge_cleanup_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        155 => {
             wire__crate__api__memory__reconcile_task_write_impl(port, ptr, rust_vec_len, data_len)
         }
-        147 => wire__crate__api__personal_checkout__reconcile_test_checkout_impl(
+        156 => wire__crate__api__personal_checkout__reconcile_test_checkout_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        148 => wire__crate__api__personal_order__recover_text_order_impl(
+        157 => wire__crate__api__personal_media__recover_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        149 => wire__crate__api__personal_cancel__request_text_cancellation_impl(
+        158 => wire__crate__api__personal_order__recover_text_order_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        150 => wire__crate__api__memory__restore_run_memory_impl(port, ptr, rust_vec_len, data_len),
-        151 => {
+        159 => wire__crate__api__personal_cancel__request_text_cancellation_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        160 => wire__crate__api__memory__restore_run_memory_impl(port, ptr, rust_vec_len, data_len),
+        161 => {
             wire__crate__api__host__restore_workspace_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        152 => wire__crate__api__knowledge__retire_saved_knowledge_collection_impl(
+        162 => wire__crate__api__knowledge__retire_saved_knowledge_collection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        153 => wire__crate__api__memory__review_edit_impl(port, ptr, rust_vec_len, data_len),
-        154 => wire__crate__api__host__review_local_package_impl(port, ptr, rust_vec_len, data_len),
-        155 => wire__crate__api__personal_cancel__review_text_cancellation_impl(
+        163 => wire__crate__api__memory__review_edit_impl(port, ptr, rust_vec_len, data_len),
+        164 => wire__crate__api__host__review_local_package_impl(port, ptr, rust_vec_len, data_len),
+        165 => wire__crate__api__personal_cancel__review_text_cancellation_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        156 => {
+        166 => {
             wire__crate__api__host__revoke_creation_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        157 => {
+        167 => {
             wire__crate__api__host__revoke_editing_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        158 => wire__crate__api__host__revoke_workspace_impl(port, ptr, rust_vec_len, data_len),
-        159 => wire__crate__api__memory__run_memory_requirements_impl(
+        168 => wire__crate__api__host__revoke_workspace_impl(port, ptr, rust_vec_len, data_len),
+        169 => wire__crate__api__memory__run_memory_requirements_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        160 => wire__crate__api__host__save_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        161 => wire__crate__api__knowledge__saved_knowledge_cleanup_pending_impl(
+        170 => wire__crate__api__host__save_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__knowledge__saved_knowledge_cleanup_pending_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        162 => wire__crate__api__knowledge__search_selected_knowledge_impl(
+        172 => wire__crate__api__knowledge__search_selected_knowledge_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        163 => {
+        173 => {
             wire__crate__api__host__set_local_skill_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        164 => wire__crate__api__memory__set_member_impl(port, ptr, rust_vec_len, data_len),
-        165 => wire__crate__api__memory__set_scope_enabled_impl(port, ptr, rust_vec_len, data_len),
-        166 => wire__crate__api__host__start_creation_run_impl(port, ptr, rust_vec_len, data_len),
-        167 => wire__crate__api__host__start_editing_run_impl(port, ptr, rust_vec_len, data_len),
-        168 => {
+        174 => wire__crate__api__memory__set_member_impl(port, ptr, rust_vec_len, data_len),
+        175 => wire__crate__api__memory__set_scope_enabled_impl(port, ptr, rust_vec_len, data_len),
+        176 => wire__crate__api__host__start_creation_run_impl(port, ptr, rust_vec_len, data_len),
+        177 => wire__crate__api__host__start_editing_run_impl(port, ptr, rust_vec_len, data_len),
+        178 => {
             wire__crate__api__host__start_interactive_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        169 => {
+        179 => {
             wire__crate__api__host__start_local_skill_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        170 => wire__crate__api__memory__start_memory_run_impl(port, ptr, rust_vec_len, data_len),
-        171 => wire__crate__api__host__start_model_service_impl(port, ptr, rust_vec_len, data_len),
-        172 => wire__crate__api__host__start_run_impl(port, ptr, rust_vec_len, data_len),
-        173 => wire__crate__api__host__stop_model_service_impl(port, ptr, rust_vec_len, data_len),
-        174 => wire__crate__api__personal_order__submit_text_order_impl(
+        180 => wire__crate__api__memory__start_memory_run_impl(port, ptr, rust_vec_len, data_len),
+        181 => wire__crate__api__host__start_model_service_impl(port, ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__host__start_run_impl(port, ptr, rust_vec_len, data_len),
+        183 => wire__crate__api__host__stop_model_service_impl(port, ptr, rust_vec_len, data_len),
+        184 => wire__crate__api__personal_order__submit_text_order_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        175 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
-        176 => wire__crate__api__host__suspend_creation_selection_impl(
+        185 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
+        186 => wire__crate__api__host__suspend_creation_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        177 => wire__crate__api__host__suspend_editing_selection_impl(
+        187 => wire__crate__api__host__suspend_editing_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        178 => wire__crate__api__host__suspend_export_destination_impl(
+        188 => wire__crate__api__host__suspend_export_destination_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        179 => wire__crate__api__host__suspend_export_inspection_impl(
+        189 => wire__crate__api__host__suspend_export_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        180 => wire__crate__api__host__suspend_export_restoration_impl(
+        190 => wire__crate__api__host__suspend_export_restoration_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        181 => wire__crate__api__host__suspend_export_retirement_impl(
+        191 => wire__crate__api__host__suspend_export_retirement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        182 => wire__crate__api__host__suspend_recovery_inspection_impl(
+        192 => wire__crate__api__host__suspend_recovery_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        183 => wire__crate__api__host__suspend_recovery_write_selection_impl(
+        193 => wire__crate__api__host__suspend_recovery_write_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        184 => {
+        194 => {
             wire__crate__api__host__suspend_retention_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        185 => {
+        195 => {
             wire__crate__api__host__suspend_workspace_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        186 => wire__crate__api__host__suspend_workspace_selection_impl(
+        196 => wire__crate__api__host__suspend_workspace_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        187 => {
+        197 => {
             wire__crate__api__schedules__tick_local_summary_impl(port, ptr, rust_vec_len, data_len)
         }
-        188 => {
+        198 => {
             wire__crate__api__memory__uncertain_task_writes_impl(port, ptr, rust_vec_len, data_len)
         }
-        189 => {
+        199 => {
             wire__crate__api__host__uninstall_local_package_impl(port, ptr, rust_vec_len, data_len)
         }
-        190 => wire__crate__api__personal_supply__update_supply_floor_impl(
+        200 => wire__crate__api__personal_supply__update_supply_floor_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        191 => wire__crate__api__personal_supply__update_supply_window_impl(
+        201 => wire__crate__api__personal_supply__update_supply_window_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        192 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
-        193 => wire__crate__api__schedules__withdraw_local_summary_impl(
+        202 => wire__crate__api__personal_media__upload_attachment_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        203 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
+        204 => wire__crate__api__schedules__withdraw_local_summary_impl(
             port,
             ptr,
             rust_vec_len,
@@ -12431,6 +13158,110 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::host::AgentRunView>
     for crate::api::host::AgentRunView
 {
     fn into_into_dart(self) -> crate::api::host::AgentRunView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_media::AttachmentDraft {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.upload_id.into_into_dart().into_dart(),
+            self.confirmation.into_into_dart().into_dart(),
+            self.preview.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_media::AttachmentDraft
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_media::AttachmentDraft>
+    for crate::api::personal_media::AttachmentDraft
+{
+    fn into_into_dart(self) -> crate::api::personal_media::AttachmentDraft {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_media::AttachmentInfo {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.upload_id.into_into_dart().into_dart(),
+            self.version_id.into_into_dart().into_dart(),
+            self.sha256.into_into_dart().into_dart(),
+            self.media_type.into_into_dart().into_dart(),
+            self.bytes.into_into_dart().into_dart(),
+            self.state.into_into_dart().into_dart(),
+            self.due_unix.into_into_dart().into_dart(),
+            self.protected.into_into_dart().into_dart(),
+            self.expired.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_media::AttachmentInfo
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_media::AttachmentInfo>
+    for crate::api::personal_media::AttachmentInfo
+{
+    fn into_into_dart(self) -> crate::api::personal_media::AttachmentInfo {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_media::AttachmentPage {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.user_id.into_into_dart().into_dart(),
+            self.owner_id.into_into_dart().into_dart(),
+            self.items.into_into_dart().into_dart(),
+            self.limits.into_into_dart().into_dart(),
+            self.next_cursor.into_into_dart().into_dart(),
+            self.pending.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_media::AttachmentPage
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_media::AttachmentPage>
+    for crate::api::personal_media::AttachmentPage
+{
+    fn into_into_dart(self) -> crate::api::personal_media::AttachmentPage {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_media::AttachmentPreview {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.bytes.into_into_dart().into_dart(),
+            self.sha256.into_into_dart().into_dart(),
+            self.media_type.into_into_dart().into_dart(),
+            self.width.into_into_dart().into_dart(),
+            self.height.into_into_dart().into_dart(),
+            self.rate.into_into_dart().into_dart(),
+            self.channels.into_into_dart().into_dart(),
+            self.duration_ms.into_into_dart().into_dart(),
+            self.peaks.into_into_dart().into_dart(),
+            self.characters.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_media::AttachmentPreview
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_media::AttachmentPreview>
+    for crate::api::personal_media::AttachmentPreview
+{
+    fn into_into_dart(self) -> crate::api::personal_media::AttachmentPreview {
         self
     }
 }
@@ -12662,6 +13493,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::schedules::DailySummaryReques
     for crate::api::schedules::DailySummaryRequest
 {
     fn into_into_dart(self) -> crate::api::schedules::DailySummaryRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_media::DownloadedAttachment {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.preview.into_into_dart().into_dart(),
+            self.content.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_media::DownloadedAttachment
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_media::DownloadedAttachment>
+    for crate::api::personal_media::DownloadedAttachment
+{
+    fn into_into_dart(self) -> crate::api::personal_media::DownloadedAttachment {
         self
     }
 }
@@ -13550,6 +14402,34 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::schedules::LocalSummaryTick>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_media::MediaLimits {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.formats.into_into_dart().into_dart(),
+            self.png_bytes.into_into_dart().into_dart(),
+            self.png_side.into_into_dart().into_dart(),
+            self.png_pixels.into_into_dart().into_dart(),
+            self.wav_bytes.into_into_dart().into_dart(),
+            self.wav_seconds.into_into_dart().into_dart(),
+            self.text_bytes.into_into_dart().into_dart(),
+            self.staging_seconds.into_into_dart().into_dart(),
+            self.published_seconds.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_media::MediaLimits
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_media::MediaLimits>
+    for crate::api::personal_media::MediaLimits
+{
+    fn into_into_dart(self) -> crate::api::personal_media::MediaLimits {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::memory::MemoryAccessView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -14143,6 +15023,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::memory::OwnerEntry>
     for crate::api::memory::OwnerEntry
 {
     fn into_into_dart(self) -> crate::api::memory::OwnerEntry {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_media::PendingAttachment {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.upload_id.into_into_dart().into_dart(),
+            self.deleting.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_media::PendingAttachment
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_media::PendingAttachment>
+    for crate::api::personal_media::PendingAttachment
+{
+    fn into_into_dart(self) -> crate::api::personal_media::PendingAttachment {
         self
     }
 }
@@ -15403,6 +16304,58 @@ impl SseEncode for crate::api::host::AgentRunView {
     }
 }
 
+impl SseEncode for crate::api::personal_media::AttachmentDraft {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.upload_id, serializer);
+        <String>::sse_encode(self.confirmation, serializer);
+        <crate::api::personal_media::AttachmentPreview>::sse_encode(self.preview, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_media::AttachmentInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.upload_id, serializer);
+        <String>::sse_encode(self.version_id, serializer);
+        <String>::sse_encode(self.sha256, serializer);
+        <String>::sse_encode(self.media_type, serializer);
+        <u32>::sse_encode(self.bytes, serializer);
+        <String>::sse_encode(self.state, serializer);
+        <Option<String>>::sse_encode(self.due_unix, serializer);
+        <bool>::sse_encode(self.protected, serializer);
+        <bool>::sse_encode(self.expired, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_media::AttachmentPage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.user_id, serializer);
+        <String>::sse_encode(self.owner_id, serializer);
+        <Vec<crate::api::personal_media::AttachmentInfo>>::sse_encode(self.items, serializer);
+        <crate::api::personal_media::MediaLimits>::sse_encode(self.limits, serializer);
+        <Option<String>>::sse_encode(self.next_cursor, serializer);
+        <Vec<crate::api::personal_media::PendingAttachment>>::sse_encode(self.pending, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_media::AttachmentPreview {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.bytes, serializer);
+        <String>::sse_encode(self.sha256, serializer);
+        <String>::sse_encode(self.media_type, serializer);
+        <u32>::sse_encode(self.width, serializer);
+        <u32>::sse_encode(self.height, serializer);
+        <u32>::sse_encode(self.rate, serializer);
+        <u16>::sse_encode(self.channels, serializer);
+        <u32>::sse_encode(self.duration_ms, serializer);
+        <Vec<u16>>::sse_encode(self.peaks, serializer);
+        <u32>::sse_encode(self.characters, serializer);
+    }
+}
+
 impl SseEncode for bool {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -15514,6 +16467,14 @@ impl SseEncode for crate::api::schedules::DailySummaryRequest {
         <String>::sse_encode(self.model_id, serializer);
         <String>::sse_encode(self.template_digest, serializer);
         <String>::sse_encode(self.template_revision, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_media::DownloadedAttachment {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::personal_media::AttachmentPreview>::sse_encode(self.preview, serializer);
+        <Vec<u8>>::sse_encode(self.content, serializer);
     }
 }
 
@@ -15871,6 +16832,16 @@ impl SseEncode for Vec<crate::api::personal_wallet::ActivityChange> {
     }
 }
 
+impl SseEncode for Vec<crate::api::personal_media::AttachmentInfo> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::personal_media::AttachmentInfo>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::personal_checkout::CheckoutOffer> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -16077,6 +17048,26 @@ impl SseEncode for Vec<crate::api::memory::OwnerEntry> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::memory::OwnerEntry>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::personal_media::PendingAttachment> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::personal_media::PendingAttachment>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<u16> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <u16>::sse_encode(item, serializer);
         }
     }
 }
@@ -16342,6 +17333,21 @@ impl SseEncode for crate::api::schedules::LocalSummaryTick {
         <Option<String>>::sse_encode(self.phase, serializer);
         <Option<String>>::sse_encode(self.skip_reason, serializer);
         <bool>::sse_encode(self.reconciliation_required, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_media::MediaLimits {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<String>>::sse_encode(self.formats, serializer);
+        <u32>::sse_encode(self.png_bytes, serializer);
+        <u32>::sse_encode(self.png_side, serializer);
+        <u32>::sse_encode(self.png_pixels, serializer);
+        <u32>::sse_encode(self.wav_bytes, serializer);
+        <u32>::sse_encode(self.wav_seconds, serializer);
+        <u32>::sse_encode(self.text_bytes, serializer);
+        <u32>::sse_encode(self.staging_seconds, serializer);
+        <u32>::sse_encode(self.published_seconds, serializer);
     }
 }
 
@@ -16827,6 +17833,14 @@ impl SseEncode for crate::api::memory::OwnerEntry {
         <String>::sse_encode(self.entry_id, serializer);
         <String>::sse_encode(self.version, serializer);
         <bool>::sse_encode(self.enabled, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_media::PendingAttachment {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.upload_id, serializer);
+        <bool>::sse_encode(self.deleting, serializer);
     }
 }
 

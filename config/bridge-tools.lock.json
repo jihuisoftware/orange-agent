@@ -391,6 +391,30 @@
         "disconnectStreamLogin",
         "observePersonalText"
       ]
+    },
+    "personal_media": {
+      "classes": [
+        "AttachmentInfo",
+        "AttachmentPage",
+        "MediaLimits",
+        "AttachmentPreview",
+        "AttachmentDraft",
+        "DownloadedAttachment",
+        "PendingAttachment"
+      ],
+      "functions": [
+        "beginMediaLogin",
+        "confirmMediaLogin",
+        "disconnectMediaLogin",
+        "listAttachments",
+        "prepareAttachment",
+        "discardAttachment",
+        "uploadAttachment",
+        "prepareAttachmentDeletion",
+        "deleteAttachment",
+        "downloadAttachment",
+        "recoverAttachment"
+      ]
     }
   }
 }

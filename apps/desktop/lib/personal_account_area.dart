@@ -7,6 +7,7 @@ import 'personal_supply_panel.dart';
 import 'personal_order_panel.dart';
 import 'personal_checkout_panel.dart';
 import 'personal_wallet_panel.dart';
+import 'personal_media_panel.dart';
 import 'worker_drain.dart';
 
 /// Independent readers keep their credentials separate. Never show one
@@ -24,6 +25,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
   final _activity = GlobalKey<PersonalWalletPanelState>();
   final _checkout = GlobalKey<PersonalCheckoutPanelState>();
   final _orders = GlobalKey<PersonalOrderPanelState>();
+  final _media = GlobalKey<PersonalMediaPanelState>();
   final _jobs = GlobalKey<PersonalJobPanelState>();
 
   void openScope(PersonalReadScope scope) =>
@@ -45,6 +47,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         showStatement: showSupply,
         handle: widget.handle,
         otherIdentity: () =>
+            _media.currentState?.visibleIdentity ??
             _activity.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??
@@ -55,6 +58,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _activity,
         handle: widget.handle,
         otherIdentity: () =>
+            _media.currentState?.visibleIdentity ??
             _funds.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??
@@ -65,8 +69,20 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _checkout,
         handle: widget.handle,
         otherIdentity: () =>
+            _media.currentState?.visibleIdentity ??
             _activity.currentState?.visibleIdentity ??
             _funds.currentState?.visibleIdentity ??
+            _orders.currentState?.visibleIdentity ??
+            _jobs.currentState?.visibleIdentity ??
+            _supply.currentState?.visibleIdentity,
+      ),
+      PersonalMediaPanel(
+        key: _media,
+        handle: widget.handle,
+        otherIdentity: () =>
+            _activity.currentState?.visibleIdentity ??
+            _funds.currentState?.visibleIdentity ??
+            _checkout.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??
             _jobs.currentState?.visibleIdentity ??
             _supply.currentState?.visibleIdentity,
@@ -75,6 +91,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _orders,
         handle: widget.handle,
         otherIdentity: () =>
+            _media.currentState?.visibleIdentity ??
             _activity.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _jobs.currentState?.visibleIdentity ??
@@ -85,6 +102,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _jobs,
         handle: widget.handle,
         otherIdentity: () =>
+            _media.currentState?.visibleIdentity ??
             _activity.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??
@@ -95,6 +113,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
         key: _supply,
         handle: widget.handle,
         otherIdentity: () =>
+            _media.currentState?.visibleIdentity ??
             _activity.currentState?.visibleIdentity ??
             _checkout.currentState?.visibleIdentity ??
             _orders.currentState?.visibleIdentity ??

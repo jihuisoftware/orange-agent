@@ -16,7 +16,7 @@ flutter_rust_bridge.workspace = true
 orange-agent-runtime.workspace = true
 orange-domain.workspace = true
 orange-protocol.workspace = true
-orange-model-runtime.workspace = true
+orange-model-runtime = { workspace = true, features = ["image-artifact"] }
 # Use the OS networking configuration with the same HTTP client as the pinned model cache.
 reqwest = { version = "=0.12.28", default-features = false, features = ["system-proxy","rustls-tls"] }
 tokio.workspace = true

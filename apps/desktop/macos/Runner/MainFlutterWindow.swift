@@ -7,6 +7,7 @@ class MainFlutterWindow: NSWindow {
   private var platformChannel: FlutterMethodChannel?
   private var modelActivityChannel: FlutterMethodChannel?
   private var selections: [String: (URL, Bool, String)] = [:]
+  private let attachments = PersonalAttachmentPicker()
   private var pickerActive = false
   private var updateBusy = false
   private(set) lazy var exitMenu = DesktopExitMenu(window: self)
@@ -79,6 +80,19 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     platformChannel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
+      if ["selectPersonalAttachment", "choosePersonalAttachmentDestination",
+          "savePersonalAttachment", "discardPersonalAttachmentDestination"].contains(call.method) {
+        guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {
+          result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))
+          return
+        }
+        self.pickerActive = true
+        self.attachments.perform(call, on: self) { [weak self] response in
+          self?.pickerActive = false
+          result(response)
+        }
+        return
+      }
       if ["desktopUpdateStatus", "checkDesktopUpdate", "inspectDesktopPackage", "downloadDesktopUpdate"].contains(call.method) {
         guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {
           result(FlutterError(code: "UPDATE_BUSY", message: nil, details: nil))

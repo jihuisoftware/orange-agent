@@ -373,6 +373,7 @@ pub(crate) enum Purpose {
     Statement,
     Order,
     TextCancel,
+    Media,
     TextStream,
     TextResult,
     Checkout,
@@ -389,6 +390,7 @@ impl Purpose {
             Self::Statement => "supply:statement",
             Self::Order => "text:order",
             Self::TextCancel => "text:cancel",
+            Self::Media => "media:manage",
             Self::TextStream => "text:stream",
             Self::TextResult => "text:result",
             Self::Checkout => "checkout:test",
@@ -405,6 +407,7 @@ impl Purpose {
             Self::Statement => "oh1.",
             Self::Order => "ot1.",
             Self::TextCancel => "oz1.",
+            Self::Media => "om1.",
             Self::TextStream => "of1.",
             Self::TextResult => "oy1.",
             Self::Checkout => "op1.",
@@ -421,6 +424,7 @@ impl Purpose {
             Self::Statement => "supply-statement",
             Self::Order => "text-order",
             Self::TextCancel => "text-cancel",
+            Self::Media => "media",
             Self::TextStream => "text-stream",
             Self::TextResult => "text-result",
             Self::Checkout => "test-checkout",
@@ -436,6 +440,8 @@ impl Purpose {
             &mut host.checkout_login
         } else if self == Self::TextCancel {
             &mut host.cancel_login
+        } else if self == Self::Media {
+            &mut host.media_login
         } else if self == Self::TextStream {
             &mut host.stream_login
         } else if self == Self::TextResult {
@@ -509,7 +515,9 @@ pub(crate) async fn begin(
         {
             return Err(failure("JOB_LOGIN_ACTIVE"));
         }
-        if purpose == Purpose::TextStream {
+        if purpose == Purpose::Media {
+            host.media_state = Default::default();
+        } else if purpose == Purpose::TextStream {
             host.stream_state = Default::default();
         } else if purpose == Purpose::TextCancel {
             host.cancel_state = Default::default();
@@ -652,7 +660,9 @@ pub(crate) async fn confirm(
             .ok_or_else(changed)?;
         pair.confirming = false;
         pair.active = success;
-        if purpose == Purpose::TextStream {
+        if purpose == Purpose::Media {
+            host.media_state = Default::default();
+        } else if purpose == Purpose::TextStream {
             host.stream_state = Default::default();
         } else if purpose == Purpose::TextCancel {
             host.cancel_state = Default::default();
@@ -683,7 +693,9 @@ pub(crate) async fn disconnect(purpose: Purpose, handle: String, reference: Stri
         {
             return Err(changed());
         }
-        if purpose == Purpose::TextStream {
+        if purpose == Purpose::Media {
+            host.media_state = Default::default();
+        } else if purpose == Purpose::TextStream {
             host.stream_state = Default::default();
         } else if purpose == Purpose::TextCancel {
             host.cancel_state = Default::default();
@@ -811,6 +823,22 @@ pub(super) fn stream_session(
         .as_ref()
         .filter(|p| p.active && p.purpose == Purpose::TextStream && p.reference == reference)
         .ok_or_else(|| failure("STREAM_SESSION_CHANGED"))?;
+    Ok((
+        pair.client.clone(),
+        pair.header.clone(),
+        pair.service.clone(),
+    ))
+}
+
+pub(super) fn media_session(
+    host: &super::Host,
+    reference: &str,
+) -> Result<(Client, header::HeaderValue, String)> {
+    let pair = host
+        .media_login
+        .as_ref()
+        .filter(|p| p.active && p.purpose == Purpose::Media && p.reference == reference)
+        .ok_or_else(|| failure("MEDIA_SESSION_CHANGED"))?;
     Ok((
         pair.client.clone(),
         pair.header.clone(),

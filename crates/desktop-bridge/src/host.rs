@@ -24,6 +24,7 @@ pub(crate) mod memory;
 pub(crate) mod personal_cancel;
 pub(crate) mod personal_checkout;
 pub(crate) mod personal_jobs;
+pub(crate) mod personal_media;
 pub(crate) mod personal_order;
 pub(crate) mod personal_result;
 pub(crate) mod personal_stream;
@@ -138,6 +139,8 @@ struct Host {
     order_login: Option<personal_jobs::Pairing>,
     stream_login: Option<personal_jobs::Pairing>,
     stream_state: personal_stream::State,
+    media_login: Option<personal_jobs::Pairing>,
+    media_state: personal_media::State,
     result_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
     activity_login: Option<personal_jobs::Pairing>,
@@ -256,6 +259,8 @@ impl HostRegistry {
             order_login: None,
             stream_login: None,
             stream_state: Default::default(),
+            media_login: None,
+            media_state: Default::default(),
             result_login: None,
             checkout_login: None,
             activity_login: None,
@@ -787,7 +792,7 @@ mod tests {
         assert!(registry.inspect("another-handle").is_err());
         assert_eq!(
             first.runtime_source_commit,
-            "4b1c497229bd525b11c1faa5fa4e2e6e7c6639e1"
+            "7b08ebf1dff408b5c0c74b604e0f595182099bb2"
         );
         assert_eq!(
             registry
