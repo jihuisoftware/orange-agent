@@ -21,13 +21,14 @@ def main():
         if p.is_file():
             files.add(p.relative_to(root).as_posix())
     manifest=json.loads((root/"manifest.json").read_bytes(),object_pairs_hook=unique)
-    if manifest["profile"]!="personal-macos-arm64-v1" or manifest["schema_version"]!=132:
+    if manifest["profile"]!="personal-macos-arm64-v1" or manifest["schema_version"]!=133:
         raise ValueError("Wrong personal distribution")
     expected=manifest["sha256"]
-    required={"contracts/openapi/personal-checkout.v1.json","docs/personal-checkout.md",
+    required={"contracts/openapi/personal-wallet-activity.v1.json","docs/personal-wallet-activity.md",
+              "migrations/0133_personal_wallet_activity.sql","contracts/openapi/personal-checkout.v1.json","docs/personal-checkout.md",
               "migrations/0132_personal_test_checkout.sql","contracts/openapi/personal-text-order.v1.json","docs/personal-text-order.md",
               "migrations/0131_personal_text_orders.sql","crates/protocol/src/personal_order.rs"}
-    if not required.issubset(expected) or sum(name.startswith("migrations/") for name in expected)!=122:
+    if not required.issubset(expected) or sum(name.startswith("migrations/") for name in expected)!=123:
         raise ValueError("Missing personal order contracts or migrations")
     if files!=set(expected)|{"manifest.json"}:
         raise ValueError("Unexpected file inventory")

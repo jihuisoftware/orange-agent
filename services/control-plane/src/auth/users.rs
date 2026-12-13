@@ -40,6 +40,7 @@ pub(super) enum DesktopScope {
     Statement,
     Order,
     Checkout,
+    Activity,
 }
 impl DesktopScope {
     pub(super) fn name(self) -> &'static str {
@@ -52,6 +53,7 @@ impl DesktopScope {
             Self::Statement => "supply:statement",
             Self::Order => "text:order",
             Self::Checkout => "checkout:test",
+            Self::Activity => "wallet:activity",
         }
     }
     pub(super) fn prefix(self) -> &'static str {
@@ -64,6 +66,7 @@ impl DesktopScope {
             Self::Statement => "oh1.",
             Self::Order => "ot1.",
             Self::Checkout => "op1.",
+            Self::Activity => "ov1.",
         }
     }
     fn browser_hash(self, browser: &str) -> String {
@@ -76,6 +79,7 @@ impl DesktopScope {
             Self::Statement => "desktop-supply-statement",
             Self::Order => "desktop-text-order",
             Self::Checkout => "desktop-test-checkout",
+            Self::Activity => "desktop-wallet-activity",
         };
         hash_secret(&format!("{tag}/v1/{browser}"))
     }
@@ -89,6 +93,7 @@ impl DesktopScope {
             "supply:statement" => Ok(Self::Statement),
             "text:order" => Ok(Self::Order),
             "checkout:test" => Ok(Self::Checkout),
+            "wallet:activity" => Ok(Self::Activity),
             _ => Err(AuthError::Invalid),
         }
     }
@@ -222,8 +227,8 @@ impl UserIdentity {
         if state.len() > 256 || code.is_empty() || code.len() > 4096 {
             return Err(AuthError::Invalid);
         }
-        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 WHEN 'checkout:test' THEN $11 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
-            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).bind(DesktopScope::Checkout.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
+        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 WHEN 'checkout:test' THEN $11 WHEN 'wallet:activity' THEN $12 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
+            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).bind(DesktopScope::Checkout.browser_hash(browser)).bind(DesktopScope::Activity.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
         let claims = self
             .provider
             .exchange(code, flow.try_get("pkce_verifier")?, flow.try_get("nonce")?)
@@ -387,12 +392,15 @@ impl UserIdentity {
 impl UserIdentity {
     // Only called after parsing the dedicated bearer. Hold revocation locks for
     // this operation only. A merchant round-trip requires a new grant check.
-    pub(super) async fn checkout_guard(
+    pub(super) async fn finance_guard(
         &self,
         grant: &str,
         verifier: &str,
+        scope: DesktopScope,
     ) -> Result<UserSessionGuard, AuthError> {
-        if self.config.environment != "dev" {
+        if !matches!(scope, DesktopScope::Activity | DesktopScope::Checkout)
+            || (scope == DesktopScope::Checkout && self.config.environment != "dev")
+        {
             return Err(AuthError::Forbidden);
         }
         let mut tx = self.pool.begin().await?;
@@ -405,12 +413,13 @@ impl UserIdentity {
           JOIN user_sessions s ON s.session_id=g.session_id AND s.user_id=g.user_id
           JOIN users u ON u.user_id=g.user_id AND u.personal_owner_id=g.owner_id
           JOIN owners o ON o.owner_id=g.owner_id
-          WHERE g.grant_id=$1::text::uuid AND g.verifier=$2 AND g.desktop_scope='checkout:test'
+          WHERE g.grant_id=$1::text::uuid AND g.verifier=$2 AND g.desktop_scope=$3
             AND NOT g.revoked AND NOT s.revoked AND u.active AND o.state='active'
           FOR SHARE OF g,p,s,u,o",
         )
         .bind(grant)
         .bind(verifier)
+        .bind(scope.name())
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(AuthError::Unauthenticated)?;

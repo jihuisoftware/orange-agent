@@ -29,6 +29,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("supply-statement", DesktopScope::Statement),
         ("text-order", DesktopScope::Order),
         ("test-checkout", DesktopScope::Checkout),
+        ("wallet-activity", DesktopScope::Activity),
     ] {
         router = router.merge(
             Router::new()
@@ -76,6 +77,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::Supply => (
             "个人供给状态只读授权",
             "仅可查看本人设备的连接、接单和任务占用状态，不能更改接单策略。",
+        ),
+        DesktopScope::Activity => (
+            "个人钱包流水只读授权",
+            "允许查看本人余额、冻结与释放、消费、供给收益、购买和退款状态。不能发起充值、退款、下单或读取任务内容。",
         ),
         DesktopScope::Checkout => (
             "个人测试充值授权",

@@ -1,0 +1,461 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Wallet Activity",
+    "version": "0.1.0",
+    "description": "Personal read-only movements. No financial mutations."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-wallet-activity": {
+      "get": {
+        "operationId": "beginActivityPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/wallet-activity-pairing": {
+      "post": {
+        "operationId": "confirmActivityPairing",
+        "security": [
+          {
+            "ActivityBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed ov1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectActivityPairing",
+        "security": [
+          {
+            "ActivityBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/wallet-activity": {
+      "get": {
+        "operationId": "readPersonalWalletActivity",
+        "security": [
+          {
+            "ActivityBearer": []
+          }
+        ],
+        "description": "Current personal balances and only the viewer’s own ledger legs. refund_held is part of reserved_purchased. Returns no task content or counterparty identifiers.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "enum": [
+                "all",
+                "refunds"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first, then by opaque reference. All amounts are canonical decimal strings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WalletActivityPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Inactive, expired or incorrectly scoped grant"
+          },
+          "404": {
+            "description": "Cursor unavailable to this owner or filter"
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "503": {
+            "description": "Inconsistent financial evidence or temporarily unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ActivityBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "ov1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "ActivityApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "wallet:activity"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "ActivityConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "wallet:activity"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "ActivityBalance": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "gift": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "earned": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "purchased": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "reserved_gift": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "reserved_earned": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "reserved_purchased": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "pending_earned": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "refund_held": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          }
+        },
+        "required": [
+          "gift",
+          "earned",
+          "purchased",
+          "reserved_gift",
+          "reserved_earned",
+          "reserved_purchased",
+          "pending_earned",
+          "refund_held"
+        ]
+      },
+      "ActivityChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bucket": {
+            "enum": [
+              "gift:available",
+              "gift:reserved",
+              "earned:available",
+              "earned:reserved",
+              "earned:pending",
+              "purchased:available",
+              "purchased:reserved",
+              "purchased:refund-held"
+            ]
+          },
+          "delta": {
+            "type": "string",
+            "pattern": "^-?[1-9][0-9]{0,18}$"
+          }
+        },
+        "required": [
+          "bucket",
+          "delta"
+        ]
+      },
+      "ActivityRefund": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[a-z]{3}$"
+          },
+          "amount_minor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "held_microcredits": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "state": {
+            "enum": [
+              "held",
+              "authorized",
+              "approval_lost",
+              "dispatching",
+              "unknown",
+              "pending",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "review_required"
+            ]
+          }
+        },
+        "required": [
+          "refund_id",
+          "currency",
+          "amount_minor",
+          "held_microcredits",
+          "state"
+        ]
+      },
+      "WalletMovement": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reference": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "related_reference": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recorded_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "kind": {
+            "enum": [
+              "reservation",
+              "release",
+              "settlement",
+              "income_pending",
+              "income_release",
+              "purchase",
+              "refund_hold",
+              "refund_end",
+              "adjustment"
+            ]
+          },
+          "net_microcredits": {
+            "type": "string",
+            "pattern": "^(0|-?[1-9][0-9]{0,19})$"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityChange"
+            },
+            "minItems": 1,
+            "maxItems": 8
+          },
+          "order_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refund": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ActivityRefund"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reference",
+          "related_reference",
+          "recorded_unix",
+          "kind",
+          "net_microcredits",
+          "changes",
+          "order_id",
+          "refund"
+        ]
+      },
+      "WalletActivityPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "const": "wallet:activity"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "user_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "category": {
+            "enum": [
+              "all",
+              "refunds"
+            ]
+          },
+          "balances": {
+            "$ref": "#/components/schemas/ActivityBalance"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WalletMovement"
+            },
+            "maxItems": 16
+          },
+          "next_cursor": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "owner_id",
+          "user_id",
+          "category",
+          "balances",
+          "data",
+          "next_cursor"
+        ]
+      }
+    }
+  }
+}

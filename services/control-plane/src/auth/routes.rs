@@ -26,6 +26,8 @@ mod team_budgets;
 mod team_management;
 #[path = "team_sharing.rs"]
 mod team_sharing;
+#[path = "wallet_activity.rs"]
+mod wallet_activity;
 pub async fn reconcile_cloud_models(pool: &sqlx::PgPool) -> Result<usize, sqlx::Error> {
     let mut count = 0;
     while count < 32 && crate::cloud_model::reconcile_one(pool).await? {
@@ -307,6 +309,10 @@ pub fn router(identity: UserIdentity) -> Router {
         )
         .merge(job_grants::router())
         .merge(job_pairing::router())
+        .route(
+            "/api/v1/automation/wallet-activity",
+            get(wallet_activity::list),
+        )
         .merge(supply::router())
         .merge(personal_keys::Registry::Personal.router())
         .merge(personal_keys::Registry::Provider.router())
@@ -613,5 +619,7 @@ pub(crate) async fn checkout_access(
 ) -> Result<users::UserSessionGuard, AuthError> {
     let (grant, verifier) = job_pairing::application(headers, users::DesktopScope::Checkout)
         .map_err(|_| AuthError::Unauthenticated)?;
-    identity.checkout_guard(grant, &verifier).await
+    identity
+        .finance_guard(grant, &verifier, users::DesktopScope::Checkout)
+        .await
 }
