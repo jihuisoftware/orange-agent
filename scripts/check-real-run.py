@@ -155,7 +155,8 @@ def main():
               'model_bytes': lock['model']['bytes'], 'model_version': 'qwen-desktop-acceptance-v1', 'context_tokens': context_tokens,
               'startup_timeout_seconds': 120, 'control_nonce': nonce, 'instance_id': instance})
         config = base / 'acceptance.json'
-        write(config, {'private_root': str(private), 'service_root': str(runtime), 'workspace': str(workspace), 'sentinel': sentinel, 'memory': args.memory,'memory_write':args.memory_write})
+        write(config, {'private_root': str(private), 'service_root': str(runtime), 'workspace': str(workspace), 'sentinel': sentinel, 'memory': args.memory,'memory_write':args.memory_write,
+                       'decline_first': args.offline_isolated and not (args.memory or args.memory_write)})
         with (runtime / 'host.log').open('w') as log:
             host = subprocess.Popen([*prefix,str(executable), str(runtime / 'profile.json')], cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, env={'PATH': '/usr/bin:/bin'})
             child = None
@@ -187,7 +188,25 @@ def main():
                     raise RuntimeError('Desktop Run acceptance deadline')
                 if child.returncode:
                     raise RuntimeError('Desktop API acceptance failed: ' + error[:1800])
-                report.update(json.loads(output))
+                result = json.loads(output)
+                if args.offline_isolated and not (args.memory or args.memory_write):
+                    denied = result.pop('declined_run')
+                    if not denied:
+                        raise RuntimeError('Missing independent declined run')
+                    with sqlite3.connect((private / 'host.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                        counts = db.execute("""SELECT
+                            (SELECT count(*) FROM approvals WHERE operation_id IN
+                             (SELECT operation_id FROM operations WHERE run_id=?1)),
+                            (SELECT count(*) FROM events WHERE run_id=?1 AND kind='operation.dispatching'),
+                            (SELECT count(*) FROM operations WHERE run_id=?1 AND
+                             (result_json IS NOT NULL OR model_result IS NOT NULL)),
+                            (SELECT count(*) FROM events WHERE run_id=?1 AND kind='run.cancelled')""",
+                            (denied,)).fetchone()
+                    if counts != (0,0,0,1):
+                        raise RuntimeError('Unexpected cancelled read evidence: '+str(counts))
+                    result.update(declined_before_read=True,declined_dispatch_count=counts[1],
+                                  declined_result_count=counts[2],still_cancelled_on_reopen=True)
+                report.update(result)
                 report['phase'] = 'validated'
             except Exception as error:
                 report['phase'] = 'failed'

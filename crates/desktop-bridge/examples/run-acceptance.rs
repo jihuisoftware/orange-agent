@@ -47,6 +47,8 @@ struct Config {
     memory: bool,
     #[serde(default)]
     memory_write: bool,
+    #[serde(default)]
+    decline_first: bool,
 }
 async fn open(root: &str) -> Result<HostView, BridgeError> {
     for _ in 0..100 {
@@ -74,9 +76,44 @@ async fn accept(config: Config) -> Result<(), Box<dyn Error>> {
     if config.memory {
         return accept_memory(&config, handle, &grant.workspace_id).await;
     }
+    let prompt = "Use read_file to read the existing workspace file proof.txt with the relative path proof.txt. Do not guess its content. After the tool result is returned, answer with the exact file text.";
+    let mut declined = None;
+    if config.decline_first {
+        let id = format!("decline-{}", uuid::Uuid::new_v4());
+        let initial = start_run(
+            handle.clone(),
+            grant.workspace_id.clone(),
+            id.clone(),
+            prompt.into(),
+        )
+        .await?;
+        let proposed = advance_run(handle.clone(), id.clone(), initial.revision).await?;
+        assert_eq!(proposed.phase, "tools_pending");
+        assert_eq!(proposed.pending.len(), 1);
+        assert_eq!(proposed.pending[0].tool_name, "read_file");
+        let args: serde_json::Value = serde_json::from_str(&proposed.pending[0].arguments_json)?;
+        assert_eq!(args["path"], "proof.txt");
+        assert_eq!(
+            advance_run(handle.clone(), id.clone(), proposed.revision)
+                .await
+                .expect_err("must decline read without approval")
+                .code,
+            "TOOL_APPROVAL_REQUIRED"
+        );
+        let stopped = cancel_run(handle.clone(), id.clone()).await?;
+        assert_eq!(stopped.phase, "cancelled");
+        assert!(stopped.final_text.is_none());
+        assert!(stopped.pending.is_empty());
+        declined = Some(id);
+    }
     let run_id = format!("acceptance-{}", uuid::Uuid::new_v4());
-    let mut view = start_run(handle.clone(),grant.workspace_id.clone(),run_id.clone(),
-        "Use read_file to read the existing workspace file proof.txt with the relative path proof.txt. Do not guess its content. After the tool result is returned, answer with the exact file text.".into()).await?;
+    let mut view = start_run(
+        handle.clone(),
+        grant.workspace_id.clone(),
+        run_id.clone(),
+        prompt.into(),
+    )
+    .await?;
     let mut approvals = 0;
     let mut preapproval_rejected = false;
     for _ in 0..16 {
@@ -137,6 +174,11 @@ async fn accept(config: Config) -> Result<(), Box<dyn Error>> {
     );
     restore_workspace_access(handle.clone(), grant.workspace_id).await?;
     connect_local_model(handle.clone(), config.service_root).await?;
+    if let Some(id) = &declined {
+        let reopened = inspect_run(handle.clone(), id.clone()).await?;
+        assert_eq!(reopened.phase, "cancelled");
+        assert!(reopened.pending.is_empty() && reopened.final_text.is_none());
+    }
     let recovered = inspect_run(handle.clone(), run_id.clone()).await?;
     assert_eq!(recovered.revision, version);
     assert_eq!(recovered.final_text, view.final_text);
@@ -161,7 +203,7 @@ async fn accept(config: Config) -> Result<(), Box<dyn Error>> {
     close_host(handle.clone())?;
     println!(
         "{}",
-        serde_json::json!({"passed":true,"model_invocations":view.invocations,"steps":view.steps,"approved_operations":approvals,"sentinel_matched":true,"preapproval_rejected":true,"reopen_no_replay":true,"deleted_source_denied":true,"scope":"real local CPU model and desktop Rust Host API; not Flutter model UI, App Sandbox model transport, cloud, billing or GPU certification"})
+        serde_json::json!({"passed":true,"model_invocations":view.invocations,"steps":view.steps,"approved_operations":approvals,"sentinel_matched":true,"preapproval_rejected":true,"declined_run":declined,"reopen_no_replay":true,"deleted_source_denied":true,"scope":"real local CPU model and desktop Rust Host API; not Flutter model UI, App Sandbox model transport, cloud, billing or GPU certification"})
     );
     Ok(())
 }
