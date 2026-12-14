@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import selectors
+import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -32,6 +34,40 @@ def write(path, value):
     path.chmod(0o600)
 
 
+def restricted_run(base, *inputs):
+    """Isolate unbundled test processes. The release app has its own sandbox."""
+    project = ROOT.parents[3] if ROOT.parent.name == 'worktrees' and ROOT.parent.parent.name == '.local' else ROOT
+    paths = [project, Path('/Applications/Xcode.app'), Path('/Library/Developer'),
+             Path('/opt/homebrew'), Path.home()/'.rustup', Path.home()/'.cargo']
+    env = {'HOME':str(base), 'PATH':'/usr/bin:/bin', 'TMPDIR':str(base), 'LANG':'en_US.UTF-8'}
+    policy = ('(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
+              '(deny network-inbound (local ip "*:*"))(deny file-read* ' +
+              ' '.join('(subpath '+json.dumps(str(p))+')' for p in paths)+')')
+    prefix = ['/usr/bin/sandbox-exec', '-p', policy]
+    def probe(*args):
+        return subprocess.run([*prefix,*args],cwd=base,env=env,text=True,capture_output=True,timeout=8)
+    if probe('/bin/echo','control').stdout.strip()!='control':
+        raise RuntimeError('Offline positive control failed')
+    canary = project/'README.md'
+    blocked = probe('/bin/cat',canary)
+    if not canary.is_file() or not blocked.returncode or 'Operation not permitted' not in blocked.stderr:
+        raise RuntimeError('Workspace access was not denied')
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1',0))
+        listener.listen()
+        blocked = probe('/usr/bin/nc','-v','-z','127.0.0.1',str(listener.getsockname()[1]))
+        if not blocked.returncode or 'Operation not permitted' not in blocked.stderr:
+            raise RuntimeError('IP egress negative control failed')
+    outputs = []
+    for src in inputs:
+        dest = base / src.name
+        shutil.copy2(src,dest)
+        if digest(dest)!=digest(src):
+            raise RuntimeError('Staging changed a local executable or model')
+        outputs.append(dest)
+    return prefix,env,outputs
+
+
 def main():
     parser = argparse.ArgumentParser()
     for option in ['model-lock', 'build-manifest', 'model', 'backend', 'model-host']:
@@ -39,7 +75,11 @@ def main():
     parser.add_argument('--memory', action='store_true', help='Exercise a task-scoped approved memory read')
     parser.add_argument('--memory-write', action='store_true', help='Exercise a model-proposed write with exact test-owner approval')
     parser.add_argument('--qualification-7b', action='store_true', help='Use the existing hash-pinned merged Qwen2.5-7B fixture for a separate CPU qualification')
+    parser.add_argument('--offline-isolated', action='store_true',
+                        help='Deny IP and checkout reads for the small-model CLI probes on macOS')
     args = parser.parse_args()
+    if args.offline_isolated and (args.qualification_7b or os.uname().sysname!='Darwin'):
+        parser.error('The offline probe requires macOS and the small-model profile')
     if args.memory and args.memory_write:parser.error('Select one memory scenario')
     os.umask(0o077)
     report_dir = ROOT / ('.local/real-memory-write' if args.memory_write else '.local/real-memory-run' if args.memory else '.local/real-run')
@@ -47,6 +87,8 @@ def main():
         if not (args.memory or args.memory_write):
             parser.error('7B qualification is available for the memory scenarios')
         report_dir = report_dir.with_name(report_dir.name + '-7b')
+    if args.offline_isolated:
+        report_dir = report_dir.with_name(report_dir.name + '-offline')
     report_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     report = {'passed': False, 'phase': 'preparing', 'test_run_id': uuid.uuid4().hex}
     write(report_dir / 'last-report.json', report)
@@ -73,6 +115,13 @@ def main():
         private.chmod(0o700)
         workspace.mkdir(mode=0o700)
         ipc.mkdir(mode=0o700)
+        prefix = []
+        runner = ROOT/'target/debug/examples/run-acceptance'
+        if args.offline_isolated:
+            prefix,environment,paths = restricted_run(base,model,backend,executable,runner)
+            model,backend,executable,runner = paths
+            report.update(denied_ip_control=True, denied_checkout_control=True,
+                          test_executables_only=True, clean_mac=False)
         import_config=base/'import.json'
         descriptor=lock['model']
         if args.qualification_7b:
@@ -80,9 +129,9 @@ def main():
             report['model_source'] = 'existing verified qualification file'
         else:
             write(import_config,{'source':str(model),'cache':str(private/'models'),'url':'https://huggingface.co/'+descriptor['repository']+'/resolve/'+descriptor['revision']+'/'+descriptor['file'],'sha256':descriptor['sha256'],'bytes':descriptor['bytes']})
-            import_command=[str(ROOT/'target/debug/examples/run-acceptance'),'--import',str(import_config)]
-            imported=json.loads(subprocess.check_output(import_command,env=environment,text=True,timeout=180))
-            reused=json.loads(subprocess.check_output(import_command,env=environment,text=True,timeout=180))
+            import_command=[*prefix,str(runner),'--import',str(import_config)]
+            imported=json.loads(subprocess.check_output(import_command,cwd=base,env=environment,text=True,timeout=180))
+            reused=json.loads(subprocess.check_output(import_command,cwd=base,env=environment,text=True,timeout=180))
             if imported!={'imported':True,'cached':False,'sha256':descriptor['sha256'],'bytes':str(descriptor['bytes'])} or reused!={**imported,'cached':True}:
                 raise RuntimeError('Actual private model import/cache reuse failed')
             installed=private/'models'/(descriptor['sha256']+'.gguf')
@@ -108,7 +157,7 @@ def main():
         config = base / 'acceptance.json'
         write(config, {'private_root': str(private), 'service_root': str(runtime), 'workspace': str(workspace), 'sentinel': sentinel, 'memory': args.memory,'memory_write':args.memory_write})
         with (runtime / 'host.log').open('w') as log:
-            host = subprocess.Popen([str(executable), str(runtime / 'profile.json')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, env={'PATH': '/usr/bin:/bin'})
+            host = subprocess.Popen([*prefix,str(executable), str(runtime / 'profile.json')], cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, env={'PATH': '/usr/bin:/bin'})
             child = None
             try:
                 host.stdin.write('auth ' + nonce + '\n')
@@ -127,7 +176,7 @@ def main():
                         raise RuntimeError('Model readiness deadline')
                 if ready['record']['phase'] != 'ready' or ready['record']['instance_id'] != instance:
                     raise RuntimeError('Wrong model instance')
-                child = subprocess.Popen([str(ROOT / 'target/debug/examples/run-acceptance'), str(config)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+                child = subprocess.Popen([*prefix,str(runner), str(config)], cwd=base, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
                 for _ in range(60):
                     try:
                         output, error = child.communicate(timeout=5)
