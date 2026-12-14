@@ -4,6 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/personal_job_panel.dart';
+import 'package:orange_desktop/agent_controller.dart';
+import 'package:orange_desktop/agent_panel.dart';
+
+import 'agent_panel_test.dart' as agent;
+
 import 'package:orange_desktop/src/rust/api/account.dart';
 import 'package:orange_desktop/src/rust/api/personal_jobs.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
@@ -67,7 +72,11 @@ class PairApi implements RustLibApi {
 void main() {
   final code = find.byKey(const ValueKey('job-proof'));
   const channel = MethodChannel('orange_agent/platform');
-  Future<PairApi> begin(WidgetTester tester, {bool foreign = false}) async {
+  Future<PairApi> begin(
+    WidgetTester tester, {
+    bool foreign = false,
+    AgentController? local,
+  }) async {
     final api = PairApi();
     if (foreign) api.origin = 'https://elsewhere.invalid';
     RustLib.initMock(api: api);
@@ -81,10 +90,19 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     await tester.pumpWidget(
-      const MaterialApp(
+      MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
-            child: PersonalJobPanel(handle: 'initial'),
+            child: Column(
+              children: [
+                const PersonalJobPanel(handle: 'initial'),
+                if (local != null)
+                  AgentPanel(
+                    controller: local,
+                    workspaces: const [agent.workspace],
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -162,6 +180,46 @@ void main() {
     expect(api.retired, ['local-handle']);
     expect(find.textContaining('授权已到期'), findsOneWidget);
   });
+  testWidgets(
+    'disconnecting a paired account leaves the pending local operation and draft untouched',
+    (tester) async {
+      final fixture = agent.FixtureCommands();
+      final local = AgentController(
+        fixture,
+        serviceDirectory: () async => '/private/fixture-service',
+      );
+      addTearDown(local.dispose);
+      await local.connect();
+      final account = await begin(tester, local: local);
+      await approve(tester);
+      account.confirm.complete(400);
+      await tester.pumpAndSettle();
+      const task = 'read proof.txt locally';
+      final prompt = find.byKey(const ValueKey('personal-task-prompt'));
+      await tester.enterText(prompt, task);
+      await local.start(agent.workspace.workspaceId, task);
+      await tester.pumpAndSettle();
+      final pending = local.view!.pending.single;
+      final originalId = local.runId;
+      final disconnect = find.text('断开授权');
+      await tester.ensureVisible(disconnect);
+      await tester.pumpAndSettle();
+      await tester.tap(disconnect);
+      await tester.pumpAndSettle();
+      expect(account.retired, ['local-handle']);
+      expect(disconnect, findsNothing);
+      expect(tester.widget<TextField>(prompt).controller!.text, task);
+      expect(local.runId, originalId);
+      expect(local.view!.pending.single.operationId, pending.operationId);
+      expect(fixture.approved, isFalse);
+      await local.approveFirst();
+      await tester.pumpAndSettle();
+      expect(local.view!.phase, 'completed');
+      expect(local.view!.finalText, 'fixture result');
+      expect(fixture.events.where((e) => e == 'approve'), hasLength(1));
+    },
+  );
+
   testWidgets('no false confirmation when disconnect is offline', (
     tester,
   ) async {
