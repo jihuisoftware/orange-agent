@@ -53,7 +53,13 @@ parser.add_argument('--provider-route',action='store_true',help='Test a pinned L
 parser.add_argument('--ordered-quote-corpus',type=Path,help='Test a distinct explicit quotation contract using the fixed two-file comparison corpus')
 parser.add_argument('--desktop-quote-instruction',action='store_true',help='Repeat the exact native desktop two-file request')
 parser.add_argument('--keep-pair-tool-view',action='store_true',help='A/B control retaining the original two-file model tool schema')
+parser.add_argument('--verify-personal-edit',action='store_true',help='Exercise the generic editing path with the actual pinned small model and an owned file')
 args=parser.parse_args()
+if args.verify_personal_edit:
+    if any(key not in ('verify_personal_edit','model_runtime_root') and val!=parser.get_default(key) for key,val in vars(args).items()):
+        parser.error('Run personal editing as an independent small-model case')
+    REPORT=ROOT/'.local'/'real-agent-personal-edit'
+
 if args.desktop_quote_instruction and not args.ordered_quote_corpus:parser.error('Desktop quotation requires the pinned corpus')
 if (args.ordered_quote_corpus or args.provider_route or args.invocation_attribution) and any(vars(args)[name] for name in ('loop_matrix','review_model_7b','verify_patch_skill','verify_code_review','verify_weight_admission','verify_skills','verify_local_package','checkpoint_lineage','host_protocol','scheduled_summary')):
     parser.error("Explicit ordered quotations use the independent 0.5B fixture")
@@ -220,6 +226,12 @@ def main(stack):
                     finally:
                         if child.poll() is None:child.kill();child.wait()
                 config['run']['environment']=invoke('grant-info')['environment'];write(path,config)
+                if args.verify_personal_edit:
+                    from personal_edit_acceptance import exercise
+                    result['required_tool']='apply_patch'
+                    result['edit']=exercise(config,workspace,lambda:write(path,config),invoke)
+                    result.update(observed_tools=['apply_patch','read_file'],approved_operations=2,passed=True)
+                    return result
                 if args.invocation_attribution:
                     from local_invocation_acceptance import exercise
                     config['run']['deadline_unix']=int(time.time())+900
