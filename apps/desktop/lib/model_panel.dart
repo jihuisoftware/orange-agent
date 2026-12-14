@@ -41,6 +41,14 @@ class ModelPanel extends StatelessWidget {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               const Text('本机 CPU 处理会话文本和获准读取的文件，平台算力费用为 0。'),
+              if (view != null && !view.installed)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    '离线使用时，请导入与上方模型匹配的 GGUF 文件。导入会在本机保存并校验一份副本。未确认下载前不会联网获取模型。',
+                    key: ValueKey('offline-import-help'),
+                  ),
+                ),
               if (view != null && (!view.installed || view.failure != null))
                 const ExpansionTile(
                   title: Text('本机资源不足时的选择'),
@@ -48,7 +56,7 @@ class ModelPanel extends StatelessWidget {
                     Padding(
                       padding: EdgeInsets.all(12),
                       child: Text(
-                        '可下载或导入清单中的模型，也可以稍后继续。桌面工作区文件和会话文本留在本机，不会自动转到远端。此版本只能查询已有远程作业。如果部署提供用户 Web，租用算力时需在用户 Web 重新选择可发送的内容和付款预算。',
+                        '内存不足时，请关闭占用内存较大的应用后重试，或稍后再启动。磁盘空间不足时，请先检查模型缓存。桌面工作区文件和会话文本留在本机，不会自动转到远端。若另行使用远程任务，需单独确认发送的内容和预算。',
                       ),
                     ),
                   ],

@@ -119,6 +119,8 @@ void main() {
         expect(store.saves, 0);
         if (id == 'local') {
           expect(find.textContaining('尚未导入模型'), findsOneWidget);
+          expect(find.textContaining('无需登录或联网'), findsOneWidget);
+          expect(find.textContaining('导入模型文件'), findsOneWidget);
           expect(key('guide-models'), findsOneWidget);
         } else if (id == 'remote') {
           expect(find.textContaining('WSL'), findsNothing);

@@ -657,7 +657,16 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                 ),
               if (run != null) ...[
                 const Divider(height: 28),
-                Text('${phaseLabel(run.phase)} · ${run.steps} 步'),
+                if (run.phase == 'completed' &&
+                    (run.creationConsentId != null ||
+                        run.editingConsentId != null)) ...[
+                  Text('会话已结束 · ${run.steps} 步'),
+                  const Text(
+                    '模型回复不能证明文件已写入。请核对实际文件，或另开只读任务并批准读取。结果未知时请先检查恢复记录，避免重复写入。',
+                    key: ValueKey('file-effect-verification'),
+                  ),
+                ] else
+                  Text('${phaseLabel(run.phase)} · ${run.steps} 步'),
                 if (controller.commands is CheckpointAgentCommands)
                   RunCheckpointPanel(
                     key: ValueKey('checkpoint:${run.runId}'),
@@ -666,7 +675,10 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                   ),
                 if (!controller.matchingModel)
                   const Text('继续执行需要连接此会话使用的原模型版本。'),
-                if (run.failure != null) const Text('本次执行已停止；请核对状态后处理恢复记录。'),
+                if (run.failure == 'model_unknown')
+                  const Text('未收到可确认的模型结果。请先核对文件和恢复记录，不要直接重复提交。')
+                else if (run.failure != null)
+                  const Text('本次执行已停止；请核对状态后处理恢复记录。'),
                 if (run.phase == 'awaiting_user' && run.userQuestion != null)
                   QuestionPanel(
                     key: ValueKey(

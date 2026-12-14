@@ -487,6 +487,13 @@ void main() {
       expect(commands.events, contains('approve-edit'));
       expect(commands.events, isNot(contains('approve')));
       expect(commands.approvedPreview, 'actual-server-preview-digest');
+      expect(
+        find.byKey(const ValueKey('file-effect-verification')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('模型回复不能证明文件已写入'), findsOneWidget);
+      expect(find.textContaining('会话已结束'), findsOneWidget);
+      expect(find.textContaining('已完成 ·'), findsNothing);
       expect(controller.editPreview, isNull);
       expect(find.textContaining('ACTUAL REVIEW'), findsNothing);
     },
