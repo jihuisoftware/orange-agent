@@ -32,3 +32,22 @@ systemctl --user status orange-personal.service
 暂停拒绝新任务。需要撤权时从 status 读取对应的配对 ID，再执行 revoke。停用登录自启和监听时执行 `systemctl --user disable --now orange-personal.service`。保留私有状态，避免丢失设备身份。恢复时执行 `systemctl --user enable --now orange-personal.service`。
 
 后端更新导致摘要不匹配时，服务会停止。核对安装来源、重新验证并更新版本锁后再启动。出现隔离状态或缺少回收证据时先检查 GPU 进程与任务记录，禁止直接清空数据库后复用资源。
+
+## 独立执行一次已核对的文本任务
+
+`text-once.py` 是用户手动启动的客户端，不安装守护进程，仅对支持的个人 NVIDIA 节点使用固定 0.5B 模型。准备一个专用的一次性配对文件，先在节点本机通过 status 独立核对设备指纹和私有 HTTPS 地址，设置 `DEVICE` 和 `ENDPOINT`。在客户端脚本所在目录执行以下命令。不要复用已有桌面配对码。
+
+```sh
+job="$HOME/.local/share/orange-single-task"
+printf '%s' '请用一句话回答这个问题' | python3 -I text-once.py "$job" prepare --offer "$HOME/.local/share/orange-personal/state/pair.json" --endpoint "$ENDPOINT" --device "$DEVICE"
+```
+
+逐字核对输出的文本、设备、模型、有效期和上限。决定执行时将本条摘要填入 `APPROVAL`。在有效期内使用当前已登录用户的临时任务运行。个人节点需要保持在线。任务完成与否请通过原编号查询。
+
+```sh
+systemd-run --user --collect --property=NoNewPrivileges=yes --property=RuntimeMaxSec=200 /usr/bin/python3 -I "$PWD/text-once.py" "$job" run --approve "$APPROVAL"
+python3 -I text-once.py "$job" result
+python3 -I text-once.py "$job" revoke
+```
+
+最后一条命令撤销配对并清除设备上的回答，执行前确认已使用结果。客户端私有目录包含本次凭据，禁止分享。发送结果未知时只查询，不能用同一条批准再次下发。若配对中断，使用节点本机 status 和 revoke 核对该 peer。此方式不会申请免登录常驻，完整注销或关机后的运行未验证。程序不执行来自用户文本的命令、文件编辑和项目构建。
