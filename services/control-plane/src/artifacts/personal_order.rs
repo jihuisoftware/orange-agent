@@ -18,6 +18,10 @@ pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/api/v1/automation/text-order/budgets", get(budgets))
         .route("/api/v1/automation/text-order/sharing", get(sharing))
+        .route(
+            "/api/v1/automation/text-order/assessment/{invocation}",
+            get(assessment).post(change_assessment),
+        )
         .route("/api/v1/automation/text-order/models", get(models))
         .route("/api/v1/automation/text-order/capacity", get(capacity))
         .route("/api/v1/automation/text-order/review", post(prepare))
@@ -301,16 +305,153 @@ async fn sharing(State(api): State<Api>, headers: HeaderMap) -> Result<Response,
     authority::scope(&mut tx, &actor, &owner, false).await?;
     let page:serde_json::Value=sqlx::query_scalar("SELECT jsonb_build_object(
          'version',1,'owner_id',$1::text,'user_id',$2::text,
-         'mode',coalesce((SELECT CASE WHEN paused THEN 'paused' WHEN ends_at<=clock_timestamp() THEN 'expired' ELSE 'invited' END FROM personal_trial),'unconfigured'),
+         'mode',coalesce((SELECT CASE WHEN paused THEN 'paused' WHEN ends_at<=clock_timestamp() THEN 'expired' WHEN EXISTS(SELECT FROM personal_listings WHERE stopped IS NULL AND ends>clock_timestamp()) THEN 'market' ELSE 'invited' END FROM personal_trial),'unconfigured'),
          'routes',coalesce((SELECT jsonb_agg(jsonb_build_object('node_id',node_id,
            'region',region_id,'ends_unix',floor(extract(epoch FROM expires_at))::bigint::text,
            'jobs_left',max_jobs-used_jobs,'amount_left',(max_credits-held-spent)::text,
            'held',held::text,'spent',spent::text,'eligible',eligible) ORDER BY expires_at,node_id) FROM (
-              SELECT i.*,n.region_id,personal_trial_candidate(i.buyer,n.node_id) AS eligible
+              SELECT i.node_id,n.region_id,i.expires_at,i.max_jobs,i.used_jobs,i.max_credits,i.held,i.spent,
+                     personal_trial_candidate(i.buyer,n.node_id) AS eligible
               FROM personal_invites i JOIN nodes n USING(node_id)
-              WHERE i.buyer=$1 AND i.revoked_at IS NULL AND n.owner_id=i.provider AND n.environment='dev'
+              WHERE i.buyer=$1 AND i.revoked_at IS NULL AND i.listing_id IS NULL AND n.owner_id=i.provider AND n.environment='dev'
+              UNION ALL
+              SELECT l.node_id,n.region_id,l.ends,l.max_jobs-l.used_jobs,0,l.max_credits-l.held-l.spent,0,0,
+                     personal_trial_candidate($1,n.node_id) AS eligible
+              FROM personal_listings l JOIN nodes n USING(node_id)
+              WHERE personal_listing_live(l.listing_id,$1,l.node_id) AND l.max_credits>l.held+l.spent
+               AND NOT EXISTS(SELECT FROM personal_invites i WHERE i.buyer=$1 AND i.node_id=l.node_id AND i.revoked_at IS NULL AND i.listing_id IS NULL)
               ORDER BY expires_at DESC,node_id LIMIT 32) AS recent),'[]'::jsonb))")
         .bind(&owner).bind(&actor.user).fetch_one(&mut *tx).await.map_err(ArtifactError::Database)?;
     authority::finish(tx, &actor).await?;
     Ok(private(Json(page).into_response()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewDecision {
+    job_id: String,
+    action: String,
+    ticket: Option<String>,
+    confirmed: bool,
+}
+
+async fn assessment(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Path(invocation): Path<String>,
+) -> Result<Response, Error> {
+    assess(api, headers, invocation, None).await
+}
+async fn change_assessment(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    Path(invocation): Path<String>,
+    body: Result<Json<ReviewDecision>, JsonRejection>,
+) -> Result<Response, Error> {
+    let Json(action) = body.map_err(|_| ArtifactError::Invalid)?;
+    if !action.confirmed {
+        return Err(ArtifactError::Invalid.into());
+    }
+    invocation_key(&headers, &invocation)?;
+    assess(api, headers, invocation, Some(action)).await
+}
+/// User-scoped delivery review. Recompute the two independently rounded
+/// amounts from committed usage. A review never inserts a monetary posting.
+async fn assess(
+    api: Api,
+    headers: HeaderMap,
+    invocation: String,
+    change: Option<ReviewDecision>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    if !valid_id(&invocation) || matches!(invocation.as_str(), "." | "..") {
+        return Err(ArtifactError::Invalid.into());
+    }
+    let mut tx = api
+        .identity
+        .pool
+        .begin()
+        .await
+        .map_err(ArtifactError::Database)?;
+    authority::scope(&mut tx, &actor, &owner, change.is_some()).await?;
+    let user = actor.user.clone();
+    let row:(String,serde_json::Value,bool)=sqlx::query_as(
+        "SELECT j.job_id,jsonb_build_object(
+        'input_units',u.input_units::text,'output_units',u.output_units::text,'input_price',m.input_price::text,
+        'output_price',m.output_price::text,'maximum',j.reserved::text,'charge',s.charge::text,
+        'platform_fee',s.platform_fee::text,'provider_pending',s.provider_pending::text,
+        'node_id',p.target_node_id,'price_version',q.price_version,
+        'result_available',coalesce(orange_artifact_content_live(c.artifact_id),false)),
+        (u.input_units=m.input_units AND NOT u.has_tools AND u.output_units<=m.output_limit AND s.charge=j.charge
+          AND j.charge=h.charge AND s.charge<=j.reserved AND m.provider_owner_id=s.provider_owner_id
+          AND s.platform_fee=div(s.charge::numeric*m.fee_bps,10000)
+          AND s.charge=div(u.input_units::numeric*m.input_price+999,1000)+div(u.output_units::numeric*m.output_price+999,1000)
+          AND s.provider_pending+s.platform_fee=s.charge AND c.response_digest=u.response_digest
+          AND t.business_key='settle:'||j.job_id)
+        FROM jobs j JOIN personal_text_approvals a ON a.job_id=j.job_id AND a.quote_id=j.quote_id
+        JOIN personal_trial_holds h ON h.job_id=j.job_id AND h.quote_id=j.quote_id
+        JOIN quotes q ON q.quote_id=j.quote_id JOIN quote_execution_plans p ON p.quote_id=q.quote_id
+        JOIN quote_metering m ON m.quote_id=q.quote_id AND m.owner_id=j.owner_id AND m.requester_id=j.submitting_user_id
+        JOIN job_usage_facts u ON u.job_id=j.job_id JOIN job_settlements s ON s.job_id=j.job_id
+        JOIN job_response_commits c ON c.job_id=j.job_id JOIN ledger_transactions t ON t.transaction_id=s.transaction_id
+        WHERE j.owner_id=$1 AND j.submitting_user_id=$2 AND j.invocation_id=$3 AND j.settlement_state='settled'
+        FOR UPDATE OF j")
+        .bind(&owner).bind(&user).bind(&invocation).fetch_optional(&mut *tx).await
+        .map_err(ArtifactError::Database)?.ok_or(ArtifactError::NotFound)?;
+    let (job, evidence, verified) = row;
+    if let Some(decision) = change {
+        if decision.job_id != job {
+            return Err(ArtifactError::Forbidden.into());
+        }
+        let action = decision.action.as_str();
+        if matches!(action, "charge" | "delivery" | "quality") && decision.ticket.is_none() {
+            let disposition = if verified && action == "charge" {
+                "verified"
+            } else {
+                "needs_review"
+            };
+            sqlx::query("INSERT INTO personal_delivery_reviews(job_id,requester,ticket,category,evidence,disposition)
+               VALUES($1,$2,gen_random_uuid(),$3,$4,$5) ON CONFLICT(job_id) DO NOTHING")
+                .bind(&job).bind(&user).bind(action).bind(&evidence).bind(disposition).execute(&mut *tx).await.map_err(ArtifactError::Database)?;
+            let same:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_delivery_reviews WHERE job_id=$1 AND requester=$2 AND category=$3)")
+                .bind(&job).bind(&user).bind(action).fetch_one(&mut *tx).await.map_err(ArtifactError::Database)?;
+            if !same {
+                return Err(ArtifactError::Conflict.into());
+            }
+        } else if matches!(action, "accepted" | "withdrawn") {
+            let ticket = decision.ticket.ok_or(ArtifactError::Invalid)?;
+            let allowed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_delivery_reviews WHERE job_id=$1 AND requester=$2 AND ticket::text=$3
+                AND ($4='withdrawn' OR (disposition='verified' AND $5)))")
+                .bind(&job).bind(&user).bind(&ticket).bind(action).bind(verified).fetch_one(&mut *tx).await.map_err(ArtifactError::Database)?;
+            if !allowed {
+                return Err(ArtifactError::Conflict.into());
+            }
+            sqlx::query("INSERT INTO personal_review_closures(job_id,requester,action) VALUES($1,$2,$3) ON CONFLICT(job_id) DO NOTHING")
+                .bind(&job).bind(&user).bind(action).execute(&mut *tx).await.map_err(ArtifactError::Database)?;
+            let actual: String = sqlx::query_scalar(
+                "SELECT action FROM personal_review_closures WHERE job_id=$1 AND requester=$2",
+            )
+            .bind(&job)
+            .bind(&user)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(ArtifactError::Database)?;
+            if actual != action {
+                return Err(ArtifactError::Conflict.into());
+            }
+        } else {
+            return Err(ArtifactError::Invalid.into());
+        }
+    }
+    let review:Option<serde_json::Value>=sqlx::query_scalar("SELECT jsonb_build_object('ticket',r.ticket::text,'category',r.category,
+       'status',coalesce(c.action,r.disposition)) FROM personal_delivery_reviews r LEFT JOIN personal_review_closures c USING(job_id,requester)
+       WHERE r.job_id=$1 AND r.requester=$2").bind(&job).bind(&user).fetch_optional(&mut *tx).await.map_err(ArtifactError::Database)?;
+    authority::finish(tx, &actor).await?;
+    Ok(private(
+        Json(
+            serde_json::json!({"version":1,"user_id":user,"owner_id":owner,"job_id":job,
+         "invocation_id":invocation,"evidence":evidence,"verified":verified,"review":review}),
+        )
+        .into_response(),
+    ))
 }

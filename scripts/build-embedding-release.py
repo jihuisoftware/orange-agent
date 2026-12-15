@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory(prefix="oe-build-") as tmp:
                  RUSTFLAGS="--remap-path-prefix="+str(tree)+"=/orange-agent",CFLAGS="-ffile-prefix-map="+str(tree)+"=/orange-agent")
         command=[cargo,"build","--locked","--offline","--target",target,"--release",*packages,*target_args]
         if args.profile=="personal":
-            env["CARGO_BUILD_JOBS"]="1"
+            env["CARGO_BUILD_JOBS"]=str(min(3,max(1,int(os.environ.get("CARGO_BUILD_JOBS","1")))))
             print("Independent personal build",i+1,flush=True)
             with subprocess.Popen(command,cwd=tree,env=env,start_new_session=True) as child:
                 try:

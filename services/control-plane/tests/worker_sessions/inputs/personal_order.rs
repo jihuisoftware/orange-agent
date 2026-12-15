@@ -218,7 +218,25 @@ async fn trial_fixture() -> (
         .await
         .expect("register node region");
     let gateway = Running::start_with_output(&c.f.d.store, c.f.objects.clone()).await;
-    let (connection, _node, _journal) = idle(&c, &gateway).await;
+    let root = PathBuf::from(std::env::var("ORANGE_WORKER_TLS_DIR").expect("root"));
+    let mut _node = NodeJournal::open(
+        &root.join(format!("node-{}.sqlite", Uuid::new_v4())),
+        c.f.d.node.clone(),
+    )
+    .expect("node");
+    let mut _journal = ExecutionJournal::open(
+        &root.join(format!("execution-{}.sqlite", Uuid::new_v4())),
+        c.f.d.node.clone(),
+    )
+    .expect("journal");
+    let connection = ControlConnection::connect_managed_cpu(
+        worker_config(&gateway, &c.f.d),
+        &mut _node,
+        &mut _journal,
+        true,
+    )
+    .await
+    .expect("managed personal session");
     let id = Uuid::new_v4().to_string();
     let token = format!("ot1.{id}.{}", "c".repeat(64));
     let verifier = hash_secret(&token);
@@ -511,6 +529,11 @@ async fn invited_only_reservations_and_recovery() {
         .await
         .expect("recover original receipt");
     assert_eq!(result, recovery);
+    exit.resources
+        .connection
+        .confirm_cpu_cleanup(&mut exit.resources.journal, &assigned.command_id)
+        .await
+        .expect("confirmed CPU cleanup before next offer");
     for _ in 0..2 {
         assert_eq!(
             c.f.objects.settle_ready(50).await.expect("recheck settled"),
@@ -544,6 +567,110 @@ async fn invited_only_reservations_and_recovery() {
     let final_status = operator(&["status"]);
     assert_eq!(final_status["invites"][0]["spent"], charge);
     assert_eq!(final_status["invites"][0]["held"], 0);
+    let assessment = format!("assessment/{}", real.invocation_id);
+    let bill = call(&c, &token, &assessment, None, &Value::Null).await;
+    assert_eq!(bill.0, 200, "{}", bill.1);
+    assert_eq!(bill.1["verified"], true, "{}", bill.1);
+    assert_eq!(bill.1["evidence"]["charge"], charge.to_string());
+    assert_eq!(bill.1["review"], Value::Null);
+    let key = Some(real.invocation_id.as_str());
+    let open = json!({"job_id":job,"action":"charge","confirmed":true});
+    let mut wrong = open.clone();
+    wrong["job_id"] = json!("someone-else");
+    assert_eq!(call(&c, &token, &assessment, key, &wrong).await.0, 403);
+    let mut rejected = open.clone();
+    rejected["confirmed"] = json!(false);
+    assert_eq!(call(&c, &token, &assessment, key, &rejected).await.0, 422);
+    let (left, right) = tokio::join!(
+        call(&c, &token, &assessment, key, &open),
+        call(&c, &token, &assessment, key, &open)
+    );
+    assert_eq!(left.0, 200, "{}", left.1);
+    assert_eq!(left, right);
+    assert_eq!(left.1["review"]["status"], "verified");
+    assert_eq!(
+        call(&c, &token, &assessment, None, &Value::Null).await,
+        left
+    );
+    let mut close = json!({"job_id":job,"action":"accepted","confirmed":true,"ticket":"wrong"});
+    assert_eq!(call(&c, &token, &assessment, key, &close).await.0, 409);
+    close["ticket"] = left.1["review"]["ticket"].clone();
+    let ended = call(&c, &token, &assessment, key, &close).await;
+    assert_eq!(ended.1["review"]["status"], "accepted", "{}", ended.1);
+    assert_eq!(call(&c, &token, &assessment, key, &close).await, ended);
+    let posted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ledger_transactions WHERE business_key=$1")
+            .bind(format!("settle:{job}"))
+            .fetch_one(pool)
+            .await
+            .expect("one settlement");
+    assert_eq!(posted, 1);
+    assert_eq!(operator(&["withdraw", &third])["invite_id"], third);
+    let listing = operator(&[
+        "list-node",
+        "--provider",
+        &c.f.d.owner,
+        "--node",
+        &c.f.d.node,
+        "--max-credits",
+        "900",
+        "--hours",
+        "1",
+        "--max-jobs",
+        "1",
+    ]);
+    let listing_id = listing["listing_id"].as_str().expect("listing id");
+    let marketplace = call(&c, &token, "sharing", None, &Value::Null).await;
+    assert_eq!(marketplace.1["mode"], "market", "{}", marketplace.1);
+    assert_eq!(marketplace.1["routes"][0]["jobs_left"], 1);
+    let candidate = call(&c, &token, &capacity, None, &Value::Null).await;
+    assert_eq!(
+        candidate.1["candidates"][0]["price"]["price_version"], c.price,
+        "{}",
+        candidate.1
+    );
+    let m = preparation(&c);
+    let quote = reviewed(&c, &token, &m).await;
+    let order = call(&c, &token, "submit", Some(&m.invocation_id), &json!(quote)).await;
+    assert_eq!(order.0, 200, "{}", order.1);
+    let status = operator(&["status"]);
+    assert_eq!(status["listings"][0]["used_jobs"], 1);
+    assert_eq!(
+        status["listings"][0]["held"],
+        quote.terms.quote.max_amount.0.units()
+    );
+    let market_job = order.1["job_id"].as_str().expect("market job");
+    assert_eq!(operator(&["unlist", listing_id])["listing_id"], listing_id);
+    let live: bool = sqlx::query_scalar("SELECT personal_trial_dispatch($1,$2)")
+        .bind(market_job)
+        .bind(&c.f.d.node)
+        .fetch_one(pool)
+        .await
+        .expect("withdrawn");
+    assert!(!live);
+    c.f.d
+        .store
+        .cancel_queued(&c.f.owner, market_job, "market-cleanup")
+        .await
+        .expect("release market hold");
+    assert_eq!(operator(&["status"])["listings"][0]["held"], 0);
+    println!(
+        "local_market matched=true withdrawal_stopped_dispatch=true hold_released=true charge_verified=true review_deduplicated=true closed=true ledger_mutations_during_review=0"
+    );
+    let report = operator(&["report"]);
+    assert_eq!(report["reconciled"], true);
+    assert_eq!(report["test_credits"], charge.to_string());
+    assert_eq!(report["provider_pending"], row.5.to_string());
+    assert_eq!(report["delivered"], 1);
+    assert_eq!(report["settled"], 3);
+    assert_eq!(report["cancelled"], 2);
+    assert_eq!(report["failed"], 0);
+    assert_eq!(report["completion_ratio"], json!(0.3333));
+    assert_eq!(report["pending"], 0);
+    assert_eq!(report["open_reviews"], 0);
+    assert_eq!(report["repeat_buyers"], 1);
+    assert_eq!(report["actual_unit_cost"], Value::Null);
+    println!("reconciliation {report}");
     exit.resources.connection.close();
 
     gateway.stop().await;

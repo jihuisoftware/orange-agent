@@ -49,7 +49,7 @@ def operate(path,sql,**parameters):
     SELECT pg_advisory_xact_lock(hashtextextended('personal-trial-operator',84));
     DO $$ BEGIN
         IF EXISTS (SELECT FROM public.nodes WHERE environment<>'dev') OR
-           NOT EXISTS(SELECT FROM public._sqlx_migrations WHERE version=138 AND success) THEN
+           NOT EXISTS(SELECT FROM public._sqlx_migrations WHERE version=139 AND success) THEN
             RAISE EXCEPTION 'Only migrated isolated development nodes may participate';
         END IF;
     END $$;
@@ -77,9 +77,16 @@ def main():
     invite.add_argument('--max-credits',type=amount(10**12),required=True)
     invite.add_argument('--hours',type=amount(2160),required=True)
     invite.add_argument('--invite-id',type=uuid.UUID)
+    listing=verbs.add_parser('list-node')
+    listing.add_argument('--node',required=True,type=identifier)
+    listing.add_argument('--provider',required=True,type=identifier)
+    listing.add_argument('--max-jobs',type=amount(100000),required=True)
+    listing.add_argument('--max-credits',type=amount(10**12),required=True)
+    listing.add_argument('--hours',type=amount(2160),required=True)
+    verbs.add_parser('unlist').add_argument('id',type=uuid.UUID)
     withdraw=verbs.add_parser('withdraw')
     withdraw.add_argument('id',type=uuid.UUID)
-    for name in ['pause','resume','status']:verbs.add_parser(name)
+    for name in ['pause','resume','status','report']:verbs.add_parser(name)
     a=p.parse_args()
     path=a.database_url_file
     if a.action=='start':
@@ -96,11 +103,45 @@ def main():
           WHERE n.node_id=:'node' AND NOT t.paused AND t.ends_at>clock_timestamp() AND n.environment='dev'
           ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_invites)""",id=a.invite_id or uuid.uuid4(),
           buyer=a.buyer,node=a.node,hours=a.hours,jobs=a.max_jobs,credits=a.max_credits)
+    elif a.action=='list-node':
+        result=operate(path,"""INSERT INTO personal_listings(listing_id,node_id,provider,begins,ends,max_jobs,max_credits)
+            SELECT gen_random_uuid(),n.node_id,n.owner_id,transaction_timestamp(),
+            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint
+            FROM personal_trial t CROSS JOIN nodes n JOIN users u ON u.personal_owner_id=n.owner_id AND u.active
+            WHERE n.node_id=:'node' AND n.owner_id=:'provider' AND n.environment='dev'
+              AND t.ends_at>clock_timestamp() AND NOT t.paused
+            ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_listings)""",node=a.node,provider=a.provider,
+            hours=a.hours,jobs=a.max_jobs,credits=a.max_credits)
+    elif a.action=='unlist':
+        result=operate(path,"""UPDATE personal_listings SET stopped=coalesce(stopped,clock_timestamp())
+            WHERE listing_id=:'id'::uuid RETURNING to_jsonb(personal_listings)""",id=a.id)
     elif a.action=='withdraw':
         result=operate(path,"""UPDATE personal_invites SET revoked_at=coalesce(revoked_at,clock_timestamp())
             WHERE invite_id=:'id'::uuid RETURNING to_jsonb(personal_invites)""",id=a.id)
+    elif a.action=='report':
+        result=operate(path,"""WITH totals AS (
+            SELECT j.job_id,j.owner_id,j.execution_state,j.settlement_state,h.charge,coalesce(s.platform_fee,0) fee,
+            coalesce(s.provider_pending,0) earned,
+            (SELECT count(*) FROM worker_execution_attempts a WHERE a.job_id=j.job_id) attempts,
+            (SELECT count(*) FROM personal_delivery_reviews r WHERE r.job_id=j.job_id AND NOT EXISTS
+              (SELECT FROM personal_review_closures x WHERE x.job_id=r.job_id)) unresolved
+            FROM personal_trial_holds h JOIN jobs j USING(job_id) LEFT JOIN job_settlements s USING(job_id)
+        ) SELECT jsonb_build_object('tasks',count(*),'buyers',count(DISTINCT owner_id),
+            'repeat_buyers',(SELECT count(*) FROM (SELECT owner_id FROM totals GROUP BY owner_id HAVING count(*)>1) r),
+            'settled',count(*) FILTER(WHERE settlement_state='settled'),
+            'delivered',count(*) FILTER(WHERE execution_state='succeeded' AND settlement_state='settled'),
+            'cancelled',count(*) FILTER(WHERE execution_state='cancelled'),
+            'failed',count(*) FILTER(WHERE execution_state='failed'),
+            'pending',count(*) FILTER(WHERE settlement_state='pending'),
+            'released',count(*) FILTER(WHERE settlement_state='reversed'),
+            'completion_ratio',round(count(*) FILTER(WHERE execution_state='succeeded' AND settlement_state='settled')::numeric/nullif(count(*),0),4),
+            'test_credits',coalesce(sum(charge),0)::text,'provider_pending',coalesce(sum(earned),0)::text,
+            'platform_fee',coalesce(sum(fee),0)::text,'reconciled',coalesce(sum(charge),0)=coalesce(sum(earned+fee),0),
+            'attempts',coalesce(sum(attempts),0),'open_reviews',coalesce(sum(unresolved),0),
+            'actual_unit_cost',null,'physical_gpu_utilization',null) FROM totals""")
     elif a.action=='status':
         result=operate(path,"""SELECT jsonb_build_object('trial',(SELECT to_jsonb(t) FROM personal_trial t),
+         'listings',coalesce((SELECT jsonb_agg(to_jsonb(l) ORDER BY begins DESC) FROM personal_listings l),'[]'::jsonb),
          'invites',coalesce((SELECT jsonb_agg(to_jsonb(i) ORDER BY not_before DESC) FROM personal_invites i),'[]'::jsonb))""")
     else:
         result=operate(path,"""UPDATE personal_trial SET paused=:'paused'::boolean
