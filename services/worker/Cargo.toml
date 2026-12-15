@@ -31,6 +31,8 @@ windows-registry = "=0.6.1"
 
 [target.'cfg(unix)'.dependencies]
 orange-model-runtime.workspace = true
+axum.workspace = true
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
 getrandom = "=0.4.3"
 base64.workspace = true
 rustls-pki-types = "=1.15.1"

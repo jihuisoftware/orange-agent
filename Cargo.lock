@@ -2332,6 +2332,7 @@ dependencies = [
 name = "orange-worker"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "getrandom 0.4.3",
  "hex",
@@ -2355,6 +2356,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tonic",
  "uuid",

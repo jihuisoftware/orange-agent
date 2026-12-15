@@ -1,0 +1,415 @@
+use super::{Config, Error, Result, now, store::Store, wire::*};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path as Route, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use orange_model_runtime::{
+    GenerateRequest, Message, Role,
+    supervisor::{ManagedCpuModel, ProcessError},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    net::SocketAddr,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::watch,
+    time::timeout,
+};
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer},
+    server::TlsStream,
+};
+
+struct Listener(TcpListener, TlsAcceptor);
+impl axum::serve::Listener for Listener {
+    type Io = TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.0.accept().await {
+                Ok((stream, addr)) => {
+                    if let Ok(Ok(tls)) =
+                        timeout(Duration::from_secs(3), self.1.accept(stream)).await
+                    {
+                        return (tls, addr);
+                    }
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.0.local_addr()
+    }
+}
+struct Active {
+    peer: String,
+    id: String,
+    cancel: watch::Sender<bool>,
+}
+struct Node {
+    store: Store,
+    active: Option<Active>,
+    quarantined: bool,
+    closing: bool,
+    config: Config,
+    engine: PathBuf,
+}
+#[derive(Clone)]
+struct Shared(Arc<Mutex<Node>>);
+impl Shared {
+    fn lock(&self) -> Result<MutexGuard<'_, Node>> {
+        self.0.lock().map_err(|_| Error::Busy)
+    }
+}
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let (status, reason) = match self {
+            Error::Config => (StatusCode::BAD_REQUEST, "INVALID"),
+            Error::Denied => (StatusCode::FORBIDDEN, "DENIED"),
+            Error::Missing => (StatusCode::NOT_FOUND, "NOT_FOUND"),
+            Error::Conflict => (StatusCode::CONFLICT, "CONFLICT"),
+            Error::Busy => (StatusCode::SERVICE_UNAVAILABLE, "NOT_AVAILABLE"),
+            _ => (StatusCode::INTERNAL_SERVER_ERROR, "STATE_UNKNOWN"),
+        };
+        (status, reason).into_response()
+    }
+}
+impl Node {
+    fn peer(&self, h: &HeaderMap) -> Result<String> {
+        let mut values = h.get_all(header::AUTHORIZATION).iter();
+        let raw = values
+            .next()
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            .ok_or(Error::Denied)?;
+        if values.next().is_some() {
+            return Err(Error::Denied);
+        }
+        self.store.authenticate(raw)
+    }
+}
+async fn pair(State(shared): State<Shared>, Json(req): Json<Pair>) -> Result<Json<Device>> {
+    Ok(Json(shared.lock()?.store.pair(req, now()?)?))
+}
+async fn status(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Device>> {
+    let node = shared.lock()?;
+    Ok(Json(node.store.info(&node.peer(&h)?)))
+}
+async fn revoke(State(shared): State<Shared>, h: HeaderMap) -> Result<StatusCode> {
+    let mut node = shared.lock()?;
+    let peer = node.peer(&h)?;
+    node.store.revoke(&peer)?;
+    if let Some(active) = &node.active
+        && active.peer == peer
+    {
+        active.cancel.send_replace(true);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+async fn inspect(
+    State(shared): State<Shared>,
+    h: HeaderMap,
+    Route(id): Route<String>,
+) -> Result<Json<Receipt>> {
+    let node = shared.lock()?;
+    Ok(Json(node.store.read(&node.peer(&h)?, &id, now()?)?))
+}
+async fn cancel(
+    State(shared): State<Shared>,
+    h: HeaderMap,
+    Route(id): Route<String>,
+) -> Result<Json<Receipt>> {
+    let node = shared.lock()?;
+    let peer = node.peer(&h)?;
+    let receipt = node.store.cancel(&peer, &id, now()?)?;
+    if let Some(active) = &node.active
+        && active.peer == peer
+        && active.id == id
+    {
+        active.cancel.send_replace(true);
+    }
+    Ok(Json(receipt))
+}
+async fn forget(
+    State(shared): State<Shared>,
+    h: HeaderMap,
+    Route(id): Route<String>,
+) -> Result<Json<Receipt>> {
+    let node = shared.lock()?;
+    Ok(Json(node.store.forget(&node.peer(&h)?, &id, now()?)?))
+}
+async fn submit(
+    State(shared): State<Shared>,
+    h: HeaderMap,
+    Json(req): Json<Submission>,
+) -> Result<Json<Receipt>> {
+    let mut node = shared.lock()?;
+    let peer = node.peer(&h)?;
+    if node.closing || node.quarantined {
+        return Err(Error::Busy);
+    }
+    let (view, new) = node.store.admit(&peer, &req, now()?)?;
+    if new {
+        let (cancel, rx) = watch::channel(false);
+        node.active = Some(Active {
+            peer,
+            id: view.id.clone(),
+            cancel,
+        });
+        let state = shared.clone();
+        let root = node.engine.clone();
+        let cfg = node.config.clone();
+        let id = view.id.clone();
+        // Once the durable intent exists the operation outlives its HTTP connection.
+        tokio::spawn(async move {
+            let (answer, released) = tokio::spawn(infer(cfg, root, req.question, rx))
+                .await
+                .unwrap_or((None, false));
+            if let Ok(mut node) = state.lock() {
+                let recorded =
+                    now().and_then(|at| node.store.finish(&id, answer.as_deref(), released, at));
+                node.quarantined = !released || recorded.is_err();
+                node.active = None;
+            }
+        });
+    }
+    Ok(Json(view))
+}
+async fn infer(
+    config: Config,
+    root: PathBuf,
+    q: Question,
+    rx: watch::Receiver<bool>,
+) -> (Option<String>, bool) {
+    let profile = config.profile();
+    let request = GenerateRequest {
+        invocation_id: q.id,
+        model_version: profile.model_version.clone(),
+        messages: vec![Message::plain(Role::User, q.text)],
+        tools: vec![],
+        max_output_tokens: q.max_tokens,
+    };
+    if request.validate().is_err() {
+        return (None, true);
+    }
+    let mut engine = match ManagedCpuModel::launch_with_cancel(&root, profile, rx.clone()).await {
+        Ok(engine) => engine,
+        Err(
+            ProcessError::CleanupUnknown
+            | ProcessError::RecoveryRequired
+            | ProcessError::Busy
+            | ProcessError::Io(_),
+        ) => return (None, false),
+        Err(_) => return (None, true),
+    };
+    let candidate = if let Ok(client) = engine.client() {
+        timeout(
+            Duration::from_secs(120),
+            client.generate(&request, rx.clone()),
+        )
+        .await
+        .ok()
+        .and_then(|v| v.ok())
+    } else {
+        None
+    };
+    let released = if *rx.borrow() {
+        engine.shutdown_cancelled().await.is_ok()
+    } else {
+        engine.shutdown().await.is_ok()
+    };
+    let text = candidate
+        .filter(|c| {
+            c.finish_reason == "stop"
+                && c.tool_calls.is_empty()
+                && !c.text.trim().is_empty()
+                && c.text.len() <= 32768
+        })
+        .map(|c| c.text);
+    (text, released)
+}
+fn routes(state: Shared) -> Router {
+    Router::new()
+        .route("/v1/pair", post(pair))
+        .route("/v1/device", get(status).delete(revoke))
+        .route("/v1/tasks", post(submit))
+        .route("/v1/tasks/{id}", get(inspect).delete(forget))
+        .route("/v1/tasks/{id}/cancel", post(cancel))
+        .layer(DefaultBodyLimit::max(24 * 1024))
+        .layer(axum::middleware::map_response(
+            |mut response: Response| async move {
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    header::HeaderValue::from_static("no-store"),
+                );
+                response
+            },
+        ))
+        .with_state(state)
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Identity {
+    ip: String,
+    cert: String,
+    key: String,
+}
+fn private(path: &Path) -> Result<File> {
+    let f = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .mode(0o600)
+        .open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file()
+        || m.nlink() != 1
+        || m.mode() & 0o077 != 0
+        || m.uid() != rustix::process::geteuid().as_raw()
+    {
+        return Err(Error::Config);
+    }
+    Ok(f)
+}
+fn save(path: &Path, data: &impl Serialize) -> Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(&serde_json::to_vec(data).map_err(|_| Error::Config)?)?;
+    file.sync_all()?;
+    Ok(())
+}
+fn identity(root: &Path, ip: String) -> Result<Identity> {
+    let path = root.join("identity.json");
+    if !path.try_exists()? {
+        let pair =
+            rcgen::generate_simple_self_signed(vec![ip.clone()]).map_err(|_| Error::Config)?;
+        let id = Identity {
+            ip: ip.clone(),
+            cert: hex::encode(pair.cert.der()),
+            key: hex::encode(pair.signing_key.serialize_der()),
+        };
+        save(&path, &id)?;
+    }
+    let identity: Identity = serde_json::from_reader(private(&path)?).map_err(|_| Error::Config)?;
+    if identity.ip != ip {
+        return Err(Error::Config);
+    }
+    Ok(identity)
+}
+pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
+    if !root.is_absolute()
+        || root.canonicalize()? != root
+        || !root.is_dir()
+        || root.metadata()?.mode() & 0o077 != 0
+        || root.metadata()?.uid() != rustix::process::geteuid().as_raw()
+        || !config.executable.is_absolute()
+        || !config.model.is_absolute()
+        || !hex64(&config.executable_sha256)
+        || !matches!(config.bind.ip(),std::net::IpAddr::V4(ip) if ip.is_loopback() || (config.allow_private_lan && ip.is_private()))
+    {
+        return Err(Error::Config);
+    }
+    let lock = private(&root.join("node.lock"))?;
+    lock.try_lock().map_err(|_| Error::Busy)?;
+    let id = identity(root, config.bind.ip().to_string())?;
+    let cert = hex::decode(&id.cert).map_err(|_| Error::Config)?;
+    let device = digest(&cert);
+    let key = PrivatePkcs8KeyDer::from(hex::decode(id.key).map_err(|_| Error::Config)?);
+    let tls = ServerConfig::builder_with_provider(Arc::new(
+        tokio_rustls::rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|_| Error::Config)?
+    .with_no_client_auth()
+    .with_single_cert(vec![cert.into()], key.into())
+    .map_err(|_| Error::Config)?;
+    let listener = Listener(
+        TcpListener::bind(config.bind).await?,
+        TlsAcceptor::from(Arc::new(tls)),
+    );
+    let endpoint = format!("https://{}", listener.0.local_addr()?);
+    let db = root.join("node.sqlite");
+    private(&db)?;
+    let store = Store::open(&db, device.clone())?;
+    let engine = root.join("engine");
+    if !engine.try_exists()? {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(&engine)?;
+    }
+    let offer = root.join("pair.json");
+    if offer.try_exists()? {
+        private(&offer)?;
+        fs::remove_file(&offer)?;
+    }
+    if pairing {
+        let code = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let expires = now()? + 600;
+        store.offer(&digest(&code), expires)?;
+        save(
+            &offer,
+            &Offer {
+                protocol: PROTOCOL.into(),
+                device: device.clone(),
+                endpoint: endpoint.clone(),
+                cert_hex: id.cert,
+                code,
+                expires,
+            },
+        )?;
+    }
+    let state = Shared(Arc::new(Mutex::new(Node {
+        store,
+        config,
+        engine,
+        active: None,
+        quarantined: false,
+        closing: false,
+    })));
+    println!(
+        "{}",
+        serde_json::json!({"endpoint":endpoint,"device":device,"pairing":pairing,"protocol":PROTOCOL})
+    );
+    let stop = state.clone();
+    axum::serve(listener, routes(state.clone()))
+        .with_graceful_shutdown(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            if let Ok(mut node) = stop.lock() {
+                node.closing = true;
+                if let Some(job) = &node.active {
+                    job.cancel.send_replace(true);
+                }
+            }
+        })
+        .await?;
+    while state.lock()?.active.is_some() {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    if offer.try_exists()? {
+        fs::remove_file(offer)?;
+    }
+    if state.lock()?.quarantined {
+        return Err(Error::Busy);
+    }
+    Ok(())
+}

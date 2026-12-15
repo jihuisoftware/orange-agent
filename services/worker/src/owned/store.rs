@@ -1,0 +1,329 @@
+use super::{Error, Result, wire::*};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
+
+pub(super) struct Store {
+    db: Connection,
+    pub device: String,
+}
+impl Store {
+    pub fn open(path: &Path, device: String) -> Result<Self> {
+        let db = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON; PRAGMA synchronous=FULL;
+          CREATE TABLE IF NOT EXISTS node(device TEXT PRIMARY KEY);
+          CREATE TABLE IF NOT EXISTS offers(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+          CREATE TABLE IF NOT EXISTS peers(id TEXT PRIMARY KEY, verifier TEXT NOT NULL UNIQUE, revoked INTEGER NOT NULL DEFAULT 0);
+          CREATE TABLE IF NOT EXISTS tasks(
+            id TEXT PRIMARY KEY,peer TEXT NOT NULL,approval TEXT NOT NULL,state TEXT NOT NULL,
+            answer TEXT, expires INTEGER NOT NULL,
+            CHECK((state='completed')=(answer IS NOT NULL)));
+          CREATE INDEX IF NOT EXISTS task_peer ON tasks(peer);
+          CREATE UNIQUE INDEX IF NOT EXISTS exclusive_task ON tasks((1)) WHERE state IN ('running','cancelling');")?;
+        db.execute(
+            "INSERT INTO node SELECT ? WHERE NOT EXISTS(SELECT 1 FROM node)",
+            [&device],
+        )?;
+        if db.query_row("SELECT device FROM node", [], |r| r.get::<_, String>(0))? != device {
+            return Err(Error::Config);
+        }
+        // A lost process is not an execution permit. Never restore text to a dispatch queue.
+        db.execute(
+            "UPDATE tasks SET state='unknown' WHERE state IN ('running','cancelling')",
+            [],
+        )?;
+        db.execute("DELETE FROM offers", [])?;
+        Ok(Self { db, device })
+    }
+    pub fn offer(&self, hash: &str, expires: i64) -> Result<()> {
+        self.db
+            .execute("INSERT INTO offers VALUES(?,?)", params![hash, expires])?;
+        Ok(())
+    }
+    pub fn pair(&mut self, req: Pair, at: i64) -> Result<Device> {
+        if req.device != self.device
+            || !uuid4(&req.peer)
+            || !hex64(&req.verifier)
+            || !hex64(&req.code)
+        {
+            return Err(Error::Denied);
+        }
+        let tx = self.db.transaction()?;
+        if tx.execute(
+            "DELETE FROM offers WHERE hash=? AND expires>?",
+            params![digest(&req.code), at],
+        )? != 1
+        {
+            return Err(Error::Denied);
+        }
+        if tx.execute(
+            "INSERT OR IGNORE INTO peers(id,verifier) VALUES(?,?)",
+            params![req.peer, req.verifier],
+        )? != 1
+        {
+            return Err(Error::Conflict);
+        }
+        tx.commit()?;
+        Ok(self.info(&req.peer))
+    }
+    pub fn info(&self, peer: &str) -> Device {
+        Device {
+            device: self.device.clone(),
+            protocol: PROTOCOL.into(),
+            peer: peer.into(),
+            model_sha256: MODEL.into(),
+            context: 4096,
+            backend: "cpu-llama.cpp".into(),
+        }
+    }
+    pub fn authenticate(&self, key: &str) -> Result<String> {
+        if !hex64(key) {
+            return Err(Error::Denied);
+        }
+        self.db
+            .query_row(
+                "SELECT id FROM peers WHERE verifier=? AND revoked=0",
+                [digest(key)],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(Error::Denied)
+    }
+    pub fn revoke(&mut self, peer: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        if tx.execute(
+            "UPDATE peers SET revoked=1 WHERE id=? AND revoked=0",
+            [peer],
+        )? != 1
+        {
+            return Err(Error::Denied);
+        }
+        tx.execute("UPDATE tasks SET answer=NULL,state=CASE WHEN state IN ('running','cancelling') THEN 'cancelling' ELSE 'deleted' END WHERE peer=?",[peer])?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn read(&self, peer: &str, id: &str, at: i64) -> Result<Receipt> {
+        self.db.execute("UPDATE tasks SET answer=NULL,state='expired' WHERE id=? AND peer=? AND expires<=? AND state='completed'",params![id,peer,at])?;
+        let (approval,state,result,expires):(String,String,Option<String>,i64)=self.db.query_row(
+            "SELECT approval,state,answer,expires FROM tasks WHERE id=? AND peer=? AND EXISTS(SELECT 1 FROM peers WHERE id=? AND revoked=0)",
+            params![id,peer,peer],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(Error::Missing)?;
+        let phase = match state.as_str() {
+            "running" => Phase::Running,
+            "cancelling" => Phase::Cancelling,
+            "completed" => Phase::Completed,
+            "cancelled" => Phase::Cancelled,
+            "unknown" => Phase::Unknown,
+            "expired" => Phase::Expired,
+            "deleted" => Phase::Deleted,
+            "failed" => Phase::Failed,
+            _ => return Err(Error::Config),
+        };
+        Ok(Receipt {
+            device: self.device.clone(),
+            id: id.into(),
+            peer: peer.into(),
+            approval,
+            phase,
+            result,
+            expires,
+        })
+    }
+    pub fn admit(&self, peer: &str, req: &Submission, at: i64) -> Result<(Receipt, bool)> {
+        let q = &req.question;
+        if !q.valid() || q.peer != peer || q.device != self.device || req.approval != q.approval() {
+            return Err(Error::Denied);
+        }
+        match self.read(peer, &q.id, at) {
+            Ok(old) if old.approval == req.approval => return Ok((old, false)),
+            Ok(_) => return Err(Error::Conflict),
+            Err(Error::Missing) => (),
+            Err(e) => return Err(e),
+        }
+        if q.expires <= at || q.expires > at + TTL {
+            return Err(Error::Denied);
+        }
+        if self.db.execute(
+            "INSERT OR IGNORE INTO tasks(id,peer,approval,state,expires)
+        SELECT ?1,?2,?3,'running',?4 WHERE EXISTS(SELECT 1 FROM peers WHERE id=?2 AND revoked=0)",
+            params![q.id, peer, req.approval, at + 86400],
+        )? != 1
+        {
+            return Err(Error::Busy);
+        }
+        Ok((self.read(peer, &q.id, at)?, true))
+    }
+    pub fn cancel(&self, peer: &str, id: &str, at: i64) -> Result<Receipt> {
+        self.read(peer, id, at)?;
+        self.db.execute(
+            "UPDATE tasks SET state='cancelling' WHERE id=? AND peer=? AND state='running'",
+            params![id, peer],
+        )?;
+        self.read(peer, id, at)
+    }
+    pub fn forget(&self, peer: &str, id: &str, at: i64) -> Result<Receipt> {
+        if matches!(
+            self.read(peer, id, at)?.phase,
+            Phase::Running | Phase::Cancelling
+        ) {
+            return Err(Error::Busy);
+        }
+        self.db.execute(
+            "UPDATE tasks SET state='deleted',answer=NULL WHERE id=? AND peer=?",
+            params![id, peer],
+        )?;
+        self.read(peer, id, at)
+    }
+    pub fn finish(&self, id: &str, answer: Option<&str>, released: bool, at: i64) -> Result<()> {
+        if self.db.execute(
+            "UPDATE tasks SET
+        state=CASE WHEN NOT ?1 THEN 'unknown' WHEN state='cancelling' THEN 'cancelled'
+        WHEN expires<=?2 THEN 'expired' WHEN ?3 IS NULL THEN 'failed' ELSE 'completed' END,
+        answer=CASE WHEN ?1 AND state='running' AND expires>?2 THEN ?3 ELSE NULL END
+        WHERE id=?4 AND state IN ('running','cancelling')",
+            params![released, at, answer, id],
+        )? != 1
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    fn fixture() -> (tempfile::TempDir, Store, Submission) {
+        let tmp = tempfile::tempdir_in(
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("real temporary root"),
+        )
+        .expect("test dir");
+        let db = tmp.path().join("node.sqlite");
+        std::fs::File::create(&db).expect("database");
+        let mut store = Store::open(&db, digest("node")).expect("open");
+        let peer = Uuid::new_v4().to_string();
+        let key = digest("client");
+        let code = digest("one-time");
+        store.offer(&digest(&code), 1234).expect("offer");
+        store
+            .pair(
+                Pair {
+                    device: store.device.clone(),
+                    code,
+                    peer: peer.clone(),
+                    verifier: digest(&key),
+                },
+                1200,
+            )
+            .expect("pair");
+        assert_eq!(store.authenticate(&key).expect("auth"), peer);
+        let q = Question {
+            id: Uuid::new_v4().to_string(),
+            peer,
+            device: store.device.clone(),
+            purpose: PURPOSE.into(),
+            model_sha256: MODEL.into(),
+            text: "private test text".into(),
+            max_tokens: 200,
+            expires: 1300,
+        };
+        (
+            tmp,
+            store,
+            Submission {
+                approval: q.approval(),
+                question: q,
+            },
+        )
+    }
+
+    #[test]
+    fn one_inflight_and_crashed_intent_cannot_redispatch() {
+        let (tmp, s, req) = fixture();
+        let q = &req.question;
+        assert!(s.admit(&q.peer, &req, 1200).expect("first").1);
+        assert!(!s.admit(&q.peer, &req, 1200).expect("duplicate").1);
+        let mut changed = q.clone();
+        changed.text.push('!');
+        assert!(matches!(
+            s.admit(
+                &q.peer,
+                &Submission {
+                    approval: changed.approval(),
+                    question: changed.clone()
+                },
+                1200
+            ),
+            Err(Error::Conflict)
+        ));
+        changed.id = Uuid::new_v4().to_string();
+        assert!(matches!(
+            s.admit(
+                &q.peer,
+                &Submission {
+                    approval: changed.approval(),
+                    question: changed
+                },
+                1200
+            ),
+            Err(Error::Busy)
+        ));
+        drop(s);
+        let s = Store::open(&tmp.path().join("node.sqlite"), q.device.clone()).expect("reopen");
+        let (old, dispatch) = s.admit(&q.peer, &req, 1201).expect("recover");
+        assert_eq!(old.phase, Phase::Unknown);
+        assert!(!dispatch);
+        assert!(s.finish(&q.id, Some("late"), true, 1202).is_err());
+        assert!(s.read(&q.peer, &q.id, 1203).expect("read").result.is_none());
+    }
+    #[test]
+    fn expiry_and_bad_scope_never_disclose_data() {
+        let (_tmp, s, req) = fixture();
+        let q = &req.question;
+        assert!(s.admit(&q.peer, &req, 1300).is_err());
+        assert!(s.admit(&q.peer, &req, 1179).is_err());
+        assert!(s.admit(&Uuid::new_v4().to_string(), &req, 1200).is_err());
+        assert!(s.read(&q.peer, &q.id, 1200).is_err());
+        let (first, _) = s.admit(&q.peer, &req, 1200).expect("dispatch");
+        s.finish(&q.id, Some("answer"), true, 1203).expect("commit");
+        let expired = s.read(&q.peer, &q.id, first.expires).expect("expired");
+        assert_eq!(expired.phase, Phase::Expired);
+        assert!(expired.result.is_none());
+        assert!(
+            s.read(&q.peer, &q.id, 1204)
+                .expect("clock rollback")
+                .result
+                .is_none()
+        );
+    }
+    #[test]
+    fn revocation_and_unconfirmed_cleanup_never_commit_answers() {
+        for revoke in [false, true] {
+            let (_tmp, mut s, req) = fixture();
+            let q = &req.question;
+            s.admit(&q.peer, &req, 1200).expect("start");
+            if revoke {
+                s.revoke(&q.peer).expect("revoke");
+            }
+            s.finish(&q.id, Some("late"), revoke, 1201).expect("end");
+            let count: i64 =
+                s.db.query_row("SELECT count(answer) FROM tasks", [], |r| r.get(0))
+                    .expect("answers");
+            assert_eq!(count, 0);
+            if revoke {
+                assert!(s.authenticate(&digest("client")).is_err());
+                assert!(s.read(&q.peer, &q.id, 1202).is_err());
+            } else {
+                assert_eq!(
+                    s.read(&q.peer, &q.id, 1202).expect("unknown").phase,
+                    Phase::Unknown
+                );
+            }
+        }
+    }
+}
