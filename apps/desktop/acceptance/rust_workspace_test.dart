@@ -22,12 +22,17 @@ void main() {
   final stage = env['ORANGE_RUN_STAGE']!;
   final create = stage == 'create';
   final pin = env['ORANGE_RUST_PIN']!;
+  final cargo = env['ORANGE_MULTI'] == '1';
+  final kind = cargo ? 'cargo' : 'rust';
+  final approve = cargo ? '批准运行 Cargo 测试' : '批准编译并运行测试';
   final verdict = env['ORANGE_TEST_VERDICT']!;
   late String handle;
   late OwnedDevice device;
   late host.WorkspaceView folder;
   final project = Directory('$root/domain');
-  final file = File('${project.path}/src/lib.rs');
+  final file = File(
+    cargo ? '${project.path}/Cargo.lock' : '${project.path}/src/lib.rs',
+  );
   final record = File('$root/selected-id');
   host.HostWorkspaceRef scope() => host.HostWorkspaceRef(
     workspaceId: folder.workspaceId,
@@ -76,7 +81,57 @@ void main() {
     delaySeconds: 30,
   );
   const selection = ['src/lib.rs', 'src/identity.rs', 'src/price_units.rs'];
-  if (create) {
+  if (create && cargo) {
+    test('Cargo preview rejects wrong archives, changed membership and stale approval', () async {
+      Future<VirtualProject> reviewWorkspace() => reviewCargoProject(
+        handle: handle,
+        peer: device.peer,
+        scope: scope(),
+        delaySeconds: 30,
+      );
+      final original = file.readAsStringSync();
+      file.writeAsStringSync(original.replaceAll('1.0.18', '1.0.19'));
+      await expectLater(reviewWorkspace(), throwsA(isA<host.BridgeError>()));
+      file.writeAsStringSync(original);
+      final plan = await reviewWorkspace();
+      expect(plan.cargo, isTrue);
+      expect(plan.vmSha256, pin);
+      expect(plan.files.length, 8);
+      expect(plan.files.first.path, 'Cargo.toml');
+      expect(plan.files[1].path, 'Cargo.lock');
+      expect(
+        plan.files.any(
+          (f) =>
+              f.path.endsWith('.json') ||
+              f.path == 'local.rs' ||
+              f.path == '.env',
+        ),
+        isFalse,
+      );
+      final extra = File('${project.path}/crates/review/tests/extra.rs')
+        ..writeAsStringSync('#[test] fn added(){}');
+      await expectLater(
+        transferVirtualProject(
+          handle: handle,
+          id: plan.id,
+          approval: plan.approval!,
+        ),
+        throwsA(isA<host.BridgeError>()),
+      );
+      extra.deleteSync();
+      final stale = await reviewWorkspace();
+      await expectLater(
+        transferVirtualProject(
+          handle: handle,
+          id: stale.id,
+          approval: plan.approval!,
+        ),
+        throwsA(isA<host.BridgeError>()),
+      );
+      expect(await list(), isEmpty);
+    });
+  }
+  if (create && !cargo) {
     test('reject invalid targets, stale approval and changed crate root before transfer', () async {
       for (final names in [
         ['src/lib.rs'],
@@ -196,32 +251,45 @@ void main() {
     await tap('隔离工作区');
     if (create) {
       await wait(() => find.text('选择 Rust 项目').evaluate().isNotEmpty);
-      await capture('rust-workspace');
-      await tap('选择 Rust 项目');
+      await capture('$kind-workspace');
+      await tap(cargo ? 'Cargo 多包测试' : '选择 Rust 项目');
       await tap('批准后立即排队');
       await tap('预览生成 30 秒后');
-      await tap('列出本机文件');
-      expect(find.text('src/.env'), findsNothing);
-      await tap('src/identity.rs');
-      await tap('src/price_units.rs');
-      await tap('预览入口和 2 个模块');
-      expect(find.textContaining('src/lib.rs ·'), findsOneWidget);
+      if (cargo) {
+        await tap('核对清单并预览');
+        expect(find.textContaining('Cargo.lock ·'), findsOneWidget);
+        expect(
+          find.textContaining('crates/review/tests/rules.rs ·'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('orange-project.json'), findsNothing);
+      } else {
+        await tap('列出本机文件');
+        expect(find.text('src/.env'), findsNothing);
+        await tap('src/identity.rs');
+        await tap('src/price_units.rs');
+        await tap('预览入口和 2 个模块');
+        expect(find.textContaining('src/lib.rs ·'), findsOneWidget);
+      }
       expect(find.textContaining('local.rs'), findsNothing);
       expect(find.textContaining(pin), findsOneWidget);
-      await capture('rust-review');
-      expect(find.text('批准编译并运行测试'), findsNothing);
+      await capture('$kind-review');
+      expect(find.text(approve), findsNothing);
       expect(await t.runAsync(list), isEmpty);
       await tap('仅批准上传副本');
       final staged = (await t.runAsync(list))!.single;
       expect(staged.state, 'ready');
       expect(staged.vmSha256, pin);
-      expect(staged.received, 3);
+      expect(staged.received, cargo ? 8 : 3);
+      expect(staged.cargo, cargo);
       expect(staged.files, isEmpty);
       expect(staged.moduleSha256, isEmpty);
       expect(staged.result, isNull);
-      expect(find.text('批准编译并运行测试'), findsOneWidget);
+      expect(find.text(approve), findsOneWidget);
       record.writeAsStringSync(staged.id);
-      debugPrint('RUST_UI upload=3 approvalSeparate=true historyHidden=true');
+      debugPrint(
+        'RUST_UI upload=${cargo ? 8 : 3} approvalSeparate=true historyHidden=true',
+      );
     } else {
       final id = record.readAsStringSync();
       final history = (await t.runAsync(list))!.single;
@@ -249,7 +317,7 @@ void main() {
           );
         });
         file.writeAsBytesSync(before);
-        await tap('批准编译并运行测试');
+        await tap(approve);
         expect((await t.runAsync(list))!.single.state, 'queued');
         expect(find.textContaining('仍需批准'), findsNothing);
         expect(find.textContaining('计划开始时间'), findsOneWidget);
@@ -283,9 +351,21 @@ void main() {
           _ => throw StateError('verdict'),
         };
         expect(find.text(expected.$1), findsOneWidget);
-        expect(output, contains(expected.$2));
+        if (cargo && verdict != 'compile_error') {
+          final summary = switch (verdict) {
+            'passed' => '通过 4 · 失败 0 · 跳过 0',
+            'test_failed' => '通过 2 · 失败 2 · 跳过 0',
+            _ => '通过 2 · 失败 0 · 跳过 2',
+          };
+          expect(find.text(summary), findsOneWidget);
+        }
+        if (!cargo || verdict == 'compile_error') {
+          expect(output, contains(expected.$2));
+        } else {
+          expect(output, contains('test result:'));
+        }
         expect(find.textContaining('仍需批准'), findsNothing);
-        await capture('rust-$verdict');
+        await capture('$kind-$verdict');
         await tap('运行环境与源码清单');
         expect(find.textContaining('仍需批准'), findsNothing);
         expect(find.textContaining('计划开始时间'), findsOneWidget);

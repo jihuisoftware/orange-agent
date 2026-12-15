@@ -1,11 +1,13 @@
 //! Grant-bound transfers. The desktop never interprets a supplied executable,
 //! retries a commit, or writes remote bytes into a local project.
 mod rust_test;
+use super::super::project_report::cargo_inputs;
 use super::super::{selected_workspace_grant, studio::allowed_file};
 use super::workspace_wire::{
     Begin, Commit, FileSpec, MAX_FILE, MAX_INPUTS, MAX_OUTPUT, PROFILE, RUST_VM, Workspace,
     WorkspaceReceipt,
 };
+use super::workspace_wire::{CARGO_PIN, CARGO_PROFILE, CargoReport, cargo_snapshot};
 use super::{
     Access, Host, Result, TTL, access, changed, db, digest, invalid, local, now, response, storage,
     transport, uuid4,
@@ -67,15 +69,22 @@ impl Entry {
             .manifest
             .as_deref()
             .and_then(|raw| serde_json::from_str::<Workspace>(raw).ok())
-            .is_some_and(|w| w.fingerprint() == self.proof && w.vm_pin() == Some(rust_test::PIN));
+            .filter(|w| w.fingerprint() == self.proof && trusted_profile(w))
+            .and_then(|w| w.vm_pin().map(str::to_owned));
         VirtualProject {
             id: self.id.clone(),
             peer: self.peer.clone(),
             workspace_id: self.workspace.clone(),
             permission_version: self.permission.clone(),
             fingerprint: self.proof.clone(),
-            module_sha256: if native { String::new() } else { PIN.into() },
-            vm_sha256: native.then(|| rust_test::PIN.into()),
+            module_sha256: if native.is_some() {
+                String::new()
+            } else {
+                PIN.into()
+            },
+            cargo: native.as_deref() == Some(CARGO_PIN),
+            vm_sha256: native,
+            test_summary: None,
             start_at: None,
             test_verdict: None,
             test_log: None,
@@ -108,7 +117,7 @@ impl Entry {
 }
 fn trusted_profile(w: &Workspace) -> bool {
     match w.vm_pin() {
-        Some(pin) => pin == rust_test::PIN,
+        Some(pin) => pin == rust_test::PIN || (w.cargo() && pin == CARGO_PIN),
         None => {
             w.profile == PROFILE
                 && w.module.sha256 == PIN
@@ -195,6 +204,20 @@ async fn read(g: &WorkspaceGrant, path: &str, expected: Option<&str>) -> Result<
     Ok(f.content.as_bytes().to_vec())
 }
 async fn check(g: &WorkspaceGrant, w: &Workspace) -> Result<()> {
+    if w.cargo() {
+        let files = cargo_inputs(g).await.map_err(|_| changed())?;
+        if cargo_snapshot(&files).is_none()
+            || files.len() != w.files.len() + 1
+            || w.items().any(|f| {
+                files
+                    .get(&f.name)
+                    .is_none_or(|data| data.len() != f.bytes as usize || digest(data) != f.sha256)
+            })
+        {
+            return Err(changed());
+        }
+        return Ok(());
+    }
     for f in w.items().skip(usize::from(w.vm_pin().is_none())) {
         read(g, &f.name, Some(&f.sha256)).await?;
     }
@@ -216,8 +239,13 @@ pub(crate) async fn review(
     scope: HostWorkspaceRef,
     paths: Vec<String>,
     rust_delay: Option<u32>,
+    cargo: bool,
 ) -> Result<VirtualProject> {
-    if let Some(delay) = rust_delay {
+    if cargo {
+        if !paths.is_empty() || rust_delay.is_none_or(|delay| delay > 82800) {
+            return Err(invalid());
+        }
+    } else if let Some(delay) = rust_delay {
         rust_test::selection(&paths, delay)?;
     } else if paths.is_empty() || paths.len() > MAX_INPUTS || digest(MODULE) != PIN {
         return Err(invalid());
@@ -229,6 +257,20 @@ pub(crate) async fn review(
     })
     .await?;
     let mut files = vec![];
+    if cargo {
+        let mut data = cargo_inputs(&g)
+            .await
+            .map_err(|_| super::failure("CARGO_LAYOUT"))?;
+        cargo_snapshot(&data).ok_or_else(|| super::failure("CARGO_UNSUPPORTED"))?;
+        let root = data.remove("Cargo.toml").ok_or_else(invalid)?;
+        for (name, body) in std::iter::once(("Cargo.toml".to_string(), root)).chain(data) {
+            files.push(FileSpec {
+                name,
+                bytes: body.len() as u32,
+                sha256: digest(body),
+            });
+        }
+    }
     for path in paths {
         let bytes = read(&g, &path, None).await?;
         if rust_delay.is_some() && bytes.contains(&0) {
@@ -247,7 +289,9 @@ pub(crate) async fn review(
         }
         let at = now()?;
         let start_at = at + i64::from(rust_delay.unwrap_or(0));
-        let (profile, module, required) = if rust_delay.is_some() {
+        let (profile, module, required) = if cargo {
+            (CARGO_PROFILE.to_owned(), files.remove(0), String::new())
+        } else if rust_delay.is_some() {
             (
                 format!("{RUST_VM}{}", rust_test::PIN),
                 files.remove(0),
@@ -287,6 +331,8 @@ pub(crate) async fn review(
             fingerprint: w.fingerprint(),
             module_sha256: w.module.sha256.clone(),
             vm_sha256: w.vm_pin().map(str::to_owned),
+            cargo,
+            test_summary: None,
             start_at: Some(w.start_at.to_string()),
             test_verdict: None,
             test_log: None,
@@ -518,7 +564,11 @@ pub(crate) async fn act(
                 if r.received.contains(&(index as u32)) {
                     continue;
                 }
-                let data = if index == 0 && w.vm_pin().is_none() {
+                let data = if w.cargo() && f.name == "Cargo.lock" {
+                    super::super::project_report::locked_file(&g, &f.sha256)
+                        .await
+                        .map_err(|_| changed())?
+                } else if index == 0 && w.vm_pin().is_none() {
                     MODULE.to_vec()
                 } else {
                     read(&g, &f.name, Some(&f.sha256)).await?
@@ -567,9 +617,26 @@ pub(crate) async fn act(
         if w.vm_pin().is_some()
             && let Some(body) = r.result.as_deref()
         {
-            let report = rust_test::report(body)?;
-            view.test_verdict = Some(report.verdict);
-            view.test_log = Some(report.log);
+            if w.cargo() {
+                let r: CargoReport = serde_json::from_str(body).map_err(|_| changed())?;
+                let verified = CargoReport::from_guest(r.compile_exit, r.test_exit, r.log.clone())
+                    .ok_or_else(changed)?;
+                if r != verified {
+                    return Err(changed());
+                }
+                if r.test_exit != -1 {
+                    view.test_summary = Some(format!(
+                        "通过 {} · 失败 {} · 跳过 {}",
+                        r.passed, r.failed, r.ignored
+                    ));
+                }
+                view.test_verdict = Some(r.verdict);
+                view.test_log = Some(r.log);
+            } else {
+                let report = rust_test::report(body)?;
+                view.test_verdict = Some(report.verdict);
+                view.test_log = Some(report.log);
+            }
         }
         view.received = r.received.len() as u32;
         view.state = state;

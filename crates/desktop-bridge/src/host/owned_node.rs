@@ -8,6 +8,7 @@ mod run_wire;
 pub(crate) mod schedule;
 mod wire;
 mod workspace_wire;
+use super::project_schema::cargo_layout;
 use super::{Host, failure, personal_jobs, runs::now};
 use crate::api::{
     host::BridgeError,

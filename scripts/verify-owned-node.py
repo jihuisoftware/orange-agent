@@ -33,14 +33,19 @@ if (schedule != expected or source.resolve() != source or
 print('PASS pinned scheduled text contract', schedule['producer'])
 
 workspace = json.loads((ROOT/'config/owned-workspace.lock.json').read_bytes())
-if workspace['producer']!='53509400e2b4a409c48107b82ec3e431b0bb3e1c':
+if workspace['producer']!='1bbb82feed1d07d49fbe332d98bfb31869a7a41b':
     raise ValueError('Unknown workspace contract revision')
+if (workspace['cargo_vm_sha256']!='b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417' or
+        workspace['cargo_layout_sha256']!='31fab1fd546cb0d62acc1e745da7c7ce17c350b3467515c8d087c373ad34cc2e' or
+        hashlib.sha256((ROOT/'crates/desktop-bridge/src/host/cargo_layout.rs').read_bytes()).hexdigest()!=workspace['cargo_layout_sha256'] or
+        workspace['cargo_vm_sha256'] not in (ROOT/workspace['snapshot']).read_text()):
+    raise ValueError('Unreviewed Cargo workspace profile or manifest rules')
 if (workspace['rust_vm_sha256']!='489351039a52cb764b2735d63c00de8f708eb011f638500f51c30fba319770c3' or
-        workspace['producer_archive_sha256']!='51fd344ff7c874f00d153ed2bde0f969f1117a3746c072895ac37c6194749ce4' or
+        workspace['producer_archive_sha256']!='0b1c903fcb69efe3a565ce62391dd006a4f48403cf395937f5ad018b85ec4d04' or
         workspace['source']!='contracts/personal-node/workspace_v3.rs' or
         workspace['rust_vm_sha256'] not in (ROOT/'crates/desktop-bridge/src/host/owned_node/project/rust_test.rs').read_text()):
     raise ValueError('Unreviewed personal KVM profile')
-for key,name,pin in [('snapshot','workspace_wire.rs','fa3783856d841fcac2b1d91c2024977ea09d97968a44b096e6d091f2e45eaed0'),
+for key,name,pin in [('snapshot','workspace_wire.rs','207fde4eb99518ee435a6fc9edc5313def3e6e8f55221495f966afffb8826827'),
                      ('module','summary.wasm','4799be8ecea8ba69611d341ac6caeb2c5099a57f4ca568e3ed828c42ac09665a')]:
     file = ROOT/workspace[key]
     if (file!=ROOT/'crates/desktop-bridge/src/host/owned_node'/name or file.resolve()!=file or

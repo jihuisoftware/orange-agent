@@ -15,30 +15,83 @@ from urllib.parse import urlsplit
 from environment import APP,ROOT,tool_environment
 
 
+
+def cargo_example(args,root,env,tools):
+    project=root/'domain'
+    with tarfile.open(args.package) as kit:
+        for file in kit:
+            if file.isfile() and file.name.startswith('workspace/'):
+                path=Path(file.name).relative_to('workspace')
+                assert '..' not in path.parts
+                (project/path).parent.mkdir(parents=True,exist_ok=True)
+                (project/path).write_bytes(kit.extractfile(file).read())
+        (root/'archives').mkdir()
+        (root/'archives/itoa-1.0.18.crate').write_bytes(kit.extractfile('archives/itoa-1.0.18.crate').read())
+    assert len([p for p in project.rglob('*') if p.is_file()])==8
+    if args.case=='compile_error':
+        with (project/'crates/labels/src/lib.rs').open('a') as f:f.write('\nfn bad()->u32{"bad"}\n')
+    elif args.case=='incomplete':
+        for test in project.glob('crates/*/tests/rules.rs'):
+            test.write_text(test.read_text().replace('#[test]','#[test] #[ignore]',1))
+    (project/'.env').write_text('hidden fixture')
+    (project/'local.rs').write_text('not part of this project')
+    if args.case!='passed':return None
+    home=root/'coder'
+    home.mkdir()
+    runtime=args.runtime.resolve(strict=True)
+    runner=args.runner.resolve(strict=True)
+    local=dict(env,HOME=str(home),ORANGE_CARGO=str(tools['cargo'].resolve()),
+               ORANGE_CRATE_DIR=str(root/'archives'),ORANGE_EXPORT_REPORT='1',
+               ORANGE_CODER_GGUF=str(runtime/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
+    def run_tool(action,*extra):
+        result=subprocess.run([runner,action,project,*extra],cwd=root,env=local,text=True,capture_output=True,timeout=400,
+                input='Normalize labels by trimming whitespace and converting to lowercase. A label needs review if and only if it is empty after trimming.\n')
+        assert result.returncode==0,(action,result.stderr[-240:])
+        return json.loads((project/'orange-project.json').read_bytes())
+    def inventory():
+        return {str(p.relative_to(project)):hashlib.sha256(p.read_bytes()).hexdigest() for p in project.rglob('*')
+                if p.is_file() and p.name!='orange-project.json'}
+    before=inventory()
+    suggestion=run_tool('code')
+    assert suggestion['phase']=='proposed' and suggestion['verified']['passed']==4 and inventory()==before
+    applied=run_tool('apply',suggestion['receipt'])
+    assert applied['phase']=='applied' and applied['verified']['passed']==4
+    assert {k for k,v in inventory().items() if before[k]!=v}=={'crates/labels/src/lib.rs','crates/review/src/lib.rs'}
+    def restore():
+        reverted=run_tool('rollback',applied['receipt'])
+        assert reverted['verified']['failed']==2 and inventory()==before
+        print('CARGO_LOCAL fixed=2 tests=4 restored=true',flush=True)
+    return restore
+
 def run(args,root,config):
     env,tools=tool_environment()
     assert re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.@-]+',args.host)
     assert re.fullmatch(r'/var/tmp/oa-project\.[A-Za-z0-9]+/kit',args.remote)
     assert args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()
     assert hashlib.sha256(args.package.read_bytes()).hexdigest()==config['producer_archive_sha256']
-    src=root/'domain/src'
-    src.mkdir(parents=True)
-    with tarfile.open(args.package) as kit:
-        for name in ('lib.rs','identity.rs','price_units.rs'):
-            (src/name).write_bytes(kit.extractfile('crates/domain/src/'+name).read())
-    if args.case=='compile_error':
-        with (src/'lib.rs').open('a') as f:f.write('\nfn invalid_result()->u16{"fail"}\n')
-    if args.case=='test_failed':
-        with (src/'lib.rs').open('a') as f:f.write('\n#[test] fn expected_failure(){assert_eq!(3,7);}\n')
-    if args.case=='incomplete':
-        (src/'lib.rs').write_text('mod identity; mod price_units;')
-        for name in ('identity','price_units'):(src/(name+'.rs')).write_text('pub fn value()->u8{42}')
-    (src/'local.rs').write_text('not part of this project')
-    (src/'.env').write_text('private fixture')
-    pin=config['rust_vm_sha256']
+    restore=None
+    if args.cargo:
+        restore=cargo_example(args,root,env,tools)
+        pin=config['cargo_vm_sha256']
+    else:
+        src=root/'domain/src'
+        src.mkdir(parents=True)
+        with tarfile.open(args.package) as kit:
+            for name in ('lib.rs','identity.rs','price_units.rs'):
+                (src/name).write_bytes(kit.extractfile('crates/domain/src/'+name).read())
+        if args.case=='compile_error':
+            with (src/'lib.rs').open('a') as f:f.write('\nfn invalid_result()->u16{"fail"}\n')
+        if args.case=='test_failed':
+            with (src/'lib.rs').open('a') as f:f.write('\n#[test] fn expected_failure(){assert_eq!(3,7);}\n')
+        if args.case=='incomplete':
+            (src/'lib.rs').write_text('mod identity; mod price_units;')
+            for name in ('identity','price_units'):(src/(name+'.rs')).write_text('pub fn value()->u8{42}')
+        (src/'local.rs').write_text('not part of this project')
+        (src/'.env').write_text('private fixture')
+        pin=config['rust_vm_sha256']
     ssh=['ssh','-S',str(args.socket),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=8']
     # The reviewed Linux fixture creates an ephemeral state dir and loopback-only node.
-    process=subprocess.Popen([*ssh,args.host,'cd '+args.remote+' && exec python3 -I scripts/check-rust-vm-link.py --agent --pin '+pin],
+    process=subprocess.Popen([*ssh,args.host,'cd '+args.remote+' && exec python3 -I scripts/check-rust-vm-link.py --agent --pin '+pin+(' --cargo' if args.cargo else '')],
                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     def reply(timeout):
         with selectors.DefaultSelector() as sel:
@@ -58,7 +111,7 @@ def run(args,root,config):
         route=f'127.0.0.1:{addr.port}:127.0.0.1:{addr.port}'
         env.update(ORANGE_RUN_ROOT=str(root),ORANGE_RUN_BRIDGE=str(args.bridge.resolve(strict=True)),
                    ORANGE_RUN_DEVICE=offer['device'],ORANGE_RUN_ENDPOINT=offer['endpoint'],
-                   ORANGE_RUST_PIN=pin,ORANGE_TEST_VERDICT=args.case)
+                   ORANGE_RUST_PIN=pin,ORANGE_TEST_VERDICT=args.case,ORANGE_MULTI='1' if args.cargo else '0')
         @contextlib.contextmanager
         def link():
             def mode(op):
@@ -82,6 +135,7 @@ def run(args,root,config):
         send('verify')
         assert reply(15)=='purged'
         assert process.wait(30)==0
+        if restore:restore()
         print('KVM_UI',json.dumps(dict(verdict=args.case,flutter_processes=3,profile=pin,report=answer['sha'],
               disconnected_during_run=True,ssh_management=True,deleted=True,revoked=True)),flush=True)
     finally:
@@ -94,6 +148,9 @@ if __name__=='__main__':
     os.umask(0o077)
     parser=argparse.ArgumentParser()
     parser.add_argument('--case',choices=['passed','compile_error','test_failed','incomplete'],required=True)
+    parser.add_argument('--cargo',action='store_true')
+    parser.add_argument('--runtime',type=Path)
+    parser.add_argument('--runner',type=Path)
     parser.add_argument('--host',required=True)
     parser.add_argument('--remote',required=True)
     parser.add_argument('--socket',type=Path,required=True)

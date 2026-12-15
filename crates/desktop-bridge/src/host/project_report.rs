@@ -54,6 +54,11 @@ async fn file(
     }
     Ok(f.content)
 }
+pub(super) async fn locked_file(g: &WorkspaceGrant, expected: &str) -> Result<Vec<u8>> {
+    Ok(file(g, "Cargo.lock", Some(expected), 65536)
+        .await?
+        .into_bytes())
+}
 async fn listing(
     g: &WorkspaceGrant,
     path: &str,
@@ -97,40 +102,62 @@ async fn inventory(g: &WorkspaceGrant, dir: String, expected: &mut BTreeSet<Stri
     }
     Ok(())
 }
+async fn cargo_inventory(
+    g: &WorkspaceGrant,
+    hash: Option<&str>,
+    expected: &mut BTreeSet<String>,
+) -> Result<cargo_layout::Layout> {
+    expected.extend(["Cargo.toml".to_string(), "Cargo.lock".to_string()]);
+    let manifest = file(g, "Cargo.toml", hash, FILE_LIMIT).await?;
+    let mut ws = cargo_layout::Layout::parse(&manifest).map_err(|_| changed())?;
+    for group in ws.groups.clone() {
+        let dirs = listing(g, &group).await?;
+        if dirs.omitted_unsupported || dirs.entries.iter().any(|v| v.kind != "directory") {
+            return Err(changed());
+        }
+        ws.expand(&group, dirs.entries.into_iter().map(|d| d.name).collect())
+            .map_err(|_| changed())?;
+    }
+    for prefix in &ws.packages {
+        let dir = if prefix.is_empty() {
+            "."
+        } else {
+            prefix.trim_end_matches('/')
+        };
+        let root = listing(g, dir).await?;
+        if root.entries.iter().any(|e| e.name == "build.rs") {
+            return Err(changed());
+        }
+        expected.insert(format!("{prefix}Cargo.toml"));
+        inventory(g, format!("{prefix}src"), expected).await?;
+        if root.entries.iter().any(|e| e.name == "tests") {
+            inventory(g, format!("{prefix}tests"), expected).await?;
+        }
+    }
+
+    Ok(ws)
+}
+pub(super) async fn cargo_inputs(
+    g: &WorkspaceGrant,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut names = BTreeSet::new();
+    cargo_inventory(g, None, &mut names).await?;
+    let mut contents = std::collections::BTreeMap::new();
+    let mut remaining = TOTAL_LIMIT;
+    for name in names {
+        let data = file(g, &name, None, 65536).await?;
+        remaining = remaining.checked_sub(data.len()).ok_or_else(changed)?;
+        contents.insert(name, data);
+    }
+    Ok(contents)
+}
 async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
     let mut expected = BTreeSet::new();
     let mut layout = None;
     match r.language.as_str() {
         "rust" => {
-            expected.extend(["Cargo.toml".to_string(), "Cargo.lock".to_string()]);
             let hash = r.files.get("Cargo.toml").ok_or_else(changed)?;
-            let manifest = file(g, "Cargo.toml", Some(hash), FILE_LIMIT).await?;
-            let mut ws = cargo_layout::Layout::parse(&manifest).map_err(|_| changed())?;
-            for group in ws.groups.clone() {
-                let dirs = listing(g, &group).await?;
-                if dirs.omitted_unsupported || dirs.entries.iter().any(|v| v.kind != "directory") {
-                    return Err(changed());
-                }
-                ws.expand(&group, dirs.entries.into_iter().map(|d| d.name).collect())
-                    .map_err(|_| changed())?;
-            }
-            for prefix in &ws.packages {
-                let dir = if prefix.is_empty() {
-                    "."
-                } else {
-                    prefix.trim_end_matches('/')
-                };
-                let root = listing(g, dir).await?;
-                if root.entries.iter().any(|e| e.name == "build.rs") {
-                    return Err(changed());
-                }
-                expected.insert(format!("{prefix}Cargo.toml"));
-                inventory(g, format!("{prefix}src"), &mut expected).await?;
-                if root.entries.iter().any(|e| e.name == "tests") {
-                    inventory(g, format!("{prefix}tests"), &mut expected).await?;
-                }
-            }
-            layout = Some(ws);
+            layout = Some(cargo_inventory(g, Some(hash), &mut expected).await?);
         }
         "dart" => {
             listing(g, ".").await?;

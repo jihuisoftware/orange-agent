@@ -208,6 +208,19 @@ Future<VirtualProject> reviewRustProject({
   delaySeconds: delaySeconds,
 );
 
+/// Snapshot supported files under a live grant. Does not contact the node.
+Future<VirtualProject> reviewCargoProject({
+  required String handle,
+  required String peer,
+  required HostWorkspaceRef scope,
+  required int delaySeconds,
+}) => RustLib.instance.api.crateApiOwnedNodeReviewCargoProject(
+  handle: handle,
+  peer: peer,
+  scope: scope,
+  delaySeconds: delaySeconds,
+);
+
 Future<void> discardVirtualReview({
   required String handle,
   required String id,
@@ -700,6 +713,8 @@ class VirtualProject {
   final String fingerprint;
   final String moduleSha256;
   final String? vmSha256;
+  final bool cargo;
+  final String? testSummary;
   final String? startAt;
   final String? testVerdict;
   final String? testLog;
@@ -719,6 +734,8 @@ class VirtualProject {
     required this.fingerprint,
     required this.moduleSha256,
     this.vmSha256,
+    required this.cargo,
+    this.testSummary,
     this.startAt,
     this.testVerdict,
     this.testLog,
@@ -740,6 +757,8 @@ class VirtualProject {
       fingerprint.hashCode ^
       moduleSha256.hashCode ^
       vmSha256.hashCode ^
+      cargo.hashCode ^
+      testSummary.hashCode ^
       startAt.hashCode ^
       testVerdict.hashCode ^
       testLog.hashCode ^
@@ -763,6 +782,8 @@ class VirtualProject {
           fingerprint == other.fingerprint &&
           moduleSha256 == other.moduleSha256 &&
           vmSha256 == other.vmSha256 &&
+          cargo == other.cargo &&
+          testSummary == other.testSummary &&
           startAt == other.startAt &&
           testVerdict == other.testVerdict &&
           testLog == other.testLog &&

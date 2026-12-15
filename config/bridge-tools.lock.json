@@ -482,6 +482,7 @@
         "findVirtualInputs",
         "reviewVirtualProject",
         "reviewRustProject",
+        "reviewCargoProject",
         "discardVirtualReview",
         "transferVirtualProject",
         "resumeVirtualProject",

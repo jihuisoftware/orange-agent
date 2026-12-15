@@ -186,6 +186,8 @@ pub struct VirtualProject {
     pub fingerprint: String,
     pub module_sha256: String,
     pub vm_sha256: Option<String>,
+    pub cargo: bool,
+    pub test_summary: Option<String>,
     pub start_at: Option<String>,
     pub test_verdict: Option<String>,
     pub test_log: Option<String>,
@@ -210,7 +212,7 @@ pub async fn review_virtual_project(
     scope: HostWorkspaceRef,
     paths: Vec<String>,
 ) -> Result<VirtualProject, BridgeError> {
-    node::project::review(handle, peer, scope, paths, None).await
+    node::project::review(handle, peer, scope, paths, None, false).await
 }
 /// Explicitly select a pinned Linux Rust test VM. The first path is the crate root.
 pub async fn review_rust_project(
@@ -220,7 +222,16 @@ pub async fn review_rust_project(
     paths: Vec<String>,
     delay_seconds: u32,
 ) -> Result<VirtualProject, BridgeError> {
-    node::project::review(handle, peer, scope, paths, Some(delay_seconds)).await
+    node::project::review(handle, peer, scope, paths, Some(delay_seconds), false).await
+}
+/// Snapshot supported files under a live grant. Does not contact the node.
+pub async fn review_cargo_project(
+    handle: String,
+    peer: String,
+    scope: HostWorkspaceRef,
+    delay_seconds: u32,
+) -> Result<VirtualProject, BridgeError> {
+    node::project::review(handle, peer, scope, Vec::new(), Some(delay_seconds), true).await
 }
 pub async fn discard_virtual_review(handle: String, id: String) -> Result<(), BridgeError> {
     node::project::discard(handle, id).await

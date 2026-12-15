@@ -36,3 +36,7 @@ python3.12 -B scripts/check-owned-node.py --node "$NODE_BINARY" --runtime "$MODE
 构建 23 将 `5350940` 的 V3 协议快照和独立的 Linux KVM 镜像摘要锁在桌面仓库。Rust 预览入口显式加入 src/lib.rs、模块清单和最早执行时间，不会把普通统计任务升级为编译任务。镜像不匹配、节点未开启 Rust 或设备拒绝时不发送文件。上传资格与执行资格单独核对。同步前重新检查原目录授权和所有源码。工作区历史不返回文件内容、路径清单或诊断，只有重新核对成功后才能显示结果。completed 表示收到了报告，另行核对 testVerdict 与诊断明细。输入、授权变化时收起报告。
 
 `scripts/check-rust-workspace.py` 使用已验证的 Linux 开发包和隔离测试数据，要求既有的所有者 SSH 连接和临时目录。参数为 --socket 本机复用套接字、--host 目标别名、--remote 远端临时测试包根、--package 本地锁定归档、--bridge 匹配的桥接库，以及 --case（passed、compile_error、test_failed 或 incomplete）。Linux 端需事先完成离线镜像构建。每个案例启动三个独立 Flutter 测试进程，执行期间关闭工作区的临时回环转发，管理连接保留。仅在自己的测试设备上运行，避免使用日常配对信息。
+
+### 可选 Cargo 多包模式
+
+构建 25 将个人节点 `1bbb82f` 的协议和目录规则固定在 config/owned-workspace.lock.json。预览在授权目录内进行，不联网。层摘要与节点身份共同绑定上传和执行批准。成员集合按每次新扫描复核，重开需重获原目录授权。仅同步结果时读入诊断，历史不保存文件路径清单和日志的显示副本。结果附加的退出状态与每个测试汇总相互核对，零测试和跳过测试单独标明。使用与单库同一验收入口，附加 --cargo。passed 用例还需 --runner 指向配套 Orange-Project.command，--runtime 指向已有 0.5B Coder 所在的本机测试目录。仅在独立测试状态运行。

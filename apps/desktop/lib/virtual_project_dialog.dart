@@ -41,6 +41,7 @@ class _ProjectState extends State<VirtualProjectDialog>
   VirtualProject? current;
   bool busy = false;
   bool rust = false;
+  bool cargo = false;
   int delay = 0;
   int epoch = 0;
   Timer? expiry, monitor;
@@ -97,6 +98,7 @@ class _ProjectState extends State<VirtualProjectDialog>
     folder = null;
     deleting = null;
     rust = false;
+    cargo = false;
     delay = 0;
     mode = _Mode.history;
     busy = false;
@@ -242,6 +244,10 @@ class _ProjectState extends State<VirtualProjectDialog>
     } catch (e) {
       if (!live(n)) return;
       final reason = switch (e) {
+        BridgeError(code: 'CARGO_LAYOUT') =>
+          '无法读取完整的 Cargo 工程。请检查根目录、工作区成员、文件权限和大小。',
+        BridgeError(code: 'CARGO_UNSUPPORTED') =>
+          '请核对成员清单和 Cargo.lock。远端仅支持工作区路径依赖和锁定的 itoa 1.0.18。',
         BridgeError(code: 'OWNED_NOT_FOUND') => '未找到该副本，或节点未开启隔离工作区。不会自动重新上传。',
         BridgeError(code: 'OWNED_DENIED') => '设备拒绝访问。请检查配对、工作区开关和虚拟机镜像摘要。',
         BridgeError(code: 'OWNED_INVALID') => '请检查文件数量、类型、路径和大小。',
@@ -369,10 +375,11 @@ class _ProjectState extends State<VirtualProjectDialog>
         ),
     ],
   );
-  void choose(bool native) {
+  void choose(bool native, {bool workspace = false}) {
     setState(() {
       clear();
       rust = native;
+      cargo = workspace;
       mode = _Mode.choose;
       folder = folders.first;
       pattern.text = native ? 'src/**/*.rs' : '**';
@@ -396,13 +403,26 @@ class _ProjectState extends State<VirtualProjectDialog>
               Text('Rust 项目测试', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 4),
               const Text(
-                '在 Linux 设备的一次性 KVM 虚拟机中编译并运行单元测试。适用于无外部依赖的库，需节点开启 Rust 测试。',
+                '在自己的 Linux 设备上用一次性 KVM 虚拟机运行测试。单库模式手动选取模块，Cargo 模式按清单核对库包和依赖。',
               ),
               const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: folders.isEmpty ? null : () => choose(true),
-                icon: const Icon(Icons.science_outlined),
-                label: const Text('选择 Rust 项目'),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: folders.isEmpty
+                        ? null
+                        : () => choose(true, workspace: true),
+                    icon: const Icon(Icons.account_tree_outlined),
+                    label: const Text('Cargo 多包测试'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: folders.isEmpty ? null : () => choose(true),
+                    icon: const Icon(Icons.science_outlined),
+                    label: const Text('选择 Rust 项目'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -438,7 +458,7 @@ class _ProjectState extends State<VirtualProjectDialog>
         Text(
           r.vmSha256 == null
               ? label(r.state)
-              : 'Rust 测试 · ${r.state == "completed" ? "报告已生成" : label(r.state)}',
+              : '${r.cargo ? "Cargo 测试" : "Rust 测试"} · ${r.state == "completed" ? "报告已生成" : label(r.state)}',
         ),
         Text(r.id),
         if (match(r) == null) const Text('需要重新授权原目录才能读取结果。'),
@@ -474,7 +494,14 @@ class _ProjectState extends State<VirtualProjectDialog>
   Widget picker() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (rust) ...[
+      if (cargo) ...[
+        Text('选择 Cargo 工作区根目录', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        const Text(
+          '读取根 Cargo.toml 和 Cargo.lock，以及各库包清单、src 与 tests 内的 Rust 文件。生成预览时不传输内容。',
+        ),
+        const SizedBox(height: 12),
+      ] else if (rust) ...[
         Text('选择 Rust 库根目录', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         const Text(
@@ -498,15 +525,23 @@ class _ProjectState extends State<VirtualProjectDialog>
           selected.clear();
         }),
       ),
-      TextField(
-        controller: pattern,
-        decoration: InputDecoration(
-          labelText: rust ? '模块筛选，例如 src/**/*.rs' : '文件筛选，例如 **/*.txt',
+      if (!cargo)
+        TextField(
+          controller: pattern,
+          decoration: InputDecoration(
+            labelText: rust ? '模块筛选，例如 src/**/*.rs' : '文件筛选，例如 **/*.txt',
+          ),
         ),
-      ),
       if (rust) ...[
         const SizedBox(height: 10),
-        const Text('入口和每个模块最多 64 KiB。可选 1 至 16 个附加模块，合计最多 256 KiB。'),
+        if (cargo) ...[
+          const Text('最多 16 个库包、96 个文件，每个最多 64 KiB，合计最多 2 MiB。'),
+          const SizedBox(height: 8),
+          const Text(
+            '支持成员间的路径依赖和镜像内的 itoa 1.0.18。不上传依赖归档、不联网下载。需要节点开启 Cargo 模式。',
+          ),
+        ] else
+          const Text('入口和每个模块最多 64 KiB。可选 1 至 16 个附加模块，合计最多 256 KiB。'),
         const SizedBox(height: 10),
         DropdownButtonFormField<int>(
           initialValue: delay,
@@ -520,45 +555,63 @@ class _ProjectState extends State<VirtualProjectDialog>
         ),
       ] else
         const Text('最多 16 个文本文件，每个不超过 64 KiB，总计不超过 256 KiB。仅显示筛选结果中的可用文件。'),
-      OutlinedButton(onPressed: find, child: const Text('列出本机文件')),
-      for (final path in paths)
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(path),
-          value: selected.contains(path),
-          onChanged: selected.length >= 16 && !selected.contains(path)
+      if (cargo) ...[
+        const SizedBox(height: 18),
+        FilledButton.icon(
+          onPressed: folder == null
               ? null
-              : (v) => setState(() {
-                  if (v == true) {
-                    selected.add(path);
-                  } else {
-                    selected.remove(path);
-                  }
-                }),
+              : () => run(
+                  () => reviewCargoProject(
+                    handle: handle,
+                    peer: device.peer,
+                    scope: scope(folder!),
+                    delaySeconds: delay,
+                  ),
+                ),
+          icon: const Icon(Icons.fact_check_outlined),
+          label: const Text('核对清单并预览'),
         ),
-      FilledButton(
-        onPressed: selected.isEmpty
-            ? null
-            : () => run(
-                () => rust
-                    ? reviewRustProject(
-                        handle: handle,
-                        peer: device.peer,
-                        scope: scope(folder!),
-                        paths: ['src/lib.rs', ...selected],
-                        delaySeconds: delay,
-                      )
-                    : reviewVirtualProject(
-                        handle: handle,
-                        peer: device.peer,
-                        scope: scope(folder!),
-                        paths: selected.toList(),
-                      ),
-              ),
-        child: Text(
-          rust ? '预览入口和 ${selected.length} 个模块' : '预览 ${selected.length} 个文件',
+      ] else ...[
+        OutlinedButton(onPressed: find, child: const Text('列出本机文件')),
+        for (final path in paths)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(path),
+            value: selected.contains(path),
+            onChanged: selected.length >= 16 && !selected.contains(path)
+                ? null
+                : (v) => setState(() {
+                    if (v == true) {
+                      selected.add(path);
+                    } else {
+                      selected.remove(path);
+                    }
+                  }),
+          ),
+        FilledButton(
+          onPressed: selected.isEmpty
+              ? null
+              : () => run(
+                  () => rust
+                      ? reviewRustProject(
+                          handle: handle,
+                          peer: device.peer,
+                          scope: scope(folder!),
+                          paths: ['src/lib.rs', ...selected],
+                          delaySeconds: delay,
+                        )
+                      : reviewVirtualProject(
+                          handle: handle,
+                          peer: device.peer,
+                          scope: scope(folder!),
+                          paths: selected.toList(),
+                        ),
+                ),
+          child: Text(
+            rust ? '预览入口和 ${selected.length} 个模块' : '预览 ${selected.length} 个文件',
+          ),
         ),
-      ),
+      ],
       TextButton(onPressed: index, child: const Text('返回记录')),
     ],
   );
@@ -627,8 +680,15 @@ class _ProjectState extends State<VirtualProjectDialog>
                           fontWeight: FontWeight.w600,
                         ),
                       ),
+                      if (r.testSummary case final summary?)
+                        Text(
+                          summary,
+                          style: styles.bodyMedium?.copyWith(color: ink),
+                        ),
                       Text(
-                        'Rust 1.97.1 · Linux KVM · ${r.files.length} 个源码文件',
+                        r.cargo
+                            ? 'Cargo 1.97.1 · Linux KVM · ${r.files.length} 个文件'
+                            : 'Rust 1.97.1 · Linux KVM · ${r.files.length} 个源码文件',
                         style: styles.bodySmall?.copyWith(color: ink),
                       ),
                     ],
@@ -682,7 +742,15 @@ class _ProjectState extends State<VirtualProjectDialog>
       Text('设备指纹  ${device.device}'),
       if (r.vmSha256 != null) ...[
         const SizedBox(height: 8),
-        const Text('Rust 1.97.1 · Linux KVM · 1 核 · 3 GiB · 最长 45 秒'),
+        if (r.cargo) ...[
+          const Text('Cargo 1.97.1 · Linux KVM · 1 核 · 3 GiB · 最长 45 秒'),
+          Text(
+            '完整测试范围 · ${r.files.length} 个文件 · ${r.files.fold<int>(0, (n, f) => n + f.bytes)} 字节',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const Text('按 Cargo.lock 离线验证全部成员，不运行项目构建脚本。'),
+        ] else
+          const Text('Rust 1.97.1 · Linux KVM · 1 核 · 3 GiB · 最长 45 秒'),
         const Text('在一次性虚拟机中执行选中源码中的测试，不挂载宿主目录，也不提供网络设备。'),
         if (['review', 'uploading', 'ready'].contains(r.state))
           Text('最早执行时间  ${startTime(r)}（本机时间，仍需批准）')
@@ -724,7 +792,9 @@ class _ProjectState extends State<VirtualProjectDialog>
         ],
       ],
       if (r.state == 'review') ...[
-        if (r.vmSha256 != null)
+        if (r.cargo)
+          const Text('请逐项核对清单，确认不含密钥或隐私信息。批准后发送列表中的全部文件，暂存副本未单独加密。此步不会运行测试。')
+        else if (r.vmSha256 != null)
           const Text('核对设备和镜像摘要。上传全部所列源码，设备会暂存未加密副本。请先排除密钥和隐私内容。此步不会编译或运行。')
         else
           const Text('批准后发送完整文件和程序。请排除密钥和个人隐私。设备暂存未加密的输入，上传后仍需单独批准执行。'),
@@ -755,7 +825,13 @@ class _ProjectState extends State<VirtualProjectDialog>
               ),
               expected: r,
             ),
-            child: Text(r.vmSha256 == null ? '批准运行统计程序' : '批准编译并运行测试'),
+            child: Text(
+              r.cargo
+                  ? '批准运行 Cargo 测试'
+                  : r.vmSha256 == null
+                  ? '批准运行统计程序'
+                  : '批准编译并运行测试',
+            ),
           ),
         ],
         if (r.state == 'uploading')
