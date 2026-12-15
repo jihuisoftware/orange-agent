@@ -8,6 +8,7 @@ import 'first_run_guide.dart';
 import 'model_controller.dart';
 import 'model_panel.dart';
 import 'owned_node_panel.dart';
+import 'personal_media_panel.dart' show LocalMediaPanel;
 import 'personal_account_panel.dart';
 import 'personal_account_area.dart';
 import 'personal_diagnostics.dart';
@@ -212,6 +213,8 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         ),
         const SizedBox(height: 16),
       ],
+      const LocalMediaPanel(),
+      const SizedBox(height: 16),
       OwnedNodePanel(
         key: ValueKey(widget.host.handle),
         handle: widget.host.handle,

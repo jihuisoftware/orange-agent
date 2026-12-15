@@ -150,3 +150,11 @@ pub async fn recover_attachment(
 ) -> Result<String, BridgeError> {
     media::recover(handle, pairing_handle, upload_id).await
 }
+
+/// Inspect one explicit local file without an account or upload authorization.
+pub async fn inspect_local_media(
+    file_type: String,
+    content: Vec<u8>,
+) -> Result<AttachmentPreview, BridgeError> {
+    media::inspect_local(file_type, content).await
+}

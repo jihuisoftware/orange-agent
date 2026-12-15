@@ -414,7 +414,8 @@
         "prepareAttachmentDeletion",
         "deleteAttachment",
         "downloadAttachment",
-        "recoverAttachment"
+        "recoverAttachment",
+        "inspectLocalMedia"
       ]
     },
     "local_txt": {

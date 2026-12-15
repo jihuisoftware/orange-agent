@@ -345,6 +345,20 @@ pub(crate) async fn list(
     .await
 }
 
+/// Pure decoder: never creates an upload draft, credential, pairing or network client.
+pub(crate) async fn inspect_local(ext: String, content: Vec<u8>) -> Result<AttachmentPreview> {
+    let format = match ext.as_str() {
+        "png" => Format::Png,
+        "wav" => Format::Wav,
+        "txt" => Format::Text,
+        _ => return Err(failure("MEDIA_FORMAT")),
+    };
+    let _permit = TRANSFERS.try_acquire().map_err(|_| failure("MEDIA_BUSY"))?;
+    tokio::task::spawn_blocking(move || preview(format, &content))
+        .await
+        .map_err(|_| invalid())?
+}
+
 fn preview(format: Format, content: &[u8]) -> Result<AttachmentPreview> {
     let details = inspect::inspect(format, content).map_err(|e| {
         failure(match e {

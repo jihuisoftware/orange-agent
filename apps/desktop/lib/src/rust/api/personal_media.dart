@@ -128,6 +128,15 @@ Future<String> recoverAttachment({
   uploadId: uploadId,
 );
 
+/// Inspect one explicit local file without an account or upload authorization.
+Future<AttachmentPreview> inspectLocalMedia({
+  required String fileType,
+  required List<int> content,
+}) => RustLib.instance.api.crateApiPersonalMediaInspectLocalMedia(
+  fileType: fileType,
+  content: content,
+);
+
 class AttachmentDraft {
   final String uploadId;
   final String confirmation;

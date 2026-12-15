@@ -551,71 +551,12 @@ class PersonalMediaPanelState extends State<PersonalMediaPanel>
     },
   );
 
-  String _ext(String media) => switch (media) {
-    'image/png' => 'png',
-    'audio/wav' => 'wav',
-    'text/plain' => 'txt',
-    _ => throw PlatformException(code: 'MEDIA_FORMAT'),
-  };
-  String _size(int n) => n >= 1048576
-      ? '${(n / 1048576).toStringAsFixed(1)} MiB'
-      : n >= 1024
-      ? '${(n / 1024).toStringAsFixed(1)} KiB'
-      : '$n 字节';
   String _due(AttachmentInfo item) {
     if (item.protected) return '使用中，暂不可删除';
     if (item.expired) return '已过期';
     final stamp = int.tryParse(item.dueUnix ?? '');
     if (stamp == null) return '期限待核对';
     return '到期 ${DateTime.fromMillisecondsSinceEpoch(stamp * 1000).toLocal().toString().substring(0, 16)}';
-  }
-
-  Widget _preview(AttachmentPreview info, Uint8List bytes) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('${_ext(info.mediaType).toUpperCase()} · ${_size(info.bytes)}'),
-        if (info.mediaType == 'image/png') ...[
-          Text('${info.width} × ${info.height} 像素'),
-          _LocalImage(key: ValueKey(info.sha256), bytes: bytes),
-        ] else if (info.mediaType == 'audio/wav') ...[
-          Text(
-            '${info.rate} Hz · ${info.channels} 声道 · ${(info.durationMs / 1000).toStringAsFixed(2)} 秒',
-          ),
-          SizedBox(
-            height: 60,
-            child: Row(
-              children: [
-                for (final peak in info.peaks)
-                  Expanded(
-                    child: Center(
-                      child: FractionallySizedBox(
-                        widthFactor: .7,
-                        heightFactor: (peak / 32768).clamp(.025, 1.0),
-                        child: ColoredBox(
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ] else if (info.mediaType == 'text/plain') ...[
-          Text('${info.characters} 个字符'),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 160),
-            child: SingleChildScrollView(
-              child: SelectableText(utf8.decode(bytes)),
-            ),
-          ),
-        ],
-        SelectableText(
-          'SHA-256 ${info.sha256}',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    );
   }
 
   Widget _attachment(AttachmentInfo item) {
@@ -653,7 +594,7 @@ class PersonalMediaPanelState extends State<PersonalMediaPanel>
           ],
         ),
         if (_opened?.uploadId == item.uploadId && _remote != null) ...[
-          _preview(_remote!.preview, _remote!.content),
+          _preview(context, _remote!.preview, _remote!.content),
           TextButton(
             onPressed: () => setState(_drop),
             child: const Text('关闭预览'),
@@ -682,7 +623,7 @@ class PersonalMediaPanelState extends State<PersonalMediaPanel>
         if (_draft case final draft?) ...[
           const Divider(),
           const Text('本机预览 · 尚未上传'),
-          _preview(draft.preview, _bytes!),
+          _preview(context, draft.preview, _bytes!),
           Text(
             '将把以上文件完整保存到 ${_endpoint!.origin} 的个人附件。未被引用时，发布后保留 ${limits.publishedSeconds ~/ 3600} 小时。不会发起推理。',
           ),
@@ -877,4 +818,206 @@ class _LocalImageState extends State<_LocalImage> {
   Widget build(BuildContext context) => failed
       ? const Text('无法显示此图像，请重新选择。')
       : RawImage(image: image, height: 180, fit: BoxFit.contain);
+}
+
+String _ext(String media) => switch (media) {
+  'image/png' => 'png',
+  'audio/wav' => 'wav',
+  'text/plain' => 'txt',
+  _ => throw PlatformException(code: 'MEDIA_FORMAT'),
+};
+String _size(int n) => n >= 1048576
+    ? '${(n / 1048576).toStringAsFixed(1)} MiB'
+    : n >= 1024
+    ? '${(n / 1024).toStringAsFixed(1)} KiB'
+    : '$n 字节';
+
+Widget _preview(BuildContext context, AttachmentPreview info, Uint8List bytes) {
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('${_ext(info.mediaType).toUpperCase()} · ${_size(info.bytes)}'),
+      if (info.mediaType == 'image/png') ...[
+        Text('${info.width} × ${info.height} 像素'),
+        _LocalImage(key: ValueKey(info.sha256), bytes: bytes),
+      ] else if (info.mediaType == 'audio/wav') ...[
+        Text(
+          '${info.rate} Hz · ${info.channels} 声道 · ${(info.durationMs / 1000).toStringAsFixed(2)} 秒',
+        ),
+        SizedBox(
+          height: 60,
+          child: Row(
+            children: [
+              for (final peak in info.peaks)
+                Expanded(
+                  child: Center(
+                    child: FractionallySizedBox(
+                      widthFactor: .7,
+                      heightFactor: (peak / 32768).clamp(.025, 1.0),
+                      child: ColoredBox(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ] else if (info.mediaType == 'text/plain') ...[
+        Text('${info.characters} 个字符'),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 160),
+          child: SingleChildScrollView(
+            child: SelectableText(utf8.decode(bytes)),
+          ),
+        ),
+      ],
+      SelectableText(
+        'SHA-256 ${info.sha256}',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    ],
+  );
+}
+
+/// This deliberately holds no account, route, upload action or payment state.
+class LocalMediaPanel extends StatefulWidget {
+  const LocalMediaPanel({super.key});
+  @override
+  State<LocalMediaPanel> createState() => _LocalMediaPanelState();
+}
+
+class _LocalMediaPanelState extends State<LocalMediaPanel>
+    with WidgetsBindingObserver {
+  static const channel = MethodChannel('orange_agent/platform');
+  AttachmentPreview? details;
+  Uint8List? bytes;
+  String? error;
+  bool busy = false;
+  Timer? expire;
+  int epoch = 0;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void reset() {
+    epoch++;
+    expire?.cancel();
+    bytes = null;
+    details = null;
+    error = null;
+    busy = false;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) setState(reset);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    reset();
+    super.dispose();
+  }
+
+  Future<void> choose() async {
+    if (busy) return;
+    setState(() {
+      reset();
+      busy = true;
+    });
+    final ticket = epoch;
+    try {
+      final picked = await channel.invokeMapMethod<String, dynamic>(
+        'selectLocalMedia',
+        const ['png', 'wav', 'txt'],
+      );
+      if (!mounted || ticket != epoch || picked == null) return;
+      final type = picked['extension'], data = picked['content'];
+      if (!const ['png', 'wav', 'txt'].contains(type) ||
+          data is! Uint8List ||
+          data.isEmpty ||
+          data.length > (type == 'txt' ? 65536 : 16 * 1024 * 1024)) {
+        throw const FormatException('Invalid local file');
+      }
+      final value = await inspectLocalMedia(
+        fileType: type as String,
+        content: data,
+      );
+      if (!mounted || ticket != epoch) return;
+      if (value.bytes != data.length || _ext(value.mediaType) != type) {
+        throw const FormatException('Unexpected media type');
+      }
+      setState(() {
+        details = value;
+        bytes = data;
+        expire = Timer(const Duration(minutes: 2), () {
+          if (mounted && ticket == epoch) setState(reset);
+        });
+      });
+    } catch (e) {
+      if (mounted && ticket == epoch) {
+        final code = e is BridgeError
+            ? e.code
+            : e is PlatformException
+            ? e.code
+            : '';
+        setState(
+          () => error = switch (code) {
+            'MEDIA_TOO_LARGE' => '文件超过本机检查上限。',
+            'MEDIA_FORMAT' => '只支持标准 PNG、16 位 PCM WAV 和 UTF-8 文本。',
+            _ => '无法检查该文件，请核对文件格式、完整性和访问权限。',
+          },
+        );
+      }
+    } finally {
+      if (mounted && ticket == epoch) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = details;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 12,
+              children: [
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.perm_media_outlined),
+                  label: const Text('本机检查 PNG、WAV 或 TXT'),
+                  onPressed: busy ? null : choose,
+                ),
+                if (info != null || busy)
+                  TextButton(
+                    onPressed: () => setState(reset),
+                    child: const Text('清除本机预览'),
+                  ),
+              ],
+            ),
+            const Text('离线核对图像尺寸、音频波形或文本。不会上传或调用模型。'),
+            if (busy) const LinearProgressIndicator(),
+            if (error != null) Text(error!),
+            if (info != null && bytes != null) ...[
+              _preview(context, info, bytes!),
+              if (info.mediaType == 'audio/wav' &&
+                  info.peaks.every((p) => p == 0))
+                const Text('所有采样均为静音。'),
+              if (info.mediaType == 'audio/wav' &&
+                  info.peaks.any((p) => p >= 32767))
+                const Text('有采样接近满幅，请检查录音是否削波。'),
+              const Text('预览将在两分钟后或窗口失焦时清除。'),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }

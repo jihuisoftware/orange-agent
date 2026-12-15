@@ -91,7 +91,7 @@ final class PersonalAttachmentPicker {
 
   func perform(_ call: FlutterMethodCall, on window: NSWindow, result: @escaping FlutterResult) {
     let invalid = FlutterError(code: "MEDIA_DESTINATION", message: nil, details: nil)
-    if call.method == "selectPersonalAttachment" {
+    if call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" {
       guard let formats = call.arguments as? [String], !formats.isEmpty,
             formats.allSatisfy({ ["txt", "png", "wav"].contains($0) }) else {
         result(FlutterError(code: "MEDIA_FORMAT", message: nil, details: nil))
@@ -103,7 +103,7 @@ final class PersonalAttachmentPicker {
       panel.canChooseDirectories = false
       panel.allowsMultipleSelection = false
       panel.resolvesAliases = false
-      panel.message = "仅在本机检查文件。确认上传之前不会发送内容。"
+      panel.message = call.method == "selectLocalMedia" ? "仅在本机检查所选文件。不会上传或调用模型。" : "仅在本机检查文件。确认上传之前不会发送内容。"
       panel.beginSheetModal(for: window) { response in
         guard response == .OK, let url = panel.url else { result(nil); return }
         let ext = url.pathExtension.lowercased()

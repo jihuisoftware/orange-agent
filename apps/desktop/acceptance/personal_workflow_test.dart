@@ -1,4 +1,8 @@
 import 'dart:io';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:orange_desktop/personal_media_panel.dart' show LocalMediaPanel;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -119,6 +123,70 @@ void main() {
       await t.pumpWidget(const SizedBox());
       debugPrint(
         'WORKFLOW_UI rules=true rejection=true replacement=true deletion=true baseline=fixture',
+      );
+    },
+  );
+
+  testWidgets(
+    'separate local media action has no account route or transfer approval',
+    (t) async {
+      const channel = MethodChannel('orange_agent/platform');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      final audio = base64Decode(
+        'UklGRsQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YaAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      );
+      final image = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGMQVDJ2CU0DAAO/AWZ9jOJjAAAAAElFTkSuQmCC',
+      );
+      final data = [
+        ('wav', audio),
+        ('png', image),
+        ('txt', Uint8List.fromList(utf8.encode('Orange 私有'))),
+        ('png', audio),
+      ];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        expect(call.method, 'selectLocalMedia');
+        final pair = data.removeAt(0);
+        return {'extension': pair.$1, 'content': pair.$2};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await t.pumpWidget(
+        const MaterialApp(home: Scaffold(body: LocalMediaPanel())),
+      );
+      Future<void> select() async {
+        await t.tap(find.text('本机检查 PNG、WAV 或 TXT'));
+        await t.pump();
+        for (
+          var i = 0;
+          i < 150 && find.byType(LinearProgressIndicator).evaluate().isNotEmpty;
+          i++
+        ) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await t.pump(const Duration(milliseconds: 35));
+        }
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+      }
+
+      await select();
+      expect(find.text('所有采样均为静音。'), findsOneWidget);
+      await select();
+      expect(find.text('2 × 1 像素'), findsOneWidget);
+      await select();
+      expect(find.text('Orange 私有'), findsOneWidget);
+      await t.pump(const Duration(minutes: 2, seconds: 1));
+      expect(find.text('Orange 私有'), findsNothing);
+      await select();
+      expect(find.textContaining('无法检查该文件'), findsOneWidget);
+      expect(calls, List.filled(4, 'selectLocalMedia'));
+      expect(find.textContaining('上传附件'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      debugPrint(
+        'LOCAL_MEDIA valid=3 mismatchRefused=true expiry=true picker=fixture',
       );
     },
   );
