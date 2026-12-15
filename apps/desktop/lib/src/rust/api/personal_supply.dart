@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'personal_jobs.dart';
 
 // These functions are ignored because they are not marked as `pub`: `purpose`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<JobLogin> beginSupplyLogin({
   required String handle,
@@ -111,6 +111,188 @@ Future<SupplyStatement> readSupplyStatement({
   after: after,
 );
 
+Future<DeliveryReviewPage> readDeliveryReviews({
+  required String handle,
+  required String pairingHandle,
+  String? after,
+}) => RustLib.instance.api.crateApiPersonalSupplyReadDeliveryReviews(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  after: after,
+);
+
+Future<DeliveryEvidence> submitDeliveryPosition({
+  required String handle,
+  required String pairingHandle,
+  required DeliveryPosition decision,
+}) => RustLib.instance.api.crateApiPersonalSupplySubmitDeliveryPosition(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  decision: decision,
+);
+
+class DeliveryEvidence {
+  final String ticket;
+  final String basis;
+  final String party;
+  final String category;
+  final String state;
+  final String opened;
+  final String inputUnits;
+  final String outputUnits;
+  final String inputPrice;
+  final String outputPrice;
+  final String maximum;
+  final String charge;
+  final String providerPending;
+  final String platformFee;
+  final String priceVersion;
+  final bool verified;
+  final String? supplierPosition;
+  final String? requesterPosition;
+  final String? answered;
+  final String? decided;
+
+  const DeliveryEvidence({
+    required this.ticket,
+    required this.basis,
+    required this.party,
+    required this.category,
+    required this.state,
+    required this.opened,
+    required this.inputUnits,
+    required this.outputUnits,
+    required this.inputPrice,
+    required this.outputPrice,
+    required this.maximum,
+    required this.charge,
+    required this.providerPending,
+    required this.platformFee,
+    required this.priceVersion,
+    required this.verified,
+    this.supplierPosition,
+    this.requesterPosition,
+    this.answered,
+    this.decided,
+  });
+
+  @override
+  int get hashCode =>
+      ticket.hashCode ^
+      basis.hashCode ^
+      party.hashCode ^
+      category.hashCode ^
+      state.hashCode ^
+      opened.hashCode ^
+      inputUnits.hashCode ^
+      outputUnits.hashCode ^
+      inputPrice.hashCode ^
+      outputPrice.hashCode ^
+      maximum.hashCode ^
+      charge.hashCode ^
+      providerPending.hashCode ^
+      platformFee.hashCode ^
+      priceVersion.hashCode ^
+      verified.hashCode ^
+      supplierPosition.hashCode ^
+      requesterPosition.hashCode ^
+      answered.hashCode ^
+      decided.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryEvidence &&
+          runtimeType == other.runtimeType &&
+          ticket == other.ticket &&
+          basis == other.basis &&
+          party == other.party &&
+          category == other.category &&
+          state == other.state &&
+          opened == other.opened &&
+          inputUnits == other.inputUnits &&
+          outputUnits == other.outputUnits &&
+          inputPrice == other.inputPrice &&
+          outputPrice == other.outputPrice &&
+          maximum == other.maximum &&
+          charge == other.charge &&
+          providerPending == other.providerPending &&
+          platformFee == other.platformFee &&
+          priceVersion == other.priceVersion &&
+          verified == other.verified &&
+          supplierPosition == other.supplierPosition &&
+          requesterPosition == other.requesterPosition &&
+          answered == other.answered &&
+          decided == other.decided;
+}
+
+class DeliveryPosition {
+  final String ticket;
+  final String basis;
+  final String position;
+  final bool confirmed;
+
+  const DeliveryPosition({
+    required this.ticket,
+    required this.basis,
+    required this.position,
+    required this.confirmed,
+  });
+
+  @override
+  int get hashCode =>
+      ticket.hashCode ^ basis.hashCode ^ position.hashCode ^ confirmed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryPosition &&
+          runtimeType == other.runtimeType &&
+          ticket == other.ticket &&
+          basis == other.basis &&
+          position == other.position &&
+          confirmed == other.confirmed;
+}
+
+class DeliveryReviewPage {
+  final int version;
+  final String scope;
+  final String userId;
+  final String ownerId;
+  final List<DeliveryEvidence> items;
+  final String? next;
+
+  const DeliveryReviewPage({
+    required this.version,
+    required this.scope,
+    required this.userId,
+    required this.ownerId,
+    required this.items,
+    this.next,
+  });
+
+  @override
+  int get hashCode =>
+      version.hashCode ^
+      scope.hashCode ^
+      userId.hashCode ^
+      ownerId.hashCode ^
+      items.hashCode ^
+      next.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryReviewPage &&
+          runtimeType == other.runtimeType &&
+          version == other.version &&
+          scope == other.scope &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          items == other.items &&
+          next == other.next;
+}
+
 class StatementEntry {
   final String reference;
   final String category;
@@ -158,7 +340,14 @@ class StatementEntry {
           releasedUnix == other.releasedUnix;
 }
 
-enum SupplyAuthorization { read, manage, interrupt, settings, statement }
+enum SupplyAuthorization {
+  read,
+  manage,
+  interrupt,
+  settings,
+  statement,
+  review,
+}
 
 class SupplyChange {
   final String nodeId;

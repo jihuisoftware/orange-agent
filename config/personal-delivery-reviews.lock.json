@@ -1,0 +1,7 @@
+{
+  "producer_repository": "orange-agent-server",
+  "producer_commit": "92f35b28610d2183162158af3c7c680a3ed15ecc",
+  "source": "contracts/openapi/personal-delivery-reviews.v1.json",
+  "snapshot": "contracts/personal-account/delivery-reviews.v1.json",
+  "sha256": "44d888288523c517ea916dae82a380d6c84e632d7c0de28c07263f44c71cda0f"
+}

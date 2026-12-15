@@ -196,7 +196,8 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
               'verified' => '已核对原始用量和账本，请确认结果。',
               'accepted' => '已接受核对结果。',
               'withdrawn' => '复核已撤回。',
-              _ => '等待进一步核实，尚未退款。',
+              'resolved' => '双方已确认结案，原测试积分结算保持不变。',
+              _ => '请在个人账户的“交付复核”中查看供给方答复。复核不会自动退款。',
             }),
             Wrap(
               spacing: 12,

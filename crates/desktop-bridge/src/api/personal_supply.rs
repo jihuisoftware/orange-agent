@@ -46,6 +46,7 @@ pub enum SupplyAuthorization {
     Interrupt,
     Settings,
     Statement,
+    Review,
 }
 fn purpose(authorization: SupplyAuthorization) -> Purpose {
     match authorization {
@@ -53,6 +54,7 @@ fn purpose(authorization: SupplyAuthorization) -> Purpose {
         SupplyAuthorization::Manage => Purpose::Control,
         SupplyAuthorization::Interrupt => Purpose::Interrupt,
         SupplyAuthorization::Settings => Purpose::Settings,
+        SupplyAuthorization::Review => Purpose::Review,
         SupplyAuthorization::Statement => Purpose::Statement,
     }
 }
@@ -224,4 +226,60 @@ pub async fn read_supply_statement(
     after: Option<String>,
 ) -> Result<SupplyStatement, BridgeError> {
     personal_supply::statement(&handle, &pairing_handle, &category, after.as_deref()).await
+}
+
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryEvidence {
+    pub ticket: String,
+    pub basis: String,
+    pub party: String,
+    pub category: String,
+    pub state: String,
+    pub opened: String,
+    pub input_units: String,
+    pub output_units: String,
+    pub input_price: String,
+    pub output_price: String,
+    pub maximum: String,
+    pub charge: String,
+    pub provider_pending: String,
+    pub platform_fee: String,
+    pub price_version: String,
+    pub verified: bool,
+    pub supplier_position: Option<String>,
+    pub requester_position: Option<String>,
+    pub answered: Option<String>,
+    pub decided: Option<String>,
+}
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryReviewPage {
+    pub version: u32,
+    pub scope: String,
+    pub user_id: String,
+    pub owner_id: String,
+    pub items: Vec<DeliveryEvidence>,
+    pub next: Option<String>,
+}
+#[derive(serde::Serialize)]
+pub struct DeliveryPosition {
+    pub ticket: String,
+    pub basis: String,
+    pub position: String,
+    pub confirmed: bool,
+}
+pub async fn read_delivery_reviews(
+    handle: String,
+    pairing_handle: String,
+    after: Option<String>,
+) -> Result<DeliveryReviewPage, BridgeError> {
+    personal_supply::reviews::list(&handle, &pairing_handle, after.as_deref()).await
+}
+pub async fn submit_delivery_position(
+    handle: String,
+    pairing_handle: String,
+    decision: DeliveryPosition,
+) -> Result<DeliveryEvidence, BridgeError> {
+    personal_supply::reviews::submit(&handle, &pairing_handle, decision).await
 }

@@ -375,6 +375,7 @@ pub(crate) enum Purpose {
     Interrupt,
     Settings,
     Statement,
+    Review,
     Order,
     TextCancel,
     Media,
@@ -392,6 +393,7 @@ impl Purpose {
             Self::Interrupt => "supply:interrupt",
             Self::Settings => "supply:settings",
             Self::Statement => "supply:statement",
+            Self::Review => "delivery:review",
             Self::Order => "text:order",
             Self::TextCancel => "text:cancel",
             Self::Media => "media:manage",
@@ -409,6 +411,7 @@ impl Purpose {
             Self::Interrupt => "oi1.",
             Self::Settings => "ow1.",
             Self::Statement => "oh1.",
+            Self::Review => "od1.",
             Self::Order => "ot1.",
             Self::TextCancel => "oz1.",
             Self::Media => "om1.",
@@ -426,6 +429,7 @@ impl Purpose {
             Self::Interrupt => "supply-interrupt",
             Self::Settings => "supply-settings",
             Self::Statement => "supply-statement",
+            Self::Review => "delivery-review",
             Self::Order => "text-order",
             Self::TextCancel => "text-cancel",
             Self::Media => "media",
@@ -730,9 +734,10 @@ pub(super) async fn supply_access(
             .as_ref()
             .filter(|p| p.active && p.reference == reference && p.purpose != Purpose::Job)
             .ok_or_else(changed)?;
-        if required.map_or(p.purpose == Purpose::Statement, |expected| {
-            expected != p.purpose
-        }) {
+        if required.map_or(
+            matches!(p.purpose, Purpose::Statement | Purpose::Review),
+            |expected| expected != p.purpose,
+        ) {
             return Err(failure("ACCOUNT_SCOPE_DENIED"));
         }
         Ok((p.client.clone(), p.header.clone(), p.purpose))

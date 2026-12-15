@@ -75,7 +75,7 @@ pub(crate) async fn read(
             || !matches!(t.category.as_str(), "quality" | "charge" | "delivery")
             || !matches!(
                 t.status.as_str(),
-                "verified" | "needs_review" | "accepted" | "withdrawn"
+                "verified" | "needs_review" | "accepted" | "withdrawn" | "resolved"
             )
             || (matches!(t.status.as_str(), "verified" | "accepted") && t.category != "charge"))
     {

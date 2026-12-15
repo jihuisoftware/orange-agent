@@ -288,7 +288,10 @@
         "SupplyRates",
         "SupplySettings",
         "SupplyStatement",
-        "SupplyWindowUpdate"
+        "SupplyWindowUpdate",
+        "DeliveryReviewPage",
+        "DeliveryEvidence",
+        "DeliveryPosition"
       ],
       "functions": [
         "beginSupplyLogin",
@@ -299,7 +302,9 @@
         "readSupplyRates",
         "readSupplyStatement",
         "updateSupplyFloor",
-        "updateSupplyWindow"
+        "updateSupplyWindow",
+        "readDeliveryReviews",
+        "submitDeliveryPosition"
       ]
     },
     "personal_order": {

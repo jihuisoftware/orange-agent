@@ -8,6 +8,7 @@ import 'local_worker_check.dart';
 import 'personal_identity.dart';
 import 'worker_drain.dart';
 import 'supply_statement_view.dart';
+import 'delivery_dialogue.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -36,6 +37,8 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   JobLogin? _login;
   bool _linked = false;
   SupplyAuthorization _authority = SupplyAuthorization.read;
+  bool get _review => _authority == SupplyAuthorization.review;
+  DeliveryReviewPage? _reviews;
   bool get _statement => _authority == SupplyAuthorization.statement;
   bool get _settings => _authority == SupplyAuthorization.settings;
   bool get _manage => _authority == SupplyAuthorization.manage;
@@ -66,7 +69,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   ({SupplyDevice device, String action})? _intent;
   PersonalIdentity? _bound;
   PersonalIdentity? get visibleIdentity =>
-      _page == null && _history == null ? null : _bound;
+      _page == null && _history == null && _reviews == null ? null : _bound;
 
   void showSupply() {
     if (!_expansion.isExpanded) _expansion.expand();
@@ -114,6 +117,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     _proof.clear();
     _certificate.clear();
     _page = null;
+    _reviews = null;
     _history = null;
     _back.clear();
     _category = 'all';
@@ -121,7 +125,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     _after = null;
     _bound = null;
     _busy = false;
-    _notice = _writing ? '变更结果待核对。请重新登录查看设备状态。' : notice;
+    _notice = _writing
+        ? (_review ? '交付复核提交结果待核对，请重新授权查看。' : '变更结果待核对。请重新登录查看设备状态。')
+        : notice;
     _writing = false;
     if (waiting) return;
     _expiry?.cancel();
@@ -218,6 +224,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         SupplyAuthorization.interrupt => 'desktop-supply-interrupt',
         SupplyAuthorization.settings => 'desktop-supply-settings',
         SupplyAuthorization.statement => 'desktop-supply-statement',
+        SupplyAuthorization.review => 'desktop-delivery-review',
       };
       final prefix =
           '${target.origin}/api/v1/auth/$route?grant=${login.pairingId}&verifier=';
@@ -273,7 +280,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       _expire(seconds);
       _linked = true;
       _busy = false;
-      if (_statement) {
+      if (_review) {
+        await _reviewPage();
+      } else if (_statement) {
         await _statementPage();
       } else {
         await _read(null);
@@ -295,6 +304,182 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         'ACCOUNT_KEY_INACTIVE',
         'JOB_LOGIN_EXPIRED',
       }.contains(error.code);
+
+  Future<void> _reviewPage({
+    bool prev = false,
+    bool next = false,
+    bool poll = false,
+    String? message,
+  }) async {
+    if (!_review || !_linked || !_expanded || _busy) {
+      return;
+    }
+    if ((prev && _back.isEmpty) || (next && _reviews?.next == null)) {
+      return;
+    }
+    final old = _after;
+    final cursor = prev
+        ? _back.last
+        : next
+        ? _reviews!.next
+        : _after;
+    final n = ++_generation;
+    _refresh?.cancel();
+    setState(() {
+      _busy = true;
+      if (!poll) {
+        _reviews = null;
+        _notice = message;
+      }
+    });
+    try {
+      final page = await readDeliveryReviews(
+        handle: widget.handle,
+        pairingHandle: _login!.pairingHandle,
+        after: cursor,
+      ).timeout(const Duration(seconds: 6));
+      if (!_current(n)) {
+        return;
+      }
+      final identity = (userId: page.userId, ownerId: page.ownerId);
+      if ((_bound != null && identity != _bound) ||
+          !canDisplayPersonalRead(
+            widget.otherIdentity,
+            page.userId,
+            page.ownerId,
+          )) {
+        setState(() => _clear(notice: accountConflict));
+        return;
+      }
+      setState(() {
+        if (prev) {
+          _back.removeLast();
+        }
+        if (next) {
+          _back.add(old);
+        }
+        _after = cursor;
+        _bound = identity;
+        _reviews = page;
+        _busy = false;
+      });
+      _armRefresh(n);
+    } catch (e) {
+      if (!_current(n)) {
+        return;
+      }
+      setState(() {
+        if (_denied(e)) {
+          _clear(notice: '交付复核授权失效，请重新登录。');
+          return;
+        }
+        _reviews = null;
+        _back.clear();
+        _after = null;
+        _busy = false;
+        _notice = '交付复核读取失败。旧数据已清除，请刷新核对最新状态。';
+      });
+    }
+  }
+
+  void _armRefresh(int n) {
+    _refresh?.cancel();
+    _refresh = Timer(const Duration(seconds: 8), () {
+      if (_current(n)) {
+        unawaited(_reviewPage(poll: true));
+      }
+    });
+  }
+
+  Future<void> _choosePosition(DeliveryEvidence item, String position) async {
+    if (_busy ||
+        !_linked ||
+        !_review ||
+        _reviews?.items.contains(item) != true) {
+      return;
+    }
+    final n = ++_generation;
+    _refresh?.cancel();
+    final allowed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('确认${deliveryPositions[position]}？'),
+        content: SingleChildScrollView(
+          child: Text(
+            '复核编号 ${item.ticket}\n原费用 ${item.charge} 测试微积分\n'
+            '此决定只能提交一次，无法修改。双方同意后结案，保留异议时继续待处理。不会自动退款或改动结算。',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('返回'),
+          ),
+          FilledButton(
+            key: const ValueKey('review-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认提交决定'),
+          ),
+        ],
+      ),
+    );
+    if (!_current(n) || !_linked || !_review) {
+      return;
+    }
+    if (allowed != true) {
+      _armRefresh(n);
+      return;
+    }
+    final page = _reviews!;
+    if (!canDisplayPersonalRead(
+      widget.otherIdentity,
+      page.userId,
+      page.ownerId,
+    )) {
+      setState(() => _clear(notice: accountConflict));
+      return;
+    }
+    setState(() {
+      _writing = true;
+      _busy = true;
+      _reviews = null;
+      _notice = null;
+    });
+    String notice;
+    try {
+      final ack = await submitDeliveryPosition(
+        handle: widget.handle,
+        pairingHandle: _login!.pairingHandle,
+        decision: DeliveryPosition(
+          ticket: item.ticket,
+          basis: item.basis,
+          position: position,
+          confirmed: true,
+        ),
+      );
+      if (ack.party != item.party || ack.charge != item.charge) {
+        throw StateError('receipt mismatch');
+      }
+      notice = '决定已记录，原测试积分结算保持不变。';
+    } catch (e) {
+      if (!_current(n)) {
+        return;
+      }
+      if (_denied(e)) {
+        setState(() => _clear(notice: '授权已失效，请重新登录核对。'));
+        return;
+      }
+      notice = e is BridgeError && e.code == 'SUPPLY_CHANGE_REFUSED'
+          ? '状态发生变化，提交被拒绝。请核对最新证据。'
+          : '提交结果未确认。不会自动重发，请核对最新记录。';
+    }
+    if (!_current(n)) {
+      return;
+    }
+    _writing = false;
+    _busy = false;
+    await _reviewPage(message: notice);
+  }
 
   Future<void> _statementPage({
     String? category,
@@ -376,7 +561,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   }
 
   Future<void> _read(String? after, {bool periodic = false}) async {
-    if (_statement) return;
+    if (_statement || _review) return;
     if (_busy || !_linked || !_expanded) return;
     final ticket = ++_generation;
     _refresh?.cancel();
@@ -411,6 +596,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         SupplyAuthorization.interrupt => 'supply:interrupt',
         SupplyAuthorization.settings => 'supply:settings',
         SupplyAuthorization.statement => 'supply:statement',
+        SupplyAuthorization.review => 'delivery:review',
       };
       if (page.scope != requiredScope) {
         setState(() => _clear(notice: '授权范围变化，请重新登录。'));
@@ -666,7 +852,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           LocalWorkerCheck(key: ValueKey(widget.handle)),
         if (_endpoint case final endpoint?) ...[
           Text('供给服务 · ${endpoint.origin}'),
-          if (!_statement || _login == null)
+          if ((!_statement && !_review) || _login == null)
             const Text('查看本人已登记的设备。接单通道就绪仅表示调度条件满足，模型、硬件和实际容量仍需单独核验。'),
           if (_login == null) ...[
             if (endpoint.allowLocalDevelopmentCertificate)
@@ -687,6 +873,14 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                       ? null
                       : () => _begin(SupplyAuthorization.read),
                   child: const Text('只读查看设备'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('delivery-login'),
+                  onPressed: _busy
+                      ? null
+                      : () => _begin(SupplyAuthorization.review),
+                  icon: const Icon(Icons.handshake_outlined),
+                  label: const Text('交付复核'),
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('statement-login'),
@@ -722,7 +916,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           ] else if (!_linked) ...[
             SelectableText('配对编号 ${_login!.pairingId}'),
             Text(
-              _statement
+              _review
+                  ? '请核对浏览器配对编号。仅授权查看本人参与的测试订单复核、答复或确认结案。不能查看问答正文或修改结算。'
+                  : _statement
                   ? '请核对浏览器的配对编号。仅授权查看本人收益余额和任务明细，不能修改接单状态、下单或提现。'
                   : _settings
                   ? '请核对浏览器中的编号和用途。此授权可修改接单时段与最低净价。放宽条件后可能接到新任务，仍需逐项确认。'
@@ -742,7 +938,11 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
               enableIMEPersonalizedLearning: false,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                labelText: _statement ? '账单一次性配对码' : '设备一次性配对码',
+                labelText: _review
+                    ? '交付复核一次性配对码'
+                    : _statement
+                    ? '账单一次性配对码'
+                    : '设备一次性配对码',
               ),
             ),
             Wrap(
@@ -753,7 +953,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                       ? null
                       : _confirm,
                   child: Text(
-                    _statement
+                    _review
+                        ? '确认交付复核授权'
+                        : _statement
                         ? '确认账单只读授权'
                         : _settings
                         ? '确认供给设置授权'
@@ -766,10 +968,56 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                 ),
                 TextButton(
                   onPressed: () => setState(() => _clear()),
-                  child: Text(_statement ? '取消账单配对' : '取消设备配对'),
+                  child: Text(
+                    _review
+                        ? '取消复核配对'
+                        : _statement
+                        ? '取消账单配对'
+                        : '取消设备配对',
+                  ),
                 ),
               ],
             ),
+          ] else if (_review) ...[
+            const Text('个人交付复核 · 仅限测试积分'),
+            const Text('查看自己参与的复核。对方看不到你的账户、问答和设备凭据。'),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: _busy ? null : () => _reviewPage(),
+                  child: const Text('刷新复核'),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _clear(notice: '本机复核授权已清空。')),
+                  child: const Text('断开复核授权'),
+                ),
+              ],
+            ),
+            if (_reviews case final reviews?) ...[
+              if (reviews.items.isEmpty) const Text('当前没有需要双方处理的复核记录。'),
+              for (final row in reviews.items)
+                DeliveryDialogue(
+                  evidence: row,
+                  submit: _busy
+                      ? null
+                      : (position) => _choosePosition(row, position),
+                ),
+              Wrap(
+                children: [
+                  if (_back.isNotEmpty)
+                    TextButton(
+                      onPressed: _busy ? null : () => _reviewPage(prev: true),
+                      child: const Text('上一页复核'),
+                    ),
+                  if (reviews.next != null)
+                    TextButton(
+                      onPressed: _busy ? null : () => _reviewPage(next: true),
+                      child: const Text('下一页复核'),
+                    ),
+                ],
+              ),
+            ],
           ] else if (_statement) ...[
             const Text('个人供给账单 · 只读授权'),
             Wrap(

@@ -109,6 +109,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DeliveryDecision dco_decode_box_autoadd_delivery_decision(dynamic raw);
 
   @protected
+  DeliveryPosition dco_decode_box_autoadd_delivery_position(dynamic raw);
+
+  @protected
   ExportObservedFileView dco_decode_box_autoadd_export_observed_file_view(
     dynamic raw,
   );
@@ -266,6 +269,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DeliveryDecision dco_decode_delivery_decision(dynamic raw);
 
   @protected
+  DeliveryEvidence dco_decode_delivery_evidence(dynamic raw);
+
+  @protected
+  DeliveryPosition dco_decode_delivery_position(dynamic raw);
+
+  @protected
+  DeliveryReviewPage dco_decode_delivery_review_page(dynamic raw);
+
+  @protected
   DownloadedAttachment dco_decode_downloaded_attachment(dynamic raw);
 
   @protected
@@ -417,6 +429,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CreationAccessView> dco_decode_list_creation_access_view(dynamic raw);
+
+  @protected
+  List<DeliveryEvidence> dco_decode_list_delivery_evidence(dynamic raw);
 
   @protected
   List<EditingAccessView> dco_decode_list_editing_access_view(dynamic raw);
@@ -1147,6 +1162,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DeliveryPosition sse_decode_box_autoadd_delivery_position(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExportObservedFileView sse_decode_box_autoadd_export_observed_file_view(
     SseDeserializer deserializer,
   );
@@ -1358,6 +1378,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DeliveryDecision sse_decode_delivery_decision(SseDeserializer deserializer);
 
   @protected
+  DeliveryEvidence sse_decode_delivery_evidence(SseDeserializer deserializer);
+
+  @protected
+  DeliveryPosition sse_decode_delivery_position(SseDeserializer deserializer);
+
+  @protected
+  DeliveryReviewPage sse_decode_delivery_review_page(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DownloadedAttachment sse_decode_downloaded_attachment(
     SseDeserializer deserializer,
   );
@@ -1533,6 +1564,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CreationAccessView> sse_decode_list_creation_access_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DeliveryEvidence> sse_decode_list_delivery_evidence(
     SseDeserializer deserializer,
   );
 
@@ -2447,6 +2483,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_delivery_position(
+    DeliveryPosition self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_export_observed_file_view(
     ExportObservedFileView self,
     SseSerializer serializer,
@@ -2717,6 +2759,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_delivery_evidence(
+    DeliveryEvidence self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_delivery_position(
+    DeliveryPosition self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_delivery_review_page(
+    DeliveryReviewPage self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_downloaded_attachment(
     DownloadedAttachment self,
     SseSerializer serializer,
@@ -2956,6 +3016,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_creation_access_view(
     List<CreationAccessView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_delivery_evidence(
+    List<DeliveryEvidence> self,
     SseSerializer serializer,
   );
 
