@@ -11,7 +11,7 @@ from urllib.parse import urlsplit,parse_qs
 from environment import APP,tool_environment
 
 
-def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False,market=False,selection=None,quality=False,repair_after_limit=False):
+def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False,market=False,selection=None,quality=False,repair_after_limit=False,settle_while_away=False):
     env,tools=tool_environment()
     env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",CARGO_PROFILE_DEV_DEBUG="0",
                ORANGE_ORDER_BRIDGE=str(bridge.resolve(strict=True)))
@@ -34,7 +34,11 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
     env.pop("ORANGE_READ_REPLY",None)
     scopes=["text:order","text:order"]
     env.pop('ORANGE_REPAIR_AFTER_LIMIT',None)
+    env.pop('ORANGE_SETTLE_WHILE_AWAY',None)
     assert not repair_after_limit or stream
+    if settle_while_away:
+        assert stream
+        env['ORANGE_SETTLE_WHILE_AWAY']='1'
     if stream:
         assert not cancel_hooks and not read_reply
         env["ORANGE_STREAM_TEXT"]="1"
@@ -153,8 +157,13 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                     assert row=="running|pending|started|t|0|0",row
                     print("PASS two visible prefixes during live execution, no commit and no charge",flush=True)
                     signal("still-running")
-                if stream and take("resumed"):
-                    assert "still-running" in stages and len(grants)==3 and job
+                if stream and take("away" if settle_while_away else "resumed"):
+                    assert "still-running" in stages and len(grants)==(2 if settle_while_away else 3) and job
+                    if settle_while_away:
+                        until=time.monotonic()+5
+                        while sql("SELECT count(*) FROM personal_job_grants WHERE NOT revoked")!="0":
+                            assert time.monotonic()<until, "preview still authorized"
+                            time.sleep(.04)
                     facts=on_delivery(job,maximum)
                     signal("settled",dict(job=job,charge=facts["charged"],commit=facts["commit"],digest=facts["reply_sha256"]))
                 if cancel_hooks:
@@ -193,13 +202,21 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                 assert 'VERIFIED two offers and fresh consent after delisting' in text
             if stream:
                 expected=["confirmation","no-upload","terms","confirmation","still-running","confirmation","settled"]
+                if settle_while_away:
+                    expected[-2:]=["settled","confirmation"]
                 if repair_after_limit:
                     expected.append("confirmation")
                     assert "STREAM_MANUAL staleCleared=true pairedAgain=true" in text
                 assert "VERIFIED live prefixes before commit, reconnected original, final digest and revocation" in text
-                sizes,=re.findall(r"LIVE_PREFIX_BYTES (\d+) (\d+) (\d+) (\d+)",text)
-                sizes=list(map(int,sizes))
-                assert 0<sizes[0]<sizes[1]<=sizes[2]<=sizes[3]==facts["reply_bytes"] and sizes[1]<sizes[3]
+                if settle_while_away:
+                    sizes,=re.findall(r"LIVE_OFFLINE_BYTES (\d+) (\d+) (\d+)",text)
+                    sizes=list(map(int,sizes))
+                    assert 0<sizes[0]<sizes[1]<sizes[2]==facts["reply_bytes"]
+                    facts["settled_before_repair"]=True
+                else:
+                    sizes,=re.findall(r"LIVE_PREFIX_BYTES (\d+) (\d+) (\d+) (\d+)",text)
+                    sizes=list(map(int,sizes))
+                    assert 0<sizes[0]<sizes[1]<=sizes[2]<=sizes[3]==facts["reply_bytes"] and sizes[1]<sizes[3]
                 facts.update(visible_bytes=sizes,precommit_charges=0,precommit_commits=0,reconnected=True)
             if cancel_hooks:
                 expected=["confirmation","no-upload","terms","confirmation","confirm-allowed","released","session-ended","confirmation"]

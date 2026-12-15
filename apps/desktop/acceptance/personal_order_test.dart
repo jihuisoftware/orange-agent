@@ -312,11 +312,22 @@ void main() {
         await waitFor(key('order-ca'));
         expect(provisional, findsNothing);
         expect(committed, findsNothing);
+        final offline = Platform.environment['ORANGE_SETTLE_WHILE_AWAY'] == '1';
+        if (offline) {
+          File('${tmp.path}/away').createSync();
+          await file('settled');
+          expect(provisional, findsNothing);
+          expect(committed, findsNothing);
+          expect(key('order-ca'), findsOneWidget);
+        }
         await signedIn(stream: true);
-        await waitFor(provisional);
-        final resumed = t.widget<SelectableText>(provisional).data!;
-        expect(resumed.startsWith(second), isTrue);
-        File('${tmp.path}/resumed').createSync();
+        String? resumed;
+        if (!offline) {
+          await waitFor(provisional);
+          resumed = t.widget<SelectableText>(provisional).data!;
+          expect(resumed.startsWith(second), isTrue);
+          File('${tmp.path}/resumed').createSync();
+        }
         if (Platform.environment['ORANGE_REPAIR_AFTER_LIMIT'] == '1') {
           await waitFor(find.textContaining('已停止自动核对'));
           expect(readStatus(), contains('commit-busy-exhausted'));
@@ -334,7 +345,7 @@ void main() {
         );
         final answer = t.widget<SelectableText>(committed).data!;
         expect(
-          answer.startsWith(resumed) && answer.length > second.length,
+          answer.startsWith(resumed ?? second) && answer.length > second.length,
           isTrue,
         );
         expect(provisional, findsNothing);
@@ -349,7 +360,9 @@ void main() {
         expect(digest, delivered['digest']);
         expect(find.text('提交编号 ${delivered["commit"]}'), findsOneWidget);
         debugPrint(
-          'LIVE_PREFIX_BYTES ${utf8.encode(first).length} ${utf8.encode(second).length} ${utf8.encode(resumed).length} ${utf8.encode(answer).length}',
+          resumed == null
+              ? 'LIVE_OFFLINE_BYTES ${utf8.encode(first).length} ${utf8.encode(second).length} ${utf8.encode(answer).length}'
+              : 'LIVE_PREFIX_BYTES ${utf8.encode(first).length} ${utf8.encode(second).length} ${utf8.encode(resumed).length} ${utf8.encode(answer).length}',
         );
         File('${tmp.path}/withdraw').createSync();
         await file('revoked');
