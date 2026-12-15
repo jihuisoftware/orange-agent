@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -28,13 +29,22 @@ def git(*args):
 
 
 def build(tree,epoch):
+    # Cargo includes the absolute source IDs of out-of-tree path dependencies
+    # in crate hashes before rustc sees --remap-path-prefix. Keep the vendored
+    # runtime inside the release workspace root, with its own workspace intact.
+    manifest=tree/MANIFEST
+    source=manifest.read_text()
+    assert source.count('"../../')==3 and source.count('[workspace]')==1
+    (tree/'Cargo.toml').write_text(source.replace('"../../','"').replace(
+        '[workspace]','[workspace]\nexclude = ["vendor"]'))
+    shutil.copyfile(manifest.with_name('Cargo.lock'),tree/'Cargo.lock')
     rustup=shutil.which('rustup') or '/opt/homebrew/opt/rustup/bin/rustup'
     cargo=Path(subprocess.check_output([rustup,'which','--toolchain','1.98.1','cargo'],text=True).strip())
     env=dict(os.environ,PATH=str(cargo.parent)+':'+os.environ['PATH'],CARGO_NET_OFFLINE='true',
              CARGO_TARGET_DIR=str(tree/'target'),CARGO_BUILD_JOBS='2',CARGO_INCREMENTAL='0',SOURCE_DATE_EPOCH=epoch,
              RUSTFLAGS=f'--remap-path-prefix={tree}=/orange-project',CFLAGS=f'-ffile-prefix-map={tree}=/orange-project',
              CXXFLAGS=f'-ffile-prefix-map={tree}=/orange-project',ZERO_AR_DATE='1',TZ='UTC')
-    subprocess.run([cargo,'build','--manifest-path',MANIFEST,'--locked','--offline','--release',
+    subprocess.run([cargo,'build','--manifest-path','Cargo.toml','--locked','--offline','--release',
                     '--target','aarch64-apple-darwin'],env=env,cwd=tree,check=True,timeout=1200)
     exe=tree/'target/aarch64-apple-darwin/release/orange-project'
     subprocess.run(['codesign','--verify','--strict',exe],check=True)
@@ -97,10 +107,15 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--node-package',required=True,type=Path)
     parser.add_argument('--out',required=True,type=Path)
+    parser.add_argument('--source',help='Full source commit when only this packaging recipe changed')
     args=parser.parse_args()
     if not __debug__ or git('status','--porcelain'):raise RuntimeError('Clean source and assertions required')
     os.umask(0o077)
-    rev=git('rev-parse','HEAD').decode().strip()
+    packaging=git('rev-parse','HEAD').decode().strip()
+    rev=args.source if args.source is not None else packaging
+    assert re.fullmatch('[0-9a-f]{40}',rev)
+    assert git('merge-base',rev,packaging).decode().strip()==rev
+    assert set(git('diff','--no-renames','--name-only',rev,packaging).splitlines()) <= {b'scripts/package-project-runner.py'}
     epoch=git('show','-s','--format=%ct',rev).decode().strip()
     runtime=json.loads(git('show',rev+':config/runtime.lock.json'))['vendor_directory']
     subprocess.run(['python3.12','-B',ROOT/'scripts/import-runtime.py','--verify'],check=True,cwd=ROOT)
@@ -124,7 +139,8 @@ def main():
             if i==1:
                 expected=sha(binary),sha(output.read_bytes())
             else:
-                assert expected==(sha(binary),sha(output.read_bytes()))
+                actual=sha(binary),sha(output.read_bytes())
+                assert expected==actual,(expected,actual)
         with tarfile.open(output) as tar:
             tar.extractall(temp,filter='data')
         kit=temp/'Orange-Project'
@@ -134,7 +150,7 @@ def main():
         path=args.out/('orange-project-macos-arm64-'+expected[1][:16]+'.tar.gz')
         if not path.exists():os.link(output,path)
         assert not path.is_symlink() and sha(path.read_bytes())==expected[1]
-        print(json.dumps(dict(source=rev,binary=expected[0],sha256=expected[1],archive=path.name,
+        print(json.dumps(dict(source=rev,packaging=packaging,binary=expected[0],sha256=expected[1],archive=path.name,
              rust_dependencies=count,clean_builds=2,backend=BACKEND,bytes=path.stat().st_size)))
 
 
