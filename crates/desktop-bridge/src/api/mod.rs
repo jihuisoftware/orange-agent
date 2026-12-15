@@ -32,6 +32,7 @@ pub mod owned_node;
 pub mod workflows;
 
 pub mod chat;
+pub mod collaboration;
 pub mod goals;
 
 pub mod checks;

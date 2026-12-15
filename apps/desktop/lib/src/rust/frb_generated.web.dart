@@ -9,6 +9,7 @@
 import 'api/account.dart';
 import 'api/chat.dart';
 import 'api/checks.dart';
+import 'api/collaboration.dart';
 import 'api/gateway.dart';
 import 'api/goals.dart';
 import 'api/host.dart';
@@ -55,6 +56,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ActivityRefund dco_decode_activity_refund(dynamic raw);
+
+  @protected
+  AgentAssignment dco_decode_agent_assignment(dynamic raw);
+
+  @protected
+  AgentProgress dco_decode_agent_progress(dynamic raw);
 
   @protected
   AgentRunView dco_decode_agent_run_view(dynamic raw);
@@ -130,6 +137,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemorySelection dco_decode_box_autoadd_memory_selection(dynamic raw);
+
+  @protected
+  MissionPlan dco_decode_box_autoadd_mission_plan(dynamic raw);
 
   @protected
   OrderDraft dco_decode_box_autoadd_order_draft(dynamic raw);
@@ -368,6 +378,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ActivityChange> dco_decode_list_activity_change(dynamic raw);
 
   @protected
+  List<AgentAssignment> dco_decode_list_agent_assignment(dynamic raw);
+
+  @protected
+  List<AgentProgress> dco_decode_list_agent_progress(dynamic raw);
+
+  @protected
   List<AttachmentInfo> dco_decode_list_attachment_info(dynamic raw);
 
   @protected
@@ -430,6 +446,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MemorySummary> dco_decode_list_memory_summary(dynamic raw);
+
+  @protected
+  List<MissionSummary> dco_decode_list_mission_summary(dynamic raw);
 
   @protected
   List<OrderBudget> dco_decode_list_order_budget(dynamic raw);
@@ -622,6 +641,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MeteredBill dco_decode_metered_bill(dynamic raw);
+
+  @protected
+  Mission dco_decode_mission(dynamic raw);
+
+  @protected
+  MissionPlan dco_decode_mission_plan(dynamic raw);
+
+  @protected
+  MissionSummary dco_decode_mission_summary(dynamic raw);
 
   @protected
   ModelCacheView dco_decode_model_cache_view(dynamic raw);
@@ -1015,6 +1043,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ActivityRefund sse_decode_activity_refund(SseDeserializer deserializer);
 
   @protected
+  AgentAssignment sse_decode_agent_assignment(SseDeserializer deserializer);
+
+  @protected
+  AgentProgress sse_decode_agent_progress(SseDeserializer deserializer);
+
+  @protected
   AgentRunView sse_decode_agent_run_view(SseDeserializer deserializer);
 
   @protected
@@ -1116,6 +1150,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemorySelection sse_decode_box_autoadd_memory_selection(
     SseDeserializer deserializer,
   );
+
+  @protected
+  MissionPlan sse_decode_box_autoadd_mission_plan(SseDeserializer deserializer);
 
   @protected
   OrderDraft sse_decode_box_autoadd_order_draft(SseDeserializer deserializer);
@@ -1406,6 +1443,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<AgentAssignment> sse_decode_list_agent_assignment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<AgentProgress> sse_decode_list_agent_progress(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<AttachmentInfo> sse_decode_list_attachment_info(
     SseDeserializer deserializer,
   );
@@ -1496,6 +1543,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MemorySummary> sse_decode_list_memory_summary(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<MissionSummary> sse_decode_list_mission_summary(
     SseDeserializer deserializer,
   );
 
@@ -1736,6 +1788,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MeteredBill sse_decode_metered_bill(SseDeserializer deserializer);
+
+  @protected
+  Mission sse_decode_mission(SseDeserializer deserializer);
+
+  @protected
+  MissionPlan sse_decode_mission_plan(SseDeserializer deserializer);
+
+  @protected
+  MissionSummary sse_decode_mission_summary(SseDeserializer deserializer);
 
   @protected
   ModelCacheView sse_decode_model_cache_view(SseDeserializer deserializer);
@@ -2210,6 +2271,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_agent_assignment(
+    AgentAssignment self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_agent_progress(AgentProgress self, SseSerializer serializer);
+
+  @protected
   void sse_encode_agent_run_view(AgentRunView self, SseSerializer serializer);
 
   @protected
@@ -2341,6 +2411,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_memory_selection(
     MemorySelection self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_mission_plan(
+    MissionPlan self,
     SseSerializer serializer,
   );
 
@@ -2717,6 +2793,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_agent_assignment(
+    List<AgentAssignment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_agent_progress(
+    List<AgentProgress> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_attachment_info(
     List<AttachmentInfo> self,
     SseSerializer serializer,
@@ -2833,6 +2921,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_memory_summary(
     List<MemorySummary> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_mission_summary(
+    List<MissionSummary> self,
     SseSerializer serializer,
   );
 
@@ -3168,6 +3262,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_metered_bill(MeteredBill self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mission(Mission self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mission_plan(MissionPlan self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_mission_summary(
+    MissionSummary self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_model_cache_view(

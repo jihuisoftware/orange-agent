@@ -43,6 +43,8 @@ def exercise(root, args, loopback=None):
             env['ORANGE_TEST_LISTENER'] = str(loopback)
     if args.studio:
         stages = ['studio-create', 'studio-resume', 'studio-ui']
+    if args.missions:
+        stages = ['mission-create','mission-run','mission-review']
     if args.goal_restart:
         stages = ['create', 'resume', 'verify']
     for stage in stages:
@@ -155,10 +157,13 @@ def main():
     parser.add_argument('--memory', action='store_true', help='Check personal memory recall across process restarts')
     parser.add_argument('--gateway', action='store_true', help='Verify explicit routes on the isolated 0.5B service')
     parser.add_argument('--studio', action='store_true', help='Exercise saved projects across three independent desktop processes')
+    parser.add_argument('--missions', action='store_true', help='Exercise approved agent graphs through three desktop processes')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.missions and (args.pair or args.memory or args.project_runner or args.workspace_checks or args.gateway or args.goal_restart or args.studio):
+        parser.error('Mission checks require a dedicated local model fixture')
     if args.coding and not args.project_runner:
         parser.error('Coding requires --project-runner')
     if args.memory and (args.gateway or args.studio or args.goal_restart or args.pair or args.project_runner or args.workspace_checks):

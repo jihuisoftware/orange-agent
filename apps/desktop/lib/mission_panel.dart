@@ -1,0 +1,534 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'mission_driver.dart';
+import 'mission_editor.dart';
+import 'src/rust/api/collaboration.dart';
+
+String phaseLabel(String state) => switch (state) {
+  'draft' => '待批准',
+  'active' => '已启用',
+  'paused' => '已暂停',
+  'review' => '待验收',
+  'accepted' => '已验收',
+  'uncertain' => '结果未确认',
+  'failed' => '未通过',
+  'cancelled' => '已取消',
+  'expired' => '已到期',
+  'waiting' => '等待上游',
+  'ready' => '可执行',
+  'repair' => '待纠正',
+  'passed' => '检查通过',
+  'blocked' => '上游未通过',
+  _ => '需要核对',
+};
+String _issue(String? code) => switch (code) {
+  'missing' => '缺少必含文字',
+  'forbidden' => '出现禁用文字',
+  'quotation' => '没有完整保留指定的上游文本',
+  'budget' => '剩余额度不足',
+  'context' => '上文过长，请另建计划并减少依赖或单步输出。',
+  'unconfirmed' => '本次预留按上限计入。不会自动重试。',
+  _ => '',
+};
+String _time(String s) =>
+    DateTime.fromMillisecondsSinceEpoch(int.parse(s) * 1000)
+        .toString()
+        .split('.')
+        .first;
+
+class MissionPanel extends StatefulWidget {
+  const MissionPanel({
+    super.key,
+    required this.driver,
+    required this.close,
+    this.objective = '',
+    this.requiredText = '',
+    this.instructions = const [],
+    this.toWorkspaceDraft,
+  });
+  final MissionDriver driver;
+  final VoidCallback close;
+  final String objective, requiredText;
+  final List<String> instructions;
+  final bool Function(String)? toWorkspaceDraft;
+  @override
+  State<MissionPanel> createState() => _PanelState();
+}
+
+class _PanelState extends State<MissionPanel> {
+  MissionDriver get driver => widget.driver;
+  String get handle => driver.handle;
+  Mission? selected;
+  MissionPlan? copy;
+  late bool editing = widget.instructions.isNotEmpty;
+  bool working = false;
+  String? note, confirmation;
+  int epoch = 0;
+  final top = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    driver.addListener(changed);
+    unawaited(driver.refresh());
+  }
+
+  @override
+  void dispose() {
+    ++epoch;
+    driver.removeListener(changed);
+    super.dispose();
+  }
+
+  void changed() {
+    if (!mounted) return;
+    if (!driver.foreground) {
+      epoch++;
+      selected = null;
+      editing = false;
+      working = false;
+      note = null;
+      copy = null;
+      confirmation = null;
+    } else if (driver.update case final m?) {
+      if (m.id == selected?.id) {
+        selected = m;
+        confirmation = null;
+        note = null;
+      }
+    }
+    setState(() {});
+  }
+
+  void scrollTop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final anchor = top.currentContext;
+      if (mounted && anchor != null) {
+        Scrollable.ensureVisible(anchor, alignment: 0.05);
+      }
+    });
+  }
+
+  bool current(int n) => mounted && driver.foreground && epoch == n;
+  void index() {
+    setState(() {
+      ++epoch;
+      working = false;
+      editing = false;
+      selected = null;
+      note = null;
+      confirmation = null;
+      copy = null;
+    });
+    unawaited(driver.refresh());
+    scrollTop();
+  }
+
+  Future<void> action(Future<Mission> Function() operation) async {
+    if (working || !driver.foreground) return;
+    final n = ++epoch;
+    final id = selected?.id;
+    setState(() {
+      working = true;
+      note = null;
+      confirmation = null;
+    });
+    try {
+      final fresh = await operation();
+      if (!current(n)) return;
+      setState(() {
+        selected = fresh;
+        editing = false;
+        copy = null;
+      });
+    } catch (e) {
+      if (!current(n)) return;
+      setState(() => note = missionMessage(e));
+      if (id != null && !editing) {
+        try {
+          final latest = await loadMission(handle: handle, id: id);
+          if (current(n)) setState(() => selected = latest);
+        } catch (_) {
+          if (current(n)) setState(() => selected = null);
+        }
+      }
+    } finally {
+      if (current(n)) {
+        setState(() => working = false);
+        unawaited(driver.refresh());
+        scrollTop();
+      }
+    }
+  }
+
+  void command(Mission m, String verb) => unawaited(
+    action(
+      () => controlMission(
+        handle: handle,
+        id: m.id,
+        revision: m.revision,
+        action: verb,
+      ),
+    ),
+  );
+  Future<void> remove(Mission m) async {
+    if (working) return;
+    final n = ++epoch;
+    setState(() {
+      working = true;
+      confirmation = null;
+    });
+    try {
+      await deleteMission(handle: handle, id: m.id, revision: m.revision);
+      if (current(n)) index();
+    } catch (e) {
+      if (current(n)) {
+        setState(() {
+          working = false;
+          note = missionMessage(e);
+        });
+      }
+    }
+  }
+
+  Widget confirm(String key, String button, String prompt, VoidCallback fn) {
+    if (confirmation != key) {
+      return TextButton(
+        onPressed: working || driver.busy
+            ? null
+            : () => setState(() => confirmation = key),
+        child: Text(button),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(prompt),
+        Wrap(
+          spacing: 8,
+          children: [
+            FilledButton.tonal(
+              onPressed: driver.busy || working ? null : fn,
+              child: Text('确认$button'),
+            ),
+            TextButton(
+              onPressed: () => setState(() => confirmation = null),
+              child: const Text('返回'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = selected;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          key: top,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '多 Agent 协作',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                if (!editing)
+                  TextButton.icon(
+                    onPressed: working
+                        ? null
+                        : m == null
+                        ? widget.close
+                        : index,
+                    icon: const Icon(Icons.arrow_back_rounded),
+                    label: Text(m == null ? '返回文本目标' : '全部协作目标'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (note != null || driver.error != null)
+              Text(note ?? driver.error!),
+            if (working || driver.busy) const LinearProgressIndicator(),
+            if (editing)
+              MissionEditor(
+                objective: widget.objective,
+                requiredText: widget.requiredText,
+                instructions: widget.instructions,
+                source: copy,
+                cancel: index,
+                save: (plan) =>
+                    action(() => createMission(handle: handle, plan: plan)),
+              )
+            else if (m == null)
+              ...listing()
+            else
+              ...details(m),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Iterable<Widget> listing() sync* {
+    yield const Text(
+      '规划、起草、复核和定稿分别使用独立上下文。输出保存在本机，未单独加密。协作目标只调用同一个本机通用模型，不读取目录、记忆或设备。',
+    );
+    yield Wrap(
+      spacing: 10,
+      children: [
+        FilledButton.icon(
+          onPressed: working
+              ? null
+              : () => setState(() {
+                  editing = true;
+                  copy = null;
+                  note = null;
+                }),
+          icon: const Icon(Icons.add),
+          label: const Text('新建协作目标'),
+        ),
+        TextButton(
+          onPressed: driver.busy ? null : () => driver.refresh(retry: true),
+          child: const Text('刷新目标'),
+        ),
+      ],
+    );
+    if (driver.rows.isEmpty) yield const Text('还没有保存的协作目标。');
+    for (final row in driver.rows) {
+      final running = driver.running == row.id;
+      yield const Divider();
+      yield InkWell(
+        key: ValueKey('mission-row-${row.id}'),
+        onTap: working
+            ? null
+            : () => action(() => loadMission(handle: handle, id: row.id)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              Icon(
+                running
+                    ? Icons.hourglass_top
+                    : row.state == 'accepted'
+                    ? Icons.task_alt_outlined
+                    : Icons.account_tree_outlined,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      row.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text(
+                      '${running ? "执行中" : phaseLabel(row.state)} · ${row.completed}/${row.total} 步 · ${row.automatic ? "自动" : "手动"}',
+                    ),
+                    if (row.state == 'active' && row.automatic)
+                      Text('最早开始 ${_time(row.startUnix)}'),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
+        ),
+      );
+    }
+  }
+
+  Iterable<Widget> details(Mission m) sync* {
+    final p = m.plan;
+    final running = driver.running == m.id;
+    final locked = driver.busy || working;
+    final passed = m.progress.where((e) => e.state == 'passed').length;
+    final due =
+        DateTime.now().millisecondsSinceEpoch >= int.parse(m.startUnix) * 1000;
+    yield Text(p.objective, style: Theme.of(context).textTheme.titleMedium);
+    yield const SizedBox(height: 10);
+    yield LinearProgressIndicator(value: passed / m.progress.length);
+    yield Text(
+      '${running ? "正在执行" : phaseLabel(m.state)} · $passed/${p.assignments.length} 步 · 已用或预留 ${m.spent}/${p.budget} 输出 tokens',
+    );
+    yield Text('${m.modelLabel} · ${p.automatic ? "自动执行" : "手动逐步执行"}');
+    if (m.state == 'draft') {
+      yield Text(
+        '批准后等待 ${p.delaySeconds} 秒，执行窗口 ${p.windowSeconds ~/ 3600} 小时。请核对下方每步的指令、依赖和检查规则。',
+      );
+    } else {
+      yield Text('开始 ${_time(m.startUnix)} · 截止 ${_time(m.expiresUnix)}');
+    }
+    if (p.automatic) {
+      yield const Text(
+        '仅在应用处于前台时自动启动下一步。切换页面不会暂停。退出后未开始的步骤可在批准期限内继续，结果不明时须手动核对。',
+      );
+    }
+    if (running) {
+      yield TextButton(
+        onPressed: driver.pausing(m.id)
+            ? null
+            : () => driver.pauseAfterStep(m.id),
+        child: Text(driver.pausing(m.id) ? '本步结束后暂停' : '本步结束后暂停执行'),
+      );
+    } else if (m.state == 'active') {
+      yield Wrap(
+        spacing: 8,
+        children: [
+          if (!p.automatic)
+            FilledButton(
+              onPressed: locked || !due
+                  ? null
+                  : () => driver.advance(m.id, m.revision, automatic: false),
+              child: const Text('执行下一步'),
+            ),
+          OutlinedButton(
+            onPressed: locked ? null : () => command(m, 'pause'),
+            child: const Text('暂停目标'),
+          ),
+          TextButton(
+            onPressed: locked ? null : () => driver.refresh(retry: true),
+            child: const Text('刷新目标'),
+          ),
+        ],
+      );
+    } else if (m.state == 'paused') {
+      yield FilledButton(
+        onPressed: locked ? null : () => command(m, 'resume'),
+        child: const Text('继续目标'),
+      );
+    }
+    for (final (i, a) in p.assignments.indexed) {
+      final status = m.progress[i];
+      yield const Divider(height: 26);
+      yield Text(
+        '${i + 1}. ${roles[a.role]} · ${a.slot} · ${phaseLabel(status.state)}',
+        style: Theme.of(context).textTheme.titleMedium,
+      );
+      yield Text(a.instruction);
+      yield Text(
+        '${a.inputs.isEmpty ? "独立处理" : "读取 ${a.inputs.join("、")}"} · 最多 ${a.limit} tokens${a.repairOnce ? " · 可自动纠正一次" : ""}',
+        style: Theme.of(context).textTheme.bodySmall,
+      );
+      if (a.requiredText.isNotEmpty) yield Text('必含「${a.requiredText}」');
+      if (a.forbiddenText.isNotEmpty) yield Text('禁用「${a.forbiddenText}」');
+      if (a.quoteInput != null) yield Text('完整保留 ${a.quoteInput} 的原文');
+      if (status.issue != null) {
+        yield Text(
+          _issue(status.issue),
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        );
+      }
+      if (status.output case final value?) {
+        yield Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: SelectableText(value, key: ValueKey('mission-output-$i')),
+        );
+      }
+      if (status.attempts > 0) {
+        yield Text(
+          '已发起 ${status.attempts} 次 · ${status.spent} tokens${status.estimated || status.state == "uncertain" ? "（含按上限预留）" : ""}',
+          style: Theme.of(context).textTheme.bodySmall,
+        );
+      }
+      if (['failed', 'uncertain'].contains(status.state) &&
+          ['active', 'paused', 'failed', 'uncertain'].contains(m.state) &&
+          (m.state != 'uncertain' || status.state == 'uncertain') &&
+          status.issue != 'context' &&
+          status.issue != 'budget') {
+        yield confirm(
+          'retry-$i',
+          '重试第 ${i + 1} 步',
+          '将再次调用本机模型。原先未确认的额度不会退回。自动目标会继续调度。',
+          () => unawaited(
+            action(
+              () => retryMissionAssignment(
+                handle: handle,
+                id: m.id,
+                revision: m.revision,
+                slot: a.slot,
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    yield const Divider();
+    if (m.state == 'draft') {
+      yield SelectableText(
+        '计划摘要\n${m.approval}',
+        style: Theme.of(context).textTheme.bodySmall,
+      );
+      yield FilledButton(
+        onPressed: locked
+            ? null
+            : () => action(
+                () => approveMission(
+                  handle: handle,
+                  id: m.id,
+                  revision: m.revision,
+                  approval: m.approval,
+                ),
+              ),
+        child: Text(p.automatic ? '批准计划并启用自动执行' : '批准计划，手动逐步执行'),
+      );
+    } else if (m.state == 'review') {
+      yield const Text('所有文字检查已通过。仍请核对事实和最终产出，检查规则不能保证内容正确。');
+      yield FilledButton(
+        onPressed: locked ? null : () => command(m, 'accept'),
+        child: const Text('验收最终产出'),
+      );
+    } else if (m.state == 'accepted' && widget.toWorkspaceDraft != null) {
+      yield OutlinedButton(
+        onPressed: () {
+          if (!widget.toWorkspaceDraft!(m.progress.last.output!)) {
+            setState(() => note = '任务页有未处理内容，未覆盖原有草稿。');
+          }
+        },
+        child: const Text('复制到工作区任务草稿'),
+      );
+    }
+    if (['active', 'paused', 'uncertain', 'failed'].contains(m.state)) {
+      yield confirm(
+        'stop',
+        '取消目标',
+        '后续步骤将停止，已保存记录仍保留。',
+        () => command(m, 'cancel'),
+      );
+    }
+    yield Wrap(
+      spacing: 8,
+      children: [
+        OutlinedButton(
+          onPressed: locked
+              ? null
+              : () => setState(() {
+                  copy = p;
+                  editing = true;
+                  note = null;
+                  confirmation = null;
+                  scrollTop();
+                }),
+          child: const Text('复制为新计划'),
+        ),
+        if (m.state != 'active')
+          confirm(
+            'remove',
+            '删除协作目标',
+            '所有已保存的指令、进度及产出会从本机移除。',
+            () => unawaited(remove(m)),
+          ),
+      ],
+    );
+  }
+}

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
 import 'chat_panel.dart';
 import 'studio_panel.dart';
 import 'text_goal_panel.dart';
+import 'mission_driver.dart';
 import 'goal_journal.dart';
 import 'workspace_checks_panel.dart';
 import 'project_report_panel.dart';
@@ -60,7 +63,15 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   ModelController? models;
   final diagnostics = PersonalDiagnostics();
 
-  void recordModelState() => diagnostics.observe(models?.view);
+  late final MissionDriver missions;
+  bool _wasReady = false;
+  void recordModelState() {
+    diagnostics.observe(models?.view);
+    final ready = models?.view?.phase == 'ready';
+    if (ready && !_wasReady) unawaited(missions.refresh(retry: true));
+    _wasReady = ready;
+  }
+
   final taskPanel = GlobalKey<AgentPanelState>();
   final memoryPanel = GlobalKey<MemoryPanelState>();
   final deviceEntry = GlobalKey();
@@ -73,6 +84,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   @override
   void initState() {
     super.initState();
+    missions = MissionDriver(widget.host.handle)..start();
     if (widget.manageService) {
       models = ModelController(
         widget.host.handle,
@@ -102,6 +114,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
 
   @override
   void dispose() {
+    missions.dispose();
     models?.removeListener(recordModelState);
     models?.dispose();
     controller.dispose();
@@ -309,6 +322,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         child: SectionTarget(
           PersonalSection.goal,
           child: TextGoalPanel(
+            missions: missions,
             toWorkspaceDraft: (text) {
               if (taskPanel.currentState?.stageReviewedText(text) != true) {
                 return false;

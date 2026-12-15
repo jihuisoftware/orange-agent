@@ -504,6 +504,25 @@
         "cancelLocalChat"
       ]
     },
+    "collaboration": {
+      "classes": [
+        "AgentAssignment",
+        "MissionPlan",
+        "AgentProgress",
+        "Mission",
+        "MissionSummary"
+      ],
+      "functions": [
+        "createMission",
+        "listMissions",
+        "loadMission",
+        "approveMission",
+        "advanceMission",
+        "controlMission",
+        "retryMissionAssignment",
+        "deleteMission"
+      ]
+    },
     "goals": {
       "classes": [
         "GoalCheckpoint",

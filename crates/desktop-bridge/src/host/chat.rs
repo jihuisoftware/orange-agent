@@ -15,6 +15,7 @@ fn request(
     question: String,
     context: u32,
     output_limit: u32,
+    system: Option<&str>,
 ) -> Result<GenerateRequest, BridgeError> {
     if history.len() > 16
         || !history.len().is_multiple_of(2)
@@ -26,7 +27,7 @@ fn request(
         return Err(failure("CHAT_INVALID"));
     }
     let mut messages = vec![Message::plain(Role::System,
-        "Answer the user directly. Use the previous conversation when relevant. You have no tools or file access.".into())];
+        system.unwrap_or("Answer the user directly. Use the previous conversation when relevant. You have no tools or file access.").into())];
     for (i, content) in history.into_iter().enumerate() {
         messages.push(Message::plain(
             if i % 2 == 0 {
@@ -77,6 +78,10 @@ pub(crate) async fn answer(
 
 pub(super) enum Delivery {
     Final,
+    Agent {
+        system: String,
+        limit: u32,
+    },
     Routed {
         protocol: String,
         limit: u32,
@@ -180,6 +185,38 @@ pub(super) async fn perform_report(
     .await
 }
 
+// Called inside the existing serialized host operation. Do not replace an
+// outstanding chat reservation or expose collaboration output as a live chat.
+pub(super) fn agent(
+    host: &super::Host,
+    rt: &tokio::runtime::Runtime,
+    signals: &std::sync::Mutex<crate::actor::Signals>,
+    id: String,
+    question: String,
+    system: String,
+    limit: u32,
+) -> Result<TextReceipt, BridgeError> {
+    let model = local_txt::model(host)?.view.model_id.clone();
+    let (tx, mut rx) = watch::channel(false);
+    {
+        let mut s = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+        if s.chat.as_ref().is_some_and(|(_, stop)| !*stop.borrow()) {
+            return Err(failure("MISSION_BUSY"));
+        }
+        s.chat = Some((id.clone(), tx));
+    }
+    let response = Invocation {
+        id,
+        model,
+        history: vec![],
+        question,
+        delivery: Delivery::Agent { system, limit },
+    }
+    .run(host, rt, signals, &mut rx);
+    signals.lock().map_err(|_| failure("HOST_INTERNAL"))?.chat = None;
+    response
+}
+
 struct Invocation {
     id: String,
     model: String,
@@ -211,6 +248,7 @@ impl Invocation {
             | Delivery::Saved {
                 protocol, limit, ..
             } => (protocol.as_str(), *limit),
+            Delivery::Agent { limit, .. } => (gateway::CHAT, *limit),
             _ => (gateway::CHAT, 256),
         };
         gateway::budget(limit)?;
@@ -227,11 +265,15 @@ impl Invocation {
             question,
             connection.view.context_tokens,
             limit,
+            match &delivery {
+                Delivery::Agent { system, .. } => Some(system.as_str()),
+                _ => None,
+            },
         )?;
         let grant = match &delivery {
             Delivery::Saved { grant: g, .. } => g.as_ref(),
             Delivery::Attachment(g) => Some(g),
-            Delivery::Final | Delivery::Routed { .. } => None,
+            Delivery::Final | Delivery::Routed { .. } | Delivery::Agent { .. } => None,
         };
         let revoked = || grant.is_some_and(|g| g.is_revoked());
         if *stop.borrow() || revoked() {
@@ -330,6 +372,7 @@ mod tests {
             q.into(),
             4096,
             256,
+            None,
         )
     }
     #[test]

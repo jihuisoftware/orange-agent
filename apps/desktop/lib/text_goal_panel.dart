@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'chat_gateway.dart';
 import 'text_goal.dart';
 import 'goal_journal.dart';
+import 'mission_driver.dart';
+import 'mission_panel.dart';
 import 'src/rust/api/goals.dart' show GoalSummary;
 
 class TextGoalPanel extends StatefulWidget {
@@ -10,11 +12,13 @@ class TextGoalPanel extends StatefulWidget {
     super.key,
     required this.gateway,
     this.journal,
+    this.missions,
     this.toWorkspaceDraft,
   });
   final GoalJournal? journal;
   final bool Function(String)? toWorkspaceDraft;
   final ChatGateway gateway;
+  final MissionDriver? missions;
   @override
   State<TextGoalPanel> createState() => _TextGoalPanelState();
 }
@@ -28,6 +32,22 @@ class _TextGoalPanelState extends State<TextGoalPanel>
   late bool save = widget.journal != null;
   int epoch = 0;
   bool listing = false;
+  bool collaborating = false;
+  List<String> seed = const [];
+  void collaboration({bool fromPlan = false}) {
+    try {
+      final steps = fromPlan ? TextGoal.parse(plan.text) : const <String>[];
+      setState(() {
+        hideList();
+        seed = steps;
+        collaborating = true;
+      });
+    } on FormatException catch (e) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   String? listError;
   List<GoalSummary>? records;
 
@@ -189,6 +209,8 @@ class _TextGoalPanelState extends State<TextGoalPanel>
 
   void clear() {
     hideList();
+    collaborating = false;
+    seed = const [];
     task.clear();
     check.clear();
     plan.clear();
@@ -204,6 +226,16 @@ class _TextGoalPanelState extends State<TextGoalPanel>
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: goal,
     builder: (context, _) {
+      if (collaborating && widget.missions != null) {
+        return MissionPanel(
+          driver: widget.missions!,
+          close: () => setState(() => collaborating = false),
+          objective: seed.isEmpty ? task.text : goal.objective,
+          requiredText: seed.isEmpty ? check.text : goal.requiredText,
+          instructions: seed,
+          toWorkspaceDraft: widget.toWorkspaceDraft,
+        );
+      }
       final phase = goal.phase;
       final outputs = goal.outputs;
       return Card(
@@ -220,6 +252,28 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                 const LinearProgressIndicator(),
                 const Text('正在核对本机进度…'),
               ] else if (phase == GoalPhase.draft) ...[
+                if (widget.missions case final driver?)
+                  ListenableBuilder(
+                    listenable: driver,
+                    builder: (context, _) {
+                      final count = driver.rows
+                          .where((r) => r.state == 'active')
+                          .length;
+                      return Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.tonalIcon(
+                          key: const ValueKey('open-missions'),
+                          icon: const Icon(Icons.account_tree_outlined),
+                          label: Text(
+                            count == 0
+                                ? '多 Agent 协作'
+                                : '多 Agent 协作 · $count 个已启用',
+                          ),
+                          onPressed: listing ? null : () => collaboration(),
+                        ),
+                      );
+                    },
+                  ),
                 if (widget.journal != null) history(),
                 if (!listing && records == null) ...[
                   if (widget.journal != null)
@@ -292,6 +346,12 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                   ),
                 ),
                 const SizedBox(height: 12),
+                if (widget.missions != null)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.account_tree_outlined),
+                    onPressed: () => collaboration(fromPlan: true),
+                    label: const Text('从此计划创建协作目标'),
+                  ),
                 if (goal.savedId != null)
                   OutlinedButton(
                     onPressed: () => goal.savePlan(plan.text),

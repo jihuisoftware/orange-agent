@@ -1,0 +1,114 @@
+//! Versioned local text-only collaboration, with explicit dependency sharing.
+use super::host::BridgeError;
+use crate::host::collaboration as engine;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentAssignment {
+    pub slot: String,
+    pub role: String,
+    pub instruction: String,
+    pub inputs: Vec<String>,
+    pub required_text: String,
+    pub quote_input: Option<String>,
+    pub forbidden_text: String,
+    pub limit: u32,
+    pub repair_once: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissionPlan {
+    pub objective: String,
+    pub assignments: Vec<AgentAssignment>,
+    pub budget: u32,
+    pub automatic: bool,
+    pub delay_seconds: u32,
+    pub window_seconds: u32,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentProgress {
+    pub state: String,
+    pub output: Option<String>,
+    pub issue: Option<String>,
+    pub attempts: u32,
+    pub spent: u32,
+    pub estimated: bool,
+    pub request: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mission {
+    pub id: String,
+    pub revision: String,
+    pub plan: MissionPlan,
+    pub model_id: String,
+    pub model_label: String,
+    pub approval: String,
+    pub state: String,
+    pub start_unix: String,
+    pub expires_unix: String,
+    pub progress: Vec<AgentProgress>,
+    pub spent: u32,
+}
+#[derive(Debug, Clone)]
+pub struct MissionSummary {
+    pub id: String,
+    pub revision: String,
+    pub title: String,
+    pub state: String,
+    pub completed: u32,
+    pub total: u32,
+    pub automatic: bool,
+    pub start_unix: String,
+    pub expires_unix: String,
+}
+pub async fn create_mission(handle: String, plan: MissionPlan) -> Result<Mission, BridgeError> {
+    engine::create(handle, plan).await
+}
+pub async fn list_missions(handle: String) -> Result<Vec<MissionSummary>, BridgeError> {
+    engine::list(handle).await
+}
+pub async fn load_mission(handle: String, id: String) -> Result<Mission, BridgeError> {
+    engine::load(handle, id).await
+}
+pub async fn approve_mission(
+    handle: String,
+    id: String,
+    revision: String,
+    approval: String,
+) -> Result<Mission, BridgeError> {
+    engine::approve(handle, id, revision, approval).await
+}
+pub async fn advance_mission(
+    handle: String,
+    id: String,
+    revision: String,
+    automatic: bool,
+) -> Result<Mission, BridgeError> {
+    engine::advance(handle, id, revision, automatic).await
+}
+pub async fn control_mission(
+    handle: String,
+    id: String,
+    revision: String,
+    action: String,
+) -> Result<Mission, BridgeError> {
+    engine::control(handle, id, revision, action).await
+}
+pub async fn retry_mission_assignment(
+    handle: String,
+    id: String,
+    revision: String,
+    slot: String,
+) -> Result<Mission, BridgeError> {
+    engine::retry(handle, id, revision, slot).await
+}
+pub async fn delete_mission(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<(), BridgeError> {
+    engine::delete(handle, id, revision).await
+}

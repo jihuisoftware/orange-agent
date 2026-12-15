@@ -1033,6 +1033,7 @@ mod tests {
 }
 
 pub(crate) mod chat;
+pub(crate) mod collaboration;
 pub(crate) mod goals;
 
 pub(crate) mod checks;
