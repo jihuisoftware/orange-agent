@@ -58,3 +58,39 @@ Windows 目标采用 Linux 用户态节点和 WSL2。运行环境须能提供已
 - 因需独立执行，V2 在受保护的 SQLite 中暂存完整计划和必要的上一步回答，未另行加密。每一步先落盘独立执行编号再占用资源。重启只继续尚未开始的步骤，失去执行结果的步骤进入 unknown。回收不明时停止调度。暂停不取消已经开始的推理。取消、失败、过期、删除及撤权清除可读取的正文。最终回答完成后保留至多 24 小时。删除后仍保留无正文的防重记录。
 - 只有首次批准后发送一次。断线恢复使用原编号查询，按同一身份和摘要核对，响应不确定时不重发。超过执行期限的运行不能提交回答。
 - 在服务端源码目录执行 `cargo test --locked --offline -p orange-worker --lib owned::`。真实回环测试使用 `python3 -I scripts/check-scheduled-node.py --binary <节点程序> --runtime <CPU 模型目录>`。在已授权且空闲的 GPU 测试机上，可用 `--gpu-config <已核验的配置>` 代替 CPU 参数。只用 0.5B，临时状态与现有服务分离，测试只绑定本机回环。不要让两个实例同时占用同一块 GPU。
+
+## V3 隔离工作区
+
+仅在启动个人节点时显式添加 `--workspaces` 才注册 [V3 接口](workspace_v3.rs)。原 V1、V2 文本服务默认关闭此能力。仅向自己管理、已核实指纹的设备发送选定的副本。客户端在首次上传前展示清单，在执行前再次核对文件版本并单独批准。不向远程开放本机目录、账户、记忆或命令行。
+
+| 路径 | 行为 |
+|---|---|
+| POST /v3/workspaces | 以完整清单和上传批准创建记录，120 秒内提交 |
+| PUT /v3/workspaces/{id}/parts/{index} | 编号 0 为程序，其后按清单顺序传输。重复的相同内容可确认，摘要不符拒绝 |
+| GET /v3/workspaces/{id} | 仅原配对可读取，返回已接收编号、状态和经核对的最终结果 |
+| POST /v3/workspaces/{id}/commit | 核对独立执行批准和所有分片。已经启动的操作不能再提交 |
+| DELETE /v3/workspaces/{id} | 丢弃输入及输出，停止在途工作，保留无正文防重记录 |
+
+工作区不是可登录的主机。运行时为固定 Wasmi 2.0.6 解释器，每次执行使用独立子进程和空白线性内存。拒绝模块导入，不提供 WASI、文件系统、网络、系统调用或工具入口。虚拟文件名只作为数据传入。程序和单个文件各不超过 64 KiB，最多 16 份输入、合计 256 KiB。限制 4 MiB 线性内存、1000 万执行燃料和 5 秒等待，Linux 子进程另限 256 MiB 地址空间、3 秒 CPU。超限时不交付部分结果。只接受一份至多 32 KiB 的有效 UTF-8 输出。不支持直接运行原生项目、shell 或任意依赖。
+
+状态目录内的 SQLite 暂存经过明确批准的输入，未另行加密。上传窗口最长 15 分钟，排队时限不超过提交后 24 小时。启动前在同一事务中记录租约并移除输入分片。执行过程中节点重启会标记 unknown，不重跑。最终回答保留至多 24 小时。撤权会删除所关联的工作区内容。客户端主动导出的独立文件不会因远端删除而移除。
+
+### 自定义程序
+
+使用 `examples/personal-workspace/build.sh /绝对路径/summary.wasm` 编译无外部依赖的示例，ZIG_BIN 指向 Zig 0.14.1。模块导出 memory 和 `orange_run(input_ptr, input_size, output_ptr, output_capacity) -> i32`，四个参数均为 i32，返回实际字节数。输入按小端 u32 文件数量开始，每份文件依次为小端 u32 名称长度、u32 内容长度、名称字节和内容字节。运行时在模块已有内存末尾追加缓冲区，不复用其他任务内存。
+
+命令行工具为 `distribution/personal/workspace.py`，Python 3.12。使用专属一次性配对，状态目录必须独立于输入目录。以下变量由操作者从私有路径与已核对的节点取得。不要把配对凭据或本地状态文件发给其他人。
+
+```sh
+python3 -I workspace.py "$STATE" prepare --offer "$OFFER" --device "$DEVICE" --endpoint "$ENDPOINT" --module "$MODULE" --source "$SOURCE" readme.txt src/notes.txt
+python3 -I workspace.py "$STATE" upload --approve "$UPLOAD"
+python3 -I workspace.py "$STATE" execute --approve "$EXECUTE"
+python3 -I workspace.py "$STATE" result
+python3 -I workspace.py "$STATE" export --sha256 "$RESULT_SHA256"
+python3 -I workspace.py "$STATE" delete
+python3 -I workspace.py "$STATE" revoke
+```
+
+逐项核对预览后才使用对应的 upload 和 execute 摘要。上传中断时可重复 upload，只补缺失文件。execute 响应不确定时只用 result 查询。export 仅在私有状态目录新建 result.txt，拒绝覆盖。文件或授权已变化时仍可删除与撤权。若配对或建立会话时丢失响应，先查节点状态并撤权，再使用新配对和新目录。
+
+开发验证使用 `python3 -I scripts/check-workspace-node.py --binary <节点程序> --module <示例模块> --runtime <本机 CPU 模型目录>`。已有 Linux 测试节点配置可用 --config 代替 --runtime，测试在私有临时目录中只绑定回环，不启动模型。

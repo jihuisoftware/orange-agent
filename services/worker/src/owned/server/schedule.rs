@@ -117,7 +117,8 @@ pub(super) async fn scheduler(shared: Shared) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        if shared.dispatch().is_err() {
+        let enabled = shared.lock().is_ok_and(|n| n.workspace_enabled);
+        if shared.dispatch().is_err() || (enabled && shared.dispatch_workspace().is_err()) {
             if let Ok(mut node) = shared.lock() {
                 node.quarantined = true;
             }

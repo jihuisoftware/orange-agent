@@ -1,5 +1,6 @@
 mod operator;
 mod schedule;
+mod workspace;
 use super::{Config, Error, Result, now, resources::Slot, store::Store, wire::*};
 use axum::{
     Json, Router,
@@ -65,6 +66,8 @@ struct Active {
 struct Node {
     store: Store,
     active: Option<Active>,
+    workspace: Option<Active>,
+    workspace_enabled: bool,
     quarantined: bool,
     closing: bool,
     config: Config,
@@ -128,6 +131,11 @@ async fn revoke(State(shared): State<Shared>, h: HeaderMap) -> Result<StatusCode
     let mut node = shared.lock()?;
     let peer = node.peer(&h)?;
     node.store.revoke(&peer)?;
+    if let Some(job) = &node.workspace
+        && job.peer == peer
+    {
+        job.cancel.send_replace(true);
+    }
     if let Some(active) = &node.active
         && active.peer == peer
     {
@@ -295,8 +303,8 @@ async fn infer(
         .map(|c| c.text);
     (text, released)
 }
-fn routes(state: Shared) -> Router {
-    Router::new()
+fn routes(state: Shared, enabled: bool) -> Router {
+    let ordinary = Router::new()
         .route("/v1/pair", post(pair))
         .route("/v1/device", get(status).delete(revoke))
         .route("/v1/tasks", post(submit))
@@ -308,7 +316,13 @@ fn routes(state: Shared) -> Router {
         .route("/v2/runs/{id}/cancel", post(schedule::cancel))
         .route("/v1/tasks/{id}", get(inspect).delete(forget))
         .route("/v1/tasks/{id}/cancel", post(cancel))
-        .layer(DefaultBodyLimit::max(24 * 1024))
+        .layer(DefaultBodyLimit::max(24 * 1024));
+    let router = if enabled {
+        ordinary.merge(workspace::routes())
+    } else {
+        ordinary
+    };
+    router
         .layer(axum::middleware::map_response(
             |mut response: Response| async move {
                 response.headers_mut().insert(
@@ -375,6 +389,14 @@ fn identity(root: &Path, ip: String) -> Result<Identity> {
     Ok(identity)
 }
 pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
+    serve_with_workspaces(root, config, pairing, false).await
+}
+pub async fn serve_with_workspaces(
+    root: &Path,
+    config: Config,
+    pairing: bool,
+    workspace_enabled: bool,
+) -> Result<()> {
     if !root.is_absolute()
         || root.canonicalize()? != root
         || !root.is_dir()
@@ -433,6 +455,8 @@ pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
         config,
         engine,
         active: None,
+        workspace: None,
+        workspace_enabled,
         quarantined: false,
         closing: false,
     })));
@@ -447,19 +471,25 @@ pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
     );
     let scheduler = tokio::spawn(schedule::scheduler(state.clone()));
     let stop = state.clone();
-    axum::serve(listener, routes(state.clone()))
+    axum::serve(listener, routes(state.clone(), workspace_enabled))
         .with_graceful_shutdown(async move {
             tokio::select! {_=tokio::signal::ctrl_c()=>(),_=requested.changed()=>()}
 
             if let Ok(mut node) = stop.lock() {
                 node.closing = true;
+                if let Some(w) = &node.workspace {
+                    w.cancel.send_replace(true);
+                }
                 if let Some(job) = &node.active {
                     job.cancel.send_replace(true);
                 }
             }
         })
         .await?;
-    while state.lock()?.active.is_some() {
+    while {
+        let n = state.lock()?;
+        n.active.is_some() || n.workspace.is_some()
+    } {
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
     scheduler.abort();

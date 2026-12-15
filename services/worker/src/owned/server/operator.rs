@@ -63,7 +63,7 @@ impl Node {
             "status" => Ok(
                 json!({"device":self.store.device,"endpoint":self.endpoint,"backend":self.config.backend(),
                 "peers":self.store.peers()?,"paused":self.store.paused()?,"quarantined":self.quarantined,
-                "active":self.active.as_ref().map(|job|(&job.peer,&job.id))}),
+                "workspaces":self.workspace_enabled,"workspace_active":self.workspace.is_some(),"active":self.active.as_ref().map(|job|(&job.peer,&job.id))}),
             ),
             "pair" => Ok(json!({"expires":self.issue_offer()?,"file":"pair.json"})),
             "pause" | "resume" => {
@@ -81,6 +81,11 @@ impl Node {
                     .filter(|v| uuid4(v))
                     .ok_or(Error::Config)?;
                 self.store.revoke(peer)?;
+                if let Some(w) = &self.workspace
+                    && w.peer == peer
+                {
+                    w.cancel.send_replace(true);
+                }
                 if let Some(active) = &self.active
                     && active.peer == peer
                 {

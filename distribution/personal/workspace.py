@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Explicit private workspace transfer. No shell, directory traversal or implicit retry."""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import ssl
+import stat
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit
+import uuid
+
+PROTOCOL = 'orange-owned-workspace-v3'
+PROFILE = 'wasmi-2.0.6-pure-frame-v1'
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def wire(value):
+    return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def fingerprint(w):
+    return sha(wire([PROTOCOL, w]))
+
+
+def proof(w, action):
+    return sha(wire([PROTOCOL, fingerprint(w), action]))
+
+
+def read_file(root, name, limit=65536, private=False):
+    parts = name.split('/')
+    check(1 <= len(parts) <= 8 and len(name) <= 160 and
+          all(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*', p) for p in parts), 'invalid virtual file name')
+    check(root.is_absolute() and root.resolve() == root, 'select a canonical folder')
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    fd = os.open(root, flags | os.O_DIRECTORY)
+    try:
+        for part in parts[:-1]:
+            sub = os.open(part, flags | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = sub
+        with os.fdopen(os.open(parts[-1], flags | os.O_NONBLOCK, dir_fd=fd), 'rb') as stream:
+            meta = os.fstat(stream.fileno())
+            check(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1 and meta.st_size <= limit,
+                  'not a bounded regular file')
+            if private:
+                check(meta.st_uid == os.getuid() and meta.st_mode & 0o077 == 0, 'not private')
+            data = stream.read(limit + 1)
+            check(len(data) == meta.st_size <= limit, 'file changed')
+            return data
+    finally:
+        os.close(fd)
+
+
+def save(root, job):
+    with tempfile.NamedTemporaryFile(dir=root, delete=False) as out:
+        out.write(wire(job))
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, root/'state.json')
+    fd = os.open(root, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def locked(root):
+    check(root.resolve() == root and root.is_dir() and root.stat().st_uid == os.getuid()
+          and not root.stat().st_mode & 0o077, 'private local state required')
+    with os.fdopen(os.open(root/'lock', os.O_NOFOLLOW | os.O_CREAT | os.O_WRONLY, 0o600), 'w') as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def address(offer, expected, device):
+    addr = urlsplit(expected)
+    ip = ipaddress.IPv4Address(addr.hostname)
+    check(any(ip in ipaddress.ip_network(net) for net in ('10.0.0.0/8', '172.16.0.0/12',
+          '192.168.0.0/16', '127.0.0.0/8')) and addr.port and expected == f'https://{ip}:{addr.port}'
+          and offer['endpoint'] == expected and offer['protocol'] == 'orange-owned-text-v1'
+          and sha(bytes.fromhex(offer['cert_hex'])) == device == offer['device'], 'device mismatch')
+    return addr
+
+
+def send(job, method, path, value=None, pairing=False):
+    offer = job['offer']
+    w = job['workspace']
+    addr = address(offer, job['endpoint'], w['device'])
+    cert = bytes.fromhex(offer['cert_hex'])
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.load_verify_locations(cadata=cert)
+    conn = http.client.HTTPSConnection(addr.hostname, addr.port, context=ctx, timeout=15)
+    try:
+        conn.connect()
+        check(conn.sock.getpeercert(binary_form=True) == cert, 'device certificate changed')
+        headers = {'Content-Type': 'application/octet-stream' if isinstance(value, bytes) else 'application/json'}
+        if not pairing:
+            headers['Authorization'] = 'Bearer ' + job['key']
+        body = value if value is None or isinstance(value, bytes) else wire(value)
+        conn.request(method, path, headers=headers, body=body)
+        response = conn.getresponse()
+        check(response.status in (200, 204) and response.getheader('Cache-Control') == 'no-store',
+              'request refused or unavailable')
+        if response.status == 204:
+            return None
+        data = response.read(262145)
+        check(len(data) <= 262144, 'response too large')
+        r = json.loads(data)
+        if not pairing:
+            check(r['peer'] == w['peer'] and r['id'] == w['id'] and r['device'] == w['device']
+                  and r['fingerprint'] == fingerprint(w), 'receipt binding changed')
+            check(r['state'] in ('uploading', 'queued', 'running', 'completed', 'unknown',
+                  'failed', 'deleted', 'expired'), 'unknown receipt')
+            if r['state'] == 'completed':
+                check(isinstance(r['result'], str) and 0 < len(r['result'].encode()) <= 32768
+                      and sha(r['result'].encode()) == r['sha256'] and w['required'] in r['result']
+                      and int(time.time()) < r['expires'] <= w['deadline'] + 86400, 'unverified result')
+            else:
+                check(r['result'] is None and r['sha256'] is None, 'unexpected result')
+        return r
+    finally:
+        conn.close()
+
+
+def spec(name, data):
+    return dict(name=name, bytes=len(data), sha256=sha(data))
+
+
+def snapshot(job):
+    w = job['workspace']
+    path = Path(job['module'])
+    blobs = [read_file(path.parent, path.name)]
+    blobs.extend(read_file(Path(job['root']), f['name']) for f in w['files'])
+    expected = [w['module'], *w['files']]
+    for f, data in zip(expected, blobs, strict=True):
+        check(f == spec(f['name'], data), 'selected input changed')
+    return blobs
+
+
+def prepare(root, opts):
+    offer = json.loads(read_file(opts.offer.parent, opts.offer.name, 24000, private=True))
+    address(offer, opts.endpoint, opts.device)
+    check(1 <= len(opts.files) <= 16 and len(set(opts.files)) == len(opts.files)
+          and 'program.wasm' not in opts.files, 'select one to sixteen different files')
+    check(not root.is_relative_to(opts.source) and not opts.source.is_relative_to(root)
+          and not opts.offer.is_relative_to(opts.source), 'separate private state and offer from source')
+    code = read_file(opts.module.parent, opts.module.name)
+    check(code.startswith(b'\0asm\x01\0\0\0'), 'expected a WebAssembly module')
+    files = [spec(name, read_file(opts.source, name)) for name in opts.files]
+    check(sum(f['bytes'] for f in files) <= 262144, 'snapshot exceeds budget')
+    t = int(time.time())
+    check(offer['expires'] > t + 10 and 0 <= opts.delay <= 82800, 'expired or invalid window')
+    check(len(opts.require.encode()) <= 160 and opts.require.isprintable() or not opts.require, 'invalid check')
+    check(not opts.require or opts.require.strip(), 'empty check')
+    w = dict(id=str(uuid.uuid4()), peer=str(uuid.uuid4()), device=opts.device, profile=PROFILE,
+             module=spec('program.wasm', code), files=files, required=opts.require,
+             approve_by=min(t+115, offer['expires']), start_at=t+opts.delay, deadline=t+opts.delay+3600)
+    job = dict(phase='review', offer=offer, endpoint=opts.endpoint, key=secrets.token_hex(32),
+               workspace=w, root=str(opts.source), module=str(opts.module), fingerprint=fingerprint(w))
+    save(root, job)
+    return dict(endpoint=opts.endpoint, workspace=w, upload=proof(w, 'upload'))
+
+
+def route(job):
+    return '/v3/workspaces/' + job['workspace']['id']
+
+
+def upload(root, job, token, limit):
+    w = job['workspace']
+    check(token == proof(w, 'upload') and job['phase'] in ('review', 'begin_pending', 'uploading'),
+          'invalid transfer or already committed')
+    data = snapshot(job)
+    if job['phase'] == 'review':
+        check(int(time.time()) < w['approve_by'], 'review expired')
+        job['phase'] = 'pair_pending'
+        save(root, job)
+        pair = dict(device=w['device'], peer=w['peer'], code=job['offer']['code'],
+                    verifier=sha(job['key'].encode()))
+        r = send(job, 'POST', '/v1/pair', pair, pairing=True)
+        check(r['device'] == w['device'] and r['peer'] == w['peer']
+              and r['protocol'] == 'orange-owned-text-v1', 'pairing failed')
+        del job['offer']['code']
+        job['phase'] = 'begin_pending'
+        save(root, job)
+        r = send(job, 'POST', '/v3/workspaces', dict(workspace=w, approval=token))
+    else:
+        r = send(job, 'GET', route(job))
+    check(r['state'] == 'uploading', 'not accepting parts')
+    job['phase'] = 'uploading'
+    save(root, job)
+    count = 0
+    for index, blob in enumerate(data):
+        if index in r['received']:
+            continue
+        if count == limit:
+            break
+        r = send(job, 'PUT', route(job)+'/parts/'+str(index), blob)
+        check(index in r['received'], 'unconfirmed upload')
+        count += 1
+    view = dict(id=w['id'], uploaded=count, received=r['received'], expires=r['expires'])
+    if sorted(r['received']) == list(range(len(data))):
+        snapshot(job)
+        job['phase'] = 'ready'
+        save(root, job)
+        view.update(execute=proof(w, 'execute'), workspace=w, endpoint=job['endpoint'])
+    return view
+
+
+def act(root, job, options):
+    op = options.action
+    if op == 'upload':
+        check(1 <= options.limit <= 17, 'invalid part count')
+        return upload(root, job, options.approve, options.limit)
+    if op == 'revoke':
+        check(job['phase'] != 'review', 'no paired device')
+        job['phase'] = 'revoking'
+        save(root, job)
+        check(send(job, 'DELETE', '/v1/device') is None, 'revoke failed')
+        save(root, {'phase':'revoked'})
+        return {'state':'revoked'}
+    check(job['phase'] not in ('review','pair_pending','revoking'), 'no active workspace')
+    if op == 'delete':
+        job['phase'] = 'deleting'
+        save(root, job)
+        r = send(job, 'DELETE', route(job))
+        check(r['state']=='deleted', 'deletion not confirmed')
+        job['phase'] = 'deleted'
+        save(root, job)
+        return {'state':'deleted'}
+    check(job['phase'] not in ('deleting','deleted'), 'workspace closed')
+    w = job['workspace']
+    if op == 'execute':
+        check(job['phase']=='ready' and options.approve == proof(w, 'execute'), 'approval expired or consumed')
+        snapshot(job)
+        job['phase'] = 'unconfirmed'
+        save(root, job)
+        r = send(job, 'POST', route(job)+'/commit', dict(approval=options.approve))
+    else:
+        r = send(job, 'GET', route(job))
+    if r['state'] not in ('uploading',):
+        job['phase'] = r['state']
+        save(root, job)
+    view = dict(state=r['state'], id=w['id'], received=r['received'], expires=r['expires'])
+    if r['state']=='completed':
+        snapshot(job)
+        view.update(sha256=r['sha256'], result=r['result'])
+        if op=='export':
+            check(options.sha256==r['sha256'], 'wrong result digest')
+            target=root/'result.txt'
+            with target.open('xb') as f:
+                f.write(r['result'].encode())
+                f.flush()
+                os.fsync(f.fileno())
+            view.pop('result')
+            view['exported']=str(target)
+    else:
+        check(op!='export','no complete result')
+    return view
+
+
+def main():
+    os.umask(0o077)
+    parser=argparse.ArgumentParser()
+    parser.add_argument('state',type=Path)
+    sub=parser.add_subparsers(dest='action',required=True)
+    review=sub.add_parser('prepare')
+    for key in ['offer','module','source']:
+        review.add_argument('--'+key,type=lambda p: Path(p).absolute(),required=True)
+    review.add_argument('--endpoint',required=True)
+    review.add_argument('--device',required=True)
+    review.add_argument('--delay',type=int,default=0)
+    review.add_argument('--require',default='')
+    review.add_argument('files',nargs='+')
+    transfer=sub.add_parser('upload')
+    transfer.add_argument('--approve',required=True)
+    transfer.add_argument('--limit',type=int,default=17)
+    sub.add_parser('execute').add_argument('--approve',required=True)
+    sub.add_parser('result')
+    sub.add_parser('export').add_argument('--sha256',required=True)
+    sub.add_parser('delete')
+    sub.add_parser('revoke')
+    opts=parser.parse_args()
+    root=opts.state.absolute()
+    if opts.action=='prepare':
+        root.mkdir(mode=0o700)
+    with locked(root):
+        if opts.action=='prepare':
+            result=prepare(root,opts)
+        else:
+            job=json.loads(read_file(root,'state.json',65536,private=True))
+            check(job.get('phase')!='revoked' and job['fingerprint']==fingerprint(job['workspace']), 'private state changed')
+            result=act(root,job,opts)
+    print(json.dumps(result,ensure_ascii=True))
+
+
+if __name__=='__main__':
+    try:
+        main()
+    except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException) as e:
+        sys.exit('Operation not confirmed. Inspect the original workspace. '+type(e).__name__)

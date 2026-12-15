@@ -1,7 +1,18 @@
 //! Foreground only. The explicit --pair mode issues a single-use private offer.
 #[cfg(unix)]
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--workspace-guest")])
+    {
+        orange_worker::owned::execute_guest()?;
+        return Ok(());
+    }
+    run()
+}
+#[cfg(unix)]
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let config = args.next().ok_or("expected config file")?;
     let root = args.next().ok_or("expected private state directory")?;
@@ -14,16 +25,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{answer}");
         return Ok(());
     }
-    let pairing = match args.next().as_deref() {
-        None => false,
-        Some(flag) if flag == "--pair" => true,
-        _ => return Err("unexpected option".into()),
-    };
-    if args.next().is_some() {
-        return Err("unexpected argument".into());
+    let (mut pairing, mut workspaces) = (false, false);
+    for flag in args {
+        if flag == "--pair" && !pairing {
+            pairing = true;
+        } else if flag == "--workspaces" && !workspaces {
+            workspaces = true;
+        } else {
+            return Err("unexpected option".into());
+        }
     }
     let config = serde_json::from_reader(std::fs::File::open(config)?)?;
-    orange_worker::owned::serve(std::path::Path::new(&root), config, pairing).await?;
+    orange_worker::owned::serve_with_workspaces(
+        std::path::Path::new(&root),
+        config,
+        pairing,
+        workspaces,
+    )
+    .await?;
     Ok(())
 }
 #[cfg(not(unix))]

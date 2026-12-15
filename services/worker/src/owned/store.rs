@@ -1,8 +1,10 @@
 mod schedule;
+mod workspace;
 use super::{Error, Result, wire::*};
 use rusqlite::{Connection, OptionalExtension, params};
 pub(super) use schedule::Dispatch;
 use std::path::Path;
+pub(super) use workspace::Work;
 
 pub(super) struct Store {
     db: Connection,
@@ -39,6 +41,7 @@ impl Store {
             [],
         )?;
         schedule::open(&db)?;
+        workspace::open(&db)?;
         db.execute("DELETE FROM offers", [])?;
         Ok(Self { db, device })
     }
@@ -66,6 +69,7 @@ impl Store {
     }
     pub fn sweep(&self, at: i64) -> Result<bool> {
         self.expire_runs(at)?;
+        self.sweep_workspaces(at)?;
         self.db.execute(
             "UPDATE tasks SET answer=NULL,state='expired' WHERE state='completed' AND expires<=?",
             [at],
@@ -141,6 +145,7 @@ impl Store {
             return Err(Error::Denied);
         }
         tx.execute("UPDATE scheduled_runs SET state='deleted',plan=NULL,answer=NULL,lease=NULL WHERE peer=?", [peer])?;
+        tx.execute("UPDATE workspaces SET state='deleted',manifest=NULL,output=NULL,sha=NULL,lease=NULL WHERE peer=?", [peer])?;
         tx.execute("UPDATE tasks SET answer=NULL,state=CASE WHEN state IN ('running','cancelling') THEN 'cancelling' ELSE 'deleted' END WHERE peer=?",[peer])?;
         tx.commit()?;
         Ok(())
