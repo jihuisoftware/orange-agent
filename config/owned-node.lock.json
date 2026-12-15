@@ -1,0 +1,6 @@
+{
+  "producer": "221ac247b94b0e0f409fb9ceab10c4d323144b94",
+  "source": "contracts/personal-node/v1.rs",
+  "snapshot": "crates/desktop-bridge/src/host/owned_node/wire.rs",
+  "sha256": "51c99fa250b1f9ea1162fae89f1a2de438923f8ae9171ba804aa61b60ff0a5ed"
+}

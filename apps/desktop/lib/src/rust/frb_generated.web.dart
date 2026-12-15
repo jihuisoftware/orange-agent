@@ -11,6 +11,7 @@ import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/local_txt.dart';
 import 'api/memory.dart';
+import 'api/owned_node.dart';
 import 'api/personal_cancel.dart';
 import 'api/personal_checkout.dart';
 import 'api/personal_jobs.dart';
@@ -383,6 +384,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OrderReference> dco_decode_list_order_reference(dynamic raw);
 
   @protected
+  List<OwnedDevice> dco_decode_list_owned_device(dynamic raw);
+
+  @protected
+  List<OwnedTask> dco_decode_list_owned_task(dynamic raw);
+
+  @protected
   List<OwnerEntry> dco_decode_list_owner_entry(dynamic raw);
 
   @protected
@@ -621,6 +628,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OrderReference dco_decode_order_reference(dynamic raw);
+
+  @protected
+  OwnedDevice dco_decode_owned_device(dynamic raw);
+
+  @protected
+  OwnedReview dco_decode_owned_review(dynamic raw);
+
+  @protected
+  OwnedTask dco_decode_owned_task(dynamic raw);
 
   @protected
   OwnerEntry dco_decode_owner_entry(dynamic raw);
@@ -1237,6 +1253,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<OwnedDevice> sse_decode_list_owned_device(SseDeserializer deserializer);
+
+  @protected
+  List<OwnedTask> sse_decode_list_owned_task(SseDeserializer deserializer);
+
+  @protected
   List<OwnerEntry> sse_decode_list_owner_entry(SseDeserializer deserializer);
 
   @protected
@@ -1523,6 +1545,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OrderReference sse_decode_order_reference(SseDeserializer deserializer);
+
+  @protected
+  OwnedDevice sse_decode_owned_device(SseDeserializer deserializer);
+
+  @protected
+  OwnedReview sse_decode_owned_review(SseDeserializer deserializer);
+
+  @protected
+  OwnedTask sse_decode_owned_task(SseDeserializer deserializer);
 
   @protected
   OwnerEntry sse_decode_owner_entry(SseDeserializer deserializer);
@@ -2315,6 +2346,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_owned_device(
+    List<OwnedDevice> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_owned_task(
+    List<OwnedTask> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_owner_entry(
     List<OwnerEntry> self,
     SseSerializer serializer,
@@ -2685,6 +2728,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     OrderReference self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_owned_device(OwnedDevice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_owned_review(OwnedReview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_owned_task(OwnedTask self, SseSerializer serializer);
 
   @protected
   void sse_encode_owner_entry(OwnerEntry self, SseSerializer serializer);

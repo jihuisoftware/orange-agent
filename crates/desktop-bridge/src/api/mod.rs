@@ -26,3 +26,5 @@ pub mod personal_stream;
 pub mod personal_media;
 
 pub mod local_txt;
+
+pub mod owned_node;

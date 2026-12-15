@@ -1,0 +1,489 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'src/rust/api/host.dart' show BridgeError;
+import 'src/rust/api/owned_node.dart';
+
+/// A separate explicit destination. Local chat and TXT never call this transport.
+class OwnedNodePanel extends StatefulWidget {
+  const OwnedNodePanel({super.key, required this.handle});
+  final String handle;
+  @override
+  State<OwnedNodePanel> createState() => _OwnedNodePanelState();
+}
+
+enum _TaskAction { read, cancel, delete }
+
+class _OwnedNodePanelState extends State<OwnedNodePanel>
+    with WidgetsBindingObserver {
+  final offer = TextEditingController(), question = TextEditingController();
+  List<OwnedDevice> devices = [];
+  List<OwnedTask> tasks = [];
+  OwnedDevice? selected;
+  OwnedReview? review;
+  OwnedTask? answer;
+  String? message;
+  bool busy = false, expanded = false;
+  Timer? expiry;
+  int epoch = 0;
+  String get handle => widget.handle;
+  bool live(int ticket) => mounted && expanded && epoch == ticket;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    reset();
+    offer.dispose();
+    question.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) {
+      setState(() {
+        reset();
+        expanded = false;
+      });
+    }
+  }
+
+  void reset() {
+    ++epoch;
+    busy = false;
+    expiry?.cancel();
+    final r = review;
+    if (r != null) unawaited(discard(r.reviewId));
+    offer.clear();
+    question.clear();
+    tasks = [];
+    devices = [];
+    selected = null;
+    review = null;
+    answer = null;
+    message = null;
+  }
+
+  Future<void> discard(String id) async {
+    try {
+      await discardOwnedReview(handle: handle, reviewId: id);
+    } catch (_) {
+      // Only an in-memory review can be discarded. No dispatch on failure.
+      if (mounted && review?.reviewId == id) {
+        setState(() => message = '本机预览未能清除，请关闭后重新打开。');
+      }
+    }
+  }
+
+  String describe(Object e) => switch (e is BridgeError ? e.code : '') {
+    'OWNED_INVALID' => '请核对配对信息、证书和问题长度。仅支持指定的本机或私有 IPv4 地址。',
+    'OWNED_CHANGED' => '原授权或记录已变化，请重新核对。',
+    'OWNED_DENIED' => '配对码或访问许可无效，请核对原设备。',
+    'OWNED_NOT_FOUND' => '未查到原操作。不会自动重新发送。',
+    'OWNED_STORAGE' => '本机无法保存或核对操作记录。',
+    _ => '结果未确认，请查询原操作。不会自动重发或切换设备。',
+  };
+
+  Future<void> load(int ticket, String? peer) async {
+    final all = await listOwnedDevices(handle: handle);
+    if (!live(ticket)) return;
+    final device = all.where((d) => d.peer == peer).firstOrNull;
+    final history = device?.state == 'ready'
+        ? await listOwnedTasks(handle: handle, peer: device!.peer)
+        : <OwnedTask>[];
+    if (!live(ticket)) return;
+    setState(() {
+      devices = all;
+      selected = device;
+      tasks = history;
+    });
+  }
+
+  Future<void> run(Future<void> Function(int) action) async {
+    if (busy || !expanded) return;
+    final ticket = ++epoch;
+    setState(() {
+      busy = true;
+      message = null;
+      answer = null;
+    });
+    try {
+      await action(ticket);
+    } catch (e) {
+      if (live(ticket)) {
+        setState(() => message = describe(e));
+        try {
+          await load(ticket, selected?.peer);
+        } catch (_) {
+          if (live(ticket)) {
+            setState(() {
+              devices = [];
+              tasks = [];
+              selected = null;
+              message = '无法读取本机记录，请重新打开面板。';
+            });
+          }
+        }
+      }
+    } finally {
+      if (live(ticket)) setState(() => busy = false);
+    }
+  }
+
+  void deadline(String? unix, VoidCallback hide) {
+    expiry?.cancel();
+    final instant = int.tryParse(unix ?? '') ?? 0;
+    final remaining = instant * 1000 - DateTime.now().millisecondsSinceEpoch;
+    expiry = Timer(Duration(milliseconds: remaining.clamp(0, 120000)), () {
+      if (mounted) setState(hide);
+    });
+  }
+
+  Future<void> preview({required bool pairing}) => run((ticket) async {
+    final request = pairing
+        ? await reviewOwnedPair(handle: handle, offerJson: offer.text)
+        : await reviewOwnedText(
+            handle: handle,
+            peer: selected!.peer,
+            text: question.text,
+          );
+    if (!live(ticket)) {
+      await discard(request.reviewId);
+      return;
+    }
+    if (!pairing &&
+        (request.device != selected?.device ||
+            request.question != question.text ||
+            request.peer != selected?.peer)) {
+      await discard(request.reviewId);
+      throw const FormatException('Mismatched review');
+    }
+    setState(() {
+      review = request;
+      offer.clear();
+      deadline(request.expiresUnix, () {
+        if (review?.reviewId == request.reviewId) {
+          decline();
+          message = '预览已过期，请重新核对。';
+        }
+      });
+    });
+  });
+
+  void decline() {
+    final r = review;
+    if (r != null) unawaited(discard(r.reviewId));
+    review = null;
+    expiry?.cancel();
+    message = '已放弃本次请求，未联网。';
+  }
+
+  Future<void> send() => run((ticket) async {
+    final r = review!;
+    expiry?.cancel();
+    setState(() {
+      review = null;
+      question.clear();
+    });
+    await confirmOwnedAction(
+      handle: handle,
+      reviewId: r.reviewId,
+      digest: r.digest,
+    );
+    if (!live(ticket)) return;
+    await load(ticket, r.peer);
+    if (live(ticket)) {
+      setState(
+        () => message = r.question == null
+            ? '配对成功。发送任务前请再次核对。'
+            : '已提交到所选设备，请查询原任务。',
+      );
+    }
+  });
+
+  Future<bool> confirm(String title, String body) async {
+    final before = epoch;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('返回'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('确认'),
+          ),
+        ],
+      ),
+    );
+    return ok == true && live(before);
+  }
+
+  Future<void> revoke(OwnedDevice d) async {
+    if (!await confirm('撤销本机与这台设备的配对？', '停止此配对的任务，并清除设备上的对应回答。')) return;
+    await run((ticket) async {
+      question.clear();
+      await revokeOwnedDevice(handle: handle, peer: d.peer);
+      if (!live(ticket)) return;
+      await load(ticket, null);
+      if (live(ticket)) setState(() => message = '已撤销设备配对。');
+    });
+  }
+
+  Future<void> act(OwnedTask row, _TaskAction action) async {
+    if (action == _TaskAction.delete &&
+        !await confirm('删除设备上的回答？', '原编号保留以防重复执行。删除后无法恢复内容。')) {
+      return;
+    }
+    await run((ticket) async {
+      final r = await switch (action) {
+        _TaskAction.read => inspectOwnedTask(
+          handle: handle,
+          peer: row.peer,
+          id: row.id,
+        ),
+        _TaskAction.cancel => cancelOwnedTask(
+          handle: handle,
+          peer: row.peer,
+          id: row.id,
+        ),
+        _TaskAction.delete => forgetOwnedTask(
+          handle: handle,
+          peer: row.peer,
+          id: row.id,
+        ),
+      };
+      if (!live(ticket)) return;
+      if (r.id != row.id ||
+          r.peer != selected?.peer ||
+          r.approval != row.approval) {
+        throw const FormatException('Unexpected receipt');
+      }
+      await load(ticket, row.peer);
+      if (live(ticket)) {
+        setState(() {
+          if (action == _TaskAction.read && r.phase == 'completed') {
+            answer = r;
+            deadline(r.expiresUnix, () {
+              answer = null;
+            });
+          }
+          message = label(r.phase);
+        });
+      }
+    });
+  }
+
+  String label(String state) => switch (state) {
+    'pairing' => '等待核对配对',
+    'ready' => '已配对',
+    'revoking' => '撤销结果待核对',
+    'revoke_required' => '仍需撤销',
+    'running' => '推理中',
+    'cancelling' => '等待停止',
+    'cancel_pending' => '取消结果待核对',
+    'delete_pending' => '删除结果待核对',
+    'completed' => '回答已就绪',
+    'failed' => '任务失败',
+    'deleted' => '回答已删除',
+    'expired' => '回答已过期',
+    'cancelled' => '已停止',
+    _ => '结果未知',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final r = review, d = selected;
+    final locked = r != null || busy;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextButton.icon(
+              onPressed: () {
+                setState(() {
+                  expanded = !expanded;
+                  reset();
+                });
+                if (expanded) unawaited(run((ticket) => load(ticket, null)));
+              },
+              icon: Icon(expanded ? Icons.expand_less : Icons.devices_outlined),
+              label: const Text('自有设备推理'),
+            ),
+            if (expanded) ...[
+              const Text('默认在本机工作。此处可单独把一条文本发到自己的设备，使用通用 0.5B 模型。无积分或交易。'),
+              const SizedBox(height: 12),
+              if (r == null) ...[
+                TextField(
+                  controller: offer,
+                  enabled: !busy,
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: const InputDecoration(
+                    labelText: '粘贴设备生成的 pair.json',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    onPressed: busy ? null : () => preview(pairing: true),
+                    child: const Text('本机核对配对信息'),
+                  ),
+                ),
+              ],
+              if (devices.isNotEmpty && r == null) ...[
+                for (final item in devices)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    selected: item.peer == d?.peer,
+                    leading: const Icon(Icons.computer),
+                    title: Text(item.endpoint),
+                    subtitle: Text(
+                      '${label(item.state)} · ${item.device.substring(0, 12)}…',
+                    ),
+                    onTap: locked
+                        ? null
+                        : () => run((ticket) async {
+                            question.clear();
+                            offer.clear();
+                            await load(ticket, item.peer);
+                          }),
+                  ),
+              ],
+              if (d != null && r == null) ...[
+                SelectableText('设备指纹 SHA-256\n${d.device}'),
+                Wrap(
+                  spacing: 10,
+                  children: [
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => run((ticket) async {
+                              await inspectOwnedDevice(
+                                handle: handle,
+                                peer: d.peer,
+                              );
+                              if (live(ticket)) await load(ticket, d.peer);
+                              if (live(ticket)) {
+                                setState(() => message = '已核对设备身份。');
+                              }
+                            }),
+                      child: const Text('联网核对设备'),
+                    ),
+                    if (d.state != 'revoking')
+                      TextButton(
+                        onPressed: busy ? null : () => revoke(d),
+                        child: const Text('撤销配对'),
+                      ),
+                  ],
+                ),
+                if (d.state == 'ready') ...[
+                  TextField(
+                    controller: question,
+                    minLines: 2,
+                    maxLines: 6,
+                    enabled: !busy,
+                    decoration: const InputDecoration(
+                      labelText: '只发送本次问题，最多 3000 个 UTF-8 字节',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.tonal(
+                      onPressed: busy ? null : () => preview(pairing: false),
+                      child: const Text('预览发送内容'),
+                    ),
+                  ),
+                ],
+              ],
+              if (r != null) ...[
+                SelectableText(
+                  '接收设备  ${r.endpoint}\n设备指纹  ${r.device}\n模型摘要  ${r.modelSha256}',
+                ),
+                if (r.question == null)
+                  const Text('请与设备上显示的指纹逐字核对。确认后建立连接并将私有访问凭据保存在本机。本次不发送问题。')
+                else ...[
+                  const Text(
+                    '用途为一次文本问答。仅向该设备发送下方文本，回答最多保留 24 小时。不传工作区、记忆或聊天历史。',
+                  ),
+                  SelectableText(r.question!),
+                ],
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    FilledButton(
+                      onPressed: busy ? null : send,
+                      child: Text(r.question == null ? '确认联网配对' : '仅批准本次发送'),
+                    ),
+                    TextButton(
+                      onPressed: busy ? null : () => setState(decline),
+                      child: const Text('放弃'),
+                    ),
+                  ],
+                ),
+              ],
+              if (busy) const LinearProgressIndicator(),
+              if (message != null) Text(message!),
+              if (answer?.result != null)
+                SelectableText('${answer!.id}\n${answer!.result}'),
+              if (r == null && tasks.isNotEmpty) ...[
+                const Divider(),
+                const Text('最近任务 · 本机记录，点击查询才联网'),
+                for (final row in tasks)
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      SelectableText('${label(row.phase)} · ${row.id}'),
+                      if (row.phase != 'deleted')
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => act(row, _TaskAction.read),
+                          child: const Text('查询原任务'),
+                        ),
+                      if (row.phase == 'running')
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => act(row, _TaskAction.cancel),
+                          child: const Text('取消推理'),
+                        ),
+                      if ([
+                        'completed',
+                        'failed',
+                        'expired',
+                        'cancelled',
+                      ].contains(row.phase))
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => act(row, _TaskAction.delete),
+                          child: const Text('删除回答'),
+                        ),
+                    ],
+                  ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

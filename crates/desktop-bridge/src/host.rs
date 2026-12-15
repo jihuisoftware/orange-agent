@@ -22,6 +22,7 @@ mod export_retirement;
 pub(crate) mod knowledge;
 pub(crate) mod local_txt;
 pub(crate) mod memory;
+pub(crate) mod owned_node;
 pub(crate) mod personal_cancel;
 pub(crate) mod personal_checkout;
 pub(crate) mod personal_jobs;
@@ -143,6 +144,7 @@ struct Host {
     media_login: Option<personal_jobs::Pairing>,
     media_state: personal_media::State,
     txt: Option<local_txt::Pending>,
+    owned_review: Option<owned_node::Pending>,
     result_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
     activity_login: Option<personal_jobs::Pairing>,
@@ -264,6 +266,7 @@ impl HostRegistry {
             media_login: None,
             media_state: Default::default(),
             txt: None,
+            owned_review: None,
             result_login: None,
             checkout_login: None,
             activity_login: None,

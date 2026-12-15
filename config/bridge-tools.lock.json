@@ -430,6 +430,26 @@
         "inspectLocalTxt",
         "previewLocalTxt"
       ]
+    },
+    "owned_node": {
+      "classes": [
+        "OwnedDevice",
+        "OwnedReview",
+        "OwnedTask"
+      ],
+      "functions": [
+        "listOwnedDevices",
+        "reviewOwnedPair",
+        "reviewOwnedText",
+        "confirmOwnedAction",
+        "discardOwnedReview",
+        "inspectOwnedDevice",
+        "revokeOwnedDevice",
+        "listOwnedTasks",
+        "inspectOwnedTask",
+        "cancelOwnedTask",
+        "forgetOwnedTask"
+      ]
     }
   }
 }
