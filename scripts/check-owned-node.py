@@ -19,6 +19,7 @@ def main():
     parser.add_argument('--node',type=Path,required=True)
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--flutter',action='store_true')
+    parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     args=parser.parse_args()
     if not __debug__:raise RuntimeError('Assertions required')
     os.umask(0o077)
@@ -44,7 +45,7 @@ def main():
             if args.flutter:
                 from environment import tool_environment,APP
                 env,tools=tool_environment()
-                env.update(ORANGE_OWNED_FIXTURE=str(root),ORANGE_OWNED_BRIDGE=str(ROOT/'target/debug/liborange_desktop_bridge.dylib'))
+                env.update(ORANGE_OWNED_FIXTURE=str(root),ORANGE_OWNED_BRIDGE=str(args.bridge.resolve(strict=True)))
                 test=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
                     '--no-pub','--reporter','expanded','acceptance/owned_node_test.dart'],env=env,cwd=APP,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=480)
                 output=test.stdout
