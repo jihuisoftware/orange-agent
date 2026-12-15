@@ -96,5 +96,103 @@
     "repository": "https://github.com/Nugine/simd",
     "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
     "upstream_path": "LICENSE"
+  },
+  "wasmi-2.0.6": {
+    "additional_notices": [
+      {
+        "blob": "1399b075915d94e530b1aa7de1938139d713ab31",
+        "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+        "local": "distribution/notices/rust/wasmi-73043945031c/LICENSE-MIT",
+        "repository": "https://github.com/wasmi-labs/wasmi",
+        "sha256": "172bc1497507c1c363496bc23b0f16de8fa8e94befa85db6c8d9fa790e0a8657",
+        "upstream_path": "LICENSE-MIT"
+      }
+    ],
+    "blob": "b35f96d23531d1d9108fdbfe418eba812d3f3fb7",
+    "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+    "local": "distribution/notices/rust/wasmi-73043945031c/LICENSE-APACHE",
+    "repository": "https://github.com/wasmi-labs/wasmi",
+    "sha256": "f031c1608e4a19e8cbcc3394cdba838067e79189610227459e8ffcd669e6f52d",
+    "upstream_path": "LICENSE-APACHE"
+  },
+  "wasmi_collections-2.0.6": {
+    "additional_notices": [
+      {
+        "blob": "1399b075915d94e530b1aa7de1938139d713ab31",
+        "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+        "local": "distribution/notices/rust/wasmi-73043945031c/LICENSE-MIT",
+        "repository": "https://github.com/wasmi-labs/wasmi",
+        "sha256": "172bc1497507c1c363496bc23b0f16de8fa8e94befa85db6c8d9fa790e0a8657",
+        "upstream_path": "LICENSE-MIT"
+      }
+    ],
+    "blob": "b35f96d23531d1d9108fdbfe418eba812d3f3fb7",
+    "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+    "local": "distribution/notices/rust/wasmi-73043945031c/LICENSE-APACHE",
+    "repository": "https://github.com/wasmi-labs/wasmi",
+    "sha256": "f031c1608e4a19e8cbcc3394cdba838067e79189610227459e8ffcd669e6f52d",
+    "upstream_path": "LICENSE-APACHE"
+  },
+  "wasmi_core-2.0.6": {
+    "additional_notices": [
+      {
+        "blob": "1399b075915d94e530b1aa7de1938139d713ab31",
+        "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+        "local": "distribution/notices/rust/wasmi-73043945031c/LICENSE-MIT",
+        "repository": "https://github.com/wasmi-labs/wasmi",
+        "sha256": "172bc1497507c1c363496bc23b0f16de8fa8e94befa85db6c8d9fa790e0a8657",
+        "upstream_path": "LICENSE-MIT"
+      }
+    ],
+    "blob": "b35f96d23531d1d9108fdbfe418eba812d3f3fb7",
+    "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+    "local": "distribution/notices/rust/wasmi-73043945031c/LICENSE-APACHE",
+    "repository": "https://github.com/wasmi-labs/wasmi",
+    "sha256": "f031c1608e4a19e8cbcc3394cdba838067e79189610227459e8ffcd669e6f52d",
+    "upstream_path": "LICENSE-APACHE"
+  },
+  "wasmi_ir-2.0.6": {
+    "additional_notices": [
+      {
+        "blob": "1399b075915d94e530b1aa7de1938139d713ab31",
+        "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+        "local": "distribution/notices/rust/wasmi-73043945031c/LICENSE-MIT",
+        "repository": "https://github.com/wasmi-labs/wasmi",
+        "sha256": "172bc1497507c1c363496bc23b0f16de8fa8e94befa85db6c8d9fa790e0a8657",
+        "upstream_path": "LICENSE-MIT"
+      }
+    ],
+    "blob": "b35f96d23531d1d9108fdbfe418eba812d3f3fb7",
+    "commit": "73043945031ca07ab283bcad9d0d45c0c01cb4c7",
+    "local": "distribution/notices/rust/wasmi-73043945031c/LICENSE-APACHE",
+    "repository": "https://github.com/wasmi-labs/wasmi",
+    "sha256": "f031c1608e4a19e8cbcc3394cdba838067e79189610227459e8ffcd669e6f52d",
+    "upstream_path": "LICENSE-APACHE"
+  },
+  "wasmparser-0.228.0": {
+    "additional_notices": [
+      {
+        "blob": "f9d81955f4bcb8f96a025e2ecc46f39ec536d465",
+        "commit": "e66235859a6ec0502bf6f9dcc358953eda4cafcc",
+        "local": "distribution/notices/rust/wasm-tools-e66235859a6e/LICENSE-Apache-2.0_WITH_LLVM-exception",
+        "repository": "https://github.com/bytecodealliance/wasm-tools",
+        "sha256": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+        "upstream_path": "LICENSE-Apache-2.0_WITH_LLVM-exception"
+      },
+      {
+        "blob": "31aa79387f27e730e33d871925e152e35e428031",
+        "commit": "e66235859a6ec0502bf6f9dcc358953eda4cafcc",
+        "local": "distribution/notices/rust/wasm-tools-e66235859a6e/LICENSE-MIT",
+        "repository": "https://github.com/bytecodealliance/wasm-tools",
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+        "upstream_path": "LICENSE-MIT"
+      }
+    ],
+    "blob": "16fe87b06e802f094b3fbb0894b137bca2b16ef1",
+    "commit": "e66235859a6ec0502bf6f9dcc358953eda4cafcc",
+    "local": "distribution/notices/rust/wasm-tools-e66235859a6e/LICENSE-APACHE",
+    "repository": "https://github.com/bytecodealliance/wasm-tools",
+    "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+    "upstream_path": "LICENSE-APACHE"
   }
 }

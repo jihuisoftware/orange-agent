@@ -60,6 +60,36 @@ if __name__=='__main__':
         (root/'node').write_bytes((kit/'node').read_bytes())
         switch(root,kit,'upgrade')
         switch(root,kit,'rollback')
+        with sqlite3.connect(state/'node.sqlite') as db:
+            db.executescript("CREATE TABLE peers(revoked INTEGER); INSERT INTO peers VALUES(0); CREATE TABLE workspaces(state TEXT,manifest TEXT,output TEXT);CREATE TABLE workspace_parts(body BLOB);")
+        refused(lambda:switch(root,kit,'upgrade',workspaces=True))
+        with sqlite3.connect(state/'node.sqlite') as db:
+            db.execute('UPDATE peers SET revoked=1')
+        mode=runpy.run_path(str(kit/'linux-node.py'))['workspace_args']
+        assert mode(root)==[]
+        switch(root,kit,'upgrade',workspaces=True)
+        assert mode(root)==['--workspaces']
+        with sqlite3.connect(state/'node.sqlite') as db:
+            db.execute("INSERT INTO workspaces VALUES('queued','manifest',NULL)")
+        refused(lambda:switch(root,kit,'rollback'))
+        with sqlite3.connect(state/'node.sqlite') as db:
+            db.execute("DELETE FROM workspaces")
+            db.execute("INSERT INTO workspace_parts VALUES(X'01')")
+        refused(lambda:switch(root,kit,'rollback'))
+        with sqlite3.connect(state/'node.sqlite') as db:
+            db.execute("DELETE FROM workspace_parts")
+        switch(root,kit,'rollback')
+        assert mode(root)==[]
+        if len(sys.argv)>3:
+            with tarfile.open(sys.argv[3]) as v2:
+                for name in ['node','linux-node.py']:
+                    (root/name).write_bytes(v2.extractfile(name).read())
+            switch(root,kit,'upgrade','625dbbe',True)
+            assert mode(root)==['--workspaces']
+            switch(root,kit,'rollback','625dbbe')
+            assert (root/'node').read_bytes()==(root/'rollback-625dbbe/node').read_bytes()
+            assert mode(root)==[]
+            print('PASS both previous releases and workspace opt-in, credential, part and job checks')
         with sqlite3.connect(state/'broker.sqlite') as db:
             db.execute("UPDATE slots SET state='quarantined'")
         refused(lambda:switch(root,kit,'upgrade'))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline transition between the two development kits. Does not manage systemd."""
+"""Offline transition from either previous development kit. Does not manage systemd."""
 import argparse
 import fcntl
 import hashlib
@@ -13,8 +13,13 @@ from contextlib import closing
 
 OLD = {'node':'2e1de0149c43d76aa7d1731880bffa45f1274da98e6e335bd2ed179dab9aaf67',
        'linux-node.py':'720c0695455996f9b4d22ecb013b55153553fec7a599bd767a165bb582358cdd'}
-NEW = {'node':'3e5d9f665e6d014ff0052358e459ee5be465b8c74307bc156ace24bff95d1601',
+V2 = {'node':'3e5d9f665e6d014ff0052358e459ee5be465b8c74307bc156ace24bff95d1601',
        'linux-node.py':'d0653de1748a2ed3680036b8fb0213c85a9aeb33dadb0983fb65ae276eec20a8'}
+
+
+NEW = {'node':'3c9596913c922d0d2a18461eaa796965eb34676e21c7705458f0b778362aae4a',
+       'linux-node.py':'adde343262233a24950e9eec4342c03e4c7a26aea6ea305c74a8ee499e2346a4'}
+SOURCES = {'6ab6945':OLD,'625dbbe':V2}
 
 
 def private(path):
@@ -58,7 +63,7 @@ def replace(path,data):
         temp.unlink(missing_ok=True)
 
 
-def idle(state):
+def idle(state, changing_authority=False):
     if (state/'owner.sock').exists() or (state/'pair.json').exists():
         raise ValueError('stop the service and clear outstanding pairing first')
     for filename in ('node.sqlite','broker.sqlite'):
@@ -70,6 +75,11 @@ def idle(state):
                 if db.execute("SELECT state FROM slots").fetchall()!=[('idle',)]:
                     raise ValueError('device not released')
             else:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspaces'").fetchone():
+                    if db.execute("SELECT 1 FROM workspaces WHERE state IN ('uploading','queued','running') OR manifest IS NOT NULL OR output IS NOT NULL").fetchone() or db.execute('SELECT 1 FROM workspace_parts').fetchone():
+                        raise ValueError('remove remote workspaces before switching')
+                if changing_authority and db.execute('SELECT 1 FROM peers WHERE revoked=0').fetchone():
+                    raise ValueError('revoke existing pairings before changing workspace authority')
                 if db.execute("SELECT count(*) FROM tasks WHERE state IN ('running','cancelling')").fetchone()!=(0,):
                     raise ValueError('unfinished task')
                 if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scheduled_runs'").fetchone():
@@ -77,36 +87,47 @@ def idle(state):
                         raise ValueError('finish or cancel schedules and delete retained results before switching')
 
 
-def switch(root,kit,direction):
+def switch(root,kit,direction,previous="6ab6945",workspaces=False):
+    old=SOURCES[previous]
     state=root/'state'
     private(root)
     private(state)
     regular(state/'node.lock')
     with (state/'node.lock').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        idle(state)
-        backup=root/'rollback-6ab6945'
-        current={k:read(root/k,{OLD[k],NEW[k]}) for k in OLD}
+        flag=root/'allow-workspaces'
+        enabled=flag.exists() or flag.is_symlink()
+        if enabled:
+            read(flag,{hashlib.sha256(NEW['node'].encode()).hexdigest()})
+        enable=workspaces and direction=='upgrade'
+        idle(state,enabled!=enable)
+        backup=root/('rollback-'+previous)
+        current={k:read(root/k,{old[k],NEW[k]}) for k in old}
         if direction=='upgrade':
             incoming={k:read(kit/k,{NEW[k]}) for k in NEW}
-            if all(hashlib.sha256(current[k]).hexdigest()==OLD[k] for k in OLD):
+            if all(hashlib.sha256(current[k]).hexdigest()==old[k] for k in old):
                 backup.mkdir(mode=0o700,exist_ok=True)
                 private(backup)
-                for k in OLD:
+                for k in old:
                     if (backup/k).exists() or (backup/k).is_symlink():
-                        read(backup/k,{OLD[k]})
+                        read(backup/k,{old[k]})
                     else:
                         replace(backup/k,current[k])
         private(backup)
-        saved={k:read(backup/k,{OLD[k]}) for k in OLD}
+        saved={k:read(backup/k,{old[k]}) for k in old}
         target=incoming if direction=='upgrade' else saved
+        if enabled and not enable:
+            flag.unlink()
         for k in ['node','linux-node.py']:
             if current[k]!=target[k]:
-                if read(root/k,{OLD[k],NEW[k]})!=current[k]:
+                if read(root/k,{old[k],NEW[k]})!=current[k]:
                     raise ValueError('installation changed')
                 replace(root/k,target[k])
-        for k,h in (NEW if direction=='upgrade' else OLD).items():
+        for k,h in (NEW if direction=='upgrade' else old).items():
             read(root/k,{h})
+
+        if enable and not enabled:
+            replace(flag,NEW['node'].encode())
 
 
 if __name__=='__main__':
@@ -115,6 +136,9 @@ if __name__=='__main__':
         sys.exit('run as the Linux device owner')
     p=argparse.ArgumentParser()
     p.add_argument('direction',choices=('upgrade','rollback'))
+    p.add_argument('--previous',required=True,choices=tuple(SOURCES))
+    p.add_argument('--workspaces',action='store_true',help='opt in to isolated WebAssembly workspaces on upgrade')
     args=p.parse_args()
-    switch(Path.home()/'.local/share/orange-personal',Path(__file__).resolve().parent,args.direction)
+    if args.direction=='rollback' and args.workspaces:p.error('previous versions do not support workspaces')
+    switch(Path.home()/'.local/share/orange-personal',Path(__file__).resolve().parent,args.direction,args.previous,args.workspaces)
     print('Verified offline switch. Service remains stopped.')

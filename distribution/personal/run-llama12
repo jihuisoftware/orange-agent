@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+export LD_LIBRARY_PATH=/usr/local/lib/ollama/cuda_v12:/usr/local/lib/ollama
+export GGML_BACKEND_PATH=/usr/local/lib/ollama/cuda_v12/libggml-cuda.so
+exec /usr/local/lib/ollama/llama-server "$@"
