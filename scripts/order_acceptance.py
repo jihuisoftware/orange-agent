@@ -11,12 +11,16 @@ from urllib.parse import urlsplit,parse_qs
 from environment import APP,tool_environment
 
 
-def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False):
+def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False,market=False):
     env,tools=tool_environment()
     env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",CARGO_PROFILE_DEV_DEBUG="0",
                ORANGE_ORDER_BRIDGE=str(bridge.resolve(strict=True)))
     if not __debug__:
         raise RuntimeError("Assertions required")
+    env.pop("ORANGE_MARKET_TEST",None)
+    if market:
+        assert not stream and not read_reply and not cancel_hooks
+        env["ORANGE_MARKET_TEST"]="1"
     env.pop("ORANGE_STREAM_TEXT",None)
     env.pop("ORANGE_CANCEL_RUNNING",None)
     env.pop("ORANGE_READ_REPLY",None)
@@ -166,6 +170,11 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
             if read_reply:
                 expected.append("confirmation")
                 assert "VERIFIED exact committed text and revoked view" in text
+            if market:
+                assert "VERIFIED local market approval, bill and review closure" in text
+                assert sql("SELECT count(*) FROM personal_review_closures WHERE action='accepted'")=="1"
+                assert sql("SELECT count(*) FROM personal_delivery_reviews WHERE disposition='verified'")=="1"
+                assert sql("SELECT count(*) FROM job_settlements")=="1"
             assert stages==expected+["revoked"]
             for file in (tmp/"host").rglob("*.sqlite*"):
                 data=file.read_bytes()

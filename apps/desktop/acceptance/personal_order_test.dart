@@ -13,6 +13,7 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final cancelling = Platform.environment['ORANGE_CANCEL_RUNNING'] == '1';
+  final market = Platform.environment['ORANGE_MARKET_TEST'] == '1';
   final streaming = Platform.environment['ORANGE_STREAM_TEXT'] == '1';
   final tmp = Directory(Platform.environment['ORANGE_ORDER_WORK']!);
   late host.HostView session;
@@ -153,6 +154,11 @@ void main() {
       );
       await tap('个人远程文本任务');
       await signedIn();
+      if (market) {
+        await tap('查看共享邀请与额度');
+        await waitFor(find.textContaining('本机开发市场'));
+        await waitFor(find.textContaining('剩余 5 次'));
+      }
       await tap('推理设备地区');
       await t.pumpAndSettle();
       await t.tap(find.text('美国').last);
@@ -186,7 +192,11 @@ void main() {
       final reviewed = jsonDecode((await file('terms')).readAsStringSync());
       expect(find.text('最高冻结 ${reviewed["max"]} 开发微积分'), findsOneWidget);
       expect(
-        find.text('赠送 100  ·  供给收益 80  ·  购买 ${reviewed["purchased"]}'),
+        find.text(
+          market
+              ? '赠送 ${reviewed["max"]}  ·  供给收益 0  ·  购买 0'
+              : '赠送 100  ·  供给收益 80  ·  购买 ${reviewed["purchased"]}',
+        ),
         findsOneWidget,
       );
       await tap('确认冻结并提交');
@@ -334,6 +344,21 @@ void main() {
         ),
         findsOneWidget,
       );
+      if (market) {
+        await tap('核对计量与复核状态');
+        await waitFor(find.text('服务端与本机计算一致'));
+        expect(
+          find.textContaining('实际结算 ${delivered["charge"]}'),
+          findsOneWidget,
+        );
+        await tap('发起订单复核');
+        await tap('确认本次操作');
+        await waitFor(find.text('接受核对结果'));
+        await tap('接受核对结果');
+        await tap('确认本次操作');
+        await waitFor(find.text('已接受核对结果。'));
+        debugPrint('VERIFIED local market approval, bill and review closure');
+      }
       final reading = Platform.environment['ORANGE_READ_REPLY'] == '1';
       if (reading) {
         await tap('切换到只读模式查看回复');
