@@ -11,13 +11,21 @@ from urllib.parse import urlsplit,parse_qs
 from environment import APP,tool_environment
 
 
-def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False,market=False):
+def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False,market=False,selection=None,quality=False):
     env,tools=tool_environment()
     env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",CARGO_PROFILE_DEV_DEBUG="0",
                ORANGE_ORDER_BRIDGE=str(bridge.resolve(strict=True)))
     if not __debug__:
         raise RuntimeError("Assertions required")
     env.pop("ORANGE_MARKET_TEST",None)
+    env.pop("ORANGE_QUALITY",None)
+    if quality:
+        assert selection and market
+        env['ORANGE_QUALITY']='1'
+    env.pop("ORANGE_COMPARE",None)
+    if selection:
+        assert market
+        env["ORANGE_COMPARE"]=json.dumps({k:selection[k] for k in ("primary","secondary")})
     if market:
         assert not stream and not read_reply and not cancel_hooks
         env["ORANGE_MARKET_TEST"]="1"
@@ -91,13 +99,30 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                 if take("before-upload"):
                     assert sql("SELECT count(*) FROM artifacts")=="0"
                     assert sql("SELECT count(*) FROM quotes")=="0"
+                    if selection:selection['transition']('remove')
                     signal("no-upload")
+                if selection and take('stale-blocked'):
+                    assert sql("SELECT count(*) FROM artifacts")=="0"
+                    assert sql("SELECT count(*) FROM quotes")=="0"
+                    assert sql("SELECT count(*) FROM jobs")=="0"
+                    assert sql(f"SELECT reserved_gift FROM wallets WHERE owner_id='{owner}'")=="0"
+                    selection['transition']('relist')
+                    signal('renewed-offers')
+                if selection and take('first-quote'):
+                    assert sql("SELECT count(*) FROM personal_text_reviews")=="1"
+                    assert sql("SELECT target_node_id FROM quote_execution_plans")=="second-device"
+                    assert sql("SELECT count(*) FROM jobs")=="0"
+                    assert sql(f"SELECT reserved_gift FROM wallets WHERE owner_id='{owner}'")=="0"
+                    signal('quote-not-held')
                 if take("reviewed"):
-                    assert sql(f"SELECT count(*) FROM artifacts WHERE owner_id='{owner}' AND state='available'")=="1"
-                    assert sql("SELECT count(*) FROM personal_text_previews")=="1"
+                    expected_count="2" if selection else "1"
+                    assert sql(f"SELECT count(*) FROM artifacts WHERE owner_id='{owner}' AND state='available'")==expected_count
+                    assert sql("SELECT count(*) FROM personal_text_previews")==expected_count
+                    if selection:
+                        assert sql("SELECT count(DISTINCT target_node_id) FROM quote_execution_plans")=="2"
                     assert sql("SELECT count(*) FROM jobs")=="0"
                     assert sql(f"SELECT reserved_gift+reserved_earned+reserved_purchased FROM wallets WHERE owner_id='{owner}'")=="0"
-                    maximum=int(sql(f"SELECT max_amount FROM quotes WHERE owner_id='{owner}'"))
+                    maximum=int(sql(f"SELECT max_amount FROM quotes q JOIN quote_execution_plans e USING(quote_id) WHERE q.owner_id='{owner}' AND e.target_node_id='desktop-device'"))
                     assert 180<maximum<=(4990 if cancel_hooks or stream else 990)
                     signal("terms",{"max":str(maximum),"purchased":str(maximum-180)})
                 if take("submitted"):
@@ -157,6 +182,9 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
             print(re.sub(r"o[a-z]1\.[a-f0-9.-]+","[redacted]",text),flush=True)
             assert child.returncode==0 and "+1: All tests passed!" in text, stages
             expected=["confirmation","no-upload","terms","settled","session-ended","confirmation"]
+            if selection:
+                expected[2:2]=['renewed-offers','quote-not-held']
+                assert 'VERIFIED two offers and fresh consent after delisting' in text
             if stream:
                 expected=["confirmation","no-upload","terms","confirmation","still-running","confirmation","settled"]
                 assert "VERIFIED live prefixes before commit, reconnected original, final digest and revocation" in text
@@ -170,7 +198,12 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
             if read_reply:
                 expected.append("confirmation")
                 assert "VERIFIED exact committed text and revoked view" in text
-            if market:
+            if quality:
+                assert "VERIFIED quality review requested" in text
+                assert sql("SELECT count(*) FROM personal_review_closures")=="0"
+                assert sql("SELECT count(*) FROM personal_delivery_reviews WHERE category='quality' AND disposition='needs_review'")=="1"
+                assert sql("SELECT count(*) FROM job_settlements")=="1"
+            elif market:
                 assert "VERIFIED local market approval, bill and review closure" in text
                 assert sql("SELECT count(*) FROM personal_review_closures WHERE action='accepted'")=="1"
                 assert sql("SELECT count(*) FROM personal_delivery_reviews WHERE disposition='verified'")=="1"
@@ -178,6 +211,8 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
             assert stages==expected+["revoked"]
             for file in (tmp/"host").rglob("*.sqlite*"):
                 data=file.read_bytes()
+                if selection:
+                    assert all(s.encode() not in data for s in ('qwen-05b','desktop-device','second-device',selection['primary'],selection['secondary']))
                 assert b"of1." not in data and b"Write a short story" not in data
                 assert b"oz1." not in data and b"Count from 1 to 10000" not in data
                 assert b"oy1." not in data and b"ot1." not in data and b"Say a short greeting." not in data

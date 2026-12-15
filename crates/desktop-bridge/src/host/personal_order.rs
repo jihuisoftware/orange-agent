@@ -2,6 +2,7 @@
 //! split and signed-in client stay together in this host until consumed.
 #[path = "personal_order_assess.rs"]
 mod assess;
+mod selection;
 use super::{Host, account, failure, personal_jobs};
 use crate::{
     actor,
@@ -17,6 +18,7 @@ use orange_protocol::{
 };
 use reqwest::{Client, Url, header};
 use rusqlite::{Connection, params};
+pub(crate) use selection::discover;
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Instant};
@@ -49,6 +51,7 @@ pub(super) struct State {
     identity: Option<(String, String)>,
     generation: Option<Uuid>,
     quote: Option<Pending>,
+    offers: Option<selection::Batch>,
 }
 struct Pending {
     confirmation: String,
@@ -184,6 +187,7 @@ impl State {
         Ok(bookmark_scope(service, user, owner))
     }
     fn invalidate(&mut self) {
+        self.offers = None;
         self.generation = None;
         self.quote = None;
     }
@@ -226,6 +230,24 @@ fn db(root: &Path) -> Result<Connection> {
             job TEXT, UNIQUE(scope,invocation));",
     )
     .map_err(storage)?;
+    // Keep build 20 bookmarks readable. Old clients name columns on
+    // insertion, so a rollback creates a legacy row with no route metadata.
+    let columns = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('personal_text_orders') WHERE name='approved_route')";
+    if !db
+        .query_row(columns, [], |r| r.get::<_, bool>(0))
+        .map_err(storage)?
+    {
+        let tx =
+            rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
+                .map_err(storage)?;
+        if !tx
+            .query_row(columns, [], |r| r.get::<_, bool>(0))
+            .map_err(storage)?
+        {
+            tx.execute_batch("ALTER TABLE personal_text_orders ADD COLUMN approved_route TEXT CHECK(length(approved_route)<=4096)").map_err(storage)?;
+        }
+        tx.commit().map_err(storage)?;
+    }
     Ok(db)
 }
 fn recent(db: &Connection, scope: &str) -> Result<Vec<OrderReference>> {
@@ -437,69 +459,16 @@ pub(crate) async fn prepare(
     if !d.consent_to_upload {
         return Err(failure("ORDER_UPLOAD_CONSENT_REQUIRED"));
     }
-    let ceiling = Money::try_from(d.ceiling.clone()).map_err(|_| failure("ORDER_INPUT_INVALID"))?;
-    let placement = TextPlacement {
-        model_version: d.model_version,
-        region_id: d.region,
-        max_amount: ceiling,
-    };
-    if !placement.valid()
-        || !(1..=4096).contains(&d.output_limit)
-        || !valid(&d.budget_id)
-        || !valid_digest(&d.model_sha256)
-        || d.prompt.trim().is_empty()
-        || d.prompt.len() > 65536
-    {
-        return Err(failure("ORDER_INPUT_INVALID"));
-    }
+    let placement = selection::placement(&d)?;
     let access = Access::open(handle, reference).await?;
-    let identity = (d.user_id.clone(), d.owner_id.clone());
-    let ticket = Uuid::new_v4();
-    access
-        .local(move |host| {
-            let s = &mut host.order_state;
-            s.invalidate();
-            if s.identity.as_ref() != Some(&identity) {
-                return Err(changed());
-            }
-            s.generation = Some(ticket);
-            Ok(())
+    let (ticket, price, issued, d) = access
+        .local(move |h| {
+            let (ticket, price, issued) = selection::consume(&mut h.order_state, &d)?;
+            Ok((ticket, price, issued, d))
         })
         .await?;
-    let market = catalog(&access).await?;
-    let model = market
-        .data
-        .iter()
-        .find(|m| m.model_version == placement.model_version && m.model_sha256 == d.model_sha256)
-        .ok_or_else(|| failure("ORDER_MODEL_UNAVAILABLE"))?;
-    // One unit is a discovery lower bound, never a billable measurement.
-    let capacity: TextCapacityView = access
-        .read(
-            "capacity",
-            &[
-                ("model_version", &placement.model_version),
-                ("region_id", &placement.region_id),
-                ("output_limit", &d.output_limit.to_string()),
-                ("estimated_input_units", "1"),
-                ("max_amount", &d.ceiling),
-            ],
-        )
-        .await?;
-    let price = capacity
-        .candidates
-        .into_iter()
-        .find(|c| {
-            c.region_id == placement.region_id
-                && c.price.model_version == placement.model_version
-                && c.estimated_max_amount.0 <= ceiling.0
-                && c.price
-                    .output_limit
-                    .parse::<u32>()
-                    .is_ok_and(|v| v >= d.output_limit)
-                && model.offers.iter().any(|v| price_matches(v, &c.price))
-        })
-        .ok_or_else(|| failure("ORDER_NO_CAPACITY"))?
-        .price;
+    let (max_request_bytes, rows) = selection::candidates(&access, &d, &placement).await?;
+    selection::recheck(&price, &rows, issued)?;
     let request = Prepare {
         user_id: d.user_id,
         owner_id: d.owner_id,
@@ -514,10 +483,11 @@ pub(crate) async fn prepare(
     let bytes = request
         .input()
         .map_err(|_| failure("ORDER_INPUT_INVALID"))?;
-    if bytes.len() > model.max_request_bytes as usize {
+    if bytes.len() > max_request_bytes as usize {
         return Err(failure("ORDER_INPUT_INVALID"));
     }
     access.check(ticket).await?;
+    selection::recheck(&price, &rows, issued)?;
     let started = Instant::now();
     let review: Review = access
         .post("review", &request.invocation_id, &request)
@@ -540,6 +510,7 @@ pub(crate) async fn prepare(
                 return Err(failure("ORDER_EXPIRED"));
             }
             let view = OrderQuote {
+                price_version: price.price_version.clone(),
                 confirmation: confirmation.clone(),
                 invocation_id: q.invocation_id.clone(),
                 user_id: request.user_id,
@@ -593,15 +564,71 @@ fn authorize(s: &mut State, confirmation: &str, consent: bool) -> Result<Approva
         consent: Consent::RemoteTextAndPersonalHoldV1,
     })
 }
+/// These fields do not reconstruct a quote or identify a device on disk.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApprovedRoute {
+    basis: String,
+    output_limit: u32,
+    fee_bps: u16,
+}
+impl ApprovedRoute {
+    fn fingerprint(&self, scope: &str, invocation: &str, terms: [&str; 5]) -> Result<String> {
+        let bytes = serde_json::to_vec(&(
+            "personal.order.route.v1",
+            scope,
+            invocation,
+            terms,
+            self.output_limit,
+            self.fee_bps,
+        ))
+        .map_err(storage)?;
+        Ok(hex::encode(Sha256::digest(bytes)))
+    }
+}
+fn approved_route(db: &Connection, scope: &str, invocation: &str) -> Result<Option<ApprovedRoute>> {
+    let body: Option<String> = db
+        .query_row(
+            "SELECT approved_route FROM personal_text_orders WHERE scope=? AND invocation=?",
+            params![scope, invocation],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    body.map(|text| {
+        let r: ApprovedRoute = serde_json::from_str(&text).map_err(storage)?;
+        if !valid_digest(&r.basis) || r.fee_bps > 10000 || !(1..=4096).contains(&r.output_limit) {
+            return Err(invalid());
+        }
+        Ok(r)
+    })
+    .transpose()
+}
 fn remember(db: &Connection, scope: &str, a: &Approval) -> Result<()> {
     let q = &a.terms.quote;
+    let mut route = ApprovedRoute {
+        basis: String::new(),
+        output_limit: q.output_limit.parse().map_err(|_| invalid())?,
+        fee_bps: a.terms.fee_bps,
+    };
+    route.basis = route.fingerprint(
+        scope,
+        &q.invocation_id,
+        [
+            &a.terms.node_id,
+            &q.price_version,
+            &a.terms.input_price.0.to_string(),
+            &a.terms.output_price.0.to_string(),
+            &q.input_units,
+        ],
+    )?;
     db.execute(
-        "INSERT INTO personal_text_orders(scope,invocation,budget,maximum) VALUES(?1,?2,?3,?4)",
+        "INSERT INTO personal_text_orders(scope,invocation,budget,maximum,approved_route) VALUES(?1,?2,?3,?4,?5)",
         params![
             scope,
             q.invocation_id,
             q.root_budget_id,
-            q.max_amount.0.units()
+            q.max_amount.0.units(),
+            serde_json::to_string(&route).map_err(storage)?
         ],
     )
     .map_err(storage)?;
@@ -776,6 +803,7 @@ mod tests {
         let state = State {
             identity: Some(("alice".into(), "personal".into())),
             generation: Some(Uuid::new_v4()),
+            offers: None,
             quote: Some(Pending {
                 confirmation: "one-use".into(),
                 review,
@@ -853,6 +881,25 @@ mod tests {
         assert!(authorize(&mut state, "one-use", true).is_err());
     }
     #[test]
+    fn migrate_legacy_orders_preserves_unattributed_rows_and_scopes() {
+        let tmp = tempfile::tempdir().expect("temp");
+        let root = tmp.path().canonicalize().expect("root");
+        let c = personal_jobs::open(&root).expect("legacy database");
+        c.execute_batch("CREATE TABLE personal_text_orders(seq INTEGER PRIMARY KEY,scope TEXT NOT NULL,invocation TEXT NOT NULL,budget TEXT NOT NULL,maximum INTEGER NOT NULL,job TEXT,UNIQUE(scope,invocation));
+          INSERT INTO personal_text_orders(scope,invocation,budget,maximum) VALUES('scope','original','budget',260);").expect("seed");
+        drop(c);
+        for _ in 0..2 {
+            let c = db(&root).expect("upgrade");
+            record(&c, "scope", "original", job()).expect("legacy job");
+            assert!(
+                approved_route(&c, "scope", "original")
+                    .expect("legacy metadata")
+                    .is_none()
+            );
+            assert!(approved_route(&c, "other", "original").is_err());
+        }
+    }
+    #[test]
     fn crash_bookmark_cannot_reconstruct_a_post_or_accept_another_job() {
         let dir = tempfile::tempdir().expect("private temp");
         // Match the Host's canonical root, including macOS /var -> /private/var.
@@ -889,6 +936,22 @@ mod tests {
         bad.root_budget_id = "new".into();
         assert!(record(&store, &scope, "original", bad).is_err());
         record(&store, &scope, "original", job()).expect("validated job");
+        let route = approved_route(&store, &scope, "original")
+            .expect("read pin")
+            .expect("present");
+        let expected = ["device", "v1", "2000", "6000", "34"];
+        assert_eq!(
+            route.basis,
+            route
+                .fingerprint(&scope, "original", expected)
+                .expect("original")
+        );
+        assert_ne!(
+            route.basis,
+            route
+                .fingerprint(&scope, "swapped", expected)
+                .expect("swapped")
+        );
         let mut bad = job();
         bad.job_id = "swapped".into();
         assert!(record(&store, &scope, "original", bad).is_err());
@@ -915,6 +978,7 @@ mod tests {
         let bytes = std::fs::read(root.join("personal-jobs.sqlite")).expect("database");
         for denied in [
             "Private single message",
+            "device",
             "one-use",
             "qwen-05b",
             "alice",

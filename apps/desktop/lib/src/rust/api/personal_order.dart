@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'personal_jobs.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`
 
 Future<JobLogin> beginOrderLogin({
   required String handle,
@@ -54,6 +54,16 @@ Future<List<OrderModel>> listOrderModels({
 }) => RustLib.instance.api.crateApiPersonalOrderListOrderModels(
   handle: handle,
   pairingHandle: pairingHandle,
+);
+
+Future<List<OrderOffer>> discoverTextOffers({
+  required String handle,
+  required String pairingHandle,
+  required OrderDraft draft,
+}) => RustLib.instance.api.crateApiPersonalOrderDiscoverTextOffers(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  draft: draft,
 );
 
 Future<OrderQuote> prepareTextOrder({
@@ -119,6 +129,7 @@ Future<DeliveryAssessment> deliveryAssessment({
 );
 
 class DeliveryAssessment {
+  final bool? routeVerified;
   final int version;
   final String userId;
   final String ownerId;
@@ -129,6 +140,7 @@ class DeliveryAssessment {
   final ReviewTicket? review;
 
   const DeliveryAssessment({
+    this.routeVerified,
     required this.version,
     required this.userId,
     required this.ownerId,
@@ -141,6 +153,7 @@ class DeliveryAssessment {
 
   @override
   int get hashCode =>
+      routeVerified.hashCode ^
       version.hashCode ^
       userId.hashCode ^
       ownerId.hashCode ^
@@ -155,6 +168,7 @@ class DeliveryAssessment {
       identical(this, other) ||
       other is DeliveryAssessment &&
           runtimeType == other.runtimeType &&
+          routeVerified == other.routeVerified &&
           version == other.version &&
           userId == other.userId &&
           ownerId == other.ownerId &&
@@ -312,6 +326,7 @@ class OrderContext {
 }
 
 class OrderDraft {
+  final String? selectionId;
   final String userId;
   final String ownerId;
   final String budgetId;
@@ -324,6 +339,7 @@ class OrderDraft {
   final bool consentToUpload;
 
   const OrderDraft({
+    this.selectionId,
     required this.userId,
     required this.ownerId,
     required this.budgetId,
@@ -338,6 +354,7 @@ class OrderDraft {
 
   @override
   int get hashCode =>
+      selectionId.hashCode ^
       userId.hashCode ^
       ownerId.hashCode ^
       budgetId.hashCode ^
@@ -354,6 +371,7 @@ class OrderDraft {
       identical(this, other) ||
       other is OrderDraft &&
           runtimeType == other.runtimeType &&
+          selectionId == other.selectionId &&
           userId == other.userId &&
           ownerId == other.ownerId &&
           budgetId == other.budgetId &&
@@ -397,7 +415,63 @@ class OrderModel {
           contextTokens == other.contextTokens;
 }
 
+class OrderOffer {
+  final String selectionId;
+  final String nodeId;
+  final String priceVersion;
+  final String modelVersion;
+  final String region;
+  final String inputPrice;
+  final String outputPrice;
+  final String outputLimit;
+  final int feeBps;
+  final String minimumHold;
+
+  const OrderOffer({
+    required this.selectionId,
+    required this.nodeId,
+    required this.priceVersion,
+    required this.modelVersion,
+    required this.region,
+    required this.inputPrice,
+    required this.outputPrice,
+    required this.outputLimit,
+    required this.feeBps,
+    required this.minimumHold,
+  });
+
+  @override
+  int get hashCode =>
+      selectionId.hashCode ^
+      nodeId.hashCode ^
+      priceVersion.hashCode ^
+      modelVersion.hashCode ^
+      region.hashCode ^
+      inputPrice.hashCode ^
+      outputPrice.hashCode ^
+      outputLimit.hashCode ^
+      feeBps.hashCode ^
+      minimumHold.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OrderOffer &&
+          runtimeType == other.runtimeType &&
+          selectionId == other.selectionId &&
+          nodeId == other.nodeId &&
+          priceVersion == other.priceVersion &&
+          modelVersion == other.modelVersion &&
+          region == other.region &&
+          inputPrice == other.inputPrice &&
+          outputPrice == other.outputPrice &&
+          outputLimit == other.outputLimit &&
+          feeBps == other.feeBps &&
+          minimumHold == other.minimumHold;
+}
+
 class OrderQuote {
+  final String priceVersion;
   final String confirmation;
   final String invocationId;
   final String userId;
@@ -418,6 +492,7 @@ class OrderQuote {
   final int remainingSeconds;
 
   const OrderQuote({
+    required this.priceVersion,
     required this.confirmation,
     required this.invocationId,
     required this.userId,
@@ -440,6 +515,7 @@ class OrderQuote {
 
   @override
   int get hashCode =>
+      priceVersion.hashCode ^
       confirmation.hashCode ^
       invocationId.hashCode ^
       userId.hashCode ^
@@ -464,6 +540,7 @@ class OrderQuote {
       identical(this, other) ||
       other is OrderQuote &&
           runtimeType == other.runtimeType &&
+          priceVersion == other.priceVersion &&
           confirmation == other.confirmation &&
           invocationId == other.invocationId &&
           userId == other.userId &&

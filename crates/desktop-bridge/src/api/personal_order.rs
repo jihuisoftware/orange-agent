@@ -31,7 +31,21 @@ pub struct OrderModel {
     pub repository: String,
     pub context_tokens: u32,
 }
+#[derive(Clone)]
+pub struct OrderOffer {
+    pub selection_id: String,
+    pub node_id: String,
+    pub price_version: String,
+    pub model_version: String,
+    pub region: String,
+    pub input_price: String,
+    pub output_price: String,
+    pub output_limit: String,
+    pub fee_bps: u16,
+    pub minimum_hold: String,
+}
 pub struct OrderDraft {
+    pub selection_id: Option<String>,
     pub user_id: String,
     pub owner_id: String,
     pub budget_id: String,
@@ -45,6 +59,7 @@ pub struct OrderDraft {
 }
 #[derive(Clone)]
 pub struct OrderQuote {
+    pub price_version: String,
     pub confirmation: String,
     pub invocation_id: String,
     pub user_id: String,
@@ -104,6 +119,13 @@ pub async fn list_order_models(
     pairing_handle: String,
 ) -> Result<Vec<OrderModel>, BridgeError> {
     orders::models(handle, pairing_handle).await
+}
+pub async fn discover_text_offers(
+    handle: String,
+    pairing_handle: String,
+    draft: OrderDraft,
+) -> Result<Vec<OrderOffer>, BridgeError> {
+    orders::discover(handle, pairing_handle, draft).await
 }
 pub async fn prepare_text_order(
     handle: String,
@@ -185,6 +207,8 @@ pub struct ReviewTicket {
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeliveryAssessment {
+    #[serde(skip)]
+    pub route_verified: Option<bool>,
     pub version: u32,
     pub user_id: String,
     pub owner_id: String,

@@ -34,6 +34,22 @@ fn verify_bill(bill: &MeteredBill, maximum: u128) -> Result<bool> {
         && calculated == charge
         && amount(&bill.platform_fee)? + amount(&bill.provider_pending)? == charge)
 }
+fn agrees(bill: &MeteredBill, pin: &ApprovedRoute, scope: &str, invocation: &str) -> Result<bool> {
+    Ok(pin.basis
+        == pin.fingerprint(
+            scope,
+            invocation,
+            [
+                &bill.node_id,
+                &bill.price_version,
+                &bill.input_price,
+                &bill.output_price,
+                &bill.input_units,
+            ],
+        )?
+        && amount(&bill.output_units)? <= u128::from(pin.output_limit)
+        && amount(&bill.platform_fee)? == amount(&bill.charge)? * u128::from(pin.fee_bps) / 10000)
+}
 pub(crate) async fn read(
     handle: String,
     reference: String,
@@ -49,13 +65,39 @@ pub(crate) async fn read(
     let service = access.service.clone();
     let id = invocation.clone();
     let expected = job.clone();
-    let (binding,maximum)=access.local(move|h|{
+    let (binding,maximum,pin)=access.local(move|h|{
         let scope=h.order_state.scope(&service)?;
-        let maximum:i64=db(&h.root)?.query_row("SELECT maximum FROM personal_text_orders WHERE scope=? AND invocation=? AND job=?",
+        let c=db(&h.root)?;
+        let maximum:i64=c.query_row("SELECT maximum FROM personal_text_orders WHERE scope=? AND invocation=? AND job=?",
             params![scope,id,expected],|row|row.get(0)).map_err(|_|changed())?;
-        Ok((scope,u128::try_from(maximum).map_err(|_|invalid())?))
+        let pin=approved_route(&c,&scope,&id)?;
+        Ok((scope,u128::try_from(maximum).map_err(|_|invalid())?,pin))
     }).await?;
     let route = format!("assessment/{invocation}");
+    if let Some(d) = &decision
+        && d.action == "accepted"
+    {
+        let prior: DeliveryAssessment = access.read(&route, &[]).await?;
+        if prior.version != 1
+            || prior.invocation_id != invocation
+            || prior.job_id != job
+            || bookmark_scope(&access.service, &prior.user_id, &prior.owner_id) != binding
+            || !prior.verified
+            || !verify_bill(&prior.evidence, maximum)?
+            || pin
+                .as_ref()
+                .map(|r| agrees(&prior.evidence, r, &binding, &invocation))
+                .transpose()?
+                == Some(false)
+            || !prior.review.as_ref().is_some_and(|v| {
+                Some(&v.ticket) == d.ticket.as_ref()
+                    && v.category == "charge"
+                    && matches!(v.status.as_str(), "verified" | "accepted")
+            })
+        {
+            return Err(invalid());
+        }
+    }
     let mut page: DeliveryAssessment = if let Some(d) = &decision {
         access.post(&route, &invocation, d).await?
     } else {
@@ -68,8 +110,11 @@ pub(crate) async fn read(
     {
         return Err(changed());
     }
-    let verified = verify_bill(&page.evidence, maximum)?;
-    page.verified &= verified;
+    page.route_verified = pin
+        .as_ref()
+        .map(|r| agrees(&page.evidence, r, &binding, &invocation))
+        .transpose()?;
+    page.verified &= verify_bill(&page.evidence, maximum)? && page.route_verified != Some(false);
     if let Some(t) = &page.review
         && (!ticket_valid(&t.ticket)
             || !matches!(t.category.as_str(), "quality" | "charge" | "delivery")
@@ -121,6 +166,20 @@ mod tests {
             result_available: true,
         };
         assert!(verify_bill(&b, 4).expect("valid"));
+        let mut route = ApprovedRoute {
+            basis: String::new(),
+            output_limit: 2,
+            fee_bps: 2000,
+        };
+        let terms = ["peer", "p1", "500", "500", "1"];
+        route.basis = route.fingerprint("s", "call", terms).expect("hash");
+        assert!(agrees(&b, &route, "s", "call").expect("bound"));
+        b.node_id = "elsewhere".into();
+        assert!(!agrees(&b, &route, "s", "call").expect("wrong device"));
+        b.node_id = "peer".into();
+        route.fee_bps = 5000;
+        route.basis = route.fingerprint("s", "call", terms).expect("hash");
+        assert!(!agrees(&b, &route, "s", "call").expect("wrong fee"));
         assert!(verify_bill(&b, 5).is_err());
         b.charge = "1".into();
         b.provider_pending = "1".into();

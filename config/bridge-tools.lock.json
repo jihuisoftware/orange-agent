@@ -321,7 +321,8 @@
         "MeteredBill",
         "ReviewTicket",
         "DeliveryDecision",
-        "DeliveryAssessment"
+        "DeliveryAssessment",
+        "OrderOffer"
       ],
       "functions": [
         "beginOrderLogin",
@@ -334,7 +335,8 @@
         "recoverTextOrder",
         "discardTextQuote",
         "readSharingStatus",
-        "deliveryAssessment"
+        "deliveryAssessment",
+        "discoverTextOffers"
       ]
     },
     "personal_checkout": {

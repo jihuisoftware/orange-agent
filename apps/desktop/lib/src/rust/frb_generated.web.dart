@@ -501,6 +501,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OrderModel> dco_decode_list_order_model(dynamic raw);
 
   @protected
+  List<OrderOffer> dco_decode_list_order_offer(dynamic raw);
+
+  @protected
   List<OrderReference> dco_decode_list_order_reference(dynamic raw);
 
   @protected
@@ -819,6 +822,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OrderModel dco_decode_order_model(dynamic raw);
+
+  @protected
+  OrderOffer dco_decode_order_offer(dynamic raw);
 
   @protected
   OrderQuote dco_decode_order_quote(dynamic raw);
@@ -1682,6 +1688,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OrderModel> sse_decode_list_order_model(SseDeserializer deserializer);
 
   @protected
+  List<OrderOffer> sse_decode_list_order_offer(SseDeserializer deserializer);
+
+  @protected
   List<OrderReference> sse_decode_list_order_reference(
     SseDeserializer deserializer,
   );
@@ -2076,6 +2085,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OrderModel sse_decode_order_model(SseDeserializer deserializer);
+
+  @protected
+  OrderOffer sse_decode_order_offer(SseDeserializer deserializer);
 
   @protected
   OrderQuote sse_decode_order_quote(SseDeserializer deserializer);
@@ -3178,6 +3190,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_order_offer(
+    List<OrderOffer> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_order_reference(
     List<OrderReference> self,
     SseSerializer serializer,
@@ -3698,6 +3716,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_order_model(OrderModel self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_offer(OrderOffer self, SseSerializer serializer);
 
   @protected
   void sse_encode_order_quote(OrderQuote self, SseSerializer serializer);

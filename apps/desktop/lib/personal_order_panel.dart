@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
 import 'delivery_review_panel.dart';
+import 'order_offers.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -57,6 +58,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _sending = false;
   int _epoch = 0;
   OrderDraft? _draft;
+  List<OrderOffer> _offers = const [];
+  OrderOffer? _choice;
   OrderQuote? _quote;
   OrderReceipt? _receipt;
   TextResultKey? _selected;
@@ -199,6 +202,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _models = [];
     _model = null;
     _region = null;
+    _offers = const [];
+    _choice = null;
     _draft = null;
     _quote = null;
     _receipt = null;
@@ -302,6 +307,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
 
   String _error(Object e) => switch (e is BridgeError ? e.code : '') {
     'ORDER_TRIAL_EXPIRED' => '邀请、可用时段或积分额度已变化。请核对原任务和最新共享额度。',
+    'ORDER_OFFER_CHANGED' => '原报价已失效、费率改变或设备不可用。本次未上传，请重新选择。',
     'ORDER_NO_CAPACITY' => '所选地区没有符合上限的可用设备。请检查地区、额度和输出长度。',
     'ORDER_EXPIRED' => '报价已过期，未创建新订单。请重新询价。',
     'ORDER_FUNDING_CHANGED' => '冻结来源已变化，未创建订单。请重新询价并确认。',
@@ -748,6 +754,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     setState(() {
       _busy = true;
       _notice = message;
+      _offers = const [];
+      _choice = null;
       _draft = null;
       _quote = null;
       _countdown?.cancel();
@@ -853,7 +861,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     });
   }
 
-  void _preview() {
+  Future<void> _preview() async {
+    if (_busy || _draft != null) return;
     if (!_compatible()) {
       setState(() => _reset(message: accountConflict));
       return;
@@ -879,7 +888,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       );
       return;
     }
+    final epoch = ++_epoch;
+    _countdown?.cancel();
+    _refresh?.cancel();
     setState(() {
+      _busy = true;
+      _offers = const [];
+      _choice = null;
       _receipt = null;
       _notice = null;
       _draft = OrderDraft(
@@ -895,11 +910,57 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         consentToUpload: false,
       );
     });
+    final draft = _draft!;
+    try {
+      final offers = await discoverTextOffers(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        draft: draft,
+      );
+      if (!_current(epoch)) return;
+      if (!_compatible() ||
+          offers.isEmpty ||
+          offers.any(
+            (o) =>
+                o.modelVersion != draft.modelVersion ||
+                o.region != draft.region,
+          ) ||
+          offers.map((o) => o.priceVersion).toSet().length != offers.length) {
+        setState(() => _reset(message: '无法核实设备与报价，请重新登录。'));
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _offers = offers;
+        _choice = offers.length == 1 ? offers.single : null;
+      });
+      _countdown = Timer(const Duration(seconds: 60), () {
+        if (_current(epoch) && _quote == null && !_busy) {
+          unawaited(_edit('设备列表已过期，请重新查询。'));
+        }
+      });
+      _poll();
+    } catch (e) {
+      if (!_current(epoch)) return;
+      if (_denied(e)) {
+        setState(() => _reset(message: '下单授权已失效。'));
+        return;
+      }
+      await _edit(_error(e));
+    }
   }
 
   Future<void> _review() async {
     final draft = _draft;
-    if (draft == null || _busy || _quote != null) return;
+    final chosen = _choice;
+    if (draft == null ||
+        _busy ||
+        _quote != null ||
+        chosen == null ||
+        !_offers.contains(chosen)) {
+      return;
+    }
+    _countdown?.cancel();
     if (!_compatible()) {
       setState(() => _reset(message: accountConflict));
       return;
@@ -914,6 +975,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         handle: widget.handle,
         pairingHandle: _ref,
         draft: OrderDraft(
+          selectionId: chosen.selectionId,
           userId: draft.userId,
           ownerId: draft.ownerId,
           budgetId: draft.budgetId,
@@ -933,6 +995,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           quote.budgetId != draft.budgetId ||
           quote.modelVersion != draft.modelVersion ||
           quote.region != draft.region ||
+          quote.priceVersion != chosen.priceVersion ||
+          quote.nodeId != chosen.nodeId ||
+          quote.inputPrice != chosen.inputPrice ||
+          quote.outputPrice != chosen.outputPrice ||
           quote.outputLimit != draft.outputLimit.toString() ||
           quote.remainingSeconds <= 0 ||
           quote.remainingSeconds > 60 ||
@@ -978,10 +1044,12 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   Future<void> _edit([String? notice]) async {
     final epoch = ++_epoch;
     _countdown?.cancel();
-    final discard = _quote != null;
+    final discard = _draft != null || _quote != null;
     setState(() {
       _busy = discard;
       _quote = null;
+      _offers = const [];
+      _choice = null;
       _draft = null;
       _notice = notice;
     });
@@ -1012,6 +1080,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     setState(() {
       _sending = true;
       _busy = true;
+      _offers = const [];
+      _choice = null;
       _draft = null;
       _quote = null;
       _prompt.clear();
@@ -1297,6 +1367,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     SelectableText('预算 ${d.budgetId}'),
     SelectableText(d.prompt, key: const ValueKey('order-exact-input')),
     if (q == null) ...[
+      if (_offers.isNotEmpty)
+        OrderOffers(
+          rows: _offers,
+          selected: _choice,
+          draft: d,
+          onChoose: _busy ? null : (v) => setState(() => _choice = v),
+        ),
       Text(
         '询价将把上方文本上传并保存到 ${_endpoint!.origin}。取消询价不会自动删除已上传的内容。费用上限为 ${d.ceiling} 开发微积分，询价不会冻结余额。',
       ),
@@ -1310,6 +1387,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       Text(
         '当前预算可用 ${q.remaining} 微积分。输入 ${q.inputUnits} 个 token，每千个 ${q.inputPrice} 微积分。输出每千个 ${q.outputPrice} 微积分。',
       ),
+      Text('价格版本 ${q.priceVersion}'),
       SelectableText('设备 ${q.nodeId}\n调用编号 ${q.invocationId}'),
       const Text('提交后第三方推理设备将收到上方文本。冻结额是费用上限，最终费用以服务端结算为准。'),
       Text('报价剩余 $_seconds 秒', style: Theme.of(context).textTheme.labelLarge),
@@ -1317,17 +1395,35 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     Wrap(
       spacing: 10,
       children: [
-        if (q == null)
+        if (q == null && _offers.isNotEmpty)
           FilledButton(
             key: const ValueKey('order-upload'),
-            onPressed: _busy ? null : _review,
+            onPressed: _busy || _choice == null ? null : _review,
             child: const Text('同意上传并询价'),
           )
-        else
+        else if (q != null)
           FilledButton(
             key: const ValueKey('order-submit'),
             onPressed: _busy || _seconds <= 0 ? null : _submit,
             child: const Text('确认冻结并提交'),
+          ),
+        if (q != null)
+          TextButton(
+            key: const ValueKey('order-reselect'),
+            onPressed: _busy
+                ? null
+                : () async {
+                    await _edit();
+                    if (mounted &&
+                        _expanded &&
+                        _linked &&
+                        _page != null &&
+                        !_busy &&
+                        _draft == null) {
+                      await _preview();
+                    }
+                  },
+            child: const Text('放弃报价，重新选机'),
           ),
         OutlinedButton(
           key: const ValueKey('order-edit'),

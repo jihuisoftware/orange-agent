@@ -400,6 +400,33 @@ class Orders implements RustLibApi {
       contextTokens: 4096,
     ),
   ];
+  bool multiple = false, wrongDevice = false;
+  int probes = 0;
+  String? lastSelection;
+  @override
+  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffers({
+    required String handle,
+    required String pairingHandle,
+    required OrderDraft draft,
+  }) async {
+    expect(draft.consentToUpload, isFalse);
+    expect(draft.selectionId, isNull);
+    probes++;
+    OrderOffer entry(String id) => OrderOffer(
+      selectionId: '$id-$probes',
+      nodeId: id,
+      priceVersion: 'price-$id',
+      modelVersion: draft.modelVersion,
+      region: draft.region,
+      inputPrice: '2000',
+      outputPrice: '1500',
+      outputLimit: '512',
+      feeBps: 2000,
+      minimumHold: '194',
+    );
+    return [entry('device'), if (multiple) entry('second')];
+  }
+
   @override
   Future<OrderQuote> crateApiPersonalOrderPrepareTextOrder({
     required String handle,
@@ -410,8 +437,15 @@ class Orders implements RustLibApi {
     expect(draft.prompt, '请总结这一段文本');
     expect(draft.region, 'jp');
     expect(draft.ceiling, '300');
+    expect(draft.selectionId, isNotNull);
+    lastSelection = draft.selectionId;
+    final selected = draft.selectionId == 'second-$probes'
+        ? 'second'
+        : 'device';
+    expect(draft.selectionId, '$selected-$probes');
     uploads++;
     return OrderQuote(
+      priceVersion: 'price-$selected',
       confirmation: 'one-use',
       invocationId: 'original',
       userId: 'alice',
@@ -420,7 +454,7 @@ class Orders implements RustLibApi {
       remaining: '500',
       modelVersion: 'qwen-05b',
       region: changed ? 'us' : 'jp',
-      nodeId: 'device',
+      nodeId: wrongDevice ? 'different' : selected,
       inputUnits: '34',
       outputLimit: '128',
       inputPrice: '2000',
@@ -633,6 +667,51 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
     await t.pump();
   }
+
+  testWidgets(
+    'multiple rates require explicit selection and discard before reselection',
+    (t) async {
+      final api = await start(t)
+        ..multiple = true;
+      await fill(t);
+      expect(api.probes, 1);
+      expect(t.widget<FilledButton>(key('upload')).onPressed, isNull);
+      expect(api.uploads, 0);
+      await tap(t, key('offer-price-second'));
+      await t.pumpAndSettle();
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(api.lastSelection, 'second-1');
+      expect(api.submits, 0);
+      await tap(t, key('reselect'));
+      await t.pumpAndSettle();
+      expect(api.discarded, 1);
+      expect(api.probes, 2);
+      expect(key('submit'), findsNothing);
+      expect(t.widget<FilledButton>(key('upload')).onPressed, isNull);
+      await tap(t, key('offer-price-device'));
+      await t.pumpAndSettle();
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(api.lastSelection, 'device-2');
+      expect(api.uploads, 2);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+  testWidgets('an unexpected device on a valid price cannot be submitted', (
+    t,
+  ) async {
+    final api = await start(t)
+      ..wrongDevice = true;
+    await fill(t);
+    await tap(t, key('upload'));
+    await t.pumpAndSettle();
+    expect(key('submit'), findsNothing);
+    expect(api.retired, 1);
+    expect(api.submits, 0);
+    await finish(t);
+  });
 
   testWidgets(
     'lost dispute response is recovered by reading, without another charge',

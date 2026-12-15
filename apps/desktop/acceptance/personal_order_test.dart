@@ -14,6 +14,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final cancelling = Platform.environment['ORANGE_CANCEL_RUNNING'] == '1';
   final market = Platform.environment['ORANGE_MARKET_TEST'] == '1';
+  final compare = Platform.environment['ORANGE_COMPARE'];
   final streaming = Platform.environment['ORANGE_STREAM_TEXT'] == '1';
   final tmp = Directory(Platform.environment['ORANGE_ORDER_WORK']!);
   late host.HostView session;
@@ -63,7 +64,19 @@ void main() {
         final end = DateTime.now().add(const Duration(seconds: 24));
         while (finder.evaluate().isEmpty) {
           if (DateTime.now().isAfter(end)) {
-            fail('Missing order control $finder');
+            final errors = t
+                .widgetList<SelectableText>(find.byType(SelectableText))
+                .map((v) => v.data ?? '')
+                .where(
+                  (s) =>
+                      s.startsWith('所选地区') ||
+                      s.startsWith('原报价') ||
+                      s.startsWith('当前无法') ||
+                      s.startsWith('设备列表'),
+                );
+            fail(
+              'Missing order control $finder (busy=${find.byType(LinearProgressIndicator).evaluate().isNotEmpty}, notices=$errors)',
+            );
           }
           await t.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 40)),
@@ -184,9 +197,57 @@ void main() {
       await tap('核对上传内容');
       await waitFor(key('order-upload'));
       expect(key('order-submit'), findsNothing);
+      Future<void> selectOffer(String id) async {
+        final button = key('order-offer-$id');
+        await waitFor(button);
+        await t.ensureVisible(button);
+        await t.pumpAndSettle();
+        await t.tap(button);
+        await t.pumpAndSettle();
+      }
+
+      if (compare != null) {
+        expect(find.text('设备 second-device'), findsOneWidget);
+        expect(find.text('设备 desktop-device'), findsOneWidget);
+        expect(t.widget<FilledButton>(key('order-upload')).onPressed, isNull);
+        await selectOffer(jsonDecode(compare)['secondary']);
+      }
       File('${tmp.path}/before-upload').createSync();
       await file('no-upload');
       await tap('同意上传并询价');
+      if (compare != null) {
+        final choices = jsonDecode(compare);
+        await waitFor(key('order-prompt'));
+        expect(key('order-submit'), findsNothing);
+        expect(find.textContaining('原报价已失效', findRichText: true), findsWidgets);
+        File('${tmp.path}/stale-blocked').createSync();
+        await file('renewed-offers');
+        await waitFor(
+          find.byWidgetPredicate(
+            (w) =>
+                w is FilledButton &&
+                w.key == const ValueKey('order-preview') &&
+                w.onPressed != null,
+          ),
+        );
+        await t.pumpAndSettle();
+        await tap('核对上传内容');
+        await selectOffer(choices['secondary']);
+        await tap('同意上传并询价');
+        await waitFor(key('order-submit'));
+        expect(find.text('价格版本 ${choices['secondary']}'), findsOneWidget);
+        File('${tmp.path}/first-quote').createSync();
+        await file('quote-not-held');
+        await tap('放弃报价，重新选机');
+        await waitFor(key('order-upload'));
+        expect(key('order-submit'), findsNothing);
+        expect(t.widget<FilledButton>(key('order-upload')).onPressed, isNull);
+        await selectOffer(choices['primary']);
+        await tap('同意上传并询价');
+        await waitFor(key('order-submit'));
+        expect(find.text('价格版本 ${choices['primary']}'), findsOneWidget);
+        debugPrint('VERIFIED two offers and fresh consent after delisting');
+      }
       await waitFor(key('order-submit'));
       File('${tmp.path}/reviewed').createSync();
       final reviewed = jsonDecode((await file('terms')).readAsStringSync());
@@ -347,17 +408,32 @@ void main() {
       if (market) {
         await tap('核对计量与复核状态');
         await waitFor(find.text('服务端与本机计算一致'));
+        expect(find.text('已与下单时批准的设备和费率核对。'), findsOneWidget);
         expect(
           find.textContaining('实际结算 ${delivered["charge"]}'),
           findsOneWidget,
         );
+        final quality = Platform.environment['ORANGE_QUALITY'] == '1';
+        if (quality) {
+          await tap('回答质量');
+          await t.pumpAndSettle();
+        }
         await tap('发起订单复核');
         await tap('确认本次操作');
-        await waitFor(find.text('接受核对结果'));
-        await tap('接受核对结果');
-        await tap('确认本次操作');
-        await waitFor(find.text('已接受核对结果。'));
-        debugPrint('VERIFIED local market approval, bill and review closure');
+        if (quality) {
+          await waitFor(find.text('撤回复核'));
+          expect(find.text('接受核对结果'), findsNothing);
+          expect(find.textContaining('回答质量', findRichText: true), findsWidgets);
+          debugPrint(
+            'VERIFIED quality review requested and not closed by the requester',
+          );
+        } else {
+          await waitFor(find.text('接受核对结果'));
+          await tap('接受核对结果');
+          await tap('确认本次操作');
+          await waitFor(find.text('已接受核对结果。'));
+          debugPrint('VERIFIED local market approval, bill and review closure');
+        }
       }
       final reading = Platform.environment['ORANGE_READ_REPLY'] == '1';
       if (reading) {

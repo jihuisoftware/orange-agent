@@ -160,6 +160,11 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
         if (busy) const LinearProgressIndicator(),
         if (error != null) Text(error!),
         if (a != null && b != null) ...[
+          Text(switch (a.routeVerified) {
+            true => '已与下单时批准的设备和费率核对。',
+            false => '当前证据与原设备或费率不一致，请保留订单编号并发起复核。',
+            null => '旧订单未保留设备与费率摘要，仅核对账单计算。',
+          }),
           Text(a.verified ? '服务端与本机计算一致' : '计量或分账未能核实，请发起费用复核。'),
           SelectableText(
             '设备 ${b.nodeId} · 价格版本 ${b.priceVersion}\n'
