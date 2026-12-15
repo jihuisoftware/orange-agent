@@ -1,4 +1,5 @@
 mod operator;
+mod schedule;
 use super::{Config, Error, Result, now, resources::Slot, store::Store, wire::*};
 use axum::{
     Json, Router,
@@ -56,6 +57,7 @@ impl axum::serve::Listener for Listener {
     }
 }
 struct Active {
+    scheduled: bool,
     peer: String,
     id: String,
     cancel: watch::Sender<bool>,
@@ -151,6 +153,7 @@ async fn cancel(
     let receipt = node.store.cancel(&peer, &id, now()?)?;
     if let Some(active) = &node.active
         && active.peer == peer
+        && !active.scheduled
         && active.id == id
     {
         active.cancel.send_replace(true);
@@ -178,33 +181,12 @@ async fn submit(
     if node.closing || node.quarantined {
         return Err(Error::Busy);
     }
+    if node.active.as_ref().is_some_and(|a| a.scheduled) {
+        return Err(Error::Busy);
+    }
     let (view, new) = node.store.admit(&peer, &req, now()?)?;
     if new {
-        let (cancel, rx) = watch::channel(false);
-        let interrupt = cancel.clone();
-        let slot = node.slot.clone();
-        node.active = Some(Active {
-            peer,
-            id: view.id.clone(),
-            cancel,
-        });
-        let state = shared.clone();
-        let root = node.engine.clone();
-        let cfg = node.config.clone();
-        let id = view.id.clone();
-        // Once the durable intent exists the operation outlives its HTTP connection.
-        tokio::spawn(async move {
-            let (answer, released) =
-                tokio::spawn(leased(slot, cfg, root, req.question, rx, interrupt))
-                    .await
-                    .unwrap_or((None, false));
-            if let Ok(mut node) = state.lock() {
-                let recorded =
-                    now().and_then(|at| node.store.finish(&id, answer.as_deref(), released, at));
-                node.quarantined = !released || recorded.is_err();
-                node.active = None;
-            }
-        });
+        shared.launch(&mut node, req.question, None);
     }
     Ok(Json(view))
 }
@@ -318,6 +300,12 @@ fn routes(state: Shared) -> Router {
         .route("/v1/pair", post(pair))
         .route("/v1/device", get(status).delete(revoke))
         .route("/v1/tasks", post(submit))
+        .route("/v2/runs", post(schedule::enqueue))
+        .route(
+            "/v2/runs/{id}",
+            get(schedule::read).delete(schedule::forget),
+        )
+        .route("/v2/runs/{id}/cancel", post(schedule::cancel))
         .route("/v1/tasks/{id}", get(inspect).delete(forget))
         .route("/v1/tasks/{id}/cancel", post(cancel))
         .layer(DefaultBodyLimit::max(24 * 1024))
@@ -457,6 +445,7 @@ pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
         "{}",
         serde_json::json!({"endpoint":endpoint,"device":device,"pairing":pairing,"protocol":PROTOCOL})
     );
+    let scheduler = tokio::spawn(schedule::scheduler(state.clone()));
     let stop = state.clone();
     axum::serve(listener, routes(state.clone()))
         .with_graceful_shutdown(async move {
@@ -473,6 +462,8 @@ pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
     while state.lock()?.active.is_some() {
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
+    scheduler.abort();
+    let _ = scheduler.await;
     ops.abort();
     let _ = ops.await;
     fs::remove_file(root.join("owner.sock"))?;

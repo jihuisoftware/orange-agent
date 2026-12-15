@@ -1,5 +1,7 @@
+mod schedule;
 use super::{Error, Result, wire::*};
 use rusqlite::{Connection, OptionalExtension, params};
+pub(super) use schedule::Dispatch;
 use std::path::Path;
 
 pub(super) struct Store {
@@ -36,6 +38,7 @@ impl Store {
             "UPDATE tasks SET state='unknown' WHERE state IN ('running','cancelling')",
             [],
         )?;
+        schedule::open(&db)?;
         db.execute("DELETE FROM offers", [])?;
         Ok(Self { db, device })
     }
@@ -62,6 +65,7 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn sweep(&self, at: i64) -> Result<bool> {
+        self.expire_runs(at)?;
         self.db.execute(
             "UPDATE tasks SET answer=NULL,state='expired' WHERE state='completed' AND expires<=?",
             [at],
@@ -136,6 +140,7 @@ impl Store {
         {
             return Err(Error::Denied);
         }
+        tx.execute("UPDATE scheduled_runs SET state='deleted',plan=NULL,answer=NULL,lease=NULL WHERE peer=?", [peer])?;
         tx.execute("UPDATE tasks SET answer=NULL,state=CASE WHEN state IN ('running','cancelling') THEN 'cancelling' ELSE 'deleted' END WHERE peer=?",[peer])?;
         tx.commit()?;
         Ok(())
@@ -235,7 +240,7 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
-    fn fixture() -> (tempfile::TempDir, Store, Submission) {
+    pub(super) fn fixture() -> (tempfile::TempDir, Store, Submission) {
         let tmp = tempfile::tempdir_in(
             std::env::temp_dir()
                 .canonicalize()

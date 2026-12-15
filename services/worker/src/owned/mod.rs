@@ -1,5 +1,7 @@
 //! Private one-owner inference. No registration with the shared dispatch or settlement plane.
 mod resources;
+#[path = "../../../../contracts/personal-node/run_v2.rs"]
+pub mod run_wire;
 mod server;
 mod store;
 #[path = "../../../../contracts/personal-node/v1.rs"]
