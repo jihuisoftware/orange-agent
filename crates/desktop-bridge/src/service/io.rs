@@ -153,6 +153,9 @@ pub(super) fn write_json(path: &Path, value: &impl serde::Serialize) -> Result<(
     result
 }
 pub(super) fn lease(path: &Path) -> Result<File, BridgeError> {
+    bounded_lease(path, 1024)
+}
+pub(super) fn bounded_lease(path: &Path, limit: u64) -> Result<File, BridgeError> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -164,7 +167,7 @@ pub(super) fn lease(path: &Path) -> Result<File, BridgeError> {
     }
     let file = options.open(path).map_err(storage_failure)?;
     let metadata = file.metadata().map_err(storage_failure)?;
-    if !metadata.is_file() || metadata.len() > 1024 {
+    if !metadata.is_file() || metadata.len() > limit {
         return Err(failure("MODEL_PRIVATE_PATH_REQUIRED"));
     }
     #[cfg(unix)]

@@ -652,7 +652,9 @@
     "resources": {
       "classes": [
         "LocalResources",
-        "SessionBackup"
+        "SessionBackup",
+        "WeightCacheItem",
+        "WeightRemoval"
       ],
       "functions": [
         "inspectLocalResources",
@@ -661,7 +663,11 @@
         "restoreSessionBackup",
         "forgetSessionBackup",
         "cleanOrphanBackups",
-        "checkLocalResources"
+        "checkLocalResources",
+        "weightCacheItems",
+        "reviewWeightRemoval",
+        "cancelWeightRemoval",
+        "confirmWeightRemoval"
       ]
     }
   }

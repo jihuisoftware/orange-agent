@@ -21,6 +21,13 @@ impl Settings {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
+            if ipc
+                .join("vision-owner-v1.json")
+                .try_exists()
+                .map_err(io::storage_failure)?
+            {
+                drop(vision::reserve(&ipc)?);
+            }
             if ipc.join("engine.sock").as_os_str().as_bytes().len() > 100 {
                 return Err(crate::host::failure("MODEL_IPC_PATH_TOO_LONG"));
             }

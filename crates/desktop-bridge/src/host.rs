@@ -76,6 +76,7 @@ pub(crate) use retention::{inspect_retention_outcome, list_retained_edits};
 mod managed;
 pub(crate) mod schedules;
 pub(crate) mod vision;
+pub(crate) mod weights;
 pub(crate) use creation::{
     authorize_creation_access, list_creation_access, revoke_creation_access,
     suspend_creation_selection,
@@ -151,6 +152,7 @@ struct Host {
     repair: Option<checks::Pending>,
     routes: gateway::Registry,
     vision: Option<vision::Pending>,
+    weight_removal: Option<weights::Pending>,
     extensions: extensions::Registry,
     owned_review: Option<owned_node::Pending>,
     device_pool: owned_node::pool::Registry,
@@ -282,6 +284,7 @@ impl HostRegistry {
             repair: None,
             routes: gateway::Registry::default(),
             vision: None,
+            weight_removal: None,
             extensions: extensions::Registry::default(),
             owned_review: None,
             device_pool: Default::default(),

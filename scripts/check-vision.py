@@ -63,7 +63,7 @@ def check(app,weights,live):
     if live:args.append('--dart-define=ORANGE_VISION_LIVE_PROJECTOR=true')
     out=command(args,app,env,600)
     if live and 'VISION_DOWNLOAD source=modelscope projectorVerified=true' not in out:raise RuntimeError('missing download evidence')
-    if not all(x in out for x in ('VISION_NATIVE','VISION_UI','VISION_SAMPLE','All tests passed!')):raise RuntimeError('native vision incomplete')
+    if not all(x in out for x in ('VISION_NATIVE','VISION_UI','VISION_SAMPLE','VISION_BUSY','WEIGHT_NATIVE','All tests passed!')):raise RuntimeError('native vision incomplete')
 
 
 if __name__=='__main__':

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'model_controller.dart';
+import 'weight_cache_dialog.dart';
 
 class ModelPanel extends StatelessWidget {
   const ModelPanel({super.key, required this.controller});
@@ -181,6 +182,24 @@ class ModelPanel extends StatelessWidget {
                       child: Text(
                         controller.inspectingCache ? '正在核对缓存…' : '核对权重缓存',
                       ),
+                    ),
+                    TextButton.icon(
+                      key: const ValueKey('manage-weight-cache'),
+                      onPressed: controller.busy || controller.inspectingCache
+                          ? null
+                          : () => showDialog<void>(
+                              context: context,
+                              barrierDismissible: false,
+                              builder: (_) => WeightCacheDialog(
+                                handle: controller.handle,
+                                onChanged: () async {
+                                  controller.invalidateCacheObservation();
+                                  await controller.refresh();
+                                },
+                              ),
+                            ),
+                      icon: const Icon(Icons.storage_outlined),
+                      label: const Text('管理模型缓存'),
                     ),
                     if (controller.hasStaging)
                       TextButton(

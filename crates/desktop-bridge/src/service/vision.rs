@@ -55,19 +55,19 @@ fn response(value: Value, image_sha256: String) -> Result<VisionReply> {
 }
 
 #[cfg(unix)]
+mod lifetime;
+#[cfg(unix)]
+pub(crate) use lifetime::reserve;
+
+#[cfg(unix)]
 mod local {
     use super::*;
     use crate::service::io;
     use base64::{Engine, engine::general_purpose::STANDARD};
+    use lifetime::Lifetime;
     use std::{
-        fs,
-        io::Write,
-        os::unix::{
-            ffi::OsStrExt,
-            fs::{FileTypeExt, MetadataExt},
-        },
-        path::PathBuf,
-        process::{Child, Command, Stdio},
+        path::Path,
+        process::{Child, Command},
         time::Duration,
     };
     use uuid::Uuid;
@@ -76,27 +76,14 @@ mod local {
     }
     struct Process {
         child: Child,
-        socket: PathBuf,
-        inode: Option<(u64, u64)>,
+        lifetime: Lifetime,
     }
     impl Process {
         fn check(&mut self) -> Result<bool> {
             if self.child.try_wait().map_err(|_| offline())?.is_some() {
                 return Err(offline());
             }
-            let m = match fs::symlink_metadata(&self.socket) {
-                Ok(v) => v,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound && self.inode.is_none() => {
-                    return Ok(false);
-                }
-                _ => return Err(offline()),
-            };
-            if !m.file_type().is_socket()
-                || *self.inode.get_or_insert((m.dev(), m.ino())) != (m.dev(), m.ino())
-            {
-                return Err(offline());
-            }
-            Ok(true)
+            self.lifetime.observe()
         }
         fn retire(&mut self) -> Result<()> {
             if self.child.try_wait().map_err(|_| offline())?.is_none() {
@@ -107,16 +94,7 @@ mod local {
                 }
                 self.child.wait().map_err(|_| offline())?;
             }
-            match fs::symlink_metadata(&self.socket) {
-                Ok(m)
-                    if m.file_type().is_socket()
-                        && self.inode.is_none_or(|x| x == (m.dev(), m.ino())) =>
-                {
-                    fs::remove_file(&self.socket).map_err(|_| offline())
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                _ => Err(offline()),
-            }
+            self.lifetime.finish()
         }
     }
     impl Drop for Process {
@@ -124,50 +102,28 @@ mod local {
             let _ = self.retire();
         }
     }
-    pub(super) async fn run(
-        settings: Settings,
-        model: VerifiedArtifact,
-        projection: VerifiedArtifact,
-        pixels: Vec<u8>,
-        question: String,
-        image_sha: String,
-    ) -> Result<VisionReply> {
-        settings.bundle.verify_programs()?;
-        let ipc = io::directory(&settings.ipc)?;
-        let socket = ipc.join(format!(
-            "{}.sock",
-            &Uuid::new_v4().simple().to_string()[..7]
-        ));
-        if socket.as_os_str().as_bytes().len() > 100
-            || socket.try_exists().map_err(|_| offline())?
-            || socket.is_symlink()
-        {
-            return Err(offline());
-        }
-        let client = reqwest::Client::builder()
-            .unix_socket(socket.as_path())
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(2))
-            .timeout(Duration::from_secs(80))
-            .build()
-            .map_err(|_| offline())?;
-        let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let child = Command::new(&settings.bundle.backend)
+    fn launch(
+        lifetime: Lifetime,
+        backend: &Path,
+        ipc: &Path,
+        model: &Path,
+        projection: &Path,
+        socket: &Path,
+        key: &str,
+    ) -> Result<Process> {
+        let mut command = Command::new(backend);
+        command
             .env_clear()
             .current_dir(ipc)
             .arg("-m")
-            .arg(model.path())
+            .arg(model)
             .arg("--mmproj")
-            .arg(projection.path())
+            .arg(projection)
             .arg("--host")
-            .arg(&socket)
+            .arg(socket)
             .args([
                 "--alias",
                 ALIAS,
-                "--api-key-file",
-                "/dev/stdin",
                 "--offline",
                 "--no-ui",
                 "--no-ui-mcp-proxy",
@@ -190,20 +146,44 @@ mod local {
                 "--no-context-shift",
                 "--sleep-idle-seconds",
                 "30",
-                "--log-disable",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+            ]);
+        lifetime.attach(&mut command, key)?;
+        let child = command.spawn().map_err(|_| offline())?;
+        Ok(Process { child, lifetime })
+    }
+    #[cfg(all(test, feature = "vision-process-tests"))]
+    mod crash;
+    pub(super) async fn run(
+        settings: Settings,
+        model: VerifiedArtifact,
+        projection: VerifiedArtifact,
+        pixels: Vec<u8>,
+        question: String,
+        image_sha: String,
+    ) -> Result<VisionReply> {
+        settings.bundle.verify_programs()?;
+        let ipc = io::directory(&settings.ipc)?;
+        let lifetime = Lifetime::begin(&ipc)?;
+        let socket = lifetime.path()?;
+        let client = reqwest::Client::builder()
+            .unix_socket(socket.as_path())
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .connect_timeout(Duration::from_secs(2))
+            .timeout(Duration::from_secs(80))
+            .build()
             .map_err(|_| offline())?;
-        let mut process = Process {
-            child,
-            socket,
-            inode: None,
-        };
-        writeln!(process.child.stdin.take().ok_or_else(offline)?, "{key}")
-            .map_err(|_| offline())?;
+        let key = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let mut process = launch(
+            lifetime,
+            &settings.bundle.backend,
+            &ipc,
+            model.path(),
+            projection.path(),
+            &socket,
+            &key,
+        )?;
         loop {
             if process.check()?
                 && client

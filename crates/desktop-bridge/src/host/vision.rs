@@ -79,6 +79,13 @@ impl Catalog {
         ArtifactSpec::new(&url, &a.sha256, a.bytes.into(), &hosts, b"GGUF").map_err(cache_error)
     }
 }
+pub(super) fn cache_descriptors() -> Result<Vec<(String, String, String)>> {
+    let c = catalog()?;
+    Ok(vec![
+        ("model".into(), c.model.file, c.model.sha256),
+        ("projector".into(), c.projector.file, c.projector.sha256),
+    ])
+}
 pub(crate) async fn assets(handle: String) -> Result<Vec<VisionAsset>> {
     let client = actor::model_service(&handle)?;
     let catalog = catalog()?;

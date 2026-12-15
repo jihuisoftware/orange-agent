@@ -626,6 +626,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WalletMovement> dco_decode_list_wallet_movement(dynamic raw);
 
   @protected
+  List<WeightCacheItem> dco_decode_list_weight_cache_item(dynamic raw);
+
+  @protected
   List<WorkflowSource> dco_decode_list_workflow_source(dynamic raw);
 
   @protected
@@ -1108,6 +1111,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletMovement dco_decode_wallet_movement(dynamic raw);
+
+  @protected
+  WeightCacheItem dco_decode_weight_cache_item(dynamic raw);
+
+  @protected
+  WeightRemoval dco_decode_weight_removal(dynamic raw);
 
   @protected
   WorkflowReport dco_decode_workflow_report(dynamic raw);
@@ -1874,6 +1883,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<WeightCacheItem> sse_decode_list_weight_cache_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WorkflowSource> sse_decode_list_workflow_source(
     SseDeserializer deserializer,
   );
@@ -2446,6 +2460,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletMovement sse_decode_wallet_movement(SseDeserializer deserializer);
+
+  @protected
+  WeightCacheItem sse_decode_weight_cache_item(SseDeserializer deserializer);
+
+  @protected
+  WeightRemoval sse_decode_weight_removal(SseDeserializer deserializer);
 
   @protected
   WorkflowReport sse_decode_workflow_report(SseDeserializer deserializer);
@@ -3468,6 +3488,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_weight_cache_item(
+    List<WeightCacheItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_workflow_source(
     List<WorkflowSource> self,
     SseSerializer serializer,
@@ -4195,6 +4221,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     WalletMovement self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_weight_cache_item(
+    WeightCacheItem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_weight_removal(WeightRemoval self, SseSerializer serializer);
 
   @protected
   void sse_encode_workflow_report(

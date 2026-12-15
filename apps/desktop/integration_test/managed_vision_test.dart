@@ -9,6 +9,8 @@ import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/vision.dart';
 
 import 'package:orange_desktop/vision_dialog.dart';
+import 'package:orange_desktop/weight_cache_dialog.dart';
+import 'package:orange_desktop/src/rust/api/resources.dart';
 
 import 'owned_model_fixture.dart';
 import 'reopen_host.dart';
@@ -132,6 +134,11 @@ void main() {
       final exact = small.contains('a powdery surface is closely explored');
       debugPrint('VISION_SAMPLE newspaper=true excerptExact=$exact');
 
+      Future<WeightRemoval> removal() =>
+          reviewWeightRemoval(handle: h, kind: 'projector', temporary: false);
+      Future<String> apply(WeightRemoval p) =>
+          confirmWeightRemoval(handle: h, ticket: p.ticket, digest: p.digest);
+      final beforeRun = await removal();
       final stop = await prepare('green');
       final run = expectLater(send(stop, 'green'), denied('VISION_CANCELLED'));
       final deadline = DateTime.now().add(const Duration(seconds: 10));
@@ -139,8 +146,16 @@ void main() {
         if (DateTime.now().isAfter(deadline)) fail('no active socket');
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
+      await expectLater(apply(beforeRun), denied('MODEL_CACHE_BUSY'));
+      await expectLater(removal(), denied('MODEL_CACHE_BUSY'));
       await cancelVision(handle: h, ticket: stop.ticket);
       await run;
+      await expectLater(apply(beforeRun), denied('WEIGHT_REVIEW_CHANGED'));
+      expect(File('${ipc.path}/vision-child-v1.lock').lengthSync(), 0);
+      expect(File('${ipc.path}/vision-owner-v1.json').existsSync(), isFalse);
+      debugPrint(
+        'VISION_BUSY cleanupRejected=true approvalConsumed=true lockCleared=true',
+      );
       expect(ipc.listSync().where((e) => e.path.endsWith('.sock')), isEmpty);
       // Only the OS file chooser is replaced. The snapshot came from the production
       // native reader. The UI, FRB, cache, sandboxed backend and cleanup are real.
@@ -208,6 +223,79 @@ void main() {
         messenger.setMockMethodCallHandler(channel, null);
         await t.pumpWidget(const SizedBox());
       }
+      final cache = await weightCacheItems(handle: h);
+      expect(cache, hasLength(4));
+      expect(
+        cache.singleWhere((a) => a.kind == 'projector').installedBytes,
+        '108783360',
+      );
+      final abandoned = await removal();
+      await cancelWeightRemoval(handle: h, ticket: abandoned.ticket);
+      await expectLater(apply(abandoned), denied('WEIGHT_REVIEW_CHANGED'));
+      final stale = await prepare('red');
+      int refreshed = 0;
+      Future<void> tapCache(String id) async {
+        final target = find.byKey(ValueKey(id));
+        final limit = DateTime.now().add(const Duration(seconds: 10));
+        while (target.evaluate().isEmpty) {
+          if (DateTime.now().isAfter(limit)) {
+            fail('missing $id');
+          }
+          await t.pump(const Duration(milliseconds: 60));
+        }
+        await t.ensureVisible(target);
+        await t.pumpAndSettle();
+        await t.tap(target);
+        await t.pump();
+      }
+
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WeightCacheDialog(
+              handle: h,
+              onChanged: () async {
+                refreshed++;
+              },
+            ),
+          ),
+        ),
+      );
+      await tapCache('remove-projector');
+      await tapCache('weight-keep');
+      expect(refreshed, 0);
+      await tapCache('remove-projector');
+      await tapCache('weight-approve');
+      await t.pumpAndSettle();
+      expect(refreshed, 1);
+      expect(find.byKey(const ValueKey('remove-projector')), findsNothing);
+      expect(find.byKey(const ValueKey('remove-model')), findsOneWidget);
+      expect(find.textContaining('已移除'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      expect((await visionAssets(handle: h)).map((a) => a.state), [
+        'verified',
+        'absent',
+      ]);
+      final original = File('$path/projector.gguf');
+      expect(original.lengthSync(), 108783360);
+      try {
+        await importVisionAsset(
+          handle: h,
+          operationId: 'reinstall-projection',
+          kind: 'projector',
+          selectedFile: original.resolveSymbolicLinksSync(),
+        );
+      } finally {
+        await closeModelImport(handle: h, operationId: 'reinstall-projection');
+      }
+      await expectLater(send(stale, 'red'), denied('VISION_STALE'));
+      expect(
+        (await send(await prepare('red'), 'red')).text.toLowerCase(),
+        contains('red'),
+      );
+      debugPrint(
+        'WEIGHT_NATIVE removed=108783360 retainedModel=true sourcePreserved=true staleDenied=true reimport=true',
+      );
       for (final file
           in root
               .listSync(recursive: true, followLinks: false)

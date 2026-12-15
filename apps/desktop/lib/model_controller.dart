@@ -533,6 +533,9 @@ String describeModelError(Object failure) {
 
 String describeModelFailureCode(String code) {
   return switch (code) {
+    'WEIGHT_REVIEW_CHANGED' => '文件或确认已变化，请重新检查缓存。',
+    'WEIGHT_REMOVAL_UNCONFIRMED' => '清理结果未完全确认，请先重新检查缓存。',
+    'MODEL_PRIVATE_PATH_REQUIRED' || 'VISION_CLEANUP' => '无法确认本机目录或文件归属，已停止清理。',
     'MODEL_NOT_APPROVED' || 'MODEL_IMPORT_REQUIRED' => '请选择清单中的模型，并从本机导入对应文件。',
     'MODEL_CAPABILITY_UNAVAILABLE' => '此模型仅支持本机 TXT 问答。',
     'MODEL_CONTROL_HEARTBEAT_LOST' ||

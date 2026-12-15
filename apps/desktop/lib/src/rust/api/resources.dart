@@ -64,6 +64,37 @@ Future<int> cleanOrphanBackups({
   digest: digest,
 );
 
+Future<List<WeightCacheItem>> weightCacheItems({required String handle}) =>
+    RustLib.instance.api.crateApiResourcesWeightCacheItems(handle: handle);
+
+Future<WeightRemoval> reviewWeightRemoval({
+  required String handle,
+  required String kind,
+  required bool temporary,
+}) => RustLib.instance.api.crateApiResourcesReviewWeightRemoval(
+  handle: handle,
+  kind: kind,
+  temporary: temporary,
+);
+
+Future<void> cancelWeightRemoval({
+  required String handle,
+  required String ticket,
+}) => RustLib.instance.api.crateApiResourcesCancelWeightRemoval(
+  handle: handle,
+  ticket: ticket,
+);
+
+Future<String> confirmWeightRemoval({
+  required String handle,
+  required String ticket,
+  required String digest,
+}) => RustLib.instance.api.crateApiResourcesConfirmWeightRemoval(
+  handle: handle,
+  ticket: ticket,
+  digest: digest,
+);
+
 class LocalResources {
   final String? availableBytes;
   final String reserveBytes;
@@ -168,4 +199,83 @@ class SessionBackup {
           turns == other.turns &&
           bytes == other.bytes &&
           valid == other.valid;
+}
+
+/// Inventory entries come only from the four fixed desktop descriptors.
+class WeightCacheItem {
+  final String kind;
+  final String filename;
+  final String sha256;
+  final String? installedBytes;
+  final String? partialBytes;
+
+  const WeightCacheItem({
+    required this.kind,
+    required this.filename,
+    required this.sha256,
+    this.installedBytes,
+    this.partialBytes,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      filename.hashCode ^
+      sha256.hashCode ^
+      installedBytes.hashCode ^
+      partialBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WeightCacheItem &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          filename == other.filename &&
+          sha256 == other.sha256 &&
+          installedBytes == other.installedBytes &&
+          partialBytes == other.partialBytes;
+}
+
+class WeightRemoval {
+  final String ticket;
+  final String digest;
+  final String filename;
+  final String sha256;
+  final bool temporary;
+  final String bytes;
+  final int files;
+
+  const WeightRemoval({
+    required this.ticket,
+    required this.digest,
+    required this.filename,
+    required this.sha256,
+    required this.temporary,
+    required this.bytes,
+    required this.files,
+  });
+
+  @override
+  int get hashCode =>
+      ticket.hashCode ^
+      digest.hashCode ^
+      filename.hashCode ^
+      sha256.hashCode ^
+      temporary.hashCode ^
+      bytes.hashCode ^
+      files.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WeightRemoval &&
+          runtimeType == other.runtimeType &&
+          ticket == other.ticket &&
+          digest == other.digest &&
+          filename == other.filename &&
+          sha256 == other.sha256 &&
+          temporary == other.temporary &&
+          bytes == other.bytes &&
+          files == other.files;
 }
