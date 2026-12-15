@@ -159,3 +159,92 @@ fn external_edits_block_both_recovery_paths() -> Result<()> {
     s.publish(root, "rust", &undo, Action::Rollback)?;
     Ok(())
 }
+
+#[test]
+fn workspace_interruption_binds_the_other_package_and_lock() -> Result<()> {
+    let dir = tempfile::Builder::new()
+        .prefix("oa-publication-")
+        .tempdir_in("/private/tmp")?;
+    let root = dir.path();
+    let mut files=Files::from([
+        ("Cargo.toml".into(),"[workspace]\nmembers=['units/*']\nresolver='2'\n".into()),
+        ("Cargo.lock".into(),"version=4\n[[package]]\nname='a'\nversion='0.1.0'\n[[package]]\nname='b'\nversion='0.1.0'\ndependencies=['a']\n".into())
+    ]);
+    for pkg in ["a", "b"] {
+        let dependency = if pkg == "b" {
+            "[dependencies]\na={path='../a'}\n"
+        } else {
+            ""
+        };
+        files.insert(
+            format!("units/{pkg}/Cargo.toml"),
+            format!("[package]\nname='{pkg}'\nversion='0.1.0'\nedition='2024'\n{dependency}"),
+        );
+        files.insert(
+            format!("units/{pkg}/src/lib.rs"),
+            "pub fn add(x:u32)->u32 {x - 1}".into(),
+        );
+        files.insert(
+            format!("units/{pkg}/tests/test.rs"),
+            format!("#[test] fn check(){{assert_eq!({pkg}::add(2),3);}}"),
+        );
+    }
+    materialize(root, &files)?;
+    let before = read_tree(root, "rust")?;
+    let mut after = before.clone();
+    for pkg in ["a", "b"] {
+        let key = format!("units/{pkg}/src/lib.rs");
+        after.insert(key.clone(), before[&key].replace(" - ", " + "));
+    }
+    let baseline = runner::verify(&before, "rust")?;
+    let verified = runner::verify(&after, "rust")?;
+    assert_eq!(baseline.failed, 2);
+    assert_eq!(verified.passed, 2);
+    assert_eq!(coding::suite(&baseline)?, coding::suite(&verified)?);
+    let mut proposal = Report {
+        version: 1,
+        language: "rust".into(),
+        phase: "checked".into(),
+        files: hashes(&before),
+        baseline,
+        verified: Some(verified),
+        attempts: 2,
+        coding: None,
+        diff: String::new(),
+        receipt: None,
+    };
+    let s = state(root);
+    s.propose(root, &before, &after, &mut proposal)?;
+    crash(
+        root,
+        "apply",
+        &proposal.receipt.ok_or("missing token")?,
+        "between",
+    )?;
+    let record = s.load()?;
+    let partial = read_tree(root, "rust")?;
+    assert_eq!(partial.iter().filter(|(p, b)| before[*p] != **b).count(), 1);
+    let resume = record.resume_id(root, &partial)?;
+    let undo = record.id(root, true)?;
+    for path in ["Cargo.lock", "units/b/Cargo.toml", "units/a/tests/test.rs"] {
+        fs::write(root.join(path), format!("{}\n", before[path]))?;
+        assert!(s.publish(root, "rust", &resume, Action::Resume).is_err());
+        assert!(s.publish(root, "rust", &undo, Action::Rollback).is_err());
+        fs::write(root.join(path), &before[path])?;
+        assert_eq!(read_tree(root, "rust")?, partial);
+    }
+    assert_eq!(
+        s.publish(root, "rust", &resume, Action::Resume)?.phase,
+        "applied"
+    );
+    assert_eq!(read_tree(root, "rust")?, after);
+    crash(root, "rollback", &undo, "between")?;
+    assert_eq!(
+        s.publish(root, "rust", &undo, Action::Rollback)?.phase,
+        "reverted"
+    );
+    assert_eq!(read_tree(root, "rust")?, before);
+    assert!(!s.path.exists());
+    println!("PASS workspace interrupted twice, drift refused and both packages restored");
+    Ok(())
+}

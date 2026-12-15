@@ -269,6 +269,13 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
   @override
   Widget build(BuildContext context) {
     final r = report;
+    final members = r?.language == 'rust'
+        ? [
+            for (final path in r!.paths)
+              if (path.endsWith('/Cargo.toml'))
+                path.substring(0, path.length - 11),
+          ]
+        : const <String>[];
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(18),
@@ -341,6 +348,27 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
                 '${r.language == "rust" ? "Rust" : "Dart"} · ${r.paths.length} 个文件已核对',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
+              if (members.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '已核对 Cargo.lock 和成员清单',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (r.paths.contains('src/lib.rs'))
+                      const Chip(label: Text('根包')),
+                    for (final member in members)
+                      Chip(
+                        label: Text(member, overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                ),
+                const Text('摘要覆盖锁文件与所列源码。第三方归档由独立工具在离线构建时核对。'),
+                const SizedBox(height: 8),
+              ],
               Text(switch (r.phase) {
                 'proposed' => '候选修改已通过测试，尚未写入',
                 'applied' => '修改已写入并复测',

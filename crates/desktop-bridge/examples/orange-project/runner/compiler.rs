@@ -107,6 +107,7 @@ pub(super) fn diagnose(work: &Path, cargo: &Path, files: &Files) -> Result<Optio
         cargo,
         &[
             "test",
+            "--workspace",
             "--offline",
             "--frozen",
             "--lib",

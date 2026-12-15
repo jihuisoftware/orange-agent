@@ -1,4 +1,5 @@
 pub(crate) mod compiler;
+mod registry;
 use super::*;
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
@@ -135,6 +136,69 @@ fn summarize(text: &str) -> String {
     out
 }
 
+// Cargo's human "Running tests/name.rs" header is package-relative.
+// The JSON artifact maps its transient executable to the root-relative source.
+// Discard artifact messages before summarizing, and never use a binary path as a test ID.
+fn rust_output(run: Run, files: &Files) -> Result<Run> {
+    let mut targets = BTreeMap::new();
+    let mut built = false;
+    let mut log = String::new();
+    for line in run.log.lines() {
+        if !built
+            && line.starts_with('{')
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(line)
+        {
+            if value["reason"] == "compiler-artifact"
+                && value["profile"]["test"] == true
+                && let Some(binary) = value["executable"].as_str()
+            {
+                let name = value["target"]["src_path"]
+                    .as_str()
+                    .and_then(|s| s.strip_prefix("<project>/"))
+                    .ok_or("foreign test target")?;
+                let exe = binary
+                    .strip_prefix("<project>/out/debug/deps/")
+                    .ok_or("unexpected test location")?;
+                if !files.contains_key(name)
+                    || exe.contains('/')
+                    || targets.insert(exe.to_owned(), name.to_owned()).is_some()
+                {
+                    return Err("ambiguous Cargo test executable".into());
+                }
+            }
+            if value["reason"] == "build-finished" {
+                built = true;
+            }
+            if value["reason"] == "compiler-message"
+                && let Some(rendered) = value["message"]["rendered"].as_str()
+            {
+                log.push_str(rendered);
+            }
+            continue;
+        }
+        if let Some(heading) = line.trim_start().strip_prefix("Running ") {
+            let (_, executable) = heading.rsplit_once(" (").ok_or("unknown Cargo target")?;
+            let exe = executable
+                .strip_suffix(')')
+                .and_then(|p| p.rsplit('/').next())
+                .ok_or("invalid Cargo target")?;
+            let src = targets.remove(exe).ok_or("unidentified Cargo test")?;
+            let kind = if heading.starts_with("unittests ") {
+                "unittests "
+            } else {
+                ""
+            };
+            log.push_str(&format!("     Running {kind}{src}\n"));
+        } else {
+            log.push_str(line);
+            log.push('\n');
+        }
+    }
+    if run.ok && (!built || !targets.is_empty()) {
+        return Err("unfinished Cargo suite".into());
+    }
+    Ok(Run { log, ok: run.ok })
+}
 fn rust_result(r: Run) -> Result<Outcome> {
     let mut passed = 0u32;
     let mut failed = 0u32;
@@ -145,6 +209,9 @@ fn rust_result(r: Run) -> Result<Outcome> {
     {
         let words: Vec<_> = line.split_whitespace().collect();
         if let [_, _, _, p, "passed;", f, "failed;", ..] = words.as_slice() {
+            if !line.contains(" 0 ignored; 0 measured; 0 filtered out;") {
+                return Err("incomplete Rust test suite".into());
+            }
             passed = passed.checked_add(p.parse()?).ok_or("count overflow")?;
             failed = failed.checked_add(f.parse()?).ok_or("count overflow")?;
         }
@@ -172,6 +239,11 @@ fn rust_result(r: Run) -> Result<Outcome> {
             cases.push((format!("{target}::{name}"), status == "ok"));
         }
     }
+    if cases.len() != (passed + failed) as usize
+        || cases.iter().any(|(name, _)| name.starts_with("::"))
+    {
+        return Err("incomplete Rust test inventory".into());
+    }
     Ok(Outcome {
         cases,
         passed,
@@ -188,16 +260,19 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
     materialize(work, files)?;
     if language == "rust" {
         let cargo = tool("ORANGE_CARGO", "cargo")?;
+        registry::prepare(work, files)?;
         let run_result = run(
             work,
             &cargo,
             &[
                 "test",
+                "--workspace",
                 "--offline",
                 "--frozen",
                 "--lib",
                 "--tests",
                 "--no-fail-fast",
+                "--message-format=json",
                 "--",
                 "--test-threads=1",
             ],
@@ -206,7 +281,7 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
         if read_tree(work, language)? != *files {
             return Err("test changed source snapshot".into());
         }
-        let parsed = rust_result(run_result);
+        let parsed = rust_result(rust_output(run_result, files)?);
         if let Err(e) = &parsed
             && e.to_string()
                 .starts_with("cargo compilation or execution failed")

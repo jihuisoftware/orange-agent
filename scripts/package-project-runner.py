@@ -53,13 +53,45 @@ def build(tree,epoch):
     return exe.read_bytes()
 
 
+def cached_notice(dep,files):
+    # New parser and archive dependencies are independent of the pinned node.
+    label=dep['name']+'-'+dep['version']
+    cache=Path(os.environ.get('CARGO_HOME',Path.home()/'.cargo'))/'registry/cache'
+    path,=cache.glob('index.crates.io-*/'+label+'.crate')
+    data=path.read_bytes()
+    assert sha(data)==dep['checksum']
+    selected=[]
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        meta=tomllib.loads(archive.extractfile(label+'/Cargo.toml').read().decode())['package']
+        assert meta['name']==dep['name'] and meta['version']==dep['version']
+        for member in archive:
+            parts=Path(member.name).parts
+            assert parts[0]==label and '..' not in parts
+            if member.isfile() and (parts[-1].upper().startswith(('LICENSE','LICENCE','NOTICE','COPYING')) or
+                                   (len(parts)>2 and parts[1].lower()=='licenses')):
+                target='licenses/cargo/'+member.name
+                files[target]=archive.extractfile(member).read()
+                selected.append(target)
+    assert selected, label+' license not found'
+    return dict(name=dep['name'],version=dep['version'],registry_checksum=dep['checksum'],
+                declared_license=meta.get('license'),notice_files=sorted(selected),additional_upstream_source=None)
+
+
 def payload(rev,node,program):
     def blob(path):return git('show',rev+':'+path)
     files={'orange-project':program,'Orange-Project.command':blob('scripts/Orange-Project.command'),
            'README.md':blob('docs/project-agent.md'),'Cargo.lock':blob('distribution/project-runner/Cargo.lock')}
-    for src,dest in [('examples/project-coding','coding'),('examples/project-checks','examples')]:
+    for src,dest in [('examples/project-workspace','workspace'),('examples/project-coding','coding'),('examples/project-checks','examples')]:
         for name in git('ls-tree','-r','--name-only',rev,'--',src).decode().splitlines():
             files[dest+name[len(src):]]=blob(name)
+    example=tomllib.loads(files['workspace/Cargo.lock'].decode())
+    dependency,=[p for p in example['package'] if 'source' in p]
+    assert (dependency['name'],dependency['version'])==('itoa','1.0.18')
+    name='itoa-1.0.18.crate'
+    cache=Path(os.environ.get('CARGO_HOME',Path.home()/'.cargo'))/'registry/cache'
+    crate,=cache.glob('index.crates.io-*/'+name)
+    files['archives/'+name]=crate.read_bytes()
+    assert sha(files['archives/'+name])==dependency['checksum']
     assert sha(node.read_bytes())==NODE
     with tarfile.open(node) as archive:
         def read(name):
@@ -79,13 +111,17 @@ def payload(rev,node,program):
         for dep in tomllib.loads(files['Cargo.lock'].decode())['package']:
             if 'source' not in dep:continue
             assert dep['source'].startswith('registry+')
-            row=packages[(dep['name'],dep['version'],dep['checksum'])]
+            key=dep['name'],dep['version'],dep['checksum']
+            if key not in packages:
+                rows.append(cached_notice(dep,files))
+                continue
+            row=packages[key]
             assert row['notice_files']
             for name in row['notice_files']:
                 assert name.startswith('licenses/')
                 files[name]=read(name)
             rows.append(row)
-        assert rows
+        assert any(p['name']=='itoa' and p['registry_checksum']==dependency['checksum'] for p in rows)
         files['licenses/inventory.json']=json.dumps({'source':rev,'packages':rows},indent=2,sort_keys=True).encode()
     def hashes(names):
         return ''.join(sha(files[n])+'  '+n+'\n' for n in sorted(names)).encode()
@@ -126,7 +162,7 @@ def main():
             if shutil.disk_usage(temp).free<6*1024**3:raise RuntimeError('Disk space low')
             tree=temp/str(i)
             tree.mkdir()
-            raw=git('archive',rev,'--',runtime,'distribution/project-runner','crates/desktop-bridge/examples/orange-project','crates/desktop-bridge/src/host/project_schema.rs')
+            raw=git('archive',rev,'--',runtime,'distribution/project-runner','crates/desktop-bridge/examples/orange-project','crates/desktop-bridge/src/host/project_schema.rs','crates/desktop-bridge/src/host/cargo_layout.rs')
             with tarfile.open(fileobj=io.BytesIO(raw)) as source:
                 assert all(f.isfile() or f.isdir() for f in source)
                 source.extractall(tree,filter='data')

@@ -15,6 +15,9 @@ name = "orange-project"
 path = "../../crates/desktop-bridge/examples/orange-project/main.rs"
 
 [dependencies]
+tar = { version = "=0.4.46", default-features = false }
+flate2 = "=1.1.11"
+toml = { version = "=1.1.4", default-features = false, features = ["std","parse","serde"] }
 orange-model-runtime = {path="../../vendor/runtime-7b08ebf/crates/model-runtime",version="=0.1.0"}
 orange-protocol = {path="../../vendor/runtime-7b08ebf/crates/protocol",version="=0.1.0"}
 serde = {version="=1.0.229",features=["derive"]}

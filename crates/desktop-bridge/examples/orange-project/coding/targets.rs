@@ -193,8 +193,12 @@ fn ordinary(attrs: &[syn::Attribute]) -> bool {
 
 // Follow production module declarations only. A separate source under a
 // #[cfg(test)] module must never be treated as a production function.
-fn production(files: &Files) -> BTreeSet<String> {
-    let mut todo = vec![("src/lib.rs".to_string(), "src".to_string())];
+pub(crate) fn production(files: &Files) -> BTreeSet<String> {
+    let mut todo = files
+        .keys()
+        .filter(|name| cargo_layout::relative(name) == Some("src/lib.rs"))
+        .map(|name| (name.clone(), name.trim_end_matches("/lib.rs").to_string()))
+        .collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
     while let Some((path, base)) = todo.pop() {
         let Some(text) = files.get(&path) else {
@@ -233,7 +237,7 @@ pub(super) fn body_changes_only(
     allowed: impl Fn(&str) -> bool,
 ) -> bool {
     if !supported(path, lang)
-        || !(path.starts_with("src/") || path.starts_with("lib/"))
+        || !(cargo_layout::source(path) || (lang == "dart" && path.starts_with("lib/")))
         || path.ends_with("_test.dart")
         || old == new
         || new.len() > FILE_LIMIT
@@ -370,9 +374,9 @@ pub(super) fn plan(
     let tests: Vec<_> = files
         .iter()
         .filter(|(k, v)| {
-            k.starts_with("tests/")
+            cargo_layout::relative(k).is_some_and(|s| s.starts_with("tests/"))
                 || k.starts_with("test/")
-                || (k.starts_with("src/") && v.contains("#[test]"))
+                || (cargo_layout::source(k) && v.contains("#[test]"))
         })
         .collect();
     for t in &mut targets {
@@ -386,11 +390,18 @@ pub(super) fn plan(
                 {
                     failing = outcome.cases.iter().any(|(case, ok)| {
                         !ok && (case.starts_with(path.as_str())
-                            || (path.starts_with("src/") && case.starts_with("unittests src/")))
+                            || (cargo_layout::source(path)
+                                && case.starts_with(&format!(
+                                    "unittests {}src/",
+                                    path.strip_suffix(
+                                        cargo_layout::relative(path).unwrap_or_default()
+                                    )
+                                    .unwrap_or_default()
+                                ))))
                             && case.ends_with(&format!("::{symbol}"))
                     });
                 }
-                if path.starts_with("src/") && !line.contains("assert") {
+                if cargo_layout::source(path) && !line.contains("assert") {
                     continue;
                 }
                 if mentions(line, &t.symbol)

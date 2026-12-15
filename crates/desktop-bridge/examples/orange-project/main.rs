@@ -71,19 +71,66 @@ fn scan(
 fn read_tree(root: &Path, lang: &str) -> Result<Files> {
     let mut out = Files::new();
     let mut budget = 256;
-    let paths: &[&str] = if lang == "rust" {
-        &["Cargo.toml", "Cargo.lock", "src", "tests"]
-    } else {
-        &["pubspec.yaml", "lib", "test"]
-    };
-    for path in paths {
-        if *path == "tests" && !root.join(path).try_exists()? {
-            continue;
+    if lang == "rust" {
+        for path in ["Cargo.toml", "Cargo.lock"] {
+            scan(root, path, lang, &mut out, &mut budget)?;
         }
-        scan(root, path, lang, &mut out, &mut budget)?;
-    }
-    if lang == "rust" && !out.contains_key("src/lib.rs") {
-        return Err("expected Rust library with src/lib.rs".into());
+        let mut layout = cargo_layout::Layout::parse(&out["Cargo.toml"])?;
+        for group in layout.groups.clone() {
+            let dir = root.join(&group);
+            if dir.canonicalize()? != dir || !dir.is_dir() {
+                return Err("invalid member directory".into());
+            }
+            let mut dirs = Vec::new();
+            for row in fs::read_dir(&dir)? {
+                budget = budget.checked_sub(1).ok_or("too many entries")?;
+                let row = row?;
+                if !row.file_type()?.is_dir() {
+                    return Err("workspace globs must contain only member directories".into());
+                }
+                dirs.push(
+                    row.file_name()
+                        .into_string()
+                        .map_err(|_| "invalid member directory")?,
+                );
+            }
+            layout.expand(&group, dirs)?;
+        }
+        for prefix in &layout.packages {
+            if !prefix.is_empty() {
+                scan(
+                    root,
+                    &format!("{prefix}Cargo.toml"),
+                    lang,
+                    &mut out,
+                    &mut budget,
+                )?;
+            }
+            if root
+                .join(format!("{prefix}build.rs"))
+                .symlink_metadata()
+                .is_ok()
+            {
+                return Err("project build.rs not supported".into());
+            }
+            for dir in ["src", "tests"] {
+                let name = format!("{prefix}{dir}");
+                if dir == "tests"
+                    && root
+                        .join(&name)
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    continue;
+                }
+                scan(root, &name, lang, &mut out, &mut budget)?;
+            }
+        }
+        cargo_layout::validate(&layout, &out)?;
+    } else {
+        for path in ["pubspec.yaml", "lib", "test"] {
+            scan(root, path, lang, &mut out, &mut budget)?;
+        }
     }
     Ok(out)
 }
@@ -114,7 +161,7 @@ fn language(root: &Path) -> Result<&'static str> {
 }
 
 fn is_editable(name: &str, body: &str) -> bool {
-    (name.starts_with("src/") || name.starts_with("lib/"))
+    (cargo_layout::source(name) || (name.starts_with("lib/") && name.ends_with(".dart")))
         && !name.ends_with("_test.dart")
         && !body.contains("#[test]")
         && !body.contains("cfg(test)")
@@ -126,8 +173,9 @@ fn is_editable(name: &str, body: &str) -> bool {
 // The harness, test inputs and manifests are never proposed as edits.
 fn neighbors(files: &Files) -> Vec<(String, String)> {
     let mut patches = Vec::new();
+    let production = coding::targets::production(files);
     for (name, body) in files {
-        if !is_editable(name, body) {
+        if !is_editable(name, body) || (name.ends_with(".rs") && !production.contains(name)) {
             continue;
         }
         for ops in [
@@ -191,7 +239,9 @@ fn search(
                 "trial {attempts} {path} passed={} failed={}",
                 outcome.passed, outcome.failed
             );
-            if outcome.passed + outcome.failed != total {
+            if outcome.passed + outcome.failed != total
+                || coding::suite(&outcome)? != coding::suite(baseline)?
+            {
                 continue;
             }
             if outcome.success() {

@@ -9,7 +9,7 @@ use std::{
 };
 mod compile;
 mod literals;
-mod targets;
+pub(crate) mod targets;
 const MODEL: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
 const BACKEND: &str = "d65c8c8f6ceafff9ba11130ba53e6572e1e0f8f2cc03b3aac6851776f4665a23";
 const ALIAS: &str = "orange-project-coder-v1";
@@ -56,7 +56,7 @@ pub fn describe(r: &Report) {
         }
     }
 }
-fn suite(out: &Outcome) -> Result<String> {
+pub(crate) fn suite(out: &Outcome) -> Result<String> {
     let names = out.cases.iter().map(|(k, _)| k).collect::<BTreeSet<_>>();
     if names.len() != out.cases.len()
         || names.len() != (out.passed + out.failed) as usize

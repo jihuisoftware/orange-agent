@@ -34,7 +34,15 @@ pub(super) fn repair(
         let Some((t, issue)) = issues.iter().find_map(|i| {
             list.iter()
                 .find(|t| {
-                    t.path == i.path && i.span.start >= t.body.start && i.span.end <= t.body.end
+                    // E0308 may highlight the declared return type. Accept it only
+                    // when rustc also points to a safe edit inside this same body.
+                    let in_body = i.span.start >= t.body.start && i.span.end <= t.body.end;
+                    let in_signature = i.span.end <= t.body.start
+                        && i.span.start >= t.body.end.saturating_sub(t.definition.len())
+                        && i.suggestions
+                            .iter()
+                            .any(|(edit, _)| edit.start > t.body.start && edit.end < t.body.end);
+                    t.path == i.path && (in_body || in_signature)
                 })
                 .map(|t| (t, i))
         }) else {

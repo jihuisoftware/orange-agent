@@ -54,11 +54,14 @@ async fn file(
     }
     Ok(f.content)
 }
-async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
+async fn listing(
+    g: &WorkspaceGrant,
+    path: &str,
+) -> Result<orange_protocol::tools::ListDirectoryResult> {
     let WorkspaceResult::ListDirectory(root) = execute(
         g,
         WorkspaceRequest::ListDirectory(ListDirectoryArgs {
-            path: ".".into(),
+            path: path.to_owned(),
             cursor: None,
             limit: Some(100),
         }),
@@ -70,16 +73,67 @@ async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
     if root.next_cursor.is_some() {
         return Err(changed());
     }
+    Ok(root)
+}
+async fn inventory(g: &WorkspaceGrant, dir: String, expected: &mut BTreeSet<String>) -> Result<()> {
+    let WorkspaceResult::SearchFiles(list) = execute(
+        g,
+        WorkspaceRequest::SearchFiles(SearchFilesArgs {
+            path: dir,
+            glob: "**".into(),
+            limit: Some(100),
+        }),
+    )
+    .await?
+    else {
+        return Err(changed());
+    };
+    if list.truncated || list.omitted_unsupported {
+        return Err(changed());
+    }
+    expected.extend(list.paths);
+    if expected.len() > MAX_FILES {
+        return Err(changed());
+    }
+    Ok(())
+}
+async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
     let mut expected = BTreeSet::new();
-    let dirs = match r.language.as_str() {
+    let mut layout = None;
+    match r.language.as_str() {
         "rust" => {
             expected.extend(["Cargo.toml".to_string(), "Cargo.lock".to_string()]);
-            if !r.files.contains_key("src/lib.rs") {
-                return Err(changed());
+            let hash = r.files.get("Cargo.toml").ok_or_else(changed)?;
+            let manifest = file(g, "Cargo.toml", Some(hash), FILE_LIMIT).await?;
+            let mut ws = cargo_layout::Layout::parse(&manifest).map_err(|_| changed())?;
+            for group in ws.groups.clone() {
+                let dirs = listing(g, &group).await?;
+                if dirs.omitted_unsupported || dirs.entries.iter().any(|v| v.kind != "directory") {
+                    return Err(changed());
+                }
+                ws.expand(&group, dirs.entries.into_iter().map(|d| d.name).collect())
+                    .map_err(|_| changed())?;
             }
-            ["src", "tests"]
+            for prefix in &ws.packages {
+                let dir = if prefix.is_empty() {
+                    "."
+                } else {
+                    prefix.trim_end_matches('/')
+                };
+                let root = listing(g, dir).await?;
+                if root.entries.iter().any(|e| e.name == "build.rs") {
+                    return Err(changed());
+                }
+                expected.insert(format!("{prefix}Cargo.toml"));
+                inventory(g, format!("{prefix}src"), &mut expected).await?;
+                if root.entries.iter().any(|e| e.name == "tests") {
+                    inventory(g, format!("{prefix}tests"), &mut expected).await?;
+                }
+            }
+            layout = Some(ws);
         }
         "dart" => {
+            listing(g, ".").await?;
             expected.insert("pubspec.yaml".to_string());
             if !r
                 .files
@@ -88,38 +142,24 @@ async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
             {
                 return Err(changed());
             }
-            ["lib", "test"]
+            for dir in ["lib", "test"] {
+                inventory(g, dir.to_string(), &mut expected).await?;
+            }
         }
         _ => return Err(changed()),
-    };
-    for dir in dirs {
-        if dir == "tests" && !root.entries.iter().any(|entry| entry.name == dir) {
-            continue;
-        }
-        let WorkspaceResult::SearchFiles(list) = execute(
-            g,
-            WorkspaceRequest::SearchFiles(SearchFilesArgs {
-                path: dir.into(),
-                glob: "**".into(),
-                limit: Some(100),
-            }),
-        )
-        .await?
-        else {
-            return Err(changed());
-        };
-        if list.truncated || list.omitted_unsupported {
-            return Err(changed());
-        }
-        expected.extend(list.paths);
     }
     if !expected.iter().eq(r.files.keys()) {
         return Err(changed());
     }
     let mut remaining = TOTAL_LIMIT;
+    let mut contents = std::collections::BTreeMap::new();
     for (name, hash) in &r.files {
         let data = file(g, name, Some(hash), FILE_LIMIT).await?;
         remaining = remaining.checked_sub(data.len()).ok_or_else(changed)?;
+        contents.insert(name.clone(), data);
+    }
+    if let Some(ws) = layout {
+        cargo_layout::validate(&ws, &contents).map_err(|_| changed())?;
     }
     Ok(())
 }

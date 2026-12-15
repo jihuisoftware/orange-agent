@@ -1,4 +1,6 @@
 //! Data only, shared with the offline project runner. Reports carry no authority.
+#[path = "cargo_layout.rs"]
+pub mod cargo_layout;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -23,11 +25,11 @@ pub fn supported(path: &str, language: &str) -> bool {
         return false;
     }
     match language {
-        "rust" => {
-            matches!(path, "Cargo.toml" | "Cargo.lock")
-                || ((path.starts_with("src/") || path.starts_with("tests/"))
-                    && path.ends_with(".rs"))
-        }
+        "rust" => cargo_layout::relative(path).is_some_and(|name| {
+            matches!(name, "Cargo.toml" | "Cargo.lock")
+                || ((name.starts_with("src/") || name.starts_with("tests/"))
+                    && name.ends_with(".rs"))
+        }),
         "dart" => {
             path == "pubspec.yaml"
                 || ((path.starts_with("lib/") || path.starts_with("test/"))
@@ -140,7 +142,8 @@ impl Report {
                         (matches!(t.method.as_str(), "model" | "test_literal")
                             || (self.version == 3 && t.method == "rustc"))
                             && self.files.contains_key(&t.path)
-                            && (t.path.starts_with("src/") || t.path.starts_with("lib/"))
+                            && (cargo_layout::source(&t.path)
+                                || (self.language == "dart" && t.path.starts_with("lib/")))
                             && !t.symbol.is_empty()
                             && t.symbol.len() <= 128
                             && safe_text(&t.symbol)

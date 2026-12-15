@@ -1,6 +1,10 @@
-# Orange Agent 2.0.0 · 构建 23 个人开发预览
+# Orange Agent 2.0.0 · 构建 24 个人开发预览
 
 请先退出其他 Orange Agent 版本，再打开本目录的 orange_desktop.app。预览使用原来的应用标识和个人数据目录，不会自动启动模型、恢复文件权限或发送远程请求。
+
+## 本机多包工程
+
+可在 Orange-Project.command 选择 6，离线运行双包示例。工具只复制通过检查的成员、测试和清单，逐一核对锁定归档。桌面授权 Orange-Project/workspace 后可核对成员和提案。先运行测试，再使用 0.5B 编程模型生成修改，写入和回滚仍分别审批。原始报告可能包含源码，请勿公开。详见 [操作说明](project-agent.md)。
 
 ## 桌面核对编程任务
 
@@ -82,7 +86,7 @@ python3.12 -I owned-node.py --state "$HOME/.orange-pool" --model "$MODEL" --port
 
 ## 在个人设备上测试 Rust 项目
 
-构建 23 配套 Linux x86_64 个人开发包 `orange-personal-rust-vm-x86_64-51fd344ff7c874f0.tar.gz`。按包内 README.md 核验和构建一次性 KVM 镜像。需要现有个人节点配置，不能用旧节点直接运行。不要将配对文件、私钥、模型或身份凭据放进项目。
+构建 24 沿用构建 23 的 Linux x86_64 个人开发包 `orange-personal-rust-vm-x86_64-51fd344ff7c874f0.tar.gz`。按包内 README.md 核验和构建一次性 KVM 镜像。需要现有个人节点配置，不能用旧节点直接运行。不要将配对文件、私钥、模型或身份凭据放进项目。
 
 1. 在工作区授权本机 Rust 库的根目录。打开“自有设备推理”，选中已配对的个人 Linux 节点，打开“隔离工作区 → 选择 Rust 项目”。不支持 Cargo 依赖、构建脚本或多包工程。可用 Linux 包内 crates/domain 作为示例。
 2. 入口固定 src/lib.rs。点击“列出本机文件”，勾选其余 1 至 16 个模块。示例需要 src/identity.rs 和 src/price_units.rs。每份最多 64 KiB，附加模块合计最多 256 KiB。延时从生成预览算起，到时仍未批准的任务不会运行。
