@@ -15,8 +15,10 @@ class Peer implements RustLibApi {
   String location = 'local-only';
   String? unknown;
   Completer<TextHistory>? delayed;
-  String get expires =>
-      (DateTime.now().millisecondsSinceEpoch ~/ 1000 + 120).toString();
+  bool expired = false;
+  String get expires => expired
+      ? "0"
+      : (DateTime.now().millisecondsSinceEpoch ~/ 1000 + 120).toString();
   TextHistory get snapshot => TextHistory(
     path: 'a.txt',
     version: 'hash',
@@ -120,6 +122,7 @@ void main() {
     peer.cancellations.clear();
     peer.turns.clear();
     peer.unavailable = false;
+    peer.expired = false;
     peer.location = 'local-only';
     peer.unknown = null;
     peer.delayed = null;
@@ -222,4 +225,29 @@ void main() {
     expect(peer.cancellations, ['op-0']);
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('an expired review never enables an approval', (t) async {
+    await start(t);
+    peer.expired = true;
+    await preview(t);
+    expect(find.text('仅批准本次本机问答'), findsNothing);
+    expect(peer.cancellations, ['op-0']);
+    expect(peer.approvals, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+  testWidgets(
+    'inactive session hides prompt and file, fresh approval required',
+    (t) async {
+      await start(t);
+      await preview(t);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      expect(find.text('仅批准本次本机问答'), findsNothing);
+      expect(find.text('orange note'), findsNothing);
+      expect(peer.cancellations, ['op-0']);
+      expect(peer.approvals, isEmpty);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
 }

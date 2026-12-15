@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/rust/api/host.dart';
+import 'workspace_history.dart';
 
 const _platform = MethodChannel('orange_agent/platform');
 
@@ -163,41 +164,53 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
   }
 
   Future<void> showRuns(WorkspaceView workspace) async {
-    try {
-      final page = await listRuns(
-        handle: widget.host.handle,
-        workspaceId: workspace.workspaceId,
-        limit: 100,
-      );
-      if (!mounted) return;
-      await showModalBottomSheet<void>(
-        context: context,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
-          child: SizedBox(
-            height: 380,
-            child: page.runs.isEmpty
-                ? const Center(child: Text('暂无运行记录'))
-                : ListView(
-                    children: [
-                      for (final run in page.runs)
-                        ListTile(
-                          title: Text(run.runId),
-                          subtitle: Text('${run.phase} · ${run.steps} 步'),
-                          onTap: widget.onOpenRun == null
-                              ? null
-                              : () {
-                                  Navigator.of(context).pop();
-                                  widget.onOpenRun!(run);
-                                },
-                        ),
-                      if (page.nextCursor != null)
-                        const ListTile(title: Text('当前显示最近 100 条记录')),
-                    ],
-                  ),
+    final handle = widget.host.handle;
+    Future<bool> allowed() async {
+      final rows = await listWorkspaces(handle: handle, includeRevoked: false);
+      return mounted &&
+          widget.host.handle == handle &&
+          rows.any(
+            (row) =>
+                row.workspaceId == workspace.workspaceId &&
+                row.permissionActive &&
+                row.permissionVersion == workspace.permissionVersion &&
+                row.sessionToken == workspace.sessionToken &&
+                row.sessionAccess,
+          );
+    }
+
+    if (!workspace.sessionAccess || workspace.sessionToken == null) {
+      setState(() => error = '请重新选择原文件夹，授权本次访问后再查运行记录。');
+      return;
+    }
+    final selected = await showModalBottomSheet<RunSummary>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: FractionallySizedBox(
+          heightFactor: 0.76,
+          child: WorkspaceHistory(
+            workspaceId: workspace.workspaceId,
+            allowed: allowed,
+            fetch: (before) => listRuns(
+              handle: handle,
+              workspaceId: workspace.workspaceId,
+              before: before,
+              limit: 50,
+            ),
+            canOpen: widget.onOpenRun != null,
           ),
         ),
-      );
+      ),
+    );
+    if (!mounted || selected == null) return;
+    try {
+      if (await allowed()) {
+        if (mounted) widget.onOpenRun?.call(selected);
+      } else if (mounted) {
+        setState(() => error = '工作区访问已变化，请重新授权。');
+      }
     } catch (failure) {
       if (mounted) setState(() => error = describe(failure));
     }
