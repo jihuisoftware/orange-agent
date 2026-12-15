@@ -1011,6 +1011,17 @@ Future<String> hostRequestV1({
   request: request,
 );
 
+/// Switch the stopped local service only. Accept no path or URL.
+Future<ModelServiceView> chooseLocalModel({
+  required String handle,
+  required String expectedFile,
+  required String file,
+}) => RustLib.instance.api.crateApiHostChooseLocalModel(
+  handle: handle,
+  expectedFile: expectedFile,
+  file: file,
+);
+
 class AgentRunView {
   final List<LocalSourceReference>? sourceReferences;
 

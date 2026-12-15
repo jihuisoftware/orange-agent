@@ -122,7 +122,7 @@ def verify_bundle(directory, signatures=True, executable_directory=None, require
                 raise RuntimeError('Unexpected binary or target drift')
             if signatures:
                 check_signature(path)
-        elif item['executable'] is not False or not (name.startswith('licenses/') or name == 'test-model.gguf'):
+        elif item['executable'] is not False or not (name.startswith('licenses/') or name in ('test-model.gguf','test-coder.gguf')):
             raise RuntimeError('Unsupported data entry in model bundle')
     for name in ['orange-model-host', 'llama-server']:
         if name not in manifest['files'] or manifest['files'][name]['executable'] is not True:
@@ -130,6 +130,11 @@ def verify_bundle(directory, signatures=True, executable_directory=None, require
     minimum = max((manifest['binaries'][name]['minimum_macos'] for name in ['orange-model-host', 'llama-server']), key=lambda value: tuple(map(int, value.split('.'))))
     if manifest['minimum_macos'] != minimum:
         raise RuntimeError('Bundle minimum OS does not cover every executable')
+    coder = manifest['files'].get('test-coder.gguf')
+    if coder is not None and (manifest['test_model_included'] is not True or coder != {
+        'sha256':'1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32',
+        'bytes':491400064, 'executable':False}):
+        raise RuntimeError('Only the pinned 0.5B Coder test fixture is allowed')
     test_model = manifest['files'].get('test-model.gguf')
     if manifest['test_model_included'] is True:
         if test_model is None or test_model['sha256'] != approved['model']['sha256'] or test_model['bytes'] != approved['model']['bytes']:

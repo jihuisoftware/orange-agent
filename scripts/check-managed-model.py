@@ -61,7 +61,12 @@ def main():
     parser.add_argument("--summary-only",action="store_true",help="Run just the native real-clock summary and stopped-model history case")
     parser.add_argument("--source-commit",help="Build only the named local Git object")
     parser.add_argument("--txt-ui",action="store_true",help="Exercise two independent TXT approvals before ordered quotation")
+    parser.add_argument('--coder',type=Path,help='Optional pinned 0.5B Coder GGUF for --txt-ui')
     args=parser.parse_args()
+    if args.coder:
+        regular(args.coder)
+        if not args.txt_ui or args.coder.stat().st_size!=491400064 or digest(args.coder)!='1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32':
+            parser.error("Use the exact local 0.5B Coder fixture with --txt-ui")
     if args.txt_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
         parser.error("The TXT window requires just the pinned 0.5B model")
     if args.summary_only and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
@@ -90,6 +95,9 @@ def main():
             manifest=json.loads((fixture/'manifest.json').read_text())
             manifest['test_model_included']=True
             manifest['files']['test-model.gguf']={'sha256':original['model']['sha256'],'bytes':original['model']['bytes'],'executable':False}
+            if args.coder:
+                shutil.copyfile(args.coder,fixture/'test-coder.gguf')
+                manifest['files']['test-coder.gguf']={'sha256':digest(args.coder),'bytes':491400064,'executable':False}
             (fixture/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
         verify_bundle(fixture)
         subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
@@ -98,7 +106,10 @@ def main():
         if args.txt_ui:
             from managed_window_execution import prepare,command as run_window
             prepare(tools['flutter'],app,environment,original['runtime_commit'])
+            if args.coder:command.append('--dart-define=ORANGE_CODER_UI=true')
             observed=run_window([*command,'--dart-define=ORANGE_TXT_UI=true','--plain-name','ordered file quotation in a fresh managed model window'],app,environment,900)
+            if args.coder and 'MODEL_SWITCH localOnly=true differentDigest=true toolsDenied=true txtMatched=true switchBack=true' not in observed:
+                raise RuntimeError("Second model switch evidence missing")
             if not all(m in observed for m in ('TXT_UI declined=true approvals=2 sourceMatched=true restored=true erased=true selector=fixture','"actualOrderedQuote":true','"modelStopped":true','All tests passed!')):
                 raise RuntimeError("Missing TXT approval, source, cleanup or quote evidence")
         elif args.summary_only:

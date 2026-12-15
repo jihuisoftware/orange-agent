@@ -46,6 +46,9 @@ pub(super) fn prepare_run(
         .model
         .as_ref()
         .ok_or_else(|| failure("MODEL_NOT_CONFIGURED"))?;
+    if model.view.display_name == "orange-local-qwen-coder-v1" {
+        return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));
+    }
     let grant = host
         .journal
         .open_workspace(LOCAL_OWNER, workspace)
@@ -132,7 +135,9 @@ impl LocalGateway {
     ) -> Result<orange_protocol::model::ResponseCandidate, orange_protocol::model::GatewayIssue>
     {
         use orange_protocol::model::GatewayIssue;
-        if request.model_version != self.id {
+        if request.model_version != self.id
+            || (self.alias == "orange-local-qwen-coder-v1" && !request.tools.is_empty())
+        {
             return Err(GatewayIssue::Invalid);
         }
         let mut actual = request.clone();
@@ -497,6 +502,15 @@ impl HostRegistry {
             })
         {
             return Err(failure("INVALID_MODEL_SERVICE"));
+        }
+        if let Some(service) = &host.service {
+            let selected = service.selected()?;
+            if selected.bundle.model_sha != profile["model_sha256"]
+                || selected.bundle.backend_sha != profile["executable_sha256"]
+                || selected.bundle.import_only() != (alias == "orange-local-qwen-coder-v1")
+            {
+                return Err(failure("MODEL_SERVICE_CHANGED"));
+            }
         }
         let instance = record["instance_id"]
             .as_str()

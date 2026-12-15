@@ -79,6 +79,7 @@
     "authorizeWorkspace",
     "cancelModelStart",
     "cancelRun",
+    "chooseLocalModel",
     "closeHost",
     "closeModelDownload",
     "closeModelImport",

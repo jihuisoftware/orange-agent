@@ -1725,3 +1725,12 @@ pub async fn host_request_v1(
 ) -> Result<String, BridgeError> {
     crate::host::kernel::dispatch(handle, workspace, request).await
 }
+
+/// Switch the stopped local service only. Accept no path or URL.
+pub async fn choose_local_model(
+    handle: String,
+    expected_file: String,
+    file: String,
+) -> Result<ModelServiceView, BridgeError> {
+    crate::host::choose_model(handle, expected_file, file).await
+}

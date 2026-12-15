@@ -21,6 +21,29 @@ class ModelPanel extends StatelessWidget {
               const SizedBox(height: 12),
               if (view != null) ...[
                 Text(view.modelName),
+                if ({
+                  ModelController.generalFile,
+                  ModelController.coderFile,
+                }.contains(view.modelName)) ...[
+                  Text(
+                    controller.coder
+                        ? '代码模型 · 0.5B · 4096 上下文 · 仅本机 TXT 问答。工具与记忆不可用。'
+                        : '通用模型 · 0.5B · 4096 上下文 · 支持本机 TXT、会话和单独批准的工具。',
+                  ),
+                  if (controller.canSelect)
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        final next = controller.coder
+                            ? ModelController.generalFile
+                            : ModelController.coderFile;
+                        controller.select(view.modelName, next);
+                      },
+                      icon: const Icon(Icons.swap_horiz),
+                      label: Text(controller.coder ? '切换到通用模型' : '切换到代码模型'),
+                    )
+                  else if (view.phase == 'ready')
+                    const Text('切换前请先停止模型。原会话仍绑定原模型。'),
+                ],
                 Text(
                   '所需文件：${view.modelBytes} 字节 · ${view.installed ? '文件已校验' : '尚未导入'}',
                 ),
@@ -78,7 +101,7 @@ class ModelPanel extends StatelessWidget {
                           : null,
                       child: Text(controller.importing ? '正在导入…' : '导入模型文件'),
                     ),
-                  if (view != null && !view.installed)
+                  if (view != null && !view.installed && !controller.coder)
                     OutlinedButton.icon(
                       icon: const Icon(Icons.download),
                       label: Text(controller.downloading ? '正在下载…' : '下载审核模型'),

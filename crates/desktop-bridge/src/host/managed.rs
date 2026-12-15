@@ -33,8 +33,8 @@ impl HostRegistry {
         host.journal
             .reserve_private_directory(&settings.ipc)
             .map_err(workspace_error)?;
-        let installed = settings.check_installed().await?;
-        let client = Client::new(settings, installed)?;
+        let client = Client::new(settings, false)?;
+        client.installed(client.selected()?.check_installed().await?)?;
         let view = client.view()?;
         signals
             .lock()
@@ -59,7 +59,7 @@ impl HostRegistry {
         if !matches!(service.view()?.phase.as_str(), "idle" | "stopped") {
             return Err(failure("MODEL_SERVICE_BUSY"));
         }
-        let settings = service.settings();
+        let settings = service.selected()?;
         let cache =
             ModelCache::new(&settings.cache, 2 * 1024 * 1024 * 1024).map_err(cache_error)?;
         cache
@@ -75,7 +75,7 @@ impl HostRegistry {
         request: &str,
     ) -> Result<ModelServiceView, BridgeError> {
         let service = self.service(handle)?;
-        let installed = match service.settings().verified_weight().await {
+        let installed = match service.selected()?.verified_weight().await {
             Ok(value) => value,
             Err(error) => {
                 service.installed(false)?;
@@ -138,9 +138,36 @@ impl HostRegistry {
                     .map_err(|_| failure("RUN_STORAGE_UNAVAILABLE"))?;
             }
         }
+        self.current(handle)?.txt = None;
         self.current(handle)?.model = None;
         service.stop(instance).await
     }
+}
+pub(crate) async fn choose_model(
+    handle: String,
+    expected: String,
+    name: String,
+) -> Result<ModelServiceView, BridgeError> {
+    crate::actor::call(handle.clone(), move |registry, rt| {
+        let client = registry.service(&handle)?;
+        if !matches!(client.view()?.phase.as_str(), "idle" | "stopped") {
+            return Err(failure("MODEL_SERVICE_BUSY"));
+        }
+        let mut next = client.settings().clone();
+        next.bundle = next.bundle.for_file(&name)?;
+        let installed = rt.block_on(next.check_installed())?;
+        let signals = registry.signals.clone();
+        let host = registry.current(&handle)?;
+        let guard = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+        if !guard.imports.is_empty() {
+            return Err(failure("MODEL_SERVICE_BUSY"));
+        }
+        let view = client.choose(&expected, &name, installed)?;
+        host.txt = None;
+        host.model = None;
+        Ok(view)
+    })
+    .await
 }
 pub(crate) async fn configure_model_service(
     handle: String,
@@ -158,12 +185,19 @@ pub(crate) async fn inspect_model_service(handle: String) -> Result<ModelService
 }
 pub(crate) async fn inspect_model_cache(handle: String) -> Result<ModelCacheView, BridgeError> {
     let client = crate::actor::model_service(&handle)?;
-    let settings = client.settings();
+    let settings = client.selected()?;
     let state = ModelCache::observe(&settings.cache, &settings.bundle.spec()?)
         .await
         .map_err(cache_error)?;
     // Hashing may have outlived the initiating host handle.
-    crate::actor::model_service(&handle)?;
+    if crate::actor::model_service(&handle)?
+        .selected()?
+        .bundle
+        .model_sha
+        != settings.bundle.model_sha
+    {
+        return Err(failure("MODEL_SERVICE_CHANGED"));
+    }
     Ok(ModelCacheView {
         state: match state.state {
             CacheState::Absent => "absent",
@@ -183,7 +217,7 @@ pub(crate) async fn discard_model_staging(handle: String) -> Result<ModelCacheVi
     let current = handle.clone();
     crate::actor::call(handle.clone(), move |host, _| {
         let client = host.service(&current)?;
-        let settings = client.settings();
+        let settings = client.selected()?;
         let cache =
             ModelCache::new(&settings.cache, 2 * 1024 * 1024 * 1024).map_err(cache_error)?;
         match cache
@@ -250,8 +284,11 @@ pub(crate) async fn download_model(
     if !matches!(client.view()?.phase.as_str(), "idle" | "stopped") {
         return Err(failure("MODEL_SERVICE_BUSY"));
     }
-    let settings = client.settings();
+    let settings = client.selected()?;
     let cache = ModelCache::new(&settings.cache, 2 * 1024 * 1024 * 1024).map_err(cache_error)?;
+    if settings.bundle.import_only() {
+        return Err(failure("MODEL_IMPORT_REQUIRED"));
+    }
     let spec = settings.bundle.spec()?;
     if *cancelled.borrow() {
         return Err(failure("MODEL_DOWNLOAD_CANCELLED"));
@@ -283,6 +320,9 @@ pub(crate) async fn download_model(
     let checked = handle.clone();
     crate::actor::call(handle, move |host, _| {
         let current = host.service(&checked)?;
+        if current.selected()?.bundle.model_sha != settings.bundle.model_sha {
+            return Err(failure("MODEL_SERVICE_CHANGED"));
+        }
         current.installed(true)?;
         current.view()
     })

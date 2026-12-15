@@ -700,6 +700,7 @@ void main() {
       final host = await reopen(data.path);
       handle = host.handle;
       final released = <String>[];
+      var pickCoder = false;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(platform, (call) async {
             switch (call.method) {
@@ -707,9 +708,12 @@ void main() {
                 return {...environment, 'ipcDirectory': ipc.path};
               case 'chooseModelFile':
                 return {
-                  'selectionId': 'managed-ui-import',
-                  'path':
-                      '$contents/Resources/OrangeModelService/test-model.gguf',
+                  'selectionId': pickCoder
+                      ? 'managed-coder-import'
+                      : 'managed-ui-import',
+                  'path': pickCoder
+                      ? '$contents/Resources/OrangeModelService/test-coder.gguf'
+                      : '$contents/Resources/OrangeModelService/test-model.gguf',
                 };
               case 'chooseLocalTxt':
                 expectSync(call.arguments, workspace.path);
@@ -723,9 +727,12 @@ void main() {
                 try {
                   await importModel(
                     handle: host.handle,
-                    operationId: 'managed-ui-import',
-                    selectedFile:
-                        '$contents/Resources/OrangeModelService/test-model.gguf',
+                    operationId: pickCoder
+                        ? 'managed-coder-import'
+                        : 'managed-ui-import',
+                    selectedFile: pickCoder
+                        ? '$contents/Resources/OrangeModelService/test-coder.gguf'
+                        : '$contents/Resources/OrangeModelService/test-model.gguf',
                   );
                   throw StateError('Closed import scope was reused');
                 } on BridgeError catch (error) {
@@ -1545,6 +1552,106 @@ void main() {
       expect(stoppedCache.state, 'verified');
       expect(stoppedCache.readLeaseObserved, isFalse);
       expect(stoppedCache.sha256, emptyCache.sha256);
+      if (const bool.fromEnvironment('ORANGE_CODER_UI')) {
+        stage = 'switch-code-model';
+        const coder = 'qwen2.5-coder-0.5b-instruct-q4_k_m.gguf';
+        const original = 'qwen2.5-0.5b-instruct-q4_k_m.gguf';
+        await tapRendered(tester, find.text('切换到代码模型'));
+        await until(tester, () => find.text(coder).evaluate().isNotEmpty);
+        expect(find.text('下载审核模型'), findsNothing);
+        expect(
+          (await inspectModelService(handle: host.handle)).installed,
+          isFalse,
+        );
+        pickCoder = true;
+        await tapRendered(tester, find.text('导入模型文件'));
+        await until(
+          tester,
+          () => find.text('模型文件已校验并保存到本机。').evaluate().isNotEmpty,
+        );
+        final coderCache = await inspectModelCache(handle: host.handle);
+        expect(
+          coderCache.sha256,
+          '1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32',
+        );
+        expect(coderCache.sha256, isNot(emptyCache.sha256));
+        await tapRendered(tester, find.text('启动本地模型'));
+        await until(tester, () => find.text('服务已就绪').evaluate().isNotEmpty);
+        final connected = await currentModelConnection(handle: host.handle);
+        expect(connected.displayName, 'orange-local-qwen-coder-v1');
+        try {
+          await chooseLocalModel(
+            handle: host.handle,
+            expectedFile: coder,
+            file: original,
+          );
+          fail('active model switch was accepted');
+        } on BridgeError catch (e) {
+          expect(e.code, 'MODEL_SERVICE_BUSY');
+        }
+        try {
+          await startRun(
+            handle: host.handle,
+            workspaceId: selectedScope.workspaceId,
+            requestId: 'coder-must-refuse',
+            prompt: 'Use a tool',
+          );
+          fail('tool run was accepted with TXT-only capability');
+        } on BridgeError catch (e) {
+          expect(e.code, 'MODEL_CAPABILITY_UNAVAILABLE');
+        }
+        final source =
+            'const project = "ORANGE_${DateTime.now().microsecondsSinceEpoch}";';
+        await File('${workspace.path}/sample.txt').writeAsString(source);
+        final reviewed = await previewLocalTxt(
+          handle: host.handle,
+          workspace: selectedScope,
+          relativePath: 'sample.txt',
+          question: 'Copy the entire line of code exactly as written.',
+        );
+        expect(reviewed.content, source);
+        expect(reviewed.modelId, connected.modelId);
+        final answer = await confirmLocalTxt(
+          handle: host.handle,
+          workspace: selectedScope,
+          requestId: reviewed.requestId,
+          reviewDigest: reviewed.reviewDigest,
+          confirmed: true,
+        );
+        expect(answer.turns.single.answer, contains(source.split('"')[1]));
+        await tapRendered(tester, find.widgetWithText(TextButton, '停止本地模型'));
+        await until(tester, () => find.text('服务已停止').evaluate().isNotEmpty);
+        await tapRendered(tester, find.text('切换到通用模型'));
+        await until(tester, () => find.text(original).evaluate().isNotEmpty);
+        expect(
+          (await inspectModelCache(handle: host.handle)).sha256,
+          emptyCache.sha256,
+        );
+        await tapRendered(tester, find.text('启动本地模型'));
+        await until(tester, () => find.text('服务已就绪').evaluate().isNotEmpty);
+        expect(
+          (await currentModelConnection(handle: host.handle)).modelId,
+          isNot(connected.modelId),
+        );
+        try {
+          await previewLocalTxt(
+            handle: host.handle,
+            workspace: selectedScope,
+            relativePath: 'sample.txt',
+            question: 'repeat',
+            previous: reviewed.requestId,
+          );
+          fail('prior model context must not be silently included');
+        } on BridgeError catch (e) {
+          expect(e.code, 'TXT_MODEL_CHANGED');
+        }
+        await tapRendered(tester, find.widgetWithText(TextButton, '停止本地模型'));
+        await until(tester, () => find.text('服务已停止').evaluate().isNotEmpty);
+        debugPrint(
+          'MODEL_SWITCH localOnly=true differentDigest=true toolsDenied=true txtMatched=true switchBack=true',
+        );
+      }
+
       debugPrint(
         'PASS actual Flutter cache inspection, confirmed staging cleanup, unrelated bytes retained and active model lease released on stop',
       );

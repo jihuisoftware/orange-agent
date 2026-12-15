@@ -87,9 +87,9 @@ pub(crate) use skill_packages::{
 };
 mod task_memory;
 pub(crate) use managed::{
-    cancel_model_start, close_model_download, close_model_import, configure_model_service,
-    current_model_connection, download_model, import_model, inspect_model_service,
-    start_model_service, stop_model_service,
+    cancel_model_start, choose_model, close_model_download, close_model_import,
+    configure_model_service, current_model_connection, download_model, import_model,
+    inspect_model_service, start_model_service, stop_model_service,
 };
 pub(crate) use runs::{
     advance_run, advance_run_from_checkpoint, answer_user_question, approve_creation_tool,

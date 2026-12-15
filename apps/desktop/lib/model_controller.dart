@@ -12,7 +12,56 @@ import 'src/rust/api/host.dart' as api;
 
 class ModelController extends ChangeNotifier {
   ModelController(this.handle, {required this.beforeStop});
+  static const generalFile = 'qwen2.5-0.5b-instruct-q4_k_m.gguf';
+  static const coderFile = 'qwen2.5-coder-0.5b-instruct-q4_k_m.gguf';
   final String handle;
+  bool get coder => view?.modelName == coderFile;
+  bool get canSelect =>
+      !busy &&
+      !startUnconfirmed &&
+      !inspectingCache &&
+      {'idle', 'stopped'}.contains(view?.phase) &&
+      {generalFile, coderFile}.contains(view?.modelName);
+  Future<void> select(String expected, String file) async {
+    if (!canSelect ||
+        view?.modelName != expected ||
+        file == expected ||
+        !{generalFile, coderFile}.contains(file)) {
+      return;
+    }
+    final epoch = ++_epoch;
+    beforeStop();
+    configuring = true;
+    error = null;
+    notice = null;
+    invalidateCacheObservation();
+    changed();
+    try {
+      final actual = await api.chooseLocalModel(
+        handle: handle,
+        expectedFile: expected,
+        file: file,
+      );
+      if (!current(epoch)) return;
+      if (actual.modelName != file ||
+          !{'idle', 'stopped'}.contains(actual.phase)) {
+        throw const FormatException('Model selection changed');
+      }
+      publish(actual);
+      notice = actual.installed ? '已选择模型，请手动启动。' : '已选择模型，请先导入匹配的 GGUF。';
+    } catch (failure) {
+      if (current(epoch)) {
+        view = null;
+        error = describeModelError(failure);
+      }
+    } finally {
+      if (current(epoch)) {
+        configuring = false;
+        changed();
+      }
+    }
+  }
+
   final VoidCallback beforeStop;
   static const platform = MethodChannel('orange_agent/platform');
   api.ModelServiceView? view;
@@ -65,7 +114,10 @@ class ModelController extends ChangeNotifier {
   bool current(int epoch) => _alive && epoch == _epoch;
   void publish(api.ModelServiceView value) {
     _reads++;
-    if (view?.installed != value.installed) invalidateCacheObservation();
+    if (view?.installed != value.installed ||
+        view?.modelName != value.modelName) {
+      invalidateCacheObservation();
+    }
     view = value;
     _lastInstance = value.instanceId ?? _lastInstance;
     if ({'idle', 'stopped', 'ready'}.contains(value.phase)) {
@@ -250,7 +302,7 @@ class ModelController extends ChangeNotifier {
   }
 
   Future<void> download() async {
-    if (!canInstall) return;
+    if (coder || !canInstall) return;
     final operation = id();
     final epoch = ++_epoch;
     _downloadId = operation;
@@ -481,6 +533,8 @@ String describeModelError(Object failure) {
 
 String describeModelFailureCode(String code) {
   return switch (code) {
+    'MODEL_NOT_APPROVED' || 'MODEL_IMPORT_REQUIRED' => '请选择清单中的模型，并从本机导入对应文件。',
+    'MODEL_CAPABILITY_UNAVAILABLE' => '此模型仅支持本机 TXT 问答。',
     'MODEL_CONTROL_HEARTBEAT_LOST' ||
     'MODEL_CONTROL_SEND_FAILED' => '本地模型连接已中断，请核对状态后重新启动。',
     'MODEL_HOST_EXITED' || 'MODEL_BACKEND_EXITED' => '本地模型进程已退出，请核对状态后重新启动。',

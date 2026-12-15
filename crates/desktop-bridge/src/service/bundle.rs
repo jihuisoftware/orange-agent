@@ -108,7 +108,33 @@ fn version(value: &str) -> Result<[u32; 3], BridgeError> {
     }
     Ok(result)
 }
+// Local import only. Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF, Apache-2.0.
+// ModelScope revision a6334d62a67c0c52fa73688c9dfd3f3d4c917e0d,
+// same SHA-256 as the publisher's Hugging Face GGUF pointer.
+const CODER_FILE: &str = "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf";
+const CODER_SHA: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
 impl Bundle {
+    // Always start from the catalog verified by Bundle::open. Paths and
+    // executable identities cannot be supplied by the selector or disk state.
+    pub fn for_file(&self, name: &str) -> Result<Self, BridgeError> {
+        if name == self.model_name {
+            return Ok(self.clone());
+        }
+        if name != CODER_FILE {
+            return Err(failure("MODEL_NOT_APPROVED"));
+        }
+        Ok(Self {
+            model_name: CODER_FILE.into(),
+            model_bytes: 491400064,
+            model_sha: CODER_SHA.into(),
+            model_url: String::new(),
+            ..self.clone()
+        })
+    }
+    pub fn import_only(&self) -> bool {
+        self.model_sha == CODER_SHA
+    }
+
     pub fn open(
         contents: &Path,
         os_version: &str,
@@ -225,6 +251,9 @@ impl Bundle {
         io::hash_file(&self.backend, &self.backend_sha, self.backend_bytes)
     }
     pub fn alternate_spec(&self) -> Result<Option<ArtifactSpec>, BridgeError> {
+        if self.import_only() {
+            return Ok(None);
+        }
         official_alternate(
             &catalog()?["model"],
             &self.model_sha,
@@ -233,6 +262,10 @@ impl Bundle {
         )
     }
     pub fn spec(&self) -> Result<ArtifactSpec, BridgeError> {
+        if self.import_only() {
+            return ArtifactSpec::local_only(&self.model_sha, self.model_bytes, b"GGUF")
+                .map_err(|_| failure("MODEL_CATALOG_INVALID"));
+        }
         ArtifactSpec::new(
             &self.model_url,
             &self.model_sha,

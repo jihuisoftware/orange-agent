@@ -25,6 +25,13 @@ mod diagnostics;
 mod heartbeat;
 
 const ALIAS: &str = "orange-local-qwen-v1";
+fn alias(settings: &Settings) -> &'static str {
+    if settings.bundle.import_only() {
+        "orange-local-qwen-coder-v1"
+    } else {
+        ALIAS
+    }
+}
 #[derive(Clone)]
 pub(crate) struct Settings {
     pub bundle: Bundle,
@@ -49,7 +56,15 @@ struct History {
     #[serde(default)]
     closed_requests: Vec<String>,
 }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    file: String,
+    after: usize,
+}
 struct Shared {
+    selected: Bundle,
+    after: usize,
     history: History,
     installed: bool,
     cancel: Option<watch::Sender<bool>>,
@@ -59,6 +74,7 @@ struct Shared {
 }
 enum Work {
     Start {
+        bundle: Box<Bundle>,
         index: usize,
         weight: VerifiedArtifact,
         cancel: watch::Receiver<bool>,
@@ -124,7 +140,7 @@ fn record(settings: &Settings) -> Result<Option<Record>, BridgeError> {
 fn save(settings: &Settings, state: &Shared) -> Result<(), BridgeError> {
     io::write_json(&settings.root.join("manager.json"), &state.history)
 }
-fn snapshot(settings: &Settings, state: &Shared) -> ModelServiceView {
+fn snapshot(_settings: &Settings, state: &Shared) -> ModelServiceView {
     ModelServiceView {
         phase: if matches!(state.phase.as_str(), "starting" | "ready")
             && state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow())
@@ -133,8 +149,8 @@ fn snapshot(settings: &Settings, state: &Shared) -> ModelServiceView {
         } else {
             state.phase.clone()
         },
-        model_name: settings.bundle.model_name.clone(),
-        model_bytes: settings.bundle.model_bytes.to_string(),
+        model_name: state.selected.model_name.clone(),
+        model_bytes: state.selected.model_bytes.to_string(),
         installed: state.installed,
         instance_id: state.history.entries.last().map(|e| e.instance.clone()),
         failure: state.failure.clone(),
@@ -230,7 +246,23 @@ impl Client {
                 phase = "stopped";
             }
         }
+        let selection = settings.root.join("selection.json");
+        let (selected, after) = match selection.symlink_metadata() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (settings.bundle.clone(), 0),
+            Err(_) => return Err(failure("MODEL_STORAGE_UNAVAILABLE")),
+            Ok(_) => {
+                let saved: Selection = serde_json::from_slice(&io::read(&selection, 1024, true)?)
+                    .map_err(|_| failure("MODEL_RECOVERY_REQUIRED"))?;
+                if saved.after > history.entries.len() {
+                    return Err(failure("MODEL_RECOVERY_REQUIRED"));
+                }
+                (settings.bundle.for_file(&saved.file)?, saved.after)
+            }
+        };
+        let installed = installed && selected.model_sha == settings.bundle.model_sha;
         let shared = Shared {
+            selected,
+            after,
             closed_requests: closed,
             history,
             installed,
@@ -275,6 +307,41 @@ impl Client {
             })
             .map_err(|_| failure("MODEL_SERVICE_UNAVAILABLE"))?;
         Ok(client)
+    }
+    pub fn selected(&self) -> Result<Settings, BridgeError> {
+        let state = self.state.lock().map_err(|_| failure("MODEL_INTERNAL"))?;
+        Ok(Settings {
+            bundle: state.selected.clone(),
+            ..self.settings.clone()
+        })
+    }
+    pub fn choose(
+        &self,
+        expected: &str,
+        name: &str,
+        installed: bool,
+    ) -> Result<ModelServiceView, BridgeError> {
+        let mut state = self.state.lock().map_err(|_| failure("MODEL_INTERNAL"))?;
+        if !matches!(state.phase.as_str(), "idle" | "stopped") || *self.closing.borrow() {
+            return Err(failure("MODEL_SERVICE_BUSY"));
+        }
+        if state.selected.model_name != expected {
+            return Err(failure("MODEL_SERVICE_CHANGED"));
+        }
+        let selected = self.settings.bundle.for_file(name)?;
+        let after = state.history.entries.len();
+        io::write_json(
+            &self.settings.root.join("selection.json"),
+            &Selection {
+                file: name.into(),
+                after,
+            },
+        )?;
+        state.after = after;
+        state.selected = selected;
+        state.installed = installed;
+        state.failure = None;
+        Ok(snapshot(&self.settings, &state))
     }
     pub fn settings(&self) -> &Settings {
         &self.settings
@@ -356,6 +423,14 @@ impl Client {
             if state.closed_requests.contains(request) {
                 return Err(failure("MODEL_START_CANCELLED"));
             }
+            if state.history.entries[..state.after]
+                .iter()
+                .any(|e| e.request == request)
+                || weight.sha256() != state.selected.model_sha
+                || weight.bytes() != state.selected.model_bytes
+            {
+                return Err(failure("MODEL_SERVICE_CHANGED"));
+            }
             if let Some(entry) = state.history.entries.iter().find(|e| e.request == request) {
                 let mut view = snapshot(&self.settings, &state);
                 view.instance_id = Some(entry.instance.clone());
@@ -397,6 +472,7 @@ impl Client {
             if self
                 .queue
                 .try_send(Work::Start {
+                    bundle: Box::new(state.selected.clone()),
                     index,
                     weight,
                     cancel: receiver,
@@ -499,7 +575,7 @@ async fn stop_owned_with_cause(
                     && r.cpu_only
                     && r.model_sha256 == settings.bundle.model_sha
                     && r.executable_sha256 == settings.bundle.backend_sha
-                    && r.model_version == ALIAS
+                    && r.model_version == alias(settings)
             })
         });
     if stopped {
@@ -589,7 +665,7 @@ async fn start_owned(
     io::write_json(
         &settings.root.join("profile.json"),
         &serde_json::json!({"protocol":1,"runtime_directory":settings.root,"socket_directory":settings.ipc,"executable":settings.bundle.backend,"executable_sha256":settings.bundle.backend_sha,
-        "model":weight.path(),"model_sha256":settings.bundle.model_sha,"model_bytes":settings.bundle.model_bytes,"model_version":ALIAS,"context_tokens":4096,"startup_timeout_seconds":settings.startup_seconds,"control_nonce":nonce,"instance_id":instance}),
+        "model":weight.path(),"model_sha256":settings.bundle.model_sha,"model_bytes":settings.bundle.model_bytes,"model_version":alias(settings),"context_tokens":4096,"startup_timeout_seconds":settings.startup_seconds,"control_nonce":nonce,"instance_id":instance}),
     )?;
     if *cancel.borrow() || *closing.borrow() {
         change(
@@ -692,7 +768,7 @@ async fn start_owned(
                 && value.record.instance_id == instance
                 && value.record.model_sha256 == settings.bundle.model_sha
                 && value.record.executable_sha256 == settings.bundle.backend_sha
-                && value.record.model_version == ALIAS
+                && value.record.model_version == alias(settings)
                 && value.record.cpu_only =>
         {
             change(settings, state, index, "ready", None)
@@ -705,7 +781,7 @@ async fn start_owned(
     }
 }
 async fn run(
-    settings: Settings,
+    mut settings: Settings,
     state: Arc<Mutex<Shared>>,
     mut queue: mpsc::Receiver<Work>,
     mut close: watch::Receiver<bool>,
@@ -717,7 +793,8 @@ async fn run(
             _=close.changed()=>break,
             command=queue.recv()=>match command {
                 None=>break,
-                Some(Work::Start{index,weight,cancel,reply})=>{
+                Some(Work::Start{index,bundle,weight,cancel,reply})=>{
+                    settings.bundle = *bundle;
                     let result=start_owned(&settings,&state,&mut owned,index,weight,cancel,close.clone()).await;
                     if let Err(error)=&result {
                         if owned.is_some(){let _=stop_owned(&settings,&state,&mut owned).await;}
@@ -832,6 +909,8 @@ mod tests {
             };
             io::write_json(&root.join("process.json"),&serde_json::json!({"instance_id":"owned-instance","model_version":ALIAS,"executable_sha256":"0".repeat(64),"model_sha256":"0".repeat(64),"phase":"stopped","pid":null,"exit_code":null,"cpu_only":true})).expect("declared receipt fixture");
             let state = Arc::new(Mutex::new(Shared {
+                selected: settings.bundle.clone(),
+                after: 0,
                 history: History {
                     schema: 1,
                     entries: vec![Entry {
@@ -936,6 +1015,7 @@ mod tests {
         let root = io::directory(&temp.path().join("private")).expect("private root");
         // No executable is used in this admission test. Catalog/executable
         // validation and actual process behavior have separate acceptance.
+        let fixture = test_weight(&root).await;
         let bundle = Bundle {
             contents: root.clone(),
             helper: root.join("unused-host"),
@@ -944,8 +1024,8 @@ mod tests {
             helper_bytes: 1,
             backend_sha: "0".repeat(64),
             backend_bytes: 1,
-            model_sha: "0".repeat(64),
-            model_bytes: 4,
+            model_sha: fixture.sha256().into(),
+            model_bytes: fixture.bytes(),
             model_name: "admission-fixture".into(),
             model_url: "https://huggingface.co/fixture".into(),
         };
@@ -957,6 +1037,8 @@ mod tests {
             startup_seconds: 1,
         };
         let state = Arc::new(Mutex::new(Shared {
+            selected: settings.bundle.clone(),
+            after: 0,
             history: History {
                 schema: 1,
                 entries: vec![],
@@ -1000,6 +1082,46 @@ mod tests {
             "stopped"
         );
         assert_eq!(restarted.view().expect("view").failure.as_deref(), None);
+        let coder = "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf";
+        assert!(restarted.choose("stale", coder, false).is_err());
+        assert!(
+            restarted
+                .choose("admission-fixture", "../evil.gguf", false)
+                .is_err()
+        );
+        let selected = restarted
+            .choose("admission-fixture", coder, false)
+            .expect("select second local file");
+        assert_eq!(selected.model_name, coder);
+        assert!(!selected.installed);
+        let profile = restarted.selected().expect("new model");
+        assert!(profile.bundle.import_only());
+        assert!(
+            profile
+                .bundle
+                .alternate_spec()
+                .expect("alternate")
+                .is_none()
+        );
+        assert_eq!(
+            restarted
+                .start("new-start", fixture)
+                .await
+                .expect_err("foreign weight")
+                .code,
+            "MODEL_SERVICE_CHANGED"
+        );
+        restarted
+            .choose(coder, "admission-fixture", true)
+            .expect("switch back");
+        assert_eq!(
+            restarted
+                .start("rejected-start", test_weight(&root).await)
+                .await
+                .expect_err("old start fenced")
+                .code,
+            "MODEL_SERVICE_CHANGED"
+        );
         restarted.close();
     }
 }

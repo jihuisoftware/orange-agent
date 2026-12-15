@@ -140,6 +140,8 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                 e.sessionToken != null,
           )
           .firstOrNull;
+      final txtOnly =
+          controller.model?.displayName == 'orange-local-qwen-coder-v1';
       final run = controller.view;
       final controlId =
           run?.runId ??
@@ -213,7 +215,8 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                   ),
                 ],
               ),
-              if (controller.model != null) const Text('本地开发模型；尚未取得生产模型认证。'),
+              if (controller.model != null) const Text('本地开发模型，尚未取得生产模型认证。'),
+              if (txtOnly) const Text('当前代码模型仅支持本机 TXT 问答。如需工具，请停止并切换到通用模型。'),
               if (controller.model == null)
                 const Text('连接已在本机安装并启动的模型服务。模型不可用时不会开始执行。'),
               const SizedBox(height: 16),
@@ -285,7 +288,7 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                     ),
                     handle: native.handle,
                     workspace: workspace,
-                    model: controller.model,
+                    model: txtOnly ? null : controller.model,
                     skill: controller.skills
                         .where((s) => s.skillId == 'orange.text-summary')
                         .firstOrNull,
@@ -425,6 +428,7 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                             (templateSelected &&
                                 (controller.skillBusy ||
                                     chosenSkill?.enabled != true)) ||
+                            txtOnly ||
                             controller.model == null ||
                             selectedId == null ||
                             prompt.text.trim().isEmpty
@@ -476,6 +480,7 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                           busy ||
                               controller.active ||
                               controller.startUnconfirmed ||
+                              txtOnly ||
                               controller.model == null
                           ? null
                           : () async {
