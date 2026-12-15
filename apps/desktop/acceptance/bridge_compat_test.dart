@@ -9,7 +9,7 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'reject a build 13 bridge before initializing the new project report codec',
+    'reject the previous bridge before initializing the current codec',
     () async {
       final old = Platform.environment['ORANGE_PREVIOUS_BRIDGE']!;
       final current = Platform.environment['ORANGE_CURRENT_BRIDGE']!;

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'owned_task_watch.dart';
+import 'owned_run_dialog.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
 
@@ -459,6 +460,19 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                             }),
                       child: const Text('联网核对设备'),
                     ),
+                    if (d.state == 'ready')
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => showDialog<void>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (_) =>
+                                    OwnedRunDialog(handle: handle, device: d),
+                              ),
+                        icon: const Icon(Icons.schedule),
+                        label: const Text('设备计划任务'),
+                      ),
                     if (d.state != 'revoking')
                       TextButton(
                         onPressed: busy ? null : () => revoke(d),

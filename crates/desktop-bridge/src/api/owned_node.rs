@@ -91,3 +91,81 @@ pub async fn forget_owned_task(
 ) -> Result<OwnedTask, BridgeError> {
     node::task(handle, peer, id, node::Action::Delete).await
 }
+
+#[derive(Clone, Debug)]
+pub struct OwnedRunStep {
+    pub text: String,
+    pub previous: bool,
+    pub required_text: String,
+    pub max_tokens: u32,
+    pub delay_seconds: u32,
+}
+#[derive(Clone, Debug)]
+pub struct OwnedRunReview {
+    pub id: String,
+    pub device: OwnedDevice,
+    pub steps: Vec<OwnedRunStep>,
+    pub model_sha256: String,
+    pub start_unix: String,
+    pub deadline_unix: String,
+    pub approve_by_unix: String,
+    pub fingerprint: String,
+    pub approvals: Vec<String>,
+}
+#[derive(Clone, Debug)]
+pub struct OwnedRun {
+    pub id: String,
+    pub peer: String,
+    pub fingerprint: String,
+    pub state: String,
+    pub total: u32,
+    pub completed: u32,
+    pub deadline_unix: String,
+    pub next_unix: Option<String>,
+    pub expires_unix: Option<String>,
+    pub result: Option<String>,
+}
+
+pub async fn review_owned_run(
+    handle: String,
+    peer: String,
+    steps: Vec<OwnedRunStep>,
+    start_delay: u32,
+    window_seconds: u32,
+) -> Result<OwnedRunReview, BridgeError> {
+    node::schedule::review(handle, peer, steps, start_delay, window_seconds).await
+}
+pub async fn discard_owned_run(handle: String, id: String) -> Result<(), BridgeError> {
+    node::schedule::discard(handle, id).await
+}
+pub async fn submit_owned_run(
+    handle: String,
+    id: String,
+    approvals: Vec<String>,
+) -> Result<OwnedRun, BridgeError> {
+    node::schedule::submit(handle, id, approvals).await
+}
+pub async fn list_owned_runs(handle: String, peer: String) -> Result<Vec<OwnedRun>, BridgeError> {
+    node::schedule::list(handle, peer).await
+}
+pub async fn sync_owned_run(
+    handle: String,
+    peer: String,
+    id: String,
+) -> Result<OwnedRun, BridgeError> {
+    node::schedule::act(handle, peer, id, node::Action::Read).await
+}
+pub async fn cancel_owned_run(
+    handle: String,
+    peer: String,
+    id: String,
+) -> Result<OwnedRun, BridgeError> {
+    node::schedule::act(handle, peer, id, node::Action::Cancel).await
+}
+pub async fn forget_owned_run(
+    handle: String,
+    peer: String,
+    id: String,
+) -> Result<OwnedRun, BridgeError> {
+    node::schedule::act(handle, peer, id, node::Action::Delete).await
+}

@@ -1,6 +1,8 @@
 //! Personal device only. Reviewing an offer or a prompt never opens a socket.
 //! Pairing payloads and questions live in memory only. Persist the local credential
 //! and operation identity before I/O so losing a reply never requires a new POST.
+mod run_wire;
+pub(crate) mod schedule;
 mod wire;
 use super::{Host, failure, personal_jobs, runs::now};
 use crate::api::{
@@ -53,7 +55,12 @@ fn db(host: &Host) -> Result<Connection> {
         CREATE UNIQUE INDEX IF NOT EXISTS owned_current ON owned_peers(device) WHERE state!='revoked';
         CREATE TABLE IF NOT EXISTS owned_tasks(
          id TEXT PRIMARY KEY,peer TEXT NOT NULL,approval TEXT NOT NULL,phase TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0);
-        CREATE INDEX IF NOT EXISTS owned_by_peer ON owned_tasks(peer);").map_err(storage)?;
+        CREATE INDEX IF NOT EXISTS owned_by_peer ON owned_tasks(peer);
+        CREATE TABLE IF NOT EXISTS owned_runs(
+            id TEXT PRIMARY KEY,peer TEXT NOT NULL,fingerprint TEXT NOT NULL,state TEXT NOT NULL,
+            completed INTEGER NOT NULL,total INTEGER NOT NULL,deadline INTEGER NOT NULL,
+            next_at INTEGER,expires INTEGER,revision INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS owned_run_peer ON owned_runs(peer);").map_err(storage)?;
     let backend: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_peers') WHERE name='backend')",
@@ -351,6 +358,7 @@ pub(crate) async fn revoke(handle: String, peer: String) -> Result<()> {
     let id = peer.clone();
     let a = local(&handle, move |h| {
         h.owned_review = None;
+        h.owned_plan = None;
         let db = db(h)?;
         if db.execute(
             "UPDATE owned_peers SET state='revoking' WHERE peer=? AND state IN ('ready','pairing','revoke_required')",
@@ -378,6 +386,9 @@ async fn clear_access(handle: &str, peer: String) -> Result<()> {
             [&peer],
         )
         .map_err(storage)?;
+        h.owned_plan = None;
+        tx.execute("DELETE FROM owned_runs WHERE peer=?", [&peer])
+            .map_err(storage)?;
         tx.execute("DELETE FROM owned_tasks WHERE peer=?", [&peer])
             .map_err(storage)?;
         tx.commit().map_err(storage)

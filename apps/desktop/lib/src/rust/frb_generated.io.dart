@@ -442,6 +442,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OwnedDevice> dco_decode_list_owned_device(dynamic raw);
 
   @protected
+  List<OwnedRun> dco_decode_list_owned_run(dynamic raw);
+
+  @protected
+  List<OwnedRunStep> dco_decode_list_owned_run_step(dynamic raw);
+
+  @protected
   List<OwnedTask> dco_decode_list_owned_task(dynamic raw);
 
   @protected
@@ -733,6 +739,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedReview dco_decode_owned_review(dynamic raw);
+
+  @protected
+  OwnedRun dco_decode_owned_run(dynamic raw);
+
+  @protected
+  OwnedRunReview dco_decode_owned_run_review(dynamic raw);
+
+  @protected
+  OwnedRunStep dco_decode_owned_run_step(dynamic raw);
 
   @protected
   OwnedTask dco_decode_owned_task(dynamic raw);
@@ -1485,6 +1500,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<OwnedDevice> sse_decode_list_owned_device(SseDeserializer deserializer);
 
   @protected
+  List<OwnedRun> sse_decode_list_owned_run(SseDeserializer deserializer);
+
+  @protected
+  List<OwnedRunStep> sse_decode_list_owned_run_step(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<OwnedTask> sse_decode_list_owned_task(SseDeserializer deserializer);
 
   @protected
@@ -1838,6 +1861,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedReview sse_decode_owned_review(SseDeserializer deserializer);
+
+  @protected
+  OwnedRun sse_decode_owned_run(SseDeserializer deserializer);
+
+  @protected
+  OwnedRunReview sse_decode_owned_run_review(SseDeserializer deserializer);
+
+  @protected
+  OwnedRunStep sse_decode_owned_run_step(SseDeserializer deserializer);
 
   @protected
   OwnedTask sse_decode_owned_task(SseDeserializer deserializer);
@@ -2799,6 +2831,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_owned_run(List<OwnedRun> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_owned_run_step(
+    List<OwnedRunStep> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_owned_task(
     List<OwnedTask> self,
     SseSerializer serializer,
@@ -3262,6 +3303,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_owned_review(OwnedReview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_owned_run(OwnedRun self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_owned_run_review(
+    OwnedRunReview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_owned_run_step(OwnedRunStep self, SseSerializer serializer);
 
   @protected
   void sse_encode_owned_task(OwnedTask self, SseSerializer serializer);

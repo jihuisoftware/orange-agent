@@ -1,0 +1,256 @@
+// Separate desktop processes. Pairing is dedicated to this synthetic test.
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/owned_node_panel.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/owned_node.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final env = Platform.environment;
+  final root = env['ORANGE_RUN_ROOT']!;
+  final create = env['ORANGE_RUN_STAGE'] == 'create';
+  final state = File('$root/expect.json');
+  late String handle;
+  late OwnedDevice device;
+  late String marker;
+  late String endpoint;
+  setUpAll(() async {
+    expect(root, matches(RegExp(r'^/private/tmp/oa-run-ui-[a-zA-Z0-9_-]+$')));
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(env['ORANGE_RUN_BRIDGE']!),
+    );
+    handle = (await host.initializeHost(
+      applicationDataDirectory: '$root/client',
+    )).handle;
+    endpoint = env['ORANGE_RUN_ENDPOINT']!;
+    if (create) {
+      marker = (10000 + Random.secure().nextInt(90000)).toString();
+      final offer = File('$root/pair.json').readAsStringSync();
+      final r = await reviewOwnedPair(handle: handle, offerJson: offer);
+      expect(r.device, env['ORANGE_RUN_DEVICE']);
+      expect(r.endpoint, endpoint);
+      expect(r.backend, env['ORANGE_RUN_BACKEND']);
+      await confirmOwnedAction(
+        handle: handle,
+        reviewId: r.reviewId,
+        digest: r.digest,
+      );
+    } else {
+      marker = jsonDecode(state.readAsStringSync())['marker'];
+    }
+    device = (await listOwnedDevices(handle: handle)).single;
+    expect(device.device, env['ORANGE_RUN_DEVICE']);
+    expect(device.endpoint, endpoint);
+  });
+  tearDownAll(() async {
+    await host.closeHost(handle: handle);
+    RustLib.dispose();
+  });
+
+  Future<OwnedRunReview> preview() => reviewOwnedRun(
+    handle: handle,
+    peer: device.peer,
+    startDelay: 300,
+    windowSeconds: 600,
+    steps: [
+      const OwnedRunStep(
+        text: 'synthetic task',
+        previous: false,
+        requiredText: '',
+        maxTokens: 128,
+        delaySeconds: 0,
+      ),
+    ],
+  );
+  Future<List<OwnedRun>> history() =>
+      listOwnedRuns(handle: handle, peer: device.peer);
+  if (create) {
+    test(
+      'missing consent, stale and discarded tickets never create an intent',
+      () async {
+        final r = await preview();
+        await expectLater(
+          submitOwnedRun(handle: handle, id: r.id, approvals: []),
+          throwsA(isA<host.BridgeError>()),
+        );
+        await expectLater(
+          submitOwnedRun(handle: handle, id: r.id, approvals: r.approvals),
+          throwsA(isA<host.BridgeError>()),
+        );
+        final next = await preview();
+        await discardOwnedRun(handle: handle, id: next.id);
+        await expectLater(
+          submitOwnedRun(
+            handle: handle,
+            id: next.id,
+            approvals: next.approvals,
+          ),
+          throwsA(isA<host.BridgeError>()),
+        );
+        expect(await history(), isEmpty);
+      },
+    );
+  }
+  testWidgets(
+    create
+        ? 'approve two steps, submit exactly once and exit'
+        : 'restart without a prompt, retrieve by original id and erase',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(820, 800);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      Future<void> wait(bool Function() f) async {
+        final limit = DateTime.now().add(const Duration(seconds: 20));
+        while (!f()) {
+          if (DateTime.now().isAfter(limit)) fail('Missing scheduled task UI');
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await t.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      Future<void> idle() async {
+        await wait(
+          () => find.byType(LinearProgressIndicator).evaluate().isEmpty,
+        );
+        await t.pumpAndSettle();
+      }
+
+      Future<void> tap(Finder f) async {
+        await wait(() => f.evaluate().isNotEmpty);
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pump();
+        await idle();
+      }
+
+      Finder key(String k) => find.byKey(ValueKey('run-$k'));
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: OwnedNodePanel(handle: handle)),
+          ),
+        ),
+      );
+      await tap(find.text('自有设备推理'));
+      await tap(find.text(endpoint));
+      await tap(find.text('设备计划任务'));
+      if (create) {
+        await tap(find.text('新建计划'));
+        await tap(find.text('批准后尽快').first);
+        await tap(find.text('1 分钟后').last);
+        await t.enterText(
+          key('prompt-0'),
+          'Repeat this exact five digit code and nothing else: $marker',
+        );
+        await t.enterText(key('required-0'), marker);
+        await tap(find.text('添加一步'));
+        await t.enterText(
+          key('prompt-1'),
+          'Repeat just the five digit code in the previous answer.',
+        );
+        await tap(key('carry-1'));
+        await tap(find.text('预览计划'));
+        expect(t.widget<FilledButton>(key('submit')).onPressed, isNull);
+        await tap(key('approve-0'));
+        expect(t.widget<FilledButton>(key('submit')).onPressed, isNull);
+        expect(await t.runAsync(history), isEmpty);
+        await tap(key('approve-1'));
+        await tap(key('submit'));
+        await wait(() => find.textContaining('节点已接收').evaluate().isNotEmpty);
+        final r = (await t.runAsync(history))!.single;
+        expect(r.result, isNull);
+        expect(r.total, 2);
+        expect(r.state, 'queued');
+        expect(r.completed, 0);
+        expect(
+          int.parse(r.nextUnix!),
+          greaterThan(DateTime.now().millisecondsSinceEpoch ~/ 1000),
+        );
+        state.writeAsStringSync(
+          jsonEncode({
+            'id': r.id,
+            'fp': r.fingerprint,
+            'marker': marker,
+            'start': int.parse(r.nextUnix!),
+          }),
+        );
+        debugPrint('APPROVED_ALL queued=true autoReplay=false');
+      } else {
+        final expected = jsonDecode(state.readAsStringSync());
+        final r = (await t.runAsync(history))!.single;
+        expect(r.id, expected['id']);
+        expect(r.fingerprint, expected['fp']);
+        expect(r.result, isNull);
+        expect(key('result'), findsNothing);
+        await tap(find.text('同步结果'));
+        final until = DateTime.now().add(const Duration(seconds: 120));
+        while (key('result').evaluate().isEmpty) {
+          if (DateTime.now().isAfter(until)) fail('No confirmed answer');
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 1)),
+          );
+          await tap(find.text('同步结果'));
+        }
+        expect(t.widget<SelectableText>(key('result')).data, contains(marker));
+        expect(find.textContaining('2/2 步'), findsOneWidget);
+        expect((await t.runAsync(history))!.single.result, isNull);
+        await t.pump(const Duration(seconds: 121));
+        await t.pumpAndSettle();
+        expect(key('result'), findsNothing);
+        await tap(find.text('同步结果'));
+        expect(t.widget<SelectableText>(key('result')).data, contains(marker));
+        await tap(find.text('删除设备回答'));
+        await tap(find.text('确认删除设备回答'));
+        expect(key('result'), findsNothing);
+        expect((await t.runAsync(history))!.single.state, 'deleted');
+        debugPrint('RESULT_SYNC original=true linked=true deleted=true');
+      }
+      await tap(find.byTooltip('关闭计划任务'));
+      await t.pumpWidget(const SizedBox());
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+  if (!create) {
+    test(
+      'cancel a queued request and revoke credentials and local history',
+      () async {
+        final r = await preview();
+        final row = await submitOwnedRun(
+          handle: handle,
+          id: r.id,
+          approvals: r.approvals,
+        );
+        expect(row.state, 'queued');
+        await expectLater(
+          submitOwnedRun(handle: handle, id: r.id, approvals: r.approvals),
+          throwsA(isA<host.BridgeError>()),
+        );
+        final cancelled = await cancelOwnedRun(
+          handle: handle,
+          peer: device.peer,
+          id: row.id,
+        );
+        expect(cancelled.state, 'cancelled');
+        await revokeOwnedDevice(handle: handle, peer: device.peer);
+        expect(await listOwnedDevices(handle: handle), isEmpty);
+        await expectLater(history(), throwsA(isA<host.BridgeError>()));
+        await expectLater(
+          syncOwnedRun(handle: handle, peer: device.peer, id: row.id),
+          throwsA(isA<host.BridgeError>()),
+        );
+      },
+    );
+  }
+}

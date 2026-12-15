@@ -444,7 +444,10 @@
       "classes": [
         "OwnedDevice",
         "OwnedReview",
-        "OwnedTask"
+        "OwnedTask",
+        "OwnedRunStep",
+        "OwnedRunReview",
+        "OwnedRun"
       ],
       "functions": [
         "listOwnedDevices",
@@ -457,7 +460,14 @@
         "listOwnedTasks",
         "inspectOwnedTask",
         "cancelOwnedTask",
-        "forgetOwnedTask"
+        "forgetOwnedTask",
+        "reviewOwnedRun",
+        "discardOwnedRun",
+        "submitOwnedRun",
+        "listOwnedRuns",
+        "syncOwnedRun",
+        "cancelOwnedRun",
+        "forgetOwnedRun"
       ]
     },
     "workflows": {

@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<OwnedDevice>> listOwnedDevices({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListOwnedDevices(handle: handle);
@@ -103,6 +103,74 @@ Future<OwnedTask> forgetOwnedTask({
   id: id,
 );
 
+Future<OwnedRunReview> reviewOwnedRun({
+  required String handle,
+  required String peer,
+  required List<OwnedRunStep> steps,
+  required int startDelay,
+  required int windowSeconds,
+}) => RustLib.instance.api.crateApiOwnedNodeReviewOwnedRun(
+  handle: handle,
+  peer: peer,
+  steps: steps,
+  startDelay: startDelay,
+  windowSeconds: windowSeconds,
+);
+
+Future<void> discardOwnedRun({required String handle, required String id}) =>
+    RustLib.instance.api.crateApiOwnedNodeDiscardOwnedRun(
+      handle: handle,
+      id: id,
+    );
+
+Future<OwnedRun> submitOwnedRun({
+  required String handle,
+  required String id,
+  required List<String> approvals,
+}) => RustLib.instance.api.crateApiOwnedNodeSubmitOwnedRun(
+  handle: handle,
+  id: id,
+  approvals: approvals,
+);
+
+Future<List<OwnedRun>> listOwnedRuns({
+  required String handle,
+  required String peer,
+}) => RustLib.instance.api.crateApiOwnedNodeListOwnedRuns(
+  handle: handle,
+  peer: peer,
+);
+
+Future<OwnedRun> syncOwnedRun({
+  required String handle,
+  required String peer,
+  required String id,
+}) => RustLib.instance.api.crateApiOwnedNodeSyncOwnedRun(
+  handle: handle,
+  peer: peer,
+  id: id,
+);
+
+Future<OwnedRun> cancelOwnedRun({
+  required String handle,
+  required String peer,
+  required String id,
+}) => RustLib.instance.api.crateApiOwnedNodeCancelOwnedRun(
+  handle: handle,
+  peer: peer,
+  id: id,
+);
+
+Future<OwnedRun> forgetOwnedRun({
+  required String handle,
+  required String peer,
+  required String id,
+}) => RustLib.instance.api.crateApiOwnedNodeForgetOwnedRun(
+  handle: handle,
+  peer: peer,
+  id: id,
+);
+
 class OwnedDevice {
   final String device;
   final String peer;
@@ -191,6 +259,147 @@ class OwnedReview {
           expiresUnix == other.expiresUnix &&
           question == other.question &&
           outputLimit == other.outputLimit;
+}
+
+class OwnedRun {
+  final String id;
+  final String peer;
+  final String fingerprint;
+  final String state;
+  final int total;
+  final int completed;
+  final String deadlineUnix;
+  final String? nextUnix;
+  final String? expiresUnix;
+  final String? result;
+
+  const OwnedRun({
+    required this.id,
+    required this.peer,
+    required this.fingerprint,
+    required this.state,
+    required this.total,
+    required this.completed,
+    required this.deadlineUnix,
+    this.nextUnix,
+    this.expiresUnix,
+    this.result,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      peer.hashCode ^
+      fingerprint.hashCode ^
+      state.hashCode ^
+      total.hashCode ^
+      completed.hashCode ^
+      deadlineUnix.hashCode ^
+      nextUnix.hashCode ^
+      expiresUnix.hashCode ^
+      result.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnedRun &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          peer == other.peer &&
+          fingerprint == other.fingerprint &&
+          state == other.state &&
+          total == other.total &&
+          completed == other.completed &&
+          deadlineUnix == other.deadlineUnix &&
+          nextUnix == other.nextUnix &&
+          expiresUnix == other.expiresUnix &&
+          result == other.result;
+}
+
+class OwnedRunReview {
+  final String id;
+  final OwnedDevice device;
+  final List<OwnedRunStep> steps;
+  final String modelSha256;
+  final String startUnix;
+  final String deadlineUnix;
+  final String approveByUnix;
+  final String fingerprint;
+  final List<String> approvals;
+
+  const OwnedRunReview({
+    required this.id,
+    required this.device,
+    required this.steps,
+    required this.modelSha256,
+    required this.startUnix,
+    required this.deadlineUnix,
+    required this.approveByUnix,
+    required this.fingerprint,
+    required this.approvals,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      device.hashCode ^
+      steps.hashCode ^
+      modelSha256.hashCode ^
+      startUnix.hashCode ^
+      deadlineUnix.hashCode ^
+      approveByUnix.hashCode ^
+      fingerprint.hashCode ^
+      approvals.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnedRunReview &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          device == other.device &&
+          steps == other.steps &&
+          modelSha256 == other.modelSha256 &&
+          startUnix == other.startUnix &&
+          deadlineUnix == other.deadlineUnix &&
+          approveByUnix == other.approveByUnix &&
+          fingerprint == other.fingerprint &&
+          approvals == other.approvals;
+}
+
+class OwnedRunStep {
+  final String text;
+  final bool previous;
+  final String requiredText;
+  final int maxTokens;
+  final int delaySeconds;
+
+  const OwnedRunStep({
+    required this.text,
+    required this.previous,
+    required this.requiredText,
+    required this.maxTokens,
+    required this.delaySeconds,
+  });
+
+  @override
+  int get hashCode =>
+      text.hashCode ^
+      previous.hashCode ^
+      requiredText.hashCode ^
+      maxTokens.hashCode ^
+      delaySeconds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnedRunStep &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          previous == other.previous &&
+          requiredText == other.requiredText &&
+          maxTokens == other.maxTokens &&
+          delaySeconds == other.delaySeconds;
 }
 
 class OwnedTask {
