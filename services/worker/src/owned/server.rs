@@ -71,6 +71,7 @@ struct Node {
     active: Option<Active>,
     workspace: Option<Active>,
     workspace_enabled: bool,
+    rust_vm: Option<super::rust_vm::Profile>,
     quarantined: bool,
     closing: bool,
     config: Config,
@@ -417,6 +418,20 @@ pub async fn serve_with_options(
     workspace_enabled: bool,
     pool_enabled: bool,
 ) -> Result<()> {
+    serve_with_vm(root, config, pairing, workspace_enabled, pool_enabled, None).await
+}
+
+pub async fn serve_with_vm(
+    root: &Path,
+    config: Config,
+    pairing: bool,
+    workspace_enabled: bool,
+    pool_enabled: bool,
+    rust_vm: Option<super::rust_vm::Profile>,
+) -> Result<()> {
+    if rust_vm.is_some() && !workspace_enabled {
+        return Err(Error::Config);
+    }
     if !root.is_absolute()
         || root.canonicalize()? != root
         || !root.is_dir()
@@ -479,6 +494,7 @@ pub async fn serve_with_options(
         active: None,
         workspace: None,
         workspace_enabled,
+        rust_vm,
         quarantined: false,
         closing: false,
     })));

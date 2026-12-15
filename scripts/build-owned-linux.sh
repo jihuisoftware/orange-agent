@@ -21,9 +21,18 @@ WRAPPER
 printf '#!/bin/bash\nexec "$ZIG_BIN" ar "$@"\n' > "$work/ar"
 chmod 700 "$work/cc" "$work/ar"
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/rust-lld"
-export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C linker-flavor=ld.lld -C strip=symbols"
+# wasmi_ir emits Rust sources in OUT_DIR. Their location and dependency
+# paths otherwise leak through panic locations and vary between clean builds.
+cargo_home=${CARGO_HOME:-"$HOME/.cargo"}
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C linker-flavor=ld.lld -C strip=symbols --remap-path-prefix=$work=/orange-build --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$PWD=/orange"
+export CFLAGS_x86_64_unknown_linux_musl="-ffile-prefix-map=$work=/orange-build -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$PWD=/orange"
 export CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0
 export CARGO_TARGET_DIR="$work/target"
 cargo build --locked --offline -p orange-worker --bin orange-personal-node --target x86_64-unknown-linux-musl
-cp -n "$work/target/x86_64-unknown-linux-musl/debug/orange-personal-node" "$out"
+binary="$work/target/x86_64-unknown-linux-musl/debug/orange-personal-node"
+if LC_ALL=C grep -aFq -e "$work/" -e "$HOME/" -e "$PWD/" "$binary"; then
+    echo 'Unexpected developer path in Linux executable' >&2
+    exit 1
+fi
+cp -n "$binary" "$out"
 shasum -a 256 "$out"

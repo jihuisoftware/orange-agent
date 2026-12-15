@@ -8,6 +8,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         orange_worker::owned::execute_guest()?;
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--rust-vm-guest")) {
+        return orange_worker::owned::rust_vm::launch();
+    }
     run()
 }
 #[cfg(unix)]
@@ -26,7 +30,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let (mut pairing, mut workspaces, mut pool) = (false, false, false);
-    for flag in args {
+    let mut vm = None;
+    while let Some(flag) = args.next() {
+        if flag == "--rust-vm" && vm.is_none() {
+            let path = args.next().ok_or("missing VM directory")?;
+            let pin = args
+                .next()
+                .and_then(|v| v.into_string().ok())
+                .ok_or("missing VM digest")?;
+            vm = Some(orange_worker::owned::rust_vm::Profile::open(
+                path.into(),
+                pin,
+            )?);
+            continue;
+        }
         if flag == "--pair" && !pairing {
             pairing = true;
         } else if flag == "--pool" && !pool {
@@ -38,12 +55,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let config = serde_json::from_reader(std::fs::File::open(config)?)?;
-    orange_worker::owned::serve_with_options(
+    orange_worker::owned::serve_with_vm(
         std::path::Path::new(&root),
         config,
         pairing,
         workspaces,
         pool,
+        vm,
     )
     .await?;
     Ok(())

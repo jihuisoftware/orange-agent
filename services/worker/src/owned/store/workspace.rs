@@ -33,6 +33,7 @@ pub(in crate::owned) struct Work {
     pub lease: String,
     pub deadline: i64,
     pub required: String,
+    pub vm_pin: Option<String>,
     pub module: Vec<u8>,
     pub input: Vec<u8>,
 }
@@ -153,6 +154,13 @@ impl Store {
             params![w.id,peer,w.fingerprint(),raw,w.start_at,w.deadline,w.deadline.min(at+900)])?!=1{return Err(Error::Busy);}
         self.workspace(peer, &w.id, at)
     }
+    pub fn require_workspace_profile(&self, peer: &str, id: &str, pin: Option<&str>) -> Result<()> {
+        let w = manifest(&self.db, peer, id, "uploading")?;
+        if w.vm_pin().is_some() && w.vm_pin() != pin {
+            return Err(Error::Denied);
+        }
+        Ok(())
+    }
     pub fn part(
         &self,
         peer: &str,
@@ -169,7 +177,8 @@ impl Store {
         let spec = w.items().nth(index as usize).ok_or(Error::Config)?;
         if bytes.len() != spec.bytes as usize
             || digest(bytes) != spec.sha256
-            || (index == 0 && !bytes.starts_with(b"\0asm\x01\0\0\0"))
+            || (w.vm_pin().is_some() && (std::str::from_utf8(bytes).is_err() || bytes.contains(&0)))
+            || (w.vm_pin().is_none() && index == 0 && !bytes.starts_with(b"\0asm\x01\0\0\0"))
         {
             return Err(Error::Conflict);
         }
@@ -243,6 +252,7 @@ impl Store {
             peer,
             lease,
             deadline: w.deadline,
+            vm_pin: w.vm_pin().map(str::to_owned),
             required: w.required,
             module,
             input,
@@ -355,6 +365,69 @@ mod tests {
             0
         );
         assert_eq!(s.db.query_row("SELECT count(*) FROM workspaces WHERE manifest IS NOT NULL OR output IS NOT NULL OR lease IS NOT NULL",[],|r|r.get::<_,i64>(0)).expect("state"),0);
+    }
+    #[test]
+    fn native_manifest_binds_the_profile_and_rust_sources() {
+        use crate::owned::workspace_wire::RUST_VM;
+        let (_dir, store, question) = fixture();
+        let peer = &question.question.peer;
+        let mut r = sample(peer, &store.device);
+        let pin = digest("image");
+        r.workspace.profile = format!("{RUST_VM}{pin}");
+        r.workspace.required.clear();
+        r.workspace.module.name = "src/lib.rs".into();
+        r.workspace.files[0].name = "src/note.rs".into();
+        let code = b"mod note;";
+        r.workspace.module.bytes = code.len() as u32;
+        r.workspace.module.sha256 = digest(code);
+        assert!(r.workspace.valid());
+        assert!(store.begin_workspace(peer, &r, 1200).is_err());
+        r.approval = r.workspace.approval("upload");
+        for name in [
+            "src/lib.rs",
+            "src/../../escape.rs",
+            "src/a.rs/extra.rs",
+            "src/build.sh",
+            "Cargo.toml",
+            "src/.private.rs",
+        ] {
+            let mut bad = r.workspace.clone();
+            bad.files[0].name = name.into();
+            assert!(!bad.valid());
+        }
+        store.begin_workspace(peer, &r, 1200).expect("begin");
+        let id = &r.workspace.id;
+        assert!(store.require_workspace_profile(peer, id, None).is_err());
+        assert!(
+            store
+                .require_workspace_profile(peer, id, Some(&digest("changed")))
+                .is_err()
+        );
+        store
+            .require_workspace_profile(peer, id, Some(&pin))
+            .expect("pinned");
+        store.part(peer, id, 0, code, 1200).expect("Rust entry");
+        store.part(peer, id, 1, b"note", 1200).expect("Rust source");
+        store
+            .commit_workspace(
+                peer,
+                id,
+                &Commit {
+                    approval: r.workspace.approval("execute"),
+                },
+                1201,
+            )
+            .expect("confirm");
+        let work = store.claim_workspace(1400).expect("claim").expect("work");
+        assert_eq!(work.vm_pin, Some(pin));
+        assert_eq!(work.module, code);
+        assert_eq!(store.db.query_row("SELECT lease FROM workspaces WHERE id=? AND state='running' AND manifest IS NULL",[id],|r|r.get::<_,String>(0)).expect("live lease"),work.lease);
+        store.delete_workspace(peer, id, 1401).expect("removed");
+        empty(&store);
+        store
+            .finish_workspace(&work, Some("late"), true, 1402)
+            .expect("drop late reply");
+        empty(&store);
     }
     #[test]
     fn manifest_identity_and_tampering() {

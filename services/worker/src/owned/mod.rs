@@ -1,6 +1,7 @@
 //! Private one-owner inference. No registration with the shared dispatch or settlement plane.
 mod guest;
 mod resources;
+pub mod rust_vm;
 pub use guest::execute_guest;
 #[path = "../../../../contracts/personal-node/pool_v4.rs"]
 pub mod pool_wire;
@@ -14,7 +15,7 @@ pub mod wire;
 pub mod workspace_wire;
 use orange_model_runtime::supervisor::CpuProfile;
 use serde::Deserialize;
-pub use server::{control, serve, serve_with_options, serve_with_workspaces};
+pub use server::{control, serve, serve_with_options, serve_with_vm, serve_with_workspaces};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Deserialize, Clone)]

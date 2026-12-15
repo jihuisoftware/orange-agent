@@ -3,6 +3,7 @@ use super::super::{
     workspace_wire::{Begin, Commit, MAX_FILE, MAX_OUTPUT, WorkspaceReceipt},
 };
 use super::*;
+use crate::owned::rust_vm::Profile;
 use axum::{body::Bytes, routing::put};
 use std::process::Stdio;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -28,6 +29,11 @@ async fn begin(
 ) -> Result<Json<WorkspaceReceipt>> {
     let n = shared.lock()?;
     available(&n)?;
+    if let Some(pin) = req.workspace.vm_pin()
+        && n.rust_vm.as_ref().map(Profile::pin) != Some(pin)
+    {
+        return Err(Error::Denied);
+    }
     Ok(Json(n.store.begin_workspace(&n.peer(&h)?, &req, now()?)?))
 }
 async fn part(
@@ -38,13 +44,10 @@ async fn part(
 ) -> Result<Json<WorkspaceReceipt>> {
     let n = shared.lock()?;
     available(&n)?;
-    Ok(Json(n.store.part(
-        &n.peer(&h)?,
-        &id,
-        index,
-        &body,
-        now()?,
-    )?))
+    let peer = n.peer(&h)?;
+    n.store
+        .require_workspace_profile(&peer, &id, n.rust_vm.as_ref().map(Profile::pin))?;
+    Ok(Json(n.store.part(&peer, &id, index, &body, now()?)?))
 }
 async fn commit(
     State(shared): State<Shared>,
@@ -54,12 +57,10 @@ async fn commit(
 ) -> Result<Json<WorkspaceReceipt>> {
     let n = shared.lock()?;
     available(&n)?;
-    Ok(Json(n.store.commit_workspace(
-        &n.peer(&h)?,
-        &id,
-        &req,
-        now()?,
-    )?))
+    let peer = n.peer(&h)?;
+    n.store
+        .require_workspace_profile(&peer, &id, n.rust_vm.as_ref().map(Profile::pin))?;
+    Ok(Json(n.store.commit_workspace(&peer, &id, &req, now()?)?))
 }
 async fn read(
     State(shared): State<Shared>,
@@ -86,15 +87,33 @@ async fn delete(
     Ok(Json(r))
 }
 
-async fn execute(work: &Work, mut cancelled: watch::Receiver<bool>) -> (Option<String>, bool) {
+async fn execute(
+    work: &Work,
+    profile: Option<Profile>,
+    mut cancelled: watch::Receiver<bool>,
+) -> (Option<String>, bool) {
     if *cancelled.borrow() || now().map_or(true, |t| t >= work.deadline) {
         return (None, true);
     }
     let Ok(exe) = std::env::current_exe() else {
         return (None, true);
     };
-    let Ok(mut child) = tokio::process::Command::new(exe)
-        .arg("--workspace-guest")
+    let mut command = tokio::process::Command::new(exe);
+    let max_time = if let Some(pin) = &work.vm_pin {
+        let Some(vm) = profile.filter(|v| v.pin() == pin) else {
+            return (None, true);
+        };
+        command
+            .arg("--rust-vm-guest")
+            .arg(vm.dir)
+            .arg(pin)
+            .arg(std::process::id().to_string());
+        45
+    } else {
+        command.arg("--workspace-guest");
+        5
+    };
+    let Ok(mut child) = command
         .current_dir("/")
         .env_clear()
         .kill_on_drop(true)
@@ -120,12 +139,16 @@ async fn execute(work: &Work, mut cancelled: watch::Receiver<bool>) -> (Option<S
         if data.len() > MAX_OUTPUT {
             return None;
         }
-        String::from_utf8(data).ok()
+        if work.vm_pin.is_some() {
+            crate::owned::rust_vm::report(&data)
+        } else {
+            String::from_utf8(data).ok()
+        }
     };
     let allowance = work
         .deadline
         .saturating_sub(now().unwrap_or(work.deadline))
-        .clamp(0, 5);
+        .clamp(0, max_time);
     let answer = tokio::select! {
         biased;
         _=cancelled.changed()=>None,
@@ -166,8 +189,9 @@ impl Shared {
             cancel,
         });
         let state = self.clone();
+        let profile = node.rust_vm.clone();
         tokio::spawn(async move {
-            let (answer, clean) = execute(&work, rx).await;
+            let (answer, clean) = execute(&work, profile, rx).await;
             if let Ok(mut n) = state.lock() {
                 let recorded = now().and_then(|at| {
                     n.store

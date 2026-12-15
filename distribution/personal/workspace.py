@@ -21,6 +21,7 @@ import uuid
 
 PROTOCOL = 'orange-owned-workspace-v3'
 PROFILE = 'wasmi-2.0.6-pure-frame-v1'
+RUST_VM = 'rustc-1.97.1-kvm-v1:'
 
 
 def check(ok, message):
@@ -163,16 +164,34 @@ def prepare(root, opts):
           and 'program.wasm' not in opts.files, 'select one to sixteen different files')
     check(not root.is_relative_to(opts.source) and not opts.source.is_relative_to(root)
           and not opts.offer.is_relative_to(opts.source), 'separate private state and offer from source')
-    code = read_file(opts.module.parent, opts.module.name)
-    check(code.startswith(b'\0asm\x01\0\0\0'), 'expected a WebAssembly module')
-    files = [spec(name, read_file(opts.source, name)) for name in opts.files]
+    if opts.rust_vm is not None:
+        check(re.fullmatch(r'[0-9a-f]{64}',opts.rust_vm) and not opts.require,'invalid Rust VM pin or text check')
+        check(all(n.startswith('src/') and n.endswith('.rs') and n!='src/lib.rs'
+                  and not any(part.endswith('.rs') for part in n.split('/')[:-1])
+                  for n in opts.files),'select only additional Rust source files')
+        profile=RUST_VM+opts.rust_vm
+        entry='src/lib.rs'
+        opts.module=opts.source/entry
+        code=read_file(opts.source,entry)
+        check(len(code)>=8,'missing crate root')
+    else:
+        profile=PROFILE
+        entry='program.wasm'
+        code=read_file(opts.module.parent,opts.module.name)
+        check(code.startswith(bytes.fromhex('0061736d01000000')), 'expected a WebAssembly module')
+    contents=[read_file(opts.source,name) for name in opts.files]
+    files=[spec(name,content) for name,content in zip(opts.files,contents,strict=True)]
+    if opts.rust_vm is not None:
+        for content in [code,*contents]:
+            check(b'\0' not in content,'not a text source')
+            content.decode('utf-8')
     check(sum(f['bytes'] for f in files) <= 262144, 'snapshot exceeds budget')
     t = int(time.time())
     check(offer['expires'] > t + 10 and 0 <= opts.delay <= 82800, 'expired or invalid window')
     check(len(opts.require.encode()) <= 160 and opts.require.isprintable() or not opts.require, 'invalid check')
     check(not opts.require or opts.require.strip(), 'empty check')
-    w = dict(id=str(uuid.uuid4()), peer=str(uuid.uuid4()), device=opts.device, profile=PROFILE,
-             module=spec('program.wasm', code), files=files, required=opts.require,
+    w = dict(id=str(uuid.uuid4()), peer=str(uuid.uuid4()), device=opts.device, profile=profile,
+             module=spec(entry, code), files=files, required=opts.require,
              approve_by=min(t+115, offer['expires']), start_at=t+opts.delay, deadline=t+opts.delay+3600)
     job = dict(phase='review', offer=offer, endpoint=opts.endpoint, key=secrets.token_hex(32),
                workspace=w, root=str(opts.source), module=str(opts.module), fingerprint=fingerprint(w))
@@ -263,6 +282,12 @@ def act(root, job, options):
     if r['state']=='completed':
         snapshot(job)
         view.update(sha256=r['sha256'], result=r['result'])
+        if w['profile'].startswith(RUST_VM):
+            report=json.loads(r['result'])
+            check(set(report)=={'version','verdict','log'} and report['version']==1 and
+                  report['verdict'] in ('passed','test_failed','compile_error','incomplete')
+                  and isinstance(report['log'],str),'invalid Rust test report')
+            view.update(verdict=report['verdict'],tests_passed=report['verdict']=='passed')
         if op=='export':
             check(options.sha256==r['sha256'], 'wrong result digest')
             target=root/'result.txt'
@@ -283,7 +308,10 @@ def main():
     parser.add_argument('state',type=Path)
     sub=parser.add_subparsers(dest='action',required=True)
     review=sub.add_parser('prepare')
-    for key in ['offer','module','source']:
+    choice=review.add_mutually_exclusive_group(required=True)
+    choice.add_argument('--module',type=lambda p: Path(p).absolute())
+    choice.add_argument('--rust-vm',metavar='SHA256',help='owner-approved KVM profile. Includes src/lib.rs and selected .rs files')
+    for key in ['offer','source']:
         review.add_argument('--'+key,type=lambda p: Path(p).absolute(),required=True)
     review.add_argument('--endpoint',required=True)
     review.add_argument('--device',required=True)
