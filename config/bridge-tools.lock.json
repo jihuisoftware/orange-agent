@@ -415,6 +415,20 @@
         "downloadAttachment",
         "recoverAttachment"
       ]
+    },
+    "local_txt": {
+      "classes": [
+        "TextHistory",
+        "TextReview",
+        "TextTurn"
+      ],
+      "functions": [
+        "cancelLocalTxt",
+        "confirmLocalTxt",
+        "forgetLocalTxt",
+        "inspectLocalTxt",
+        "previewLocalTxt"
+      ]
     }
   }
 }

@@ -20,6 +20,7 @@ mod export_restoration;
 #[cfg(target_vendor = "apple")]
 mod export_retirement;
 pub(crate) mod knowledge;
+pub(crate) mod local_txt;
 pub(crate) mod memory;
 pub(crate) mod personal_cancel;
 pub(crate) mod personal_checkout;
@@ -141,6 +142,7 @@ struct Host {
     stream_state: personal_stream::State,
     media_login: Option<personal_jobs::Pairing>,
     media_state: personal_media::State,
+    txt: Option<local_txt::Pending>,
     result_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
     activity_login: Option<personal_jobs::Pairing>,
@@ -261,6 +263,7 @@ impl HostRegistry {
             stream_state: Default::default(),
             media_login: None,
             media_state: Default::default(),
+            txt: None,
             result_login: None,
             checkout_login: None,
             activity_login: None,
@@ -427,6 +430,7 @@ impl HostRegistry {
             .journal
             .open_workspace(LOCAL_OWNER, id)
             .map_err(workspace_error)?;
+        local_txt::release(host, id);
         knowledge::forget_workspace(host, id);
         host.grants.insert(id.into(), grant.clone());
         let session_token = Uuid::new_v4().to_string();
@@ -473,6 +477,7 @@ impl HostRegistry {
             .map_err(workspace_error)?;
         host.grants.remove(id);
         host.access_tokens.remove(id);
+        local_txt::release(host, id);
         knowledge::forget_workspace(host, id);
         host.knowledge_cleanup_pending = host.journal.reconcile_saved_knowledge().is_err();
         signals
@@ -534,6 +539,7 @@ impl HostRegistry {
             grant.request_revoke();
         }
         host.access_tokens.remove(id);
+        local_txt::release(host, id);
         knowledge::forget_workspace(host, id);
         let mut controls = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
         controls.workspaces.remove(id);

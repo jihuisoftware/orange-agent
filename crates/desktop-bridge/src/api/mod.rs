@@ -24,3 +24,5 @@ pub mod personal_result;
 pub mod personal_stream;
 
 pub mod personal_media;
+
+pub mod local_txt;

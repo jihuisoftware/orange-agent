@@ -6,6 +6,8 @@ import 'owned_model_fixture.dart';
 export 'owned_model_fixture.dart' show confirmedCleanup;
 
 import 'package:orange_desktop/agent_panel.dart';
+import 'package:orange_desktop/local_txt_panel.dart';
+import 'package:orange_desktop/src/rust/api/local_txt.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -707,6 +709,9 @@ void main() {
                   'path':
                       '$contents/Resources/OrangeModelService/test-model.gguf',
                 };
+              case 'chooseLocalTxt':
+                expectSync(call.arguments, workspace.path);
+                return 'proof.txt';
               case 'chooseWorkspace':
                 return {
                   'selectionId': 'managed-ui-work',
@@ -883,6 +888,83 @@ void main() {
         return reply['result'] as Map<String, dynamic>;
       }
 
+      if (const bool.fromEnvironment('ORANGE_TXT_UI')) {
+        stage = 'local-txt';
+        Future<void> tap(String text) async {
+          await tapRendered(tester, find.text(text));
+          await tester.pump();
+        }
+
+        Future<TextHistory> read() => inspectLocalTxt(
+          handle: host.handle,
+          workspace: selectedScope,
+          relativePath: 'proof.txt',
+        );
+        await tap('本机 TXT 问答');
+        await tap('选择 TXT');
+        bool shows(String fragment) => find
+            .byWidgetPredicate(
+              (w) =>
+                  w is SelectableText && (w.data?.contains(fragment) ?? false),
+            )
+            .evaluate()
+            .isNotEmpty;
+        await until(tester, () => shows(sentinel));
+        final first = await read();
+        expect(first.turns, isEmpty);
+        expect(first.source, sentinel);
+        expect(shows(first.version), isTrue);
+        for (var i = 0; i < 3; i++) {
+          final input = find
+              .descendant(
+                of: find.byType(LocalTxtPanel),
+                matching: find.byType(TextField),
+              )
+              .last;
+          await tester.ensureVisible(input);
+          await tester.enterText(
+            input,
+            i < 2
+                ? 'What is the exact file content? Copy the entire code verbatim.'
+                : 'Repeat that entire code exactly as written.',
+          );
+          await tester.pump();
+          await tap('预览本次请求');
+          await until(
+            tester,
+            () => find.text('仅批准本次本机问答').evaluate().isNotEmpty,
+          );
+          expect(shows(first.version), isTrue);
+          expect(find.textContaining('处理位置  本机').evaluate(), isNotEmpty);
+          if (i == 0) {
+            await tap('拒绝');
+            final refused = await read();
+            expect(refused.turns, isEmpty);
+            expect(refused.uncertainRequest, isNull);
+            continue;
+          }
+          await tap('仅批准本次本机问答');
+          await until(tester, () => find.text('取消推理').evaluate().isEmpty);
+          final after = await read();
+          expect(after.turns.length, i);
+          expect(after.turns.last.answer, contains(sentinel));
+          expect(shows(after.turns.last.answer), isTrue);
+          expect(after.version, first.version);
+        }
+        await tap('本机 TXT 问答');
+        await tap('本机 TXT 问答');
+        await tap('选择 TXT');
+        await until(tester, () => shows('答  '));
+        expect((await read()).turns.length, 2);
+        await tap('清除问答');
+        await tap('确认清除');
+        await until(tester, () => find.text('已清除本机问答。').evaluate().isNotEmpty);
+        expect((await read()).turns, isEmpty);
+        await tap('本机 TXT 问答');
+        debugPrint(
+          'TXT_UI declined=true approvals=2 sourceMatched=true restored=true erased=true selector=fixture',
+        );
+      }
       if (!quoteOnly) {
         stage = 'primary-read';
         debugPrint('managed-window: primary read');

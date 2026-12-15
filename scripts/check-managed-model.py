@@ -60,7 +60,10 @@ def main():
     parser.add_argument("--schedule-ui",action="store_true",help="Also execute a real, explicitly enabled foreground summary across panel recreation")
     parser.add_argument("--summary-only",action="store_true",help="Run just the native real-clock summary and stopped-model history case")
     parser.add_argument("--source-commit",help="Build only the named local Git object")
+    parser.add_argument("--txt-ui",action="store_true",help="Exercise two independent TXT approvals before ordered quotation")
     args=parser.parse_args()
+    if args.txt_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
+        parser.error("The TXT window requires just the pinned 0.5B model")
     if args.summary_only and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
         parser.error("The standalone scheduled summary requires just the fixed 0.5B model")
     if args.schedule_ui and not args.checkpoint_ui:parser.error("--schedule-ui requires --checkpoint-ui")
@@ -92,7 +95,13 @@ def main():
         subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
         if args.schedule_ui:command.append("--dart-define=ORANGE_LOCAL_SCHEDULE_UI=true")
-        if args.summary_only:
+        if args.txt_ui:
+            from managed_window_execution import prepare,command as run_window
+            prepare(tools['flutter'],app,environment,original['runtime_commit'])
+            observed=run_window([*command,'--dart-define=ORANGE_TXT_UI=true','--plain-name','ordered file quotation in a fresh managed model window'],app,environment,900)
+            if not all(m in observed for m in ('TXT_UI declined=true approvals=2 sourceMatched=true restored=true erased=true selector=fixture','"actualOrderedQuote":true','"modelStopped":true','All tests passed!')):
+                raise RuntimeError("Missing TXT approval, source, cleanup or quote evidence")
+        elif args.summary_only:
             command[3]="integration_test/managed_summary_test.dart"
             result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
             print(result.stdout,flush=True);result.check_returncode()
@@ -143,7 +152,9 @@ def main():
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
             subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)
-    if args.summary_only:
+    if args.txt_ui:
+        print("PASS macOS Flutter local TXT with two 0.5B approvals and verified source, selector fixture",flush=True)
+    elif args.summary_only:
         print("PASS standalone foreground summary with 0.5B, stopped-model history and restart fence",flush=True)
     elif args.checkpoint_ui:
         print("PASS native checkpoint UI with a 0.5B model, one approved file read and durable original head",flush=True)

@@ -573,6 +573,7 @@ impl HostRegistry {
                 context_tokens: context,
                 verification: "local-development-configuration".into(),
             };
+            host.txt = None;
             host.model = Some(ModelConnection {
                 identity: Some(identity),
                 view: view.clone(),
@@ -1094,7 +1095,9 @@ pub(crate) async fn connect_local_model(
 }
 pub(crate) async fn disconnect_local_model(handle: String) -> Result<(), BridgeError> {
     crate::actor::call(handle.clone(), move |host, _| {
-        host.current(&handle)?.model = None;
+        let h = host.current(&handle)?;
+        h.txt = None;
+        h.model = None;
         Ok(())
     })
     .await

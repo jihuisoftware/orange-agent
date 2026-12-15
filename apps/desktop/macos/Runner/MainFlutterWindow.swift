@@ -261,6 +261,36 @@ class MainFlutterWindow: NSWindow {
         ])
         return
       }
+      if call.method == "chooseLocalTxt" {
+        guard !self.pickerActive, let root = call.arguments as? String,
+              self.selections.values.contains(where: { $0.2 == "workspace" && $0.0.path == root }) else {
+          result(FlutterError(code: "TXT_WORKSPACE_REQUIRED", message: nil, details: nil))
+          return
+        }
+        self.pickerActive = true
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.resolvesAliases = false
+        panel.allowedContentTypes = [.plainText]
+        panel.directoryURL = URL(fileURLWithPath: root, isDirectory: true)
+        panel.prompt = "选择 TXT"
+        panel.message = "请选择当前工作区内的 TXT。选择文件不会启动推理或上传。"
+        panel.beginSheetModal(for: self) { response in
+          self.pickerActive = false
+          guard response == .OK, let file = panel.url else { result(nil); return }
+          let path = file.standardizedFileURL.path
+          guard path.hasPrefix(root + "/"), file.pathExtension.lowercased() == "txt" else {
+            result(FlutterError(code: "TXT_INVALID_PATH", message: nil, details: nil))
+            return
+          }
+          // Name only. Reads go through the original workspace grant in Rust.
+          result(String(path.dropFirst(root.count + 1)))
+        }
+        return
+      }
       if call.method == "chooseWorkspace" || call.method == "chooseModelFile" || call.method == "chooseCreationWorkspace" || call.method == "chooseEditingWorkspace" || call.method == "chooseRecoveryInspectionWorkspace" || call.method == "chooseRecoveryWriteWorkspace" || call.method == "chooseRetentionWorkspace" || call.method == "chooseExportDestination" || call.method == "chooseExportInspectionDirectory" || call.method == "chooseExportRetirementDirectory" || call.method == "chooseExportRestorationDirectory" {
         guard !self.pickerActive else { result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil)); return }
         self.pickerActive = true

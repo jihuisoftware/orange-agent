@@ -49,6 +49,8 @@ struct Config {
     memory_write: bool,
     #[serde(default)]
     decline_first: bool,
+    #[serde(default)]
+    txt: bool,
 }
 async fn open(root: &str) -> Result<HostView, BridgeError> {
     for _ in 0..100 {
@@ -70,6 +72,9 @@ async fn accept(config: Config) -> Result<(), Box<dyn Error>> {
     .await?;
     let model = connect_local_model(handle.clone(), config.service_root.clone()).await?;
     assert_eq!(model.verification, "local-development-configuration");
+    if config.txt {
+        return accept_txt(&config, handle, grant).await;
+    }
     if config.memory_write {
         return accept_memory_write(&config, handle, &grant.workspace_id).await;
     }
@@ -483,4 +488,106 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         runtime.block_on(accept(serde_json::from_slice(&bytes)?))
     }
+}
+
+async fn accept_txt(
+    config: &Config,
+    handle: &str,
+    grant: WorkspaceView,
+) -> Result<(), Box<dyn Error>> {
+    use orange_desktop_bridge::api::local_txt::*;
+    use sha2::{Digest, Sha256};
+    let selection = |v: WorkspaceView| HostWorkspaceRef {
+        workspace_id: v.workspace_id,
+        permission_version: v.permission_version,
+        session_token: v.session_token.expect("active workspace"),
+    };
+    let scope = selection(grant);
+    let path = "proof.txt";
+    let expected = format!("{}\n", config.sentinel);
+    let version = hex::encode(Sha256::digest(expected.as_bytes()));
+    let mut prior = vec![];
+    let mut previous = None;
+    for (i, question) in [
+        "What is the exact file content? Copy the entire code verbatim.",
+        "What is the exact file content? Copy the entire code verbatim.",
+        "Repeat that entire code exactly as written.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r = preview_local_txt(
+            handle.into(),
+            scope.clone(),
+            path.into(),
+            question.into(),
+            previous.clone(),
+        )
+        .await?;
+        assert_eq!(r.version, version);
+        assert_eq!(r.content, expected);
+        assert_eq!(r.question, question);
+        assert_eq!(r.location, "local-only");
+        assert_eq!(r.history, prior);
+        let confirm = |yes| {
+            confirm_local_txt(
+                handle.into(),
+                scope.clone(),
+                r.request_id.clone(),
+                r.review_digest.clone(),
+                yes,
+            )
+        };
+        if i == 0 {
+            assert!(confirm(false).await.is_err());
+            assert!(confirm(true).await.is_err());
+            let history = inspect_local_txt(handle.into(), scope.clone(), path.into()).await?;
+            assert!(history.turns.is_empty() && history.uncertain_request.is_none());
+            continue;
+        }
+        let result = confirm(true).await?;
+        assert_eq!(result.version, version);
+        assert_eq!(result.turns.len(), i);
+        let turn = result.turns.last().expect("answer");
+        assert_eq!(turn.request_id, r.request_id);
+        assert!(
+            turn.answer.contains(&config.sentinel),
+            "TXT turn {i} did not reproduce random proof: {:?}",
+            turn.answer
+        );
+        assert!(confirm(true).await.is_err());
+        previous = Some(r.request_id);
+        prior = result.turns;
+    }
+    close_host(handle.into())?;
+    let fresh = open(&config.private_root).await?.handle;
+    assert!(
+        inspect_local_txt(fresh.clone(), scope.clone(), path.into())
+            .await
+            .is_err()
+    );
+    let current = selection(restore_workspace_access(fresh.clone(), scope.workspace_id).await?);
+    let recovered = inspect_local_txt(fresh.clone(), current.clone(), path.into()).await?;
+    assert_eq!(recovered.turns, prior);
+    assert_eq!(recovered.source, expected);
+    assert!(recovered.uncertain_request.is_none());
+    fs::remove_file(std::path::Path::new(&config.workspace).join(path))?;
+    assert!(
+        inspect_local_txt(fresh.clone(), current.clone(), path.into())
+            .await
+            .is_err()
+    );
+    fs::write(std::path::Path::new(&config.workspace).join(path), expected)?;
+    assert!(
+        inspect_local_txt(fresh.clone(), current, path.into())
+            .await?
+            .turns
+            .is_empty()
+    );
+    close_host(fresh)?;
+    println!(
+        "{}",
+        serde_json::json!({"passed":true,"txt_turns":prior.len(),"random_source_sha256":version,"declined_before_inference":true,"one_use_confirmation":true,"restored_after_reauthorization":true,"deleted_source_hidden":true,"restored_copy_has_no_history":true})
+    );
+    Ok(())
 }

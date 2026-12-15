@@ -77,12 +77,17 @@ def main():
     parser.add_argument('--qualification-7b', action='store_true', help='Use the existing hash-pinned merged Qwen2.5-7B fixture for a separate CPU qualification')
     parser.add_argument('--offline-isolated', action='store_true',
                         help='Deny IP and checkout reads for the small-model CLI probes on macOS')
+    parser.add_argument('--txt',action='store_true',help='Two separately authorized offline TXT questions')
     args = parser.parse_args()
+    if args.txt and (args.memory or args.memory_write or not args.offline_isolated):
+        parser.error('Use --txt only with --offline-isolated')
     if args.offline_isolated and (args.qualification_7b or os.uname().sysname!='Darwin'):
         parser.error('The offline probe requires macOS and the small-model profile')
     if args.memory and args.memory_write:parser.error('Select one memory scenario')
     os.umask(0o077)
     report_dir = ROOT / ('.local/real-memory-write' if args.memory_write else '.local/real-memory-run' if args.memory else '.local/real-run')
+    if args.txt:
+        report_dir = ROOT / ".local/real-txt"
     if args.qualification_7b:
         if not (args.memory or args.memory_write):
             parser.error('7B qualification is available for the memory scenarios')
@@ -156,7 +161,7 @@ def main():
               'startup_timeout_seconds': 120, 'control_nonce': nonce, 'instance_id': instance})
         config = base / 'acceptance.json'
         write(config, {'private_root': str(private), 'service_root': str(runtime), 'workspace': str(workspace), 'sentinel': sentinel, 'memory': args.memory,'memory_write':args.memory_write,
-                       'decline_first': args.offline_isolated and not (args.memory or args.memory_write)})
+                       'txt':args.txt, 'decline_first': args.offline_isolated and not (args.txt or args.memory or args.memory_write)})
         with (runtime / 'host.log').open('w') as log:
             host = subprocess.Popen([*prefix,str(executable), str(runtime / 'profile.json')], cwd=base, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, text=True, env={'PATH': '/usr/bin:/bin'})
             child = None
@@ -189,7 +194,7 @@ def main():
                 if child.returncode:
                     raise RuntimeError('Desktop API acceptance failed: ' + error[:1800])
                 result = json.loads(output)
-                if args.offline_isolated and not (args.memory or args.memory_write):
+                if args.offline_isolated and not (args.txt or args.memory or args.memory_write):
                     denied = result.pop('declined_run')
                     if not denied:
                         raise RuntimeError('Missing independent declined run')

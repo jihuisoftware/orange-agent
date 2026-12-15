@@ -13,6 +13,7 @@ import 'invocation_usage.dart';
 import 'invocation_usage_panel.dart';
 import 'run_checkpoint_panel.dart';
 import 'local_summary_panel.dart';
+import 'local_txt_panel.dart';
 import 'run_phase.dart';
 export 'run_phase.dart' show phaseLabel;
 import 'local_skill_picker.dart';
@@ -249,6 +250,25 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text('请先选择文件夹，恢复本次只读访问。'),
+                ),
+              if (threadCommands is NativeAgentCommands &&
+                  selectedScope != null &&
+                  !busy &&
+                  !controller.active &&
+                  !controller.connecting &&
+                  !controller.startUnconfirmed)
+                LocalTxtPanel(
+                  key: ValueKey((
+                    threadCommands.handle,
+                    selectedScope.workspaceId,
+                    selectedScope.permissionVersion,
+                    selectedScope.sessionToken,
+                    controller.model?.modelId,
+                  )),
+                  handle: threadCommands.handle,
+                  workspace: selectedScope,
+                  directory: currentWorkspace!.displayPath,
+                  modelId: controller.model?.modelId,
                 ),
               if (controller.commands case NativeAgentCommands native)
                 if (available

@@ -113,6 +113,7 @@ pub(crate) enum ModelTransferSource {
 
 #[derive(Default)]
 pub(crate) struct Signals {
+    pub txt: Option<(String, watch::Sender<bool>)>,
     schedules: HashMap<(String, String), schedules::ScheduleControl>,
     pub workspaces: HashMap<String, WorkspaceSignal>,
     pub runs: HashMap<String, RunSignal>,
@@ -149,6 +150,9 @@ pub(crate) struct Signals {
 }
 impl Signals {
     pub fn stop_all(&self) {
+        if let Some((_, stop)) = &self.txt {
+            stop.send_replace(true);
+        }
         for memory in self.memories.values() {
             memory.suspend();
         }
@@ -534,6 +538,26 @@ pub(crate) fn session_controls(
     }
     Ok(run.controls.clone())
 }
+pub(crate) fn cancel_txt(handle: &str, request: &str) -> Result<(), BridgeError> {
+    let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+    let session = registry
+        .as_ref()
+        .filter(|s| s.view.handle == handle)
+        .ok_or_else(|| failure("STALE_HOST_HANDLE"))?;
+    let signals = session
+        .signals
+        .lock()
+        .map_err(|_| failure("HOST_INTERNAL"))?;
+    if let Some((id, stop)) = &signals.txt
+        && id == request
+    {
+        stop.send_replace(true);
+        Ok(())
+    } else {
+        Err(failure("TXT_REVIEW_STALE"))
+    }
+}
+
 pub(crate) fn signal_cancel(handle: &str, run: &str) -> Result<(), BridgeError> {
     signal_thread_cancel(handle, run, None)
 }
