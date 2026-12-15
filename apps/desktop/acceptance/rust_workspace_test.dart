@@ -152,6 +152,13 @@ void main() {
                 .then((b) => ByteData.view(b.buffer)),
           );
         await font.load();
+        final mono = FontLoader('Menlo')
+          ..addFont(
+            File('/System/Library/Fonts/Menlo.ttc')
+                .readAsBytes()
+                .then((data) => ByteData.view(data.buffer)),
+          );
+        await mono.load();
         final icons = FontLoader('MaterialIcons')
           ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
         await icons.load();
@@ -244,6 +251,8 @@ void main() {
         file.writeAsBytesSync(before);
         await tap('批准编译并运行测试');
         expect((await t.runAsync(list))!.single.state, 'queued');
+        expect(find.textContaining('仍需批准'), findsNothing);
+        expect(find.textContaining('计划开始时间'), findsOneWidget);
         await t.runAsync(() async {
           await expectLater(
             executeVirtualProject(
@@ -275,8 +284,13 @@ void main() {
         };
         expect(find.text(expected.$1), findsOneWidget);
         expect(output, contains(expected.$2));
-        await t.ensureVisible(key);
+        expect(find.textContaining('仍需批准'), findsNothing);
         await capture('rust-$verdict');
+        await tap('运行环境与源码清单');
+        expect(find.textContaining('仍需批准'), findsNothing);
+        expect(find.textContaining('计划开始时间'), findsOneWidget);
+        expect(find.textContaining(pin), findsOneWidget);
+        await tap('运行环境与源码清单');
         if (verdict != 'passed') expect(find.text('单元测试通过'), findsNothing);
         expect((await t.runAsync(list))!.single.testLog, isNull);
         if (verdict == 'passed') {

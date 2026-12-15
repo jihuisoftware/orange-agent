@@ -580,18 +580,114 @@ class _ProjectState extends State<VirtualProjectDialog>
     return date.toLocal().toString().split('.').first;
   }
 
-  Widget preview(VirtualProject r) => Column(
+  Widget testReport(VirtualProject r) {
+    final colors = Theme.of(context).colorScheme;
+    final styles = Theme.of(context).textTheme;
+    final passed = r.testVerdict == 'passed';
+    final incomplete = r.testVerdict == 'incomplete';
+    final tint = passed
+        ? colors.primaryContainer
+        : incomplete
+        ? colors.tertiaryContainer
+        : colors.errorContainer;
+    final ink = passed
+        ? colors.onPrimaryContainer
+        : incomplete
+        ? colors.onTertiaryContainer
+        : colors.onErrorContainer;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: tint,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                Icon(
+                  passed
+                      ? Icons.check_circle_outline
+                      : incomplete
+                      ? Icons.info_outline
+                      : Icons.error_outline,
+                  color: ink,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        status(r),
+                        style: styles.titleMedium?.copyWith(
+                          color: ink,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        'Rust 1.97.1 · Linux KVM · ${r.files.length} 个源码文件',
+                        style: styles.bodySmall?.copyWith(color: ink),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          r.testVerdict == 'compile_error' ? '编译器诊断' : '测试输出',
+          style: styles.titleSmall,
+        ),
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLowest,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.outlineVariant),
+          ),
+          child: SelectableText(
+            r.testLog!.trimRight(),
+            key: const ValueKey('workspace-output'),
+            style: TextStyle(
+              fontFamily: 'Menlo',
+              fontSize: 13,
+              height: 1.45,
+              color: colors.onSurface,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text('结果 SHA-256  ${r.resultSha256}', style: styles.bodySmall),
+        const SizedBox(height: 6),
+        const Text('报告未写回本机工程。每 5 秒核对原文件和设备权限，最多显示两分钟。'),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text('运行环境与源码清单'),
+          children: [sourceInfo(r)],
+        ),
+      ],
+    );
+  }
+
+  Widget sourceInfo(VirtualProject r) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const SizedBox(height: 10),
-      Text(status(r), style: Theme.of(context).textTheme.titleMedium),
       Text('本机来源  ${match(r)?.displayPath ?? "已失效"}'),
       Text('设备指纹  ${device.device}'),
       if (r.vmSha256 != null) ...[
         const SizedBox(height: 8),
         const Text('Rust 1.97.1 · Linux KVM · 1 核 · 3 GiB · 最长 45 秒'),
         const Text('在一次性虚拟机中执行选中源码中的测试，不挂载宿主目录，也不提供网络设备。'),
-        Text('最早执行时间  ${startTime(r)}（本机时间，仍需批准）'),
+        if (['review', 'uploading', 'ready'].contains(r.state))
+          Text('最早执行时间  ${startTime(r)}（本机时间，仍需批准）')
+        else
+          Text('计划开始时间  ${startTime(r)}（本机时间）'),
         const SizedBox(height: 8),
         SelectableText('镜像 SHA-256\n${r.vmSha256}'),
       ] else
@@ -609,6 +705,24 @@ class _ProjectState extends State<VirtualProjectDialog>
       ),
       for (final f in r.files) Text('${f.path} · ${f.bytes} 字节'),
       const SizedBox(height: 12),
+    ],
+  );
+
+  Widget preview(VirtualProject r) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SizedBox(height: 10),
+      if (r.testLog != null)
+        testReport(r)
+      else ...[
+        Text(status(r), style: Theme.of(context).textTheme.titleMedium),
+        sourceInfo(r),
+        if (r.result != null) ...[
+          SelectableText(r.result!, key: const ValueKey('workspace-output')),
+          Text('结果 SHA-256  ${r.resultSha256}'),
+          const Text('显示期间每 5 秒核对原文件和设备权限，最多显示两分钟。'),
+        ],
+      ],
       if (r.state == 'review') ...[
         if (r.vmSha256 != null)
           const Text('核对设备和镜像摘要。上传全部所列源码，设备会暂存未加密副本。请先排除密钥和隐私内容。此步不会编译或运行。')
@@ -649,19 +763,6 @@ class _ProjectState extends State<VirtualProjectDialog>
             onPressed: () => resume(r),
             child: const Text('续传缺失文件'),
           ),
-        if (r.result != null) ...[
-          if (r.vmSha256 != null) ...[
-            const Divider(height: 24),
-            Text('测试输出', style: Theme.of(context).textTheme.titleSmall),
-            const Text('来自个人节点的报告，未写回本机工程。'),
-          ],
-          SelectableText(
-            r.testLog ?? r.result!,
-            key: const ValueKey('workspace-output'),
-          ),
-          Text('结果 SHA-256  ${r.resultSha256}'),
-          const Text('显示期间每 5 秒核对原文件和设备权限，最多显示两分钟。'),
-        ],
         if (['queued', 'running', 'unconfirmed'].contains(r.state))
           OutlinedButton(
             onPressed: () => run(() => read(r), expected: r),
