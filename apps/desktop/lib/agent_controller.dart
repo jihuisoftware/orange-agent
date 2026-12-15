@@ -570,18 +570,15 @@ class AgentController extends ChangeNotifier {
   bool busy = false, connecting = false, cancelling = false;
   bool _alive = true;
   int _epoch = 0;
+  // A lost reply leaves an identity for inspection, never a replayable prompt.
   ({
     String workspace,
     String id,
-    String prompt,
-    bool allowQuestions,
+    String modelId,
     api.HostWorkspaceRef? threadWorkspace,
-    List<String>? quotedPaths,
     String? thread,
-    api.LocalSkillChoice? skill,
-    api.CreationAccessView? creation,
-    api.EditingAccessView? editing,
-    mem.TaskMemorySelection? memory,
+    String? creationId,
+    String? editingId,
   })?
   _submission;
   // Keep the exact pending request across panel recreation for the lifetime of this host session.
@@ -809,14 +806,14 @@ class AgentController extends ChangeNotifier {
       : '批准这一次读取';
   void creationStopping(String consentId) {
     if (view?.creationConsentId == consentId ||
-        _submission?.creation?.consentId == consentId) {
+        _submission?.creationId == consentId) {
       hideContent(stoppingWorkspace: workspaceId);
     }
   }
 
   void editingStopping(String consentId) {
     if (view?.editingConsentId == consentId ||
-        _submission?.editing?.consentId == consentId) {
+        _submission?.editingId == consentId) {
       hideContent(stoppingWorkspace: workspaceId);
     }
   }
@@ -954,6 +951,15 @@ class AgentController extends ChangeNotifier {
     memoryRequirements = [];
     usesMemory = memory != null;
     _submission = (
+      workspace: workspace,
+      id: id,
+      modelId: model!.modelId,
+      threadWorkspace: threadWorkspace,
+      thread: thread,
+      creationId: creation?.consentId,
+      editingId: editing?.consentId,
+    );
+    final submission = (
       threadWorkspace: threadWorkspace,
       quotedPaths: quotedPaths == null
           ? null
@@ -971,12 +977,6 @@ class AgentController extends ChangeNotifier {
     workspaceId = workspace;
     runId = id;
     uncertainWrites = [];
-    await retryStart();
-  }
-
-  Future<void> retryStart() async {
-    final submission = _submission;
-    if (submission == null || busy || cancelling) return;
     final epoch = ++_epoch;
     busy = true;
     view = null;
@@ -1046,6 +1046,11 @@ class AgentController extends ChangeNotifier {
         );
       }
       if (!_current(epoch)) return;
+      if (created.runId != id ||
+          created.workspaceId != workspace ||
+          created.modelId != _submission?.modelId) {
+        throw const FormatException('Run identity changed');
+      }
       final scope = submission.threadWorkspace;
       _named = scope == null
           ? null
@@ -1281,13 +1286,29 @@ class AgentController extends ChangeNotifier {
     }
   }
 
+  Future<void> checkStart() async {
+    final pending = _submission;
+    if (pending != null) {
+      await load(pending.id, expectedWorkspace: pending.workspace);
+    }
+  }
+
   Future<void> load(
     String id, {
     bool reopen = false,
     String? expectedWorkspace,
     api.RunSummary? observedSummary,
   }) async {
-    if (busy || cancelling || (reopen && active && id != runId)) return;
+    final pending = _submission;
+    if (busy ||
+        cancelling ||
+        (reopen && active && id != runId) ||
+        (pending != null &&
+            (id != pending.id ||
+                (expectedWorkspace != null &&
+                    expectedWorkspace != pending.workspace)))) {
+      return;
+    }
     final epoch = ++_epoch;
     runId = id;
     if (reopen &&
@@ -1316,6 +1337,40 @@ class AgentController extends ChangeNotifier {
       }
       final result = await commands.inspect(id);
       if (!_current(epoch)) return;
+      if (result.runId != id ||
+          (expectedWorkspace != null &&
+              result.workspaceId != expectedWorkspace)) {
+        throw const FormatException('Unexpected run or workspace');
+      }
+      if (pending != null) {
+        if (result.workspaceId != pending.workspace ||
+            result.modelId != pending.modelId ||
+            result.creationConsentId != pending.creationId ||
+            result.editingConsentId != pending.editingId) {
+          throw const FormatException('Run scope changed');
+        }
+        final scope = pending.threadWorkspace;
+        if (scope != null) {
+          final expected = pending.thread ?? 'thread:$id';
+          final located = await (commands as ThreadCommands).locateThread(
+            scope,
+            id,
+          );
+          if (!_current(epoch)) return;
+          if (located != expected) {
+            throw const FormatException('Thread binding changed');
+          }
+          _named = (
+            run: id,
+            thread: located,
+            workspace: scope.workspaceId,
+            version: scope.permissionVersion,
+            token: scope.sessionToken,
+          );
+        } else {
+          _named = null;
+        }
+      }
       view = result;
       workspaceId = result.workspaceId;
       _submission = null;

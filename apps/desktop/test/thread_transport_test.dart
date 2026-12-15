@@ -44,7 +44,7 @@ class ThreadFixture extends FixtureCommands implements ThreadCommands {
 }
 
 void main() {
-  test('a lost reply retries the same thread, Run, instruction and workspace selection', () async {
+  test('a lost reply only reads the original Run under the bound thread and workspace', () async {
     final cmd = ThreadFixture();
     final controller = AgentController(
       cmd,
@@ -59,9 +59,19 @@ void main() {
       thread: 'thread:previous',
     );
     expect(controller.startUnconfirmed, isTrue);
-    await controller.retryStart();
-    expect(cmd.requests, hasLength(2));
-    expect(cmd.requests.first, cmd.requests.last);
+    cmd.found = 'thread:wrong';
+    await controller.checkStart();
+    expect(controller.startUnconfirmed, isTrue);
+    expect(controller.view, isNull);
+    cmd.found = 'thread:previous';
+    await controller.checkStart();
+    expect(cmd.requests, hasLength(1));
+    final original = cmd.requests.single;
+    expect(cmd.inspected, [original.run, original.run]);
+    expect(original.prompt, 'one authorized request');
+    expect(original.token, selected.sessionToken);
+    expect(controller.knownThread(selected, original.run), original.thread);
+    expect(cmd.events.where((e) => e == 'advance'), isEmpty);
     expect(cmd.requests.last.thread, 'thread:previous');
     expect(cmd.starts, isEmpty);
     expect(controller.startUnconfirmed, isFalse);
@@ -76,7 +86,7 @@ void main() {
       allowQuestions: true,
       threadWorkspace: selected,
     );
-    expect(cmd.requests, hasLength(2));
+    expect(cmd.requests, hasLength(1));
   });
   testWidgets('only an authorized named thread is offered for continuation', (
     tester,

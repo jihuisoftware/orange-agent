@@ -15,6 +15,7 @@ class FixtureCommands implements AgentCommands {
   String id = 'fixture-run';
   CreationAccessView? creationAccess;
   final creationStarts = <String?>[];
+  final inspected = <String>[];
   bool? approvedAsCreation;
   String toolName = 'read_file';
   String argumentsJson = '{"path":"proof.txt"}';
@@ -81,6 +82,7 @@ class FixtureCommands implements AgentCommands {
   @override
   Future<AgentRunView> inspect(String request) async {
     events.add('inspect');
+    inspected.add(request);
     return inspectGate?.future ??
         state('completed', steps: 3, text: 'fixture result');
   }
@@ -572,7 +574,7 @@ void main() {
     },
   );
   testWidgets(
-    'creation retry keeps exact consent and malformed preview cannot be approved',
+    'creation lookup keeps exact consent and malformed preview cannot be approved',
     (tester) async {
       final commands = FixtureCommands()
         ..uncertainStart = true
@@ -589,9 +591,31 @@ void main() {
         creation: createAccess,
       );
       expect(controller.startUnconfirmed, isTrue);
-      await controller.retryStart();
+      commands.inspectGate = Completer<AgentRunView>()
+        ..complete(
+          commands.state(
+            'tools_pending',
+            steps: 1,
+            pending: [
+              ToolApprovalView(
+                operationId: 'fixture-operation',
+                toolName: commands.toolName,
+                argumentsJson: commands.argumentsJson,
+                argumentDigest: 'fixture-digest',
+              ),
+            ],
+          ),
+        );
+      await controller.checkStart();
       await tester.pumpAndSettle();
-      expect(commands.creationStarts, ['create-consent:1', 'create-consent:1']);
+      expect(commands.creationStarts, ['create-consent:1']);
+      expect(commands.inspected, [commands.starts.single.id]);
+      expect(controller.view?.creationConsentId, createAccess.consentId);
+      expect(
+        controller.view?.pending.single.argumentsJson,
+        commands.argumentsJson,
+      );
+      expect(commands.events.where((e) => e == 'advance'), isEmpty);
       expect(controller.supportedPreview, isFalse);
       await controller.approveFirst();
       expect(commands.events.where((e) => e == 'approve'), isEmpty);
@@ -745,7 +769,7 @@ void main() {
     },
   );
   testWidgets(
-    'uncertain creation retries the original identity and immutable prompt',
+    'uncertain creation inspects only the original identity without resending the prompt',
     (tester) async {
       final commands = FixtureCommands()..uncertainStart = true;
       final controller = await show(tester, commands);
@@ -757,9 +781,10 @@ void main() {
       );
       await tester.tap(find.text('核对创建结果'));
       await tester.pumpAndSettle();
-      expect(commands.starts.length, 2);
-      expect(commands.starts[0], commands.starts[1]);
-      expect(commands.events.where((e) => e == 'advance').length, 1);
+      expect(commands.starts, hasLength(1));
+      expect(commands.starts.single.prompt, 'Read proof.txt');
+      expect(commands.inspected, [commands.starts.single.id]);
+      expect(commands.events.where((e) => e == 'advance'), isEmpty);
       expect(controller.startUnconfirmed, isFalse);
     },
   );

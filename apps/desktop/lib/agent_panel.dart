@@ -511,7 +511,7 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                     ),
                   if (controller.startUnconfirmed)
                     OutlinedButton(
-                      onPressed: busy ? null : controller.retryStart,
+                      onPressed: busy ? null : controller.checkStart,
                       child: const Text('核对创建结果'),
                     ),
                   if (controller.runId != null)
