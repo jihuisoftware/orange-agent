@@ -37,8 +37,22 @@ def main():
     packaging=git("rev-parse","HEAD").decode().strip()
     git("merge-base","--is-ancestor",native,packaging)
     changes=git("diff","--name-only",native,packaging).decode().splitlines()
-    if git("status","--porcelain") or any(not (p.startswith("distribution/personal/") or p in
-            ("scripts/package-personal-service.py","scripts/check-personal-job-grants.py")) for p in changes):
+    # Reviewed test-only changes after 7b08ebf. These modules are not build
+    # inputs or payloads. New revisions still need an explicit review.
+    probes = {
+        "scripts/check-personal-http-metrics.py": "c2b5c81219c02577b9d8827e93c588e7a14e186e",
+        "scripts/check-personal-media.py": "31f056e655733515899acdedae2cbf7fcd45ae65",
+        "scripts/check-real-agent.py": "d2672e3ead729498df65f765b6352e4e57c81de7",
+        "scripts/personal_create_acceptance.py": "bfc389f615ef51dbb0deaea2fcde19b8671797ce",
+        "scripts/personal_edit_acceptance.py": "02b1ff91f3f4f9055c6dc6763cbdb36c90fe57cf",
+    }
+    def reviewed(path):
+        if path.startswith("distribution/personal/") or path in (
+                "scripts/package-personal-service.py", "scripts/check-personal-job-grants.py"):
+            return True
+        return (native=="7b08ebf1dff408b5c0c74b604e0f595182099bb2" and path in probes
+                and git("rev-parse",packaging+":"+path).decode().strip()==probes[path])
+    if git("status","--porcelain") or not all(map(reviewed,changes)):
         raise ValueError("Unreviewed changes since the native build")
     def blob(path):
         return git("show",native+":"+path)
