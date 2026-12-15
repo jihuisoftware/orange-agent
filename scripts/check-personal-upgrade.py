@@ -263,7 +263,7 @@ def check_data(root, phase):
             driver.mkdir(mode=0o700)
             inputs = ["apps/desktop/" + name for name in (
                 "pubspec.yaml","pubspec.lock","lib/src/rust",
-                "acceptance/offline_upgrade_test.dart","integration_test/reopen_host.dart")]
+                "integration_test/reopen_host.dart")]
             with tempfile.TemporaryFile() as tar:
                 subprocess.run(["git","archive","--format=tar",revision,"--",*inputs],
                                stdout=tar,cwd=ROOT,check=True)
@@ -271,6 +271,11 @@ def check_data(root, phase):
                 with tarfile.open(fileobj=tar) as checkout:
                     require(all(m.isdir() or m.isfile() for m in checkout),"invalid test driver")
                     checkout.extractall(driver,filter="data")
+            # This common test was written after build 7. Keep the same
+            # assertions in all four phases, importing only slot-local APIs.
+            (source / "acceptance").mkdir()
+            (source / "acceptance/offline_upgrade_test.dart").write_bytes(subprocess.check_output(
+                ["git","show",PINS[CANDIDATE]["source"]+":apps/desktop/acceptance/offline_upgrade_test.dart"],cwd=ROOT))
             subprocess.run([tools["flutter"],"--suppress-analytics","--no-version-check",
                             "pub","get","--offline","--enforce-lockfile"],
                            cwd=source,check=True,timeout=90,env=env)
