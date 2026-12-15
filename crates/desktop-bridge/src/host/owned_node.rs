@@ -53,6 +53,16 @@ fn db(host: &Host) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS owned_tasks(
          id TEXT PRIMARY KEY,peer TEXT NOT NULL,approval TEXT NOT NULL,phase TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS owned_by_peer ON owned_tasks(peer);").map_err(storage)?;
+    let backend: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_peers') WHERE name='backend')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(storage)?;
+    if !backend {
+        db.execute_batch("ALTER TABLE owned_peers ADD COLUMN backend TEXT NOT NULL DEFAULT 'cpu-llama.cpp' CHECK(backend IN ('cpu-llama.cpp','nvidia-llama.cpp'))").map_err(storage)?;
+    }
     Ok(db)
 }
 async fn local<T: Send + 'static>(
@@ -68,11 +78,12 @@ fn public(row: &rusqlite::Row<'_>) -> rusqlite::Result<OwnedDevice> {
         device: row.get(1)?,
         endpoint: row.get(2)?,
         state: row.get(3)?,
+        backend: row.get(4)?,
     })
 }
 fn access(db: &Connection, peer: &str) -> Result<Access> {
-    db.query_row("SELECT peer,device,endpoint,state,cert,secret FROM owned_peers WHERE peer=? AND state!='revoked'",[peer],
-        |r|Ok(Access{view:public(r)?,cert:r.get(4)?,key:r.get(5)?})).optional().map_err(storage)?.ok_or_else(changed)
+    db.query_row("SELECT peer,device,endpoint,state,backend,cert,secret FROM owned_peers WHERE peer=? AND state!='revoked'",[peer],
+        |r|Ok(Access{view:public(r)?,cert:r.get(5)?,key:r.get(6)?})).optional().map_err(storage)?.ok_or_else(changed)
 }
 fn transport(endpoint: &str, cert: &str, device: &str) -> Result<Client> {
     let addr: SocketAddrV4 = endpoint
@@ -116,7 +127,8 @@ impl Access {
             || info.device != self.view.device
             || info.protocol != PROTOCOL
             || info.model_sha256 != MODEL
-            || info.backend != "cpu-llama.cpp"
+            || info.backend != self.view.backend
+            || !supported_backend(&info.backend)
             || info.context != 4096
         {
             return Err(changed());
@@ -145,7 +157,7 @@ async fn response<T: serde::de::DeserializeOwned>(req: RequestBuilder) -> Result
 pub(crate) async fn devices(handle: String) -> Result<Vec<OwnedDevice>> {
     local(&handle,|h|{
         let db=db(h)?;
-        let mut stmt=db.prepare("SELECT peer,device,endpoint,state FROM owned_peers WHERE state!='revoked' ORDER BY rowid DESC").map_err(storage)?;
+        let mut stmt=db.prepare("SELECT peer,device,endpoint,state,backend FROM owned_peers WHERE state!='revoked' ORDER BY rowid DESC").map_err(storage)?;
         stmt.query_map([],public).map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
 }
@@ -158,6 +170,7 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
         let offer: Offer = serde_json::from_str(&raw).map_err(|_| invalid())?;
         let t = now()?;
         if offer.protocol != PROTOCOL
+            || !supported_backend(&offer.backend)
             || !hex64(&offer.code)
             || offer.expires <= t
             || offer.expires > t + 600
@@ -174,6 +187,7 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
             review_id,
             device: offer.device.clone(),
             endpoint: offer.endpoint.clone(),
+            backend: offer.backend.clone(),
             peer,
             model_sha256: MODEL.into(),
             expires_unix: offer.expires.min(t + TTL).to_string(),
@@ -200,6 +214,7 @@ pub(crate) async fn review_text(handle: String, peer: String, text: String) -> R
             device: a.view.device,
             peer,
             purpose: PURPOSE.into(),
+            backend: a.view.backend,
             model_sha256: MODEL.into(),
             text,
             max_tokens: 256,
@@ -214,6 +229,7 @@ pub(crate) async fn review_text(handle: String, peer: String, text: String) -> R
             device: q.device.clone(),
             peer: q.peer.clone(),
             endpoint: a.view.endpoint,
+            backend: q.backend.clone(),
             model_sha256: MODEL.into(),
             expires_unix: q.expires.to_string(),
             question: Some(q.text.clone()),
@@ -250,14 +266,14 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         match &pending.action{
             Command::Pair(offer)=>{
                 let key=format!("{}{}",Uuid::new_v4().simple(),Uuid::new_v4().simple());
-                let n=db.execute("INSERT OR IGNORE INTO owned_peers VALUES(?,?,?,?,?,'pairing')",
-                    params![v.peer,v.device,v.endpoint,offer.cert_hex,key]).map_err(storage)?;
+                let n=db.execute("INSERT OR IGNORE INTO owned_peers(peer,device,endpoint,cert,secret,state,backend) VALUES(?,?,?,?,?,'pairing',?)",
+                    params![v.peer,v.device,v.endpoint,offer.cert_hex,key,v.backend]).map_err(storage)?;
                 if n!=1{return Err(changed())}
             }
             Command::Submit(q)=>{
                 let n=db.execute("INSERT INTO owned_tasks(id,peer,approval,phase)
-                   SELECT ?1,peer,?2,'unknown' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND state='ready'",
-                    params![q.id,v.digest,v.peer,v.device,v.endpoint]).map_err(storage)?;
+                   SELECT ?1,peer,?2,'unknown' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND state='ready'",
+                    params![q.id,v.digest,v.peer,v.device,v.endpoint,v.backend]).map_err(storage)?;
                 if n!=1{return Err(changed())}
             }
         }

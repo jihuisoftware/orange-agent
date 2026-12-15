@@ -7,6 +7,7 @@ pub struct OwnedDevice {
     pub device: String,
     pub peer: String,
     pub endpoint: String,
+    pub backend: String,
     pub state: String,
 }
 #[derive(Clone, Debug)]
@@ -16,6 +17,7 @@ pub struct OwnedReview {
     pub device: String,
     pub peer: String,
     pub endpoint: String,
+    pub backend: String,
     pub model_sha256: String,
     pub expires_unix: String,
     pub question: Option<String>,

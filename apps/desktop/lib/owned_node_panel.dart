@@ -160,6 +160,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     }
     if (!pairing &&
         (request.device != selected?.device ||
+            request.backend != selected?.backend ||
             request.question != question.text ||
             request.peer != selected?.peer)) {
       await discard(request.reviewId);
@@ -285,6 +286,12 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     });
   }
 
+  String backend(String value) => switch (value) {
+    'cpu-llama.cpp' => 'CPU',
+    'nvidia-llama.cpp' => 'NVIDIA GPU',
+    _ => '未识别的后端',
+  };
+
   String label(String state) => switch (state) {
     'pairing' => '等待核对配对',
     'ready' => '已配对',
@@ -354,7 +361,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                     leading: const Icon(Icons.computer),
                     title: Text(item.endpoint),
                     subtitle: Text(
-                      '${label(item.state)} · ${item.device.substring(0, 12)}…',
+                      '${label(item.state)} · ${backend(item.backend)} · ${item.device.substring(0, 12)}…',
                     ),
                     onTap: locked
                         ? null
@@ -414,7 +421,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               ],
               if (r != null) ...[
                 SelectableText(
-                  '接收设备  ${r.endpoint}\n设备指纹  ${r.device}\n模型摘要  ${r.modelSha256}',
+                  '接收设备  ${r.endpoint}\n处理位置  ${backend(r.backend)}\n设备指纹  ${r.device}\n模型摘要  ${r.modelSha256}',
                 ),
                 if (r.question == null)
                   const Text('请与设备上显示的指纹逐字核对。确认后建立连接并将私有访问凭据保存在本机。本次不发送问题。')

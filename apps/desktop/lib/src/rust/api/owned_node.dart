@@ -107,18 +107,24 @@ class OwnedDevice {
   final String device;
   final String peer;
   final String endpoint;
+  final String backend;
   final String state;
 
   const OwnedDevice({
     required this.device,
     required this.peer,
     required this.endpoint,
+    required this.backend,
     required this.state,
   });
 
   @override
   int get hashCode =>
-      device.hashCode ^ peer.hashCode ^ endpoint.hashCode ^ state.hashCode;
+      device.hashCode ^
+      peer.hashCode ^
+      endpoint.hashCode ^
+      backend.hashCode ^
+      state.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -128,6 +134,7 @@ class OwnedDevice {
           device == other.device &&
           peer == other.peer &&
           endpoint == other.endpoint &&
+          backend == other.backend &&
           state == other.state;
 }
 
@@ -137,6 +144,7 @@ class OwnedReview {
   final String device;
   final String peer;
   final String endpoint;
+  final String backend;
   final String modelSha256;
   final String expiresUnix;
   final String? question;
@@ -147,6 +155,7 @@ class OwnedReview {
     required this.device,
     required this.peer,
     required this.endpoint,
+    required this.backend,
     required this.modelSha256,
     required this.expiresUnix,
     this.question,
@@ -159,6 +168,7 @@ class OwnedReview {
       device.hashCode ^
       peer.hashCode ^
       endpoint.hashCode ^
+      backend.hashCode ^
       modelSha256.hashCode ^
       expiresUnix.hashCode ^
       question.hashCode;
@@ -173,6 +183,7 @@ class OwnedReview {
           device == other.device &&
           peer == other.peer &&
           endpoint == other.endpoint &&
+          backend == other.backend &&
           modelSha256 == other.modelSha256 &&
           expiresUnix == other.expiresUnix &&
           question == other.question;

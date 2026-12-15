@@ -18,3 +18,5 @@ python3.12 -B scripts/check-owned-node.py --node "$NODE_BINARY" --runtime "$MODE
 ```
 
 以上是同机回环验证，不能替代真实 Windows、GPU 和跨机网络测试。
+
+设备详情显示 CPU 或 NVIDIA GPU。收到的配对信息、实际服务端响应和每次发送的问题都必须对应原执行后端。切换处理设备需重新确认。服务端可用同一系统账户执行 `orange-personal-node --control <状态目录> status`，核对客户端编号后执行 `revoke <客户端编号>`。节点主动撤销后，点击“联网核对设备”清除失效的本机凭据。此版本没有远程 GPU 真机或多机验收。

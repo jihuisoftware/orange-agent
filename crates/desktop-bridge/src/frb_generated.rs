@@ -11986,11 +11986,13 @@ impl SseDecode for crate::api::owned_node::OwnedDevice {
         let mut var_device = <String>::sse_decode(deserializer);
         let mut var_peer = <String>::sse_decode(deserializer);
         let mut var_endpoint = <String>::sse_decode(deserializer);
+        let mut var_backend = <String>::sse_decode(deserializer);
         let mut var_state = <String>::sse_decode(deserializer);
         return crate::api::owned_node::OwnedDevice {
             device: var_device,
             peer: var_peer,
             endpoint: var_endpoint,
+            backend: var_backend,
             state: var_state,
         };
     }
@@ -12004,6 +12006,7 @@ impl SseDecode for crate::api::owned_node::OwnedReview {
         let mut var_device = <String>::sse_decode(deserializer);
         let mut var_peer = <String>::sse_decode(deserializer);
         let mut var_endpoint = <String>::sse_decode(deserializer);
+        let mut var_backend = <String>::sse_decode(deserializer);
         let mut var_modelSha256 = <String>::sse_decode(deserializer);
         let mut var_expiresUnix = <String>::sse_decode(deserializer);
         let mut var_question = <Option<String>>::sse_decode(deserializer);
@@ -12013,6 +12016,7 @@ impl SseDecode for crate::api::owned_node::OwnedReview {
             device: var_device,
             peer: var_peer,
             endpoint: var_endpoint,
+            backend: var_backend,
             model_sha256: var_modelSha256,
             expires_unix: var_expiresUnix,
             question: var_question,
@@ -15942,6 +15946,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::owned_node::OwnedDevice {
             self.device.into_into_dart().into_dart(),
             self.peer.into_into_dart().into_dart(),
             self.endpoint.into_into_dart().into_dart(),
+            self.backend.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -15967,6 +15972,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::owned_node::OwnedReview {
             self.device.into_into_dart().into_dart(),
             self.peer.into_into_dart().into_dart(),
             self.endpoint.into_into_dart().into_dart(),
+            self.backend.into_into_dart().into_dart(),
             self.model_sha256.into_into_dart().into_dart(),
             self.expires_unix.into_into_dart().into_dart(),
             self.question.into_into_dart().into_dart(),
@@ -18948,6 +18954,7 @@ impl SseEncode for crate::api::owned_node::OwnedDevice {
         <String>::sse_encode(self.device, serializer);
         <String>::sse_encode(self.peer, serializer);
         <String>::sse_encode(self.endpoint, serializer);
+        <String>::sse_encode(self.backend, serializer);
         <String>::sse_encode(self.state, serializer);
     }
 }
@@ -18960,6 +18967,7 @@ impl SseEncode for crate::api::owned_node::OwnedReview {
         <String>::sse_encode(self.device, serializer);
         <String>::sse_encode(self.peer, serializer);
         <String>::sse_encode(self.endpoint, serializer);
+        <String>::sse_encode(self.backend, serializer);
         <String>::sse_encode(self.model_sha256, serializer);
         <String>::sse_encode(self.expires_unix, serializer);
         <Option<String>>::sse_encode(self.question, serializer);

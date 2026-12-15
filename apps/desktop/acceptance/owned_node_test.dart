@@ -79,6 +79,7 @@ void main() {
       await t.enterText(find.byType(TextField).first, offer);
       await click('本机核对配对信息');
       expect(find.textContaining(wire['device'] as String), findsOneWidget);
+      expect(find.textContaining('处理位置  CPU'), findsOneWidget);
       await click('确认联网配对');
       expect(find.text('配对成功。发送任务前请再次核对。'), findsOneWidget);
       await t.enterText(find.byType(TextField).last, 'not authorized');

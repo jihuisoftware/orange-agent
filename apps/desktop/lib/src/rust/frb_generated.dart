@@ -11930,13 +11930,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OwnedDevice dco_decode_owned_device(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return OwnedDevice(
       device: dco_decode_String(arr[0]),
       peer: dco_decode_String(arr[1]),
       endpoint: dco_decode_String(arr[2]),
-      state: dco_decode_String(arr[3]),
+      backend: dco_decode_String(arr[3]),
+      state: dco_decode_String(arr[4]),
     );
   }
 
@@ -11944,17 +11945,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OwnedReview dco_decode_owned_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return OwnedReview(
       reviewId: dco_decode_String(arr[0]),
       digest: dco_decode_String(arr[1]),
       device: dco_decode_String(arr[2]),
       peer: dco_decode_String(arr[3]),
       endpoint: dco_decode_String(arr[4]),
-      modelSha256: dco_decode_String(arr[5]),
-      expiresUnix: dco_decode_String(arr[6]),
-      question: dco_decode_opt_String(arr[7]),
+      backend: dco_decode_String(arr[5]),
+      modelSha256: dco_decode_String(arr[6]),
+      expiresUnix: dco_decode_String(arr[7]),
+      question: dco_decode_opt_String(arr[8]),
     );
   }
 
@@ -15477,11 +15479,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_device = sse_decode_String(deserializer);
     var var_peer = sse_decode_String(deserializer);
     var var_endpoint = sse_decode_String(deserializer);
+    var var_backend = sse_decode_String(deserializer);
     var var_state = sse_decode_String(deserializer);
     return OwnedDevice(
       device: var_device,
       peer: var_peer,
       endpoint: var_endpoint,
+      backend: var_backend,
       state: var_state,
     );
   }
@@ -15494,6 +15498,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_device = sse_decode_String(deserializer);
     var var_peer = sse_decode_String(deserializer);
     var var_endpoint = sse_decode_String(deserializer);
+    var var_backend = sse_decode_String(deserializer);
     var var_modelSha256 = sse_decode_String(deserializer);
     var var_expiresUnix = sse_decode_String(deserializer);
     var var_question = sse_decode_opt_String(deserializer);
@@ -15503,6 +15508,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       device: var_device,
       peer: var_peer,
       endpoint: var_endpoint,
+      backend: var_backend,
       modelSha256: var_modelSha256,
       expiresUnix: var_expiresUnix,
       question: var_question,
@@ -18704,6 +18710,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.device, serializer);
     sse_encode_String(self.peer, serializer);
     sse_encode_String(self.endpoint, serializer);
+    sse_encode_String(self.backend, serializer);
     sse_encode_String(self.state, serializer);
   }
 
@@ -18715,6 +18722,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.device, serializer);
     sse_encode_String(self.peer, serializer);
     sse_encode_String(self.endpoint, serializer);
+    sse_encode_String(self.backend, serializer);
     sse_encode_String(self.modelSha256, serializer);
     sse_encode_String(self.expiresUnix, serializer);
     sse_encode_opt_String(self.question, serializer);
