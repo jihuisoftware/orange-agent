@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'owned_task_watch.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
 
@@ -25,6 +26,69 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
   OwnedTask? answer;
   String? message;
   bool busy = false, expanded = false;
+  late final watch = OwnedTaskWatch(
+    read: (peer, id) => inspectOwnedTask(handle: handle, peer: peer, id: id),
+    onReceipt: (item) {
+      if (!mounted || !expanded || selected?.peer != item.peer) return;
+      setState(() {
+        tasks = [
+          for (final row in tasks)
+            if (row.id == item.id)
+              OwnedTask(
+                id: item.id,
+                peer: item.peer,
+                approval: item.approval,
+                phase: item.phase,
+              )
+            else
+              row,
+        ];
+        if (item.phase == 'completed') {
+          answer = item;
+          deadline(item.expiresUnix, () => answer = null);
+        }
+        message = watchStatus(item);
+      });
+    },
+    onError: (error, delay) {
+      if (!mounted || !expanded) return;
+      setState(() {
+        answer = null;
+        message = delay == null
+            ? describe(error)
+            : '连接中断，${delay.inSeconds} 秒后重连。只查询原任务，不重发问题。';
+      });
+    },
+  );
+  String watchStatus(OwnedTask item) {
+    if (watch.id != null) return '${label(item.phase)}，正在自动查询。';
+    if (item.phase == 'running' || item.phase == 'cancelling') {
+      return '已停止自动查询。任务仍在设备上，可手动查询。';
+    }
+    return label(item.phase);
+  }
+
+  void follow(OwnedTask row) {
+    if (busy ||
+        review != null ||
+        selected?.peer != row.peer ||
+        selected?.state != 'ready' ||
+        !expanded) {
+      return;
+    }
+    setState(() {
+      answer = null;
+      expiry?.cancel();
+      if (watch.id == row.id) {
+        watch.stop();
+        message = '已停止自动查询，不影响设备上的任务。';
+      } else {
+        message = '正在查询原任务，断线时会自动重连。';
+        watch.start(row);
+      }
+    });
+  }
+
   Timer? expiry;
   int epoch = 0;
   String get handle => widget.handle;
@@ -56,6 +120,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
   }
 
   void reset() {
+    watch.stop();
     ++epoch;
     busy = false;
     expiry?.cancel();
@@ -108,6 +173,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
 
   Future<void> run(Future<void> Function(int) action) async {
     if (busy || !expanded) return;
+    watch.stop();
     final ticket = ++epoch;
     setState(() {
       busy = true;
@@ -210,6 +276,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
   });
 
   Future<bool> confirm(String title, String body) async {
+    setState(watch.stop);
     final before = epoch;
     final ok = await showDialog<bool>(
       context: context,
@@ -451,7 +518,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                 SelectableText('${answer!.id}\n${answer!.result}'),
               if (r == null && tasks.isNotEmpty) ...[
                 const Divider(),
-                const Text('最近任务 · 本机记录，点击查询才联网'),
+                const Text('最近任务 · 选择自动查询后，仅重连原设备。收起面板或切到后台即停止。'),
                 for (final row in tasks)
                   Wrap(
                     spacing: 8,
@@ -464,6 +531,24 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                               ? null
                               : () => act(row, _TaskAction.read),
                           child: const Text('查询原任务'),
+                        ),
+                      if ([
+                        'running',
+                        'cancelling',
+                        'unknown',
+                        'cancel_pending',
+                        'delete_pending',
+                      ].contains(row.phase))
+                        TextButton.icon(
+                          onPressed: busy ? null : () => follow(row),
+                          icon: Icon(
+                            watch.id == row.id
+                                ? Icons.pause_circle_outline
+                                : Icons.sync,
+                          ),
+                          label: Text(
+                            watch.id == row.id ? '停止自动查询' : '自动查询并重连',
+                          ),
                         ),
                       if (row.phase == 'running')
                         TextButton(

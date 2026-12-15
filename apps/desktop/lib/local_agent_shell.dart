@@ -143,6 +143,18 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
 
   void _select(GuideTarget target) {
     if (!mounted) return;
+    if (const {
+      GuideTarget.orders,
+      GuideTarget.jobs,
+      GuideTarget.checkout,
+      GuideTarget.activity,
+      GuideTarget.wallet,
+      GuideTarget.budgets,
+      GuideTarget.supply,
+      GuideTarget.earnings,
+    }.contains(target)) {
+      PersonalNavigation.jumpTo(context, PersonalSection.account);
+    }
     switch (target) {
       case GuideTarget.models:
         PersonalNavigation.jumpTo(context, PersonalSection.models);
@@ -154,6 +166,12 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         PersonalNavigation.jumpTo(context, PersonalSection.knowledge);
       case GuideTarget.media:
       case GuideTarget.devices:
+        PersonalNavigation.jumpTo(
+          context,
+          target == GuideTarget.media
+              ? PersonalSection.media
+              : PersonalSection.devices,
+        );
         final entry = target == GuideTarget.media ? mediaEntry : deviceEntry;
         final where = entry.currentContext;
         if (where != null) {
@@ -217,135 +235,181 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (PersonalNavigation.guideOf(context) case final key?) _guide(key),
-      if (models != null) ...[
-        SectionTarget(
+      const TaskDestination(),
+      if (models != null)
+        WorkbenchPage(
           PersonalSection.models,
-          child: ModelPanel(controller: models!),
+          child: SectionTarget(
+            PersonalSection.models,
+            child: ModelPanel(controller: models!),
+          ),
         ),
-        const SizedBox(height: 16),
-      ],
-      KeyedSubtree(key: mediaEntry, child: const LocalMediaPanel()),
-      const SizedBox(height: 16),
-      KeyedSubtree(
-        key: deviceEntry,
-        child: OwnedNodePanel(
-          key: ValueKey(widget.host.handle),
-          handle: widget.host.handle,
+      WorkbenchPage(
+        PersonalSection.media,
+        child: SectionTarget(
+          PersonalSection.media,
+          child: KeyedSubtree(key: mediaEntry, child: const LocalMediaPanel()),
         ),
       ),
-      const SizedBox(height: 16),
-      SectionTarget(
+      WorkbenchPage(
+        PersonalSection.devices,
+        child: SectionTarget(
+          PersonalSection.devices,
+          child: KeyedSubtree(
+            key: deviceEntry,
+            child: OwnedNodePanel(
+              key: ValueKey(widget.host.handle),
+              handle: widget.host.handle,
+            ),
+          ),
+        ),
+      ),
+      WorkbenchPage(
         PersonalSection.account,
-        child: PersonalAccountArea(
-          key: accountPanel,
-          handle: widget.host.handle,
+        child: SectionTarget(
+          PersonalSection.account,
+          child: PersonalAccountArea(
+            key: accountPanel,
+            handle: widget.host.handle,
+          ),
         ),
       ),
-      const SizedBox(height: 16),
-      SectionTarget(
+      WorkbenchPage(
         PersonalSection.workspace,
-        child: WorkspacePanel(
-          host: widget.host,
-          onChanged: changed,
-          onAccessStopping: (id) {
-            knowledgePanel.currentState?.workspaceStopping(id);
-            controller.hideContent(stoppingWorkspace: id);
-            recovery.workspaceStopping(id);
-            retention.workspaceStopping(id);
-            memory.workspaceStopping(id);
-          },
-          onOpenRun: (run) {
-            if (run.phase == 'recovery_required') {
-              controller.hideContent();
-              recovery.selectRun(run);
-              controller.load(
-                run.runId,
-                reopen: true,
-                expectedWorkspace: run.workspaceId,
-                observedSummary: run,
+        child: SectionTarget(
+          PersonalSection.workspace,
+          child: WorkspacePanel(
+            host: widget.host,
+            onChanged: changed,
+            onAccessStopping: (id) {
+              knowledgePanel.currentState?.workspaceStopping(id);
+              controller.hideContent(stoppingWorkspace: id);
+              recovery.workspaceStopping(id);
+              retention.workspaceStopping(id);
+              memory.workspaceStopping(id);
+            },
+            onOpenRun: (run) {
+              PersonalNavigation.jumpTo(
+                context,
+                run.phase == 'recovery_required'
+                    ? PersonalSection.recovery
+                    : PersonalSection.task,
               );
-            } else {
-              controller.load(
-                run.runId,
-                reopen: true,
-                expectedWorkspace: run.workspaceId,
-                observedSummary: run,
-              );
-            }
-          },
+              if (run.phase == 'recovery_required') {
+                controller.hideContent();
+                recovery.selectRun(run);
+                controller.load(
+                  run.runId,
+                  reopen: true,
+                  expectedWorkspace: run.workspaceId,
+                  observedSummary: run,
+                );
+              } else {
+                controller.load(
+                  run.runId,
+                  reopen: true,
+                  expectedWorkspace: run.workspaceId,
+                  observedSummary: run,
+                );
+              }
+            },
+          ),
         ),
       ),
-      const SizedBox(height: 16),
-      SectionTarget(
+      WorkbenchPage(
         PersonalSection.knowledge,
-        child: KnowledgePanel(
-          key: knowledgePanel,
-          handle: widget.host.handle,
+        child: SectionTarget(
+          PersonalSection.knowledge,
+          child: KnowledgePanel(
+            key: knowledgePanel,
+            handle: widget.host.handle,
+            workspaces: workspaces,
+          ),
+        ),
+      ),
+      WorkbenchPage(
+        PersonalSection.workspace,
+        child: CreationPanel(
+          host: widget.host,
           workspaces: workspaces,
+          onChanged: (rows) {
+            if (mounted) setState(() => creations = rows);
+          },
+          onStopping: controller.creationStopping,
         ),
       ),
-      const SizedBox(height: 16),
-      CreationPanel(
-        host: widget.host,
-        workspaces: workspaces,
-        onChanged: (rows) {
-          if (mounted) setState(() => creations = rows);
-        },
-        onStopping: controller.creationStopping,
+      WorkbenchPage(
+        PersonalSection.workspace,
+        child: EditingPanel(
+          host: widget.host,
+          workspaces: workspaces,
+          onChanged: (rows) {
+            if (mounted) setState(() => editings = rows);
+          },
+          onStopping: controller.editingStopping,
+        ),
       ),
-      const SizedBox(height: 16),
-      EditingPanel(
-        host: widget.host,
-        workspaces: workspaces,
-        onChanged: (rows) {
-          if (mounted) setState(() => editings = rows);
-        },
-        onStopping: controller.editingStopping,
-      ),
-      const SizedBox(height: 16),
-      SectionTarget(
+      WorkbenchPage(
         PersonalSection.recovery,
-        child: RecoveryPanel(
-          controller: recovery,
-          supported: widget.host.availableEditTools.contains('apply_patch'),
+        child: SectionTarget(
+          PersonalSection.recovery,
+          child: RecoveryPanel(
+            controller: recovery,
+            supported: widget.host.availableEditTools.contains('apply_patch'),
+          ),
         ),
       ),
-      const SizedBox(height: 16),
-      SectionTarget(
+      WorkbenchPage(
         PersonalSection.retention,
-        child: RetentionPanel(
-          controller: retention,
-          supported: widget.host.availableEditTools.contains('apply_patch'),
+        child: SectionTarget(
+          PersonalSection.retention,
+          child: RetentionPanel(
+            controller: retention,
+            supported: widget.host.availableEditTools.contains('apply_patch'),
+          ),
         ),
       ),
-      const SizedBox(height: 16),
-      SectionTarget(
+      WorkbenchPage(
         PersonalSection.memory,
-        child: MemoryPanel(controller: memory, workspaces: workspaces),
-      ),
-      const SizedBox(height: 16),
-      AgentPanel(
-        memory: memory.selection,
-        memoryWrite: memory.canWrite,
-        controller: controller,
-        workspaces: workspaces,
-        creations: creations,
-        editings: editings,
-      ),
-      SectionTarget(
-        PersonalSection.updates,
-        child: PersonalUpdatePanel(
-          host: widget.host,
-          drain: () =>
-              accountPanel.currentState?.drain ?? WorkerDrain.unverified,
-          showSupply: () => accountPanel.currentState?.showSupply(),
+        child: SectionTarget(
+          PersonalSection.memory,
+          child: MemoryPanel(controller: memory, workspaces: workspaces),
         ),
       ),
-      SectionTarget(
+      WorkbenchPage(
+        PersonalSection.task,
+        child: AgentPanel(
+          memory: memory.selection,
+          memoryWrite: memory.canWrite,
+          controller: controller,
+          workspaces: workspaces,
+          creations: creations,
+          editings: editings,
+        ),
+      ),
+      WorkbenchPage(
+        PersonalSection.updates,
+        child: SectionTarget(
+          PersonalSection.updates,
+          child: PersonalUpdatePanel(
+            host: widget.host,
+            drain: () =>
+                accountPanel.currentState?.drain ?? WorkerDrain.unverified,
+            showSupply: () {
+              PersonalNavigation.jumpTo(context, PersonalSection.account);
+              accountPanel.currentState?.showSupply();
+            },
+          ),
+        ),
+      ),
+      WorkbenchPage(
         PersonalSection.diagnostics,
-        child: DiagnosticPreviewButton(
-          host: widget.host,
-          diagnostics: diagnostics,
+        child: SectionTarget(
+          PersonalSection.diagnostics,
+          child: DiagnosticPreviewButton(
+            host: widget.host,
+            diagnostics: diagnostics,
+          ),
         ),
       ),
     ],

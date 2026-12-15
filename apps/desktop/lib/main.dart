@@ -84,7 +84,7 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
       appBar: AppBar(title: const Text('Orange Agent')),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
+          constraints: const BoxConstraints(maxWidth: 1180),
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: MediaQuery.sizeOf(context).width < 480 ? 12 : 28,
@@ -146,6 +146,7 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
                   key: ValueKey(info.handle),
                   showModels: widget.modelServiceDirectory == null,
                   guideEnabled: true,
+                  workbench: true,
                   child: SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -181,21 +182,24 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
                                   '${await applicationDataDirectory()}/m',
                         ),
                         const SizedBox(height: 16),
-                        Card(
-                          child: ExpansionTile(
-                            title: const Text('运行环境详情'),
-                            children: [
-                              ListTile(
-                                title: const Text('共享内核'),
-                                subtitle: Text(info.runtimeVersion),
-                              ),
-                              ListTile(
-                                title: const Text('构建来源'),
-                                subtitle: SelectableText(
-                                  info.runtimeSourceCommit,
+                        WorkbenchPage(
+                          PersonalSection.diagnostics,
+                          child: Card(
+                            child: ExpansionTile(
+                              title: const Text('运行环境详情'),
+                              children: [
+                                ListTile(
+                                  title: const Text('共享内核'),
+                                  subtitle: Text(info.runtimeVersion),
                                 ),
-                              ),
-                            ],
+                                ListTile(
+                                  title: const Text('构建来源'),
+                                  subtitle: SelectableText(
+                                    info.runtimeSourceCommit,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],

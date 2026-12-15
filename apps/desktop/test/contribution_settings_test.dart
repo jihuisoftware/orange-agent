@@ -112,8 +112,11 @@ void main() {
   }
 
   Future<void> tap(WidgetTester t, String label) async {
-    final f = find.text(label);
+    final text = find.text(label);
+    final chip = find.ancestor(of: text, matching: find.byType(FilterChip));
+    final f = chip.evaluate().isEmpty ? text : chip;
     await t.ensureVisible(f);
+    await t.pumpAndSettle();
     await t.tap(f);
     await t.pumpAndSettle();
   }
