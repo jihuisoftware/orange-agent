@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1601566013;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 703959332;
 
 // Section: executor
 
@@ -7092,6 +7092,47 @@ fn wire__crate__api__host__read_run_checkpoint_impl(
         },
     )
 }
+fn wire__crate__api__personal_order__read_sharing_status_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "read_sharing_status",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_order::read_sharing_status(
+                            api_handle,
+                            api_pairing_handle,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__personal_supply__read_supply_rates_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -11159,6 +11200,20 @@ impl SseDecode for Vec<crate::api::host::RunSummary> {
     }
 }
 
+impl SseDecode for Vec<crate::api::personal_order::SharingRoute> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::personal_order::SharingRoute>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::personal_supply::StatementEntry> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -12821,6 +12876,49 @@ impl SseDecode for crate::api::schedules::ScheduleWorkspace {
     }
 }
 
+impl SseDecode for crate::api::personal_order::SharingRoute {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_nodeId = <String>::sse_decode(deserializer);
+        let mut var_region = <String>::sse_decode(deserializer);
+        let mut var_endsUnix = <String>::sse_decode(deserializer);
+        let mut var_jobsLeft = <u32>::sse_decode(deserializer);
+        let mut var_amountLeft = <String>::sse_decode(deserializer);
+        let mut var_held = <String>::sse_decode(deserializer);
+        let mut var_spent = <String>::sse_decode(deserializer);
+        let mut var_eligible = <bool>::sse_decode(deserializer);
+        return crate::api::personal_order::SharingRoute {
+            node_id: var_nodeId,
+            region: var_region,
+            ends_unix: var_endsUnix,
+            jobs_left: var_jobsLeft,
+            amount_left: var_amountLeft,
+            held: var_held,
+            spent: var_spent,
+            eligible: var_eligible,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_order::SharingStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_version = <u32>::sse_decode(deserializer);
+        let mut var_userId = <String>::sse_decode(deserializer);
+        let mut var_ownerId = <String>::sse_decode(deserializer);
+        let mut var_mode = <String>::sse_decode(deserializer);
+        let mut var_routes =
+            <Vec<crate::api::personal_order::SharingRoute>>::sse_decode(deserializer);
+        return crate::api::personal_order::SharingStatus {
+            version: var_version,
+            user_id: var_userId,
+            owner_id: var_ownerId,
+            mode: var_mode,
+            routes: var_routes,
+        };
+    }
+}
+
 impl SseDecode for crate::api::personal_supply::StatementEntry {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14097,248 +14195,254 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         165 => wire__crate__api__host__read_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        166 => wire__crate__api__personal_supply__read_supply_rates_impl(
+        166 => wire__crate__api__personal_order__read_sharing_status_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        167 => wire__crate__api__personal_supply__read_supply_statement_impl(
+        167 => wire__crate__api__personal_supply__read_supply_rates_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        168 => wire__crate__api__personal_checkout__read_test_checkout_impl(
+        168 => wire__crate__api__personal_supply__read_supply_statement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        169 => wire__crate__api__personal_result__read_text_answer_impl(
+        169 => wire__crate__api__personal_checkout__read_test_checkout_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        170 => wire__crate__api__personal_wallet__read_wallet_activity_impl(
+        170 => wire__crate__api__personal_result__read_text_answer_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        171 => wire__crate__api__knowledge__reconcile_saved_knowledge_cleanup_impl(
+        171 => wire__crate__api__personal_wallet__read_wallet_activity_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        172 => {
+        172 => wire__crate__api__knowledge__reconcile_saved_knowledge_cleanup_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        173 => {
             wire__crate__api__memory__reconcile_task_write_impl(port, ptr, rust_vec_len, data_len)
         }
-        173 => wire__crate__api__personal_checkout__reconcile_test_checkout_impl(
+        174 => wire__crate__api__personal_checkout__reconcile_test_checkout_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        174 => wire__crate__api__personal_media__recover_attachment_impl(
+        175 => wire__crate__api__personal_media__recover_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        175 => wire__crate__api__personal_order__recover_text_order_impl(
+        176 => wire__crate__api__personal_order__recover_text_order_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        176 => wire__crate__api__personal_cancel__request_text_cancellation_impl(
+        177 => wire__crate__api__personal_cancel__request_text_cancellation_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        177 => wire__crate__api__memory__restore_run_memory_impl(port, ptr, rust_vec_len, data_len),
-        178 => {
+        178 => wire__crate__api__memory__restore_run_memory_impl(port, ptr, rust_vec_len, data_len),
+        179 => {
             wire__crate__api__host__restore_workspace_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        179 => wire__crate__api__knowledge__retire_saved_knowledge_collection_impl(
+        180 => wire__crate__api__knowledge__retire_saved_knowledge_collection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        180 => wire__crate__api__memory__review_edit_impl(port, ptr, rust_vec_len, data_len),
-        181 => wire__crate__api__host__review_local_package_impl(port, ptr, rust_vec_len, data_len),
-        182 => {
+        181 => wire__crate__api__memory__review_edit_impl(port, ptr, rust_vec_len, data_len),
+        182 => wire__crate__api__host__review_local_package_impl(port, ptr, rust_vec_len, data_len),
+        183 => {
             wire__crate__api__owned_node__review_owned_pair_impl(port, ptr, rust_vec_len, data_len)
         }
-        183 => {
+        184 => {
             wire__crate__api__owned_node__review_owned_text_impl(port, ptr, rust_vec_len, data_len)
         }
-        184 => wire__crate__api__personal_cancel__review_text_cancellation_impl(
+        185 => wire__crate__api__personal_cancel__review_text_cancellation_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        185 => {
+        186 => {
             wire__crate__api__host__revoke_creation_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        186 => {
+        187 => {
             wire__crate__api__host__revoke_editing_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        187 => wire__crate__api__owned_node__revoke_owned_device_impl(
+        188 => wire__crate__api__owned_node__revoke_owned_device_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        188 => wire__crate__api__host__revoke_workspace_impl(port, ptr, rust_vec_len, data_len),
-        189 => wire__crate__api__memory__run_memory_requirements_impl(
+        189 => wire__crate__api__host__revoke_workspace_impl(port, ptr, rust_vec_len, data_len),
+        190 => wire__crate__api__memory__run_memory_requirements_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        190 => wire__crate__api__workflows__run_workflow_impl(port, ptr, rust_vec_len, data_len),
-        191 => wire__crate__api__host__save_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        192 => wire__crate__api__knowledge__saved_knowledge_cleanup_pending_impl(
+        191 => wire__crate__api__workflows__run_workflow_impl(port, ptr, rust_vec_len, data_len),
+        192 => wire__crate__api__host__save_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
+        193 => wire__crate__api__knowledge__saved_knowledge_cleanup_pending_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        193 => wire__crate__api__knowledge__search_selected_knowledge_impl(
+        194 => wire__crate__api__knowledge__search_selected_knowledge_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        194 => {
+        195 => {
             wire__crate__api__host__set_local_skill_enabled_impl(port, ptr, rust_vec_len, data_len)
         }
-        195 => wire__crate__api__memory__set_member_impl(port, ptr, rust_vec_len, data_len),
-        196 => wire__crate__api__memory__set_scope_enabled_impl(port, ptr, rust_vec_len, data_len),
-        197 => wire__crate__api__host__start_creation_run_impl(port, ptr, rust_vec_len, data_len),
-        198 => wire__crate__api__host__start_editing_run_impl(port, ptr, rust_vec_len, data_len),
-        199 => {
+        196 => wire__crate__api__memory__set_member_impl(port, ptr, rust_vec_len, data_len),
+        197 => wire__crate__api__memory__set_scope_enabled_impl(port, ptr, rust_vec_len, data_len),
+        198 => wire__crate__api__host__start_creation_run_impl(port, ptr, rust_vec_len, data_len),
+        199 => wire__crate__api__host__start_editing_run_impl(port, ptr, rust_vec_len, data_len),
+        200 => {
             wire__crate__api__host__start_interactive_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        200 => {
+        201 => {
             wire__crate__api__host__start_local_skill_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        201 => wire__crate__api__memory__start_memory_run_impl(port, ptr, rust_vec_len, data_len),
-        202 => wire__crate__api__host__start_model_service_impl(port, ptr, rust_vec_len, data_len),
-        203 => wire__crate__api__host__start_run_impl(port, ptr, rust_vec_len, data_len),
-        204 => wire__crate__api__host__stop_model_service_impl(port, ptr, rust_vec_len, data_len),
-        205 => wire__crate__api__personal_order__submit_text_order_impl(
+        202 => wire__crate__api__memory__start_memory_run_impl(port, ptr, rust_vec_len, data_len),
+        203 => wire__crate__api__host__start_model_service_impl(port, ptr, rust_vec_len, data_len),
+        204 => wire__crate__api__host__start_run_impl(port, ptr, rust_vec_len, data_len),
+        205 => wire__crate__api__host__stop_model_service_impl(port, ptr, rust_vec_len, data_len),
+        206 => wire__crate__api__personal_order__submit_text_order_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        206 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
-        207 => wire__crate__api__host__suspend_creation_selection_impl(
+        207 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
+        208 => wire__crate__api__host__suspend_creation_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        208 => wire__crate__api__host__suspend_editing_selection_impl(
+        209 => wire__crate__api__host__suspend_editing_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        209 => wire__crate__api__host__suspend_export_destination_impl(
+        210 => wire__crate__api__host__suspend_export_destination_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        210 => wire__crate__api__host__suspend_export_inspection_impl(
+        211 => wire__crate__api__host__suspend_export_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        211 => wire__crate__api__host__suspend_export_restoration_impl(
+        212 => wire__crate__api__host__suspend_export_restoration_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        212 => wire__crate__api__host__suspend_export_retirement_impl(
+        213 => wire__crate__api__host__suspend_export_retirement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        213 => wire__crate__api__host__suspend_recovery_inspection_impl(
+        214 => wire__crate__api__host__suspend_recovery_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        214 => wire__crate__api__host__suspend_recovery_write_selection_impl(
+        215 => wire__crate__api__host__suspend_recovery_write_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        215 => {
+        216 => {
             wire__crate__api__host__suspend_retention_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        216 => {
+        217 => {
             wire__crate__api__host__suspend_workspace_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        217 => wire__crate__api__host__suspend_workspace_selection_impl(
+        218 => wire__crate__api__host__suspend_workspace_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        218 => {
+        219 => {
             wire__crate__api__schedules__tick_local_summary_impl(port, ptr, rust_vec_len, data_len)
         }
-        219 => {
+        220 => {
             wire__crate__api__memory__uncertain_task_writes_impl(port, ptr, rust_vec_len, data_len)
         }
-        220 => {
+        221 => {
             wire__crate__api__host__uninstall_local_package_impl(port, ptr, rust_vec_len, data_len)
         }
-        221 => wire__crate__api__personal_supply__update_supply_floor_impl(
+        222 => wire__crate__api__personal_supply__update_supply_floor_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        222 => wire__crate__api__personal_supply__update_supply_window_impl(
+        223 => wire__crate__api__personal_supply__update_supply_window_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        223 => wire__crate__api__personal_media__upload_attachment_impl(
+        224 => wire__crate__api__personal_media__upload_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        224 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
-        225 => {
+        225 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
+        226 => {
             wire__crate__api__workflows__validate_workflow_impl(port, ptr, rust_vec_len, data_len)
         }
-        226 => wire__crate__api__schedules__withdraw_local_summary_impl(
+        227 => wire__crate__api__schedules__withdraw_local_summary_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        227 => wire__crate__api__workflows__workflow_usage_impl(port, ptr, rust_vec_len, data_len),
+        228 => wire__crate__api__workflows__workflow_usage_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -17022,6 +17126,57 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::schedules::ScheduleWorkspace>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_order::SharingRoute {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.node_id.into_into_dart().into_dart(),
+            self.region.into_into_dart().into_dart(),
+            self.ends_unix.into_into_dart().into_dart(),
+            self.jobs_left.into_into_dart().into_dart(),
+            self.amount_left.into_into_dart().into_dart(),
+            self.held.into_into_dart().into_dart(),
+            self.spent.into_into_dart().into_dart(),
+            self.eligible.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_order::SharingRoute
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_order::SharingRoute>
+    for crate::api::personal_order::SharingRoute
+{
+    fn into_into_dart(self) -> crate::api::personal_order::SharingRoute {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_order::SharingStatus {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.version.into_into_dart().into_dart(),
+            self.user_id.into_into_dart().into_dart(),
+            self.owner_id.into_into_dart().into_dart(),
+            self.mode.into_into_dart().into_dart(),
+            self.routes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_order::SharingStatus
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_order::SharingStatus>
+    for crate::api::personal_order::SharingStatus
+{
+    fn into_into_dart(self) -> crate::api::personal_order::SharingStatus {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::StatementEntry {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -18698,6 +18853,16 @@ impl SseEncode for Vec<crate::api::host::RunSummary> {
     }
 }
 
+impl SseEncode for Vec<crate::api::personal_order::SharingRoute> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::personal_order::SharingRoute>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::personal_supply::StatementEntry> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -19761,6 +19926,31 @@ impl SseEncode for crate::api::schedules::ScheduleWorkspace {
         <String>::sse_encode(self.workspace_id, serializer);
         <String>::sse_encode(self.permission_version, serializer);
         <String>::sse_encode(self.session_token, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_order::SharingRoute {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.node_id, serializer);
+        <String>::sse_encode(self.region, serializer);
+        <String>::sse_encode(self.ends_unix, serializer);
+        <u32>::sse_encode(self.jobs_left, serializer);
+        <String>::sse_encode(self.amount_left, serializer);
+        <String>::sse_encode(self.held, serializer);
+        <String>::sse_encode(self.spent, serializer);
+        <bool>::sse_encode(self.eligible, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_order::SharingStatus {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.version, serializer);
+        <String>::sse_encode(self.user_id, serializer);
+        <String>::sse_encode(self.owner_id, serializer);
+        <String>::sse_encode(self.mode, serializer);
+        <Vec<crate::api::personal_order::SharingRoute>>::sse_encode(self.routes, serializer);
     }
 }
 

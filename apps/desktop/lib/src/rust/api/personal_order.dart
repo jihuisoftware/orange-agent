@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'personal_jobs.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`
 
 Future<JobLogin> beginOrderLogin({
   required String handle,
@@ -94,6 +94,14 @@ Future<OrderReceipt> recoverTextOrder({
   handle: handle,
   pairingHandle: pairingHandle,
   invocationId: invocationId,
+);
+
+Future<SharingStatus> readSharingStatus({
+  required String handle,
+  required String pairingHandle,
+}) => RustLib.instance.api.crateApiPersonalOrderReadSharingStatus(
+  handle: handle,
+  pairingHandle: pairingHandle,
 );
 
 class OrderBudget {
@@ -383,4 +391,87 @@ class OrderReference {
           runtimeType == other.runtimeType &&
           invocationId == other.invocationId &&
           jobId == other.jobId;
+}
+
+/// Advisory snapshot only. Does not confer permission to upload or place an order.
+class SharingRoute {
+  final String nodeId;
+  final String region;
+  final String endsUnix;
+  final int jobsLeft;
+  final String amountLeft;
+  final String held;
+  final String spent;
+  final bool eligible;
+
+  const SharingRoute({
+    required this.nodeId,
+    required this.region,
+    required this.endsUnix,
+    required this.jobsLeft,
+    required this.amountLeft,
+    required this.held,
+    required this.spent,
+    required this.eligible,
+  });
+
+  @override
+  int get hashCode =>
+      nodeId.hashCode ^
+      region.hashCode ^
+      endsUnix.hashCode ^
+      jobsLeft.hashCode ^
+      amountLeft.hashCode ^
+      held.hashCode ^
+      spent.hashCode ^
+      eligible.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SharingRoute &&
+          runtimeType == other.runtimeType &&
+          nodeId == other.nodeId &&
+          region == other.region &&
+          endsUnix == other.endsUnix &&
+          jobsLeft == other.jobsLeft &&
+          amountLeft == other.amountLeft &&
+          held == other.held &&
+          spent == other.spent &&
+          eligible == other.eligible;
+}
+
+class SharingStatus {
+  final int version;
+  final String userId;
+  final String ownerId;
+  final String mode;
+  final List<SharingRoute> routes;
+
+  const SharingStatus({
+    required this.version,
+    required this.userId,
+    required this.ownerId,
+    required this.mode,
+    required this.routes,
+  });
+
+  @override
+  int get hashCode =>
+      version.hashCode ^
+      userId.hashCode ^
+      ownerId.hashCode ^
+      mode.hashCode ^
+      routes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SharingStatus &&
+          runtimeType == other.runtimeType &&
+          version == other.version &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          mode == other.mode &&
+          routes == other.routes;
 }

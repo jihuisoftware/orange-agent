@@ -310,7 +310,9 @@
         "OrderModel",
         "OrderQuote",
         "OrderReceipt",
-        "OrderReference"
+        "OrderReference",
+        "SharingRoute",
+        "SharingStatus"
       ],
       "functions": [
         "beginOrderLogin",
@@ -321,7 +323,8 @@
         "prepareTextOrder",
         "submitTextOrder",
         "recoverTextOrder",
-        "discardTextQuote"
+        "discardTextQuote",
+        "readSharingStatus"
       ]
     },
     "personal_checkout": {

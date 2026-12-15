@@ -130,3 +130,32 @@ pub async fn recover_text_order(
 ) -> Result<OrderReceipt, BridgeError> {
     orders::recover(handle, pairing_handle, invocation_id).await
 }
+
+/// Advisory snapshot only. Does not confer permission to upload or place an order.
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharingRoute {
+    pub node_id: String,
+    pub region: String,
+    pub ends_unix: String,
+    pub jobs_left: u32,
+    pub amount_left: String,
+    pub held: String,
+    pub spent: String,
+    pub eligible: bool,
+}
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharingStatus {
+    pub version: u32,
+    pub user_id: String,
+    pub owner_id: String,
+    pub mode: String,
+    pub routes: Vec<SharingRoute>,
+}
+pub async fn read_sharing_status(
+    handle: String,
+    pairing_handle: String,
+) -> Result<SharingStatus, BridgeError> {
+    orders::sharing(handle, pairing_handle).await
+}

@@ -40,6 +40,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   PersonalApiEndpoint? _endpoint;
   JobLogin? _login;
   OrderContext? _page;
+  SharingStatus? _sharing;
+  Timer? _sharingExpiry;
   List<OrderModel> _models = [];
   OrderModel? _model;
   OrderBudget? _budget;
@@ -187,6 +189,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _prompt.clear();
     _ceiling.clear();
     _limit.text = '128';
+    _sharingExpiry?.cancel();
+    _sharing = null;
     _page = null;
     _budget = null;
     _after = null;
@@ -296,6 +300,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   String _error(Object e) => switch (e is BridgeError ? e.code : '') {
+    'ORDER_TRIAL_EXPIRED' => '邀请、可用时段或积分额度已变化。请核对原任务和最新共享额度。',
     'ORDER_NO_CAPACITY' => '所选地区没有符合上限的可用设备。请检查地区、额度和输出长度。',
     'ORDER_EXPIRED' => '报价已过期，未创建新订单。请重新询价。',
     'ORDER_FUNDING_CHANGED' => '冻结来源已变化，未创建订单。请重新询价并确认。',
@@ -765,6 +770,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         return;
       }
       setState(() {
+        _sharing = null;
         _page = page;
         _after = after;
         if (previous) _pages.removeLast();
@@ -1135,6 +1141,70 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         ],
         decoration: InputDecoration(labelText: label),
       );
+  Future<void> _readSharing() async {
+    if (_busy || !_linked || !_compatible() || _mode != _Mode.order) return;
+    final epoch = ++_epoch;
+    _sharingExpiry?.cancel();
+    setState(() {
+      _busy = true;
+      _sharing = null;
+      _notice = null;
+    });
+    try {
+      final info = await readSharingStatus(
+        handle: widget.handle,
+        pairingHandle: _ref,
+      );
+      if (!_current(epoch)) return;
+      if (!_compatible() ||
+          visibleIdentity != (userId: info.userId, ownerId: info.ownerId)) {
+        setState(() => _reset(message: accountConflict));
+        return;
+      }
+      setState(() => _sharing = info);
+      _sharingExpiry = Timer(const Duration(seconds: 45), () {
+        if (mounted && identical(_sharing, info)) {
+          setState(() => _sharing = null);
+        }
+      });
+    } catch (e) {
+      if (!_current(epoch)) return;
+      setState(() {
+        if (_denied(e)) {
+          _reset(message: '个人授权已失效，请重新登录。');
+        } else {
+          _notice = '无法核对共享额度，请检查原服务。未发送文本或创建订单。';
+        }
+      });
+    } finally {
+      if (_current(epoch)) {
+        setState(() => _busy = false);
+        _poll();
+      }
+    }
+  }
+
+  Widget _sharingDetails(SharingStatus info) => _block('个人共享额度', [
+    Text(switch (info.mode) {
+      'paused' => '试点已暂停，无法发起新任务。',
+      'expired' => '本期试点已结束。',
+      'invited' => '仅限受邀设备和测试赠送积分。额度快照不代表设备在线，提交前会再次核对。',
+      _ => '当前服务未启用受邀试点。',
+    }),
+    if (info.routes.isEmpty && info.mode == 'invited')
+      const Text('暂无此账户的有效邀请。'),
+    for (final item in info.routes)
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(
+          '${_regions[item.region] ?? item.region} · ${item.eligible ? "邀请可用" : "不可用"}',
+        ),
+        subtitle: SelectableText(
+          '设备 ${item.nodeId}\n剩余 ${item.jobsLeft} 次 · 可用 ${item.amountLeft} 微积分\n冻结 ${item.held} · 已用 ${item.spent}\n截止 ${DateTime.fromMillisecondsSinceEpoch(int.parse(item.endsUnix) * 1000).toLocal()}',
+        ),
+      ),
+  ]);
+
   Widget _compose(OrderContext page) => _block('新建文本任务', [
     if (page.budgets.isEmpty) const Text('本页没有可用的个人预算。请先在个人账户中创建预算，或查看下一页。'),
     if (page.budgets.isNotEmpty)
@@ -1449,6 +1519,16 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
                     ),
                   ),
               ]),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('order-sharing'),
+                onPressed: _busy ? null : _readSharing,
+                icon: const Icon(Icons.handshake_outlined),
+                label: const Text('查看共享邀请与额度'),
+              ),
+            ),
+            if (_sharing case final info?) _sharingDetails(info),
             _compose(p),
           ],
         ],

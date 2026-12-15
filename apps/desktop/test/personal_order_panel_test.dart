@@ -360,6 +360,34 @@ class Orders implements RustLibApi {
     );
   }
 
+  bool wrongSharing = false;
+  int sharingReads = 0;
+  @override
+  Future<SharingStatus> crateApiPersonalOrderReadSharingStatus({
+    required String handle,
+    required String pairingHandle,
+  }) async {
+    sharingReads++;
+    return SharingStatus(
+      version: 1,
+      userId: wrongSharing ? 'bob' : 'alice',
+      ownerId: 'personal',
+      mode: 'invited',
+      routes: const [
+        SharingRoute(
+          nodeId: 'trusted-peer',
+          region: 'jp',
+          endsUnix: '2000000000',
+          jobsLeft: 4,
+          amountLeft: '480',
+          held: '20',
+          spent: '0',
+          eligible: true,
+        ),
+      ],
+    );
+  }
+
   @override
   Future<List<OrderModel>> crateApiPersonalOrderListOrderModels({
     required String handle,
@@ -544,6 +572,26 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
     await t.pump();
   }
+
+  testWidgets('sharing quota is explicit, read only and actor scoped', (
+    t,
+  ) async {
+    final api = await start(t);
+    expect(api.sharingReads, 0);
+    await tap(t, key('sharing'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('剩余 4 次 · 可用 480 微积分'), findsOneWidget);
+    expect(api.uploads, 0);
+    expect(api.submits, 0);
+    api.wrongSharing = true;
+    await tap(t, key('sharing'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('trusted-peer'), findsNothing);
+    expect(api.sharingReads, 2);
+    expect(api.uploads, 0);
+    expect(api.submits, 0);
+    await finish(t);
+  });
 
   testWidgets(
     'two distinct decisions, no implicit submission, double tap creates one order',

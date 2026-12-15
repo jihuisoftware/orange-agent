@@ -420,6 +420,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> dco_decode_list_run_summary(dynamic raw);
 
   @protected
+  List<SharingRoute> dco_decode_list_sharing_route(dynamic raw);
+
+  @protected
   List<StatementEntry> dco_decode_list_statement_entry(dynamic raw);
 
   @protected
@@ -721,6 +724,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScheduleWorkspace dco_decode_schedule_workspace(dynamic raw);
+
+  @protected
+  SharingRoute dco_decode_sharing_route(dynamic raw);
+
+  @protected
+  SharingStatus dco_decode_sharing_status(dynamic raw);
 
   @protected
   StatementEntry dco_decode_statement_entry(dynamic raw);
@@ -1310,6 +1319,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> sse_decode_list_run_summary(SseDeserializer deserializer);
 
   @protected
+  List<SharingRoute> sse_decode_list_sharing_route(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<StatementEntry> sse_decode_list_statement_entry(
     SseDeserializer deserializer,
   );
@@ -1683,6 +1697,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScheduleWorkspace sse_decode_schedule_workspace(SseDeserializer deserializer);
+
+  @protected
+  SharingRoute sse_decode_sharing_route(SseDeserializer deserializer);
+
+  @protected
+  SharingStatus sse_decode_sharing_status(SseDeserializer deserializer);
 
   @protected
   StatementEntry sse_decode_statement_entry(SseDeserializer deserializer);
@@ -2442,6 +2462,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_sharing_route(
+    List<SharingRoute> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_statement_entry(
     List<StatementEntry> self,
     SseSerializer serializer,
@@ -2917,6 +2943,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ScheduleWorkspace self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_sharing_route(SharingRoute self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sharing_status(SharingStatus self, SseSerializer serializer);
 
   @protected
   void sse_encode_statement_entry(

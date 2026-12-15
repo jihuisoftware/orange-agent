@@ -154,6 +154,7 @@ impl Access {
                 (409, "INSUFFICIENT_BUDGET" | "BUDGET_EXCEEDED") => "ORDER_BUDGET",
                 (409, "INSUFFICIENT_FUNDS") => "ORDER_BALANCE",
                 (409, "SPENDING_PAUSED") => "ORDER_PAUSED",
+                (409, "TRIAL_NOT_ELIGIBLE") => "ORDER_TRIAL_EXPIRED",
                 (409, "ORDER_REJECTED") => "ORDER_REJECTED",
                 (404, _) => "ORDER_NOT_VISIBLE",
                 (422, _) => "ORDER_INPUT_INVALID",
@@ -319,6 +320,61 @@ async fn catalog(access: &Access) -> Result<MarketModelList> {
     }
     Ok(market)
 }
+fn validate_sharing(page: &SharingStatus, user: &str, owner: &str) -> Result<()> {
+    if page.user_id != user || page.owner_id != owner {
+        return Err(changed());
+    }
+    if page.version != 1
+        || !matches!(
+            page.mode.as_str(),
+            "invited" | "paused" | "expired" | "unconfigured"
+        )
+        || page.routes.len() > 32
+        || page.mode == "unconfigured" && !page.routes.is_empty()
+    {
+        return Err(invalid());
+    }
+    let mut nodes = std::collections::BTreeSet::new();
+    for route in &page.routes {
+        if !nodes.insert(&route.node_id)
+            || !valid(&route.node_id)
+            || !valid(&route.region)
+            || route.jobs_left > 100_000
+            || !route
+                .ends_unix
+                .parse::<i64>()
+                .is_ok_and(|n| (1..=253402300799).contains(&n) && n.to_string() == route.ends_unix)
+            || (route.eligible
+                && (page.mode != "invited" || route.jobs_left == 0 || route.amount_left == "0"))
+        {
+            return Err(invalid());
+        }
+        let mut total = 0u64;
+        for text in [&route.amount_left, &route.held, &route.spent] {
+            let n = text.parse::<u64>().map_err(|_| invalid())?;
+            if n.to_string() != *text {
+                return Err(invalid());
+            }
+            total = total.checked_add(n).ok_or_else(invalid)?;
+        }
+        if !(1..=1_000_000_000_000).contains(&total) {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+pub(crate) async fn sharing(handle: String, reference: String) -> Result<SharingStatus> {
+    let access = Access::open(handle, reference).await?;
+    let page: SharingStatus = access.read("sharing", &[]).await?;
+    access
+        .local(move |host| {
+            let (user, owner) = host.order_state.identity.as_ref().ok_or_else(changed)?;
+            validate_sharing(&page, user, owner)?;
+            Ok(page)
+        })
+        .await
+}
+
 pub(crate) async fn models(handle: String, reference: String) -> Result<Vec<OrderModel>> {
     let access = Access::open(handle, reference).await?;
     let list = catalog(&access).await?;
@@ -873,5 +929,37 @@ mod tests {
         std::os::unix::fs::symlink(&source, root.join("personal-jobs.sqlite")).expect("test link");
         assert!(db(&root).is_err());
         assert_eq!(std::fs::read(&source).expect("unchanged"), b"keep");
+    }
+}
+
+#[cfg(test)]
+mod trial_tests {
+    use super::*;
+    #[test]
+    fn eligibility_requires_exact_identity_and_bounded_credits() {
+        let mut p = SharingStatus {
+            version: 1,
+            user_id: "alice".into(),
+            owner_id: "buyer".into(),
+            mode: "invited".into(),
+            routes: vec![SharingRoute {
+                region: "jp".into(),
+                node_id: "peer".into(),
+                eligible: true,
+                amount_left: "50".into(),
+                held: "2".into(),
+                spent: "1".into(),
+                jobs_left: 1,
+                ends_unix: "1800000000".into(),
+            }],
+        };
+        assert!(validate_sharing(&p, "alice", "buyer").is_ok());
+        assert!(validate_sharing(&p, "alice", "other").is_err());
+        assert!(validate_sharing(&p, "bob", "buyer").is_err());
+        p.routes[0].jobs_left = 0;
+        assert!(validate_sharing(&p, "alice", "buyer").is_err());
+        p.routes[0].eligible = false;
+        p.routes[0].held = "01".into();
+        assert!(validate_sharing(&p, "alice", "buyer").is_err());
     }
 }
