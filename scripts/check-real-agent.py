@@ -54,7 +54,12 @@ parser.add_argument('--ordered-quote-corpus',type=Path,help='Test a distinct exp
 parser.add_argument('--desktop-quote-instruction',action='store_true',help='Repeat the exact native desktop two-file request')
 parser.add_argument('--keep-pair-tool-view',action='store_true',help='A/B control retaining the original two-file model tool schema')
 parser.add_argument('--verify-personal-edit',action='store_true',help='Exercise the generic editing path with the actual pinned small model and an owned file')
+parser.add_argument('--verify-personal-create',action='store_true',help='Create one approved file and verify its actual bytes and durable operation count')
 args=parser.parse_args()
+if args.verify_personal_create:
+    if any(key not in ('verify_personal_create','model_runtime_root') and val!=parser.get_default(key) for key,val in vars(args).items()):
+        parser.error('Run file creation as an independent small-model case')
+    REPORT=ROOT/'.local'/'real-agent-personal-create'
 if args.verify_personal_edit:
     if any(key not in ('verify_personal_edit','model_runtime_root') and val!=parser.get_default(key) for key,val in vars(args).items()):
         parser.error('Run personal editing as an independent small-model case')
@@ -226,6 +231,12 @@ def main(stack):
                     finally:
                         if child.poll() is None:child.kill();child.wait()
                 config['run']['environment']=invoke('grant-info')['environment'];write(path,config)
+                if args.verify_personal_create:
+                    from personal_create_acceptance import exercise
+                    result['required_tool']='write_file'
+                    result['creation']=exercise(config,workspace,lambda:write(path,config),invoke)
+                    result.update(observed_tools=['write_file'],approved_operations=1,passed=True)
+                    return result
                 if args.verify_personal_edit:
                     from personal_edit_acceptance import exercise
                     result['required_tool']='apply_patch'
