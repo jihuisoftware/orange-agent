@@ -67,6 +67,8 @@ def exercise(root, args, loopback=None):
         stages = ['loopback' if loopback else 'gateway']
         if loopback:
             env['ORANGE_TEST_LISTENER'] = str(loopback)
+    if args.references:
+        stages = ['references-use','references-reopen','references-offline']
     if args.studio:
         stages = ['studio-create', 'studio-resume', 'studio-ui']
     if args.resources:
@@ -115,9 +117,17 @@ def local(root, args):
         done = threading.Event()
 
         def ping():
-            while not done.wait(1) and child.poll() is None:
-                child.stdin.write('ping\n')
-                child.stdin.flush()
+            ticks=0
+            while not done.wait(.05) and child.poll() is None:
+                if args.references and (root/'stop-fixture').is_file():
+                    child.stdin.write('shutdown\n')
+                    child.stdin.flush()
+                    return
+                ticks+=1
+                if ticks==20:
+                    child.stdin.write('ping\n')
+                    child.stdin.flush()
+                    ticks=0
 
         child.stdin.write('auth ' + nonce + '\n')
         child.stdin.flush()
@@ -126,18 +136,35 @@ def local(root, args):
         try:
             with selectors.DefaultSelector() as selector:
                 selector.register(child.stdout, selectors.EVENT_READ)
-                if not selector.select(125) or json.loads(child.stdout.readline())['record']['phase'] != 'ready':
-                    raise RuntimeError('Model failed to start')
+                if not selector.select(125):
+                    raise RuntimeError('Model did not signal readiness')
+                line=child.stdout.readline()
+                if not line or json.loads(line)['record']['phase']!='ready':
+                    raise RuntimeError('Local test host failed to start. Use the test-profile orange-model-host binary.')
             exercise(root, args)
         finally:
             done.set()
             heartbeat.join(3)
             child.stdin.close()
             child.wait(20)
-            if json.loads((service/'process.json').read_bytes())['phase'] != 'stopped':
+            if not (service/'process.json').exists() and sys.exc_info()[0] is None:
+                raise RuntimeError('No model lifecycle receipt')
+            if (service/'process.json').exists() and json.loads((service/'process.json').read_bytes())['phase'] != 'stopped':
                 raise RuntimeError('Model cleanup unconfirmed')
 
 
+    if args.references:
+        if not (root/'stop-fixture').exists():raise RuntimeError('missing shutdown exercise')
+        markers=json.loads((root/'sentinels.json').read_bytes())
+        databases=0
+        for f in (root/'client').rglob('*'):
+            if not f.is_file() or f.is_symlink():continue
+            if f.suffix in ('.sqlite','.db'):databases+=1
+            if f.stat().st_size>16*1024*1024:raise RuntimeError('unexpected fixture file size')
+            data=f.read_bytes()
+            if any(secret.encode() in data for secret in markers):raise RuntimeError('temporary reference persisted')
+        if not databases:raise RuntimeError('no persistent store inspected')
+        print('REFERENCES_STORAGE databases='+str(databases)+' leaked=0 serviceStopped=true',flush=True)
     if args.gateway:
         # Run sequentially so the two transports never load separate copies together.
         exercise_loopback(root, args, backend, model)
@@ -194,6 +221,7 @@ def main():
     parser.add_argument('--workspace-checks',action='store_true',help='Exercise a disposable JS and SQL repair workspace')
     parser.add_argument('--memory', action='store_true', help='Check personal memory recall across process restarts')
     parser.add_argument('--gateway', action='store_true', help='Verify explicit routes on the isolated 0.5B service')
+    parser.add_argument('--references',action='store_true',help='Temporary project file questions, cancellation and model interruption')
     parser.add_argument('--studio', action='store_true', help='Exercise saved projects across three independent desktop processes')
     parser.add_argument('--previous-build18',type=Path,help='Optional pinned V1.6 macOS app for cross-version data rehearsal')
     parser.add_argument('--resources',action='store_true',help='Validate local storage, interrupted transactions, encrypted session restore and revocation')
@@ -204,6 +232,8 @@ def main():
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.references and (args.pair or args.studio or args.project_runner or args.extensions or args.resources or args.missions or args.memory or args.gateway or args.goal_restart or args.workspace_checks):
+        parser.error('reference tests require a dedicated local fixture')
     if args.previous_build18 and not args.resources:
         parser.error("Previous build requires --resources")
     if args.resources and (args.extensions or args.missions or args.pair or args.memory or args.project_runner or args.workspace_checks or args.gateway or args.goal_restart or args.studio):

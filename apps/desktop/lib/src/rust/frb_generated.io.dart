@@ -183,6 +183,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioContext dco_decode_box_autoadd_studio_context(dynamic raw);
 
   @protected
+  StudioReferencePlan dco_decode_box_autoadd_studio_reference_plan(dynamic raw);
+
+  @protected
   StudioUsage dco_decode_box_autoadd_studio_usage(dynamic raw);
 
   @protected
@@ -568,6 +571,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<StatementEntry> dco_decode_list_statement_entry(dynamic raw);
+
+  @protected
+  List<StudioAttachment> dco_decode_list_studio_attachment(dynamic raw);
 
   @protected
   List<StudioProject> dco_decode_list_studio_project(dynamic raw);
@@ -980,6 +986,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioProject dco_decode_studio_project(dynamic raw);
 
   @protected
+  StudioReferencePlan dco_decode_studio_reference_plan(dynamic raw);
+
+  @protected
   StudioSession dco_decode_studio_session(dynamic raw);
 
   @protected
@@ -1286,6 +1295,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioContext sse_decode_box_autoadd_studio_context(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioReferencePlan sse_decode_box_autoadd_studio_reference_plan(
     SseDeserializer deserializer,
   );
 
@@ -1773,6 +1787,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<StatementEntry> sse_decode_list_statement_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<StudioAttachment> sse_decode_list_studio_attachment(
     SseDeserializer deserializer,
   );
 
@@ -2275,6 +2294,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioProject sse_decode_studio_project(SseDeserializer deserializer);
 
   @protected
+  StudioReferencePlan sse_decode_studio_reference_plan(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StudioSession sse_decode_studio_session(SseDeserializer deserializer);
 
   @protected
@@ -2659,6 +2683,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_studio_context(
     StudioContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_reference_plan(
+    StudioReferencePlan self,
     SseSerializer serializer,
   );
 
@@ -3320,6 +3350,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_studio_attachment(
+    List<StudioAttachment> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_studio_project(
     List<StudioProject> self,
     SseSerializer serializer,
@@ -3957,6 +3993,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_project(StudioProject self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_reference_plan(
+    StudioReferencePlan self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_session(StudioSession self, SseSerializer serializer);

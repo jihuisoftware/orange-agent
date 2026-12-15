@@ -1,5 +1,6 @@
 //! The saved session journal is separate from temporary chat, workspace grants
 //! and the remote task ledger. Opening it never starts or retries inference.
+pub(crate) mod references;
 pub(crate) mod snapshots;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
 use crate::api::{host::HostWorkspaceRef, studio::*};
@@ -696,7 +697,7 @@ pub(crate) async fn ask_attachment(
         model,
         vec![],
         prompt,
-        chat::Delivery::Attachment(grant),
+        chat::Delivery::Attachment(grant, vec![f.clone()]),
     )
     .await?;
     let current = linked(handle, project, scope).await?;

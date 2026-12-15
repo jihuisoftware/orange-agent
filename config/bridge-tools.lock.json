@@ -604,7 +604,8 @@
         "StudioContext",
         "StudioUsage",
         "SessionHead",
-        "StudioAttachment"
+        "StudioAttachment",
+        "StudioReferencePlan"
       ],
       "functions": [
         "studioProjects",
@@ -619,7 +620,9 @@
         "studioPreview",
         "studioFiles",
         "studioAttachment",
-        "askStudioAttachment"
+        "askStudioAttachment",
+        "studioReferences",
+        "askStudioReferences"
       ]
     },
     "gateway": {

@@ -130,7 +130,7 @@ pub async fn studio_preview(
     crate::actor::studio_preview(&handle, &request_id)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct StudioAttachment {
     pub path: String,
     pub sha256: String,
@@ -167,6 +167,39 @@ pub async fn ask_studio_attachment(
 ) -> Result<String, BridgeError> {
     studio::ask_attachment(
         handle, project_id, scope, attachment, request_id, model_id, question,
+    )
+    .await
+}
+
+/// Exact transient excerpts and UTF-8 byte cost of the user message before the question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StudioReferencePlan {
+    pub files: Vec<StudioAttachment>,
+    pub fingerprint: String,
+    pub used_bytes: u32,
+    pub limit_bytes: u32,
+}
+
+pub async fn studio_references(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    paths: Vec<String>,
+) -> Result<StudioReferencePlan, BridgeError> {
+    studio::references::preview(handle, project_id, scope, paths).await
+}
+
+pub async fn ask_studio_references(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    plan: StudioReferencePlan,
+    request_id: String,
+    model_id: String,
+    question: String,
+) -> Result<String, BridgeError> {
+    studio::references::ask(
+        handle, project_id, scope, plan, request_id, model_id, question,
     )
     .await
 }

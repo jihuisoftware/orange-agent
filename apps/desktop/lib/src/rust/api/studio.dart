@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<StudioProject>> studioProjects({required String handle}) =>
     RustLib.instance.api.crateApiStudioStudioProjects(handle: handle);
@@ -156,6 +156,36 @@ Future<String> askStudioAttachment({
   projectId: projectId,
   scope: scope,
   attachment: attachment,
+  requestId: requestId,
+  modelId: modelId,
+  question: question,
+);
+
+Future<StudioReferencePlan> studioReferences({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required List<String> paths,
+}) => RustLib.instance.api.crateApiStudioStudioReferences(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  paths: paths,
+);
+
+Future<String> askStudioReferences({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required StudioReferencePlan plan,
+  required String requestId,
+  required String modelId,
+  required String question,
+}) => RustLib.instance.api.crateApiStudioAskStudioReferences(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  plan: plan,
   requestId: requestId,
   modelId: modelId,
   question: question,
@@ -318,6 +348,38 @@ class StudioProject {
           workspaceId == other.workspaceId &&
           locked == other.locked &&
           sessions == other.sessions;
+}
+
+/// Exact transient excerpts and UTF-8 byte cost of the user message before the question.
+class StudioReferencePlan {
+  final List<StudioAttachment> files;
+  final String fingerprint;
+  final int usedBytes;
+  final int limitBytes;
+
+  const StudioReferencePlan({
+    required this.files,
+    required this.fingerprint,
+    required this.usedBytes,
+    required this.limitBytes,
+  });
+
+  @override
+  int get hashCode =>
+      files.hashCode ^
+      fingerprint.hashCode ^
+      usedBytes.hashCode ^
+      limitBytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioReferencePlan &&
+          runtimeType == other.runtimeType &&
+          files == other.files &&
+          fingerprint == other.fingerprint &&
+          usedBytes == other.usedBytes &&
+          limitBytes == other.limitBytes;
 }
 
 class StudioSession {

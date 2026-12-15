@@ -17,6 +17,7 @@ import 'mission_acceptance.dart';
 import 'extension_acceptance.dart';
 import 'resource_acceptance.dart';
 import 'studio_acceptance.dart';
+import 'studio_references.dart';
 import 'project_report.dart';
 
 import 'package:orange_desktop/text_goal.dart';
@@ -112,6 +113,13 @@ void main() {
   }
   if (stage == 'gateway') {
     registerGateway(() => gateway);
+    return;
+  }
+  if (stage.startsWith('references-')) {
+    if (remote) {
+      throw StateError('Attachment checks require an isolated local host');
+    }
+    registerReferences(stage, root, () => session.handle, () => gateway);
     return;
   }
   if (stage.startsWith('studio-')) {

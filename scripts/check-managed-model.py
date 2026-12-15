@@ -63,7 +63,10 @@ def main():
     parser.add_argument("--txt-ui",action="store_true",help="Exercise two independent TXT approvals before ordered quotation")
     parser.add_argument('--coder',type=Path,help='Optional pinned 0.5B Coder GGUF for --txt-ui')
     parser.add_argument('--automation-ui',action='store_true',help='Validate local skills and then a real timer in isolated workspaces')
+    parser.add_argument('--references-only',action='store_true',help='Validate two project sources using the actual macOS model service')
     args=parser.parse_args()
+    if args.references_only and (not args.model or any((args.automation_ui,args.coder,args.txt_ui,args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
+        parser.error('Reference checks require only the locked local model')
     if args.automation_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.txt_ui,args.coder,args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
         parser.error('Automation requires only the fixed general 0.5B fixture')
     if args.coder:
@@ -106,7 +109,14 @@ def main():
         subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
         if args.schedule_ui:command.append("--dart-define=ORANGE_LOCAL_SCHEDULE_UI=true")
-        if args.automation_ui:
+        if args.references_only:
+            from managed_window_execution import prepare,command as run_window
+            prepare(tools['flutter'],app,environment,original['runtime_commit'])
+            command[3]='integration_test/managed_references_test.dart'
+            observed=run_window(command,app,environment,900)
+            if not all(marker in observed for marker in ['REFERENCES_NATIVE managed=true inputs=2 answer=true changedRejected=true saved=0 stopped=true','All tests passed!']):
+                raise RuntimeError('Native reference acceptance incomplete')
+        elif args.automation_ui:
             from managed_window_execution import prepare,command as run_window
             prepare(tools['flutter'],app,environment,original['runtime_commit'])
             for name,markers in [('local_skills',('"reviewCancelInstallRunUninstall":true','"nativeSkillSummary":true','"verifiedFileReference":true')),
@@ -177,7 +187,9 @@ def main():
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
             subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)
-    if args.automation_ui:
+    if args.references_only:
+        print("PASS private managed 0.5B reference integration and stale input refusal")
+    elif args.automation_ui:
         print("PASS native skills, selected sources, one scheduled model call, history and withdrawal")
     elif args.txt_ui:
         print("PASS macOS Flutter local TXT with two 0.5B approvals and verified source, selector fixture",flush=True)
