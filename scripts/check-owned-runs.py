@@ -33,7 +33,7 @@ def fixture(args, root):
              executable_sha256=build['executable_sha256'],model=str(runtime/(MODEL+'.gguf')))
     path=root/'config.json'
     path.write_text(json.dumps(cfg))
-    child=subprocess.Popen([args.node.resolve(strict=True),path,root,'--pair'],cwd=root,
+    child=subprocess.Popen([args.node.resolve(strict=True),path,root,'--pair',*(['--workspaces'] if args.workspace else [])],cwd=root,
         env={'PATH':'/usr/bin:/bin'},stdout=subprocess.PIPE)
     try:
         with selectors.DefaultSelector() as sel:
@@ -57,6 +57,7 @@ def main():
     if not __debug__:
         raise RuntimeError('assertions required')
     p=argparse.ArgumentParser()
+    p.add_argument('--workspace',action='store_true',help='Verify resumable workspace transfer and execution')
     p.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument('--node',type=Path)
@@ -77,10 +78,23 @@ def main():
             def test(stage):
                 env['ORANGE_RUN_STAGE']=stage
                 subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
-                    '--no-pub','--reporter','expanded','acceptance/owned_runs_test.dart'],
+                    '--no-pub','--reporter','expanded','acceptance/virtual_project_test.dart' if args.workspace else 'acceptance/owned_runs_test.dart'],
                     env=env,cwd=APP,timeout=360,check=True)
             test('create')
             (root/'pair.json').unlink(missing_ok=True)
+            if args.workspace:
+                if args.node:
+                    with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                        assert db.execute('SELECT state FROM workspaces').fetchall()==[('uploading',)]
+                        assert db.execute('SELECT count(*) FROM workspace_parts').fetchone()==(3,)
+                test('resume')
+                if args.node:
+                    with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                        assert db.execute('SELECT state FROM workspaces').fetchall()==[('deleted',),('deleted',)]
+                        assert db.execute('SELECT count(*) FROM workspace_parts').fetchone()==(0,)
+                print(json.dumps(dict(transport=backend,desktop_processes=2,inputs=2,
+                    execution_reviewed=True,output_checked=True,revoked=True)),flush=True)
+                return
             expected=json.loads((root/'expect.json').read_text())
             closed=int(time.time())
             assert closed<expected['start']

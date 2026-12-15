@@ -169,3 +169,93 @@ pub async fn forget_owned_run(
 ) -> Result<OwnedRun, BridgeError> {
     node::schedule::act(handle, peer, id, node::Action::Delete).await
 }
+
+use super::host::HostWorkspaceRef;
+#[derive(Debug, Clone)]
+pub struct VirtualInput {
+    pub path: String,
+    pub bytes: u32,
+    pub sha256: String,
+}
+#[derive(Debug, Clone)]
+pub struct VirtualProject {
+    pub id: String,
+    pub peer: String,
+    pub workspace_id: String,
+    pub permission_version: String,
+    pub fingerprint: String,
+    pub module_sha256: String,
+    pub files: Vec<VirtualInput>,
+    pub state: String,
+    pub received: u32,
+    pub expiry: Option<String>,
+    pub approval: Option<String>,
+    pub result: Option<String>,
+    pub result_sha256: Option<String>,
+}
+pub async fn find_virtual_inputs(
+    handle: String,
+    scope: HostWorkspaceRef,
+    pattern: String,
+) -> Result<Vec<String>, BridgeError> {
+    node::project::find(handle, scope, pattern).await
+}
+pub async fn review_virtual_project(
+    handle: String,
+    peer: String,
+    scope: HostWorkspaceRef,
+    paths: Vec<String>,
+) -> Result<VirtualProject, BridgeError> {
+    node::project::review(handle, peer, scope, paths).await
+}
+pub async fn discard_virtual_review(handle: String, id: String) -> Result<(), BridgeError> {
+    node::project::discard(handle, id).await
+}
+pub async fn transfer_virtual_project(
+    handle: String,
+    id: String,
+    approval: String,
+) -> Result<VirtualProject, BridgeError> {
+    node::project::begin(handle, id, approval).await
+}
+pub async fn list_virtual_projects(
+    handle: String,
+    peer: String,
+) -> Result<Vec<VirtualProject>, BridgeError> {
+    node::project::list(handle, peer).await
+}
+pub async fn resume_virtual_project(
+    handle: String,
+    scope: HostWorkspaceRef,
+    id: String,
+) -> Result<VirtualProject, BridgeError> {
+    node::project::act(handle, id, Some(scope), node::project::Action::Resume).await
+}
+pub async fn execute_virtual_project(
+    handle: String,
+    scope: HostWorkspaceRef,
+    id: String,
+    approval: String,
+) -> Result<VirtualProject, BridgeError> {
+    node::project::act(
+        handle,
+        id,
+        Some(scope),
+        node::project::Action::Execute(approval),
+    )
+    .await
+}
+pub async fn read_virtual_project(
+    handle: String,
+    scope: HostWorkspaceRef,
+    id: String,
+) -> Result<VirtualProject, BridgeError> {
+    node::project::act(handle, id, Some(scope), node::project::Action::Read).await
+}
+pub async fn delete_virtual_project(
+    handle: String,
+    id: String,
+    peer: String,
+) -> Result<VirtualProject, BridgeError> {
+    node::project::act(handle, id, None, node::project::Action::Delete(peer)).await
+}

@@ -447,7 +447,9 @@
         "OwnedTask",
         "OwnedRunStep",
         "OwnedRunReview",
-        "OwnedRun"
+        "OwnedRun",
+        "VirtualProject",
+        "VirtualInput"
       ],
       "functions": [
         "listOwnedDevices",
@@ -467,7 +469,16 @@
         "listOwnedRuns",
         "syncOwnedRun",
         "cancelOwnedRun",
-        "forgetOwnedRun"
+        "forgetOwnedRun",
+        "findVirtualInputs",
+        "reviewVirtualProject",
+        "discardVirtualReview",
+        "transferVirtualProject",
+        "resumeVirtualProject",
+        "executeVirtualProject",
+        "readVirtualProject",
+        "deleteVirtualProject",
+        "listVirtualProjects"
       ]
     },
     "workflows": {

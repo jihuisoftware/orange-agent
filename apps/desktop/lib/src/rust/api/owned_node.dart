@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<OwnedDevice>> listOwnedDevices({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListOwnedDevices(handle: handle);
@@ -169,6 +169,96 @@ Future<OwnedRun> forgetOwnedRun({
   handle: handle,
   peer: peer,
   id: id,
+);
+
+Future<List<String>> findVirtualInputs({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String pattern,
+}) => RustLib.instance.api.crateApiOwnedNodeFindVirtualInputs(
+  handle: handle,
+  scope: scope,
+  pattern: pattern,
+);
+
+Future<VirtualProject> reviewVirtualProject({
+  required String handle,
+  required String peer,
+  required HostWorkspaceRef scope,
+  required List<String> paths,
+}) => RustLib.instance.api.crateApiOwnedNodeReviewVirtualProject(
+  handle: handle,
+  peer: peer,
+  scope: scope,
+  paths: paths,
+);
+
+Future<void> discardVirtualReview({
+  required String handle,
+  required String id,
+}) => RustLib.instance.api.crateApiOwnedNodeDiscardVirtualReview(
+  handle: handle,
+  id: id,
+);
+
+Future<VirtualProject> transferVirtualProject({
+  required String handle,
+  required String id,
+  required String approval,
+}) => RustLib.instance.api.crateApiOwnedNodeTransferVirtualProject(
+  handle: handle,
+  id: id,
+  approval: approval,
+);
+
+Future<List<VirtualProject>> listVirtualProjects({
+  required String handle,
+  required String peer,
+}) => RustLib.instance.api.crateApiOwnedNodeListVirtualProjects(
+  handle: handle,
+  peer: peer,
+);
+
+Future<VirtualProject> resumeVirtualProject({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String id,
+}) => RustLib.instance.api.crateApiOwnedNodeResumeVirtualProject(
+  handle: handle,
+  scope: scope,
+  id: id,
+);
+
+Future<VirtualProject> executeVirtualProject({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String id,
+  required String approval,
+}) => RustLib.instance.api.crateApiOwnedNodeExecuteVirtualProject(
+  handle: handle,
+  scope: scope,
+  id: id,
+  approval: approval,
+);
+
+Future<VirtualProject> readVirtualProject({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String id,
+}) => RustLib.instance.api.crateApiOwnedNodeReadVirtualProject(
+  handle: handle,
+  scope: scope,
+  id: id,
+);
+
+Future<VirtualProject> deleteVirtualProject({
+  required String handle,
+  required String id,
+  required String peer,
+}) => RustLib.instance.api.crateApiOwnedNodeDeleteVirtualProject(
+  handle: handle,
+  id: id,
+  peer: peer,
 );
 
 class OwnedDevice {
@@ -439,4 +529,95 @@ class OwnedTask {
           approval == other.approval &&
           result == other.result &&
           expiresUnix == other.expiresUnix;
+}
+
+class VirtualInput {
+  final String path;
+  final int bytes;
+  final String sha256;
+
+  const VirtualInput({
+    required this.path,
+    required this.bytes,
+    required this.sha256,
+  });
+
+  @override
+  int get hashCode => path.hashCode ^ bytes.hashCode ^ sha256.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VirtualInput &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          bytes == other.bytes &&
+          sha256 == other.sha256;
+}
+
+class VirtualProject {
+  final String id;
+  final String peer;
+  final String workspaceId;
+  final String permissionVersion;
+  final String fingerprint;
+  final String moduleSha256;
+  final List<VirtualInput> files;
+  final String state;
+  final int received;
+  final String? expiry;
+  final String? approval;
+  final String? result;
+  final String? resultSha256;
+
+  const VirtualProject({
+    required this.id,
+    required this.peer,
+    required this.workspaceId,
+    required this.permissionVersion,
+    required this.fingerprint,
+    required this.moduleSha256,
+    required this.files,
+    required this.state,
+    required this.received,
+    this.expiry,
+    this.approval,
+    this.result,
+    this.resultSha256,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      peer.hashCode ^
+      workspaceId.hashCode ^
+      permissionVersion.hashCode ^
+      fingerprint.hashCode ^
+      moduleSha256.hashCode ^
+      files.hashCode ^
+      state.hashCode ^
+      received.hashCode ^
+      expiry.hashCode ^
+      approval.hashCode ^
+      result.hashCode ^
+      resultSha256.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VirtualProject &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          peer == other.peer &&
+          workspaceId == other.workspaceId &&
+          permissionVersion == other.permissionVersion &&
+          fingerprint == other.fingerprint &&
+          moduleSha256 == other.moduleSha256 &&
+          files == other.files &&
+          state == other.state &&
+          received == other.received &&
+          expiry == other.expiry &&
+          approval == other.approval &&
+          result == other.result &&
+          resultSha256 == other.resultSha256;
 }

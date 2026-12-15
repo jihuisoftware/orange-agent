@@ -367,6 +367,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
           child: KeyedSubtree(
             key: deviceEntry,
             child: OwnedNodePanel(
+              workspaces: workspaces,
               key: ValueKey(widget.host.handle),
               handle: widget.host.handle,
             ),

@@ -4,12 +4,18 @@ import 'package:flutter/material.dart';
 
 import 'owned_task_watch.dart';
 import 'owned_run_dialog.dart';
-import 'src/rust/api/host.dart' show BridgeError;
+import 'virtual_project_dialog.dart';
+import 'src/rust/api/host.dart' show BridgeError, WorkspaceView;
 import 'src/rust/api/owned_node.dart';
 
 /// A separate explicit destination. Local chat and TXT never call this transport.
 class OwnedNodePanel extends StatefulWidget {
-  const OwnedNodePanel({super.key, required this.handle});
+  const OwnedNodePanel({
+    super.key,
+    required this.handle,
+    this.workspaces = const [],
+  });
+  final List<WorkspaceView> workspaces;
   final String handle;
   @override
   State<OwnedNodePanel> createState() => _OwnedNodePanelState();
@@ -472,6 +478,22 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                               ),
                         icon: const Icon(Icons.schedule),
                         label: const Text('设备计划任务'),
+                      ),
+                    if (d.state == 'ready')
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => showDialog<void>(
+                                context: context,
+                                barrierDismissible: false,
+                                builder: (_) => VirtualProjectDialog(
+                                  handle: handle,
+                                  device: d,
+                                  folders: widget.workspaces,
+                                ),
+                              ),
+                        icon: const Icon(Icons.folder_copy_outlined),
+                        label: const Text('隔离工作区'),
                       ),
                     if (d.state != 'revoking')
                       TextButton(

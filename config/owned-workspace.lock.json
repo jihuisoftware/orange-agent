@@ -1,0 +1,9 @@
+{
+  "producer": "0f3c1798719804179b243a435a0a83d5ca6291d7",
+  "source": "contracts/personal-node/workspace_v3.rs",
+  "snapshot": "crates/desktop-bridge/src/host/owned_node/workspace_wire.rs",
+  "sha256": "97b27e147e323dd6b3775febbcf4eb68046c9c7d1ee789691178e20dd2a5d4ab",
+  "example": "examples/personal-workspace/summary.c",
+  "module": "crates/desktop-bridge/src/host/owned_node/summary.wasm",
+  "module_sha256": "4799be8ecea8ba69611d341ac6caeb2c5099a57f4ca568e3ed828c42ac09665a"
+}

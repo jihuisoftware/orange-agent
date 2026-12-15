@@ -31,3 +31,15 @@ if (schedule != expected or source.resolve() != source or
         hashlib.sha256(source.read_bytes()).hexdigest() != expected['sha256']):
     raise ValueError('Unreviewed scheduled private text protocol')
 print('PASS pinned scheduled text contract', schedule['producer'])
+
+workspace = json.loads((ROOT/'config/owned-workspace.lock.json').read_bytes())
+if workspace['producer']!='0f3c1798719804179b243a435a0a83d5ca6291d7':
+    raise ValueError('Unknown workspace contract revision')
+for key,name,pin in [('snapshot','workspace_wire.rs','97b27e147e323dd6b3775febbcf4eb68046c9c7d1ee789691178e20dd2a5d4ab'),
+                     ('module','summary.wasm','4799be8ecea8ba69611d341ac6caeb2c5099a57f4ca568e3ed828c42ac09665a')]:
+    file = ROOT/workspace[key]
+    if (file!=ROOT/'crates/desktop-bridge/src/host/owned_node'/name or file.resolve()!=file or
+            hashlib.sha256(file.read_bytes()).hexdigest()!=pin or
+            workspace['module_sha256' if key=='module' else 'sha256']!=pin):
+        raise ValueError('Unreviewed workspace module or protocol')
+print('PASS pinned virtual workspace protocol and summary module',workspace['producer'])

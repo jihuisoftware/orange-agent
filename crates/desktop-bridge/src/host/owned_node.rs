@@ -1,9 +1,11 @@
 //! Personal device only. Reviewing an offer or a prompt never opens a socket.
 //! Pairing payloads and questions live in memory only. Persist the local credential
 //! and operation identity before I/O so losing a reply never requires a new POST.
+pub(crate) mod project;
 mod run_wire;
 pub(crate) mod schedule;
 mod wire;
+mod workspace_wire;
 use super::{Host, failure, personal_jobs, runs::now};
 use crate::api::{
     host::BridgeError,
@@ -60,7 +62,11 @@ fn db(host: &Host) -> Result<Connection> {
             id TEXT PRIMARY KEY,peer TEXT NOT NULL,fingerprint TEXT NOT NULL,state TEXT NOT NULL,
             completed INTEGER NOT NULL,total INTEGER NOT NULL,deadline INTEGER NOT NULL,
             next_at INTEGER,expires INTEGER,revision INTEGER NOT NULL DEFAULT 0);
-        CREATE INDEX IF NOT EXISTS owned_run_peer ON owned_runs(peer);").map_err(storage)?;
+        CREATE INDEX IF NOT EXISTS owned_run_peer ON owned_runs(peer);
+        CREATE TABLE IF NOT EXISTS virtual_projects(
+            id TEXT PRIMARY KEY,peer TEXT NOT NULL,workspace TEXT NOT NULL,permission TEXT NOT NULL,
+            proof TEXT NOT NULL,manifest TEXT,state TEXT NOT NULL,parts INTEGER NOT NULL DEFAULT 0,
+            revision INTEGER NOT NULL DEFAULT 0);").map_err(storage)?;
     let backend: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_peers') WHERE name='backend')",
@@ -359,6 +365,7 @@ pub(crate) async fn revoke(handle: String, peer: String) -> Result<()> {
     let a = local(&handle, move |h| {
         h.owned_review = None;
         h.owned_plan = None;
+        h.virtual_review=None;
         let db = db(h)?;
         if db.execute(
             "UPDATE owned_peers SET state='revoking' WHERE peer=? AND state IN ('ready','pairing','revoke_required')",
@@ -387,6 +394,9 @@ async fn clear_access(handle: &str, peer: String) -> Result<()> {
         )
         .map_err(storage)?;
         h.owned_plan = None;
+        h.virtual_review = None;
+        tx.execute("DELETE FROM virtual_projects WHERE peer=?", [&peer])
+            .map_err(storage)?;
         tx.execute("DELETE FROM owned_runs WHERE peer=?", [&peer])
             .map_err(storage)?;
         tx.execute("DELETE FROM owned_tasks WHERE peer=?", [&peer])

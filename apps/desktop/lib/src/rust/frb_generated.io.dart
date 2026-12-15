@@ -532,6 +532,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<UserQuestionView> dco_decode_list_user_question_view(dynamic raw);
 
   @protected
+  List<VirtualInput> dco_decode_list_virtual_input(dynamic raw);
+
+  @protected
+  List<VirtualProject> dco_decode_list_virtual_project(dynamic raw);
+
+  @protected
   List<WalletMovement> dco_decode_list_wallet_movement(dynamic raw);
 
   @protected
@@ -966,6 +972,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UserQuestionView dco_decode_user_question_view(dynamic raw);
+
+  @protected
+  VirtualInput dco_decode_virtual_input(dynamic raw);
+
+  @protected
+  VirtualProject dco_decode_virtual_project(dynamic raw);
 
   @protected
   WalletActivityPage dco_decode_wallet_activity_page(dynamic raw);
@@ -1614,6 +1626,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<VirtualInput> sse_decode_list_virtual_input(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<VirtualProject> sse_decode_list_virtual_project(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WalletMovement> sse_decode_list_wallet_movement(
     SseDeserializer deserializer,
   );
@@ -2134,6 +2156,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UserQuestionView sse_decode_user_question_view(SseDeserializer deserializer);
+
+  @protected
+  VirtualInput sse_decode_virtual_input(SseDeserializer deserializer);
+
+  @protected
+  VirtualProject sse_decode_virtual_project(SseDeserializer deserializer);
 
   @protected
   WalletActivityPage sse_decode_wallet_activity_page(
@@ -2990,6 +3018,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_virtual_input(
+    List<VirtualInput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_virtual_project(
+    List<VirtualProject> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_wallet_movement(
     List<WalletMovement> self,
     SseSerializer serializer,
@@ -3646,6 +3686,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_user_question_view(
     UserQuestionView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_virtual_input(VirtualInput self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_virtual_project(
+    VirtualProject self,
     SseSerializer serializer,
   );
 

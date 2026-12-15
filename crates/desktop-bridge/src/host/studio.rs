@@ -532,7 +532,7 @@ pub(crate) async fn send(
 
 // Only text explicitly selected from the project's current, approved directory.
 // The path, question and derived answer never enter the conversation journal.
-fn allowed_file(path: &str) -> bool {
+pub(super) fn allowed_file(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= 512
         && !path.chars().any(char::is_control)

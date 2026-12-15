@@ -26,3 +26,7 @@ python3.12 -B scripts/check-owned-node.py --node "$NODE_BINARY" --runtime "$MODE
 配对和单次问答沿用 V1 协议。计划接口独立锁定在 config/owned-run.lock.json。操作说明见[桌面预览](studio-preview.md)。执行计划不需要打开桌面模型。客户端批准后仅提交一次，在请求前持久化任务编号与摘要，断线、切后台或重开后只同步原任务，不自动发送提示词。
 
 桌面验收运行 `python3.12 -B scripts/check-owned-runs.py --node <本机节点> --runtime <本机0.5B目录>`。如使用已授权的独立临时 GPU 节点，改用 `--pair <专用配对文件> --device <核对过的指纹> --endpoint <核对过的私有地址>`，测试结束会撤销专用配对。可选 `--bridge` 指向同版应用包内的桥接库。不要传递日常使用的配对文件。
+
+## V3 远端副本与验收
+
+协议和无系统导入的统计程序固定在 config/owned-workspace.lock.json。桌面不读取相邻仓库。运行 scripts/verify-owned-node.py 核对三个版本。使用 scripts/check-owned-runs.py 的 --workspace 选项和独立临时节点验收。第一次进程只批准上传，第二次进程先重新取得目录授权，再核对并批准执行。CLI 支持显式选择自己的模块。不同配对之间不共享文件和执行记录。
