@@ -10,6 +10,18 @@ import 'thread_transport_test.dart' show ThreadFixture, selected;
 
 class InputFixture extends ThreadFixture implements RunInputCommands {
   bool lose = true, denied = false;
+  final queries = <String>[];
+  @override
+  Future<RunInputReceipt> inputStatus(
+    HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
+  ) async {
+    queries.add(id);
+    return RunInputReceipt(id, receiptState);
+  }
+
   String receiptState = 'queued';
   Completer<RunInputPage>? delayed;
   final sent = <({String id, String text})>[];
@@ -98,11 +110,12 @@ void main() {
       );
       await tester.tap(find.text('加入队列'));
       await tester.pumpAndSettle();
-      expect(find.text('重试原指令'), findsOneWidget);
-      await tester.tap(find.text('重试原指令'));
+      expect(find.text('查询原指令'), findsOneWidget);
+      await tester.tap(find.text('查询原指令'));
       await tester.pumpAndSettle();
-      expect(cmd.sent, hasLength(2));
-      expect(cmd.sent[0], cmd.sent[1]);
+      expect(cmd.sent, hasLength(1));
+      expect(cmd.sent.single.text, 'my private update');
+      expect(cmd.queries, [cmd.sent.single.id]);
       expect(find.text('已排队'), findsOneWidget);
       cmd.receiptState = 'applied';
       await panel(tester, cmd, phase: 'completed');

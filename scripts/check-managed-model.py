@@ -148,7 +148,7 @@ def main():
                 raise RuntimeError('Independent ordered quotation did not complete')
             command+=['--plain-name','production model buttons import and start a real packaged model before explicit Agent tool approval']
             observed=run_window(command,app,environment,900)
-            if not all(marker in observed for marker in ('"actualOrderedQuote":true','"orderedQuoteApprovedPaths":2','"actualTextSearch":true','"deletedSearchSourceCleared":true','"queuedInputAppliedNextStep":true','"pauseConfirmedBeforeTool":true','"emptyNextToolView":true','All tests passed!')):
+            if not all(marker in observed for marker in ('READ_ONLY_RECEIPTS checks=2 sameRevision=true sameTool=true','HISTORY_LOOKUP originalRun=true appliedOnce=true','"actualOrderedQuote":true','"orderedQuoteApprovedPaths":2','"actualTextSearch":true','"deletedSearchSourceCleared":true','"queuedInputAppliedNextStep":true','"pauseConfirmedBeforeTool":true','"emptyNextToolView":true','All tests passed!')):
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
             subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)

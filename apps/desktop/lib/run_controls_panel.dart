@@ -110,6 +110,19 @@ class _RunControlsPanelState extends State<RunControlsPanel> {
     }
     final start = ++revision;
     try {
+      final waiting = pendingPause;
+      if (waiting != null) {
+        final receipt = await widget.commands.pauseStatus(
+          widget.scope,
+          t,
+          widget.run,
+          waiting,
+        );
+        if (receipt.id != waiting) {
+          throw const FormatException('Unexpected pause receipt');
+        }
+        if (!mounted || withdrawn || start != revision) return;
+      }
       final current = await widget.commands.activePause(
         widget.scope,
         t,
@@ -126,15 +139,29 @@ class _RunControlsPanelState extends State<RunControlsPanel> {
       }
       setState(() {
         pause = current;
-        if (current != null && pendingPause == current.id) {
-          pendingPause = null;
+        pendingPause = null;
+        String? message;
+        final change = pendingTools;
+        if (change != null) {
+          final version = BigInt.parse(tools.revision);
+          final expected = BigInt.parse(change.expected);
+          if (version == expected + BigInt.one &&
+              setEquals(change.names, tools.tools)) {
+            pendingTools = null;
+            message = '当前工具及修订号与请求一致。';
+          } else if (version > expected) {
+            pendingTools = null;
+            message = '发现不同的修订，已显示当前工具。未重发。';
+          } else {
+            message = '原工具修订仍未确认，不会重新提交。';
+          }
         }
         if (view?.revision != tools.revision && pendingTools == null) {
           selected = {...tools.tools};
         }
         view = tools;
         limits = budget;
-        error = null;
+        error = message;
       });
     } on Object catch (e) {
       if (mounted && start == revision) {
@@ -148,19 +175,15 @@ class _RunControlsPanelState extends State<RunControlsPanel> {
     if (t == null || saving || withdrawn || !open) {
       return;
     }
-    if (resume && pause?.state != 'paused') {
+    if (pendingPause != null || resume && pause?.state != 'paused') {
       return;
     }
-    final id = resume
-        ? pause!.id
-        : (pendingPause ?? 'pause-${newLocalRunId()}');
+    final id = resume ? pause!.id : 'pause-${newLocalRunId()}';
     revision++;
     setState(() {
       saving = true;
       error = null;
-      if (!resume) {
-        pendingPause = id;
-      }
+      pendingPause = id;
     });
     try {
       final value = await widget.commands.pauseCommand(
@@ -184,7 +207,7 @@ class _RunControlsPanelState extends State<RunControlsPanel> {
       }
     } on Object catch (e) {
       if (mounted && !withdrawn) {
-        setState(() => problem(e, '暂停回执尚未确认，请重试或核对。'));
+        setState(() => problem(e, '暂停回执尚未确认，请核对运行控制。'));
       }
     } finally {
       if (mounted) {
@@ -195,16 +218,19 @@ class _RunControlsPanelState extends State<RunControlsPanel> {
 
   Future<void> saveTools() async {
     final t = thread, v = view;
-    if (t == null || v == null || saving || withdrawn || !open) {
+    if (t == null ||
+        v == null ||
+        pendingTools != null ||
+        saving ||
+        withdrawn ||
+        !open) {
       return;
     }
-    final change =
-        pendingTools ??
-        (
-          id: 'tools-${newLocalRunId()}',
-          expected: v.revision,
-          names: {...selected},
-        );
+    final change = (
+      id: 'tools-${newLocalRunId()}',
+      expected: v.revision,
+      names: {...selected},
+    );
     revision++;
     setState(() {
       pendingTools = change;
@@ -231,7 +257,7 @@ class _RunControlsPanelState extends State<RunControlsPanel> {
       await refresh();
     } on Object catch (e) {
       if (mounted && !withdrawn) {
-        setState(() => problem(e, '工具修订尚未确认，请重试。'));
+        setState(() => problem(e, '工具修订尚未确认，请核对运行控制。'));
       }
     } finally {
       if (mounted) {
@@ -264,13 +290,14 @@ class _RunControlsPanelState extends State<RunControlsPanel> {
         Wrap(
           children: [
             if (open &&
+                pendingPause == null &&
                 value == null &&
                 !{'paused', 'pause_pending'}.contains(widget.phase))
               TextButton(
                 onPressed: saving ? null : () => changePause(resume: false),
-                child: Text(pendingPause == null ? '请求暂停' : '重试原暂停请求'),
+                child: const Text('请求暂停'),
               ),
-            if (value?.state == 'paused')
+            if (value?.state == 'paused' && pendingPause == null)
               TextButton(
                 onPressed: saving ? null : () => changePause(resume: true),
                 child: const Text('解除当前暂停'),
@@ -304,10 +331,11 @@ class _RunControlsPanelState extends State<RunControlsPanel> {
           TextButton(
             onPressed:
                 saving ||
-                    (pendingTools == null && setEquals(selected, tools.tools))
+                    pendingTools != null ||
+                    setEquals(selected, tools.tools)
                 ? null
                 : saveTools,
-            child: Text(pendingTools == null ? '应用到下一步' : '重试原工具修订'),
+            child: const Text('应用到下一步'),
           ),
         ],
         if (error != null) Text(error!),

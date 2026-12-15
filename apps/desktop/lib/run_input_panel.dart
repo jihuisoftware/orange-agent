@@ -41,7 +41,7 @@ class _RunInputPanelState extends State<RunInputPanel> {
     thread = null;
   }
 
-  ({String id, String text})? uncertain;
+  String? uncertain;
   List<RunInputReceipt> receipts = [];
   bool get active => {
     'ready',
@@ -102,7 +102,7 @@ class _RunInputPanelState extends State<RunInputPanel> {
   };
   Future<void> refresh({bool older = false}) async {
     final t = thread;
-    if (t == null || reading || (older && before == null)) {
+    if (t == null || sending || reading || (older && before == null)) {
       return;
     }
     final version = ++generation;
@@ -123,7 +123,7 @@ class _RunInputPanelState extends State<RunInputPanel> {
       setState(() {
         receipts = older ? [...receipts, ...page.receipts] : page.receipts;
         before = page.before;
-        if (uncertain != null && receipts.any((r) => r.id == uncertain!.id)) {
+        if (uncertain != null && receipts.any((r) => r.id == uncertain)) {
           uncertain = null;
           editor.clear();
         }
@@ -146,28 +146,35 @@ class _RunInputPanelState extends State<RunInputPanel> {
 
   Future<void> submit() async {
     final t = thread;
-    if (sending || t == null || !active) {
-      return;
-    }
-    final text = uncertain?.text ?? editor.text;
-    if (text.trim().isEmpty || utf8.encode(text).length > 8192) {
+    final pending = uncertain;
+    if (sending || t == null || (!active && pending == null)) return;
+    final text = editor.text;
+    if (pending == null &&
+        (text.trim().isEmpty || utf8.encode(text).length > 8192)) {
       setState(() => error = '请输入 1 至 8192 个 UTF-8 字节。');
       return;
     }
-    final item = uncertain ?? (id: 'input-${newLocalRunId()}', text: text);
+    final id = pending ?? 'input-${newLocalRunId()}';
     setState(() {
-      uncertain = item;
+      generation++;
+      reading = false;
+      uncertain = id;
       sending = true;
       error = null;
     });
     try {
-      final r = await widget.commands.queueInput(
-        widget.scope,
-        t,
-        widget.run,
-        item.id,
-        item.text,
-      );
+      final r = pending == null
+          ? await widget.commands.queueInput(
+              widget.scope,
+              t,
+              widget.run,
+              id,
+              text,
+            )
+          : await widget.commands.inputStatus(widget.scope, t, widget.run, id);
+      if (r.id != id) {
+        throw const FormatException('Unexpected input receipt');
+      }
       if (!mounted || authorityLost) {
         return;
       }
@@ -185,13 +192,15 @@ class _RunInputPanelState extends State<RunInputPanel> {
       }
       final code = e is BridgeError ? e.code : null;
       setState(() {
-        if ({
-          'HOST_QUEUE_FULL',
-          'HOST_RUN_CLOSED',
-          'HOST_FORBIDDEN',
-          'HOST_INVALID_REQUEST',
-          'HOST_CONFLICT',
-        }.contains(code)) {
+        if (code == 'HOST_FORBIDDEN' ||
+            pending == null &&
+                {
+                  'HOST_QUEUE_FULL',
+                  'HOST_RUN_CLOSED',
+                  'HOST_FORBIDDEN',
+                  'HOST_INVALID_REQUEST',
+                  'HOST_CONFLICT',
+                }.contains(code)) {
           uncertain = null;
           if (code == 'HOST_FORBIDDEN') {
             clearAuthority();
@@ -203,7 +212,7 @@ class _RunInputPanelState extends State<RunInputPanel> {
           'HOST_FORBIDDEN' => '工作区授权已失效。',
           'HOST_INVALID_REQUEST' => '指令格式不正确。',
           'HOST_CONFLICT' => '该指令编号已用于其他内容。',
-          _ => '回执尚未确认，可用原指令编号重试。',
+          _ => '回执尚未确认，请查询原指令。不会重新提交。',
         };
       });
     } finally {
@@ -233,10 +242,10 @@ class _RunInputPanelState extends State<RunInputPanel> {
             readOnly: sending || uncertain != null,
             decoration: const InputDecoration(labelText: '下一步指令'),
           ),
-        if (active)
+        if (active || uncertain != null)
           TextButton(
             onPressed: sending ? null : submit,
-            child: Text(uncertain == null ? '加入队列' : '重试原指令'),
+            child: Text(uncertain == null ? '加入队列' : '查询原指令'),
           ),
         if (error != null) Text(error!),
         for (final r in receipts)

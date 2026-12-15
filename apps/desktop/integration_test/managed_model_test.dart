@@ -7,6 +7,8 @@ export 'owned_model_fixture.dart' show confirmedCleanup;
 
 import 'package:orange_desktop/agent_panel.dart';
 import 'package:orange_desktop/local_txt_panel.dart';
+import 'package:orange_desktop/agent_controller.dart' show NativeAgentCommands;
+import 'package:orange_desktop/workspace_history.dart';
 import 'package:orange_desktop/src/rust/api/local_txt.dart';
 
 import 'dart:convert';
@@ -1026,6 +1028,48 @@ void main() {
         expect(held.phase, 'paused');
         expect(held.invocations, 1);
         expect(held.pending, hasLength(1));
+        final reads = NativeAgentCommands(host.handle);
+        final thread = await reads.locateThread(selectedScope, pausedRun);
+        final active = await reads.activePause(
+          selectedScope,
+          thread,
+          pausedRun,
+        );
+        expect(active?.state, 'paused');
+        final instruction = (await reads.inputHistory(
+          selectedScope,
+          thread,
+          pausedRun,
+        )).receipts.single;
+        for (var attempt = 0; attempt < 2; attempt++) {
+          final p = await reads.pauseStatus(
+            selectedScope,
+            thread,
+            pausedRun,
+            active!.id,
+          );
+          expect(p.state, 'paused');
+          final original = await reads.inputStatus(
+            selectedScope,
+            thread,
+            pausedRun,
+            instruction.id,
+          );
+          expect(original.state, 'queued');
+        }
+        final inspected = await inspectRun(
+          handle: host.handle,
+          runId: pausedRun,
+        );
+        expect(inspected.invocations, held.invocations);
+        expect(inspected.revision, held.revision);
+        expect(
+          inspected.pending.single.operationId,
+          held.pending.single.operationId,
+        );
+        debugPrint(
+          'READ_ONLY_RECEIPTS checks=2 sameRevision=true sameTool=true',
+        );
         stage = 'review-paused-tool-selection';
         debugPrint('managed-window: paused tool selection');
         final panelController = tester
@@ -1114,6 +1158,39 @@ void main() {
           'thread_id': 'thread:$firstId',
           'run_id': firstId,
         });
+        stage = 'history-lookup';
+        final after = await reads.inputStatus(
+          selectedScope,
+          thread,
+          pausedRun,
+          instruction.id,
+        );
+        expect(after.state, 'applied');
+        expect(
+          (await reads.inputHistory(
+            selectedScope,
+            thread,
+            pausedRun,
+          )).receipts.length,
+          1,
+        );
+        await tapRendered(tester, find.byTooltip('运行记录'));
+        await until(
+          tester,
+          () => find.byType(WorkspaceHistory).evaluate().isNotEmpty,
+        );
+        final filter = find.descendant(
+          of: find.byType(WorkspaceHistory),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(filter, firstId);
+        await until(
+          tester,
+          () => find.byKey(ValueKey(firstId)).evaluate().isNotEmpty,
+        );
+        await tapRendered(tester, find.byTooltip('关闭记录'));
+        await tester.pumpAndSettle();
+        debugPrint('HISTORY_LOOKUP originalRun=true appliedOnce=true');
         stage = 'prepare-second-search';
         final searchSentinel =
             'ORANGE_EVIDENCE_${DateTime.now().microsecondsSinceEpoch}';

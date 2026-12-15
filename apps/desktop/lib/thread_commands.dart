@@ -49,6 +49,12 @@ class RunInputPage {
 }
 
 abstract interface class RunInputCommands implements ThreadCommands {
+  Future<RunInputReceipt> inputStatus(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
+  );
   Future<RunInputReceipt> queueInput(
     api.HostWorkspaceRef scope,
     String thread,
@@ -85,6 +91,12 @@ abstract interface class RunControlCommands implements ThreadCommands {
     api.HostWorkspaceRef scope,
     String thread,
     String run,
+  );
+  Future<PauseDecision> pauseStatus(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
   );
   Future<PauseDecision> pauseCommand(
     api.HostWorkspaceRef scope,
@@ -223,6 +235,25 @@ mixin NativeThreadCommands
   }
 
   @override
+  Future<PauseDecision> pauseStatus(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
+  ) async {
+    final r = await _command(scope, {
+      'type': 'pause_status',
+      'target': {'thread_id': thread, 'run_id': run},
+      'pause_id': id,
+    }, 'pause');
+    final receipt = _pause(r['receipt'], thread, run);
+    if (receipt.id != id) {
+      throw const FormatException('操作回执编号不匹配');
+    }
+    return receipt;
+  }
+
+  @override
   Future<PauseDecision> pauseCommand(
     api.HostWorkspaceRef scope,
     String thread,
@@ -328,6 +359,25 @@ mixin NativeThreadCommands
       maxCalls: v['max_model_invocations'] as int,
       deadline: v['deadline_unix'] as String,
     );
+  }
+
+  @override
+  Future<RunInputReceipt> inputStatus(
+    api.HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
+  ) async {
+    final r = await _command(scope, {
+      'type': 'input_status',
+      'target': {'thread_id': thread, 'run_id': run},
+      'input_id': id,
+    }, 'input');
+    final receipt = RunInputReceipt.fromWire(r['receipt'], thread, run);
+    if (receipt.id != id) {
+      throw const FormatException('操作回执编号不匹配');
+    }
+    return receipt;
   }
 
   @override

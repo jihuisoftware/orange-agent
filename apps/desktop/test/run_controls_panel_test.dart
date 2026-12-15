@@ -9,7 +9,19 @@ import 'thread_transport_test.dart' show ThreadFixture, selected;
 class ControlsFixture extends ThreadFixture implements RunControlCommands {
   PauseDecision? held;
   final pauseCalls = <String>[], changes = <String>[];
-  bool loseReply = true;
+  bool loseReply = true, losePause = false;
+  final queries = <String>[];
+  @override
+  Future<PauseDecision> pauseStatus(
+    HostWorkspaceRef scope,
+    String thread,
+    String run,
+    String id,
+  ) async {
+    queries.add(id);
+    return held ?? (id: id, state: 'resumed', reason: null);
+  }
+
   ModelToolView toolSelection = (revision: '0', tools: {...readToolNames.keys});
   @override
   Future<PauseDecision?> activePause(
@@ -31,6 +43,7 @@ class ControlsFixture extends ThreadFixture implements RunControlCommands {
     }
     if (held?.id == id) {
       held = null;
+      if (losePause) throw StateError('lost pause receipt');
     }
     return (id: id, state: 'resumed', reason: null);
   }
@@ -71,9 +84,10 @@ class ControlsFixture extends ThreadFixture implements RunControlCommands {
 
 void main() {
   testWidgets(
-    'continue addresses the recovered pause, and lost tool selection replies reuse the original change ID',
+    'continue addresses the recovered pause, and lost replies only read the original pause and current tool revision',
     (tester) async {
       final c = ControlsFixture()
+        ..losePause = true
         ..held = (id: 'prior-pause', state: 'paused', reason: null);
       await tester.pumpWidget(
         MaterialApp(
@@ -99,14 +113,20 @@ void main() {
       await tester.tap(find.text('解除当前暂停'));
       await tester.pumpAndSettle();
       expect(c.pauseCalls, ['prior-pause']);
+      expect(find.text('解除当前暂停'), findsNothing);
+      await tester.tap(find.text('核对运行控制'));
+      await tester.pumpAndSettle();
+      expect(c.queries, ['prior-pause']);
+      expect(c.pauseCalls, ['prior-pause']);
       await tester.tap(find.widgetWithText(FilterChip, '读取文件'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('应用到下一步'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('重试原工具修订'));
+      await tester.tap(find.text('核对运行控制'));
       await tester.pumpAndSettle();
-      expect(c.changes, hasLength(2));
-      expect(c.changes[0], c.changes[1]);
+      expect(c.changes, hasLength(1));
+      expect(c.changes.single, startsWith('tools-'));
+      expect(find.text('当前工具及修订号与请求一致。'), findsOneWidget);
       expect(c.toolSelection.tools, isNot(contains('read_file')));
       expect(find.text('下一步的读取工具 · 修订 1'), findsOneWidget);
     },
