@@ -26,7 +26,7 @@ def git(*args):
 
 def main():
     p=argparse.ArgumentParser()
-    for name in ('node','backend-bundle','vendor','output'):
+    for name in ('node','backend-bundle','standalone-backend','vendor','output'):
         p.add_argument('--'+name,type=Path,required=True)
     args=p.parse_args()
     if not __debug__ or (platform.system(),platform.machine())!=('Darwin','arm64'):
@@ -45,7 +45,7 @@ def main():
     source=json.loads(blob('config/local-model.lock.json'))
     if manifest['model']!=source['model'] or manifest['backend_commit']!=source['backend']['commit'] or not manifest['cpu_only'] or manifest['test_model_included']:
         raise ValueError('Unverified CPU bundle')
-    for key,path in [('orange-personal-node',args.node),('llama-server',bundle/'llama-server')]:
+    for key,path in [('orange-personal-node',args.node),('llama-server',args.standalone_backend)]:
         if path.is_symlink() or not path.is_file():
             raise ValueError(key)
         assert subprocess.check_output(['xcrun','lipo','-archs',path],text=True).split()==['arm64']
@@ -53,7 +53,10 @@ def main():
         files['bin/'+key]=path.read_bytes()
     for name,entry in manifest['files'].items():
         if name=='llama-server':
-            assert sha(files['bin/llama-server'])==entry['sha256']
+            # Dedicated CLI build, not the app-only helper that must inherit
+            # a sandbox from its parent. Verify both against the bundle record.
+            assert sha((bundle/name).read_bytes())==entry['sha256']
+            assert sha(files['bin/llama-server'])==manifest['unsigned_sha256'][name]=='d65c8c8f6ceafff9ba11130ba53e6572e1e0f8f2cc03b3aac6851776f4665a23'
         elif name.startswith('licenses/'):
             target=bundle/name
             assert target.resolve()==target and bundle in target.parents
