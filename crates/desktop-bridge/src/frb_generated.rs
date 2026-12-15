@@ -14652,6 +14652,18 @@ impl SseDecode for crate::api::host::CheckpointHistoryPageView {
     }
 }
 
+impl SseDecode for crate::api::checks::CreatedModule {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_path = <String>::sse_decode(deserializer);
+        let mut var_sha256 = <String>::sse_decode(deserializer);
+        return crate::api::checks::CreatedModule {
+            path: var_path,
+            sha256: var_sha256,
+        };
+    }
+}
+
 impl SseDecode for crate::api::host::CreationAccessView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -15645,6 +15657,20 @@ impl SseDecode for Vec<crate::api::personal_checkout::CheckoutRecord> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::personal_checkout::CheckoutRecord>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::checks::CreatedModule> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::checks::CreatedModule>::sse_decode(
                 deserializer,
             ));
         }
@@ -17942,11 +17968,13 @@ impl SseDecode for crate::api::owned_node::PoolObservation {
 impl SseDecode for crate::api::checks::ProjectCodingView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_created = <Vec<crate::api::checks::CreatedModule>>::sse_decode(deserializer);
         let mut var_goal = <String>::sse_decode(deserializer);
         let mut var_modelSha256 = <String>::sse_decode(deserializer);
         let mut var_suiteSha256 = <String>::sse_decode(deserializer);
         let mut var_steps = <Vec<crate::api::checks::ProjectTrialView>>::sse_decode(deserializer);
         return crate::api::checks::ProjectCodingView {
+            created: var_created,
             goal: var_goal,
             model_sha256: var_modelSha256,
             suite_sha256: var_suiteSha256,
@@ -21354,6 +21382,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::host::CheckpointHistoryPageVi
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::checks::CreatedModule {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.path.into_into_dart().into_dart(),
+            self.sha256.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::checks::CreatedModule
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::CreatedModule>
+    for crate::api::checks::CreatedModule
+{
+    fn into_into_dart(self) -> crate::api::checks::CreatedModule {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::host::CreationAccessView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -23737,6 +23786,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::owned_node::PoolObservation>
 impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectCodingView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.created.into_into_dart().into_dart(),
             self.goal.into_into_dart().into_dart(),
             self.model_sha256.into_into_dart().into_dart(),
             self.suite_sha256.into_into_dart().into_dart(),
@@ -25969,6 +26019,14 @@ impl SseEncode for crate::api::host::CheckpointHistoryPageView {
     }
 }
 
+impl SseEncode for crate::api::checks::CreatedModule {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.path, serializer);
+        <String>::sse_encode(self.sha256, serializer);
+    }
+}
+
 impl SseEncode for crate::api::host::CreationAccessView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -26577,6 +26635,16 @@ impl SseEncode for Vec<crate::api::personal_checkout::CheckoutRecord> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::personal_checkout::CheckoutRecord>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::checks::CreatedModule> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::checks::CreatedModule>::sse_encode(item, serializer);
         }
     }
 }
@@ -28130,6 +28198,7 @@ impl SseEncode for crate::api::owned_node::PoolObservation {
 impl SseEncode for crate::api::checks::ProjectCodingView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::checks::CreatedModule>>::sse_encode(self.created, serializer);
         <String>::sse_encode(self.goal, serializer);
         <String>::sse_encode(self.model_sha256, serializer);
         <String>::sse_encode(self.suite_sha256, serializer);

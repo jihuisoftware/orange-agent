@@ -589,6 +589,7 @@
         "RepairRequest",
         "RepairReview",
         "ProjectReportView",
+        "CreatedModule",
         "ProjectCodingView",
         "ProjectTrialView"
       ],

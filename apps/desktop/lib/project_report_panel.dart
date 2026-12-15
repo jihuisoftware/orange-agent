@@ -39,6 +39,8 @@ String compactReport(ProjectReportView r) {
     'state': r.phase,
     if (r.coding case final c?) ...{
       'goal': clipText(c.goal, 480),
+      if (c.created.isNotEmpty)
+        'newFiles': [for (final item in c.created) item.path],
       'recentAttempts': [
         for (final t in c.steps.reversed.take(4))
           {
@@ -404,7 +406,9 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
                 title: const Text('测试诊断'),
                 children: [SelectableText(r.diagnostics)],
               ),
-              if (r.diff.isNotEmpty)
+              if (r.coding?.created.isNotEmpty == true)
+                CreationReview(report: r)
+              else if (r.diff.isNotEmpty)
                 ExpansionTile(
                   title: const Text('Git 差异'),
                   children: [
@@ -440,7 +444,15 @@ class CodingReview extends StatelessWidget {
   const CodingReview({super.key, required this.report, required this.total});
   final ProjectCodingView report;
   final int total;
+  String method(String method) => switch (method) {
+    'rustc' => '编译器建议',
+    'test_literal' => '测试常量搜索',
+    'operator' => '运算符纠错',
+    'create' => '本机模型生成新函数',
+    _ => '本机模型',
+  };
   String describe(String state) => switch (state) {
+    'generated' => '已生成新函数，等待整组复测',
     'rejected' => '未得到可用的函数修改',
     'duplicate' => '已尝试过相同修改',
     'compile_failed' => '编译失败',
@@ -478,11 +490,7 @@ class CodingReview extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${step.path} · ${step.symbol} · ${step.method == "rustc"
-                              ? "编译器建议"
-                              : step.method == "test_literal"
-                              ? "测试常量搜索"
-                              : "本机模型"}',
+                          '${step.path} · ${step.symbol} · ${method(step.method)}',
                           style: theme.textTheme.bodyMedium,
                         ),
                         Text(
@@ -514,6 +522,61 @@ class CodingReview extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// V4 keeps the inventory of existing files separate from proposed new modules.
+class CreationReview extends StatelessWidget {
+  const CreationReview({required this.report, super.key});
+  final ProjectReportView report;
+  @override
+  Widget build(BuildContext context) {
+    final created = {for (final e in report.coding!.created) e.path: e.sha256};
+    final sections = report.diff
+        .split(RegExp(r'(?=^diff --git )', multiLine: true))
+        .where((s) => s.isNotEmpty);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(),
+        Text('逐文件核对', style: Theme.of(context).textTheme.titleMedium),
+        Text(switch (report.phase) {
+          'applied' => '已创建 ${created.length} 个文件。回滚会先恢复其他修改，再核对并移除本次新建的文件。',
+          'reverted' => '已移除 ${created.length} 个新文件。下方保留本次批准的差异供核对。',
+          _ => '拟创建 ${created.length} 个文件。新文件尚未写入，目标已存在或源文件变化时工具会停止。',
+        }, key: const ValueKey('creation-summary')),
+        for (final section in sections)
+          Builder(
+            builder: (context) {
+              final path = RegExp(r'^diff --git a/[^ ]+ b/new/([^\n]+)\n')
+                  .firstMatch(section)
+                  ?.group(1);
+              final sha = created[path];
+              return ExpansionTile(
+                key: ValueKey('change-$path'),
+                leading: Icon(
+                  sha == null ? Icons.edit_outlined : Icons.note_add_outlined,
+                ),
+                title: Text(path ?? 'Git 差异'),
+                subtitle: Text(sha == null ? '修改已有文件' : '新增文件'),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (sha != null)
+                    SelectableText(
+                      'SHA-256  $sha',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  SelectableText(
+                    section,
+                    key: ValueKey('diff-$path'),
+                    style: const TextStyle(fontFamily: 'monospace'),
+                  ),
+                ],
+              );
+            },
+          ),
+      ],
     );
   }
 }

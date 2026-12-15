@@ -15524,6 +15524,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CreatedModule dco_decode_created_module(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return CreatedModule(
+      path: dco_decode_String(arr[0]),
+      sha256: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
   CreationAccessView dco_decode_creation_access_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -16281,6 +16293,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<CheckoutRecord> dco_decode_list_checkout_record(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_checkout_record).toList();
+  }
+
+  @protected
+  List<CreatedModule> dco_decode_list_created_module(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_created_module).toList();
   }
 
   @protected
@@ -17742,13 +17760,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectCodingView dco_decode_project_coding_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ProjectCodingView(
-      goal: dco_decode_String(arr[0]),
-      modelSha256: dco_decode_String(arr[1]),
-      suiteSha256: dco_decode_String(arr[2]),
-      steps: dco_decode_list_project_trial_view(arr[3]),
+      created: dco_decode_list_created_module(arr[0]),
+      goal: dco_decode_String(arr[1]),
+      modelSha256: dco_decode_String(arr[2]),
+      suiteSha256: dco_decode_String(arr[3]),
+      steps: dco_decode_list_project_trial_view(arr[4]),
     );
   }
 
@@ -19754,6 +19773,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CreatedModule sse_decode_created_module(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_path = sse_decode_String(deserializer);
+    var var_sha256 = sse_decode_String(deserializer);
+    return CreatedModule(path: var_path, sha256: var_sha256);
+  }
+
+  @protected
   CreationAccessView sse_decode_creation_access_view(
     SseDeserializer deserializer,
   ) {
@@ -20737,6 +20764,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <CheckoutRecord>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_checkout_record(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<CreatedModule> sse_decode_list_created_module(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <CreatedModule>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_created_module(deserializer));
     }
     return ans_;
   }
@@ -22967,11 +23008,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_created = sse_decode_list_created_module(deserializer);
     var var_goal = sse_decode_String(deserializer);
     var var_modelSha256 = sse_decode_String(deserializer);
     var var_suiteSha256 = sse_decode_String(deserializer);
     var var_steps = sse_decode_list_project_trial_view(deserializer);
     return ProjectCodingView(
+      created: var_created,
       goal: var_goal,
       modelSha256: var_modelSha256,
       suiteSha256: var_suiteSha256,
@@ -25186,6 +25229,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_created_module(CreatedModule self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.path, serializer);
+    sse_encode_String(self.sha256, serializer);
+  }
+
+  @protected
   void sse_encode_creation_access_view(
     CreationAccessView self,
     SseSerializer serializer,
@@ -25872,6 +25922,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_checkout_record(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_created_module(
+    List<CreatedModule> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_created_module(item, serializer);
     }
   }
 
@@ -27653,6 +27715,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_created_module(self.created, serializer);
     sse_encode_String(self.goal, serializer);
     sse_encode_String(self.modelSha256, serializer);
     sse_encode_String(self.suiteSha256, serializer);

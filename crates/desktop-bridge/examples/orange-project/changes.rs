@@ -1,5 +1,7 @@
 use super::*;
+mod create;
 mod exchange;
+pub(crate) use create::fresh_parent;
 use rustix::fs::{RenameFlags, renameat_with};
 
 pub struct State {
@@ -11,6 +13,8 @@ pub struct State {
 struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     flight: Option<exchange::Flight>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    created: BTreeMap<String, create::Creation>,
     nonce: String,
     stage: String,
     report: Report,
@@ -20,6 +24,28 @@ struct Record {
 impl Record {
     fn id(&self, root: &Path, undo: bool) -> Result<String> {
         let meta = root.metadata()?;
+        if self.report.version == 4 {
+            let parents = self
+                .created
+                .iter()
+                .map(|(k, v)| (k, v.parent))
+                .collect::<BTreeMap<_, _>>();
+            return Ok(digest(serde_json::to_vec(&(
+                "orange-project-v4",
+                meta.dev(),
+                meta.ino(),
+                undo,
+                &self.nonce,
+                &self.report.files,
+                &self.report.diff,
+                &self.before,
+                &self.after,
+                &parents,
+                &self.report.coding,
+                &self.report.baseline,
+                &self.report.verified,
+            ))?));
+        }
         if let Some(trace) = &self.report.coding {
             return Ok(digest(serde_json::to_vec(&(
                 "orange-project-v2",
@@ -76,6 +102,7 @@ pub(super) fn save(path: &Path, data: &impl Serialize) -> Result<()> {
 fn git_diff(before: &Files, after: &Files) -> Result<String> {
     let tmp = tempfile::tempdir_in("/private/tmp")?;
     let base = tmp.path();
+    fs::create_dir(base.join("old"))?;
     materialize(&base.join("old"), before)?;
     materialize(&base.join("new"), after)?;
     let git = || {
@@ -95,6 +122,7 @@ fn git_diff(before: &Files, after: &Files) -> Result<String> {
             "diff",
             "--no-index",
             "--no-ext-diff",
+            "--no-renames",
             "--no-textconv",
             "--no-color",
             "--",
@@ -169,8 +197,16 @@ impl State {
     fn load(&self) -> Result<Record> {
         let r: Record = serde_json::from_str(&read(&self.path, 4 * 1024 * 1024)?)?;
         if !r.report.valid()
-            || r.before.is_empty()
-            || !r.before.keys().eq(r.after.keys())
+            || r.after.is_empty()
+            || r.before.len() + r.created.len() != r.after.len()
+            || r.before
+                .keys()
+                .any(|k| !r.after.contains_key(k) || r.created.contains_key(k))
+            || r.created.len() != r.report.coding.as_ref().map_or(0, |c| c.created.len())
+            || !r
+                .created
+                .keys()
+                .all(|k| r.after.get(k).is_some_and(|v| addition(&r.report, k, v)))
             || !r.before.iter().all(|(k, b)| {
                 supported(k, &r.report.language)
                     && coding::allows(&r.report, k, b, &r.after[k])
@@ -208,10 +244,11 @@ impl State {
         if r.report.receipt.as_ref() != Some(&token) {
             return Err("project directory or receipt changed".into());
         }
+        r.check_created(root)?;
         let count = r
             .after
             .keys()
-            .filter(|k| current[*k] == candidate[*k])
+            .filter(|k| current.get(*k) == candidate.get(*k))
             .count();
         println!("published files: {count}/{}", r.after.len());
         if let Some(f) = &r.flight {
@@ -233,11 +270,16 @@ impl State {
     }
     fn versions(r: &Record, current: &Files) -> Result<(Files, Files)> {
         let mut original = current.clone();
+        for name in r.created.keys() {
+            original.remove(name);
+        }
         original.extend(r.before.clone());
         let mut candidate = original.clone();
         candidate.extend(r.after.clone());
         if hashes(&original) != r.report.files
-            || current.len() != original.len()
+            || original.keys().any(|k| !current.contains_key(k))
+            || candidate.len() > MAX_FILES
+            || candidate.values().map(String::len).sum::<usize>() > TOTAL_LIMIT
             || current
                 .iter()
                 .any(|(k, v)| original.get(k) != Some(v) && candidate.get(k) != Some(v))
@@ -272,10 +314,25 @@ impl State {
                 next.insert(k.clone(), new.clone());
             }
         }
+        let mut created = BTreeMap::new();
+        for (k, text) in after.iter().filter(|(k, _)| !before.contains_key(*k)) {
+            if !addition(report, k, text) {
+                return Err("unauthorized new file".into());
+            }
+            created.insert(k.clone(), create::Creation::new(root, k)?);
+            next.insert(k.clone(), text.clone());
+        }
+        if created.len() != report.coding.as_ref().map_or(0, |c| c.created.len())
+            || after.len() > MAX_FILES
+            || after.values().map(String::len).sum::<usize>() > TOTAL_LIMIT
+        {
+            return Err("unbound creation or source budget".into());
+        }
         report.diff = git_diff(&prev, &next)?;
         report.phase = "proposed".into();
         let mut r = Record {
             flight: None,
+            created,
             nonce: uuid::Uuid::new_v4().to_string(),
             stage: "proposed".into(),
             report: report.clone(),
@@ -306,6 +363,7 @@ impl State {
             return Err("stale or unapproved operation".into());
         }
         let (original, candidate) = Self::versions(&r, &current)?;
+        r.check_created(root)?;
         if (!undo && !resume && current != original)
             || (r.stage == "applied" && current != candidate)
         {
@@ -332,19 +390,38 @@ impl State {
         eprintln!("rollback digest: {rollback_id}");
         let target = if undo { &original } else { &candidate };
         let mut expected = current.clone();
-        for path in r.before.keys().cloned().collect::<Vec<_>>() {
-            if current[&path] != target[&path] {
+        let mut order = r
+            .created
+            .keys()
+            .chain(r.before.keys())
+            .cloned()
+            .collect::<Vec<_>>();
+        if undo {
+            order.reverse();
+        }
+        for path in order {
+            if current.get(&path) != target.get(&path) {
                 if read_tree(root, lang)? != expected {
                     return Err("project changed during publication".into());
                 }
-                self.swap(root, &mut r, &path, &current[&path], &target[&path])?;
-                expected.insert(path.clone(), target[&path].clone());
+                r.check_created(root)?;
+                if r.created.contains_key(&path) {
+                    self.create_or_retract(root, &mut r, &path)?;
+                } else {
+                    self.swap(root, &mut r, &path, &current[&path], &target[&path])?;
+                }
+                if let Some(body) = target.get(&path) {
+                    expected.insert(path, body.clone());
+                } else {
+                    expected.remove(&path);
+                }
             }
         }
+        r.check_created(root)?;
         if read_tree(root, lang)? != *target {
             return Err("post-write version changed; inspect status".into());
         }
-        let verified = if undo && r.report.version == 3 {
+        let verified = if undo && r.report.compilation_blocked() {
             let (out, issues) = runner::compiler::inspect(target, lang)?;
             if issues.is_empty() || out.diagnostics != r.report.baseline.diagnostics {
                 return Err("restored bytes but original compiler diagnostics changed; keep rollback journal".into());
@@ -358,6 +435,7 @@ impl State {
         if read_tree(root, lang)? != *target {
             return Err("post-test version changed; inspect status".into());
         }
+        r.check_created(root)?;
         let mut report = r.report.clone();
         report.files = hashes(target);
         report.verified = Some(verified);
@@ -384,3 +462,12 @@ impl State {
 
 #[cfg(test)]
 mod tests;
+
+fn addition(r: &Report, path: &str, text: &str) -> bool {
+    r.version == 4
+        && !r.files.contains_key(path)
+        && r.coding.as_ref().is_some_and(|c| {
+            c.created.get(path) == Some(&digest(text))
+                && coding::create::valid_file(path, text, &r.language, c)
+        })
+}

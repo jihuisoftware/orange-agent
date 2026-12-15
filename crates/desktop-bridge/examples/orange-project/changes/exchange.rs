@@ -5,25 +5,25 @@ use super::*;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Flight {
-    name: String,
-    slot: [u8; 16],
-    reversing: bool,
-    previous: u64,
-    replacement: Option<u64>,
-    mode: u32,
-    prepared: bool,
+    pub(super) name: String,
+    pub(super) slot: [u8; 16],
+    pub(super) reversing: bool,
+    pub(super) previous: u64,
+    pub(super) replacement: Option<u64>,
+    pub(super) mode: u32,
+    pub(super) prepared: bool,
 }
 
 #[cfg(test)]
-fn checkpoint(point: &str) {
+pub(super) fn checkpoint(point: &str) {
     if env::var("OA_TEST_PROJECT_CRASH").as_deref() == Ok(point) {
         std::process::exit(71)
     }
 }
 #[cfg(not(test))]
-fn checkpoint(_: &str) {}
+pub(super) fn checkpoint(_: &str) {}
 
-fn source(root: &Path, name: &str) -> Result<fs::Metadata> {
+pub(super) fn source(root: &Path, name: &str) -> Result<fs::Metadata> {
     let path = root.join(name);
     let m = path.symlink_metadata()?;
     if path.canonicalize()? != path
@@ -43,6 +43,9 @@ impl Flight {
         root.join(format!(".orange-swap-{}", hex::encode(self.slot)))
     }
     pub(super) fn check(&self, root: &Path, r: &Record) -> Result<()> {
+        if let Some(c) = r.created.get(&self.name) {
+            return c.check(root, &self.name, r);
+        }
         let old = r.before.get(&self.name).ok_or("unknown journal source")?;
         let new = &r.after[&self.name];
         let (old, new) = if self.reversing {
@@ -122,6 +125,9 @@ impl State {
         let Some(f) = &r.flight else { return Ok(()) };
         f.check(root, r)?;
         let dir = f.dir(root);
+        let name = f.name.clone();
+        self.mark_cleanup(root, r, &name)?;
+        r.check_created(root)?;
         if dir.try_exists()? {
             match fs::remove_file(dir.join("piece")) {
                 Ok(()) => File::open(&dir)?.sync_all()?,
@@ -131,6 +137,10 @@ impl State {
             fs::remove_dir(dir)?;
             File::open(root)?.sync_all()?;
         }
+        if r.created.contains_key(&name) {
+            checkpoint("create-retired");
+        }
+        Self::settle_created(root, r, &name)?;
         r.flight = None;
         save(&self.path, r)
     }

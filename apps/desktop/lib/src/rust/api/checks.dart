@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<CheckReport> checkWorkspaceCases({
   required String handle,
@@ -142,13 +142,33 @@ class CheckSelection {
           cases == other.cases;
 }
 
+class CreatedModule {
+  final String path;
+  final String sha256;
+
+  const CreatedModule({required this.path, required this.sha256});
+
+  @override
+  int get hashCode => path.hashCode ^ sha256.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreatedModule &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          sha256 == other.sha256;
+}
+
 class ProjectCodingView {
+  final List<CreatedModule> created;
   final String goal;
   final String modelSha256;
   final String suiteSha256;
   final List<ProjectTrialView> steps;
 
   const ProjectCodingView({
+    required this.created,
     required this.goal,
     required this.modelSha256,
     required this.suiteSha256,
@@ -157,6 +177,7 @@ class ProjectCodingView {
 
   @override
   int get hashCode =>
+      created.hashCode ^
       goal.hashCode ^
       modelSha256.hashCode ^
       suiteSha256.hashCode ^
@@ -167,6 +188,7 @@ class ProjectCodingView {
       identical(this, other) ||
       other is ProjectCodingView &&
           runtimeType == other.runtimeType &&
+          created == other.created &&
           goal == other.goal &&
           modelSha256 == other.modelSha256 &&
           suiteSha256 == other.suiteSha256 &&

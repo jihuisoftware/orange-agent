@@ -259,6 +259,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CreatedModule dco_decode_created_module(dynamic raw);
+
+  @protected
   CreationAccessView dco_decode_creation_access_view(dynamic raw);
 
   @protected
@@ -428,6 +431,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CheckoutRecord> dco_decode_list_checkout_record(dynamic raw);
+
+  @protected
+  List<CreatedModule> dco_decode_list_created_module(dynamic raw);
 
   @protected
   List<CreationAccessView> dco_decode_list_creation_access_view(dynamic raw);
@@ -1412,6 +1418,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CreatedModule sse_decode_created_module(SseDeserializer deserializer);
+
+  @protected
   CreationAccessView sse_decode_creation_access_view(
     SseDeserializer deserializer,
   );
@@ -1611,6 +1620,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<CheckoutRecord> sse_decode_list_checkout_record(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<CreatedModule> sse_decode_list_created_module(
     SseDeserializer deserializer,
   );
 
@@ -2846,6 +2860,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_created_module(CreatedModule self, SseSerializer serializer);
+
+  @protected
   void sse_encode_creation_access_view(
     CreationAccessView self,
     SseSerializer serializer,
@@ -3121,6 +3138,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_checkout_record(
     List<CheckoutRecord> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_created_module(
+    List<CreatedModule> self,
     SseSerializer serializer,
   );
 

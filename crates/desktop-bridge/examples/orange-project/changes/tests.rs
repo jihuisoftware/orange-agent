@@ -248,3 +248,164 @@ fn workspace_interruption_binds_the_other_package_and_lock() -> Result<()> {
     println!("PASS workspace interrupted twice, drift refused and both packages restored");
     Ok(())
 }
+
+fn prepared_creation() -> Result<(tempfile::TempDir, String, Files)> {
+    let dir = tempfile::Builder::new()
+        .prefix("oa-publication-")
+        .tempdir_in("/private/tmp")?;
+    let root = dir.path();
+    let mut before=Files::from([
+      ("Cargo.toml".into(),"[package]\nname='tools'\nversion='0.1.0'\nedition='2024'\n".into()),
+      ("Cargo.lock".into(),"version=4\n[[package]]\nname='tools'\nversion='0.1.0'\n".into()),
+      ("src/lib.rs".into(),"pub fn prior(x:i32)->i32 {x-1}\n".into()),
+      ("tests/jobs.rs".into(),"#[test] fn all(){ assert_eq!(tools::alpha::triple(4),12); assert_eq!(tools::beta::twice(5),10); assert_eq!(tools::prior(3),4); }\n".into()),
+    ]);
+    materialize(root, &before)?;
+    let mut next = before.clone();
+    next.insert(
+        "src/alpha.rs".into(),
+        "pub fn triple(x:i32)->i32 {x*3}\n".into(),
+    );
+    next.insert(
+        "src/beta.rs".into(),
+        "pub fn twice(x:i32)->i32 {x*2}\n".into(),
+    );
+    next.insert(
+        "src/lib.rs".into(),
+        "pub fn prior(x:i32)->i32 {x+1}\npub mod alpha;\npub mod beta;\n".into(),
+    );
+    let (baseline, faults) = runner::compiler::inspect(&before, "rust")?;
+    assert!(!faults.is_empty());
+    let verified = runner::verify(&next, "rust")?;
+    assert!(verified.success());
+    let created = ["src/alpha.rs", "src/beta.rs"]
+        .into_iter()
+        .map(|p| (p.to_string(), digest(&next[p])))
+        .collect();
+    let steps = [
+        ("src/alpha.rs", "triple", "create", "generated"),
+        ("src/beta.rs", "twice", "create", "compiled"),
+        ("src/lib.rs", "prior", "model", "verified"),
+    ]
+    .into_iter()
+    .map(|(path, symbol, method, state)| Trial {
+        method: method.into(),
+        path: path.into(),
+        symbol: symbol.into(),
+        state: state.into(),
+        passed: if state == "verified" { Some(1) } else { None },
+    })
+    .collect();
+    let trace = Coding {
+        goal: "new source test".into(),
+        model_sha256: digest("testing"),
+        suite_sha256: coding::suite(&verified)?,
+        steps,
+        created,
+    };
+    let mut report = Report {
+        version: 4,
+        language: "rust".into(),
+        phase: "checked".into(),
+        files: hashes(&before),
+        baseline,
+        verified: Some(verified),
+        attempts: 3,
+        diff: String::new(),
+        receipt: None,
+        coding: Some(trace),
+    };
+    state(root).propose(root, &before, &next, &mut report)?;
+    assert!(report.valid());
+    let mut altered = report.clone();
+    altered.diff = altered.diff.replace("x*3", "x*9");
+    assert!(!altered.valid());
+    let mut hidden = report.clone();
+    hidden
+        .files
+        .insert("src/alpha.rs".into(), digest(&next["src/alpha.rs"]));
+    assert!(!hidden.valid());
+    Ok((
+        dir,
+        report.receipt.ok_or("proposal missing")?,
+        std::mem::take(&mut before),
+    ))
+}
+
+#[test]
+fn create_recovery() -> Result<()> {
+    for point in [
+        "create-intent",
+        "create-partial",
+        "create-prepared",
+        "create-moved",
+        "create-synced",
+        "create-cleanup",
+        "create-retired",
+        "create-between",
+    ] {
+        let (dir, id, before) = prepared_creation()?;
+        let root = dir.path();
+        let s = state(root);
+        crash(root, "apply", &id, point)?;
+        s.status(root)?;
+        let record = s.load()?;
+        let undo = record.id(root, true)?;
+        let resume = record.resume_id(root, &read_tree(root, "rust")?)?;
+        assert!(s.publish(root, "rust", &id, Action::Apply).is_err());
+        let after = s.publish(root, "rust", &resume, Action::Resume)?;
+        assert_eq!(after.phase, "applied");
+        assert!(after.valid());
+        assert!(root.join("src/alpha.rs").is_file() && root.join("src/beta.rs").is_file());
+        assert!(s.publish(root, "rust", &resume, Action::Resume).is_err());
+        if point != "create-partial" {
+            crash(root, "rollback", &undo, point)?;
+            s.status(root)?;
+            assert!(s.publish(root, "rust", &resume, Action::Resume).is_err());
+        }
+        let report = s.publish(root, "rust", &undo, Action::Rollback)?;
+        assert!(report.valid());
+        assert_eq!(read_tree(root, "rust")?, before);
+        assert!(!s.path.exists());
+        assert!(
+            !fs::read_dir(root)?
+                .flatten()
+                .any(|p| p.file_name().to_string_lossy().starts_with(".orange-swap-"))
+        );
+        println!("CREATE_RECOVERY {point} restored=true");
+    }
+    Ok(())
+}
+#[test]
+fn refuse_collisions_before_publish_and_same_bytes_afterwards() -> Result<()> {
+    let (dir, id, before) = prepared_creation()?;
+    let root = dir.path();
+    let s = state(root);
+    let file = root.join("src/alpha.rs");
+    let exact = s.load()?.after["src/alpha.rs"].clone();
+    fs::write(&file, &exact)?;
+    assert!(s.publish(root, "rust", &id, Action::Apply).is_err());
+    assert_eq!(fs::read_to_string(&file)?, exact);
+    fs::remove_file(&file)?;
+    std::os::unix::fs::symlink("../Cargo.toml", &file)?;
+    assert!(s.publish(root, "rust", &id, Action::Apply).is_err());
+    fs::remove_file(&file)?;
+    fs::rename(root.join("src"), root.join("old_src"))?;
+    fs::create_dir(root.join("src"))?;
+    fs::write(root.join("src/lib.rs"), &before["src/lib.rs"])?;
+    assert!(s.publish(root, "rust", &id, Action::Apply).is_err());
+    fs::rename(root.join("src"), root.join("replacement"))?;
+    fs::rename(root.join("old_src"), root.join("src"))?;
+    let applied = s.publish(root, "rust", &id, Action::Apply)?;
+    let undo = applied.receipt.ok_or("no undo")?;
+    fs::rename(&file, root.join("held"))?;
+    fs::write(&file, &exact)?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600))?;
+    let now = read_tree(root, "rust")?;
+    assert!(s.publish(root, "rust", &undo, Action::Rollback).is_err());
+    assert_eq!(read_tree(root, "rust")?, now);
+    fs::rename(root.join("held"), &file)?;
+    s.publish(root, "rust", &undo, Action::Rollback)?;
+    assert_eq!(read_tree(root, "rust")?, before);
+    Ok(())
+}

@@ -176,7 +176,7 @@ fn dart_body(text: &str, symbol: &str) -> Option<String> {
     }
     Some(format!(" {expr}"))
 }
-fn dart_name(sig: &str) -> Option<&str> {
+pub(super) fn dart_name(sig: &str) -> Option<&str> {
     let (head, args) = sig.trim().split_once('(')?;
     if !args.ends_with(')') || args.contains('(') || head.contains(['=', ';', '{', '}']) {
         return None;
@@ -273,7 +273,7 @@ pub(super) fn body_changes_only(
     old[i..] == new[j..]
 }
 
-fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec<Target>) {
+pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec<Target>) {
     let mut add = |symbol: String, start: usize, body: Range<usize>, end: usize| {
         if symbol.len() > 128 || end - start > 1900 || symbol == "main" {
             return;
@@ -351,12 +351,7 @@ fn mentions(line: &str, name: &str) -> bool {
     line.split(|c: char| !c.is_alphanumeric() && c != '_')
         .any(|t| t == name)
 }
-pub(super) fn plan(
-    files: &Files,
-    lang: &str,
-    goal: &str,
-    outcome: &Outcome,
-) -> Result<Vec<Target>> {
+pub(super) fn all(files: &Files, lang: &str, goal: &str, outcome: &Outcome) -> Result<Vec<Target>> {
     let mut targets = Vec::new();
     let modules = if lang == "rust" {
         production(files)
@@ -431,6 +426,15 @@ pub(super) fn plan(
             900,
         );
     }
+    Ok(targets)
+}
+pub(super) fn plan(
+    files: &Files,
+    lang: &str,
+    goal: &str,
+    outcome: &Outcome,
+) -> Result<Vec<Target>> {
+    let mut targets = all(files, lang, goal, outcome)?;
     let direct: Vec<_> = targets
         .iter()
         .filter(|t| t.rank >= 100)

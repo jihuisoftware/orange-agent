@@ -32,12 +32,15 @@ if [[ "$#" -gt 0 ]]; then exec "$here/orange-project" "$@"; fi
 echo "只使用你信任的本机项目。测试会在临时副本运行。"
 echo "1  Rust 示例     2  Dart 示例     3  选择其他文件夹"
 echo "4  Rust 标签处理     5  Dart 标签处理     6  Rust 多包与锁定依赖"
+echo "7  Rust 创建模块和修复旧函数     8  Dart 创建文件和修复旧函数"
 read -r -p "项目编号  " n
 case "$n" in
   1) root="$here/examples/rust";;
   2) root="$here/examples/dart";;
   4) root="$here/coding/rust";;
   5) root="$here/coding/dart";;
+  7) root="$here/create/rust";;
+  8) root="$here/create/dart";;
   6) root="$here/workspace"; export ORANGE_CRATE_DIR="$here/archives";;
   3) root=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选择 Cargo 工作区根目录、Rust 库或 Dart 包")');;
   *) exit 1;;
@@ -46,6 +49,7 @@ echo "1  仅测试     2  生成修复预览     3  查看上次差异及摘要"
 echo "4  批准写入   5  回滚上次修改     6  清除本机回滚记录"
 echo "7  本机模型编程 · 从需求和失败测试生成修改预览"
 echo "8  写入中断后继续（需使用新的 resume 摘要）"
+echo "9  新建源码文件 · 指定目标与函数接口，先验证再批准"
 read -r -p "操作编号  " action
 case "$action" in
   1) op=check;;
@@ -55,6 +59,7 @@ case "$action" in
   5) op=rollback;;
   6) op=retire;;
   7) op=code;;
+  9) op=create;;
   8) op=resume;;
   *) exit 1;;
 esac
@@ -78,7 +83,7 @@ if [[ "$op" != retire ]]; then
   if [[ "$answer" = y ]]; then export ORANGE_EXPORT_REPORT=1; else unset ORANGE_EXPORT_REPORT; fi
 fi
 case "$op" in
-  code)
+  code|create)
     echo "本机 Qwen Coder 0.5B 将读取需求、函数和测试片段，在隔离副本运行生成的代码。源文件写入需另行批准。"
     if [[ ! -f "$ORANGE_CODER_GGUF" ]]; then
       ORANGE_CODER_GGUF=$(/usr/bin/osascript -e 'POSIX path of (choose file with prompt "选择 Qwen2.5 Coder 0.5B Instruct Q4_K_M 模型文件")')
@@ -87,6 +92,33 @@ case "$op" in
     if [[ "$n" = 4 || "$n" = 5 || "$n" = 6 ]]; then
       echo "示例需求可使用下面的英文，或自行输入需求。"
       echo "Normalize labels by trimming whitespace and converting to lowercase. A label needs review if and only if it is empty after trimming."
+    fi
+    if [[ "$op" = create ]]; then
+      if [[ "$n" = 7 || "$n" = 8 ]]; then
+        if [[ "$n" = 7 ]]; then
+          goal='normalize must trim surrounding whitespace and lowercase the input. word_count counts words with split_whitespace().'
+          declaration='src/labels.rs | pub fn normalize(s: &str) -> String;'
+        else
+          goal='normalize must trim whitespace and convert to lowercase. twice returns n multiplied by two.'
+          declaration='lib/labels.dart | String normalize(String s);'
+        fi
+        printf '%s\n%s\n' "$goal" "$declaration"
+        read -r -p "用以上需求和接口生成提案？输入 y 同意  " use
+        [[ "$use" = y ]] || exit 1
+        printf '%s\n%s\n' "$goal" "$declaration" | "$here/orange-project" create "$root"
+        exit $?
+      fi
+      read -r -p "单行需求，回车取消  " goal
+      [[ -n "$goal" ]] || exit 1
+      echo "每行输入 相对路径 | 函数签名，空行结束。示例  src/labels.rs | pub fn normalize(s: &str) -> String;"
+      entries=()
+      while IFS= read -r declaration && [[ -n "$declaration" ]]; do
+        entries+=("$declaration")
+        [[ "${#entries[@]}" -le 8 ]] || exit 1
+      done
+      [[ "${#entries[@]}" -gt 0 ]] || exit 1
+      printf '%s\n' "$goal" "${entries[@]}" | "$here/orange-project" create "$root"
+      exit $?
     fi
     read -r -p "单行需求，回车取消  " goal
     [[ -n "$goal" ]] || exit 1

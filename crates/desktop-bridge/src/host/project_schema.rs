@@ -70,6 +70,8 @@ pub struct Report {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Coding {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub created: BTreeMap<String, String>,
     pub goal: String,
     pub model_sha256: String,
     pub suite_sha256: String,
@@ -88,9 +90,127 @@ pub fn safe_text(s: &str) -> bool {
     !s.chars()
         .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
+/// Only conventional production modules, never manifests, harnesses or executables.
+pub fn module_path<'a>(path: &'a str, lang: &str) -> Option<(&'a str, &'a str)> {
+    if !supported(path, lang) {
+        return None;
+    }
+    let (prefix, name) = match lang {
+        "rust" => {
+            let rel = cargo_layout::relative(path)?;
+            let name = rel.strip_prefix("src/")?.strip_suffix(".rs")?;
+            if matches!(
+                name,
+                "lib" | "main" | "mod" | "build" | "test" | "tests" | "bin"
+            ) {
+                return None;
+            }
+            (path.strip_suffix(rel)?, name)
+        }
+        "dart" => {
+            let rel = path.strip_prefix("lib/")?.strip_suffix(".dart")?;
+            let name = rel.rsplit('/').next()?;
+            if matches!(name, "main" | "test") || name.ends_with("_test") {
+                return None;
+            }
+            ("", name)
+        }
+        _ => return None,
+    };
+    (name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_'))
+    .then_some((prefix, name))
+}
+
 impl Report {
+    pub fn compilation_blocked(&self) -> bool {
+        self.version == 3
+            || (self.version == 4 && self.baseline.passed == 0 && self.baseline.failed == 0)
+    }
+    fn additions_valid(&self, c: &Coding) -> bool {
+        if self.version != 4 {
+            return c.created.is_empty();
+        }
+        if !(1..=4).contains(&c.created.len())
+            || self.phase == "unresolved"
+            || self.files.len()
+                + if self.phase == "applied" {
+                    0
+                } else {
+                    c.created.len()
+                }
+                > MAX_FILES
+            || self.diff.matches("--- /dev/null\n").count() != c.created.len()
+            || self.diff.contains("+++ /dev/null\n")
+        {
+            return false;
+        }
+        if !self.compilation_blocked()
+            && self
+                .verified
+                .as_ref()
+                .is_none_or(|v| v.passed.saturating_add(v.failed) != self.required_passes())
+        {
+            return false;
+        }
+        for (name, hash) in &c.created {
+            let Some((prefix, _)) = module_path(name, &self.language) else {
+                return false;
+            };
+            if (self.language == "rust" && !self.files.contains_key(&format!("{prefix}src/lib.rs")))
+                || (if self.phase == "applied" {
+                    self.files.get(name) != Some(hash)
+                } else {
+                    self.files.contains_key(name)
+                })
+                || !c.steps.iter().any(|t| {
+                    t.path == *name
+                        && t.method == "create"
+                        && matches!(t.state.as_str(), "generated" | "verified" | "compiled")
+                })
+            {
+                return false;
+            }
+            let marker = format!("--- /dev/null\n+++ b/new/{name}\n");
+            let Some((_, tail)) = self.diff.split_once(&marker) else {
+                return false;
+            };
+            let Some((hunk, lines)) = tail.split_once('\n') else {
+                return false;
+            };
+            let mut content = String::new();
+            let mut count = 0;
+            for line in lines.split_inclusive('\n') {
+                if line.starts_with("diff --git ") {
+                    break;
+                }
+                let Some(rest) = line.strip_prefix('+') else {
+                    return false;
+                };
+                content.push_str(rest);
+                count += 1;
+            }
+            let n = if count == 1 {
+                "1".into()
+            } else {
+                format!("1,{count}")
+            };
+            if count == 0
+                || hunk != format!("@@ -0,0 +{n} @@")
+                || !content.ends_with('\n')
+                || digest(content) != *hash
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn required_passes(&self) -> u32 {
-        if self.version == 3 {
+        if self.compilation_blocked() {
             return self
                 .coding
                 .as_ref()
@@ -115,7 +235,7 @@ impl Report {
                 && (r.cases.is_empty() || r.cases.len() == (r.passed + r.failed) as usize)
         };
         let blocked = |o: &Outcome| {
-            self.version == 3
+            self.compilation_blocked()
                 && self.language == "rust"
                 && o.passed == 0
                 && o.failed == 0
@@ -127,8 +247,9 @@ impl Report {
         let schema = match (self.version, &self.coding) {
             (1, None) => true,
             (3, None) => self.phase == "checked" && self.attempts == 0,
-            (2 | 3, Some(c)) => {
-                !c.goal.trim().is_empty()
+            (2..=4, Some(c)) => {
+                self.additions_valid(c)
+                    && !c.goal.trim().is_empty()
                     && c.goal.len() <= 800
                     && safe_text(&c.goal)
                     && hash(&c.model_sha256)
@@ -140,15 +261,24 @@ impl Report {
                     && c.steps.len() <= 12
                     && c.steps.iter().all(|t| {
                         (matches!(t.method.as_str(), "model" | "test_literal")
-                            || (self.version == 3 && t.method == "rustc"))
-                            && self.files.contains_key(&t.path)
+                            || (self.version == 4
+                                && self.language == "dart"
+                                && t.method == "operator")
+                            || (self.compilation_blocked() && t.method == "rustc")
+                            || (self.version == 4
+                                && t.method == "create"
+                                && c.created.contains_key(&t.path)))
+                            && (self.files.contains_key(&t.path) || c.created.contains_key(&t.path))
                             && (cargo_layout::source(&t.path)
                                 || (self.language == "dart" && t.path.starts_with("lib/")))
                             && !t.symbol.is_empty()
                             && t.symbol.len() <= 128
                             && safe_text(&t.symbol)
-                            && ((self.version == 3
-                                && matches!(t.state.as_str(), "compile_progress" | "compiled"))
+                            && ((self.version == 4
+                                && t.method == "create"
+                                && t.state == "generated")
+                                || (self.compilation_blocked()
+                                    && matches!(t.state.as_str(), "compile_progress" | "compiled"))
                                 || matches!(
                                     t.state.as_str(),
                                     "rejected"
@@ -183,16 +313,16 @@ impl Report {
                 .all(|(name, h)| supported(name, &self.language) && hash(h))
             && self.attempts <= 24
             && self.diff.len() <= 32768
-            && if self.version == 3 {
+            && if self.compilation_blocked() {
                 blocked(&self.baseline)
             } else {
                 result(&self.baseline)
             }
             && self.verified.as_ref().is_none_or(|v| {
-                if self.version == 3 && self.phase == "reverted" {
+                if self.compilation_blocked() && self.phase == "reverted" {
                     return blocked(v) && v.diagnostics == self.baseline.diagnostics;
                 }
-                result(v) && (self.version != 3 || v.passed == self.required_passes())
+                result(v) && (!self.compilation_blocked() || v.passed == self.required_passes())
             })
             && self.receipt.as_deref().is_none_or(hash)
             && match self.phase.as_str() {

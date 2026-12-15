@@ -106,7 +106,13 @@ pub struct ProjectReportView {
     pub diff: String,
 }
 #[derive(Debug, Clone)]
+pub struct CreatedModule {
+    pub path: String,
+    pub sha256: String,
+}
+#[derive(Debug, Clone)]
 pub struct ProjectCodingView {
+    pub created: Vec<CreatedModule>,
     pub goal: String,
     pub model_sha256: String,
     pub suite_sha256: String,

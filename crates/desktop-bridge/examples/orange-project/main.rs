@@ -276,7 +276,7 @@ fn execute() -> Result<bool> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [action, dir, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: orange-project check|plan|code|apply|resume|rollback|status|retire PROJECT [DIGEST]"
+            "usage: orange-project check|plan|code|create|apply|resume|rollback|status|retire PROJECT [DIGEST]"
                 .into(),
         );
     };
@@ -299,8 +299,13 @@ fn execute() -> Result<bool> {
         ("apply", [id]) => state.publish(&root, lang, id, changes::Action::Apply)?,
         ("resume", [id]) => state.publish(&root, lang, id, changes::Action::Resume)?,
         ("rollback", [id]) => state.publish(&root, lang, id, changes::Action::Rollback)?,
-        ("check" | "plan" | "code", []) => {
-            let goal = if action == "code" {
+        ("check" | "plan" | "code" | "create", []) => {
+            let mut request = coding::create::Request::new();
+            let goal = if action == "create" {
+                let (input, req) = coding::create::input()?;
+                request = req;
+                Some(input)
+            } else if action == "code" {
                 Some(coding::read_goal()?)
             } else {
                 None
@@ -326,16 +331,35 @@ fn execute() -> Result<bool> {
                         "provide failing acceptance tests for the requested change first".into(),
                     );
                 }
-                let (candidate, trace, verified) =
-                    coding::solve(&root, &initial, lang, &report.baseline, goal, issues)?;
-                report.version = if blocked { 3 } else { 2 };
-                report.attempts = trace.steps.len() as u32;
-                report.coding = Some(trace);
-                if let Some(v) = verified {
-                    report.verified = Some(v);
+                if request.is_empty() && lang == "rust" && blocked {
+                    request = coding::create::inferred(&initial, &issues);
+                }
+                if !request.is_empty() {
+                    let (candidate, trace, out) = coding::create::solve(
+                        &root,
+                        &initial,
+                        lang,
+                        &report.baseline,
+                        goal,
+                        request,
+                    )?;
+                    report.version = 4;
+                    report.attempts = trace.steps.len() as u32;
+                    report.coding = Some(trace);
+                    report.verified = Some(out);
                     state.propose(&root, &initial, &candidate, &mut report)?;
                 } else {
-                    report.phase = "unresolved".into();
+                    let (candidate, trace, verified) =
+                        coding::solve(&root, &initial, lang, &report.baseline, goal, issues)?;
+                    report.version = if blocked { 3 } else { 2 };
+                    report.attempts = trace.steps.len() as u32;
+                    report.coding = Some(trace);
+                    if let Some(v) = verified {
+                        report.verified = Some(v);
+                        state.propose(&root, &initial, &candidate, &mut report)?;
+                    } else {
+                        report.phase = "unresolved".into();
+                    }
                 }
             } else if action == "plan" && blocked {
                 return Err(format!(
@@ -368,7 +392,7 @@ fn execute() -> Result<bool> {
         report.baseline.failed,
         report.attempts
     );
-    if report.version == 3 {
+    if report.compilation_blocked() {
         println!("baseline compilation blocked; no tests ran");
     }
     coding::describe(&report);
@@ -377,7 +401,7 @@ fn execute() -> Result<bool> {
         println!("{}", report.diff);
     }
     if let Some(after) = &report.verified {
-        if report.version == 3 && report.phase == "reverted" {
+        if report.compilation_blocked() && report.phase == "reverted" {
             println!("rollback restored the original compilation error");
         } else {
             println!("recheck passed={} failed={}", after.passed, after.failed);

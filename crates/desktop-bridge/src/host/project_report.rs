@@ -2,7 +2,7 @@
 //! File hashes establish freshness, not the provenance of external test results.
 use super::{BridgeError, failure, project_schema::*, selected_workspace_grant};
 use crate::api::{
-    checks::{ProjectCodingView, ProjectReportView, ProjectTrialView},
+    checks::{CreatedModule, ProjectCodingView, ProjectReportView, ProjectTrialView},
     host::HostWorkspaceRef,
 };
 use orange_agent_runtime::workspace::{WorkspaceGrant, WorkspaceRequest, WorkspaceResult};
@@ -178,6 +178,22 @@ async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
     if !expected.iter().eq(r.files.keys()) {
         return Err(changed());
     }
+    if let Some(c) = &r.coding
+        && r.phase != "applied"
+    {
+        for name in c.created.keys() {
+            let (parent, leaf) = name.rsplit_once('/').ok_or_else(changed)?;
+            let dir = listing(g, parent).await?;
+            if dir.omitted_unsupported
+                || dir
+                    .entries
+                    .iter()
+                    .any(|v| v.name.eq_ignore_ascii_case(leaf))
+            {
+                return Err(changed());
+            }
+        }
+    }
     let mut remaining = TOTAL_LIMIT;
     let mut contents = std::collections::BTreeMap::new();
     for (name, hash) in &r.files {
@@ -215,6 +231,11 @@ pub(crate) async fn inspect(handle: String, scope: HostWorkspaceRef) -> Result<P
             }
             Ok(ProjectReportView {
                 coding: r.coding.map(|c| ProjectCodingView {
+                    created: c
+                        .created
+                        .into_iter()
+                        .map(|(path, sha256)| CreatedModule { path, sha256 })
+                        .collect(),
                     goal: c.goal,
                     model_sha256: c.model_sha256,
                     suite_sha256: c.suite_sha256,

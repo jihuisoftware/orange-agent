@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod compile;
+pub(crate) mod create;
 mod literals;
 pub(crate) mod targets;
 const MODEL: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
@@ -18,7 +19,18 @@ pub fn allows(report: &Report, path: &str, old: &str, new: &str) -> bool {
     let Some(c) = &report.coding else {
         return is_editable(path, old);
     };
-    targets::body_changes_only(path, old, new, &report.language, |s| {
+    let base = if report.version == 4 && report.language == "rust" {
+        let Ok(registered) = create::register(path, old, c.created.keys().cloned()) else {
+            return false;
+        };
+        if registered == new && registered != old {
+            return true;
+        }
+        registered
+    } else {
+        old.to_string()
+    };
+    targets::body_changes_only(path, &base, new, &report.language, |s| {
         c.steps.iter().any(|t| {
             t.path == path
                 && t.symbol == s
@@ -48,6 +60,9 @@ pub fn describe(r: &Report) {
             "goal: {}\nmodel: {}\ntest inventory: {}",
             c.goal, c.model_sha256, c.suite_sha256
         );
+        for (path, sha) in &c.created {
+            println!("create {path}  sha256={sha}");
+        }
         for t in &c.steps {
             println!(
                 "{} {} {}::{}  passed={:?}",
@@ -229,6 +244,7 @@ pub fn solve(
     issues: Vec<runner::compiler::Issue>,
 ) -> Result<Solution> {
     let trace = Coding {
+        created: BTreeMap::new(),
         goal,
         model_sha256: MODEL.into(),
         suite_sha256: if issues.is_empty() {
@@ -312,6 +328,30 @@ fn search_with(
             }
         }
 
+        if lang == "dart"
+            && trace.steps.iter().any(|s| s.method == "create")
+            && let Some(previous) = &candidate
+            && seen.contains(&hashes(previous))
+        {
+            let mut defs = vec![];
+            targets::index_source(&t.path, &previous[&t.path], lang, &mut defs);
+            if let Some(d) = defs
+                .iter()
+                .find(|item| item.body.start == t.body.start && item.symbol == t.symbol)
+            {
+                let expr = &previous[&t.path][d.body.clone()];
+                for alternative in create::arithmetic(expr) {
+                    if let Some(next) = t.replace(&files, &alternative, lang)
+                        && !seen.contains(&hashes(&next))
+                    {
+                        candidate = Some(next);
+                        method = "operator";
+                        raw = alternative;
+                        break;
+                    }
+                }
+            }
+        }
         let mut step = Trial {
             path: t.path.clone(),
             method: method.into(),

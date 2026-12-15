@@ -81,7 +81,7 @@ def payload(rev,node,program):
     def blob(path):return git('show',rev+':'+path)
     files={'orange-project':program,'Orange-Project.command':blob('scripts/Orange-Project.command'),
            'README.md':blob('docs/project-agent.md'),'Cargo.lock':blob('distribution/project-runner/Cargo.lock')}
-    for src,dest in [('examples/project-workspace','workspace'),('examples/project-coding','coding'),('examples/project-checks','examples')]:
+    for src,dest in [('examples/project-workspace','workspace'),('examples/project-create','create'),('examples/project-coding','coding'),('examples/project-checks','examples')]:
         for name in git('ls-tree','-r','--name-only',rev,'--',src).decode().splitlines():
             files[dest+name[len(src):]]=blob(name)
     example=tomllib.loads(files['workspace/Cargo.lock'].decode())
