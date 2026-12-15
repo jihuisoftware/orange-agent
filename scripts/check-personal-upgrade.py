@@ -21,6 +21,7 @@ from model_bundle import digest, verify_embedded
 LOCK_SHA256 = "b83afd380fcc06ea5f0617e89b237f7fd1325bbc57daacfd4f692196ae743748"
 # The spawned interruption probe reads the same argv as its parent.
 PAIRS = {
+    "--v10-data": ("personal-v10-rehearsal.lock.json", 10, "5ee4726b0e3f787461112acc1663d81ca9c240f019864a6a8675e6c5226ea35f"),
     "--offline-data": ("offline-rehearsal.lock.json", 6, "7e4f261c1167dbb55ab42a140673f5193998b0f1a343f2d0abc7aff00f4370a3"),
     "--v02-data": ("personal-v02-rehearsal.lock.json", 7, "6e3c069f1db4c7ade8cf99460f120658c0bc4dd4afea4d53bd0454b8f59c2370"),
     "--v03-data": ("personal-v03-rehearsal.lock.json", 8, "748a0fb0160c967394c2c4d93ec67b3186f2a2ebcfda4a87f85a5b7160982469"),
