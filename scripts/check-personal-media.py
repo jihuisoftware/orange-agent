@@ -136,7 +136,10 @@ def exercise(ctx,fixture,sql,old):
                      ('image/png',fixtures['image/png']+b'bad'),('audio/wav',fixtures['audio/wav'][:-1]),
                      ('text/plain',b'\xff'),('text/plain',b'abc\0d')]:
         assert send(uid,kind,raw)[0]==422,kind
-    assert send(uid,'text/plain',b'X'*65537)[0]==413
+    for _ in range(5):
+        status,_,_=send(uid,'text/plain',b'X'*65537)
+        assert status==413, ('oversize UTF-8',status)
+    print('PASS five consecutive oversized TXT submissions rejected with HTTP 413',flush=True)
     for key,bad,status in [('X-Orange-Media-Consent','skip',422),('X-Orange-User',number(),403),
         ('X-Orange-Owner',number(),403),('Idempotency-Key',number(),422),('X-Orange-Sha256','0'*64,422)]:
         assert send(uid,'text/plain',b'test',{key:bad})[0]==status,key
@@ -144,6 +147,8 @@ def exercise(ctx,fixture,sql,old):
     print("PASS unsupported media, corrupt containers, oversize text, identity, digest and consent before effects",flush=True)
     stored=[]
     for kind,raw in fixtures.items():
+        if kind=='text/plain':
+            raw=raw.ljust(65536,b'X')
         uid=number()
         code,_,body=send(uid,kind,raw)
         assert code==200,(kind,code)

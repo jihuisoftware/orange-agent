@@ -75,6 +75,13 @@ def settings(tls, upstream):
         "RewriteCond %{REQUEST_METHOD} !^(?:GET|PUT)$","RewriteRule ^ - [R=405,L]",
         "RewriteCond %{REQUEST_URI} ^/api/v1/automation/media/uploads/[a-f0-9-]{36}/[a-f0-9-]{36}$",
         "RewriteCond %{REQUEST_METHOD} !^(?:GET|DELETE)$","RewriteRule ^ - [R=405,L]",
+        # Reject oversized TXT before proxying. A 413 from the upstream while
+        # Apache is still forwarding a body can otherwise become a 502.
+        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/media/uploads/[a-f0-9-]{36}$",
+        "RewriteCond %{REQUEST_METHOD} ^PUT$",
+        "RewriteCond %{HTTP:Content-Type} ^text/plain$",
+        "RewriteCond %{HTTP:Content-Length} -gt65536",
+        "RewriteRule ^ - [R=413,L]",
         '<LocationMatch "^/api/v1/automation/media/uploads/[a-f0-9-]{36}$">',"LimitRequestBody 16777216","</LocationMatch>",
         "RequestHeader unset Proxy","RequestHeader unset Forwarded","RequestHeader unset X-Forwarded-Host",
         "RequestHeader unset X-Forwarded-For","RequestHeader unset X-Forwarded-Proto",
