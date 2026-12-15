@@ -148,6 +148,7 @@ class OwnedReview {
   final String modelSha256;
   final String expiresUnix;
   final String? question;
+  final int? outputLimit;
 
   const OwnedReview({
     required this.reviewId,
@@ -159,6 +160,7 @@ class OwnedReview {
     required this.modelSha256,
     required this.expiresUnix,
     this.question,
+    this.outputLimit,
   });
 
   @override
@@ -171,7 +173,8 @@ class OwnedReview {
       backend.hashCode ^
       modelSha256.hashCode ^
       expiresUnix.hashCode ^
-      question.hashCode;
+      question.hashCode ^
+      outputLimit.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -186,7 +189,8 @@ class OwnedReview {
           backend == other.backend &&
           modelSha256 == other.modelSha256 &&
           expiresUnix == other.expiresUnix &&
-          question == other.question;
+          question == other.question &&
+          outputLimit == other.outputLimit;
 }
 
 class OwnedTask {

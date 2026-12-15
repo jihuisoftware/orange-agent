@@ -7,6 +7,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/owned_node_panel.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart' as node;
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
@@ -119,10 +121,79 @@ void main() {
       await click('确认');
       expect(find.textContaining(token), findsNothing);
       expect(find.text('查询原任务'), findsNothing);
+      final api = ChatGateway(session.handle);
+      final verified = await t.runAsync(() async {
+        final peer = (await api.devices()).single;
+        final route = (await api.routes()).single;
+        expect(route.location, 'paired');
+        expect(route.identity, peer.device);
+        expect(route.endpoint, wire['endpoint']);
+        expect(route.needsApproval, isTrue);
+        expect(route.permitsReferences, isFalse);
+        final code = 'BUDGET_${Random.secure().nextInt(1000000)}';
+        final input = ChatInput.compose(
+          peer.peer,
+          [],
+          'Repeat this code and nothing else: $code',
+          remote: true,
+          includeHistory: false,
+        );
+        final bad = api.preview(peer, input, limit: 513);
+        await expectLater(
+          bad,
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'ROUTE_BUDGET',
+            ),
+          ),
+        );
+        final review = await api.preview(peer, input, limit: 64);
+        expect(review.modelSha256, route.model);
+        expect(review.outputLimit, 64);
+        expect(review.question, input.wire);
+        var submissions = 0;
+        await api.confirm(
+          peer,
+          review,
+          input,
+          () => true,
+          onSubmit: () {
+            submissions++;
+          },
+        );
+        expect(submissions, 1);
+        await expectLater(api.submit(review), throwsA(isA<host.BridgeError>()));
+        final deadline = DateTime.now().add(const Duration(seconds: 120));
+        while (DateTime.now().isBefore(deadline)) {
+          final receipt = await api.lookup(peer.peer, review.reviewId);
+          expect(receipt.approval, review.digest);
+          if (receipt.phase == 'completed') {
+            expect(receipt.result, contains(code));
+            final gone = await node.forgetOwnedTask(
+              handle: session.handle,
+              peer: peer.peer,
+              id: receipt.id,
+            );
+            expect(gone.phase, 'deleted');
+            expect(gone.result, isNull);
+            return true;
+          }
+          expect(receipt.phase, anyOf('queued', 'running'));
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+        return false;
+      });
+      expect(verified, isTrue);
       await click('撤销配对');
       await click('确认');
       expect(find.text(wire['endpoint'] as String), findsNothing);
       expect(find.text('已撤销设备配对。'), findsOneWidget);
+      expect(await t.runAsync(api.routes), isEmpty);
+      debugPrint(
+        'PAIRED_ROUTE limit=64 replayDenied=true deleted=true revoked=true',
+      );
       await t.pumpWidget(const SizedBox());
       debugPrint(
         'OWNED_TEXT realBridge=true sourceChecked=true hidden=true removed=true revoked=true',

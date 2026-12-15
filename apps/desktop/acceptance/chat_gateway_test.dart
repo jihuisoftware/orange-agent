@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 
 import 'workspace_checks.dart';
+import 'gateway_acceptance.dart';
 import 'studio_acceptance.dart';
 import 'project_report.dart';
 
@@ -34,6 +35,7 @@ void main() {
   final env = Platform.environment;
   final root = env['ORANGE_CHAT_FIXTURE']!;
   final remote = env['ORANGE_CHAT_LAN'] == 'yes';
+  final stage = env['ORANGE_GOAL_STAGE'] ?? 'chat';
   late host.HostView session;
   late ChatGateway gateway;
   String? peer;
@@ -63,6 +65,8 @@ void main() {
         digest: r.digest,
       );
       gateway = ChatGateway(handle);
+    } else if (stage == 'loopback') {
+      gateway = ChatGateway(handle);
     } else {
       final model = await host.connectLocalModel(
         handle: handle,
@@ -82,7 +86,14 @@ void main() {
       RustLib.dispose();
     }
   });
-  final stage = env['ORANGE_GOAL_STAGE'] ?? 'chat';
+  if (stage == 'loopback') {
+    registerLoopback(() => gateway, int.parse(env['ORANGE_TEST_LISTENER']!));
+    return;
+  }
+  if (stage == 'gateway') {
+    registerGateway(() => gateway);
+    return;
+  }
   if (stage.startsWith('studio-')) {
     if (remote) {
       throw StateError('Studio is local only');

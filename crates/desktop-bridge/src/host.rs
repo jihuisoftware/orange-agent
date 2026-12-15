@@ -148,6 +148,7 @@ struct Host {
     workflow: Option<workflows::Review>,
     #[cfg(target_vendor = "apple")]
     repair: Option<checks::Pending>,
+    routes: gateway::Registry,
     owned_review: Option<owned_node::Pending>,
     result_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
@@ -273,6 +274,7 @@ impl HostRegistry {
             workflow: None,
             #[cfg(target_vendor = "apple")]
             repair: None,
+            routes: gateway::Registry::default(),
             owned_review: None,
             result_login: None,
             checkout_login: None,
@@ -1033,4 +1035,5 @@ pub(crate) mod checks;
 pub(crate) mod project_report;
 mod project_schema;
 
+pub(crate) mod gateway;
 pub(crate) mod studio;

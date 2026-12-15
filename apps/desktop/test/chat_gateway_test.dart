@@ -7,6 +7,7 @@ import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/chat_reference.dart';
 import 'package:orange_desktop/chat_panel.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/gateway.dart';
 import 'package:orange_desktop/src/rust/api/owned_node.dart';
 
 const device = OwnedDevice(
@@ -44,6 +45,8 @@ class Fixture extends ChatGateway {
   final answer = Completer<String>();
   ChatInput? localInput;
   @override
+  Future<List<TextRoute>> routes() async => [];
+  @override
   Future<List<OwnedDevice>> devices() async => [device];
   @override
   Future<ModelConnectionView> localModel() async => const ModelConnectionView(
@@ -59,6 +62,32 @@ class Fixture extends ChatGateway {
     localInput = value;
     return answer.future;
   }
+
+  @override
+  Future<TextReceipt> localRouted(
+    String id,
+    String model,
+    ChatInput value,
+    String protocol,
+    int limit,
+  ) async => TextReceipt(
+    route: TextRoute(
+      id: 'route',
+      location: 'managed',
+      protocol: protocol,
+      model: 'model',
+      backend: 'llama.cpp',
+      endpoint: 'private-ipc',
+      identity: model,
+      maxOutput: 512,
+      needsApproval: false,
+      permitsReferences: true,
+    ),
+    requestId: id,
+    text: await local(id, model, value),
+    outputLimit: limit,
+    elapsedMs: 10,
+  );
 
   @override
   Future<void> cancelLocal(String id) async {

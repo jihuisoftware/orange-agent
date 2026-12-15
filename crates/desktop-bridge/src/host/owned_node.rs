@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+pub(super) use wire::MODEL as OWNED_MODEL;
 use wire::*;
 type Result<T> = std::result::Result<T, BridgeError>;
 
@@ -192,6 +193,7 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
             model_sha256: MODEL.into(),
             expires_unix: offer.expires.min(t + TTL).to_string(),
             question: None,
+            output_limit: None,
         };
         h.owned_review = Some(Pending {
             view: view.clone(),
@@ -203,6 +205,15 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
     .await
 }
 pub(crate) async fn review_text(handle: String, peer: String, text: String) -> Result<OwnedReview> {
+    review_limited(handle, peer, text, 256).await
+}
+pub(crate) async fn review_limited(
+    handle: String,
+    peer: String,
+    text: String,
+    limit: u32,
+) -> Result<OwnedReview> {
+    super::gateway::budget(limit)?;
     local(&handle, move |h| {
         h.owned_review = None;
         let a = access(&db(h)?, &peer)?;
@@ -217,7 +228,7 @@ pub(crate) async fn review_text(handle: String, peer: String, text: String) -> R
             backend: a.view.backend,
             model_sha256: MODEL.into(),
             text,
-            max_tokens: 256,
+            max_tokens: limit,
             expires: now()? + TTL,
         };
         if !q.valid() {
@@ -233,6 +244,7 @@ pub(crate) async fn review_text(handle: String, peer: String, text: String) -> R
             model_sha256: MODEL.into(),
             expires_unix: q.expires.to_string(),
             question: Some(q.text.clone()),
+            output_limit: Some(q.max_tokens),
         };
         h.owned_review = Some(Pending {
             view: view.clone(),

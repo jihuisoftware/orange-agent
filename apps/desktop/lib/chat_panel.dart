@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
+import 'chat_routes.dart';
 import 'owned_task_watch.dart';
 import 'personal_navigation.dart';
+import 'src/rust/api/gateway.dart' show TextRoute;
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
 
@@ -29,10 +31,29 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
   final turns = <ChatTurn>[];
   final end = GlobalKey();
   List<OwnedDevice> devices = [];
+  TextRoute? managed;
+  Future<void> refreshModel() async {
+    final ticket = generation;
+    try {
+      final routes = await api.routes();
+      if (!live(ticket)) return;
+      setState(
+        () =>
+            managed = routes.where((r) => r.location == 'managed').firstOrNull,
+      );
+    } catch (_) {
+      // The pairing database may be unavailable. The active private connection is
+      // independently checked just before dispatch.
+      if (live(ticket)) setState(() => managed = null);
+    }
+  }
+
   OwnedDevice? selected;
   OwnedReview? review;
   ChatInput? input;
   String? modelId, localId, notice;
+  String protocol = 'chat_completions';
+  int limit = 256;
   Timer? expiry, reviewExpiry, sourceCheck;
   ChatReference? reference;
   bool cancelling = false, compact = false;
@@ -134,6 +155,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
 
   Future<void> refresh() async {
     final ticket = generation;
+    unawaited(refreshModel());
     try {
       final rows = await api.devices();
       if (!live(ticket)) return;
@@ -157,6 +179,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
       setState(() {
         reset();
         devices = [];
+        managed = null;
       });
     } else {
       refresh();
@@ -211,6 +234,10 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
       if (remote || code == 'CHAT_MODEL_CHANGED') {
         reset();
         if (remote) devices = [];
+        if (code == 'CHAT_MODEL_CHANGED') {
+          managed = null;
+          unawaited(refreshModel());
+        }
       }
       busy = false;
       input = null;
@@ -223,6 +250,9 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
               'CHAT_LIMIT' => '上下文太长，请缩短问题或关闭引用。',
               'CHAT_MODEL_CHANGED' => '本机模型已变化，上轮对话已清除。',
               'MODEL_CAPABILITY_UNAVAILABLE' => '代码模型仅支持 TXT 问答，请切换到通用模型。',
+              'ROUTE_BUSY' => '模型繁忙，请稍后再试。',
+              'ROUTE_BUDGET' => '模型返回的用量超出上限，本次结果未采用。',
+              'ROUTE_PROTOCOL' || 'ROUTE_CHANGED' => '协议或模型不匹配，请核对当前服务。',
               'CHAT_UNCONFIRMED' => '模型没有返回完整回答，请核对本机服务。',
               'OWNED_DENIED' => '配对已失效，本机显示的远程内容已清除。',
               _ => remote ? '设备核对失败。请重新检查配对和历史回答。' : '请在模型页启动本机通用模型，再发送问题。',
@@ -276,7 +306,8 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
       if (device == null) {
         final model = await api.localModel();
         if (!live(ticket)) return;
-        if (modelId != null && modelId != model.modelId) {
+        if ((modelId != null && modelId != model.modelId) ||
+            (managed != null && managed!.identity != model.modelId)) {
           throw const BridgeError(
             code: 'CHAT_MODEL_CHANGED',
             correlationId: 'local',
@@ -305,14 +336,33 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           return;
         }
         setState(() => localId = id);
-        final answer = await api.local(id, model.modelId, value);
+        final reply = await api.localRouted(
+          id,
+          model.modelId,
+          value,
+          protocol,
+          limit,
+        );
+        if (reply.route.location != 'managed' ||
+            reply.route.identity != model.modelId ||
+            reply.route.model != model.displayName ||
+            reply.route.protocol != protocol ||
+            reply.outputLimit != limit ||
+            reply.requestId != id) {
+          throw const BridgeError(
+            code: 'CHAT_MODEL_CHANGED',
+            correlationId: 'local',
+          );
+        }
         if (!live(ticket)) return;
         if (ref != null && !await ref.valid()) {
           if (live(ticket)) invalidSource();
           return;
         }
         if (live(ticket)) {
-          complete(ChatTurn(model.modelId, value.question, answer));
+          complete(
+            ChatTurn(model.modelId, value.question, reply.text, usage: reply),
+          );
         }
       } else {
         final value = ChatInput.compose(
@@ -322,13 +372,14 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           remote: true,
           includeHistory: history,
         );
-        final next = await api.preview(device, value);
+        final next = await api.preview(device, value, limit: limit);
         if (!live(ticket)) {
           await release(pending: next.reviewId);
           return;
         }
         review = next;
-        if (next.question != value.wire ||
+        if (next.outputLimit != limit ||
+            next.question != value.wire ||
             next.device != device.device ||
             next.peer != device.peer ||
             next.backend != device.backend ||
@@ -523,8 +574,33 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                           ),
                     child: const Text('管理本机模型'),
                   ),
+                TextButton.icon(
+                  onPressed: locked
+                      ? null
+                      : () => showDialog<void>(
+                          context: context,
+                          builder: (_) => LocalServiceDialog(api: api),
+                        ),
+                  icon: const Icon(Icons.dns_outlined),
+                  label: const Text('其他本机服务'),
+                ),
               ],
             ),
+            if (device == null && managed != null)
+              Text(
+                '${managed!.model} · 私有连接 · 上下文 ${managed!.contextTokens} tokens',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            RouteControls(
+              protocol: device == null ? protocol : null,
+              limit: limit,
+              onProtocol: locked || turns.isNotEmpty
+                  ? null
+                  : (p) => setState(() => protocol = p),
+              onLimit: locked ? null : (n) => setState(() => limit = n),
+            ),
+            if (device == null && turns.isNotEmpty)
+              Text('新对话可以更换协议。', style: Theme.of(context).textTheme.bodySmall),
             Text(
               device == null
                   ? '仅引用你选择的资料。切换位置、离开页面或切到后台会清除本页对话。'
@@ -584,6 +660,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                 t.answer,
                 style: Theme.of(context).textTheme.bodyLarge,
               ),
+              if (t.usage case final usage?) UsageLine(usage),
               const SizedBox(height: 20),
             ],
             if (notice != null)
@@ -599,6 +676,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
               ),
             ] else if (r != null) ...[
               Text('将发送到 ${r.endpoint} · ${r.backend}'),
+              Text('最多 ${r.outputLimit} tokens · 模型 ${r.modelSha256}'),
               SelectableText('设备指纹 ${r.device}'),
               Text('引用 ${input!.history.length} 轮。批准后核对所引用的设备回答，并查询本次结果。'),
               SelectableText(r.question!, key: const ValueKey('chat-payload')),

@@ -2,6 +2,9 @@
 """Run the disposable local or single-owner TLS chat test. No automatic downloads."""
 import argparse
 import hashlib
+import http.client
+import socket
+import time
 import json
 import os
 from pathlib import Path
@@ -22,7 +25,7 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def exercise(root, args):
+def exercise(root, args, loopback=None):
     env, tools = tool_environment()
     env.update(ORANGE_CHAT_FIXTURE=str(root), ORANGE_CHAT_BRIDGE=str(args.bridge.resolve(strict=True)),
                ORANGE_CHAT_LAN='yes' if args.pair else 'no',
@@ -30,6 +33,10 @@ def exercise(root, args):
     stages = ['project'] if args.project_runner else ['chat']
     if args.workspace_checks:
         stages = ['checks']
+    if args.gateway:
+        stages = ['loopback' if loopback else 'gateway']
+        if loopback:
+            env['ORANGE_TEST_LISTENER'] = str(loopback)
     if args.studio:
         stages = ['studio-create', 'studio-resume', 'studio-ui']
     if args.goal_restart:
@@ -87,6 +94,49 @@ def local(root, args):
                 raise RuntimeError('Model cleanup unconfirmed')
 
 
+    if args.gateway:
+        # Run sequentially so the two transports never load separate copies together.
+        exercise_loopback(root, args, backend, model)
+
+
+def exercise_loopback(root, args, backend, model):
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    command = [backend, '--model', model, '--alias', 'orange-test-05b',
+               '--host', '127.0.0.1', '--port', str(port), '--ctx-size', '4096',
+               '--threads', '2', '--threads-http', '2', '--parallel', '1', '--n-gpu-layers', '0',
+               '--no-ui', '--no-ui-mcp-proxy', '--jinja', '--no-context-shift']
+    with subprocess.Popen(command, cwd=root, env={'PATH':'/usr/bin:/bin'}, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+        try:
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline and child.poll() is None:
+                connection = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+                try:
+                    connection.request('GET', '/health')
+                    if connection.getresponse().status == 200 and child.poll() is None:
+                        break
+                except OSError:
+                    pass
+                finally:
+                    connection.close()
+                time.sleep(.2)
+            else:
+                raise RuntimeError('Temporary model listener did not start')
+            exercise(root, args, port)
+            if child.poll() is not None:
+                raise RuntimeError('Model listener exited early')
+        finally:
+            child.terminate()
+            try:
+                child.wait(15)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                raise
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser()
@@ -97,11 +147,14 @@ def main():
     parser.add_argument('--model-host', type=Path)
     parser.add_argument('--project-runner', type=Path, help='Prepare real Rust and Dart project reports before starting the local fixture')
     parser.add_argument('--workspace-checks',action='store_true',help='Exercise a disposable JS and SQL repair workspace')
+    parser.add_argument('--gateway', action='store_true', help='Verify explicit routes on the isolated 0.5B service')
     parser.add_argument('--studio', action='store_true', help='Exercise saved projects across three independent desktop processes')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.gateway and (args.studio or args.goal_restart or args.pair or args.project_runner or args.workspace_checks):
+        parser.error('Gateway checks require a dedicated local model fixture')
     if args.studio and (args.goal_restart or args.pair or args.project_runner or args.workspace_checks):
         parser.error('Studio checks require a local model fixture')
     if args.project_runner and (args.pair or args.goal_restart or args.workspace_checks):

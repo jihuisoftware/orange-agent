@@ -6,6 +6,7 @@
 import 'api/account.dart';
 import 'api/chat.dart';
 import 'api/checks.dart';
+import 'api/gateway.dart';
 import 'api/goals.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
@@ -493,6 +494,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TaskMemoryScope> dco_decode_list_task_memory_scope(dynamic raw);
 
   @protected
+  List<TextRoute> dco_decode_list_text_route(dynamic raw);
+
+  @protected
   List<TextTurn> dco_decode_list_text_turn(dynamic raw);
 
   @protected
@@ -541,6 +545,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSummaryTick dco_decode_local_summary_tick(dynamic raw);
+
+  @protected
+  LoopbackReview dco_decode_loopback_review(dynamic raw);
 
   @protected
   MediaLimits dco_decode_media_limits(dynamic raw);
@@ -872,10 +879,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextHistory dco_decode_text_history(dynamic raw);
 
   @protected
+  TextReceipt dco_decode_text_receipt(dynamic raw);
+
+  @protected
   TextResultKey dco_decode_text_result_key(dynamic raw);
 
   @protected
   TextReview dco_decode_text_review(dynamic raw);
+
+  @protected
+  TextRoute dco_decode_text_route(dynamic raw);
 
   @protected
   TextTurn dco_decode_text_turn(dynamic raw);
@@ -1501,6 +1514,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TextRoute> sse_decode_list_text_route(SseDeserializer deserializer);
+
+  @protected
   List<TextTurn> sse_decode_list_text_turn(SseDeserializer deserializer);
 
   @protected
@@ -1569,6 +1585,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalSummaryTick sse_decode_local_summary_tick(SseDeserializer deserializer);
+
+  @protected
+  LoopbackReview sse_decode_loopback_review(SseDeserializer deserializer);
 
   @protected
   MediaLimits sse_decode_media_limits(SseDeserializer deserializer);
@@ -1962,10 +1981,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TextHistory sse_decode_text_history(SseDeserializer deserializer);
 
   @protected
+  TextReceipt sse_decode_text_receipt(SseDeserializer deserializer);
+
+  @protected
   TextResultKey sse_decode_text_result_key(SseDeserializer deserializer);
 
   @protected
   TextReview sse_decode_text_review(SseDeserializer deserializer);
+
+  @protected
+  TextRoute sse_decode_text_route(SseDeserializer deserializer);
 
   @protected
   TextTurn sse_decode_text_turn(SseDeserializer deserializer);
@@ -2787,6 +2812,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_text_route(
+    List<TextRoute> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_text_turn(List<TextTurn> self, SseSerializer serializer);
 
   @protected
@@ -2873,6 +2904,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_local_summary_tick(
     LocalSummaryTick self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_loopback_review(
+    LoopbackReview self,
     SseSerializer serializer,
   );
 
@@ -3369,10 +3406,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_text_history(TextHistory self, SseSerializer serializer);
 
   @protected
+  void sse_encode_text_receipt(TextReceipt self, SseSerializer serializer);
+
+  @protected
   void sse_encode_text_result_key(TextResultKey self, SseSerializer serializer);
 
   @protected
   void sse_encode_text_review(TextReview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_text_route(TextRoute self, SseSerializer serializer);
 
   @protected
   void sse_encode_text_turn(TextTurn self, SseSerializer serializer);

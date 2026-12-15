@@ -1,12 +1,20 @@
 import 'dart:convert';
 
+import 'src/rust/api/gateway.dart' as gateway;
 import 'src/rust/api/chat.dart' as chat;
 import 'src/rust/api/host.dart' as host;
 import 'src/rust/api/owned_node.dart' as node;
 
 /// A turn belongs to exactly one model instance or one paired device.
 class ChatTurn {
-  const ChatTurn(this.source, this.question, this.answer, {this.receipt});
+  const ChatTurn(
+    this.source,
+    this.question,
+    this.answer, {
+    this.receipt,
+    this.usage,
+  });
+  final gateway.TextReceipt? usage;
   final String source, question, answer;
   final node.OwnedTask? receipt;
 }
@@ -163,10 +171,57 @@ class ChatGateway {
         ],
         question: value.wire,
       );
+  Future<List<gateway.TextRoute>> routes() =>
+      gateway.availableTextRoutes(handle: handle);
+  Future<gateway.TextReceipt> localRouted(
+    String id,
+    String model,
+    ChatInput value,
+    String protocol,
+    int limit,
+  ) => gateway.routedLocalChat(
+    handle: handle,
+    requestId: id,
+    modelId: model,
+    protocol: protocol,
+    outputLimit: limit,
+    history: [
+      for (final t in value.history) ...[t.question, t.answer],
+    ],
+    question: value.wire,
+  );
+  Future<List<gateway.TextRoute>> discover(int port, String protocol) => gateway
+      .discoverLoopbackModels(handle: handle, port: port, protocol: protocol);
+  Future<gateway.LoopbackReview> reviewService(
+    String route,
+    String question,
+    int limit,
+  ) => gateway.reviewLoopbackChat(
+    handle: handle,
+    routeId: route,
+    question: question,
+    outputLimit: limit,
+  );
+  Future<gateway.TextReceipt> sendService(gateway.LoopbackReview review) =>
+      gateway.confirmLoopbackChat(
+        handle: handle,
+        requestId: review.requestId,
+        digest: review.digest,
+      );
+  Future<void> stopService(String id) =>
+      gateway.discardLoopbackChat(handle: handle, requestId: id);
   Future<void> cancelLocal(String id) =>
       chat.cancelLocalChat(handle: handle, requestId: id);
-  Future<node.OwnedReview> preview(node.OwnedDevice d, ChatInput value) =>
-      node.reviewOwnedText(handle: handle, peer: d.peer, text: value.wire);
+  Future<node.OwnedReview> preview(
+    node.OwnedDevice d,
+    ChatInput value, {
+    int limit = 256,
+  }) => gateway.reviewDeviceChat(
+    handle: handle,
+    peer: d.peer,
+    text: value.wire,
+    outputLimit: limit,
+  );
   Future<void> discard(String id) =>
       node.discardOwnedReview(handle: handle, reviewId: id);
   Future<node.OwnedTask> lookup(String peer, String id) =>

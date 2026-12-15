@@ -36,4 +36,5 @@ pub mod goals;
 
 pub mod checks;
 
+pub mod gateway;
 pub mod studio;

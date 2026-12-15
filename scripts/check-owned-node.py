@@ -52,6 +52,7 @@ def main():
                     print('\n'.join(line[:240] for line in output.splitlines() if 'Expected:' in line or 'Actual:' in line or 'Error:' in line or 'owned_node_test.dart:' in line or 'Timed out' in line))
                     test.check_returncode()
                 assert 'OWNED_TEXT realBridge=true sourceChecked=true hidden=true removed=true revoked=true' in output
+                assert 'PAIRED_ROUTE limit=64 replayDenied=true deleted=true revoked=true' in output
                 assert 'All tests passed!' in output
                 proof=dict(passed=True,flutter_tester=True,actual_ui_approval=True,actual_bridge=True)
             else:
@@ -66,10 +67,11 @@ def main():
                 node.kill()
                 node.wait()
                 raise
+        expected_tasks = 2 if args.flutter else 1
         with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
-            assert db.execute('SELECT count(*),count(answer) FROM tasks').fetchone()==(1,0)
+            assert db.execute('SELECT count(*),count(answer) FROM tasks').fetchone()==(expected_tasks,0)
         assert json.loads((root/'engine/process.json').read_bytes())['phase']=='stopped'
-        print(json.dumps(dict(**proof,single_machine=True,model=MODEL,protocol=pin['sha256'],stopped=True,task_count=1)))
+        print(json.dumps(dict(**proof,single_machine=True,model=MODEL,protocol=pin['sha256'],stopped=True,task_count=expected_tasks)))
 
 
 if __name__=='__main__':

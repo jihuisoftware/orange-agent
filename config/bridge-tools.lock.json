@@ -538,6 +538,22 @@
         "studioAttachment",
         "askStudioAttachment"
       ]
+    },
+    "gateway": {
+      "classes": [
+        "TextRoute",
+        "TextReceipt",
+        "LoopbackReview"
+      ],
+      "functions": [
+        "availableTextRoutes",
+        "routedLocalChat",
+        "reviewDeviceChat",
+        "discoverLoopbackModels",
+        "reviewLoopbackChat",
+        "confirmLoopbackChat",
+        "discardLoopbackChat"
+      ]
     }
   }
 }

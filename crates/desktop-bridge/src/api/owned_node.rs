@@ -21,6 +21,7 @@ pub struct OwnedReview {
     pub model_sha256: String,
     pub expires_unix: String,
     pub question: Option<String>,
+    pub output_limit: Option<u32>,
 }
 #[derive(Clone, Debug)]
 pub struct OwnedTask {
