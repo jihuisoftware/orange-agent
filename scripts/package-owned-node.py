@@ -31,14 +31,14 @@ def main():
     args=p.parse_args()
     if not __debug__ or (platform.system(),platform.machine())!=('Darwin','arm64'):
         raise RuntimeError('macOS ARM64 with assertions required')
-    pin='bcaeb99c4214fd2db9eb4e1045a701512226b71e'
+    pin='ded7623ef21a47bc44fc777d112c4d587ec80e2a'
     revision=git('rev-parse','HEAD').decode().strip()
     git('merge-base','--is-ancestor',pin,revision)
     changes=set(git('diff','--name-only',pin,revision).decode().splitlines())
-    if git('status','--porcelain') or changes-{'scripts/package-owned-node.py','distribution/personal/owned-node.py'}:
+    if git('status','--porcelain') or changes-{'scripts/package-owned-node.py','scripts/package-workspace-linux.py','scripts/check-private-pool-linux.py','scripts/check-node-switch.py','distribution/personal/linux-node.py','distribution/personal/linux-node.md','distribution/personal/switch-node.py','distribution/personal/owned-node.py'}:
         raise ValueError('Unverified changes since the reviewed node build')
     def blob(name):return git('show',revision+':'+name)
-    files={name:blob(name) for name in ('Cargo.lock','contracts/personal-node/v1.rs','contracts/personal-node/README.md')}
+    files={name:blob(name) for name in ('Cargo.lock','contracts/personal-node/v1.rs','contracts/personal-node/run_v2.rs','contracts/personal-node/workspace_v3.rs','contracts/personal-node/pool_v4.rs','contracts/personal-node/README.md')}
     files['owned-node.py']=blob('distribution/personal/owned-node.py')
     bundle=args.backend_bundle.resolve(strict=True)
     manifest=json.loads((bundle/'manifest.json').read_bytes())
@@ -48,6 +48,7 @@ def main():
     for key,path in [('orange-personal-node',args.node),('llama-server',args.standalone_backend)]:
         if path.is_symlink() or not path.is_file():
             raise ValueError(key)
+        if key=='orange-personal-node' and sha(path.read_bytes())!='4bc1e841921dab6f8cb199da0daeacfc84f833ec82fadfd567baa97e8d46f0b4':raise ValueError('Unreviewed personal pool binary')
         assert subprocess.check_output(['xcrun','lipo','-archs',path],text=True).split()==['arm64']
         subprocess.run(['codesign','--verify','--strict',path],check=True)
         files['bin/'+key]=path.read_bytes()

@@ -13,7 +13,7 @@ import tomllib
 
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'distribution/personal'
-REV='0f3c1798719804179b243a435a0a83d5ca6291d7'
+REV='ded7623ef21a47bc44fc777d112c4d587ec80e2a'
 
 
 def digest(data):
@@ -36,7 +36,7 @@ def main():
         raise ValueError('unreviewed binary')
     files['summary.c']=(ROOT/'examples/personal-workspace/summary.c').read_bytes()
     files['workspace.md']=(ROOT/'contracts/personal-node/README.md').read_bytes()
-    for name in ('v1.rs','run_v2.rs','workspace_v3.rs'):
+    for name in ('v1.rs','run_v2.rs','workspace_v3.rs','pool_v4.rs'):
         files[name]=(ROOT/'contracts/personal-node'/name).read_bytes()
     files['Cargo.lock']=(ROOT/'Cargo.lock').read_bytes()
     notices=json.loads((ROOT/'distribution/notices/rust/provenance.json').read_bytes())
@@ -65,7 +65,7 @@ def main():
                     if item.isfile() and Path(item.name).name.startswith('LICENSE'):
                         files['licenses/'+key+'/'+Path(item.name).name]=crate.extractfile(item).read()
     files['preview.json']=(json.dumps(dict(node_source=REV,target='x86_64-unknown-linux-musl',
-        workspace_default=False,module_sha256=digest(files['summary.wasm']),added_dependencies=deps),
+        workspace_default=False,pool_default=False,module_sha256=digest(files['summary.wasm']),added_dependencies=deps),
         sort_keys=True,indent=2)+'\n').encode()
     files['SHA256SUMS']=''.join(digest(body)+'  '+name+'\n' for name,body in sorted(files.items())).encode()
     with args.output.open('xb') as stream,gzip.GzipFile(fileobj=stream,filename='',mode='wb',mtime=0) as gz,tarfile.open(fileobj=gz,mode='w') as archive:

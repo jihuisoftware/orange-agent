@@ -18,7 +18,7 @@ ROOT = Path.home() / '.local/share/orange-personal'
 STATE = ROOT / 'state'
 UNIT = Path.home() / '.config/systemd/user/orange-personal.service'
 PINS = {
-    'node': '3c9596913c922d0d2a18461eaa796965eb34676e21c7705458f0b778362aae4a',
+    'node': 'd1bc8bad0c78ae0d130dc2a231625d5eca0d086b66708e070ef91c36276a3083',
     'run-llama12': 'cb1334e238035bdd5976066b9298296f3ddccbc771885fd96b8c7083a2452b47',
     'qwen2.5-0.5b-instruct-q4_k_m.gguf': '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
 }
@@ -85,14 +85,14 @@ def private(path):
         raise ValueError(f'Expected private user directory: {path}')
 
 
-def workspace_args(root):
-    flag = root/'allow-workspaces'
+def opt_in(root,name):
+    flag = root/('allow-'+name)
     if not flag.exists() and not flag.is_symlink():
         return []
     verify(flag, hashlib.sha256(PINS['node'].encode()).hexdigest())
     if flag.stat().st_uid != os.getuid() or flag.stat().st_mode & 0o077:
-        raise ValueError('Private workspace opt-in required')
-    return ['--workspaces']
+        raise ValueError('Private opt-in required')
+    return ['--'+name]
 
 
 def serve():
@@ -103,10 +103,10 @@ def serve():
     ip, port = cfg['bind'].split(':')
     if cfg != config(ip, int(port), cfg['nvidia']['uuid']):
         raise ValueError('Unrecognized node configuration')
-    os.execv(ROOT / 'node', ['node', str(ROOT / 'config.json'), str(STATE), *workspace_args(ROOT)])
+    os.execv(ROOT / 'node', ['node', str(ROOT / 'config.json'), str(STATE), *opt_in(ROOT,'workspaces'), *opt_in(ROOT,'pool')])
 
 
-def install(source, ip, port, workspaces=False):
+def install(source, ip, port, workspaces=False,pool=False):
     if ROOT.exists() or ROOT.is_symlink() or UNIT.exists() or UNIT.is_symlink():
         raise ValueError('Existing service or state detected. Refusing replacement.')
     if len(os.fsencode(STATE / 'engine/engine.sock')) > 100:
@@ -134,6 +134,8 @@ def install(source, ip, port, workspaces=False):
         (stage / 'config.json').write_text(json.dumps(cfg))
         if workspaces:
             (stage/'allow-workspaces').write_text(PINS['node'])
+        if pool:
+            (stage/'allow-pool').write_text(PINS['node'])
         stage.rename(ROOT)
     with UNIT.open('x') as f:
         f.write(SERVICE)
@@ -147,7 +149,8 @@ def install(source, ip, port, workspaces=False):
             if result.returncode == 0:
                 status = json.loads(result.stdout)
                 if (status['endpoint'] == 'https://' + cfg['bind'] and
-                        status['backend'] == 'nvidia-llama.cpp' and not status['quarantined']):
+                        status['backend'] == 'nvidia-llama.cpp' and not status['quarantined']
+                        and status['pool']==pool and status['workspaces']==workspaces):
                     print(status['endpoint'], status['backend'])
                     return
         time.sleep(.5)
@@ -165,10 +168,11 @@ if __name__ == '__main__':
     inst.add_argument('--ip', required=True)
     inst.add_argument('--port', type=int, default=43138)
     inst.add_argument('--workspaces',action='store_true',help='allow paired clients to submit import-free WebAssembly')
+    inst.add_argument('--pool',action='store_true',help='enable private single-task capacity checks')
     sub.add_parser('serve')
     args = parser.parse_args()
     if args.cmd == 'install':
-        install(args.folder, args.ip, args.port, args.workspaces)
+        install(args.folder, args.ip, args.port, args.workspaces,args.pool)
     else:
         try:
             serve()

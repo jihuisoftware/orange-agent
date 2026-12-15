@@ -48,7 +48,7 @@ def main():
     if len(os.fsencode(state/'engine/engine.sock'))>100:
         parser.error('Use a shorter private state directory')
     if args.control:
-        if args.model or args.pair:
+        if args.model or args.pair or args.pool:
             parser.error('Control mode cannot launch a model')
         os.execv(node,[str(node),'--control',str(state),*args.control])
     if not args.model or not 1024<=args.port<=65535:
