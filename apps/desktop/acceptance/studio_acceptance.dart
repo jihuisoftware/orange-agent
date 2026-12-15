@@ -281,6 +281,12 @@ void registerStudio(
         ),
       );
       await wait(find.text('Orange 方案'));
+      final spec = File('pubspec.yaml').readAsStringSync();
+      final version = RegExp(
+        r'^version: (\d+\.\d+)\.',
+        multiLine: true,
+      ).firstMatch(spec)!.group(1);
+      expect(find.text('$version  PREVIEW'), findsOneWidget);
       await take('light');
       await tap(find.text('Orange 方案').first);
       await wait(find.byTooltip('复制回答').first);
@@ -291,6 +297,7 @@ void registerStudio(
       expect(find.textContaining('引用 0 / 8 轮'), findsOneWidget);
       await tap(key('pick-1'));
       expect(find.textContaining('引用 1 / 8 轮'), findsOneWidget);
+      await take('context');
       await tap(find.text('返回对话'));
       expect(find.textContaining('引用 1 轮 · 本机会话'), findsOneWidget);
       await tap(key('activity'));
