@@ -76,6 +76,16 @@ impl HostRegistry {
         request: &str,
     ) -> Result<ModelServiceView, BridgeError> {
         let service = self.service(handle)?;
+        if self
+            .signals
+            .lock()
+            .map_err(|_| failure("HOST_INTERNAL"))?
+            .vision
+            .as_ref()
+            .is_some_and(|(_, s)| s.receiver_count() != 0)
+        {
+            return Err(failure("MODEL_SERVICE_BUSY"));
+        }
         let installed = match service.selected()?.verified_weight().await {
             Ok(value) => value,
             Err(error) => {

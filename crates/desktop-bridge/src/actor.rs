@@ -113,6 +113,7 @@ pub(crate) enum ModelTransferSource {
 
 #[derive(Default)]
 pub(crate) struct Signals {
+    pub vision: Option<(String, watch::Sender<bool>)>,
     pub chat: Option<(String, watch::Sender<bool>)>,
     pub live_chat: Option<LiveChat>,
     pub loopback: Option<(String, watch::Sender<bool>)>,
@@ -154,6 +155,9 @@ pub(crate) struct Signals {
 }
 impl Signals {
     pub fn stop_all(&self) {
+        if let Some((_, stop)) = &self.vision {
+            stop.send_replace(true);
+        }
         if let Some((_, stop)) = &self.loopback {
             stop.send_replace(true);
         }

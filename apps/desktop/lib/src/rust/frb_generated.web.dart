@@ -30,6 +30,7 @@ import 'api/personal_wallet.dart';
 import 'api/resources.dart';
 import 'api/schedules.dart';
 import 'api/studio.dart';
+import 'api/vision.dart';
 import 'api/workflows.dart';
 
 import 'dart:async';
@@ -621,6 +622,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<VirtualProject> dco_decode_list_virtual_project(dynamic raw);
 
   @protected
+  List<VisionAsset> dco_decode_list_vision_asset(dynamic raw);
+
+  @protected
   List<WalletMovement> dco_decode_list_wallet_movement(dynamic raw);
 
   @protected
@@ -1091,6 +1095,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VirtualProject dco_decode_virtual_project(dynamic raw);
+
+  @protected
+  VisionAsset dco_decode_vision_asset(dynamic raw);
+
+  @protected
+  VisionPreview dco_decode_vision_preview(dynamic raw);
+
+  @protected
+  VisionReply dco_decode_vision_reply(dynamic raw);
 
   @protected
   WalletActivityPage dco_decode_wallet_activity_page(dynamic raw);
@@ -1855,6 +1868,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<VisionAsset> sse_decode_list_vision_asset(SseDeserializer deserializer);
+
+  @protected
   List<WalletMovement> sse_decode_list_wallet_movement(
     SseDeserializer deserializer,
   );
@@ -2415,6 +2431,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VirtualProject sse_decode_virtual_project(SseDeserializer deserializer);
+
+  @protected
+  VisionAsset sse_decode_vision_asset(SseDeserializer deserializer);
+
+  @protected
+  VisionPreview sse_decode_vision_preview(SseDeserializer deserializer);
+
+  @protected
+  VisionReply sse_decode_vision_reply(SseDeserializer deserializer);
 
   @protected
   WalletActivityPage sse_decode_wallet_activity_page(
@@ -3433,6 +3458,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_vision_asset(
+    List<VisionAsset> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_wallet_movement(
     List<WalletMovement> self,
     SseSerializer serializer,
@@ -4145,6 +4176,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     VirtualProject self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_vision_asset(VisionAsset self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vision_preview(VisionPreview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_vision_reply(VisionReply self, SseSerializer serializer);
 
   @protected
   void sse_encode_wallet_activity_page(

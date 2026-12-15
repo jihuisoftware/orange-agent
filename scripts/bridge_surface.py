@@ -27,6 +27,7 @@ def bridge_manifest(root, app, contract):
     if rust_hash!=dart_hash:raise SystemExit('Rust/Dart codegen hash mismatch')
     files=[rust_file,*sorted((app/'lib/src/rust').rglob('*.dart'))]
     inputs=[root/'Cargo.toml',root/'Cargo.lock',root/'config/runtime.lock.json',root/'config/bridge-tools.lock.json',root/'crates/desktop-bridge/Cargo.toml',root/'crates/desktop-bridge/rust-toolchain.toml',root/'crates/desktop-bridge/src/lib.rs',root/'crates/desktop-bridge/src/host.rs',root/'crates/desktop-bridge/src/actor.rs',root/'crates/desktop-bridge/src/host/runs.rs',root/'crates/desktop-bridge/src/api/mod.rs',root/'crates/desktop-bridge/src/api/host.rs',app/'flutter_rust_bridge.yaml',app/'pubspec.lock']
+    inputs.append(root/'config/vision-model.lock.json')
     inputs.extend(sorted((root/'crates/desktop-bridge/src/api').rglob('*.rs')))
     inputs.extend([root/'config/personal-account-origin.json',root/'scripts/bridge_surface.py',root/'scripts/generate-bridge.py'])
     inputs.extend(sorted((root/'crates/desktop-bridge/src/service').rglob('*.rs')))

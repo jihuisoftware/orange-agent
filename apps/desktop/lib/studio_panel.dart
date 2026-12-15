@@ -12,6 +12,7 @@ import 'src/rust/api/studio.dart';
 import 'studio_controller.dart';
 import 'studio_context.dart';
 import 'studio_attachment.dart';
+import 'vision_dialog.dart';
 import 'studio_markdown.dart';
 
 /// Persistent local chats are deliberately separate from device and tool sessions.
@@ -1192,6 +1193,20 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                     onPressed: c.busy
                         ? null
                         : () => setState(() => choosing = !choosing),
+                  ),
+                if (!c.sending)
+                  IconButton(
+                    key: const ValueKey('studio-vision'),
+                    tooltip: '本机图片问答',
+                    icon: const Icon(Icons.image_outlined, size: 19),
+                    onPressed: c.busy
+                        ? null
+                        : () => showDialog<void>(
+                            context: context,
+                            barrierDismissible: false,
+                            builder: (_) =>
+                                VisionDialog(handle: widget.gateway.handle),
+                          ),
                   ),
                 if (!c.sending && c.project?.workspaceId != null)
                   IconButton(

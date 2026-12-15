@@ -42,3 +42,4 @@ pub mod gateway;
 pub mod studio;
 
 pub mod resources;
+pub mod vision;

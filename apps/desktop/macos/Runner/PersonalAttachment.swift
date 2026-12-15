@@ -1,6 +1,8 @@
 import Foundation
 import CryptoKit
 import Darwin
+import ImageIO
+import CoreGraphics
 
 /// Native file handles are created only from system picker URLs. Neither a
 /// service nor a Dart argument can supply a path to the save operation.
@@ -15,10 +17,10 @@ enum PersonalAttachment {
     }
   }
 
-  static func read(_ url: URL, extensionInput: Bool = false) throws -> Data {
+  static func read(_ url: URL, extensionInput: Bool = false, vision: Bool = false) throws -> Data {
     guard url.isFileURL else { throw Failure.invalid }
     let ext = url.pathExtension.lowercased()
-    let bound = try extensionInput && ["csv", "ics", "md", "txt"].contains(ext) ? 32768 : limit(ext)
+    let bound = try vision && ["png","jpg","jpeg"].contains(ext) ? 16 * 1024 * 1024 : (extensionInput && ["csv", "ics", "md", "txt"].contains(ext) ? 32768 : limit(ext))
     let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
     guard fd >= 0 else { throw Failure.unavailable }
     defer { Darwin.close(fd) }
@@ -45,6 +47,63 @@ enum PersonalAttachment {
           final.st_ctimespec.tv_sec == start.st_ctimespec.tv_sec,
           final.st_ctimespec.tv_nsec == start.st_ctimespec.tv_nsec else { throw Failure.unavailable }
     return bytes
+  }
+
+  // Decode the selected frame in the native process. Re-encode only the
+  // visible pixels on white, never forwarding location tags or hidden RGB.
+  static func visionSnapshot(_ url: URL) throws -> Data {
+    let ext = url.pathExtension.lowercased()
+    guard ["png", "jpg", "jpeg"].contains(ext) else { throw Failure.invalid }
+    let bytes = try read(url, vision: true)
+    guard let source = CGImageSourceCreateWithData(bytes as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+          CGImageSourceGetCount(source) == 1,
+          let type = CGImageSourceGetType(source) as String?,
+          type == (ext == "png" ? "public.png" : "public.jpeg"),
+          let fields = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let w = fields[kCGImagePropertyPixelWidth] as? Int,
+          let h = fields[kCGImagePropertyPixelHeight] as? Int,
+          (16...8192).contains(w), (16...8192).contains(h), w * h <= 24_000_000,
+          let color = CGColorSpace(name: CGColorSpace.sRGB) else { throw Failure.invalid }
+    var previous = 0
+    for edge in [1536, 1024, 768, 512, 384] {
+      let side = min(edge, max(w, h))
+      if side == previous { continue }
+      previous = side
+      let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: side,
+        kCGImageSourceShouldCacheImmediately: true,
+      ]
+      guard let frame = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+            min(frame.width,frame.height) >= 16, max(frame.width,frame.height) <= side,
+            let canvas = CGContext(data: nil, width: frame.width, height: frame.height, bitsPerComponent: 8,
+              bytesPerRow: 0, space: color, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+              else { throw Failure.invalid }
+      let rect = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+      canvas.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+      canvas.fill(rect)
+      canvas.draw(frame, in: rect)
+      let encoded = NSMutableData()
+      guard let image = canvas.makeImage(),
+            let destination = CGImageDestinationCreateWithData(encoded, "public.png" as CFString, 1, nil)
+            else { throw Failure.invalid }
+      CGImageDestinationAddImage(destination, image, nil)
+      guard CGImageDestinationFinalize(destination) else { throw Failure.invalid }
+      let data = encoded as Data
+      var snapshot = Data(data.prefix(8)), cursor = 8
+      while cursor + 12 <= data.count {
+        let size = data[cursor..<(cursor+4)].reduce(0) { ($0 << 8) | Int($1) }
+        let end = cursor + size + 12
+        guard end <= data.count else { throw Failure.invalid }
+        let tag = String(decoding: data[(cursor+4)..<(cursor+8)], as: UTF8.self)
+        if ["IHDR", "IDAT", "IEND"].contains(tag) { snapshot.append(data[cursor..<end]) }
+        cursor = end
+      }
+      guard cursor == data.count else { throw Failure.invalid }
+      if snapshot.count <= 640 * 1024 { return snapshot }
+    }
+    throw Failure.oversize
   }
 
   static func save(_ bytes: Data, to url: URL, ext: String, digest: String) throws {
@@ -92,9 +151,10 @@ final class PersonalAttachmentPicker {
 
   func perform(_ call: FlutterMethodCall, on window: NSWindow, result: @escaping FlutterResult) {
     let invalid = FlutterError(code: "MEDIA_DESTINATION", message: nil, details: nil)
+    let vision = call.method == "selectVisionSnapshot"
     let extensionInput = call.method == "selectExtensionInput"
-    if call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" || extensionInput {
-      let allowed = extensionInput ? ["csv", "ics", "md", "txt"] : ["txt", "png", "wav"]
+    if vision || call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" || extensionInput {
+      let allowed = vision ? ["png","jpg","jpeg"] : extensionInput ? ["csv", "ics", "md", "txt"] : ["txt", "png", "wav"]
       guard let formats = call.arguments as? [String], !formats.isEmpty,
             formats.allSatisfy({ allowed.contains($0) }) else {
         result(FlutterError(code: "MEDIA_FORMAT", message: nil, details: nil))
@@ -107,6 +167,7 @@ final class PersonalAttachmentPicker {
       panel.allowsMultipleSelection = false
       panel.resolvesAliases = false
       panel.message = call.method == "selectLocalMedia" ? "仅在本机检查所选文件。不会上传或调用模型。" : "仅在本机检查文件。确认上传之前不会发送内容。"
+      if vision { panel.message = "仅读取一张本机图片并去除元数据。确认后才会在本机识别。" }
       if extensionInput { panel.message = "将选中文本复制到工具参数中。核对并批准前不会发送内容。" }
       panel.beginSheetModal(for: window) { response in
         guard response == .OK, let url = panel.url else { result(nil); return }
@@ -116,9 +177,9 @@ final class PersonalAttachmentPicker {
         DispatchQueue.global(qos: .userInitiated).async {
           defer { if scoped { url.stopAccessingSecurityScopedResource() } }
           do {
-            let bytes = try PersonalAttachment.read(url, extensionInput: extensionInput)
+            let bytes = try vision ? PersonalAttachment.visionSnapshot(url) : PersonalAttachment.read(url, extensionInput: extensionInput)
             DispatchQueue.main.async {
-              result(["extension": ext, "content": FlutterStandardTypedData(bytes: bytes)])
+              result(["extension": vision ? "png" : ext, "content": FlutterStandardTypedData(bytes: bytes)])
             }
           } catch {
             let code = (error as? PersonalAttachment.Failure) == .oversize ? "MEDIA_TOO_LARGE" : "MEDIA_FILE_UNAVAILABLE"

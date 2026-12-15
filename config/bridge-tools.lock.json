@@ -645,6 +645,10 @@
         "discardLoopbackChat"
       ]
     },
+    "vision": {
+      "classes": ["VisionAsset", "VisionPreview", "VisionReply"],
+      "functions": ["visionAssets", "downloadVisionAsset", "importVisionAsset", "reviewVision", "answerVision", "cancelVision"]
+    },
     "resources": {
       "classes": [
         "LocalResources",

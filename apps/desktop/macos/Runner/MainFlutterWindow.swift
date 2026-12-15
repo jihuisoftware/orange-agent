@@ -88,7 +88,7 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: flutterViewController.engine.binaryMessenger)
     platformChannel?.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(FlutterError(code: "WINDOW_CLOSED", message: nil, details: nil)); return }
-      if ["selectLocalMedia", "selectPersonalAttachment", "selectExtensionInput", "choosePersonalAttachmentDestination",
+      if ["selectVisionSnapshot", "selectLocalMedia", "selectPersonalAttachment", "selectExtensionInput", "choosePersonalAttachmentDestination",
           "savePersonalAttachment", "discardPersonalAttachmentDestination"].contains(call.method) {
         guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {
           result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))

@@ -1,0 +1,298 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/vision.dart';
+
+import 'package:orange_desktop/vision_dialog.dart';
+
+import 'owned_model_fixture.dart';
+import 'reopen_host.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async => RustLib.init());
+  testWidgets('real packaged vision on private socket and no transcript', (
+    t,
+  ) async {
+    await t.pumpWidget(const MaterialApp(home: Scaffold()));
+    const channel = MethodChannel('orange_agent/platform');
+    final env = (await channel.invokeMapMethod<String, dynamic>(
+      'modelServiceEnvironment',
+    ))!;
+    final dir = env['contentsDirectory'] as String;
+    final root = await managedFixtureState();
+    final ipc = await Directory.systemTemp.createTemp('ov');
+    String? handle;
+    Object? primary;
+    try {
+      final h = (await reopenHost(root.path)).handle;
+      handle = h;
+      await configureModelService(
+        handle: h,
+        contentsDirectory: dir,
+        ipcDirectory: ipc.path,
+        osVersion: env['osVersion'] as String,
+      );
+      final path =
+          '$dir/Frameworks/App.framework/Resources/flutter_assets/assets/vision';
+      final assets = await visionAssets(handle: h);
+      expect(assets.map((v) => v.state), ['absent', 'absent']);
+      for (final a in assets) {
+        final op = 'fixture-${a.kind}';
+        try {
+          await importVisionAsset(
+            handle: h,
+            operationId: op,
+            kind: a.kind,
+            selectedFile: File('$path/${a.kind}.gguf')
+                .resolveSymbolicLinksSync(),
+          );
+        } finally {
+          await closeModelImport(handle: h, operationId: op);
+        }
+      }
+      expect((await visionAssets(handle: h)).map((v) => v.state), [
+        'verified',
+        'verified',
+      ]);
+      debugPrint('VISION_IMPORT verified=2');
+      const question =
+          'What is the main color in this image? Answer with one color word.';
+      Uint8List color(String name) => File('$path/$name.png').readAsBytesSync();
+      Future<VisionPreview> prepare(String name) =>
+          reviewVision(handle: h, bytes: color(name), question: question);
+      Future<VisionReply> send(VisionPreview item, String name) => answerVision(
+        handle: h,
+        ticket: item.ticket,
+        digest: item.digest,
+        bytes: color(name),
+        question: question,
+      );
+      Matcher denied(String code) =>
+          throwsA(isA<BridgeError>().having((e) => e.code, 'code', code));
+      final changed = await prepare('red');
+      await expectLater(send(changed, 'blue'), denied('VISION_STALE'));
+      await expectLater(send(changed, 'red'), denied('VISION_STALE'));
+      final withdrawn = await prepare('red');
+      await cancelVision(handle: h, ticket: withdrawn.ticket);
+      await expectLater(send(withdrawn, 'red'), denied('VISION_STALE'));
+      debugPrint(
+        'VISION_BIND changedDenied=true withdrawn=true replayDenied=true',
+      );
+      for (final name in ['red', 'blue', 'green']) {
+        final p = await prepare(name);
+        final answer = await send(p, name);
+        expect(
+          answer.text.toLowerCase().replaceAll(RegExp(r'[^a-z]'), ''),
+          name,
+        );
+        expect(answer.imageSha256, p.image.sha256);
+        expect(answer.inputTokens, greaterThan(1));
+        expect(answer.outputTokens, greaterThan(0));
+        expect(ipc.listSync().where((e) => e.path.endsWith('.sock')), isEmpty);
+        await expectLater(send(p, name), denied('VISION_STALE'));
+        debugPrint(
+          'VISION_IMAGE $name input=${answer.inputTokens} output=${answer.outputTokens} reaped=true',
+        );
+      }
+      Future<String> readImage(String name, String input) async {
+        final p = await reviewVision(
+          handle: h,
+          bytes: color(name),
+          question: input,
+        );
+        final reply = await answerVision(
+          handle: h,
+          ticket: p.ticket,
+          digest: p.digest,
+          bytes: color(name),
+          question: input,
+        );
+        expect(reply.imageSha256, p.image.sha256);
+        return reply.text
+            .toLowerCase()
+            .replaceAll(RegExp('[^a-z]+'), ' ')
+            .trim();
+      }
+
+      final page = await readImage(
+        'page',
+        'What is the name of this newspaper? Answer only with the name.',
+      );
+      expect(page, contains('new york times'));
+      final small = await readImage(
+        'excerpt',
+        'What is the title printed in large letters at the top?',
+      );
+      final exact = small.contains('a powdery surface is closely explored');
+      debugPrint('VISION_SAMPLE newspaper=true excerptExact=$exact');
+
+      final stop = await prepare('green');
+      final run = expectLater(send(stop, 'green'), denied('VISION_CANCELLED'));
+      final deadline = DateTime.now().add(const Duration(seconds: 10));
+      while (!ipc.listSync().any((e) => e.path.endsWith('.sock'))) {
+        if (DateTime.now().isAfter(deadline)) fail('no active socket');
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await cancelVision(handle: h, ticket: stop.ticket);
+      await run;
+      expect(ipc.listSync().where((e) => e.path.endsWith('.sock')), isEmpty);
+      // Only the OS file chooser is replaced. The snapshot came from the production
+      // native reader. The UI, FRB, cache, sandboxed backend and cleanup are real.
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'selectVisionSnapshot') {
+          throw StateError('unexpected platform operation');
+        }
+        return {'extension': 'png', 'content': color('page')};
+      });
+      try {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: VisionDialog(handle: h)),
+          ),
+        );
+        Finder key(String name) => find.byKey(ValueKey('vision-$name'));
+        Future<void> view(String name) async {
+          final limit = DateTime.now().add(const Duration(seconds: 55));
+          while (key(name).evaluate().isEmpty) {
+            if (key('note').evaluate().isNotEmpty) {
+              fail(t.widget<Text>(key('note')).data ?? 'vision failure');
+            }
+            if (DateTime.now().isAfter(limit)) {
+              fail('missing vision step $name');
+            }
+            await t.pump(const Duration(milliseconds: 60));
+          }
+          await t.ensureVisible(key(name));
+          await t.pumpAndSettle();
+        }
+
+        Future<void> tap(String name) async {
+          await view(name);
+          await t.tap(key(name));
+          await t.pump();
+        }
+
+        await tap('pick');
+        await view('question');
+        await t.enterText(
+          key('question'),
+          'Read the large headline. Answer in six words or less.',
+        );
+        await t.pump();
+        await tap('preview');
+        await view('send');
+        expect(ipc.listSync().where((e) => e.path.endsWith('.sock')), isEmpty);
+        await tap('send');
+        await view('answer');
+        final headline = t
+            .widget<SelectableText>(key('answer'))
+            .data!
+            .toLowerCase()
+            .trim();
+        expect(headline, contains('men walk on moon'));
+        await tap('clear');
+        expect(key('answer'), findsNothing);
+        expect(key('question'), findsNothing);
+        debugPrint(
+          'VISION_UI picker=fixture previewInert=true headline=true cleared=true',
+        );
+      } finally {
+        messenger.setMockMethodCallHandler(channel, null);
+        await t.pumpWidget(const SizedBox());
+      }
+      for (final file
+          in root
+              .listSync(recursive: true, followLinks: false)
+              .whereType<File>()) {
+        if (file.path.endsWith('.gguf')) continue;
+        final bytes = file.readAsBytesSync();
+        final raw = String.fromCharCodes(bytes);
+        for (final marker in [
+          question,
+          'Read the large headline',
+          'men walk on moon',
+          'What is the name of this newspaper',
+          'title printed in large letters',
+        ]) {
+          expect(raw.toLowerCase().contains(marker.toLowerCase()), isFalse);
+        }
+        expect(
+          raw.contains(String.fromCharCodes(color('page').take(128))),
+          isFalse,
+        );
+      }
+      debugPrint(
+        'VISION_NATIVE correct=3 canceled=true sockets=0 promptPersisted=false',
+      );
+    } catch (e) {
+      primary = e;
+      debugPrint('VISION_FAILED ${failureFacts(e)}');
+      rethrow;
+    } finally {
+      await cleanupAfter(primary, () => confirmedCleanup(handle, [root, ipc]));
+    }
+  });
+  if (const bool.fromEnvironment('ORANGE_VISION_LIVE_PROJECTOR')) {
+    testWidgets(
+      'live ModelScope projector transfer into empty application cache',
+      (t) async {
+        await t.pumpWidget(const MaterialApp(home: Scaffold()));
+        final env = (await const MethodChannel('orange_agent/platform')
+            .invokeMapMethod<String, dynamic>('modelServiceEnvironment'))!;
+        final state = await managedFixtureState();
+        final ipc = await Directory.systemTemp.createTemp('ov');
+        String? handle;
+        Object? primary;
+        try {
+          final h = (await reopenHost(state.path)).handle;
+          handle = h;
+          await configureModelService(
+            handle: h,
+            contentsDirectory: env['contentsDirectory'] as String,
+            ipcDirectory: ipc.path,
+            osVersion: env['osVersion'] as String,
+          );
+          expect((await visionAssets(handle: h)).map((v) => v.state), [
+            'absent',
+            'absent',
+          ]);
+          const op = 'native-vision-download';
+          try {
+            await downloadVisionAsset(
+              handle: h,
+              operationId: op,
+              kind: 'projector',
+              source: 'modelscope',
+            );
+          } finally {
+            await closeModelDownload(handle: h, operationId: op);
+          }
+          expect((await visionAssets(handle: h)).map((v) => v.state), [
+            'absent',
+            'verified',
+          ]);
+          debugPrint(
+            'VISION_DOWNLOAD source=modelscope projectorVerified=true modelDownloaded=false',
+          );
+        } catch (e) {
+          primary = e;
+          debugPrint('VISION_TRANSFER_FAILED ${failureFacts(e)}');
+          rethrow;
+        } finally {
+          await cleanupAfter(
+            primary,
+            () => confirmedCleanup(handle, [state, ipc]),
+          );
+        }
+      },
+    );
+  }
+}
