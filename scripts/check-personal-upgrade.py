@@ -20,12 +20,14 @@ from model_bundle import digest, verify_embedded
 
 LOCK_SHA256 = "b83afd380fcc06ea5f0617e89b237f7fd1325bbc57daacfd4f692196ae743748"
 # The spawned interruption probe reads the same argv as its parent.
-V02_DATA = "--v02-data" in sys.argv[1:]
-V03_DATA = "--v03-data" in sys.argv[1:]
-V03_SHA256 = "748a0fb0160c967394c2c4d93ec67b3186f2a2ebcfda4a87f85a5b7160982469"
-OFFLINE_DATA = V03_DATA or V02_DATA or "--offline-data" in sys.argv[1:]
-V02_SHA256 = "6e3c069f1db4c7ade8cf99460f120658c0bc4dd4afea4d53bd0454b8f59c2370"
-OFFLINE_LOCK_SHA256 = "7e4f261c1167dbb55ab42a140673f5193998b0f1a343f2d0abc7aff00f4370a3"
+PAIRS = {
+    "--offline-data": ("offline-rehearsal.lock.json", 6, "7e4f261c1167dbb55ab42a140673f5193998b0f1a343f2d0abc7aff00f4370a3"),
+    "--v02-data": ("personal-v02-rehearsal.lock.json", 7, "6e3c069f1db4c7ade8cf99460f120658c0bc4dd4afea4d53bd0454b8f59c2370"),
+    "--v03-data": ("personal-v03-rehearsal.lock.json", 8, "748a0fb0160c967394c2c4d93ec67b3186f2a2ebcfda4a87f85a5b7160982469"),
+    "--v04-data": ("personal-v04-rehearsal.lock.json", 9, "42df04e39dba1e942c4c03caeae16a50ccf162d7a422887e659ffaeef4cd0929"),
+}
+SELECTED = next((key for key in PAIRS if key in sys.argv[1:]), None)
+OFFLINE_DATA = SELECTED is not None
 APP = "orange_desktop.app"
 
 
@@ -45,21 +47,13 @@ def unique(items):
 
 
 def profile():
-    lock = "offline-rehearsal.lock.json" if OFFLINE_DATA else "desktop-rehearsal.lock.json"
-    if V02_DATA:
-        lock = "personal-v02-rehearsal.lock.json"
-    if V03_DATA:
-        lock = "personal-v03-rehearsal.lock.json"
+    lock, build, checksum = PAIRS.get(SELECTED, ("desktop-rehearsal.lock.json", 0, LOCK_SHA256))
     raw = (ROOT / "config" / lock).read_bytes()
-    require(hashlib.sha256(raw).hexdigest() == (V03_SHA256 if V03_DATA else V02_SHA256 if V02_DATA else OFFLINE_LOCK_SHA256 if OFFLINE_DATA else LOCK_SHA256), "unknown local release profile")
+    require(hashlib.sha256(raw).hexdigest()==checksum, "unknown local release profile")
     config = json.loads(raw, object_pairs_hook=unique)
     require(config["format"] == 1 and config["scope"] == "local-macos-arm64-rehearsal", "profile scope")
     releases = config["releases"]
-    labels = ["build-6", "build-7"] if OFFLINE_DATA else ["checkout", "wallet"]
-    if V02_DATA:
-        labels = ["build-7", "build-8"]
-    if V03_DATA:
-        labels = ["build-8","build-9"]
+    labels = [f"build-{build}",f"build-{build+1}"] if OFFLINE_DATA else ["checkout","wallet"]
     require([r["label"] for r in releases] == labels, "unexpected release direction")
     pins = {r["archive_sha256"]: r for r in releases}
     require(len(pins) == 2, "duplicate slot")
@@ -260,7 +254,7 @@ def check_data(root, phase):
     env.update(ORANGE_REHEARSAL_PHASE=phase, ORANGE_REHEARSAL_ROOT=str(root),
                ORANGE_REHEARSAL_NONCE=(root / "nonce").read_text(),
                ORANGE_REHEARSAL_BRIDGE=str(bridge), CARGO_NET_OFFLINE="true")
-    if V02_DATA or V03_DATA:
+    if OFFLINE_DATA and SELECTED!="--offline-data":
         # Load each installed framework with the FRB client from its own source.
         revision = PINS[bundle]["source"]
         driver = root / ("driver-" + revision)
@@ -301,15 +295,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("previous", type=Path)
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("--offline-data", action="store_true",
-                        help="Use build 6 and 7 pins and check data across both installed frameworks")
-    parser.add_argument("--v02-data", action="store_true",
-                        help="Check build 7 and 8 with their respective pinned native bindings")
-    parser.add_argument("--v03-data", action="store_true",
-                        help="Check build 8 and 9 with their respective pinned native bindings")
-    args = parser.parse_args()
-    require(sum((args.v02_data,args.v03_data,args.offline_data))<=1, "ambiguous release selection")
-    require((args.v03_data or args.v02_data or args.offline_data) == OFFLINE_DATA and args.v02_data==V02_DATA and args.v03_data==V03_DATA, "unexpected release selection")
+    options=parser.add_mutually_exclusive_group()
+    for key,(_,build,_) in PAIRS.items():
+        options.add_argument(key,action="store_const",const=key,dest="pair",
+                             help=f"Exercise build {build} to {build+1} and data recovery")
+    args=parser.parse_args()
+    require(args.pair==SELECTED,"unexpected release selection")
     with tempfile.TemporaryDirectory(prefix="oa-v01-" if OFFLINE_DATA else "oa-slot-", dir="/private/tmp") as tmp:
         root = Path(tmp).resolve()
         before = stage(args.previous, PREVIOUS, root)
