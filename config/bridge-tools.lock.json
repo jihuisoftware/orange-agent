@@ -474,6 +474,14 @@
         "cancelWorkflow",
         "workflowUsage"
       ]
+    },
+    "chat": {
+      "classes": [],
+      "functions": [
+        "prepareLocalChat",
+        "answerLocalChat",
+        "cancelLocalChat"
+      ]
     }
   }
 }

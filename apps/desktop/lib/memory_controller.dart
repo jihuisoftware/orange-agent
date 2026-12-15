@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'chat_reference.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/memory.dart' as api;
 
@@ -278,6 +279,53 @@ class MemoryController extends ChangeNotifier {
           ..sort(),
       ),
     );
+  }
+
+  ChatReference? chatReference() {
+    final chosen = selection;
+    final record = entry;
+    final epoch = visibilityEpoch;
+    if (_disposed ||
+        busy ||
+        chosen == null ||
+        record == null ||
+        !record.enabled ||
+        record.scopeId != chosen.scopeId ||
+        scope?.shared != false ||
+        scope?.enabled != true) {
+      return null;
+    }
+    bool same() {
+      final current = selection;
+      return !_disposed &&
+          !busy &&
+          epoch == visibilityEpoch &&
+          entry == record &&
+          current != null &&
+          current.scopeId == chosen.scopeId &&
+          current.sessionToken == chosen.sessionToken &&
+          listEquals(
+            current.sources.workspaceIds,
+            chosen.sources.workspaceIds,
+          ) &&
+          listEquals(
+            current.sources.memoryTokens,
+            chosen.sources.memoryTokens,
+          ) &&
+          scope?.shared == false &&
+          scope?.enabled == true;
+    }
+
+    return ChatReference('个人记忆 · ${record.title}', record.content, () async {
+      if (!same()) return false;
+      final fresh = await commands.read(
+        chosen,
+        record.entryId,
+        record.version,
+        0,
+      );
+      return same() && fresh.enabled && fresh == record;
+    });
   }
 
   void _hide() {

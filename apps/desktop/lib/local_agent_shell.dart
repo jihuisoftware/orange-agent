@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
+import 'chat_panel.dart';
+import 'text_goal_panel.dart';
+import 'chat_gateway.dart';
 import 'agent_panel.dart';
 import 'creation_panel.dart';
 import 'editing_panel.dart';
@@ -236,6 +239,28 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     children: [
       if (PersonalNavigation.guideOf(context) case final key?) _guide(key),
       const TaskDestination(),
+      WorkbenchPage(
+        PersonalSection.goal,
+        child: SectionTarget(
+          PersonalSection.goal,
+          child: TextGoalPanel(
+            key: ValueKey(widget.host.handle),
+            gateway: ChatGateway(widget.host.handle),
+          ),
+        ),
+      ),
+      WorkbenchPage(
+        PersonalSection.chat,
+        child: SectionTarget(
+          PersonalSection.chat,
+          child: ChatPanel(
+            key: ValueKey(widget.host.handle),
+            gateway: ChatGateway(widget.host.handle),
+            memory: memory.chatReference,
+            knowledge: () => knowledgePanel.currentState?.chatReference(),
+          ),
+        ),
+      ),
       if (models != null)
         WorkbenchPage(
           PersonalSection.models,

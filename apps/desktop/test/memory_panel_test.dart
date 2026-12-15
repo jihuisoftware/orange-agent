@@ -208,6 +208,21 @@ const summary = api.MemorySummary(
   contentBytes: '11',
 );
 void main() {
+  test('chat rechecks personal record contents and authority', () async {
+    final commands = MemoryFixture();
+    final c = await ready(commands);
+    addTearDown(c.dispose);
+    expect(c.chatReference(), isNull);
+    await c.readEntry(summary);
+    final selected = c.chatReference()!;
+    expect(await selected.valid(), isTrue);
+    commands.body = 'New text';
+    expect(await selected.valid(), isFalse);
+    commands.body = selected.text;
+    await c.closeAccess();
+    expect(await selected.valid(), isFalse);
+    expect(c.chatReference(), isNull);
+  });
   test('complete UTF8 body is loaded before editing and partial reads cannot become saved replacements', () async {
     final commands = MemoryFixture()..body = '${'甲' * 1365}${'乙' * 1000}';
     final c = await ready(commands);

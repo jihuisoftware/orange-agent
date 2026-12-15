@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 
+import 'chat_reference.dart';
 import 'src/rust/api/host.dart' show BridgeError, WorkspaceView;
 import 'src/rust/api/knowledge.dart' as api;
 
@@ -28,6 +29,36 @@ class KnowledgePanelState extends State<KnowledgePanel>
   bool _confirmRetirement = false;
   List<String> _savedNames = [];
   String? _notice;
+
+  ChatReference? chatReference() {
+    final selection = _selection;
+    final passage = _passage;
+    if (!mounted || _busy || selection == null || passage == null) return null;
+    final hit = passage.citation;
+    bool same() =>
+        mounted &&
+        _selection == selection &&
+        _passage == passage &&
+        _available.any(
+          (w) =>
+              w.workspaceId == selection.workspaceId &&
+              w.sessionToken == selection.sessionToken,
+        );
+    return ChatReference(
+      '知识库 · ${hit.path} · 字节 ${passage.startByte}–${passage.endByte}',
+      passage.text,
+      () async {
+        if (!same()) return false;
+        final fresh = await api.readKnowledgeCitation(
+          handle: widget.handle,
+          selection: selection,
+          hitId: hit.hitId,
+          expectedSha256: hit.sourceSha256,
+        );
+        return same() && fresh == passage;
+      },
+    );
+  }
 
   void _clearSavedControls() {
     _save = false;

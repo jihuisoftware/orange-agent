@@ -19,7 +19,9 @@ enum PersonalSection {
   diagnostics('本机诊断', Icons.troubleshoot_outlined, LogicalKeyboardKey.digit9),
   updates('版本与更新', Icons.system_update_alt, LogicalKeyboardKey.digit0),
   devices('自有设备', Icons.devices_outlined, LogicalKeyboardKey.keyD),
-  media('本地媒体', Icons.perm_media_outlined, LogicalKeyboardKey.keyM);
+  media('本地媒体', Icons.perm_media_outlined, LogicalKeyboardKey.keyM),
+  chat('多轮对话', Icons.forum_outlined, LogicalKeyboardKey.keyJ),
+  goal('文本目标', Icons.flag_outlined, LogicalKeyboardKey.keyG);
 
   const PersonalSection(this.label, this.icon, this.shortcut);
   final String label;
@@ -28,6 +30,8 @@ enum PersonalSection {
   String get shortcutLabel => switch (this) {
     PersonalSection.devices => 'D',
     PersonalSection.media => 'M',
+    PersonalSection.chat => 'J',
+    PersonalSection.goal => 'G',
     _ => '${(index + 1) % 10}',
   };
 }
@@ -109,6 +113,8 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
     final order = widget.workbench
         ? const [
             PersonalSection.task,
+            PersonalSection.chat,
+            PersonalSection.goal,
             PersonalSection.devices,
             PersonalSection.workspace,
             PersonalSection.knowledge,
@@ -315,7 +321,10 @@ class WorkbenchPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final active = PersonalNavigation.current(context);
     final visible = active == null || active == section;
-    if (section == PersonalSection.devices && !visible) {
+    if ((section == PersonalSection.devices ||
+            section == PersonalSection.chat ||
+            section == PersonalSection.goal) &&
+        !visible) {
       return const SizedBox.shrink();
     }
     return ExcludeFocus(
@@ -403,6 +412,13 @@ class TaskDestination extends StatelessWidget {
             spacing: 8,
             runSpacing: 4,
             children: [
+              ActionChip(
+                key: const ValueKey('open-chat'),
+                avatar: const Icon(Icons.forum_outlined, size: 18),
+                label: const Text('多轮对话'),
+                onPressed: () =>
+                    PersonalNavigation.jumpTo(context, PersonalSection.chat),
+              ),
               for (final s in [PersonalSection.task, PersonalSection.devices])
                 ChoiceChip(
                   key: ValueKey('destination-${s.name}'),

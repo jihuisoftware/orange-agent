@@ -1,0 +1,105 @@
+#!/usr/bin/env python3.12
+"""Run the disposable local or single-owner TLS chat test. No automatic downloads."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import selectors
+import subprocess
+import tempfile
+import threading
+import uuid
+
+from environment import ROOT, APP, tool_environment
+
+MODEL = '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def exercise(root, args):
+    env, tools = tool_environment()
+    env.update(ORANGE_CHAT_FIXTURE=str(root), ORANGE_CHAT_BRIDGE=str(args.bridge.resolve(strict=True)),
+               ORANGE_CHAT_LAN='yes' if args.pair else 'no',
+               ORANGE_CHAT_DEVICE=args.device or '', ORANGE_CHAT_ENDPOINT=args.endpoint or '')
+    subprocess.run([tools['flutter'], '--suppress-analytics', '--no-version-check', 'test',
+                    '--no-pub', '--reporter', 'expanded', 'acceptance/chat_gateway_test.dart'],
+                   env=env, cwd=APP, timeout=360, check=True)
+
+
+def local(root, args):
+    weights = args.runtime.resolve(strict=True)
+    executable = args.model_host.resolve(strict=True)
+    build = json.loads((weights/'build.json').read_text())
+    backend = weights/'build/bin/llama-server'
+    model = weights/(MODEL + '.gguf')
+    if (build['gpu_enabled'] is not False or digest(backend) != build['executable_sha256']
+            or digest(model) != MODEL or build['model_sha256'] != MODEL):
+        raise ValueError('Expected the verified local 0.5B CPU fixture')
+    service = root/'client/service'
+    service.mkdir(parents=True)
+    nonce = uuid.uuid4().hex + uuid.uuid4().hex
+    profile = service/'profile.json'
+    profile.write_text(json.dumps(dict(protocol=1, runtime_directory=str(service),
+        executable=str(backend), executable_sha256=build['executable_sha256'],
+        model=str(model), model_bytes=model.stat().st_size, model_sha256=MODEL,
+        model_version='qwen-desktop-acceptance-v1', context_tokens=4096, startup_timeout_seconds=120,
+        control_nonce=nonce, instance_id=uuid.uuid4().hex)))
+    with subprocess.Popen([executable, profile], cwd=root, env={'PATH': '/usr/bin:/bin'},
+                          text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        done = threading.Event()
+
+        def ping():
+            while not done.wait(1) and child.poll() is None:
+                child.stdin.write('ping\n')
+                child.stdin.flush()
+
+        child.stdin.write('auth ' + nonce + '\n')
+        child.stdin.flush()
+        heartbeat = threading.Thread(target=ping, daemon=True)
+        heartbeat.start()
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                if not selector.select(125) or json.loads(child.stdout.readline())['record']['phase'] != 'ready':
+                    raise RuntimeError('Model failed to start')
+            exercise(root, args)
+        finally:
+            done.set()
+            heartbeat.join(3)
+            child.stdin.close()
+            child.wait(20)
+            if json.loads((service/'process.json').read_bytes())['phase'] != 'stopped':
+                raise RuntimeError('Model cleanup unconfirmed')
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--bridge', type=Path, default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--runtime', type=Path)
+    mode.add_argument('--pair', type=Path, help='Private single-use offer for an authorized test device only')
+    parser.add_argument('--model-host', type=Path)
+    parser.add_argument('--device')
+    parser.add_argument('--endpoint')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(dir='/private/tmp', prefix='oa-chat-test-') as folder:
+        root = Path(folder)
+        if args.pair:
+            if not args.device or not args.endpoint or args.pair.is_symlink() or args.pair.stat().st_mode & 0o077:
+                parser.error('Provide a private pairing file and independently verified device and endpoint')
+            (root/'pair.json').write_bytes(args.pair.read_bytes())
+            exercise(root, args)
+        else:
+            if not args.model_host:
+                parser.error('--runtime requires --model-host')
+            local(root, args)
+
+
+if __name__ == '__main__':
+    main()

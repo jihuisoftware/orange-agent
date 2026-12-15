@@ -7,6 +7,7 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/account.dart';
+import 'api/chat.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/local_txt.dart';

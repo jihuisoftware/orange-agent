@@ -1021,3 +1021,5 @@ mod tests {
         );
     }
 }
+
+pub(crate) mod chat;

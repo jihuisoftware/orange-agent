@@ -197,7 +197,14 @@ void main() {
       await tester.tap(row);
       await visible(find.text(sentence));
       expect(find.textContaining('SHA-256 '), findsOneWidget);
+      final panel = tester.state<KnowledgePanelState>(
+        find.byType(KnowledgePanel),
+      );
+      final ref = panel.chatReference()!;
+      expect(ref.text, sentence);
+      expect(await tester.runAsync(ref.valid), isTrue);
       file.deleteSync();
+      expect(await tester.runAsync(ref.valid), isFalse);
       await tester.pump(const Duration(seconds: 3));
       await visible(find.text('来源已变化，请重新检索。'));
       expect(find.text(sentence), findsNothing);

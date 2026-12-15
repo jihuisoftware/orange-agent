@@ -113,6 +113,7 @@ pub(crate) enum ModelTransferSource {
 
 #[derive(Default)]
 pub(crate) struct Signals {
+    pub chat: Option<(String, watch::Sender<bool>)>,
     pub txt: Option<(String, watch::Sender<bool>)>,
     pub workflow: Option<(String, watch::Sender<bool>)>,
     schedules: HashMap<(String, String), schedules::ScheduleControl>,
@@ -151,6 +152,9 @@ pub(crate) struct Signals {
 }
 impl Signals {
     pub fn stop_all(&self) {
+        if let Some((_, stop)) = &self.chat {
+            stop.send_replace(true);
+        }
         if let Some((_, stop)) = &self.workflow {
             stop.send_replace(true);
         }
@@ -559,6 +563,26 @@ pub(crate) fn cancel_workflow(handle: &str, request: &str) -> Result<(), BridgeE
         Ok(())
     } else {
         Err(failure("WORKFLOW_STALE"))
+    }
+}
+
+pub(crate) fn cancel_chat(handle: &str, request: &str) -> Result<(), BridgeError> {
+    let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+    let session = registry
+        .as_ref()
+        .filter(|s| s.view.handle == handle)
+        .ok_or_else(|| failure("STALE_HOST_HANDLE"))?;
+    let signals = session
+        .signals
+        .lock()
+        .map_err(|_| failure("HOST_INTERNAL"))?;
+    if let Some((id, stop)) = &signals.chat
+        && id == request
+    {
+        stop.send_replace(true);
+        Ok(())
+    } else {
+        Err(failure("CHAT_STALE"))
     }
 }
 
