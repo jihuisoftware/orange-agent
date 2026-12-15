@@ -7,6 +7,7 @@ import 'api/account.dart';
 import 'api/chat.dart';
 import 'api/checks.dart';
 import 'api/collaboration.dart';
+import 'api/extensions.dart';
 import 'api/gateway.dart';
 import 'api/goals.dart';
 import 'api/host.dart';
@@ -81,6 +82,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ActivityRefund dco_decode_box_autoadd_activity_refund(dynamic raw);
+
+  @protected
+  AttachmentPreview dco_decode_box_autoadd_attachment_preview(dynamic raw);
 
   @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
@@ -331,6 +335,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExportReviewView dco_decode_export_review_view(dynamic raw);
 
   @protected
+  ExtensionAnswer dco_decode_extension_answer(dynamic raw);
+
+  @protected
+  ExtensionEvent dco_decode_extension_event(dynamic raw);
+
+  @protected
+  ExtensionPlugin dco_decode_extension_plugin(dynamic raw);
+
+  @protected
+  ExtensionReview dco_decode_extension_review(dynamic raw);
+
+  @protected
+  ExtensionTool dco_decode_extension_tool(dynamic raw);
+
+  @protected
   ForkFamilyView dco_decode_fork_family_view(dynamic raw);
 
   @protected
@@ -412,6 +431,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<ExportRetirementOutcomeView>
   dco_decode_list_export_retirement_outcome_view(dynamic raw);
+
+  @protected
+  List<ExtensionEvent> dco_decode_list_extension_event(dynamic raw);
+
+  @protected
+  List<ExtensionPlugin> dco_decode_list_extension_plugin(dynamic raw);
+
+  @protected
+  List<ExtensionTool> dco_decode_list_extension_tool(dynamic raw);
 
   @protected
   List<GoalSummary> dco_decode_list_goal_summary(dynamic raw);
@@ -663,6 +691,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ActivityRefund? dco_decode_opt_box_autoadd_activity_refund(dynamic raw);
+
+  @protected
+  AttachmentPreview? dco_decode_opt_box_autoadd_attachment_preview(dynamic raw);
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
@@ -1070,6 +1101,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  AttachmentPreview sse_decode_box_autoadd_attachment_preview(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
@@ -1392,6 +1428,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExportReviewView sse_decode_export_review_view(SseDeserializer deserializer);
 
   @protected
+  ExtensionAnswer sse_decode_extension_answer(SseDeserializer deserializer);
+
+  @protected
+  ExtensionEvent sse_decode_extension_event(SseDeserializer deserializer);
+
+  @protected
+  ExtensionPlugin sse_decode_extension_plugin(SseDeserializer deserializer);
+
+  @protected
+  ExtensionReview sse_decode_extension_review(SseDeserializer deserializer);
+
+  @protected
+  ExtensionTool sse_decode_extension_tool(SseDeserializer deserializer);
+
+  @protected
   ForkFamilyView sse_decode_fork_family_view(SseDeserializer deserializer);
 
   @protected
@@ -1495,6 +1546,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<ExportRetirementOutcomeView>
   sse_decode_list_export_retirement_outcome_view(SseDeserializer deserializer);
+
+  @protected
+  List<ExtensionEvent> sse_decode_list_extension_event(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ExtensionPlugin> sse_decode_list_extension_plugin(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ExtensionTool> sse_decode_list_extension_tool(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<GoalSummary> sse_decode_list_goal_summary(SseDeserializer deserializer);
@@ -1812,6 +1878,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ActivityRefund? sse_decode_opt_box_autoadd_activity_refund(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  AttachmentPreview? sse_decode_opt_box_autoadd_attachment_preview(
     SseDeserializer deserializer,
   );
 
@@ -2314,6 +2385,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_attachment_preview(
+    AttachmentPreview self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -2725,6 +2802,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_extension_answer(
+    ExtensionAnswer self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_extension_event(
+    ExtensionEvent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_extension_plugin(
+    ExtensionPlugin self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_extension_review(
+    ExtensionReview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_extension_tool(ExtensionTool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_fork_family_view(
     ForkFamilyView self,
     SseSerializer serializer,
@@ -2859,6 +2963,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_export_retirement_outcome_view(
     List<ExportRetirementOutcomeView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_extension_event(
+    List<ExtensionEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_extension_plugin(
+    List<ExtensionPlugin> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_extension_tool(
+    List<ExtensionTool> self,
     SseSerializer serializer,
   );
 
@@ -3297,6 +3419,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_activity_refund(
     ActivityRefund? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_attachment_preview(
+    AttachmentPreview? self,
     SseSerializer serializer,
   );
 

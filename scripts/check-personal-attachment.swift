@@ -33,6 +33,25 @@ import CryptoKit
     precondition(original == bytes)
     try Data(repeating: 65, count: 65537).write(to: link)
     rejected { _ = try PersonalAttachment.read(link) }
+    for ext in ["csv", "md", "txt", "ics"] {
+      let sample = directory.appendingPathComponent("example." + ext)
+      let full = Data(repeating: 97, count: 32768)
+      try full.write(to: sample)
+      if ext != "txt" { rejected { _ = try PersonalAttachment.read(sample) } }
+      let content = try PersonalAttachment.read(sample, extensionInput: true)
+      precondition(content == full)
+      try (full + bytes).write(to: sample)
+      rejected { _ = try PersonalAttachment.read(sample, extensionInput: true) }
+      if ext == "txt" { _ = try PersonalAttachment.read(sample) }
+    }
+    for ext in ["png", "wav"] {
+      let media = directory.appendingPathComponent("export." + ext)
+      try PersonalAttachment.save(bytes, to: media, ext: ext, digest: expected)
+      rejected { try PersonalAttachment.save(bytes, to: media, ext: ext, digest: expected) }
+      let exported = try Data(contentsOf: media)
+      precondition(exported == bytes)
+    }
+    print("PASS extension inputs 32 KiB, PNG/WAV destination protection")
     print("PASS native file snapshot, size, integrity, 0600, extension, no overwrite and link rejection")
   }
 }

@@ -33,6 +33,7 @@ pub mod workflows;
 
 pub mod chat;
 pub mod collaboration;
+pub mod extensions;
 pub mod goals;
 
 pub mod checks;

@@ -18,6 +18,7 @@ import 'first_run_guide.dart';
 import 'model_controller.dart';
 import 'model_panel.dart';
 import 'owned_node_panel.dart';
+import 'extensions_panel.dart';
 import 'personal_media_panel.dart' show LocalMediaPanel;
 import 'personal_account_panel.dart';
 import 'personal_account_area.dart';
@@ -372,6 +373,16 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         child: SectionTarget(
           PersonalSection.media,
           child: KeyedSubtree(key: mediaEntry, child: const LocalMediaPanel()),
+        ),
+      ),
+      WorkbenchPage(
+        PersonalSection.extensions,
+        child: SectionTarget(
+          PersonalSection.extensions,
+          child: ExtensionsPanel(
+            key: ValueKey(widget.host.handle),
+            gateway: ChatGateway(widget.host.handle),
+          ),
         ),
       ),
       WorkbenchPage(

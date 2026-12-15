@@ -504,6 +504,27 @@
         "cancelLocalChat"
       ]
     },
+    "extensions": {
+      "classes": [
+        "ExtensionTool",
+        "ExtensionPlugin",
+        "ExtensionReview",
+        "ExtensionAnswer",
+        "ExtensionEvent"
+      ],
+      "functions": [
+        "discoverExtensions",
+        "installExtension",
+        "listExtensions",
+        "changeExtension",
+        "reviewExtensionCall",
+        "confirmExtensionCall",
+        "discardExtensionCall",
+        "extensionHistory",
+        "draftExtensionInput",
+        "summarizeExtensionOutput"
+      ]
+    },
     "collaboration": {
       "classes": [
         "AgentAssignment",

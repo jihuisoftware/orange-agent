@@ -594,7 +594,7 @@ class PersonalMediaPanelState extends State<PersonalMediaPanel>
           ],
         ),
         if (_opened?.uploadId == item.uploadId && _remote != null) ...[
-          _preview(context, _remote!.preview, _remote!.content),
+          mediaPreview(context, _remote!.preview, _remote!.content),
           TextButton(
             onPressed: () => setState(_drop),
             child: const Text('关闭预览'),
@@ -623,7 +623,7 @@ class PersonalMediaPanelState extends State<PersonalMediaPanel>
         if (_draft case final draft?) ...[
           const Divider(),
           const Text('本机预览 · 尚未上传'),
-          _preview(context, draft.preview, _bytes!),
+          mediaPreview(context, draft.preview, _bytes!),
           Text(
             '将把以上文件完整保存到 ${_endpoint!.origin} 的个人附件。未被引用时，发布后保留 ${limits.publishedSeconds ~/ 3600} 小时。不会发起推理。',
           ),
@@ -832,7 +832,11 @@ String _size(int n) => n >= 1048576
     ? '${(n / 1024).toStringAsFixed(1)} KiB'
     : '$n 字节';
 
-Widget _preview(BuildContext context, AttachmentPreview info, Uint8List bytes) {
+Widget mediaPreview(
+  BuildContext context,
+  AttachmentPreview info,
+  Uint8List bytes,
+) {
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -1006,7 +1010,7 @@ class _LocalMediaPanelState extends State<LocalMediaPanel>
             if (busy) const LinearProgressIndicator(),
             if (error != null) Text(error!),
             if (info != null && bytes != null) ...[
-              _preview(context, info, bytes!),
+              mediaPreview(context, info, bytes!),
               if (info.mediaType == 'audio/wav' &&
                   info.peaks.every((p) => p == 0))
                 const Text('所有采样均为静音。'),

@@ -11,7 +11,12 @@ void main(List<String> args) async {
     final linkerConfig = input.packageRoot.resolve(
       '../../crates/desktop-bridge/build.rs',
     );
-    output.dependencies.addAll([verifier, lock, linkerConfig]);
+    // The paired manifest tracks the complete host source, including changes
+    // that leave the generated Dart API and ABI hash unchanged.
+    final bridgeLock = input.packageRoot.resolve(
+      '../../config/generated-bridge.lock.json',
+    );
+    output.dependencies.addAll([verifier, lock, linkerConfig, bridgeLock]);
     final result = await Process.run('python3', [
       File.fromUri(verifier).path,
       '--verify',

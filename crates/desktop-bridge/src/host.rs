@@ -149,6 +149,7 @@ struct Host {
     #[cfg(target_vendor = "apple")]
     repair: Option<checks::Pending>,
     routes: gateway::Registry,
+    extensions: extensions::Registry,
     owned_review: Option<owned_node::Pending>,
     virtual_review: Option<owned_node::project::Pending>,
     owned_plan: Option<owned_node::schedule::Pending>,
@@ -277,6 +278,7 @@ impl HostRegistry {
             #[cfg(target_vendor = "apple")]
             repair: None,
             routes: gateway::Registry::default(),
+            extensions: extensions::Registry::default(),
             owned_review: None,
             owned_plan: None,
             virtual_review: None,
@@ -1034,6 +1036,7 @@ mod tests {
 
 pub(crate) mod chat;
 pub(crate) mod collaboration;
+pub(crate) mod extensions;
 pub(crate) mod goals;
 
 pub(crate) mod checks;

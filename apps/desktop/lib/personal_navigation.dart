@@ -24,7 +24,8 @@ enum PersonalSection {
   goal('文本目标', Icons.flag_outlined, LogicalKeyboardKey.keyG),
   checks('验证与修复', Icons.fact_check_outlined, LogicalKeyboardKey.keyT),
   projects('项目验证', Icons.account_tree_outlined, LogicalKeyboardKey.keyP),
-  studio('项目与会话', Icons.space_dashboard_outlined, LogicalKeyboardKey.keyH);
+  studio('项目与会话', Icons.space_dashboard_outlined, LogicalKeyboardKey.keyH),
+  extensions('工具与扩展', Icons.extension_outlined, LogicalKeyboardKey.keyU);
 
   const PersonalSection(this.label, this.icon, this.shortcut);
   final String label;
@@ -38,6 +39,7 @@ enum PersonalSection {
     PersonalSection.checks => 'T',
     PersonalSection.projects => 'P',
     PersonalSection.studio => 'H',
+    PersonalSection.extensions => 'U',
     _ => '${(index + 1) % 10}',
   };
 }
@@ -134,6 +136,7 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
             PersonalSection.knowledge,
             PersonalSection.memory,
             PersonalSection.media,
+            PersonalSection.extensions,
             PersonalSection.recovery,
             PersonalSection.retention,
             PersonalSection.account,
@@ -337,6 +340,7 @@ class WorkbenchPage extends StatelessWidget {
     final visible = active == null || active == section;
     if ((section == PersonalSection.devices ||
             section == PersonalSection.chat ||
+            section == PersonalSection.extensions ||
             section == PersonalSection.goal ||
             section == PersonalSection.checks ||
             section == PersonalSection.projects) &&

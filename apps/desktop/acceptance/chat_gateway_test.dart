@@ -14,6 +14,7 @@ import 'workspace_checks.dart';
 import 'gateway_acceptance.dart';
 import 'memory_acceptance.dart';
 import 'mission_acceptance.dart';
+import 'extension_acceptance.dart';
 import 'studio_acceptance.dart';
 import 'project_report.dart';
 
@@ -88,6 +89,10 @@ void main() {
       RustLib.dispose();
     }
   });
+  if (stage.startsWith('extension-')) {
+    registerExtensions(stage, root, () => gateway);
+    return;
+  }
   if (stage.startsWith('mission-')) {
     registerMissions(stage, root, () => session.handle);
     return;

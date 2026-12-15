@@ -12,6 +12,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 cache-volume-tests = []
 
 [dependencies]
+base64 = "=0.22.1"
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 flutter_rust_bridge.workspace = true
 orange-agent-runtime.workspace = true

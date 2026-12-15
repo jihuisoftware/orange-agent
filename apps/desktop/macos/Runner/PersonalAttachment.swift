@@ -15,9 +15,10 @@ enum PersonalAttachment {
     }
   }
 
-  static func read(_ url: URL) throws -> Data {
+  static func read(_ url: URL, extensionInput: Bool = false) throws -> Data {
     guard url.isFileURL else { throw Failure.invalid }
-    let bound = try limit(url.pathExtension.lowercased())
+    let ext = url.pathExtension.lowercased()
+    let bound = try extensionInput && ["csv", "ics", "md", "txt"].contains(ext) ? 32768 : limit(ext)
     let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
     guard fd >= 0 else { throw Failure.unavailable }
     defer { Darwin.close(fd) }
@@ -91,9 +92,11 @@ final class PersonalAttachmentPicker {
 
   func perform(_ call: FlutterMethodCall, on window: NSWindow, result: @escaping FlutterResult) {
     let invalid = FlutterError(code: "MEDIA_DESTINATION", message: nil, details: nil)
-    if call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" {
+    let extensionInput = call.method == "selectExtensionInput"
+    if call.method == "selectPersonalAttachment" || call.method == "selectLocalMedia" || extensionInput {
+      let allowed = extensionInput ? ["csv", "ics", "md", "txt"] : ["txt", "png", "wav"]
       guard let formats = call.arguments as? [String], !formats.isEmpty,
-            formats.allSatisfy({ ["txt", "png", "wav"].contains($0) }) else {
+            formats.allSatisfy({ allowed.contains($0) }) else {
         result(FlutterError(code: "MEDIA_FORMAT", message: nil, details: nil))
         return
       }
@@ -104,6 +107,7 @@ final class PersonalAttachmentPicker {
       panel.allowsMultipleSelection = false
       panel.resolvesAliases = false
       panel.message = call.method == "selectLocalMedia" ? "仅在本机检查所选文件。不会上传或调用模型。" : "仅在本机检查文件。确认上传之前不会发送内容。"
+      if extensionInput { panel.message = "将选中文本复制到工具参数中。核对并批准前不会发送内容。" }
       panel.beginSheetModal(for: window) { response in
         guard response == .OK, let url = panel.url else { result(nil); return }
         let ext = url.pathExtension.lowercased()
@@ -112,7 +116,7 @@ final class PersonalAttachmentPicker {
         DispatchQueue.global(qos: .userInitiated).async {
           defer { if scoped { url.stopAccessingSecurityScopedResource() } }
           do {
-            let bytes = try PersonalAttachment.read(url)
+            let bytes = try PersonalAttachment.read(url, extensionInput: extensionInput)
             DispatchQueue.main.async {
               result(["extension": ext, "content": FlutterStandardTypedData(bytes: bytes)])
             }
