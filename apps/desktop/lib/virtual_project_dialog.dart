@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/owned_node.dart';
 
-/// The desktop only sends selected text files with the pinned statistics module.
+/// Only selected files leave the grant. Native tests require the pinned KVM profile.
 /// Neither the workspace token nor an absolute path is sent to the node.
 class VirtualProjectDialog extends StatefulWidget {
   const VirtualProjectDialog({
@@ -40,6 +40,8 @@ class _ProjectState extends State<VirtualProjectDialog>
   WorkspaceView? folder;
   VirtualProject? current;
   bool busy = false;
+  bool rust = false;
+  int delay = 0;
   int epoch = 0;
   Timer? expiry, monitor;
   _Mode mode = _Mode.history;
@@ -94,6 +96,8 @@ class _ProjectState extends State<VirtualProjectDialog>
     current = null;
     folder = null;
     deleting = null;
+    rust = false;
+    delay = 0;
     mode = _Mode.history;
     busy = false;
     note = null;
@@ -156,9 +160,27 @@ class _ProjectState extends State<VirtualProjectDialog>
       );
       if (live(n)) {
         setState(() {
-          paths = list;
+          paths = rust
+              ? list
+                    .where(
+                      (name) =>
+                          name.startsWith('src/') &&
+                          name.endsWith('.rs') &&
+                          name != 'src/lib.rs' &&
+                          !name
+                              .split('/')
+                              .skip(1)
+                              .take(name.split('/').length - 2)
+                              .any((p) => p.endsWith('.rs')),
+                    )
+                    .toList()
+              : list;
           busy = false;
-          if (list.isEmpty) note = '未找到可用的文本文件。';
+          if (rust && paths.isEmpty) {
+            note = '在项目根目录中选择 src/lib.rs 以外的 Rust 模块。请核对目录或缩小搜索范围。';
+          } else if (paths.isEmpty) {
+            note = '未找到可用的文本文件。';
+          }
         });
       }
     } catch (_) {
@@ -221,7 +243,7 @@ class _ProjectState extends State<VirtualProjectDialog>
       if (!live(n)) return;
       final reason = switch (e) {
         BridgeError(code: 'OWNED_NOT_FOUND') => '未找到该副本，或节点未开启隔离工作区。不会自动重新上传。',
-        BridgeError(code: 'OWNED_DENIED') => '设备拒绝访问，请重新核对配对。',
+        BridgeError(code: 'OWNED_DENIED') => '设备拒绝访问。请检查配对、工作区开关和虚拟机镜像摘要。',
         BridgeError(code: 'OWNED_INVALID') => '请检查文件数量、类型、路径和大小。',
         BridgeError(code: 'OWNED_UNCONFIRMED') => '操作未确认，请按原编号查询。不会自动重发执行请求。',
         _ => '输入、授权或任务状态已变化，请重新核对。已收起内容。',
@@ -347,30 +369,77 @@ class _ProjectState extends State<VirtualProjectDialog>
         ),
     ],
   );
+  void choose(bool native) {
+    setState(() {
+      clear();
+      rust = native;
+      mode = _Mode.choose;
+      folder = folders.first;
+      pattern.text = native ? 'src/**/*.rs' : '**';
+    });
+    top();
+  }
+
   Widget listing() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const SizedBox(height: 8),
-      const Text(
-        '在自己的设备上统计多份文件的行数和 TODO 数量。只传选中文件的完整副本和内置程序，不共享目录访问权。需要节点已开启工作区。',
+      const Text('仅向已配对的个人设备发送选中的副本。上传和执行分别批准。'),
+      const SizedBox(height: 14),
+      Card.outlined(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Rust 项目测试', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              const Text(
+                '在 Linux 设备的一次性 KVM 虚拟机中编译并运行单元测试。适用于无外部依赖的库，需节点开启 Rust 测试。',
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: folders.isEmpty ? null : () => choose(true),
+                icon: const Icon(Icons.science_outlined),
+                label: const Text('选择 Rust 项目'),
+              ),
+            ],
+          ),
+        ),
       ),
       const SizedBox(height: 12),
-      FilledButton.icon(
-        onPressed: folders.isEmpty
-            ? null
-            : () => setState(() {
-                clear();
-                mode = _Mode.choose;
-                folder = folders.first;
-                pattern.text = '**';
-              }),
-        icon: const Icon(Icons.add),
-        label: const Text('选择文件副本'),
+      Card.outlined(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('文件统计', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              const Text('使用内置 Wasm 程序统计行数和 TODO 数量，不执行文件中的代码。'),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: folders.isEmpty ? null : () => choose(false),
+                icon: const Icon(Icons.description_outlined),
+                label: const Text('选择文件副本'),
+              ),
+            ],
+          ),
+        ),
       ),
+      const SizedBox(height: 16),
       if (folders.isEmpty) const Text('请先在工作区授权本机目录。'),
+      if (items.isNotEmpty)
+        Text('此设备上的任务', style: Theme.of(context).textTheme.titleMedium),
       for (final r in items) ...[
         const Divider(height: 24),
-        Text(label(r.state)),
+        Text(
+          r.vmSha256 == null
+              ? label(r.state)
+              : 'Rust 测试 · ${r.state == "completed" ? "报告已生成" : label(r.state)}',
+        ),
         Text(r.id),
         if (match(r) == null) const Text('需要重新授权原目录才能读取结果。'),
         Wrap(
@@ -405,6 +474,14 @@ class _ProjectState extends State<VirtualProjectDialog>
   Widget picker() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      if (rust) ...[
+        Text('选择 Rust 库根目录', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        const Text(
+          '入口 src/lib.rs 会一并上传。只勾选本次所需的其他模块。无需 Cargo.toml，不下载依赖，不运行构建脚本。',
+        ),
+        const SizedBox(height: 10),
+      ],
       DropdownButtonFormField<WorkspaceView>(
         initialValue: folder,
         isExpanded: true,
@@ -423,9 +500,26 @@ class _ProjectState extends State<VirtualProjectDialog>
       ),
       TextField(
         controller: pattern,
-        decoration: const InputDecoration(labelText: '文件筛选，例如 **/*.txt'),
+        decoration: InputDecoration(
+          labelText: rust ? '模块筛选，例如 src/**/*.rs' : '文件筛选，例如 **/*.txt',
+        ),
       ),
-      const Text('最多 16 个文本文件，每个不超过 64 KiB，总计不超过 256 KiB。仅显示筛选结果中的可用文件。'),
+      if (rust) ...[
+        const SizedBox(height: 10),
+        const Text('入口和每个模块最多 64 KiB。可选 1 至 16 个附加模块，合计最多 256 KiB。'),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<int>(
+          initialValue: delay,
+          decoration: const InputDecoration(labelText: '最早执行时间'),
+          items: const [
+            DropdownMenuItem(value: 0, child: Text('批准后立即排队')),
+            DropdownMenuItem(value: 30, child: Text('预览生成 30 秒后')),
+            DropdownMenuItem(value: 300, child: Text('预览生成 5 分钟后')),
+          ],
+          onChanged: (value) => setState(() => delay = value ?? 0),
+        ),
+      ] else
+        const Text('最多 16 个文本文件，每个不超过 64 KiB，总计不超过 256 KiB。仅显示筛选结果中的可用文件。'),
       OutlinedButton(onPressed: find, child: const Text('列出本机文件')),
       for (final path in paths)
         CheckboxListTile(
@@ -446,31 +540,69 @@ class _ProjectState extends State<VirtualProjectDialog>
         onPressed: selected.isEmpty
             ? null
             : () => run(
-                () => reviewVirtualProject(
-                  handle: handle,
-                  peer: device.peer,
-                  scope: scope(folder!),
-                  paths: selected.toList(),
-                ),
+                () => rust
+                    ? reviewRustProject(
+                        handle: handle,
+                        peer: device.peer,
+                        scope: scope(folder!),
+                        paths: ['src/lib.rs', ...selected],
+                        delaySeconds: delay,
+                      )
+                    : reviewVirtualProject(
+                        handle: handle,
+                        peer: device.peer,
+                        scope: scope(folder!),
+                        paths: selected.toList(),
+                      ),
               ),
-        child: Text('预览 ${selected.length} 个文件'),
+        child: Text(
+          rust ? '预览入口和 ${selected.length} 个模块' : '预览 ${selected.length} 个文件',
+        ),
       ),
       TextButton(onPressed: index, child: const Text('返回记录')),
     ],
   );
+  String status(VirtualProject r) {
+    if (r.vmSha256 == null || r.state != 'completed') return label(r.state);
+    return switch (r.testVerdict) {
+      'passed' => '单元测试通过',
+      'test_failed' => '存在失败的测试',
+      'compile_error' => '编译失败，未运行测试',
+      'incomplete' => '未执行全部测试',
+      _ => '报告不可用',
+    };
+  }
+
+  String startTime(VirtualProject r) {
+    final date = DateTime.fromMillisecondsSinceEpoch(
+      int.parse(r.startAt!) * 1000,
+    );
+    return date.toLocal().toString().split('.').first;
+  }
+
   Widget preview(VirtualProject r) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const SizedBox(height: 10),
-      Text(label(r.state), style: Theme.of(context).textTheme.titleMedium),
+      Text(status(r), style: Theme.of(context).textTheme.titleMedium),
       Text('本机来源  ${match(r)?.displayPath ?? "已失效"}'),
       Text('设备指纹  ${device.device}'),
-      const Text('程序在独立 WebAssembly 内存中读取输入，限制 4 MiB 线性内存。不运行文件中的代码。'),
+      if (r.vmSha256 != null) ...[
+        const SizedBox(height: 8),
+        const Text('Rust 1.97.1 · Linux KVM · 1 核 · 3 GiB · 最长 45 秒'),
+        const Text('在一次性虚拟机中执行选中源码中的测试，不挂载宿主目录，也不提供网络设备。'),
+        Text('最早执行时间  ${startTime(r)}（本机时间，仍需批准）'),
+        const SizedBox(height: 8),
+        SelectableText('镜像 SHA-256\n${r.vmSha256}'),
+      ] else
+        const Text('程序在独立 WebAssembly 内存中读取输入，限制 4 MiB 线性内存。不运行文件中的代码。'),
       ExpansionTile(
-        title: const Text('文件和程序摘要'),
+        title: Text(r.vmSha256 == null ? '文件和程序摘要' : '文件和清单摘要'),
         children: [
           SelectableText(
-            '程序 SHA-256\n${r.moduleSha256}\n清单 SHA-256\n${r.fingerprint}',
+            r.vmSha256 != null
+                ? '清单 SHA-256\n${r.fingerprint}'
+                : '程序 SHA-256\n${r.moduleSha256}\n清单 SHA-256\n${r.fingerprint}',
           ),
           for (final f in r.files) SelectableText('${f.path}\n${f.sha256}'),
         ],
@@ -478,7 +610,10 @@ class _ProjectState extends State<VirtualProjectDialog>
       for (final f in r.files) Text('${f.path} · ${f.bytes} 字节'),
       const SizedBox(height: 12),
       if (r.state == 'review') ...[
-        const Text('批准后发送完整文件和程序。请排除密钥和个人隐私。设备暂存未加密的输入，上传后仍需单独批准执行。'),
+        if (r.vmSha256 != null)
+          const Text('核对设备和镜像摘要。上传全部所列源码，设备会暂存未加密副本。请先排除密钥和隐私内容。此步不会编译或运行。')
+        else
+          const Text('批准后发送完整文件和程序。请排除密钥和个人隐私。设备暂存未加密的输入，上传后仍需单独批准执行。'),
         FilledButton(
           onPressed: () => run(
             () => transferVirtualProject(
@@ -492,7 +627,10 @@ class _ProjectState extends State<VirtualProjectDialog>
         ),
       ] else ...[
         if (r.state == 'ready') ...[
-          const Text('批准后，设备可独立运行一次统计程序，执行时清除上传分片，结果最多保留 24 小时。'),
+          if (r.vmSha256 != null)
+            const Text('批准后即使关闭桌面，节点也能独立编译和运行一次。诊断可能包含源码，结果最多保留 24 小时。')
+          else
+            const Text('批准后，设备可独立运行一次统计程序，执行时清除上传分片，结果最多保留 24 小时。'),
           FilledButton(
             onPressed: () => run(
               () => executeVirtualProject(
@@ -503,7 +641,7 @@ class _ProjectState extends State<VirtualProjectDialog>
               ),
               expected: r,
             ),
-            child: const Text('批准运行统计程序'),
+            child: Text(r.vmSha256 == null ? '批准运行统计程序' : '批准编译并运行测试'),
           ),
         ],
         if (r.state == 'uploading')
@@ -512,14 +650,22 @@ class _ProjectState extends State<VirtualProjectDialog>
             child: const Text('续传缺失文件'),
           ),
         if (r.result != null) ...[
-          SelectableText(r.result!, key: const ValueKey('workspace-output')),
+          if (r.vmSha256 != null) ...[
+            const Divider(height: 24),
+            Text('测试输出', style: Theme.of(context).textTheme.titleSmall),
+            const Text('来自个人节点的报告，未写回本机工程。'),
+          ],
+          SelectableText(
+            r.testLog ?? r.result!,
+            key: const ValueKey('workspace-output'),
+          ),
           Text('结果 SHA-256  ${r.resultSha256}'),
           const Text('显示期间每 5 秒核对原文件和设备权限，最多显示两分钟。'),
         ],
         if (['queued', 'running', 'unconfirmed'].contains(r.state))
           OutlinedButton(
             onPressed: () => run(() => read(r), expected: r),
-            child: const Text('同步统计结果'),
+            child: Text(r.vmSha256 == null ? '同步统计结果' : '同步测试结果'),
           ),
         remove(r),
       ],

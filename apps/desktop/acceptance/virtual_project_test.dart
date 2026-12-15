@@ -93,6 +93,33 @@ void main() {
         throwsA(isA<host.BridgeError>()),
       );
       file.writeAsStringSync(original);
+      if (env['ORANGE_CHECK_WASM_ONLY'] == '1') {
+        final src = Directory('${project.path}/src')..createSync();
+        File('${src.path}/lib.rs').writeAsStringSync('mod range;');
+        File('${src.path}/range.rs').writeAsStringSync('pub fn add()->u8{3}');
+        final rust = await reviewRustProject(
+          handle: handle,
+          peer: device.peer,
+          scope: scope(),
+          paths: ['src/lib.rs', 'src/range.rs'],
+          delaySeconds: 0,
+        );
+        await expectLater(
+          transferVirtualProject(
+            handle: handle,
+            id: rust.id,
+            approval: rust.approval!,
+          ),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'unsupported profile',
+              'OWNED_DENIED',
+            ),
+          ),
+        );
+        debugPrint('WASM_ONLY rustRefused=true');
+      }
       expect(await list(), isEmpty);
     });
   }

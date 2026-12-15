@@ -6,6 +6,16 @@ use std::collections::BTreeSet;
 
 pub const PROTOCOL: &str = "orange-owned-workspace-v3";
 pub const PROFILE: &str = "wasmi-2.0.6-pure-frame-v1";
+pub const RUST_VM: &str = "rustc-1.97.1-kvm-v1:";
+pub fn rust_source(name: &str) -> bool {
+    name.starts_with("src/")
+        && name.ends_with(".rs")
+        && name != "src/lib.rs"
+        && !name
+            .split('/')
+            .take(name.split('/').count() - 1)
+            .any(|part| part.ends_with(".rs"))
+}
 pub const MAX_FILE: u32 = 65536;
 pub const MAX_INPUTS: usize = 16;
 pub const MAX_TOTAL: u32 = 262144;
@@ -50,14 +60,21 @@ pub struct Workspace {
     pub deadline: i64,
 }
 impl Workspace {
+    pub fn vm_pin(&self) -> Option<&str> {
+        self.profile.strip_prefix(RUST_VM).filter(|pin| hex64(pin))
+    }
+
     pub fn valid(&self) -> bool {
         let mut names = BTreeSet::new();
         uuid4(&self.id)
             && uuid4(&self.peer)
             && hex64(&self.device)
-            && self.profile == PROFILE
+            && ((self.profile == PROFILE && self.module.name == "program.wasm")
+                || (self.vm_pin().is_some()
+                    && self.module.name == "src/lib.rs"
+                    && self.required.is_empty()
+                    && self.files.iter().all(|f| rust_source(&f.name))))
             && self.module.valid()
-            && self.module.name == "program.wasm"
             && self.module.bytes >= 8
             && (1..=MAX_INPUTS).contains(&self.files.len())
             && self

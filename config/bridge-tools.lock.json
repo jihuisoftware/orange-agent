@@ -481,6 +481,7 @@
         "forgetOwnedRun",
         "findVirtualInputs",
         "reviewVirtualProject",
+        "reviewRustProject",
         "discardVirtualReview",
         "transferVirtualProject",
         "resumeVirtualProject",

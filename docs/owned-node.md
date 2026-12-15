@@ -30,3 +30,9 @@ python3.12 -B scripts/check-owned-node.py --node "$NODE_BINARY" --runtime "$MODE
 ## V3 远端副本与验收
 
 协议和无系统导入的统计程序固定在 config/owned-workspace.lock.json。桌面不读取相邻仓库。运行 scripts/verify-owned-node.py 核对三个版本。使用 scripts/check-owned-runs.py 的 --workspace 选项和独立临时节点验收。第一次进程只批准上传，第二次进程先重新取得目录授权，再核对并批准执行。CLI 支持显式选择自己的模块。不同配对之间不共享文件和执行记录。
+
+### 可选 Rust 项目测试
+
+构建 23 将 `5350940` 的 V3 协议快照和独立的 Linux KVM 镜像摘要锁在桌面仓库。Rust 预览入口显式加入 src/lib.rs、模块清单和最早执行时间，不会把普通统计任务升级为编译任务。镜像不匹配、节点未开启 Rust 或设备拒绝时不发送文件。上传资格与执行资格单独核对。同步前重新检查原目录授权和所有源码。工作区历史不返回文件内容、路径清单或诊断，只有重新核对成功后才能显示结果。completed 表示收到了报告，另行核对 testVerdict 与诊断明细。输入、授权变化时收起报告。
+
+`scripts/check-rust-workspace.py` 使用已验证的 Linux 开发包和隔离测试数据，要求既有的所有者 SSH 连接和临时目录。参数为 --socket 本机复用套接字、--host 目标别名、--remote 远端临时测试包根、--package 本地锁定归档、--bridge 匹配的桥接库，以及 --case（passed、compile_error、test_failed 或 incomplete）。Linux 端需事先完成离线镜像构建。每个案例启动三个独立 Flutter 测试进程，执行期间关闭工作区的临时回环转发，管理连接保留。仅在自己的测试设备上运行，避免使用日常配对信息。

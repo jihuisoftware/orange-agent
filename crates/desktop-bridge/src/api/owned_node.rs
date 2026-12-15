@@ -185,6 +185,10 @@ pub struct VirtualProject {
     pub permission_version: String,
     pub fingerprint: String,
     pub module_sha256: String,
+    pub vm_sha256: Option<String>,
+    pub start_at: Option<String>,
+    pub test_verdict: Option<String>,
+    pub test_log: Option<String>,
     pub files: Vec<VirtualInput>,
     pub state: String,
     pub received: u32,
@@ -206,7 +210,17 @@ pub async fn review_virtual_project(
     scope: HostWorkspaceRef,
     paths: Vec<String>,
 ) -> Result<VirtualProject, BridgeError> {
-    node::project::review(handle, peer, scope, paths).await
+    node::project::review(handle, peer, scope, paths, None).await
+}
+/// Explicitly select a pinned Linux Rust test VM. The first path is the crate root.
+pub async fn review_rust_project(
+    handle: String,
+    peer: String,
+    scope: HostWorkspaceRef,
+    paths: Vec<String>,
+    delay_seconds: u32,
+) -> Result<VirtualProject, BridgeError> {
+    node::project::review(handle, peer, scope, paths, Some(delay_seconds)).await
 }
 pub async fn discard_virtual_review(handle: String, id: String) -> Result<(), BridgeError> {
     node::project::discard(handle, id).await

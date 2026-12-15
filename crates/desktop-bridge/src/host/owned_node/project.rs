@@ -1,8 +1,10 @@
 //! Grant-bound transfers. The desktop never interprets a supplied executable,
 //! retries a commit, or writes remote bytes into a local project.
+mod rust_test;
 use super::super::{selected_workspace_grant, studio::allowed_file};
 use super::workspace_wire::{
-    Begin, Commit, FileSpec, MAX_FILE, MAX_INPUTS, MAX_OUTPUT, PROFILE, Workspace, WorkspaceReceipt,
+    Begin, Commit, FileSpec, MAX_FILE, MAX_INPUTS, MAX_OUTPUT, PROFILE, RUST_VM, Workspace,
+    WorkspaceReceipt,
 };
 use super::{
     Access, Host, Result, TTL, access, changed, db, digest, invalid, local, now, response, storage,
@@ -60,13 +62,23 @@ impl Entry {
         })
     }
     fn public(&self) -> VirtualProject {
+        // History has no workspace grant. Expose only the type, never project file hashes or logs.
+        let native = self
+            .manifest
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Workspace>(raw).ok())
+            .is_some_and(|w| w.fingerprint() == self.proof && w.vm_pin() == Some(rust_test::PIN));
         VirtualProject {
             id: self.id.clone(),
             peer: self.peer.clone(),
             workspace_id: self.workspace.clone(),
             permission_version: self.permission.clone(),
             fingerprint: self.proof.clone(),
-            module_sha256: PIN.into(),
+            module_sha256: if native { String::new() } else { PIN.into() },
+            vm_sha256: native.then(|| rust_test::PIN.into()),
+            start_at: None,
+            test_verdict: None,
+            test_log: None,
             files: vec![],
             state: self.state.clone(),
             received: self.parts,
@@ -87,13 +99,22 @@ impl Entry {
             || w.peer != self.peer
             || w.device != a.view.device
             || self.proof != w.fingerprint()
-            || w.module.sha256 != PIN
-            || w.module.bytes != MODULE.len() as u32
-            || digest(MODULE) != PIN
+            || !trusted_profile(&w)
         {
             return Err(changed());
         }
         Ok(w)
+    }
+}
+fn trusted_profile(w: &Workspace) -> bool {
+    match w.vm_pin() {
+        Some(pin) => pin == rust_test::PIN,
+        None => {
+            w.profile == PROFILE
+                && w.module.sha256 == PIN
+                && w.module.bytes == MODULE.len() as u32
+                && digest(MODULE) == PIN
+        }
     }
 }
 const SELECT: &str =
@@ -174,14 +195,14 @@ async fn read(g: &WorkspaceGrant, path: &str, expected: Option<&str>) -> Result<
     Ok(f.content.as_bytes().to_vec())
 }
 async fn check(g: &WorkspaceGrant, w: &Workspace) -> Result<()> {
-    for f in &w.files {
+    for f in w.items().skip(usize::from(w.vm_pin().is_none())) {
         read(g, &f.name, Some(&f.sha256)).await?;
     }
     Ok(())
 }
 fn descriptions(w: &Workspace) -> Vec<VirtualInput> {
-    w.files
-        .iter()
+    w.items()
+        .skip(usize::from(w.vm_pin().is_none()))
         .map(|f| VirtualInput {
             path: f.name.clone(),
             bytes: f.bytes,
@@ -194,8 +215,11 @@ pub(crate) async fn review(
     peer: String,
     scope: HostWorkspaceRef,
     paths: Vec<String>,
+    rust_delay: Option<u32>,
 ) -> Result<VirtualProject> {
-    if paths.is_empty() || paths.len() > MAX_INPUTS || digest(MODULE) != PIN {
+    if let Some(delay) = rust_delay {
+        rust_test::selection(&paths, delay)?;
+    } else if paths.is_empty() || paths.len() > MAX_INPUTS || digest(MODULE) != PIN {
         return Err(invalid());
     }
     let (p, s) = (peer.clone(), scope.clone());
@@ -207,6 +231,9 @@ pub(crate) async fn review(
     let mut files = vec![];
     for path in paths {
         let bytes = read(&g, &path, None).await?;
+        if rust_delay.is_some() && bytes.contains(&0) {
+            return Err(invalid());
+        }
         files.push(FileSpec {
             name: path,
             bytes: bytes.len() as u32,
@@ -219,21 +246,35 @@ pub(crate) async fn review(
             return Err(changed());
         }
         let at = now()?;
+        let start_at = at + i64::from(rust_delay.unwrap_or(0));
+        let (profile, module, required) = if rust_delay.is_some() {
+            (
+                format!("{RUST_VM}{}", rust_test::PIN),
+                files.remove(0),
+                String::new(),
+            )
+        } else {
+            (
+                PROFILE.to_owned(),
+                FileSpec {
+                    name: "program.wasm".into(),
+                    bytes: MODULE.len() as u32,
+                    sha256: PIN.into(),
+                },
+                "total files=".into(),
+            )
+        };
         let w = Workspace {
             id: uuid::Uuid::new_v4().to_string(),
             peer,
             device,
-            profile: PROFILE.into(),
-            module: FileSpec {
-                name: "program.wasm".into(),
-                bytes: MODULE.len() as u32,
-                sha256: PIN.into(),
-            },
+            profile,
+            module,
             files,
-            required: "total files=".into(),
+            required,
             approve_by: at + TTL,
-            start_at: at,
-            deadline: at + 3600,
+            start_at,
+            deadline: start_at + 3600,
         };
         if !w.valid() {
             return Err(invalid());
@@ -244,7 +285,11 @@ pub(crate) async fn review(
             workspace_id: scope.workspace_id.clone(),
             permission_version: scope.permission_version.clone(),
             fingerprint: w.fingerprint(),
-            module_sha256: PIN.into(),
+            module_sha256: w.module.sha256.clone(),
+            vm_sha256: w.vm_pin().map(str::to_owned),
+            start_at: Some(w.start_at.to_string()),
+            test_verdict: None,
+            test_log: None,
             files: descriptions(&w),
             state: "review".into(),
             received: 0,
@@ -322,7 +367,18 @@ pub(crate) async fn begin(handle: String, id: String, approval: String) -> Resul
         approval: pending.w.approval("upload"),
         workspace: pending.w,
     };
-    let r: WorkspaceReceipt = response(request(&a, Method::POST, "")?.json(&req)).await?;
+    let r: WorkspaceReceipt = match response(request(&a, Method::POST, "")?.json(&req)).await {
+        Ok(value) => value,
+        Err(error) if matches!(error.code.as_str(), "OWNED_DENIED" | "OWNED_NOT_FOUND") => {
+            // A definitive refusal precedes any file transfer. Keep ambiguous requests recoverable.
+            local(&handle,move|h|{
+                db(h)?.execute("DELETE FROM virtual_projects WHERE id=? AND revision=0 AND parts=0 AND state='uploading'",[id]).map_err(storage)?;
+                Ok(())
+            }).await?;
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
     verify(&r, &req.workspace)?;
     act(handle, id, Some(pending.scope), Action::Resume).await
 }
@@ -365,7 +421,8 @@ fn verify(r: &WorkspaceReceipt, w: &Workspace) -> Result<()> {
         || r.result
             .as_ref()
             .is_some_and(|v| v.len() > MAX_OUTPUT || !v.contains(&w.required) || v.contains('\0'))
-        || (r.result.is_some() && r.expires <= now()?)
+        || (r.result.is_some()
+            && (r.expires <= now()? || r.expires > w.deadline.saturating_add(86400)))
     {
         return Err(changed());
     }
@@ -461,7 +518,7 @@ pub(crate) async fn act(
                 if r.received.contains(&(index as u32)) {
                     continue;
                 }
-                let data = if index == 0 {
+                let data = if index == 0 && w.vm_pin().is_none() {
                     MODULE.to_vec()
                 } else {
                     read(&g, &f.name, Some(&f.sha256)).await?
@@ -504,6 +561,16 @@ pub(crate) async fn act(
             view.approval = Some(w.approval("execute"));
         }
         view.files = descriptions(&w);
+        view.module_sha256 = w.module.sha256.clone();
+        view.vm_sha256 = w.vm_pin().map(str::to_owned);
+        view.start_at = Some(w.start_at.to_string());
+        if w.vm_pin().is_some()
+            && let Some(body) = r.result.as_deref()
+        {
+            let report = rust_test::report(body)?;
+            view.test_verdict = Some(report.verdict);
+            view.test_log = Some(report.log);
+        }
         view.received = r.received.len() as u32;
         view.state = state;
         view.result = r.result;

@@ -33,9 +33,14 @@ if (schedule != expected or source.resolve() != source or
 print('PASS pinned scheduled text contract', schedule['producer'])
 
 workspace = json.loads((ROOT/'config/owned-workspace.lock.json').read_bytes())
-if workspace['producer']!='0f3c1798719804179b243a435a0a83d5ca6291d7':
+if workspace['producer']!='53509400e2b4a409c48107b82ec3e431b0bb3e1c':
     raise ValueError('Unknown workspace contract revision')
-for key,name,pin in [('snapshot','workspace_wire.rs','97b27e147e323dd6b3775febbcf4eb68046c9c7d1ee789691178e20dd2a5d4ab'),
+if (workspace['rust_vm_sha256']!='489351039a52cb764b2735d63c00de8f708eb011f638500f51c30fba319770c3' or
+        workspace['producer_archive_sha256']!='51fd344ff7c874f00d153ed2bde0f969f1117a3746c072895ac37c6194749ce4' or
+        workspace['source']!='contracts/personal-node/workspace_v3.rs' or
+        workspace['rust_vm_sha256'] not in (ROOT/'crates/desktop-bridge/src/host/owned_node/project/rust_test.rs').read_text()):
+    raise ValueError('Unreviewed personal KVM profile')
+for key,name,pin in [('snapshot','workspace_wire.rs','fa3783856d841fcac2b1d91c2024977ea09d97968a44b096e6d091f2e45eaed0'),
                      ('module','summary.wasm','4799be8ecea8ba69611d341ac6caeb2c5099a57f4ca568e3ed828c42ac09665a')]:
     file = ROOT/workspace[key]
     if (file!=ROOT/'crates/desktop-bridge/src/host/owned_node'/name or file.resolve()!=file or

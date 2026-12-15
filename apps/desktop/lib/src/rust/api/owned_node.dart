@@ -193,6 +193,21 @@ Future<VirtualProject> reviewVirtualProject({
   paths: paths,
 );
 
+/// Explicitly select a pinned Linux Rust test VM. The first path is the crate root.
+Future<VirtualProject> reviewRustProject({
+  required String handle,
+  required String peer,
+  required HostWorkspaceRef scope,
+  required List<String> paths,
+  required int delaySeconds,
+}) => RustLib.instance.api.crateApiOwnedNodeReviewRustProject(
+  handle: handle,
+  peer: peer,
+  scope: scope,
+  paths: paths,
+  delaySeconds: delaySeconds,
+);
+
 Future<void> discardVirtualReview({
   required String handle,
   required String id,
@@ -684,6 +699,10 @@ class VirtualProject {
   final String permissionVersion;
   final String fingerprint;
   final String moduleSha256;
+  final String? vmSha256;
+  final String? startAt;
+  final String? testVerdict;
+  final String? testLog;
   final List<VirtualInput> files;
   final String state;
   final int received;
@@ -699,6 +718,10 @@ class VirtualProject {
     required this.permissionVersion,
     required this.fingerprint,
     required this.moduleSha256,
+    this.vmSha256,
+    this.startAt,
+    this.testVerdict,
+    this.testLog,
     required this.files,
     required this.state,
     required this.received,
@@ -716,6 +739,10 @@ class VirtualProject {
       permissionVersion.hashCode ^
       fingerprint.hashCode ^
       moduleSha256.hashCode ^
+      vmSha256.hashCode ^
+      startAt.hashCode ^
+      testVerdict.hashCode ^
+      testLog.hashCode ^
       files.hashCode ^
       state.hashCode ^
       received.hashCode ^
@@ -735,6 +762,10 @@ class VirtualProject {
           permissionVersion == other.permissionVersion &&
           fingerprint == other.fingerprint &&
           moduleSha256 == other.moduleSha256 &&
+          vmSha256 == other.vmSha256 &&
+          startAt == other.startAt &&
+          testVerdict == other.testVerdict &&
+          testLog == other.testLog &&
           files == other.files &&
           state == other.state &&
           received == other.received &&
