@@ -51,6 +51,8 @@ struct Config {
     decline_first: bool,
     #[serde(default)]
     txt: bool,
+    #[serde(default)]
+    workflows: bool,
 }
 async fn open(root: &str) -> Result<HostView, BridgeError> {
     for _ in 0..100 {
@@ -72,6 +74,9 @@ async fn accept(config: Config) -> Result<(), Box<dyn Error>> {
     .await?;
     let model = connect_local_model(handle.clone(), config.service_root.clone()).await?;
     assert_eq!(model.verification, "local-development-configuration");
+    if config.workflows {
+        return accept_workflows(&config, handle, grant).await;
+    }
     if config.txt {
         return accept_txt(&config, handle, grant).await;
     }
@@ -588,6 +593,133 @@ async fn accept_txt(
     println!(
         "{}",
         serde_json::json!({"passed":true,"txt_turns":prior.len(),"random_source_sha256":version,"declined_before_inference":true,"one_use_confirmation":true,"restored_after_reauthorization":true,"deleted_source_hidden":true,"restored_copy_has_no_history":true})
+    );
+    Ok(())
+}
+
+async fn accept_workflows(
+    config: &Config,
+    h: &str,
+    grant: WorkspaceView,
+) -> Result<(), Box<dyn Error>> {
+    use orange_desktop_bridge::api::workflows::*;
+    let scope = HostWorkspaceRef {
+        workspace_id: grant.workspace_id.clone(),
+        permission_version: grant.permission_version,
+        session_token: grant.session_token.expect("owned scope"),
+    };
+    let root = std::path::Path::new(&config.workspace);
+    let source = root.join("notes.md");
+    let token = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+    let doc = format!("# Release Orange\n- [ ] Validate Orange build {token}\n");
+    fs::write(&source, &doc)?;
+    fs::write(root.join("copy.md"), &doc)?;
+    let code = format!("fn main() {{\n    // TODO remove debug output {token}\n    dbg!(1);\n}}\n");
+    fs::write(root.join("test.rs"), &code)?;
+    let prepare = |kind: &str, path: &str, with_model: bool| {
+        prepare_workflow(
+            h.into(),
+            scope.clone(),
+            kind.into(),
+            vec![path.into()],
+            with_model,
+        )
+    };
+    let run = |r: &WorkflowReview| {
+        run_workflow(
+            h.into(),
+            scope.clone(),
+            r.id.clone(),
+            r.approval.clone(),
+            None,
+        )
+    };
+    let code_kind = "code-review";
+    let documents = "document-outline";
+    let reject = prepare(code_kind, "test.rs", true).await?;
+    cancel_workflow(h.into(), reject.id.clone()).await?;
+    assert!(run(&reject).await.is_err());
+    let stale = prepare(documents, "notes.md", true).await?;
+    fs::write(&source, "different")?;
+    assert!(run(&stale).await.is_err());
+    fs::write(&source, &doc)?;
+    let mut elapsed = vec![];
+    let mut model_notes = 0;
+    for (kind, name) in [(code_kind, "test.rs"), (documents, "notes.md")] {
+        let review = prepare(kind, name, true).await?;
+        assert!(
+            review
+                .model_input
+                .as_deref()
+                .is_some_and(|x| x.contains(&token))
+        );
+        let answer = run(&review).await?;
+        assert!(answer.text.contains(&token) && answer.text.contains(&review.files[0].sha256));
+        assert_eq!(answer.findings, 2);
+        assert!(
+            answer
+                .model_notes
+                .as_ref()
+                .is_some_and(|v| !v.trim().is_empty())
+        );
+        model_notes += 1;
+        elapsed.push(answer.elapsed_ms);
+        assert!(run(&review).await.is_err());
+        validate_workflow(h.into(), scope.clone(), review.id).await?;
+    }
+    let repeated = prepare_workflow(
+        h.into(),
+        scope.clone(),
+        documents.into(),
+        vec!["notes.md".into(), "copy.md".into()],
+        false,
+    )
+    .await?;
+    let report = run(&repeated).await?;
+    assert!(report.text.contains("内容与 notes.md 一致"));
+    assert!(report.model_notes.is_none());
+    fs::remove_file(root.join("copy.md"))?;
+    assert!(
+        validate_workflow(h.into(), scope.clone(), repeated.id)
+            .await
+            .is_err()
+    );
+    let stats = workflow_usage(h.into(), scope.clone(), documents.into()).await?;
+    assert_eq!(
+        (stats.attempts, stats.completed, stats.comparisons),
+        (3, 2, 0)
+    );
+    assert_eq!(fs::read_to_string(root.join("test.rs"))?, code);
+    assert_eq!(fs::read_to_string(source)?, doc);
+    close_host(h.into())?;
+    let next = open(&config.private_root).await?.handle;
+    assert!(
+        workflow_usage(next.clone(), scope.clone(), documents.into())
+            .await
+            .is_err()
+    );
+    let restored = restore_workspace_access(next.clone(), scope.workspace_id.clone()).await?;
+    let scope = HostWorkspaceRef {
+        session_token: restored.session_token.expect("restored"),
+        ..scope
+    };
+    let saved = workflow_usage(next.clone(), scope.clone(), documents.into()).await?;
+    assert_eq!(saved.completed, 2);
+    revoke_workspace(
+        next.clone(),
+        scope.workspace_id.clone(),
+        scope.permission_version.clone(),
+    )
+    .await?;
+    assert!(
+        workflow_usage(next.clone(), scope, documents.into())
+            .await
+            .is_err()
+    );
+    close_host(next)?;
+    println!(
+        "{}",
+        serde_json::json!({"passed":true,"rule_reports":3,"local_model_notes":model_notes,"source_checks":true,"declined":true,"replaced_source_blocked":true,"removed_file_blocked":true,"read_only":true,"restart_requires_access":true,"revoked":true,"model_run_ms":elapsed,"manual_comparison":null,"semantic_quality_rated":false})
     );
     Ok(())
 }

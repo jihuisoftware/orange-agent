@@ -32,6 +32,7 @@ pub(crate) mod personal_result;
 pub(crate) mod personal_stream;
 pub(crate) mod personal_supply;
 pub(crate) mod personal_wallet;
+pub(crate) mod workflows;
 #[cfg(target_vendor = "apple")]
 pub(crate) use export_restoration::*;
 #[cfg(target_vendor = "apple")]
@@ -144,6 +145,7 @@ struct Host {
     media_login: Option<personal_jobs::Pairing>,
     media_state: personal_media::State,
     txt: Option<local_txt::Pending>,
+    workflow: Option<workflows::Review>,
     owned_review: Option<owned_node::Pending>,
     result_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
@@ -266,6 +268,7 @@ impl HostRegistry {
             media_login: None,
             media_state: Default::default(),
             txt: None,
+            workflow: None,
             owned_review: None,
             result_login: None,
             checkout_login: None,
@@ -434,6 +437,7 @@ impl HostRegistry {
             .open_workspace(LOCAL_OWNER, id)
             .map_err(workspace_error)?;
         local_txt::release(host, id);
+        workflows::release(host, id);
         knowledge::forget_workspace(host, id);
         host.grants.insert(id.into(), grant.clone());
         let session_token = Uuid::new_v4().to_string();
@@ -481,6 +485,7 @@ impl HostRegistry {
         host.grants.remove(id);
         host.access_tokens.remove(id);
         local_txt::release(host, id);
+        workflows::release(host, id);
         knowledge::forget_workspace(host, id);
         host.knowledge_cleanup_pending = host.journal.reconcile_saved_knowledge().is_err();
         signals
@@ -543,6 +548,7 @@ impl HostRegistry {
         }
         host.access_tokens.remove(id);
         local_txt::release(host, id);
+        workflows::release(host, id);
         knowledge::forget_workspace(host, id);
         let mut controls = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
         controls.workspaces.remove(id);

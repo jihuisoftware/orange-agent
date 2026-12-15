@@ -62,7 +62,10 @@ def main():
     parser.add_argument("--source-commit",help="Build only the named local Git object")
     parser.add_argument("--txt-ui",action="store_true",help="Exercise two independent TXT approvals before ordered quotation")
     parser.add_argument('--coder',type=Path,help='Optional pinned 0.5B Coder GGUF for --txt-ui')
+    parser.add_argument('--automation-ui',action='store_true',help='Validate local skills and then a real timer in isolated workspaces')
     args=parser.parse_args()
+    if args.automation_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.txt_ui,args.coder,args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
+        parser.error('Automation requires only the fixed general 0.5B fixture')
     if args.coder:
         regular(args.coder)
         if not args.txt_ui or args.coder.stat().st_size!=491400064 or digest(args.coder)!='1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32':
@@ -103,7 +106,17 @@ def main():
         subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
         if args.schedule_ui:command.append("--dart-define=ORANGE_LOCAL_SCHEDULE_UI=true")
-        if args.txt_ui:
+        if args.automation_ui:
+            from managed_window_execution import prepare,command as run_window
+            prepare(tools['flutter'],app,environment,original['runtime_commit'])
+            for name,markers in [('local_skills',('"reviewCancelInstallRunUninstall":true','"nativeSkillSummary":true','"verifiedFileReference":true')),
+                ('managed_summary',('DESKTOP_SCHEDULE_RECEIPT restoredUtc=true sameRun=true readInvocations=1 modelStopped=true',
+                    'DESKTOP_LOCAL_SUMMARY realTimer=true committedCalls=1 restoredPanel=true withdrawn=true','SUMMARY_RESTART withdrawalEnforced=true'))]:
+                command[3]='integration_test/'+name+'_test.dart'
+                observed=run_window(command,app,environment,540)
+                if not all(marker in observed for marker in (*markers,'All tests passed!')):
+                    raise RuntimeError('Incomplete native acceptance for '+name)
+        elif args.txt_ui:
             from managed_window_execution import prepare,command as run_window
             prepare(tools['flutter'],app,environment,original['runtime_commit'])
             if args.coder:command.append('--dart-define=ORANGE_CODER_UI=true')
@@ -164,7 +177,9 @@ def main():
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
             subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)
-    if args.txt_ui:
+    if args.automation_ui:
+        print("PASS native skills, selected sources, one scheduled model call, history and withdrawal")
+    elif args.txt_ui:
         print("PASS macOS Flutter local TXT with two 0.5B approvals and verified source, selector fixture",flush=True)
     elif args.summary_only:
         print("PASS standalone foreground summary with 0.5B, stopped-model history and restart fence",flush=True)

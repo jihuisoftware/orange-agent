@@ -60,7 +60,7 @@ fn access(host: &Host, s: &HostWorkspaceRef) -> Result<WorkspaceGrant> {
         &s.session_token,
     )
 }
-fn model(host: &Host) -> Result<&runs::ModelConnection> {
+pub(super) fn model(host: &Host) -> Result<&runs::ModelConnection> {
     let m = host
         .model
         .as_ref()

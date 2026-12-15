@@ -28,3 +28,5 @@ pub mod personal_media;
 pub mod local_txt;
 
 pub mod owned_node;
+
+pub mod workflows;

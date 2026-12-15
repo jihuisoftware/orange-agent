@@ -22,6 +22,7 @@ import 'api/personal_stream.dart';
 import 'api/personal_supply.dart';
 import 'api/personal_wallet.dart';
 import 'api/schedules.dart';
+import 'api/workflows.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -453,6 +454,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WalletMovement> dco_decode_list_wallet_movement(dynamic raw);
 
   @protected
+  List<WorkflowSource> dco_decode_list_workflow_source(dynamic raw);
+
+  @protected
   List<WorkspaceView> dco_decode_list_workspace_view(dynamic raw);
 
   @protected
@@ -807,6 +811,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletMovement dco_decode_wallet_movement(dynamic raw);
+
+  @protected
+  WorkflowReport dco_decode_workflow_report(dynamic raw);
+
+  @protected
+  WorkflowReview dco_decode_workflow_review(dynamic raw);
+
+  @protected
+  WorkflowSource dco_decode_workflow_source(dynamic raw);
+
+  @protected
+  WorkflowUsage dco_decode_workflow_usage(dynamic raw);
 
   @protected
   WorkspaceView dco_decode_workspace_view(dynamic raw);
@@ -1340,6 +1356,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<WorkflowSource> sse_decode_list_workflow_source(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WorkspaceView> sse_decode_list_workspace_view(
     SseDeserializer deserializer,
   );
@@ -1768,6 +1789,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletMovement sse_decode_wallet_movement(SseDeserializer deserializer);
+
+  @protected
+  WorkflowReport sse_decode_workflow_report(SseDeserializer deserializer);
+
+  @protected
+  WorkflowReview sse_decode_workflow_review(SseDeserializer deserializer);
+
+  @protected
+  WorkflowSource sse_decode_workflow_source(SseDeserializer deserializer);
+
+  @protected
+  WorkflowUsage sse_decode_workflow_usage(SseDeserializer deserializer);
 
   @protected
   WorkspaceView sse_decode_workspace_view(SseDeserializer deserializer);
@@ -2466,6 +2499,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_workflow_source(
+    List<WorkflowSource> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_workspace_view(
     List<WorkspaceView> self,
     SseSerializer serializer,
@@ -3016,6 +3055,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     WalletMovement self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_workflow_report(
+    WorkflowReport self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workflow_review(
+    WorkflowReview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workflow_source(
+    WorkflowSource self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_workflow_usage(WorkflowUsage self, SseSerializer serializer);
 
   @protected
   void sse_encode_workspace_view(WorkspaceView self, SseSerializer serializer);

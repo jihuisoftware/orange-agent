@@ -14,6 +14,7 @@ import 'invocation_usage_panel.dart';
 import 'run_checkpoint_panel.dart';
 import 'local_summary_panel.dart';
 import 'local_txt_panel.dart';
+import 'workflow_panel.dart';
 import 'run_phase.dart';
 export 'run_phase.dart' show phaseLabel;
 import 'local_skill_picker.dart';
@@ -272,6 +273,25 @@ class _AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                   workspace: selectedScope,
                   directory: currentWorkspace!.displayPath,
                   modelId: controller.model?.modelId,
+                ),
+              if (threadCommands is NativeAgentCommands &&
+                  selectedScope != null &&
+                  !busy &&
+                  !controller.active &&
+                  !controller.connecting &&
+                  !controller.startUnconfirmed)
+                WorkflowPanel(
+                  key: ValueKey((
+                    'workflows',
+                    threadCommands.handle,
+                    selectedScope.workspaceId,
+                    selectedScope.sessionToken,
+                    selectedScope.permissionVersion,
+                    controller.model?.modelId,
+                  )),
+                  handle: threadCommands.handle,
+                  workspace: selectedScope,
+                  modelId: txtOnly ? null : controller.model?.modelId,
                 ),
               if (controller.commands case NativeAgentCommands native)
                 if (available

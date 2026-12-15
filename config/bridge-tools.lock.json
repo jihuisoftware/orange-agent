@@ -450,6 +450,21 @@
         "cancelOwnedTask",
         "forgetOwnedTask"
       ]
+    },
+    "workflows": {
+      "classes": [
+        "WorkflowSource",
+        "WorkflowReview",
+        "WorkflowReport",
+        "WorkflowUsage"
+      ],
+      "functions": [
+        "prepareWorkflow",
+        "runWorkflow",
+        "validateWorkflow",
+        "cancelWorkflow",
+        "workflowUsage"
+      ]
     }
   }
 }
