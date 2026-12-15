@@ -44,17 +44,31 @@ static int stage(const char *file, char *const argv[]) {
 
 int main(void) {
     if (getpid()!=1 || getuid()!=0 || mount("proc","/proc","proc",MS_NOSUID|MS_NODEV|MS_NOEXEC,NULL)) return 1;
+#ifdef ORANGE_FROZEN_CARGO
+    // Files in /project and /vendor are guest-only, read-only inputs.
+    // Cargo's home, target and scratch data are private to this boot.
+#define CARGO "/rust/bin/cargo","test","--offline","--frozen","--workspace","--lib","--tests",\
+        "--no-fail-fast","--jobs=1","--color=never","--config","/rust/config.toml",\
+        "--manifest-path","/project/Cargo.toml","--target","x86_64-unknown-linux-musl","--target-dir","/work/out"
+    char *rust[]={CARGO,"--no-run",NULL};
+    char *tests[]={CARGO,"--","--test-threads=1",NULL};
+#else
     char *rust[]={"/rust/bin/rustc","--test","--edition=2024","--target=x86_64-unknown-linux-musl",
         "--sysroot=/rust","-Clinker=/rust/bin/rust-lld","-Clinker-flavor=ld.lld","-Ccodegen-units=1",
         "--color=never","/src/lib.rs","-o","/work/suite",NULL};
     char *tests[]={"/work/suite","--test-threads=1","--color=never",NULL};
+#endif
     int c=stage("/compile",rust);
     int t=c==0?stage("/tests",tests):-1;
     int fd=open(c==0?"/tests":"/compile",O_RDONLY);
     unsigned char log[8193];
     ssize_t len=read(fd,log,sizeof(log));
     if (len>=0 && len<=8192 && c!=125 && t!=125) {
+#ifdef ORANGE_FROZEN_CARGO
+        printf("\nOA_CARGO_1 %d %d ",c,t);
+#else
         printf("\nOA_RUST_1 %d %d ",c,t);
+#endif
         for (ssize_t i=0;i<len;++i) printf("%02x",log[i]);
         printf(" END\n");
         fflush(stdout);
