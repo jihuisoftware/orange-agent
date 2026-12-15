@@ -1,0 +1,85 @@
+#!/usr/bin/env python3.12
+"""Create a local CPU-only macOS node archive. No cloud or account binaries."""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import tarfile
+import tempfile
+
+from platform_payload import write_archive
+from rust_notices import notices
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def git(*args):
+    return subprocess.check_output(['git','-C',ROOT,*args])
+
+
+def main():
+    p=argparse.ArgumentParser()
+    for name in ('node','backend-bundle','vendor','output'):
+        p.add_argument('--'+name,type=Path,required=True)
+    args=p.parse_args()
+    if not __debug__ or (platform.system(),platform.machine())!=('Darwin','arm64'):
+        raise RuntimeError('macOS ARM64 with assertions required')
+    pin='bcaeb99c4214fd2db9eb4e1045a701512226b71e'
+    revision=git('rev-parse','HEAD').decode().strip()
+    git('merge-base','--is-ancestor',pin,revision)
+    changes=set(git('diff','--name-only',pin,revision).decode().splitlines())
+    if git('status','--porcelain') or changes-{'scripts/package-owned-node.py','distribution/personal/owned-node.py'}:
+        raise ValueError('Unverified changes since the reviewed node build')
+    def blob(name):return git('show',revision+':'+name)
+    files={name:blob(name) for name in ('Cargo.lock','contracts/personal-node/v1.rs','contracts/personal-node/README.md')}
+    files['owned-node.py']=blob('distribution/personal/owned-node.py')
+    bundle=args.backend_bundle.resolve(strict=True)
+    manifest=json.loads((bundle/'manifest.json').read_bytes())
+    source=json.loads(blob('config/local-model.lock.json'))
+    if manifest['model']!=source['model'] or manifest['backend_commit']!=source['backend']['commit'] or not manifest['cpu_only'] or manifest['test_model_included']:
+        raise ValueError('Unverified CPU bundle')
+    for key,path in [('orange-personal-node',args.node),('llama-server',bundle/'llama-server')]:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(key)
+        assert subprocess.check_output(['xcrun','lipo','-archs',path],text=True).split()==['arm64']
+        subprocess.run(['codesign','--verify','--strict',path],check=True)
+        files['bin/'+key]=path.read_bytes()
+    for name,entry in manifest['files'].items():
+        if name=='llama-server':
+            assert sha(files['bin/llama-server'])==entry['sha256']
+        elif name.startswith('licenses/'):
+            target=bundle/name
+            assert target.resolve()==target and bundle in target.parents
+            files[name]=target.read_bytes()
+            assert sha(files[name])==entry['sha256']
+    locked,missing=notices(files,args.vendor.resolve(strict=True),files['Cargo.lock'],blob)
+    if missing or not locked:raise ValueError('Incomplete Rust notices')
+    spec=dict(node_source=pin,packaging=revision,model=source['model']['sha256'],cpu_only=True,
+              files={n:sha(b) for n,b in sorted(files.items())})
+    files['manifest.json']=(json.dumps(spec,indent=2,sort_keys=True)+'\n').encode()
+    args.output.mkdir(parents=True,mode=0o700,exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output) as d:
+        first=Path(d)/'1.tar.gz'
+        second=Path(d)/'2.tar.gz'
+        for archive in (first,second):write_archive(archive,files)
+        digest=sha(first.read_bytes())
+        assert sha(second.read_bytes())==digest
+        with tarfile.open(first) as tar:
+            assert all(sha(tar.extractfile('orange-platform/'+n).read())==sha(v) for n,v in files.items())
+        target=args.output/('orange-owned-node-macos-arm64-'+digest[:16]+'.tar.gz')
+        if not target.exists():os.link(first,target)
+        assert not target.is_symlink() and sha(target.read_bytes())==digest
+        print(json.dumps(dict(source=pin,packaging=revision,archive=target.name,sha256=digest,
+            node_sha256=spec['files']['bin/orange-personal-node'],locked=locked,missing=missing,
+            identical_archives=2,native_builds=1,public_signed=False)))
+
+
+if __name__=='__main__':
+    main()
