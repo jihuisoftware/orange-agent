@@ -13,7 +13,7 @@ import 'package:orange_desktop/src/rust/api/memory.dart' as mem;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 import 'managed_model_test.dart'
-    show confirmedCleanup, reopen, until, enterEditablePrompt;
+    show confirmedCleanup, reopen, until, enterEditablePrompt, tapRendered;
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -100,6 +100,7 @@ void main() {
           serviceDirectory: () async => '${data.path}/m',
         );
         controller = agent;
+        debugPrint('memory-window stage 1');
         await agent.connect();
         expect(agent.model, isNotNull);
         await tester.pumpWidget(
@@ -118,9 +119,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         Future<void> click(Finder finder) async {
-          await tester.ensureVisible(finder);
-          await tester.tap(finder);
-          await tester.pump(const Duration(milliseconds: 100));
+          await tapRendered(tester, finder);
+          await tester
+              .pump(const Duration(milliseconds: 100))
+              .timeout(const Duration(seconds: 15));
         }
 
         Future<void> waitFor(bool Function() predicate) async {
@@ -161,9 +163,11 @@ void main() {
         expect(readArgs['entry_id'], 'proof');
         expect(readArgs['scope_id'], 'personal');
         expect(readArgs['mode'], 'entry');
+        debugPrint('memory-window stage 2');
         await click(find.text('批准这一次读取'));
         await waitFor(() => agent.view?.phase == 'completed');
         expect(agent.view!.finalText, contains(readCode));
+        debugPrint('memory-window stage 3');
         await click(find.text('允许提出记忆修改，逐次确认'));
         await enterEditablePrompt(
           tester,
@@ -184,6 +188,7 @@ void main() {
         await waitFor(
           () => agent.view?.pending.firstOrNull?.toolName == 'memory_write',
         );
+        debugPrint('memory-window stage 4');
         await click(find.text('核对记忆修改和来源'));
         await waitFor(() => agent.memoryReviewMatches);
         final draft = jsonDecode(agent.memoryReview!.reviewJson);
@@ -201,8 +206,10 @@ void main() {
           )).entries.length,
           1,
         );
+        debugPrint('memory-window stage 5');
         await click(find.text('确认这次记忆修改'));
         await waitFor(() => agent.view?.phase == 'completed');
+        debugPrint('memory-window stage 6');
         final fact = await mem.readEntry(
           handle: h,
           selection: selection,
@@ -214,6 +221,7 @@ void main() {
         );
         expect(fact.content, writeCode);
         expect(fact.origin, 'model_inference');
+        debugPrint('memory-window stage 7');
         await mem.suspendAccess(handle: h, requestId: access.sessionToken);
         await expectLater(
           host.inspectRun(handle: h, runId: agent.runId!),
@@ -230,9 +238,14 @@ void main() {
           }),
         );
       } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        controller?.dispose();
-        await confirmedCleanup(h, [data, ipc, work]);
+        try {
+          await tester
+              .pumpWidget(const SizedBox.shrink())
+              .timeout(const Duration(seconds: 15));
+        } finally {
+          controller?.dispose();
+          await confirmedCleanup(h, [data, ipc, work]);
+        }
       }
     },
   );

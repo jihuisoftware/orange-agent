@@ -146,10 +146,11 @@ def main():
             check='"liveDownload":true' if args.live_download else '"liveDownload":false'
             if check not in result.stdout or 'All tests passed!' not in result.stdout:raise RuntimeError('Required native download test did not finish')
         elif args.ui_memory_only:
+            from managed_window_execution import prepare,command as run_window
             command[3]='integration_test/managed_task_memory_test.dart'
-            result=subprocess.run(command,cwd=app,env=environment,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=900)
-            print(result.stdout,end='',flush=True);result.check_returncode()
-            if '"actualModelRead":true' not in result.stdout or '"actualModelWrite":true' not in result.stdout or 'All tests passed!' not in result.stdout:
+            prepare(tools['flutter'],app,environment,original['runtime_commit'])
+            observed=run_window(command,app,environment,600)
+            if not all(marker in observed for marker in ('"actualModelRead":true','"actualModelWrite":true','"sourceWithdrawn":true','"readApprovals":1','"writeApprovals":1','All tests passed!')):
                 raise RuntimeError('Packaged model memory verification did not finish')
         elif args.ui_search_only:
             from managed_window_execution import prepare,command as run_window
