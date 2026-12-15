@@ -1,5 +1,6 @@
 //! The saved session journal is separate from temporary chat, workspace grants
 //! and the remote task ledger. Opening it never starts or retries inference.
+pub(crate) mod snapshots;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
 use crate::api::{host::HostWorkspaceRef, studio::*};
 use orange_agent_runtime::workspace::{WorkspaceGrant, WorkspaceRequest, WorkspaceResult};
@@ -500,6 +501,7 @@ pub(crate) async fn send(
         if connected.view.display_name == "orange-local-qwen-coder-v1" {
             return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));
         }
+        super::resources::before_dispatch(c)?;
         let (rev, history) = reserve(c, &sid, &revision, &req, &mid, &text, &selection)?;
         Ok((rev, history, grant, selection))
     })

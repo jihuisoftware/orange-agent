@@ -40,6 +40,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   final scroll = ScrollController();
   Timer? debounce;
   bool showList = false, activity = false;
+  bool visitedBackups = false;
   bool choosing = false;
   TurnChoices choices = TurnChoices();
   void resetChoices() {
@@ -71,7 +72,19 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Returning to the workbench must never revive a deleted goal snapshot.
-    if (PersonalNavigation.current(context) != PersonalSection.studio) {
+    final active = PersonalNavigation.current(context);
+    if (active == PersonalSection.resources) {
+      visitedBackups = true;
+    }
+    if (active == PersonalSection.studio && visitedBackups) {
+      visitedBackups = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !c.busy && !c.hidden) {
+          unawaited(c.refresh());
+        }
+      });
+    }
+    if (active != PersonalSection.studio) {
       activity = false;
     }
   }
@@ -232,7 +245,10 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
     if (!mounted || c.hidden) return;
     if (c.notice != null &&
         previous == null &&
-        c.room == null &&
+        (c.room == null ||
+            (c.room!.turns.isEmpty &&
+                !c.room!.head.unconfirmed &&
+                c.room!.draft.isEmpty)) &&
         c.project?.locked == false) {
       draft.text = before;
     }
@@ -357,7 +373,11 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
       final result = await askTitle('重命名项目', initial: p.title);
       if (result != null) await c.editProject(p, action, result.title);
     } else if (action == 'delete') {
-      if (!await confirm('删除本机项目？', '此项目中的所有会话和草稿将永久删除。不会改动目录文件。', '删除项目')) {
+      if (!await confirm(
+        '删除本机项目？',
+        '此项目的全部会话、草稿和备份密钥将永久删除。无法再恢复这些备份。不会改动目录文件。',
+        '删除项目',
+      )) {
         return;
       }
       cleanEditor();
@@ -386,7 +406,11 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
       }
     }
     if (action == 'delete') {
-      if (!await confirm('永久删除这条会话？', '此操作会移除本机会话和草稿。之前创建的独立分支仍会保留。', '删除会话')) {
+      if (!await confirm(
+        '永久删除这条会话？',
+        '会话、草稿和备份密钥将永久删除。已创建的独立分支和恢复副本仍保留。',
+        '删除会话',
+      )) {
         return;
       }
       cleanEditor();

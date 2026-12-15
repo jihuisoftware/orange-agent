@@ -13,6 +13,8 @@ import 'src/rust/api/host.dart'
     show BridgeError, LocalSkillChoice, listLocalSkills, setLocalSkillEnabled;
 
 String toolProblem(Object e) => switch (e) {
+  BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
+  BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
   BridgeError(code: 'MCP_OFFLINE') => '无法连接本机 MCP 服务，请检查端口与运行状态。',
   BridgeError(code: 'MCP_VERSION') => '服务端不支持所需的协议版本或工具发现。',
   BridgeError(code: 'MCP_SCHEMA') => '工具规则无法在离线环境中安全校验。',

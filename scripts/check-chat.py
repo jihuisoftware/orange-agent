@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import threading
 import uuid
+import sys
 
 from environment import ROOT, APP, tool_environment
 
@@ -23,6 +24,31 @@ MODEL = '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def interrupt_fixture(root):
+    # Only mutate the throwaway profile created by this script, with the app closed.
+    if root.parent!=Path('/private/tmp') or not root.name.startswith('oa-chat-test-') or (root/'client').resolve()!=root/'client':
+        raise RuntimeError('Expected a disposable test directory')
+    result=subprocess.run([sys.executable,'-I','-c',"""
+import sqlite3,os
+db=sqlite3.connect("personal-jobs.sqlite")
+db.execute("ATTACH 'conversation-backups.sqlite' AS vault")
+db.execute("PRAGMA main.cache_size=1")
+db.execute("PRAGMA vault.cache_size=1")
+db.execute("BEGIN IMMEDIATE")
+assert db.execute("UPDATE studio_sessions_v1 SET title='should roll back' WHERE project='personal'").rowcount==1
+assert db.execute("UPDATE vault.sealed_v1 SET body=zeroblob(131072)").rowcount==1
+db.execute("CREATE TABLE unfinished(dummy BLOB)")
+db.execute("INSERT INTO unfinished VALUES(zeroblob(131072))")
+os._exit(71)
+"""],cwd=root/'client',timeout=10)
+    if result.returncode!=71:
+        raise RuntimeError('Interrupted transaction was not exercised')
+    for name in ('personal-jobs.sqlite','conversation-backups.sqlite'):
+        if (root/'client'/(name+'-journal')).stat().st_size < 512:
+            raise RuntimeError('Expected non-empty rollback journals')
+    print('RESOURCE_CRASH interruptedWriter=true rollbackJournals=2')
 
 
 def exercise(root, args, loopback=None):
@@ -43,6 +69,12 @@ def exercise(root, args, loopback=None):
             env['ORANGE_TEST_LISTENER'] = str(loopback)
     if args.studio:
         stages = ['studio-create', 'studio-resume', 'studio-ui']
+    if args.resources:
+        stages=['resource-create','resource-reopen','resource-verify']
+        if args.previous_build18:
+            from resource_upgrade import previous
+            previous(root,env,tools['flutter'],args.previous_build18,'seed')
+            stages.append('resource-return')
     if args.extensions:
         stages=['extension-create','extension-reopen']
     if args.missions:
@@ -50,6 +82,10 @@ def exercise(root, args, loopback=None):
     if args.goal_restart:
         stages = ['create', 'resume', 'verify']
     for stage in stages:
+        if stage=='resource-return':
+            previous(root,env,tools['flutter'],args.previous_build18,'rollback')
+        if stage=='resource-reopen':
+            interrupt_fixture(root)
         env['ORANGE_GOAL_STAGE'] = stage
         subprocess.run([tools['flutter'], '--suppress-analytics', '--no-version-check', 'test',
                         '--no-pub', '--reporter', 'expanded', 'acceptance/chat_gateway_test.dart'],
@@ -159,6 +195,8 @@ def main():
     parser.add_argument('--memory', action='store_true', help='Check personal memory recall across process restarts')
     parser.add_argument('--gateway', action='store_true', help='Verify explicit routes on the isolated 0.5B service')
     parser.add_argument('--studio', action='store_true', help='Exercise saved projects across three independent desktop processes')
+    parser.add_argument('--previous-build18',type=Path,help='Optional pinned V1.6 macOS app for cross-version data rehearsal')
+    parser.add_argument('--resources',action='store_true',help='Validate local storage, interrupted transactions, encrypted session restore and revocation')
     parser.add_argument('--extensions', action='store_true', help='Verify private MCP discovery, grants, local skills and PNG/WAV tools')
     parser.add_argument('--sdk-python', type=Path, help='Optional interpreter with the pinned MCP Python SDK 1.26.0')
     parser.add_argument('--missions', action='store_true', help='Exercise approved agent graphs through three desktop processes')
@@ -166,6 +204,10 @@ def main():
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.previous_build18 and not args.resources:
+        parser.error("Previous build requires --resources")
+    if args.resources and (args.extensions or args.missions or args.pair or args.memory or args.project_runner or args.workspace_checks or args.gateway or args.goal_restart or args.studio):
+        parser.error('Storage checks require a dedicated local model fixture')
     if args.sdk_python and not args.extensions:
         parser.error('SDK check requires --extensions')
     if args.extensions and (args.missions or args.pair or args.memory or args.project_runner or args.workspace_checks or args.gateway or args.goal_restart or args.studio):

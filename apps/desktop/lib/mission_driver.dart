@@ -6,6 +6,8 @@ import 'src/rust/api/collaboration.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 
 String missionMessage(Object e) => switch (e) {
+  BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
+  BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
   BridgeError(code: 'MISSION_CHANGED') => '记录已改变，已停止本次操作。请重新核对进度。',
   BridgeError(code: 'MISSION_BUDGET') => '总输出预算不足。请提高预算或减少每步上限，已批准的预算不能追加。',
   BridgeError(code: 'MISSION_DEPENDENCY') => '只能引用前面已有的产出。请检查重复依赖和循环。',

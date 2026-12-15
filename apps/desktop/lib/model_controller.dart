@@ -556,6 +556,8 @@ String describeModelFailureCode(String code) {
     'MODEL_DOWNLOAD_HTTP_FAILURE' => '模型来源返回了失败状态。',
     'MODEL_DOWNLOAD_RANGE_INVALID' => '模型来源返回的下载范围与原文件不符。',
     'MODEL_CACHE_QUOTA' => '剩余的应用缓存限额不足以保存此模型。请检查缓存占用后重试。',
+    'RESOURCE_DISK_LOW' => '请先释放可容纳整个模型和 256 MiB 预留空间的磁盘容量。',
+    'RESOURCE_STORAGE' => '无法核对模型目录的可用空间。',
     'MODEL_DISK_FULL' => '保存本地模型数据的磁盘已满。请释放磁盘空间后重试。',
     'MODEL_FILESYSTEM_QUOTA' => '当前账户的磁盘配额已用尽。请释放配额后重试。',
     'MODEL_CACHE_BUSY' || 'MODEL_SERVICE_BUSY' => '本地模型正忙，请核对状态后重试。',

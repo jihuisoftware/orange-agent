@@ -26,7 +26,7 @@ pub struct SessionHead {
     pub has_draft: bool,
     pub unconfirmed: bool,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StudioTurn {
     pub usage: Option<StudioUsage>,
     pub question: String,

@@ -49,7 +49,7 @@ def main():
             env=dict(env,ORANGE_TEST_CACHE_VOLUME=str(mount),ORANGE_TEST_CACHE_FILL_BYTES=str(free-256*1024)),
             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=120)
         print(result.stdout,end="",flush=True)
-        if result.returncode or "2 passed; 0 failed" not in result.stdout or "PASS real ENOSPC refused model activation" not in result.stdout:
+        if result.returncode or "2 passed; 0 failed" not in result.stdout or "PASS preflight denied writes" not in result.stdout or "PASS real ENOSPC refused model activation" not in result.stdout:
             raise RuntimeError("Missing native pressure and error-code evidence")
     finally:
         device = mount_for(image,mount) if image.exists() else None
@@ -58,7 +58,7 @@ def main():
         if mount.stat().st_dev != folder.stat().st_dev:
             raise RuntimeError("Scratch volume still mounted; retained fixture directory")
         shutil.rmtree(folder)
-    flutter = [tools["flutter"],"--suppress-analytics"]
+    flutter = [tools["flutter"],"--suppress-analytics","--no-version-check"]
     subprocess.run([*flutter,"pub","get","--offline","--enforce-lockfile"],cwd=APP,env=env,check=True)
     subprocess.run([*flutter,"test","--no-pub","test/model_exit_state_test.dart"],cwd=APP,env=env,check=True)
     print("PASS actual macOS storage pressure, kept cache quota semantics and Flutter recovery messages")

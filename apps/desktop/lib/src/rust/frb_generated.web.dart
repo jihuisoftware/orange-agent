@@ -27,6 +27,7 @@ import 'api/personal_result.dart';
 import 'api/personal_stream.dart';
 import 'api/personal_supply.dart';
 import 'api/personal_wallet.dart';
+import 'api/resources.dart';
 import 'api/schedules.dart';
 import 'api/studio.dart';
 import 'api/workflows.dart';
@@ -535,6 +536,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> dco_decode_list_run_summary(dynamic raw);
 
   @protected
+  List<SessionBackup> dco_decode_list_session_backup(dynamic raw);
+
+  @protected
   List<SessionHead> dco_decode_list_session_head(dynamic raw);
 
   @protected
@@ -600,6 +604,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalPackageReview dco_decode_local_package_review(dynamic raw);
+
+  @protected
+  LocalResources dco_decode_local_resources(dynamic raw);
 
   @protected
   LocalSkillChoice dco_decode_local_skill_choice(dynamic raw);
@@ -916,6 +923,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScheduleWorkspace dco_decode_schedule_workspace(dynamic raw);
+
+  @protected
+  SessionBackup dco_decode_session_backup(dynamic raw);
 
   @protected
   SessionHead dco_decode_session_head(dynamic raw);
@@ -1686,6 +1696,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> sse_decode_list_run_summary(SseDeserializer deserializer);
 
   @protected
+  List<SessionBackup> sse_decode_list_session_backup(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SessionHead> sse_decode_list_session_head(SseDeserializer deserializer);
 
   @protected
@@ -1777,6 +1792,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalPackageReview sse_decode_local_package_review(
     SseDeserializer deserializer,
   );
+
+  @protected
+  LocalResources sse_decode_local_resources(SseDeserializer deserializer);
 
   @protected
   LocalSkillChoice sse_decode_local_skill_choice(SseDeserializer deserializer);
@@ -2159,6 +2177,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScheduleWorkspace sse_decode_schedule_workspace(SseDeserializer deserializer);
+
+  @protected
+  SessionBackup sse_decode_session_backup(SseDeserializer deserializer);
 
   @protected
   SessionHead sse_decode_session_head(SseDeserializer deserializer);
@@ -3155,6 +3176,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_session_backup(
+    List<SessionBackup> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_session_head(
     List<SessionHead> self,
     SseSerializer serializer,
@@ -3271,6 +3298,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_local_package_review(
     LocalPackageReview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_local_resources(
+    LocalResources self,
     SseSerializer serializer,
   );
 
@@ -3762,6 +3795,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     ScheduleWorkspace self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_session_backup(SessionBackup self, SseSerializer serializer);
 
   @protected
   void sse_encode_session_head(SessionHead self, SseSerializer serializer);

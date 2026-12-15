@@ -40,3 +40,5 @@ pub mod checks;
 
 pub mod gateway;
 pub mod studio;
+
+pub mod resources;

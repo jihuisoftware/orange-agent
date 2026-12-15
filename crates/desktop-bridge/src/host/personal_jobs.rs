@@ -51,10 +51,10 @@ struct Entry {
     job: String,
     bookmark: JobBookmark,
 }
-pub(super) fn open(root: &Path) -> Result<Connection> {
-    let file = root.join("personal-jobs.sqlite");
+pub(super) fn private_db(root: &Path, filename: &str) -> Result<Connection> {
+    let file = root.join(filename);
     for suffix in ["", "-wal", "-shm", "-journal"] {
-        let path = root.join(format!("personal-jobs.sqlite{suffix}"));
+        let path = root.join(format!("{filename}{suffix}"));
         if let Ok(m) = path.symlink_metadata() {
             if !m.is_file() {
                 return Err(storage(()));
@@ -85,6 +85,10 @@ pub(super) fn open(root: &Path) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )
     .map_err(storage)?;
+    Ok(conn)
+}
+pub(super) fn open(root: &Path) -> Result<Connection> {
+    let conn = private_db(root, "personal-jobs.sqlite")?;
     conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON;
        CREATE TABLE IF NOT EXISTS personal_job_bookmarks(
        scope TEXT PRIMARY KEY, job TEXT NOT NULL, bookmark TEXT NOT NULL CHECK(length(bookmark)<=8192)

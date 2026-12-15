@@ -15,6 +15,7 @@ import 'gateway_acceptance.dart';
 import 'memory_acceptance.dart';
 import 'mission_acceptance.dart';
 import 'extension_acceptance.dart';
+import 'resource_acceptance.dart';
 import 'studio_acceptance.dart';
 import 'project_report.dart';
 
@@ -89,6 +90,10 @@ void main() {
       RustLib.dispose();
     }
   });
+  if (stage.startsWith('resource-')) {
+    registerResources(stage, root, () => gateway);
+    return;
+  }
   if (stage.startsWith('extension-')) {
     registerExtensions(stage, root, () => gateway);
     return;

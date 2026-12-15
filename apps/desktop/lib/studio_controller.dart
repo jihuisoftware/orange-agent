@@ -73,6 +73,8 @@ class StudioController extends ChangeNotifier {
   bool live(int n) => _alive && !hidden && n == _epoch;
   int get generation => _epoch;
   String describe(Object e) => switch (e) {
+    BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
+    BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
     BridgeError(code: 'STUDIO_LIMIT') => '已达到保存上限。请删除不再需要的记录，或新建会话继续。',
     BridgeError(
       code: 'STUDIO_LOCKED' ||
@@ -130,6 +132,9 @@ class StudioController extends ChangeNotifier {
       if (live(n)) await _index(n);
     } catch (e) {
       if (!live(n)) return;
+      if (request case final id?) {
+        unawaited(_cancel(id));
+      }
       _clearStream();
       notice = describe(e);
       final id = room?.head.id;

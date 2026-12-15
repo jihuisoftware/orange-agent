@@ -60,6 +60,7 @@ impl HostRegistry {
             return Err(failure("MODEL_SERVICE_BUSY"));
         }
         let settings = service.selected()?;
+        super::resources::admit(&settings.cache, settings.bundle.model_bytes)?;
         let cache =
             ModelCache::new(&settings.cache, 2 * 1024 * 1024 * 1024).map_err(cache_error)?;
         cache
@@ -286,6 +287,7 @@ pub(crate) async fn download_model(
     }
     let settings = client.selected()?;
     let cache = ModelCache::new(&settings.cache, 2 * 1024 * 1024 * 1024).map_err(cache_error)?;
+    super::resources::admit(&settings.cache, settings.bundle.model_bytes)?;
     if settings.bundle.import_only() {
         return Err(failure("MODEL_IMPORT_REQUIRED"));
     }

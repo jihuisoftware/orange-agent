@@ -40,6 +40,10 @@ async fn full_owned_volume_does_not_activate_a_partial_model_and_import_can_resu
         return Err("a separate mounted fixture volume is required".into());
     }
     let owner = tempfile::tempdir_in(&volume)?;
+    let denied = crate::host::resources::admit(owner.path(), 1).expect_err("small volume");
+    assert_eq!(denied.code, "RESOURCE_DISK_LOW");
+    assert_eq!(std::fs::read_dir(owner.path())?.count(), 0);
+    println!("PASS preflight denied writes on the isolated low-space volume");
     let directory = owner.path().join("cache");
     let cache = ModelCache::new(&directory, 32 * 1024 * 1024)?;
     let mut source = tempfile::NamedTempFile::new()?;

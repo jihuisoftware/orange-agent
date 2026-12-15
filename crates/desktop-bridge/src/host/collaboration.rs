@@ -688,6 +688,7 @@ pub(crate) async fn advance(
         let signals = registry.signals.clone();
         let host = registry.current(&handle)?;
         let mut c = db(&host.root)?;
+        super::resources::before_dispatch(&c)?;
         let mut work = None;
         let claimed = change(&mut c, &id, &rev, |m| {
             let at = runs::now()?;

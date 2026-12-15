@@ -328,6 +328,7 @@ async fn invoke(handle: &str, pending: Pending) -> Result<ExtensionAnswer> {
             {
                 return Err(changed());
             }
+            super::resources::admit(&h.root, 2 * 1024 * 1024)?;
             reserve(&mut db(h)?, &id, &pin, &rev)
         })
         .await?;

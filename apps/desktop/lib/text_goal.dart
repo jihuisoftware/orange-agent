@@ -38,6 +38,8 @@ class TextGoal extends ChangeNotifier {
   }
 
   String _error(Object e) => switch (e) {
+    BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
+    BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
     BridgeError(code: 'GOAL_LIMIT') => '已保存 32 个目标。请先删除不需要的记录。',
     BridgeError(code: 'GOAL_CHANGED') => '目标已经变更或被删除，请重新打开。',
     BridgeError(code: 'GOAL_INVALID') => '目标或计划不符合保存要求，请检查内容。',
@@ -119,6 +121,9 @@ class TextGoal extends ChangeNotifier {
       if (!_current(n)) return;
       _apply(next);
       _request = null;
+    } catch (_) {
+      await _cancel(id);
+      rethrow;
     } finally {
       if (identical(work, _writing)) _writing = null;
     }

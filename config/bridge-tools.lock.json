@@ -619,6 +619,21 @@
         "confirmLoopbackChat",
         "discardLoopbackChat"
       ]
+    },
+    "resources": {
+      "classes": [
+        "LocalResources",
+        "SessionBackup"
+      ],
+      "functions": [
+        "inspectLocalResources",
+        "inspectSessionBackups",
+        "backupSession",
+        "restoreSessionBackup",
+        "forgetSessionBackup",
+        "cleanOrphanBackups",
+        "checkLocalResources"
+      ]
     }
   }
 }

@@ -287,6 +287,7 @@ pub(crate) async fn run(
     let request = request_id.clone();
     let model = model_id.clone();
     let goal = local(handle.clone(), move |conn| {
+        super::resources::before_dispatch(conn)?;
         change(conn, &id, &revision, |g| {
             prompt(g)?;
             begin(g, &request, model, retry)

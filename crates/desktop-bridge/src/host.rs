@@ -1045,3 +1045,5 @@ mod project_schema;
 
 pub(crate) mod gateway;
 pub(crate) mod studio;
+
+pub(crate) mod resources;
