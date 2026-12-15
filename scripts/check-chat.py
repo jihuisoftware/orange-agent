@@ -30,6 +30,8 @@ def exercise(root, args):
     stages = ['project'] if args.project_runner else ['chat']
     if args.workspace_checks:
         stages = ['checks']
+    if args.studio:
+        stages = ['studio-create', 'studio-resume', 'studio-ui']
     if args.goal_restart:
         stages = ['create', 'resume', 'verify']
     for stage in stages:
@@ -95,10 +97,13 @@ def main():
     parser.add_argument('--model-host', type=Path)
     parser.add_argument('--project-runner', type=Path, help='Prepare real Rust and Dart project reports before starting the local fixture')
     parser.add_argument('--workspace-checks',action='store_true',help='Exercise a disposable JS and SQL repair workspace')
+    parser.add_argument('--studio', action='store_true', help='Exercise saved projects across three independent desktop processes')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.studio and (args.goal_restart or args.pair or args.project_runner or args.workspace_checks):
+        parser.error('Studio checks require a local model fixture')
     if args.project_runner and (args.pair or args.goal_restart or args.workspace_checks):
         parser.error('Project verification requires its own local fixture')
     if args.workspace_checks and (args.goal_restart or args.pair):

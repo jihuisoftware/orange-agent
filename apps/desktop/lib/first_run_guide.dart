@@ -90,8 +90,10 @@ class FirstRunGuide extends StatefulWidget {
     required this.model,
     required this.hasWorkspace,
     required this.onSelect,
+    this.openInitially = true,
   });
   final GuidePreference? preference;
+  final bool openInitially;
   final LocalModelState model;
   final bool hasWorkspace;
   final ValueChanged<GuideTarget> onSelect;
@@ -129,7 +131,7 @@ class FirstRunGuideState extends State<FirstRunGuide> {
     _selected = null;
     _readFailed = false;
     _pending = null;
-    _visible = widget.preference == null;
+    _visible = widget.openInitially && widget.preference == null;
     final store = widget.preference;
     if (store != null) unawaited(_restore(store, ticket));
   }
@@ -140,7 +142,7 @@ class FirstRunGuideState extends State<FirstRunGuide> {
       if (mounted && _generation == ticket) {
         setState(() {
           _remembered = hidden;
-          _visible = !hidden;
+          _visible = widget.openInitially && !hidden;
         });
       }
     } catch (_) {

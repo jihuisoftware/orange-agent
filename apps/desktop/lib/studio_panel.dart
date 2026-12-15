@@ -1,0 +1,1060 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'chat_gateway.dart';
+import 'personal_navigation.dart';
+import 'src/rust/api/host.dart';
+import 'src/rust/api/studio.dart';
+import 'studio_controller.dart';
+import 'studio_markdown.dart';
+
+/// Persistent local chats are deliberately separate from device and tool sessions.
+class StudioPanel extends StatefulWidget {
+  const StudioPanel({
+    super.key,
+    required this.gateway,
+    required this.workspaces,
+    this.modelReady = true,
+    this.onTask,
+  });
+  final ChatGateway gateway;
+  final List<WorkspaceView> workspaces;
+  final bool modelReady;
+  final bool Function(WorkspaceView)? onTask;
+  @override
+  State<StudioPanel> createState() => _StudioPanelState();
+}
+
+class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
+  late final c = StudioController(widget.gateway);
+  final search = TextEditingController(), draft = TextEditingController();
+  final editor = FocusNode(), finder = FocusNode();
+  final scroll = ScrollController();
+  Timer? debounce;
+  bool showList = false;
+  String? displayed;
+  int count = 0;
+  ColorScheme get colors => Theme.of(context).colorScheme;
+  bool get dirty => draft.text != (c.room?.draft ?? '');
+  List<WorkspaceView> get scopes => widget.workspaces
+      .where(
+        (w) => w.sessionAccess && w.permissionActive && w.sessionToken != null,
+      )
+      .toList();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(shortcuts);
+    c.addListener(sync);
+    unawaited(c.refresh());
+  }
+
+  @override
+  void didUpdateWidget(StudioPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final id = c.project?.workspaceId;
+    if (id != null &&
+        oldWidget.workspaces.where((w) => w.workspaceId == id).firstOrNull !=
+            widget.workspaces.where((w) => w.workspaceId == id).firstOrNull) {
+      hide();
+    } else if (!c.busy &&
+        !c.hidden &&
+        !identical(oldWidget.workspaces, widget.workspaces)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !c.hidden && !c.busy) unawaited(c.refresh());
+      });
+    }
+  }
+
+  void sync() {
+    if (!mounted) return;
+    final room = c.room;
+    if (!c.busy &&
+        (displayed != room?.head.id ||
+            count != (room?.turns.length ?? 0) ||
+            room?.head.unconfirmed == true)) {
+      displayed = room?.head.id;
+      count = room?.turns.length ?? 0;
+      draft.text = room?.draft ?? '';
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && scroll.hasClients) {
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+        }
+      });
+    }
+    setState(() {});
+  }
+
+  void hide() {
+    debounce?.cancel();
+    c.suspend();
+    displayed = null;
+    count = 0;
+    draft.clear();
+    search.clear();
+    showList = false;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && !c.hidden) {
+      setState(hide);
+    }
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(shortcuts);
+    WidgetsBinding.instance.removeObserver(this);
+    debounce?.cancel();
+    c.removeListener(sync);
+    c.dispose();
+    search.dispose();
+    draft.dispose();
+    editor.dispose();
+    finder.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<bool> confirm(String title, String body, String button) async {
+    final generation = c.generation;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(button),
+          ),
+        ],
+      ),
+    );
+    return yes == true && mounted && c.live(generation);
+  }
+
+  Future<bool> leave() async =>
+      !dirty || await confirm('舍弃未保存的草稿？', '切换后将丢失当前编辑内容。你可以先保存草稿再继续。', '舍弃草稿');
+  void cleanEditor() {
+    draft.clear();
+    displayed = null;
+    count = 0;
+  }
+
+  void clearSearch() {
+    debounce?.cancel();
+    search.clear();
+    c.query = '';
+  }
+
+  Future<void> create() async {
+    if (c.busy || !await leave() || !mounted || c.hidden) return;
+    cleanEditor();
+    clearSearch();
+    showList = false;
+    await c.newSession();
+    if (mounted && !c.hidden) editor.requestFocus();
+  }
+
+  Future<void> open(String id) async {
+    if (c.busy) return;
+    if (id == displayed) {
+      setState(() => showList = false);
+      return;
+    }
+    if (!await leave() || !mounted || c.hidden) return;
+    cleanEditor();
+    showList = false;
+    await c.open(id);
+  }
+
+  Future<void> compose(bool send) async {
+    if (c.busy ||
+        c.hidden ||
+        c.project == null ||
+        c.project!.locked ||
+        (send && draft.text.trim().isEmpty)) {
+      return;
+    }
+    final before = draft.text;
+    final previous = c.room?.head.id;
+    await c.compose(before, send: send);
+    if (!mounted || c.hidden) return;
+    if (c.notice != null &&
+        previous == null &&
+        c.room == null &&
+        c.project?.locked == false) {
+      draft.text = before;
+    }
+    if (c.query.isEmpty) clearSearch();
+    if (!c.hidden && c.room?.head.unconfirmed != true) editor.requestFocus();
+  }
+
+  Future<({String title, HostWorkspaceRef? scope})?> askTitle(
+    String caption, {
+    String initial = '',
+    bool project = false,
+  }) async {
+    final n = c.generation;
+    var value = initial;
+    WorkspaceView? chosen;
+    final choices = scopes;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: Text(caption),
+          content: SizedBox(
+            width: 380,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    key: const ValueKey('studio-name'),
+                    initialValue: initial,
+                    maxLength: 80,
+                    autofocus: true,
+                    onChanged: (text) => update(() => value = text),
+                    onFieldSubmitted: (text) {
+                      if (text.trim().isNotEmpty) Navigator.pop(ctx, true);
+                    },
+                    decoration: const InputDecoration(
+                      labelText: '名称',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (project) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: '',
+                      decoration: const InputDecoration(
+                        labelText: '关联已授权的工作区（可选）',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: '', child: Text('仅整理会话')),
+                        for (final w in choices)
+                          DropdownMenuItem(
+                            value: w.workspaceId,
+                            child: Text(
+                              w.displayPath,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (id) => update(
+                        () => chosen = choices
+                            .where((w) => w.workspaceId == id)
+                            .firstOrNull,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      chosen == null
+                          ? '项目保存在这台设备上。需要关联目录时，请先在工作区授权。'
+                          : '打开项目时会核对原目录权限。对话不会自动读取目录内容，撤销授权后项目会锁定。',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              key: const ValueKey('studio-name-ok'),
+              onPressed: value.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: const Text('确定'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != true || !mounted || !c.live(n)) return null;
+    final w = chosen;
+    return (
+      title: value.trim(),
+      scope: w == null
+          ? null
+          : HostWorkspaceRef(
+              workspaceId: w.workspaceId,
+              permissionVersion: w.permissionVersion,
+              sessionToken: w.sessionToken!,
+            ),
+    );
+  }
+
+  Future<void> projectAction(String action) async {
+    final p = c.project;
+    if (c.busy || p == null) return;
+    if (action == 'new') {
+      if (!await leave() || !mounted) return;
+      final result = await askTitle('新建项目', project: true);
+      if (result == null) return;
+      cleanEditor();
+      clearSearch();
+      showList = false;
+      await c.addProject(result.title, result.scope);
+    } else if (action == 'rename') {
+      final result = await askTitle('重命名项目', initial: p.title);
+      if (result != null) await c.editProject(p, action, result.title);
+    } else if (action == 'delete') {
+      if (!await confirm('删除本机项目？', '此项目中的所有会话和草稿将永久删除。不会改动目录文件。', '删除项目')) {
+        return;
+      }
+      cleanEditor();
+      clearSearch();
+      await c.editProject(p, action);
+    } else {
+      await c.editProject(p, action);
+    }
+  }
+
+  Future<void> sessionAction(String action) async {
+    final h = c.room?.head;
+    if (c.busy || h == null) return;
+    if (action == 'rename') {
+      final result = await askTitle('重命名会话', initial: h.title);
+      if (result != null) await c.change(h, action, result.title);
+      return;
+    }
+    if (action == 'clear_pending') {
+      if (!await confirm(
+        '保留问题并解除待核对状态？',
+        '原请求未取得完整回答。本次只恢复可编辑草稿，不会自动发送。',
+        '恢复草稿',
+      )) {
+        return;
+      }
+    }
+    if (action == 'delete') {
+      if (!await confirm('永久删除这条会话？', '此操作会移除本机会话和草稿。之前创建的独立分支仍会保留。', '删除会话')) {
+        return;
+      }
+      cleanEditor();
+    }
+    if ((action == 'archive' || action == 'restore') &&
+        (!await leave() || !mounted)) {
+      return;
+    }
+    await c.change(h, action);
+    if (mounted && c.room == null) setState(() => showList = true);
+  }
+
+  Future<void> editBranch(int index, String text) async {
+    if (c.busy || !await leave() || !mounted || c.hidden) return;
+    final old = c.room!.head.id;
+    clearSearch();
+    if (index == 0) {
+      await c.newSession();
+    } else {
+      await c.branch(index);
+    }
+    if (!mounted || c.hidden || c.room == null || c.room!.head.id == old) {
+      return;
+    }
+    setState(() {
+      draft.text = text;
+      draft.selection = TextSelection.collapsed(offset: text.length);
+    });
+    editor.requestFocus();
+  }
+
+  void focusSearch() {
+    if (c.busy || c.hidden) return;
+    setState(() => showList = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) finder.requestFocus();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (c.hidden) {
+      return Center(
+        child: FilledButton.icon(
+          onPressed: c.refresh,
+          icon: const Icon(Icons.visibility_outlined),
+          label: const Text('重新显示项目与会话'),
+        ),
+      );
+    }
+    return Focus(
+      skipTraversal: true,
+      child: LayoutBuilder(
+        builder: (context, size) {
+          final split =
+              size.maxWidth >= 640 &&
+              MediaQuery.textScalerOf(context).scale(14) <= 19;
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: colors.outlineVariant),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (split || showList)
+                    SizedBox(
+                      width: split
+                          ? (size.maxWidth * 0.31).clamp(222, 285)
+                          : size.maxWidth,
+                      child: library(!split),
+                    ),
+                  if (split) const VerticalDivider(width: 1),
+                  if (split || !showList)
+                    Expanded(
+                      key: const ValueKey('studio-main'),
+                      child: conversation(!split),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  bool shortcuts(KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    if (!mounted ||
+        c.hidden ||
+        c.busy ||
+        event is! KeyDownEvent ||
+        PersonalNavigation.current(context) != PersonalSection.studio ||
+        ModalRoute.of(context)?.isCurrent != true ||
+        !(keyboard.isControlPressed || keyboard.isMetaPressed) ||
+        keyboard.isAltPressed ||
+        keyboard.isShiftPressed) {
+      return false;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyF) {
+      focusSearch();
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyN) {
+      unawaited(create());
+      return true;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter && editor.hasFocus) {
+      unawaited(compose(true));
+      return true;
+    }
+    return false;
+  }
+
+  Widget library(bool compact) {
+    final p = c.project;
+    return ColoredBox(
+      color: colors.surfaceContainerLow,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: PopupMenuButton<String>(
+                    key: const ValueKey('studio-projects'),
+                    tooltip: '切换项目',
+                    enabled: !c.busy && p != null,
+                    onSelected: (id) async {
+                      if (id == 'new') {
+                        await projectAction(id);
+                        return;
+                      }
+                      if (id == c.projectId ||
+                          !await leave() ||
+                          !mounted ||
+                          c.hidden) {
+                        return;
+                      }
+                      cleanEditor();
+                      clearSearch();
+                      await c.choose(id);
+                    },
+                    itemBuilder: (_) => [
+                      for (final item in c.projects)
+                        PopupMenuItem(
+                          value: item.id,
+                          child: Row(
+                            children: [
+                              Icon(
+                                item.locked
+                                    ? Icons.lock_outline
+                                    : item.pinned
+                                    ? Icons.push_pin_outlined
+                                    : Icons.folder_outlined,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  item.locked
+                                      ? '${item.title} · ${item.id.substring(0, 6)}'
+                                      : item.title,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (!item.locked) Text('${item.sessions}'),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuDivider(),
+                      const PopupMenuItem(value: 'new', child: Text('＋ 新建项目')),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        children: [
+                          Icon(
+                            p?.locked == true
+                                ? Icons.lock_outline
+                                : Icons.folder_open_rounded,
+                            color: colors.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              p?.title ?? '项目',
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                          const Icon(Icons.expand_more, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (p != null && p.id != 'personal')
+                  PopupMenuButton<String>(
+                    tooltip: '管理项目',
+                    enabled: !c.busy,
+                    onSelected: projectAction,
+                    itemBuilder: (_) => [
+                      if (!p.locked) ...[
+                        const PopupMenuItem(
+                          value: 'rename',
+                          child: Text('重命名项目'),
+                        ),
+                        PopupMenuItem(
+                          value: p.pinned ? 'unpin' : 'pin',
+                          child: Text(p.pinned ? '取消置顶' : '置顶项目'),
+                        ),
+                      ],
+                      const PopupMenuItem(value: 'delete', child: Text('删除项目')),
+                    ],
+                  )
+                else
+                  IconButton(
+                    key: const ValueKey('studio-add-project'),
+                    tooltip: '新建项目',
+                    onPressed: c.busy ? null : () => projectAction('new'),
+                    icon: const Icon(
+                      Icons.create_new_folder_outlined,
+                      size: 20,
+                    ),
+                  ),
+              ],
+            ),
+            if (p?.locked == true) ...[
+              const Text('请在工作区重新授权原目录。已撤销的目录无法恢复原会话。'),
+              TextButton(
+                onPressed: () => PersonalNavigation.jumpTo(
+                  context,
+                  PersonalSection.workspace,
+                ),
+                child: const Text('管理授权'),
+              ),
+            ] else ...[
+              const SizedBox(height: 6),
+              FilledButton.icon(
+                key: const ValueKey('studio-new'),
+                onPressed: c.busy || p == null ? null : create,
+                icon: const Icon(Icons.add, size: 19),
+                label: const Text('新建会话'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey('studio-search'),
+                controller: search,
+                focusNode: finder,
+                enabled: !c.busy,
+                decoration: InputDecoration(
+                  hintText: '搜索标题和消息',
+                  isDense: true,
+                  filled: true,
+                  fillColor: colors.surface,
+                  prefixIcon: const Icon(Icons.search, size: 19),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(11),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                onChanged: (s) {
+                  debounce?.cancel();
+                  debounce = Timer(
+                    const Duration(milliseconds: 180),
+                    () => c.search(s),
+                  );
+                },
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      c.archived ? '归档会话' : '最近会话',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: c.archived ? '返回最近会话' : '查看归档',
+                    onPressed: c.busy
+                        ? null
+                        : () => c.archiveFilter(!c.archived),
+                    icon: Icon(
+                      c.archived ? Icons.history : Icons.inventory_2_outlined,
+                      size: 18,
+                    ),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: c.sessions.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Text(
+                          c.query.isEmpty ? '暂无会话' : '没有匹配的会话',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: colors.onSurfaceVariant),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: c.sessions.length,
+                        itemBuilder: (context, index) {
+                          final item = c.sessions[index];
+                          final active = item.id == c.room?.head.id;
+                          final date = DateTime.fromMillisecondsSinceEpoch(
+                            int.parse(item.updatedUnix) * 1000,
+                          );
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Material(
+                              borderRadius: BorderRadius.circular(12),
+                              color: active
+                                  ? colors.primaryContainer
+                                  : Colors.transparent,
+                              child: InkWell(
+                                key: ValueKey('studio-row-${item.id}'),
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: c.busy ? null : () => open(item.id),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(11),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          if (item.pinned)
+                                            const Icon(
+                                              Icons.push_pin,
+                                              size: 14,
+                                            ),
+                                          Expanded(
+                                            child: Text(
+                                              item.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontWeight: active
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w500,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        '${date.month}/${date.day}  ·  ${item.turnCount} 轮${item.unconfirmed
+                                            ? "  ·  待核对"
+                                            : item.hasDraft
+                                            ? "  ·  草稿"
+                                            : ""}',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+            if (compact)
+              TextButton(
+                onPressed: () => setState(() => showList = false),
+                child: const Text('返回对话'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget conversation(bool compact) {
+    final h = c.room?.head;
+    final rows = c.room?.turns ?? const <StudioTurn>[];
+    final locked = c.project?.locked == true;
+    final linked = scopes
+        .where((w) => w.workspaceId == c.project?.workspaceId)
+        .firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Row(
+            children: [
+              if (compact)
+                IconButton(
+                  tooltip: '项目与会话列表',
+                  onPressed: () => setState(() => showList = true),
+                  icon: const Icon(Icons.view_sidebar_outlined),
+                ),
+              Expanded(
+                child: Text(
+                  h?.title ?? c.project?.title ?? '项目与会话',
+                  style: Theme.of(context).textTheme.titleMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (!compact)
+                TextButton.icon(
+                  onPressed: c.busy
+                      ? null
+                      : () => PersonalNavigation.jumpTo(
+                          context,
+                          PersonalSection.models,
+                        ),
+                  icon: Icon(
+                    Icons.circle,
+                    size: 9,
+                    color: widget.modelReady ? Colors.green : colors.outline,
+                  ),
+                  label: Text(widget.modelReady ? '本机模型' : '模型设置'),
+                ),
+              if (compact)
+                IconButton(
+                  tooltip: '新建会话',
+                  icon: const Icon(Icons.add_comment_outlined),
+                  onPressed: c.busy || locked ? null : create,
+                ),
+              if (linked != null && !locked && widget.onTask != null)
+                IconButton(
+                  tooltip: '在关联目录开始工作区任务 · ${linked.displayPath}',
+                  icon: const Icon(Icons.folder_open_outlined),
+                  onPressed: c.busy
+                      ? null
+                      : () {
+                          if (!widget.onTask!(linked)) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('请先处理任务页中的草稿或正在运行的任务。'),
+                              ),
+                            );
+                          }
+                        },
+                ),
+              if (h != null)
+                PopupMenuButton<String>(
+                  key: const ValueKey('studio-more'),
+                  enabled: !c.busy,
+                  tooltip: '会话操作',
+                  onSelected: sessionAction,
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'rename', child: Text('重命名会话')),
+                    PopupMenuItem(
+                      value: h.pinned ? 'unpin' : 'pin',
+                      child: Text(h.pinned ? '取消置顶' : '置顶会话'),
+                    ),
+                    PopupMenuItem(
+                      value: h.archived ? 'restore' : 'archive',
+                      child: Text(h.archived ? '移出归档' : '归档会话'),
+                    ),
+                    const PopupMenuItem(value: 'delete', child: Text('删除会话')),
+                  ],
+                ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        if (c.busy) const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: locked
+              ? const Center(child: Text('项目已锁定'))
+              : rows.isEmpty
+              ? welcome()
+              : ListView.builder(
+                  key: ValueKey(h?.id),
+                  controller: scroll,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 14,
+                    horizontal: 18,
+                  ),
+                  itemCount: rows.length,
+                  itemBuilder: (context, index) {
+                    final t = rows[index];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            margin: const EdgeInsets.only(left: 26, bottom: 16),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 15,
+                              vertical: 11,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.primaryContainer,
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: SelectableText(t.question),
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.auto_awesome_rounded,
+                              color: colors.primary,
+                              size: 17,
+                            ),
+                            const SizedBox(width: 7),
+                            const Expanded(
+                              child: Text(
+                                'Orange',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '编辑问题并另开会话',
+                              onPressed: c.busy
+                                  ? null
+                                  : () => editBranch(index, t.question),
+                              icon: const Icon(Icons.edit_outlined, size: 17),
+                            ),
+                            IconButton(
+                              tooltip: '复制回答',
+                              icon: const Icon(Icons.copy_outlined, size: 17),
+                              onPressed: () => copyText(context, t.answer),
+                            ),
+                            IconButton(
+                              tooltip: '从此处新建分支',
+                              icon: const Icon(
+                                Icons.call_split_rounded,
+                                size: 18,
+                              ),
+                              onPressed: c.busy
+                                  ? null
+                                  : () async {
+                                      if (await leave() &&
+                                          mounted &&
+                                          !c.hidden) {
+                                        clearSearch();
+                                        await c.branch(index + 1);
+                                      }
+                                    },
+                            ),
+                          ],
+                        ),
+                        StudioMarkdown(t.answer),
+                        const SizedBox(height: 18),
+                      ],
+                    );
+                  },
+                ),
+        ),
+        if (c.notice != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Text(
+              c.notice!,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: colors.primary),
+            ),
+          ),
+        if (h?.unconfirmed == true)
+          TextButton(
+            onPressed: c.busy ? null : () => sessionAction('clear_pending'),
+            child: const Text('上次结果未确认 · 恢复草稿'),
+          )
+        else if (h?.archived == true)
+          TextButton(
+            onPressed: c.busy ? null : () => sessionAction('restore'),
+            child: const Text('移出归档后继续'),
+          )
+        else if (!locked)
+          composer(),
+      ],
+    );
+  }
+
+  Widget welcome() => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(15),
+            decoration: BoxDecoration(
+              color: colors.primaryContainer,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Icon(
+              Icons.auto_awesome_rounded,
+              size: 30,
+              color: colors.primary,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            '今天想一起做什么？',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -.5),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '对话保存在本机。不会自动读取项目文件。',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: colors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              for (final (name, section, icon) in [
+                ('规划目标', PersonalSection.goal, Icons.flag_outlined),
+                ('工作区任务', PersonalSection.task, Icons.folder_open_outlined),
+                ('临时对话', PersonalSection.chat, Icons.forum_outlined),
+              ])
+                ActionChip(
+                  avatar: Icon(icon, size: 17),
+                  label: Text(name),
+                  onPressed: c.busy
+                      ? null
+                      : () => PersonalNavigation.jumpTo(context, section),
+                ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget composer() => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(color: colors.outlineVariant),
+        color: colors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          TextField(
+            key: const ValueKey('studio-input'),
+            controller: draft,
+            focusNode: editor,
+            readOnly: c.busy,
+            minLines: 1,
+            maxLines: 4,
+            decoration: const InputDecoration(
+              contentPadding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              border: InputBorder.none,
+              hintText: '输入问题，⌘/Ctrl + Enter 发送',
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: '保存草稿',
+                  key: const ValueKey('studio-save'),
+                  onPressed: !dirty || c.busy ? null : () => compose(false),
+                  icon: const Icon(Icons.save_outlined, size: 19),
+                ),
+                Expanded(
+                  child: Text(
+                    c.sending
+                        ? '本机正在回答…'
+                        : dirty
+                        ? '未保存 · 切后台前请保存'
+                        : '会话保存在本机',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                if (c.sending)
+                  IconButton.filled(
+                    tooltip: '停止回答',
+                    onPressed: c.stopping ? null : c.stop,
+                    icon: const Icon(Icons.stop_rounded),
+                  )
+                else
+                  IconButton.filled(
+                    key: const ValueKey('studio-send'),
+                    tooltip: '发送',
+                    onPressed:
+                        c.busy || c.project == null || draft.text.trim().isEmpty
+                        ? null
+                        : () => compose(true),
+                    icon: const Icon(Icons.arrow_upward_rounded),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}

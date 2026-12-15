@@ -25,6 +25,7 @@ import 'api/personal_stream.dart';
 import 'api/personal_supply.dart';
 import 'api/personal_wallet.dart';
 import 'api/schedules.dart';
+import 'api/studio.dart';
 import 'api/workflows.dart';
 
 import 'dart:async';
@@ -462,10 +463,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> dco_decode_list_run_summary(dynamic raw);
 
   @protected
+  List<SessionHead> dco_decode_list_session_head(dynamic raw);
+
+  @protected
   List<SharingRoute> dco_decode_list_sharing_route(dynamic raw);
 
   @protected
   List<StatementEntry> dco_decode_list_statement_entry(dynamic raw);
+
+  @protected
+  List<StudioProject> dco_decode_list_studio_project(dynamic raw);
+
+  @protected
+  List<StudioTurn> dco_decode_list_studio_turn(dynamic raw);
 
   @protected
   List<SupplyDevice> dco_decode_list_supply_device(dynamic raw);
@@ -789,6 +799,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace dco_decode_schedule_workspace(dynamic raw);
 
   @protected
+  SessionHead dco_decode_session_head(dynamic raw);
+
+  @protected
   SharingRoute dco_decode_sharing_route(dynamic raw);
 
   @protected
@@ -796,6 +809,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatementEntry dco_decode_statement_entry(dynamic raw);
+
+  @protected
+  StudioProject dco_decode_studio_project(dynamic raw);
+
+  @protected
+  StudioSession dco_decode_studio_session(dynamic raw);
+
+  @protected
+  StudioTurn dco_decode_studio_turn(dynamic raw);
 
   @protected
   SupplyAuthorization dco_decode_supply_authorization(dynamic raw);
@@ -1431,6 +1453,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RunSummary> sse_decode_list_run_summary(SseDeserializer deserializer);
 
   @protected
+  List<SessionHead> sse_decode_list_session_head(SseDeserializer deserializer);
+
+  @protected
   List<SharingRoute> sse_decode_list_sharing_route(
     SseDeserializer deserializer,
   );
@@ -1439,6 +1464,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StatementEntry> sse_decode_list_statement_entry(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<StudioProject> sse_decode_list_studio_project(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<StudioTurn> sse_decode_list_studio_turn(SseDeserializer deserializer);
 
   @protected
   List<SupplyDevice> sse_decode_list_supply_device(
@@ -1838,6 +1871,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace sse_decode_schedule_workspace(SseDeserializer deserializer);
 
   @protected
+  SessionHead sse_decode_session_head(SseDeserializer deserializer);
+
+  @protected
   SharingRoute sse_decode_sharing_route(SseDeserializer deserializer);
 
   @protected
@@ -1845,6 +1881,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatementEntry sse_decode_statement_entry(SseDeserializer deserializer);
+
+  @protected
+  StudioProject sse_decode_studio_project(SseDeserializer deserializer);
+
+  @protected
+  StudioSession sse_decode_studio_session(SseDeserializer deserializer);
+
+  @protected
+  StudioTurn sse_decode_studio_turn(SseDeserializer deserializer);
 
   @protected
   SupplyAuthorization sse_decode_supply_authorization(
@@ -2670,6 +2715,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_session_head(
+    List<SessionHead> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_sharing_route(
     List<SharingRoute> self,
     SseSerializer serializer,
@@ -2678,6 +2729,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_statement_entry(
     List<StatementEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_studio_project(
+    List<StudioProject> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_studio_turn(
+    List<StudioTurn> self,
     SseSerializer serializer,
   );
 
@@ -3183,6 +3246,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_session_head(SessionHead self, SseSerializer serializer);
+
+  @protected
   void sse_encode_sharing_route(SharingRoute self, SseSerializer serializer);
 
   @protected
@@ -3193,6 +3259,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     StatementEntry self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_studio_project(StudioProject self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_session(StudioSession self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_turn(StudioTurn self, SseSerializer serializer);
 
   @protected
   void sse_encode_supply_authorization(

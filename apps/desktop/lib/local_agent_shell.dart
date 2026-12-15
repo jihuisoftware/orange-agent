@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
 import 'chat_panel.dart';
+import 'studio_panel.dart';
 import 'text_goal_panel.dart';
 import 'goal_journal.dart';
 import 'workspace_checks_panel.dart';
@@ -39,11 +40,13 @@ class LocalAgentShell extends StatefulWidget {
     required this.host,
     required this.serviceDirectory,
     this.manageService = true,
+    this.studioHeight = 560,
     this.guidePreference,
   });
   final HostView host;
   final Future<String> Function() serviceDirectory;
   final bool manageService;
+  final double studioHeight;
   final GuidePreference? guidePreference;
   @override
   State<LocalAgentShell> createState() => _LocalAgentShellState();
@@ -223,8 +226,31 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     };
   }
 
+  Widget _studio() {
+    Widget home() => StudioPanel(
+      key: ValueKey(widget.host.handle),
+      gateway: ChatGateway(widget.host.handle),
+      workspaces: workspaces,
+      onTask: (w) {
+        if (taskPanel.currentState?.selectProjectFolder(w) != true) {
+          return false;
+        }
+        PersonalNavigation.jumpTo(context, PersonalSection.task);
+        return true;
+      },
+      modelReady:
+          models == null ||
+          (_modelState == LocalModelState.ready && !models!.coder),
+    );
+    final service = models;
+    return service == null
+        ? home()
+        : ListenableBuilder(listenable: service, builder: (_, _) => home());
+  }
+
   Widget _guide(GlobalKey<FirstRunGuideState> key) {
     Widget guide() => FirstRunGuide(
+      openInitially: false,
       key: key,
       preference: widget.guidePreference,
       model: _modelState,
@@ -243,6 +269,16 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (PersonalNavigation.guideOf(context) case final key?) _guide(key),
+      WorkbenchPage(
+        PersonalSection.studio,
+        child: SectionTarget(
+          PersonalSection.studio,
+          child: SizedBox(
+            height: widget.studioHeight.clamp(400, 1600),
+            child: _studio(),
+          ),
+        ),
+      ),
       const TaskDestination(),
       WorkbenchPage(
         PersonalSection.projects,

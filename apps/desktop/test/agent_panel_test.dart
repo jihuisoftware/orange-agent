@@ -371,6 +371,33 @@ class MemoryTaskFixture extends FixtureCommands implements MemoryAgentCommands {
 
 void main() {
   testWidgets(
+    'linked project selects only the active folder and never inherits grants',
+    (t) async {
+      final api = FixtureCommands();
+      await show(t, api, creations: const [createAccess]);
+      final state = t.state<AgentPanelState>(find.byType(AgentPanel));
+      state.allowCreation = true;
+      state.allowEditing = true;
+      state.allowMemory = true;
+      expect(state.selectProjectFolder(workspace), isTrue);
+      await t.pumpAndSettle();
+      expect(state.selected, workspace.workspaceId);
+      expect(
+        state.allowMemory || state.allowEditing || state.allowCreation,
+        isFalse,
+      );
+      expect(api.starts, isEmpty);
+      await t.enterText(
+        find.byKey(const ValueKey('personal-task-prompt')),
+        '保留原稿',
+      );
+      expect(state.selectProjectFolder(workspace), isFalse);
+      expect(state.prompt.text, '保留原稿');
+      expect(api.starts, isEmpty);
+    },
+  );
+
+  testWidgets(
     'reviewed goal draft never dispatches or inherits access and cannot overwrite text',
     (t) async {
       final api = FixtureCommands();

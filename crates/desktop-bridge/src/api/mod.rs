@@ -35,3 +35,5 @@ pub mod chat;
 pub mod goals;
 
 pub mod checks;
+
+pub mod studio;

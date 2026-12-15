@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 
 import 'workspace_checks.dart';
+import 'studio_acceptance.dart';
 import 'project_report.dart';
 
 import 'package:orange_desktop/text_goal.dart';
@@ -82,6 +83,13 @@ void main() {
     }
   });
   final stage = env['ORANGE_GOAL_STAGE'] ?? 'chat';
+  if (stage.startsWith('studio-')) {
+    if (remote) {
+      throw StateError('Studio is local only');
+    }
+    registerStudio(stage, root, () => session, () => gateway);
+    return;
+  }
   if (stage == 'project') {
     if (remote) {
       throw StateError('Project reports are local only');

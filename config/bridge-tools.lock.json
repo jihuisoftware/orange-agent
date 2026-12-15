@@ -514,6 +514,25 @@
         "discardWorkspaceRepair",
         "inspectProjectReport"
       ]
+    },
+    "studio": {
+      "classes": [
+        "StudioProject",
+        "StudioSession",
+        "StudioTurn",
+        "SessionHead"
+      ],
+      "functions": [
+        "studioProjects",
+        "createStudioProject",
+        "changeStudioProject",
+        "studioSessions",
+        "createStudioSession",
+        "openStudioSession",
+        "changeStudioSession",
+        "forkStudioSession",
+        "sendStudioTurn"
+      ]
     }
   }
 }

@@ -46,6 +46,14 @@ class MainFlutterWindow: NSWindow {
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
+    self.title = "Orange Agent"
+    self.contentMinSize = NSSize(width: 480, height: 470)
+    if let screen = self.screen ?? NSScreen.main {
+      let area = screen.visibleFrame
+      let size = NSSize(width: min(1200, area.width * 0.92), height: min(780, area.height * 0.9))
+      self.setFrame(NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2,
+                           width: size.width, height: size.height), display: true)
+    }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 

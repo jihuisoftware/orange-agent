@@ -20,10 +20,11 @@ enum PersonalSection {
   updates('版本与更新', Icons.system_update_alt, LogicalKeyboardKey.digit0),
   devices('自有设备', Icons.devices_outlined, LogicalKeyboardKey.keyD),
   media('本地媒体', Icons.perm_media_outlined, LogicalKeyboardKey.keyM),
-  chat('多轮对话', Icons.forum_outlined, LogicalKeyboardKey.keyJ),
+  chat('临时对话', Icons.forum_outlined, LogicalKeyboardKey.keyJ),
   goal('文本目标', Icons.flag_outlined, LogicalKeyboardKey.keyG),
   checks('验证与修复', Icons.fact_check_outlined, LogicalKeyboardKey.keyT),
-  projects('项目验证', Icons.account_tree_outlined, LogicalKeyboardKey.keyP);
+  projects('项目验证', Icons.account_tree_outlined, LogicalKeyboardKey.keyP),
+  studio('项目与会话', Icons.space_dashboard_outlined, LogicalKeyboardKey.keyH);
 
   const PersonalSection(this.label, this.icon, this.shortcut);
   final String label;
@@ -36,6 +37,7 @@ enum PersonalSection {
     PersonalSection.goal => 'G',
     PersonalSection.checks => 'T',
     PersonalSection.projects => 'P',
+    PersonalSection.studio => 'H',
     _ => '${(index + 1) % 10}',
   };
 }
@@ -48,11 +50,13 @@ class PersonalNavigation extends StatefulWidget {
     required this.showModels,
     this.guideEnabled = false,
     this.workbench = false,
+    this.startInStudio = false,
     required this.child,
   });
   final bool showModels;
   final bool guideEnabled;
   final bool workbench;
+  final bool startInStudio;
   static PersonalSection? current(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_SectionNodes>()?.active;
   static GlobalKey<FirstRunGuideState>? guideOf(BuildContext context) =>
@@ -68,7 +72,9 @@ class PersonalNavigation extends StatefulWidget {
 }
 
 class _PersonalNavigationState extends State<PersonalNavigation> {
-  PersonalSection active = PersonalSection.task;
+  late PersonalSection active = widget.startInStudio
+      ? PersonalSection.studio
+      : PersonalSection.task;
   final guide = GlobalKey<FirstRunGuideState>();
   final nodes = {
     for (final section in PersonalSection.values)
@@ -116,17 +122,18 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
   Widget _layout(BuildContext context, double width) {
     final order = widget.workbench
         ? const [
-            PersonalSection.task,
+            PersonalSection.studio,
             PersonalSection.chat,
+            PersonalSection.task,
             PersonalSection.goal,
-            PersonalSection.checks,
-            PersonalSection.projects,
+            PersonalSection.models,
             PersonalSection.devices,
             PersonalSection.workspace,
+            PersonalSection.checks,
+            PersonalSection.projects,
             PersonalSection.knowledge,
             PersonalSection.memory,
             PersonalSection.media,
-            PersonalSection.models,
             PersonalSection.recovery,
             PersonalSection.retention,
             PersonalSection.account,
@@ -140,7 +147,7 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
     final mac = Theme.of(context).platform == TargetPlatform.macOS;
     final rail = widget.workbench && width >= 700;
     final extended =
-        width >= 1000 && MediaQuery.textScalerOf(context).scale(14) <= 19;
+        width >= 1020 && MediaQuery.textScalerOf(context).scale(14) <= 19;
 
     return CallbackShortcuts(
       bindings: {
@@ -166,7 +173,8 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
                   padding: const EdgeInsets.only(top: 8, right: 8),
                   children: [
                     for (final section in sections) ...[
-                      if (section == PersonalSection.models ||
+                      if (section == PersonalSection.workspace ||
+                          section == PersonalSection.models ||
                           section == PersonalSection.account)
                         const Divider(height: 24),
                       _RailItem(

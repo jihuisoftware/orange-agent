@@ -1,7 +1,7 @@
 name: orange_desktop
 description: "Orange Agent desktop application."
 publish_to: 'none'
-version: 1.0.0+11
+version: 1.1.0+12
 
 environment:
   sdk: ">=3.13.7 <3.14.0"
@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  markdown: 7.3.0
   flutter_rust_bridge: 2.13.0
   flutter_rust_bridge_hooks: 2.13.0
 

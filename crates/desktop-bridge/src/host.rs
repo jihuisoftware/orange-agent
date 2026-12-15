@@ -1032,3 +1032,5 @@ pub(crate) mod goals;
 pub(crate) mod checks;
 pub(crate) mod project_report;
 mod project_schema;
+
+pub(crate) mod studio;

@@ -46,6 +46,34 @@ class AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
   final prompt = TextEditingController();
   bool fromGoal = false;
 
+  bool selectProjectFolder(WorkspaceView folder) {
+    if (!mounted ||
+        controller.busy ||
+        controller.active ||
+        controller.connecting ||
+        controller.cancelling ||
+        controller.startUnconfirmed ||
+        prompt.text.isNotEmpty ||
+        !folder.permissionActive ||
+        !folder.sessionAccess ||
+        folder.sessionToken == null ||
+        !widget.workspaces.contains(folder)) {
+      return false;
+    }
+    setState(() {
+      selected = folder.workspaceId;
+      selectedSkillDigest = null;
+      continuation = null;
+      allowMemory = false;
+      writeMemory = false;
+      allowCreation = false;
+      allowEditing = false;
+      allowQuestions = false;
+      fromGoal = false;
+    });
+    return true;
+  }
+
   /// A deliberate copy into an empty editor, without inheriting any tool grants.
   bool stageReviewedText(String text) {
     if (!mounted ||
