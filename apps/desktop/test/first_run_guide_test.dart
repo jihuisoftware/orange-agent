@@ -200,7 +200,8 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(guide(scale: 1.75));
     const destinations = {
-      'local': ['models', 'workspace', 'task'],
+      'local': ['models', 'workspace', 'task', 'knowledge', 'media'],
+      'owned': ['devices'],
       'remote': ['orders', 'jobs', 'wallet', 'activity', 'checkout', 'budgets'],
       'provider': ['earnings', 'supply'],
     };

@@ -1,5 +1,7 @@
 # Orange Agent Desktop
 
+[1.0.0 个人版单机候选使用说明](docs/personal-candidate.md)
+
 [V0.4 本机工作自动化](docs/personal-workflows.md) · [V0.3 自有设备与单机测试](docs/owned-node.md)
 
 [V0.2 个人桌面使用说明](docs/personal-0.2.md) · [本机 TXT 问答和验收](docs/local-txt.md)

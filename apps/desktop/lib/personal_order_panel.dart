@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
+import 'delivery_review_panel.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -1188,16 +1189,17 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     Text(switch (info.mode) {
       'paused' => '试点已暂停，无法发起新任务。',
       'expired' => '本期试点已结束。',
+      'market' => '本机开发市场 · 可见受邀和已挂牌设备。挂牌额度由买方共享，提交前会重新核对，只使用赠送测试积分。',
       'invited' => '仅限受邀设备和测试赠送积分。额度快照不代表设备在线，提交前会再次核对。',
       _ => '当前服务未启用受邀试点。',
     }),
-    if (info.routes.isEmpty && info.mode == 'invited')
-      const Text('暂无此账户的有效邀请。'),
+    if (info.routes.isEmpty && {'invited', 'market'}.contains(info.mode))
+      const Text('当前未查到可用的邀请或挂牌。'),
     for (final item in info.routes)
       ListTile(
         contentPadding: EdgeInsets.zero,
         title: Text(
-          '${_regions[item.region] ?? item.region} · ${item.eligible ? "邀请可用" : "不可用"}',
+          '${_regions[item.region] ?? item.region} · ${item.eligible ? "额度可用" : "不可用"}',
         ),
         subtitle: SelectableText(
           '设备 ${item.nodeId}\n剩余 ${item.jobsLeft} 次 · 可用 ${item.amountLeft} 微积分\n冻结 ${item.held} · 已用 ${item.spent}\n截止 ${DateTime.fromMillisecondsSinceEpoch(int.parse(item.endsUnix) * 1000).toLocal()}',
@@ -1376,6 +1378,19 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         child: const Text('查询最新状态'),
       ),
       if (r.execution == 'succeeded' && _draft == null) ...[
+        if (r.settlement == 'settled' &&
+            r.charge != null &&
+            _page != null &&
+            _login != null)
+          DeliveryReviewPanel(
+            key: ValueKey((_ref, r.jobId, r.charge, _page!.ownerId)),
+            handle: widget.handle,
+            pairing: _ref,
+            user: _page!.userId,
+            owner: _page!.ownerId,
+            receipt: r,
+            allowed: () => mounted && _linked && _compatible() && _receipt == r,
+          ),
         const Text('切换到只读模式会断开下单授权并清空未提交的草稿。'),
         OutlinedButton.icon(
           key: const ValueKey('order-view-answer'),

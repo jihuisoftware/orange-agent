@@ -159,3 +159,54 @@ pub async fn read_sharing_status(
 ) -> Result<SharingStatus, BridgeError> {
     orders::sharing(handle, pairing_handle).await
 }
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeteredBill {
+    pub input_units: String,
+    pub output_units: String,
+    pub input_price: String,
+    pub output_price: String,
+    pub maximum: String,
+    pub charge: String,
+    pub platform_fee: String,
+    pub provider_pending: String,
+    pub price_version: String,
+    pub node_id: String,
+    pub result_available: bool,
+}
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewTicket {
+    pub ticket: String,
+    pub category: String,
+    pub status: String,
+}
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeliveryAssessment {
+    pub version: u32,
+    pub user_id: String,
+    pub owner_id: String,
+    pub job_id: String,
+    pub invocation_id: String,
+    pub evidence: MeteredBill,
+    pub verified: bool,
+    pub review: Option<ReviewTicket>,
+}
+#[derive(serde::Serialize)]
+pub struct DeliveryDecision {
+    pub job_id: String,
+    pub action: String,
+    pub ticket: Option<String>,
+    pub confirmed: bool,
+}
+pub async fn delivery_assessment(
+    handle: String,
+    pairing_handle: String,
+    invocation_id: String,
+    job_id: String,
+    decision: Option<DeliveryDecision>,
+) -> Result<DeliveryAssessment, BridgeError> {
+    orders::assessment(handle, pairing_handle, invocation_id, job_id, decision).await
+}

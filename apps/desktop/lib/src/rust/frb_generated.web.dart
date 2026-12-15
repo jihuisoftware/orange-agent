@@ -86,6 +86,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DailySummaryRequest dco_decode_box_autoadd_daily_summary_request(dynamic raw);
 
   @protected
+  DeliveryDecision dco_decode_box_autoadd_delivery_decision(dynamic raw);
+
+  @protected
   ExportObservedFileView dco_decode_box_autoadd_export_observed_file_view(
     dynamic raw,
   );
@@ -128,6 +131,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemovalTarget dco_decode_box_autoadd_removal_target(dynamic raw);
+
+  @protected
+  ReviewTicket dco_decode_box_autoadd_review_ticket(dynamic raw);
 
   @protected
   RunCheckpointView dco_decode_box_autoadd_run_checkpoint_view(dynamic raw);
@@ -205,6 +211,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DailySummaryRequest dco_decode_daily_summary_request(dynamic raw);
+
+  @protected
+  DeliveryAssessment dco_decode_delivery_assessment(dynamic raw);
+
+  @protected
+  DeliveryDecision dco_decode_delivery_decision(dynamic raw);
 
   @protected
   DownloadedAttachment dco_decode_downloaded_attachment(dynamic raw);
@@ -532,6 +544,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemorySummary dco_decode_memory_summary(dynamic raw);
 
   @protected
+  MeteredBill dco_decode_metered_bill(dynamic raw);
+
+  @protected
   ModelCacheView dco_decode_model_cache_view(dynamic raw);
 
   @protected
@@ -552,6 +567,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   CheckpointHistoryCursorView?
   dco_decode_opt_box_autoadd_checkpoint_history_cursor_view(dynamic raw);
+
+  @protected
+  DeliveryDecision? dco_decode_opt_box_autoadd_delivery_decision(dynamic raw);
 
   @protected
   ExportObservedFileView? dco_decode_opt_box_autoadd_export_observed_file_view(
@@ -579,6 +597,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemovalReview? dco_decode_opt_box_autoadd_removal_review(dynamic raw);
+
+  @protected
+  ReviewTicket? dco_decode_opt_box_autoadd_review_ticket(dynamic raw);
 
   @protected
   RunCheckpointView? dco_decode_opt_box_autoadd_run_checkpoint_view(
@@ -709,6 +730,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RetentionReviewView dco_decode_retention_review_view(dynamic raw);
+
+  @protected
+  ReviewTicket dco_decode_review_ticket(dynamic raw);
 
   @protected
   RunCheckpointView dco_decode_run_checkpoint_view(dynamic raw);
@@ -891,6 +915,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DeliveryDecision sse_decode_box_autoadd_delivery_decision(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ExportObservedFileView sse_decode_box_autoadd_export_observed_file_view(
     SseDeserializer deserializer,
   );
@@ -951,6 +980,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemovalTarget sse_decode_box_autoadd_removal_target(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReviewTicket sse_decode_box_autoadd_review_ticket(
     SseDeserializer deserializer,
   );
 
@@ -1052,6 +1086,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DailySummaryRequest sse_decode_daily_summary_request(
     SseDeserializer deserializer,
   );
+
+  @protected
+  DeliveryAssessment sse_decode_delivery_assessment(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DeliveryDecision sse_decode_delivery_decision(SseDeserializer deserializer);
 
   @protected
   DownloadedAttachment sse_decode_downloaded_attachment(
@@ -1459,6 +1501,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemorySummary sse_decode_memory_summary(SseDeserializer deserializer);
 
   @protected
+  MeteredBill sse_decode_metered_bill(SseDeserializer deserializer);
+
+  @protected
   ModelCacheView sse_decode_model_cache_view(SseDeserializer deserializer);
 
   @protected
@@ -1483,6 +1528,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   CheckpointHistoryCursorView?
   sse_decode_opt_box_autoadd_checkpoint_history_cursor_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DeliveryDecision? sse_decode_opt_box_autoadd_delivery_decision(
     SseDeserializer deserializer,
   );
 
@@ -1518,6 +1568,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemovalReview? sse_decode_opt_box_autoadd_removal_review(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ReviewTicket? sse_decode_opt_box_autoadd_review_ticket(
     SseDeserializer deserializer,
   );
 
@@ -1678,6 +1733,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RetentionReviewView sse_decode_retention_review_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ReviewTicket sse_decode_review_ticket(SseDeserializer deserializer);
 
   @protected
   RunCheckpointView sse_decode_run_checkpoint_view(
@@ -1904,6 +1962,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_delivery_decision(
+    DeliveryDecision self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_export_observed_file_view(
     ExportObservedFileView self,
     SseSerializer serializer,
@@ -1984,6 +2048,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_removal_target(
     RemovalTarget self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_review_ticket(
+    ReviewTicket self,
     SseSerializer serializer,
   );
 
@@ -2104,6 +2174,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_daily_summary_request(
     DailySummaryRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_delivery_assessment(
+    DeliveryAssessment self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_delivery_decision(
+    DeliveryDecision self,
     SseSerializer serializer,
   );
 
@@ -2648,6 +2730,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_memory_summary(MemorySummary self, SseSerializer serializer);
 
   @protected
+  void sse_encode_metered_bill(MeteredBill self, SseSerializer serializer);
+
+  @protected
   void sse_encode_model_cache_view(
     ModelCacheView self,
     SseSerializer serializer,
@@ -2680,6 +2765,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_checkpoint_history_cursor_view(
     CheckpointHistoryCursorView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_delivery_decision(
+    DeliveryDecision? self,
     SseSerializer serializer,
   );
 
@@ -2722,6 +2813,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_removal_review(
     RemovalReview? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_review_ticket(
+    ReviewTicket? self,
     SseSerializer serializer,
   );
 
@@ -2919,6 +3016,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     RetentionReviewView self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_review_ticket(ReviewTicket self, SseSerializer serializer);
 
   @protected
   void sse_encode_run_checkpoint_view(

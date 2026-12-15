@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'personal_jobs.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`
 
 Future<JobLogin> beginOrderLogin({
   required String handle,
@@ -103,6 +103,154 @@ Future<SharingStatus> readSharingStatus({
   handle: handle,
   pairingHandle: pairingHandle,
 );
+
+Future<DeliveryAssessment> deliveryAssessment({
+  required String handle,
+  required String pairingHandle,
+  required String invocationId,
+  required String jobId,
+  DeliveryDecision? decision,
+}) => RustLib.instance.api.crateApiPersonalOrderDeliveryAssessment(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  invocationId: invocationId,
+  jobId: jobId,
+  decision: decision,
+);
+
+class DeliveryAssessment {
+  final int version;
+  final String userId;
+  final String ownerId;
+  final String jobId;
+  final String invocationId;
+  final MeteredBill evidence;
+  final bool verified;
+  final ReviewTicket? review;
+
+  const DeliveryAssessment({
+    required this.version,
+    required this.userId,
+    required this.ownerId,
+    required this.jobId,
+    required this.invocationId,
+    required this.evidence,
+    required this.verified,
+    this.review,
+  });
+
+  @override
+  int get hashCode =>
+      version.hashCode ^
+      userId.hashCode ^
+      ownerId.hashCode ^
+      jobId.hashCode ^
+      invocationId.hashCode ^
+      evidence.hashCode ^
+      verified.hashCode ^
+      review.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryAssessment &&
+          runtimeType == other.runtimeType &&
+          version == other.version &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          jobId == other.jobId &&
+          invocationId == other.invocationId &&
+          evidence == other.evidence &&
+          verified == other.verified &&
+          review == other.review;
+}
+
+class DeliveryDecision {
+  final String jobId;
+  final String action;
+  final String? ticket;
+  final bool confirmed;
+
+  const DeliveryDecision({
+    required this.jobId,
+    required this.action,
+    this.ticket,
+    required this.confirmed,
+  });
+
+  @override
+  int get hashCode =>
+      jobId.hashCode ^ action.hashCode ^ ticket.hashCode ^ confirmed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DeliveryDecision &&
+          runtimeType == other.runtimeType &&
+          jobId == other.jobId &&
+          action == other.action &&
+          ticket == other.ticket &&
+          confirmed == other.confirmed;
+}
+
+class MeteredBill {
+  final String inputUnits;
+  final String outputUnits;
+  final String inputPrice;
+  final String outputPrice;
+  final String maximum;
+  final String charge;
+  final String platformFee;
+  final String providerPending;
+  final String priceVersion;
+  final String nodeId;
+  final bool resultAvailable;
+
+  const MeteredBill({
+    required this.inputUnits,
+    required this.outputUnits,
+    required this.inputPrice,
+    required this.outputPrice,
+    required this.maximum,
+    required this.charge,
+    required this.platformFee,
+    required this.providerPending,
+    required this.priceVersion,
+    required this.nodeId,
+    required this.resultAvailable,
+  });
+
+  @override
+  int get hashCode =>
+      inputUnits.hashCode ^
+      outputUnits.hashCode ^
+      inputPrice.hashCode ^
+      outputPrice.hashCode ^
+      maximum.hashCode ^
+      charge.hashCode ^
+      platformFee.hashCode ^
+      providerPending.hashCode ^
+      priceVersion.hashCode ^
+      nodeId.hashCode ^
+      resultAvailable.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MeteredBill &&
+          runtimeType == other.runtimeType &&
+          inputUnits == other.inputUnits &&
+          outputUnits == other.outputUnits &&
+          inputPrice == other.inputPrice &&
+          outputPrice == other.outputPrice &&
+          maximum == other.maximum &&
+          charge == other.charge &&
+          platformFee == other.platformFee &&
+          providerPending == other.providerPending &&
+          priceVersion == other.priceVersion &&
+          nodeId == other.nodeId &&
+          resultAvailable == other.resultAvailable;
+}
 
 class OrderBudget {
   final String id;
@@ -391,6 +539,30 @@ class OrderReference {
           runtimeType == other.runtimeType &&
           invocationId == other.invocationId &&
           jobId == other.jobId;
+}
+
+class ReviewTicket {
+  final String ticket;
+  final String category;
+  final String status;
+
+  const ReviewTicket({
+    required this.ticket,
+    required this.category,
+    required this.status,
+  });
+
+  @override
+  int get hashCode => ticket.hashCode ^ category.hashCode ^ status.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ReviewTicket &&
+          runtimeType == other.runtimeType &&
+          ticket == other.ticket &&
+          category == other.category &&
+          status == other.status;
 }
 
 /// Advisory snapshot only. Does not confer permission to upload or place an order.

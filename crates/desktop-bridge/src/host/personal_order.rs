@@ -1,10 +1,13 @@
 //! The app receives an opaque confirmation handle. The original quote, source
 //! split and signed-in client stay together in this host until consumed.
+#[path = "personal_order_assess.rs"]
+mod assess;
 use super::{Host, account, failure, personal_jobs};
 use crate::{
     actor,
     api::{host::BridgeError, personal_order::*},
 };
+pub(crate) use assess::read as assessment;
 use orange_protocol::{
     ApiError, JobView, Money,
     account::PersonalBudgetList,
@@ -327,7 +330,7 @@ fn validate_sharing(page: &SharingStatus, user: &str, owner: &str) -> Result<()>
     if page.version != 1
         || !matches!(
             page.mode.as_str(),
-            "invited" | "paused" | "expired" | "unconfigured"
+            "invited" | "market" | "paused" | "expired" | "unconfigured"
         )
         || page.routes.len() > 32
         || page.mode == "unconfigured" && !page.routes.is_empty()
@@ -345,7 +348,9 @@ fn validate_sharing(page: &SharingStatus, user: &str, owner: &str) -> Result<()>
                 .parse::<i64>()
                 .is_ok_and(|n| (1..=253402300799).contains(&n) && n.to_string() == route.ends_unix)
             || (route.eligible
-                && (page.mode != "invited" || route.jobs_left == 0 || route.amount_left == "0"))
+                && (!matches!(page.mode.as_str(), "invited" | "market")
+                    || route.jobs_left == 0
+                    || route.amount_left == "0"))
         {
             return Err(invalid());
         }

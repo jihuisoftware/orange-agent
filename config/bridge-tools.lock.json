@@ -312,7 +312,11 @@
         "OrderReceipt",
         "OrderReference",
         "SharingRoute",
-        "SharingStatus"
+        "SharingStatus",
+        "MeteredBill",
+        "ReviewTicket",
+        "DeliveryDecision",
+        "DeliveryAssessment"
       ],
       "functions": [
         "beginOrderLogin",
@@ -324,7 +328,8 @@
         "submitTextOrder",
         "recoverTextOrder",
         "discardTextQuote",
-        "readSharingStatus"
+        "readSharingStatus",
+        "deliveryAssessment"
       ]
     },
     "personal_checkout": {

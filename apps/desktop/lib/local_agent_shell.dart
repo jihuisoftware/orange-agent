@@ -52,6 +52,8 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   final diagnostics = PersonalDiagnostics();
 
   void recordModelState() => diagnostics.observe(models?.view);
+  final deviceEntry = GlobalKey();
+  final mediaEntry = GlobalKey();
   final accountPanel = GlobalKey<PersonalAccountAreaState>();
   final knowledgePanel = GlobalKey<KnowledgePanelState>();
   List<WorkspaceView> workspaces = [];
@@ -148,6 +150,15 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         PersonalNavigation.jumpTo(context, PersonalSection.workspace);
       case GuideTarget.task:
         PersonalNavigation.jumpTo(context, PersonalSection.task);
+      case GuideTarget.knowledge:
+        PersonalNavigation.jumpTo(context, PersonalSection.knowledge);
+      case GuideTarget.media:
+      case GuideTarget.devices:
+        final entry = target == GuideTarget.media ? mediaEntry : deviceEntry;
+        final where = entry.currentContext;
+        if (where != null) {
+          Scrollable.ensureVisible(where, alignment: 0.12);
+        }
       case GuideTarget.orders:
         accountPanel.currentState?.showOrder();
       case GuideTarget.jobs:
@@ -213,11 +224,14 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         ),
         const SizedBox(height: 16),
       ],
-      const LocalMediaPanel(),
+      KeyedSubtree(key: mediaEntry, child: const LocalMediaPanel()),
       const SizedBox(height: 16),
-      OwnedNodePanel(
-        key: ValueKey(widget.host.handle),
-        handle: widget.host.handle,
+      KeyedSubtree(
+        key: deviceEntry,
+        child: OwnedNodePanel(
+          key: ValueKey(widget.host.handle),
+          handle: widget.host.handle,
+        ),
       ),
       const SizedBox(height: 16),
       SectionTarget(

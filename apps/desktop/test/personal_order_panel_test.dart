@@ -441,6 +441,67 @@ class Orders implements RustLibApi {
     discarded++;
   }
 
+  ReviewTicket? assessmentTicket;
+  final assessmentActions = <String>[];
+  bool loseReview = false;
+  @override
+  Future<DeliveryAssessment> crateApiPersonalOrderDeliveryAssessment({
+    required String handle,
+    required String pairingHandle,
+    required String invocationId,
+    required String jobId,
+    DeliveryDecision? decision,
+  }) async {
+    expect(invocationId, 'original');
+    expect(jobId, 'job-1');
+    if (decision != null) {
+      expect(decision.confirmed, isTrue);
+      expect(decision.jobId, jobId);
+      assessmentActions.add(decision.action);
+      if (decision.action == 'charge') {
+        expect(decision.ticket, isNull);
+        assessmentTicket = const ReviewTicket(
+          ticket: 'review1',
+          category: 'charge',
+          status: 'verified',
+        );
+        if (loseReview) {
+          loseReview = false;
+          throw StateError('lost review reply');
+        }
+      } else {
+        expect(decision.ticket, 'review1');
+        assessmentTicket = ReviewTicket(
+          ticket: 'review1',
+          category: 'charge',
+          status: decision.action,
+        );
+      }
+    }
+    return DeliveryAssessment(
+      version: 1,
+      userId: 'alice',
+      ownerId: 'personal',
+      jobId: jobId,
+      invocationId: invocationId,
+      evidence: const MeteredBill(
+        inputUnits: '20',
+        outputUnits: '10',
+        inputPrice: '2000',
+        outputPrice: '6000',
+        maximum: '260',
+        charge: '100',
+        platformFee: '20',
+        providerPending: '80',
+        priceVersion: 'p1',
+        nodeId: 'peer-a',
+        resultAvailable: true,
+      ),
+      verified: true,
+      review: assessmentTicket,
+    );
+  }
+
   static const receipt = OrderReceipt(
     invocationId: 'original',
     jobId: 'job-1',
@@ -573,6 +634,39 @@ void main() {
     await t.pump();
   }
 
+  testWidgets(
+    'lost dispute response is recovered by reading, without another charge',
+    (t) async {
+      final api = await start(t, completed: true);
+      api.loseReview = true;
+      Future<void> press(String label) async {
+        await tap(t, find.text(label));
+        await t.pumpAndSettle();
+      }
+
+      await tap(t, key('read-original'));
+      await t.pumpAndSettle();
+      await press('核对计量与复核状态');
+      expect(find.textContaining('实际结算 100'), findsOneWidget);
+      expect(api.assessmentActions, isEmpty);
+      await press('发起订单复核');
+      await press('返回');
+      expect(api.assessmentActions, isEmpty);
+      await press('发起订单复核');
+      await press('确认本次操作');
+      expect(find.textContaining('回执未确认'), findsOneWidget);
+      expect(find.text('发起订单复核'), findsNothing);
+      await press('核对计量与复核状态');
+      expect(api.assessmentActions, ['charge']);
+      await press('接受核对结果');
+      await press('确认本次操作');
+      expect(api.assessmentActions, ['charge', 'accepted']);
+      expect(find.text('已接受核对结果。'), findsOneWidget);
+      expect(api.uploads, 0);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
   testWidgets('sharing quota is explicit, read only and actor scoped', (
     t,
   ) async {

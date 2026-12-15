@@ -49,6 +49,9 @@ enum GuideTarget {
   models,
   workspace,
   task,
+  knowledge,
+  media,
+  devices,
   orders,
   jobs,
   wallet,
@@ -70,6 +73,7 @@ enum LocalModelState {
 
 enum _Path {
   local(Icons.laptop_mac_outlined, '在本机工作', '用本地模型处理文件，无需登录'),
+  owned(Icons.devices_outlined, '使用自有设备', '配对另一台自己的电脑，无需积分'),
   remote(Icons.cloud_outlined, '使用远程算力', '新建个人文本任务，恢复作业并核对费用'),
   provider(Icons.dns_outlined, '提供本机算力', '查看设备状态、接单策略与收益');
 
@@ -244,7 +248,7 @@ class FirstRunGuideState extends State<FirstRunGuide> {
     };
     final (text, buttons) = switch (selected) {
       _Path.local => (
-        '$modelText\n${workspace ? "本次已有可用的只读工作区。" : "需要读取文件时，请先选择工作区。"}工具读取仍需单独批准。本地推理不收取平台费用。',
+        '$modelText\n${workspace ? "本次已有可用的只读工作区。" : "需要读取文件时，请先选择工作区。"}工具读取仍需单独批准。本地推理不收取平台费用。选择工作区后，可在本地会话中展开本机工作自动化，进行代码审阅或文档整理。',
         [
           if (managed)
             _action(
@@ -262,10 +266,16 @@ class FirstRunGuideState extends State<FirstRunGuide> {
             '填写任务',
             primary: (!managed || localReady) && workspace,
           ),
+          _action(GuideTarget.knowledge, '检索个人文档'),
+          _action(GuideTarget.media, '离线检查图片或录音'),
         ],
       ),
+      _Path.owned => (
+        '在自己的设备上启动个人节点，生成一次性配对文件。核对地址、处理位置和设备指纹后才联网配对。每个问题都要单独确认，断开后仅查询原编号，不会自动改用第三方设备。',
+        [_action(GuideTarget.devices, '核对自己的设备', primary: true)],
+      ),
       _Path.remote => (
-        '查询远程作业无需安装本地模型或供给组件。登录配对后，可按原作业编号查看执行状态和费用。钱包与预算需各自的只读密钥。\n新建远程订单需独立授权。先确认上传文本，再确认费用和下单。查询不会上传本机文件或再次扣费。',
+        '查询远程作业无需安装本地模型或供给组件。登录配对后，可按原作业编号查看执行状态和费用。钱包与预算需各自的只读密钥。\n新建远程订单需独立授权。先确认上传文本，再确认费用和下单。查询不会上传本机文件或再次扣费。测试市场可先查看邀请和可用额度。已结算订单可核对计量并申请复核。',
         [
           _action(GuideTarget.orders, '新建远程文本任务', primary: true),
           _action(GuideTarget.jobs, '恢复远程作业'),
