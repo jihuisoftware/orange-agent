@@ -226,7 +226,7 @@ fn execute() -> Result<bool> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [action, dir, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: orange-project check|plan|code|apply|rollback|status|retire PROJECT [DIGEST]"
+            "usage: orange-project check|plan|code|apply|resume|rollback|status|retire PROJECT [DIGEST]"
                 .into(),
         );
     };
@@ -238,7 +238,7 @@ fn execute() -> Result<bool> {
     let state = changes::State::open(&root)?;
     let report = match (action.as_str(), rest) {
         ("status", []) => {
-            state.status()?;
+            state.status(&root)?;
             return Ok(true);
         }
         ("retire", [id]) => {
@@ -246,8 +246,9 @@ fn execute() -> Result<bool> {
             println!("Local review and rollback data retired. Source unchanged.");
             return Ok(true);
         }
-        ("apply", [id]) => state.publish(&root, lang, id, false)?,
-        ("rollback", [id]) => state.publish(&root, lang, id, true)?,
+        ("apply", [id]) => state.publish(&root, lang, id, changes::Action::Apply)?,
+        ("resume", [id]) => state.publish(&root, lang, id, changes::Action::Resume)?,
+        ("rollback", [id]) => state.publish(&root, lang, id, changes::Action::Rollback)?,
         ("check" | "plan" | "code", []) => {
             let goal = if action == "code" {
                 Some(coding::read_goal()?)
@@ -255,9 +256,10 @@ fn execute() -> Result<bool> {
                 None
             };
             let initial = read_tree(&root, lang)?;
-            let baseline = runner::verify(&initial, lang)?;
+            let (baseline, issues) = runner::compiler::inspect(&initial, lang)?;
+            let blocked = !issues.is_empty();
             let mut report = Report {
-                version: 1,
+                version: if blocked { 3 } else { 1 },
                 coding: None,
                 phase: "checked".into(),
                 language: lang.into(),
@@ -275,8 +277,8 @@ fn execute() -> Result<bool> {
                     );
                 }
                 let (candidate, trace, verified) =
-                    coding::solve(&root, &initial, lang, &report.baseline, goal)?;
-                report.version = 2;
+                    coding::solve(&root, &initial, lang, &report.baseline, goal, issues)?;
+                report.version = if blocked { 3 } else { 2 };
                 report.attempts = trace.steps.len() as u32;
                 report.coding = Some(trace);
                 if let Some(v) = verified {
@@ -285,6 +287,12 @@ fn execute() -> Result<bool> {
                 } else {
                     report.phase = "unresolved".into();
                 }
+            } else if action == "plan" && blocked {
+                return Err(format!(
+                    "{}Use code with a requirement to repair a compiler error",
+                    report.baseline.diagnostics
+                )
+                .into());
             } else if action == "plan" && !report.baseline.success() {
                 let (candidate, count, outcome) = search(&initial, lang, &report.baseline)?;
                 report.attempts = count;
@@ -310,13 +318,20 @@ fn execute() -> Result<bool> {
         report.baseline.failed,
         report.attempts
     );
+    if report.version == 3 {
+        println!("baseline compilation blocked; no tests ran");
+    }
     coding::describe(&report);
     println!("{}", report.baseline.diagnostics);
     if !report.diff.is_empty() {
         println!("{}", report.diff);
     }
     if let Some(after) = &report.verified {
-        println!("recheck passed={} failed={}", after.passed, after.failed);
+        if report.version == 3 && report.phase == "reverted" {
+            println!("rollback restored the original compilation error");
+        } else {
+            println!("recheck passed={} failed={}", after.passed, after.failed);
+        }
     }
     if let Some(id) = &report.receipt {
         println!(

@@ -16,6 +16,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--binary',type=Path,default=ROOT/'target/debug/examples/orange-project')
+    parser.add_argument('--compile-error',action='store_true')
     args=parser.parse_args()
     runtime=args.runtime.resolve(strict=True)
     runner=args.binary.resolve(strict=True)
@@ -64,14 +65,22 @@ fn units() {
             return json.loads((package/'orange-project.json').read_text())
         before=run('check')
         assert before['baseline']['passed']>=9 and not before['baseline']['failed']
-        for name,old,new in [('lib.rs','current_count >= 3','current_count >= 7'),
+        first=('lib.rs','Ok(current_count + 1)','Ok(current_count + 1);') if args.compile_error else ('lib.rs','current_count >= 3','current_count >= 7')
+        for name,old,new in [first,
                              ('price_units.rs','60_000','6_000')]:
             p=package/'src'/name
             text=p.read_text()
             assert text.count(old)==1
             p.write_text(text.replace(old,new))
         broken=run('code')
-        assert broken['phase']=='proposed' and broken['baseline']['failed']==3
+        assert broken['phase']=='proposed'
+        if args.compile_error:
+            assert broken['version']==3 and broken['baseline']['passed']==broken['baseline']['failed']==0
+            assert 'E0308' in broken['baseline']['diagnostics']
+            assert any(step['state']=='compiled' and step['path']=='src/lib.rs' for step in broken['coding']['steps'])
+            assert broken['coding']['steps'][-1]['state']=='verified'
+        else:
+            assert broken['baseline']['failed']==3
         assert broken['diff'].count('diff --git ')==2
         applied=run('apply',broken['receipt'])
         assert applied['verified']['passed']==before['baseline']['passed']
@@ -80,9 +89,13 @@ fn units() {
         assert (package/'src/identity.rs').read_bytes()==(original/'identity.rs').read_bytes()
         restored=run('rollback',applied['receipt'])
         assert restored['files']==broken['files']
-        assert restored['verified']['failed']==3
+        if args.compile_error:
+            assert restored['verified']==broken['baseline']
+            assert 'Ok(current_count + 1);' in (package/'src/lib.rs').read_text()
+        else:
+            assert restored['verified']['failed']==3
         print(json.dumps(dict(source=lock['origin_commit'],clean=before['baseline']['passed'],
-            injected_failures=3,verified=applied['verified']['passed'],steps=applied['coding']['steps'],
+            injected_failures=None if args.compile_error else 3,compiler_error=args.compile_error,verified=applied['verified']['passed'],steps=applied['coding']['steps'],
             restored=True,isolated_copy=True)))
 
 

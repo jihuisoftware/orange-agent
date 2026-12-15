@@ -9,14 +9,25 @@ if [[ -z "${ORANGE_CARGO:-}" ]] && command -v rustup >/dev/null; then
   ORANGE_CARGO=$(rustup which --toolchain 1.98.1 cargo 2>/dev/null || true)
   export ORANGE_CARGO
 fi
-if [[ -z "${ORANGE_DART:-}" ]]; then
-  export ORANGE_DART="$here/../../worktrees/desktop-budget-closure/.local/toolchains/flutter-3.47.9/flutter/bin/cache/dart-sdk/bin/dart"
+if [[ -f "$here/PROGRAMS.sha256" ]]; then
+  (cd "$here" && /usr/bin/shasum -a 256 -c PROGRAMS.sha256 > /dev/null) || {
+    echo "程序摘要不符。请停止使用并重新核对原始工具包。"; exit 1
+  }
+  export ORANGE_LLAMA_SERVER="$here/bin/llama-server"
+  export ORANGE_CODER_GGUF="${ORANGE_CODER_GGUF:-$here/models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf}"
+else
+  runtime="$here/../../../../orange-agent-server/.local/model-runtime"
+  export ORANGE_LLAMA_SERVER="${ORANGE_LLAMA_SERVER:-$runtime/build/bin/llama-server}"
+  export ORANGE_CODER_GGUF="${ORANGE_CODER_GGUF:-$runtime/v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf}"
 fi
-# Developer preview reuses the installed model and CPU engine. The Rust host
-# independently checks both hashes before launch. No download or remote fallback.
-runtime="$here/../../../../orange-agent-server/.local/model-runtime"
-export ORANGE_LLAMA_SERVER="${ORANGE_LLAMA_SERVER:-$runtime/build/bin/llama-server}"
-export ORANGE_CODER_GGUF="${ORANGE_CODER_GGUF:-$runtime/v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf}"
+if [[ -z "${ORANGE_DART:-}" ]]; then
+  dev_dart="$here/../../worktrees/desktop-budget-closure/.local/toolchains/flutter-3.47.9/flutter/bin/cache/dart-sdk/bin/dart"
+  if [[ ! -e "$here/PROGRAMS.sha256" && -x "$dev_dart" ]]; then
+    export ORANGE_DART="$dev_dart"
+  elif command -v dart >/dev/null; then
+    export ORANGE_DART="$(command -v dart)"
+  fi
+fi
 if [[ "$#" -gt 0 ]]; then exec "$here/orange-project" "$@"; fi
 echo "只使用你信任的本机项目。测试会在临时副本运行。"
 echo "1  Rust 示例     2  Dart 示例     3  选择其他文件夹"
@@ -33,6 +44,7 @@ esac
 echo "1  仅测试     2  生成修复预览     3  查看上次差异及摘要"
 echo "4  批准写入   5  回滚上次修改     6  清除本机回滚记录"
 echo "7  本机模型编程 · 从需求和失败测试生成修改预览"
+echo "8  写入中断后继续（需使用新的 resume 摘要）"
 read -r -p "操作编号  " action
 case "$action" in
   1) op=check;;
@@ -42,15 +54,28 @@ case "$action" in
   5) op=rollback;;
   6) op=retire;;
   7) op=code;;
+  8) op=resume;;
   *) exit 1;;
 esac
 if [[ "$op" != retire ]]; then
+  if [[ -f "$root/Cargo.toml" && ! -x "${ORANGE_CARGO:-}" ]]; then
+    echo "未找到 Rust 1.98.1。请安装该工具链或指定 ORANGE_CARGO 的绝对路径。"; exit 1
+  fi
+  if [[ -f "$root/pubspec.yaml" && ! -x "${ORANGE_DART:-}" ]]; then
+    echo "请在对话框中选择本机 Dart SDK 的 bin/dart。"
+    ORANGE_DART=$(/usr/bin/osascript -e 'POSIX path of (choose file with prompt "选择本机 Dart SDK 中的 bin/dart")')
+    export ORANGE_DART
+  fi
   read -r -p "是否在项目中写入或更新 orange-project.json（可能包含需求、源码及诊断，请勿上传）？输入 y 同意  " answer
   if [[ "$answer" = y ]]; then export ORANGE_EXPORT_REPORT=1; else unset ORANGE_EXPORT_REPORT; fi
 fi
 case "$op" in
   code)
     echo "本机 Qwen Coder 0.5B 将读取需求、函数和测试片段，在隔离副本运行生成的代码。源文件写入需另行批准。"
+    if [[ ! -f "$ORANGE_CODER_GGUF" ]]; then
+      ORANGE_CODER_GGUF=$(/usr/bin/osascript -e 'POSIX path of (choose file with prompt "选择 Qwen2.5 Coder 0.5B Instruct Q4_K_M 模型文件")')
+      export ORANGE_CODER_GGUF
+    fi
     if [[ "$n" = 4 || "$n" = 5 ]]; then
       echo "示例需求可使用下面的英文，或自行输入需求。"
       echo "Normalize labels by trimming whitespace and converting to lowercase. A label needs review if and only if it is empty after trimming."
@@ -58,9 +83,9 @@ case "$op" in
     read -r -p "单行需求，回车取消  " goal
     [[ -n "$goal" ]] || exit 1
     printf '%s\n' "$goal" | "$here/orange-project" code "$root";;
-  apply|rollback|retire)
+  apply|resume|rollback|retire)
     "$here/orange-project" status "$root"
-    echo "apply 写入文件，rollback 还原原件，retire 永久移除备份并保留当前源码。"
+    echo "apply 写入文件，resume 继续中断的写入，rollback 还原原件，retire 永久移除备份并保留当前源码。"
     read -r -p "确认执行 $op 请粘贴上方完整摘要，回车取消  " digest
     [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || exit 1
     exec "$here/orange-project" "$op" "$root" "$digest";;

@@ -1,4 +1,5 @@
 use super::*;
+mod exchange;
 use rustix::fs::{RenameFlags, renameat_with};
 
 pub struct State {
@@ -8,6 +9,8 @@ pub struct State {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    flight: Option<exchange::Flight>,
     nonce: String,
     stage: String,
     report: Report,
@@ -124,50 +127,21 @@ fn git_diff(before: &Files, after: &Files) -> Result<String> {
     Ok(patch)
 }
 
-fn swap(root: &Path, name: &str, old: &str, new: &str) -> Result<()> {
-    let dest = root.join(name);
-    let directory = dest.parent().ok_or("missing parent")?;
-    if dest.canonicalize()? != dest || read(&dest, FILE_LIMIT)? != old {
-        return Err("source changed before write".into());
+impl Record {
+    fn resume_id(&self, root: &Path, files: &Files) -> Result<String> {
+        Ok(digest(serde_json::to_vec(&(
+            "resume-publication-v1",
+            self.id(root, true)?,
+            hashes(files),
+            &self.flight,
+        ))?))
     }
-    let metadata = dest.symlink_metadata()?;
-    if metadata.uid() != rustix::process::geteuid().as_raw()
-        || metadata.mode() & 0o7111 != 0
-        || metadata.permissions().readonly()
-    {
-        return Err("not an editable, non-executable user source".into());
-    }
-    let dir = File::open(directory)?;
-    let mut temp = tempfile::Builder::new()
-        .prefix(".orange-swap-")
-        .tempfile_in(directory)?;
-    temp.write_all(new.as_bytes())?;
-    temp.as_file()
-        .set_permissions(fs::Permissions::from_mode(metadata.mode() & 0o777))?;
-    temp.as_file().sync_all()?;
-    let (_, backup) = temp.keep()?;
-    let live = dest.file_name().ok_or("invalid destination")?;
-    let prior = backup.file_name().ok_or("invalid temporary file")?;
-    let exchange = || renameat_with(&dir, prior, &dir, live, RenameFlags::EXCHANGE);
-    if let Err(e) = exchange() {
-        fs::remove_file(&backup)?;
-        return Err(e.into());
-    }
-    if !backup
-        .symlink_metadata()
-        .is_ok_and(|m| m.ino() == metadata.ino() && m.dev() == metadata.dev())
-        || !read(&backup, FILE_LIMIT).is_ok_and(|s| s == old)
-    {
-        if read(&dest, FILE_LIMIT).is_ok_and(|s| s == new) {
-            exchange()?;
-        }
-        return Err(format!("concurrent edit, retained file {backup:?}").into());
-    }
-    dir.sync_all()?;
-    fs::remove_file(backup)?;
-    Ok(())
 }
-
+pub enum Action {
+    Apply,
+    Resume,
+    Rollback,
+}
 impl State {
     pub fn open(root: &Path) -> Result<Self> {
         let base = PathBuf::from(env::var_os("HOME").ok_or("HOME required")?)
@@ -216,22 +190,62 @@ impl State {
             return Err("stale receipt or incomplete operation".into());
         }
         fs::remove_file(&self.path)?;
+        File::open(self.path.parent().ok_or("state directory")?)?.sync_all()?;
         Ok(())
     }
-    pub fn status(&self) -> Result<()> {
+    pub fn status(&self, root: &Path) -> Result<()> {
         if !self.path.try_exists()? {
             println!("no active change");
             return Ok(());
         }
         let r = self.load()?;
         coding::describe(&r.report);
+        println!("{}\n{}", r.stage, r.report.diff);
+        let current = read_tree(root, &r.report.language)?;
+        let (original, candidate) = Self::versions(&r, &current)?;
+        let undo = r.stage != "proposed";
+        let token = r.id(root, undo)?;
+        if r.report.receipt.as_ref() != Some(&token) {
+            return Err("project directory or receipt changed".into());
+        }
+        let count = r
+            .after
+            .keys()
+            .filter(|k| current[*k] == candidate[*k])
+            .count();
+        println!("published files: {count}/{}", r.after.len());
+        if let Some(f) = &r.flight {
+            f.check(root, &r)?;
+        }
+        if (r.stage == "proposed" && current != original)
+            || (r.stage == "applied" && current != candidate)
+        {
+            return Err("stale change".into());
+        }
+        if r.stage == "applying" {
+            println!("resume digest: {}", r.resume_id(root, &current)?);
+        }
         println!(
-            "{}\n{}\n{}",
-            r.stage,
-            r.report.diff,
-            r.report.receipt.ok_or("no receipt")?
+            "{} digest: {token}",
+            if undo { "rollback" } else { "apply" }
         );
         Ok(())
+    }
+    fn versions(r: &Record, current: &Files) -> Result<(Files, Files)> {
+        let mut original = current.clone();
+        original.extend(r.before.clone());
+        let mut candidate = original.clone();
+        candidate.extend(r.after.clone());
+        if hashes(&original) != r.report.files
+            || current.len() != original.len()
+            || current
+                .iter()
+                .any(|(k, v)| original.get(k) != Some(v) && candidate.get(k) != Some(v))
+            || git_diff(&r.before, &r.after)? != r.report.diff
+        {
+            return Err("stale source, tests or patch; no changes applied".into());
+        }
+        Ok((original, candidate))
     }
     pub fn propose(
         &self,
@@ -261,6 +275,7 @@ impl State {
         report.diff = git_diff(&prev, &next)?;
         report.phase = "proposed".into();
         let mut r = Record {
+            flight: None,
             nonce: uuid::Uuid::new_v4().to_string(),
             stage: "proposed".into(),
             report: report.clone(),
@@ -274,59 +289,72 @@ impl State {
         r.report = report.clone();
         save(&self.path, &r)
     }
-    pub fn publish(&self, root: &Path, lang: &str, id: &str, undo: bool) -> Result<Report> {
+    pub fn publish(&self, root: &Path, lang: &str, id: &str, action: Action) -> Result<Report> {
         let mut r = self.load()?;
+        let undo = matches!(action, Action::Rollback);
+        let resume = matches!(action, Action::Resume);
+        let current = read_tree(root, lang)?;
+        let approved = r.id(root, undo || resume)?;
         if lang != r.report.language
-            || r.id(root, undo)? != id
-            || r.report.receipt.as_deref() != Some(id)
-            || (undo && !matches!(r.stage.as_str(), "applying" | "applied" | "reverting"))
-            || (!undo && r.stage != "proposed")
+            || r.report.receipt.as_ref() != Some(&approved)
+            || (resume && (r.stage != "applying" || r.resume_id(root, &current)? != id))
+            || (!resume
+                && (approved != id
+                    || (undo && !matches!(r.stage.as_str(), "applying" | "applied" | "reverting"))
+                    || (!undo && r.stage != "proposed")))
         {
             return Err("stale or unapproved operation".into());
         }
-        let current = read_tree(root, lang)?;
-        let mut original = current.clone();
-        original.extend(r.before.clone());
-        let mut candidate = original.clone();
-        candidate.extend(r.after.clone());
-        if hashes(&original) != r.report.files
-            || current.len() != original.len()
-            || current
-                .iter()
-                .any(|(k, v)| original.get(k) != Some(v) && candidate.get(k) != Some(v))
-            || (!undo && current != original)
+        let (original, candidate) = Self::versions(&r, &current)?;
+        if (!undo && !resume && current != original)
             || (r.stage == "applied" && current != candidate)
-            || git_diff(&r.before, &r.after)? != r.report.diff
         {
             return Err("stale source, tests or patch; no changes applied".into());
+        }
+        if let Some(f) = &r.flight {
+            f.check(root, &r)?;
         }
         if !undo {
             let test = runner::verify(&candidate, lang)?;
             coding::verify_suite(&r.report, &test)?;
-            if !test.success() || test.passed != r.report.baseline.passed + r.report.baseline.failed
-            {
+            if !test.success() || test.passed != r.report.required_passes() {
                 return Err("candidate no longer passes; refused".into());
             }
         }
         if read_tree(root, lang)? != current {
             return Err("project changed after review".into());
         }
+        self.tidy(root, &mut r)?;
         r.stage = if undo { "reverting" } else { "applying" }.into();
         let rollback_id = r.id(root, true)?;
         r.report.receipt = Some(rollback_id.clone());
         save(&self.path, &r)?;
         eprintln!("rollback digest: {rollback_id}");
         let target = if undo { &original } else { &candidate };
-        for path in r.before.keys() {
-            if current[path] != target[path] {
-                swap(root, path, &current[path], &target[path])?;
+        let mut expected = current.clone();
+        for path in r.before.keys().cloned().collect::<Vec<_>>() {
+            if current[&path] != target[&path] {
+                if read_tree(root, lang)? != expected {
+                    return Err("project changed during publication".into());
+                }
+                self.swap(root, &mut r, &path, &current[&path], &target[&path])?;
+                expected.insert(path.clone(), target[&path].clone());
             }
         }
         if read_tree(root, lang)? != *target {
             return Err("post-write version changed; inspect status".into());
         }
-        let verified = runner::verify(target, lang)?;
-        coding::verify_suite(&r.report, &verified)?;
+        let verified = if undo && r.report.version == 3 {
+            let (out, issues) = runner::compiler::inspect(target, lang)?;
+            if issues.is_empty() || out.diagnostics != r.report.baseline.diagnostics {
+                return Err("restored bytes but original compiler diagnostics changed; keep rollback journal".into());
+            }
+            out
+        } else {
+            let out = runner::verify(target, lang)?;
+            coding::verify_suite(&r.report, &out)?;
+            out
+        };
         if read_tree(root, lang)? != *target {
             return Err("post-test version changed; inspect status".into());
         }
@@ -337,16 +365,22 @@ impl State {
             report.phase = "reverted".into();
             report.receipt = None;
             fs::remove_file(&self.path)?;
+            File::open(self.path.parent().ok_or("state directory")?)?.sync_all()?;
         } else {
-            r.stage = "applied".into();
-            save(&self.path, &r)?;
-            if !report.verified.as_ref().is_some_and(|o| {
-                o.success() && o.passed == report.baseline.passed + report.baseline.failed
-            }) {
+            if !report
+                .verified
+                .as_ref()
+                .is_some_and(|o| o.success() && o.passed == report.required_passes())
+            {
                 return Err("post-write tests failed; inspect status and rollback".into());
             }
+            r.stage = "applied".into();
+            save(&self.path, &r)?;
             report.phase = "applied".into();
         }
         Ok(report)
     }
 }
+
+#[cfg(test)]
+mod tests;

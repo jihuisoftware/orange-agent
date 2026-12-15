@@ -7,6 +7,7 @@ use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
 };
+mod compile;
 mod literals;
 mod targets;
 const MODEL: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
@@ -21,7 +22,10 @@ pub fn allows(report: &Report, path: &str, old: &str, new: &str) -> bool {
         c.steps.iter().any(|t| {
             t.path == path
                 && t.symbol == s
-                && matches!(t.state.as_str(), "partial" | "improved" | "verified")
+                && matches!(
+                    t.state.as_str(),
+                    "partial" | "improved" | "verified" | "compile_progress" | "compiled"
+                )
         })
     })
 }
@@ -134,6 +138,7 @@ impl Model {
         } else {
             "Keep the same Dart signature. Use a single expression after => and finish with ;."
         };
+        let goal = focus(goal, &target.symbol);
         let prompt = format!(
             "Task: {goal}\nTests:\n{}\n{}\nCurrent {lang} function in {}:\n{}\n{style}\nOutput only the complete fixed function {}.",
             target.tests,
@@ -162,6 +167,30 @@ impl Model {
         }
         Ok(response.text)
     }
+}
+// Keep global constraints, but tell small local models which of several
+// named requirements is currently being verified. Never change the recorded goal.
+fn focus(goal: &str, symbol: &str) -> String {
+    let parts: Vec<_> = goal
+        .split_inclusive(['.', '。', ';', '；', '!'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let matches: Vec<_> = parts
+        .iter()
+        .filter(|s| {
+            s.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .any(|token| token == symbol)
+        })
+        .copied()
+        .collect();
+    if matches.is_empty() || parts.len() == matches.len() {
+        return goal.to_owned();
+    }
+    format!(
+        "Overall request: {goal}\nCurrent function {symbol} only: {}",
+        matches.join(" ")
+    )
 }
 fn hints(out: &Outcome) -> String {
     let selected = out
@@ -197,23 +226,34 @@ pub fn solve(
     lang: &str,
     baseline: &Outcome,
     goal: String,
+    issues: Vec<runner::compiler::Issue>,
 ) -> Result<Solution> {
     let trace = Coding {
         goal,
         model_sha256: MODEL.into(),
-        suite_sha256: suite(baseline)?,
+        suite_sha256: if issues.is_empty() {
+            suite(baseline)?
+        } else {
+            String::new()
+        },
         steps: vec![],
     };
     if targets::plan(initial, lang, &trace.goal, baseline)?.is_empty() {
         return Err("no supported production functions".into());
     }
     let mut model = Model::start(root)?;
-    let answer = search_with(initial, lang, baseline, trace, |goal, target, feedback| {
+    let start = Instant::now();
+    let generate = |goal: &str, target: &targets::Target, feedback: &str| {
         if read_tree(root, lang)? != *initial {
             return Err("project changed during planning".into());
         }
         model.ask(lang, goal, target, feedback)
-    });
+    };
+    let answer = if issues.is_empty() {
+        search_with(initial, lang, baseline, trace, start, generate)
+    } else {
+        compile::repair(initial, baseline, issues, trace, start, generate)
+    };
     model.runtime.block_on(model.engine.shutdown())?;
     answer
 }
@@ -223,16 +263,16 @@ fn search_with(
     lang: &str,
     baseline: &Outcome,
     mut trace: Coding,
+    start: Instant,
     mut generate: impl FnMut(&str, &targets::Target, &str) -> Result<String>,
 ) -> Result<Solution> {
-    let start = Instant::now();
     let mut files = initial.clone();
     let mut last = baseline.clone();
     let mut seen = BTreeSet::from([hashes(initial)]);
     let mut retries: BTreeMap<String, usize> = BTreeMap::new();
     let mut advice = BTreeMap::new();
     let mut plateau: Option<(Files, Outcome, String)> = None;
-    for _ in 0..12 {
+    for _ in trace.steps.len()..12 {
         if start.elapsed() > Duration::from_secs(240) {
             break;
         }

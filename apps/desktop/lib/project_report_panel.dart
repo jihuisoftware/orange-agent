@@ -48,6 +48,8 @@ String compactReport(ProjectReportView r) {
           },
       ],
     },
+    if (r.passed == 0 && r.failed == 0)
+      'initialBuild': 'compilation blocked before tests',
     'passed': r.passed,
     'failed': r.failed,
     'recheckPassed': r.recheckedPassed,
@@ -346,12 +348,24 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
                 'unresolved' => '尝试后仍有失败，未修改项目',
                 _ => '仅测试，未修改项目',
               }),
-              Text('原始测试通过 ${r.passed}，失败 ${r.failed}。尝试 ${r.attempts} 次。'),
-              if (r.recheckedPassed != null)
+              if (r.passed == 0 && r.failed == 0)
+                Text('原始项目编译失败，测试未运行。尝试 ${r.attempts} 次。')
+              else
+                Text('原始测试通过 ${r.passed}，失败 ${r.failed}。尝试 ${r.attempts} 次。'),
+              if (r.recheckedPassed == 0 && r.recheckedFailed == 0)
+                const Text('已恢复原始文件，编译器重新报告原错误。')
+              else if (r.recheckedPassed != null)
                 Text('复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。'),
               const Text('结果由外部项目工具报告。摘要一致只代表文件匹配，不能证明报告来源。'),
               if (r.coding case final c?)
-                CodingReview(report: c, total: r.passed + r.failed),
+                CodingReview(
+                  report: c,
+                  total: r.passed + r.failed > 0
+                      ? r.passed + r.failed
+                      : c.steps.lastOrNull?.state == 'verified'
+                      ? (c.steps.last.passed ?? 0)
+                      : 0,
+                ),
               ExpansionTile(
                 title: const Text('检查范围与报告摘要'),
                 children: [
@@ -402,6 +416,8 @@ class CodingReview extends StatelessWidget {
     'rejected' => '未得到可用的函数修改',
     'duplicate' => '已尝试过相同修改',
     'compile_failed' => '编译失败',
+    'compiled' => '已恢复编译，开始按失败测试重新规划',
+    'compile_progress' => '编译错误减少，继续修复',
     'regression' => '破坏了原先通过的测试，已拒绝',
     'unchanged' => '通过数未增加',
     'partial' => '保留在临时副本中，尝试配合下一处修改',
@@ -434,11 +450,19 @@ class CodingReview extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${step.path} · ${step.symbol} · ${step.method == "test_literal" ? "测试常量搜索" : "本机模型"}',
+                          '${step.path} · ${step.symbol} · ${step.method == "rustc"
+                              ? "编译器建议"
+                              : step.method == "test_literal"
+                              ? "测试常量搜索"
+                              : "本机模型"}',
                           style: theme.textTheme.bodyMedium,
                         ),
                         Text(
-                          '${describe(step.state)}${step.passed == null ? "" : " · ${step.passed}/$total"}',
+                          '${describe(step.state)}${step.passed == null
+                              ? ""
+                              : total == 0
+                              ? " · 通过 ${step.passed} 项"
+                              : " · ${step.passed}/$total"}',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: step.state == 'regression'
                                 ? theme.colorScheme.error

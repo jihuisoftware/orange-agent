@@ -1,3 +1,4 @@
+pub(crate) mod compiler;
 use super::*;
 use rustix::process::{Pid, Signal, kill_process_group};
 use std::{
@@ -187,7 +188,7 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
     materialize(work, files)?;
     if language == "rust" {
         let cargo = tool("ORANGE_CARGO", "cargo")?;
-        let summary = rust_result(run(
+        let run_result = run(
             work,
             &cargo,
             &[
@@ -201,11 +202,19 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
                 "--test-threads=1",
             ],
             true,
-        )?)?;
+        )?;
         if read_tree(work, language)? != *files {
             return Err("test changed source snapshot".into());
         }
-        return Ok(summary);
+        let parsed = rust_result(run_result);
+        if let Err(e) = &parsed
+            && e.to_string()
+                .starts_with("cargo compilation or execution failed")
+            && let Some(fault) = compiler::diagnose(work, &cargo, files)?
+        {
+            return Err(Box::new(fault));
+        }
+        return parsed;
     }
     let dart = tool("ORANGE_DART", "dart")?;
     let entries: Vec<_> = files
@@ -256,9 +265,12 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
     Ok(result)
 }
 fn tool(var: &str, default: &str) -> Result<PathBuf> {
+    let configured = env::var_os(var);
+    #[cfg(test)]
+    let configured = configured
+        .or_else(|| (default == "cargo").then(|| std::ffi::OsString::from(env!("CARGO"))));
     let p = PathBuf::from(
-        env::var_os(var)
-            .ok_or_else(|| format!("{var} must identify the installed {default} binary"))?,
+        configured.ok_or_else(|| format!("{var} must identify the installed {default} binary"))?,
     );
     let tool = p.canonicalize()?;
     if !p.is_absolute()

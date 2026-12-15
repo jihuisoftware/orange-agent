@@ -87,6 +87,18 @@ pub fn safe_text(s: &str) -> bool {
         .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
 impl Report {
+    pub fn required_passes(&self) -> u32 {
+        if self.version == 3 {
+            return self
+                .coding
+                .as_ref()
+                .and_then(|c| c.steps.last())
+                .and_then(|s| s.passed)
+                .unwrap_or(0);
+        }
+        self.baseline.passed.saturating_add(self.baseline.failed)
+    }
+
     pub fn valid(&self) -> bool {
         let hash = |s: &str| {
             s.len() == 64
@@ -100,43 +112,58 @@ impl Report {
                 && r.diagnostics.len() <= 6000
                 && (r.cases.is_empty() || r.cases.len() == (r.passed + r.failed) as usize)
         };
+        let blocked = |o: &Outcome| {
+            self.version == 3
+                && self.language == "rust"
+                && o.passed == 0
+                && o.failed == 0
+                && o.cases.is_empty()
+                && o.diagnostics
+                    .starts_with("cargo compilation or execution failed\n")
+                && o.diagnostics.len() <= 6000
+        };
         let schema = match (self.version, &self.coding) {
             (1, None) => true,
-            (2, Some(c)) => {
+            (3, None) => self.phase == "checked" && self.attempts == 0,
+            (2 | 3, Some(c)) => {
                 !c.goal.trim().is_empty()
                     && c.goal.len() <= 800
                     && safe_text(&c.goal)
                     && hash(&c.model_sha256)
-                    && hash(&c.suite_sha256)
+                    && (hash(&c.suite_sha256)
+                        || (self.version == 3
+                            && self.phase == "unresolved"
+                            && c.suite_sha256.is_empty()))
                     && c.steps.len() == self.attempts as usize
                     && c.steps.len() <= 12
                     && c.steps.iter().all(|t| {
-                        matches!(t.method.as_str(), "model" | "test_literal")
+                        (matches!(t.method.as_str(), "model" | "test_literal")
+                            || (self.version == 3 && t.method == "rustc"))
                             && self.files.contains_key(&t.path)
                             && (t.path.starts_with("src/") || t.path.starts_with("lib/"))
                             && !t.symbol.is_empty()
                             && t.symbol.len() <= 128
                             && safe_text(&t.symbol)
-                            && matches!(
-                                t.state.as_str(),
-                                "rejected"
-                                    | "duplicate"
-                                    | "compile_failed"
-                                    | "regression"
-                                    | "unchanged"
-                                    | "improved"
-                                    | "verified"
-                                    | "partial"
-                            )
+                            && ((self.version == 3
+                                && matches!(t.state.as_str(), "compile_progress" | "compiled"))
+                                || matches!(
+                                    t.state.as_str(),
+                                    "rejected"
+                                        | "duplicate"
+                                        | "compile_failed"
+                                        | "regression"
+                                        | "unchanged"
+                                        | "improved"
+                                        | "verified"
+                                        | "partial"
+                                ))
                             && t.passed.is_none_or(|n| n <= 10000)
                     })
                     && (match self.phase.as_str() {
                         "applied" | "proposed" | "reverted" => c.steps.last().is_some_and(|t| {
                             t.state == "verified"
-                                && t.passed
-                                    == Some(
-                                        self.baseline.passed.saturating_add(self.baseline.failed),
-                                    )
+                                && self.required_passes() > 0
+                                && t.passed == Some(self.required_passes())
                         }),
                         "unresolved" => true,
                         _ => false,
@@ -153,8 +180,17 @@ impl Report {
                 .all(|(name, h)| supported(name, &self.language) && hash(h))
             && self.attempts <= 24
             && self.diff.len() <= 32768
-            && result(&self.baseline)
-            && self.verified.as_ref().is_none_or(result)
+            && if self.version == 3 {
+                blocked(&self.baseline)
+            } else {
+                result(&self.baseline)
+            }
+            && self.verified.as_ref().is_none_or(|v| {
+                if self.version == 3 && self.phase == "reverted" {
+                    return blocked(v) && v.diagnostics == self.baseline.diagnostics;
+                }
+                result(v) && (self.version != 3 || v.passed == self.required_passes())
+            })
             && self.receipt.as_deref().is_none_or(hash)
             && match self.phase.as_str() {
                 "checked" | "unresolved" => {
