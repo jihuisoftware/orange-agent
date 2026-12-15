@@ -26,9 +26,14 @@ def exercise(root, args):
     env.update(ORANGE_CHAT_FIXTURE=str(root), ORANGE_CHAT_BRIDGE=str(args.bridge.resolve(strict=True)),
                ORANGE_CHAT_LAN='yes' if args.pair else 'no',
                ORANGE_CHAT_DEVICE=args.device or '', ORANGE_CHAT_ENDPOINT=args.endpoint or '')
-    subprocess.run([tools['flutter'], '--suppress-analytics', '--no-version-check', 'test',
-                    '--no-pub', '--reporter', 'expanded', 'acceptance/chat_gateway_test.dart'],
-                   env=env, cwd=APP, timeout=360, check=True)
+    stages = ['chat']
+    if args.goal_restart:
+        stages = ['create', 'resume', 'verify']
+    for stage in stages:
+        env['ORANGE_GOAL_STAGE'] = stage
+        subprocess.run([tools['flutter'], '--suppress-analytics', '--no-version-check', 'test',
+                        '--no-pub', '--reporter', 'expanded', 'acceptance/chat_gateway_test.dart'],
+                       env=env, cwd=APP, timeout=360, check=True)
 
 
 def local(root, args):
@@ -85,9 +90,12 @@ def main():
     mode.add_argument('--runtime', type=Path)
     mode.add_argument('--pair', type=Path, help='Private single-use offer for an authorized test device only')
     parser.add_argument('--model-host', type=Path)
+    parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.goal_restart and args.pair:
+        parser.error('Saved goals are local only')
     with tempfile.TemporaryDirectory(dir='/private/tmp', prefix='oa-chat-test-') as folder:
         root = Path(folder)
         if args.pair:

@@ -482,6 +482,21 @@
         "answerLocalChat",
         "cancelLocalChat"
       ]
+    },
+    "goals": {
+      "classes": [
+        "GoalCheckpoint",
+        "GoalSummary"
+      ],
+      "functions": [
+        "createTextGoal",
+        "listTextGoals",
+        "loadTextGoal",
+        "editTextGoal",
+        "runTextGoalStep",
+        "acceptTextGoal",
+        "deleteTextGoal"
+      ]
     }
   }
 }

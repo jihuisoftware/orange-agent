@@ -4,11 +4,183 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'chat_gateway.dart';
+import 'goal_journal.dart';
+import 'src/rust/api/goals.dart' show GoalCheckpoint;
+import 'src/rust/api/host.dart' show BridgeError;
 
 enum GoalPhase { draft, planning, review, running, paused, check, accepted }
 
 class TextGoal extends ChangeNotifier {
-  TextGoal(this.gateway);
+  TextGoal(this.gateway, {this.journal});
+  final GoalJournal? journal;
+  GoalCheckpoint? _record;
+  String? get savedId => _record?.id;
+  bool get uncertain => _record?.pending != null;
+  bool syncing = false;
+  Future<GoalCheckpoint>? _writing;
+
+  void _apply(GoalCheckpoint record) {
+    _record = record;
+    objective = record.objective;
+    requiredText = record.criterion;
+    proposal = record.proposal;
+    steps = List.unmodifiable(record.steps);
+    _outputs
+      ..clear()
+      ..addAll(record.outputs);
+    _model = record.modelId;
+  }
+
+  GoalPhase get _restoredPhase {
+    if (_record!.accepted) return GoalPhase.accepted;
+    if (steps.isEmpty) return GoalPhase.review;
+    return _outputs.length == steps.length ? GoalPhase.check : GoalPhase.paused;
+  }
+
+  String _error(Object e) => switch (e) {
+    BridgeError(code: 'GOAL_LIMIT') => '已保存 32 个目标。请先删除不需要的记录。',
+    BridgeError(code: 'GOAL_CHANGED') => '目标已经变更或被删除，请重新打开。',
+    BridgeError(code: 'GOAL_INVALID') => '目标或计划不符合保存要求，请检查内容。',
+    BridgeError(code: 'CHAT_MODEL_CHANGED') => '模型与原目标不一致，请启动原模型。',
+    BridgeError(code: 'CHAT_LIMIT') => '上下文过长，已停止执行。',
+    BridgeError(code: 'GOAL_STORAGE') => '无法确认本机保存结果，请先查看已保存目标。',
+    _ => '未取得完整结果。请核对本机模型和已保存进度。',
+  };
+
+  Future<void> reopen(String id) async {
+    if (journal == null || busy || syncing || phase != GoalPhase.draft) return;
+    await _reload(id, ++_generation);
+  }
+
+  Future<void> _reload(String id, int ticket, [String? note]) async {
+    if (!_current(ticket)) return;
+    syncing = true;
+    notifyListeners();
+    try {
+      final record = await journal!.load(id);
+      if (!_current(ticket)) return;
+      _apply(record);
+      syncing = false;
+      _update(_restoredPhase, note ?? '已打开本机记录，未启动模型。');
+    } catch (e) {
+      if (!_current(ticket)) return;
+      reset();
+      _update(GoalPhase.draft, _error(e));
+    }
+  }
+
+  Future<void> _failed(Object error, int n) async {
+    if (!_current(n)) return;
+    _request = null;
+    final id = savedId;
+    if (id != null) {
+      await _reload(id, n, _error(error));
+    } else {
+      syncing = false;
+      _update(GoalPhase.draft, _error(error));
+    }
+  }
+
+  Future<void> savePlan(String text) async {
+    if (phase != GoalPhase.review || _record == null || syncing) return;
+    final n = ++_generation;
+    syncing = true;
+    notifyListeners();
+    try {
+      final next = await journal!.edit(_record!, text);
+      if (!_current(n)) return;
+      _apply(next);
+      syncing = false;
+      _update(GoalPhase.review, '计划草稿已保存，尚未批准执行。');
+    } catch (e) {
+      await _failed(e, n);
+    }
+  }
+
+  Future<void> _savedCall(int n, {required bool retry}) async {
+    final m = await gateway.localModel();
+    if (!_current(n)) return;
+    if (_model != null && _model != m.modelId) {
+      throw const BridgeError(
+        code: 'CHAT_MODEL_CHANGED',
+        correlationId: 'goal',
+      );
+    }
+    final id = await gateway.prepareLocal();
+    if (!_current(n)) {
+      await _cancel(id);
+      return;
+    }
+    _request = id;
+    final work = journal!.invoke(_record!, id, m.modelId, retry: retry);
+    _writing = work;
+    try {
+      final next = await work;
+      if (!_current(n)) return;
+      _apply(next);
+      _request = null;
+    } finally {
+      if (identical(work, _writing)) _writing = null;
+    }
+  }
+
+  Future<void> _savedRun(String? edited, bool retry) async {
+    if (phase != GoalPhase.review && phase != GoalPhase.paused) return;
+    if (phase == GoalPhase.paused && uncertain != retry) {
+      _update(GoalPhase.paused, '上一次结果未确认，需要明确选择重新执行。');
+      return;
+    }
+    final n = ++_generation;
+    try {
+      if (phase == GoalPhase.review) {
+        final frozen = parse(edited ?? '');
+        syncing = true;
+        notifyListeners();
+        final record = await journal!.edit(_record!, edited!, approved: frozen);
+        if (!_current(n)) return;
+        _apply(record);
+        syncing = false;
+      }
+      _update(GoalPhase.running);
+      var explicitRetry = retry;
+      while (_current(n) && _outputs.length < steps.length) {
+        await _savedCall(n, retry: explicitRetry);
+        if (!_current(n)) return;
+        explicitRetry = false;
+        if (_outputs.length == steps.length) {
+          _update(GoalPhase.check);
+          return;
+        }
+        notifyListeners();
+      }
+    } on FormatException catch (e) {
+      if (_current(n)) _update(GoalPhase.review, e.message);
+    } catch (e) {
+      await _failed(e, n);
+    }
+  }
+
+  Future<void> retryUncertain() async {
+    if (!syncing && phase == GoalPhase.paused && uncertain) {
+      await _savedRun(null, true);
+    }
+  }
+
+  Future<void> _afterPause(
+    String id,
+    int n,
+    Future<GoalCheckpoint>? writing,
+  ) async {
+    if (writing != null) {
+      try {
+        await writing;
+      } catch (_) {
+        /* Read the authoritative checkpoint below. */
+      }
+    }
+    await _reload(id, n, '已停止等待，已核对本机进度。');
+  }
+
   final ChatGateway gateway;
   GoalPhase phase = GoalPhase.draft;
   String objective = '', requiredText = '', proposal = '';
@@ -89,8 +261,9 @@ class TextGoal extends ChangeNotifier {
     String goal,
     String criterion, {
     bool manual = false,
+    bool save = false,
   }) async {
-    if (phase != GoalPhase.draft) return;
+    if (phase != GoalPhase.draft || syncing) return;
     if (goal.trim().isEmpty ||
         utf8.encode(goal).length > 600 ||
         utf8.encode(criterion).length > 120) {
@@ -99,6 +272,28 @@ class TextGoal extends ChangeNotifier {
     }
     objective = goal.trim();
     requiredText = criterion.trim();
+    if (save) {
+      if (journal == null) throw StateError('Missing goal journal');
+      final n = ++_generation;
+      syncing = true;
+      notifyListeners();
+      try {
+        final created = await journal!.create(objective, requiredText);
+        if (!_current(n)) return;
+        _apply(created);
+        syncing = false;
+        if (manual) {
+          _update(GoalPhase.review);
+          return;
+        }
+        _update(GoalPhase.planning);
+        await _savedCall(n, retry: false);
+        if (_current(n)) _update(GoalPhase.review);
+      } catch (e) {
+        await _failed(e, n);
+      }
+      return;
+    }
     if (manual) {
       _update(GoalPhase.review);
       return;
@@ -122,6 +317,11 @@ class TextGoal extends ChangeNotifier {
   }
 
   Future<void> run([String? edited]) async {
+    if (syncing) return;
+    if (_record != null) {
+      await _savedRun(edited, false);
+      return;
+    }
     if (phase == GoalPhase.review) {
       try {
         steps = parse(edited ?? '');
@@ -166,8 +366,23 @@ class TextGoal extends ChangeNotifier {
     }
   }
 
-  void accept() {
-    if (phase == GoalPhase.check && verified) _update(GoalPhase.accepted);
+  Future<void> accept() async {
+    if (phase != GoalPhase.check || !verified || syncing) return;
+    if (_record != null) {
+      final n = ++_generation;
+      syncing = true;
+      notifyListeners();
+      try {
+        final accepted = await journal!.accept(_record!);
+        if (!_current(n)) return;
+        _apply(accepted);
+        syncing = false;
+      } catch (e) {
+        await _failed(e, n);
+        return;
+      }
+    }
+    _update(GoalPhase.accepted);
   }
 
   void pause() {
@@ -176,6 +391,11 @@ class TextGoal extends ChangeNotifier {
     final id = _request;
     _request = null;
     if (id != null) unawaited(_cancel(id));
+    if (savedId != null) {
+      syncing = true;
+      unawaited(_afterPause(savedId!, _generation, _writing));
+      return;
+    }
     _update(
       phase == GoalPhase.planning ? GoalPhase.review : GoalPhase.paused,
       '已停止等待。仅保留已完成步骤，不会自动重试。',
@@ -184,6 +404,9 @@ class TextGoal extends ChangeNotifier {
 
   void reset() {
     ++_generation;
+    syncing = false;
+    _record = null;
+    _writing = null;
     final id = _request;
     if (id != null) unawaited(_cancel(id));
     _request = null;

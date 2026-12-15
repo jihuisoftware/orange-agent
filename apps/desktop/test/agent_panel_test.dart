@@ -371,6 +371,33 @@ class MemoryTaskFixture extends FixtureCommands implements MemoryAgentCommands {
 
 void main() {
   testWidgets(
+    'reviewed goal draft never dispatches or inherits access and cannot overwrite text',
+    (t) async {
+      final api = FixtureCommands();
+      await show(t, api, creations: const [createAccess]);
+      final state = t.state<AgentPanelState>(find.byType(AgentPanel));
+      await t.tap(find.byType(DropdownButtonFormField<String>));
+      await t.pumpAndSettle();
+      await t.tap(find.text('/owned/fixture').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('允许提出新建文件请求'));
+      await t.pumpAndSettle();
+      expect(state.allowCreation, isTrue);
+      expect(state.stageReviewedText('old content'), isTrue);
+      await t.pumpAndSettle();
+      expect(state.selected, isNull);
+      expect(state.allowCreation, isFalse);
+      expect(state.stageReviewedText('replacement'), isFalse);
+      expect(state.prompt.text, contains('old content'));
+      expect(api.starts, isEmpty);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      expect(state.prompt.text, isEmpty);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    },
+  );
+
+  testWidgets(
     'memory write requires a displayed composite preview and a separate confirmation',
     (tester) async {
       final commands = MemoryTaskFixture()..toolName = 'memory_write';

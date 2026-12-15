@@ -5,6 +5,7 @@
 
 import 'api/account.dart';
 import 'api/chat.dart';
+import 'api/goals.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
 import 'api/local_txt.dart';
@@ -296,6 +297,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest dco_decode_fork_run_request(dynamic raw);
 
   @protected
+  GoalCheckpoint dco_decode_goal_checkpoint(dynamic raw);
+
+  @protected
+  GoalSummary dco_decode_goal_summary(dynamic raw);
+
+  @protected
   HostView dco_decode_host_view(dynamic raw);
 
   @protected
@@ -356,6 +363,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<ExportRetirementOutcomeView>
   dco_decode_list_export_retirement_outcome_view(dynamic raw);
+
+  @protected
+  List<GoalSummary> dco_decode_list_goal_summary(dynamic raw);
 
   @protected
   List<KnowledgeHit> dco_decode_list_knowledge_hit(dynamic raw);
@@ -1183,6 +1193,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest sse_decode_fork_run_request(SseDeserializer deserializer);
 
   @protected
+  GoalCheckpoint sse_decode_goal_checkpoint(SseDeserializer deserializer);
+
+  @protected
+  GoalSummary sse_decode_goal_summary(SseDeserializer deserializer);
+
+  @protected
   HostView sse_decode_host_view(SseDeserializer deserializer);
 
   @protected
@@ -1261,6 +1277,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   List<ExportRetirementOutcomeView>
   sse_decode_list_export_retirement_outcome_view(SseDeserializer deserializer);
+
+  @protected
+  List<GoalSummary> sse_decode_list_goal_summary(SseDeserializer deserializer);
 
   @protected
   List<KnowledgeHit> sse_decode_list_knowledge_hit(
@@ -2309,6 +2328,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_goal_checkpoint(
+    GoalCheckpoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_goal_summary(GoalSummary self, SseSerializer serializer);
+
+  @protected
   void sse_encode_host_view(HostView self, SseSerializer serializer);
 
   @protected
@@ -2404,6 +2432,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_export_retirement_outcome_view(
     List<ExportRetirementOutcomeView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_goal_summary(
+    List<GoalSummary> self,
     SseSerializer serializer,
   );
 

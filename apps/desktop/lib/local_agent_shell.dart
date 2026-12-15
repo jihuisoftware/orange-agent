@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'agent_controller.dart';
 import 'chat_panel.dart';
 import 'text_goal_panel.dart';
+import 'goal_journal.dart';
 import 'chat_gateway.dart';
 import 'agent_panel.dart';
 import 'creation_panel.dart';
@@ -55,6 +56,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   final diagnostics = PersonalDiagnostics();
 
   void recordModelState() => diagnostics.observe(models?.view);
+  final taskPanel = GlobalKey<AgentPanelState>();
   final deviceEntry = GlobalKey();
   final mediaEntry = GlobalKey();
   final accountPanel = GlobalKey<PersonalAccountAreaState>();
@@ -244,6 +246,14 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         child: SectionTarget(
           PersonalSection.goal,
           child: TextGoalPanel(
+            toWorkspaceDraft: (text) {
+              if (taskPanel.currentState?.stageReviewedText(text) != true) {
+                return false;
+              }
+              PersonalNavigation.jumpTo(context, PersonalSection.task);
+              return true;
+            },
+            journal: GoalJournal(widget.host.handle),
             key: ValueKey(widget.host.handle),
             gateway: ChatGateway(widget.host.handle),
           ),
@@ -404,6 +414,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
       WorkbenchPage(
         PersonalSection.task,
         child: AgentPanel(
+          key: taskPanel,
           memory: memory.selection,
           memoryWrite: memory.canWrite,
           controller: controller,

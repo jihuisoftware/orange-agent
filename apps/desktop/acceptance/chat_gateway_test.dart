@@ -10,6 +10,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/text_goal.dart';
+import 'package:orange_desktop/goal_journal.dart';
+import 'package:orange_desktop/text_goal_panel.dart';
 import 'package:orange_desktop/chat_panel.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/owned_node.dart' as owned;
@@ -75,6 +77,184 @@ void main() {
       RustLib.dispose();
     }
   });
+  final stage = env['ORANGE_GOAL_STAGE'] ?? 'chat';
+  if (stage != 'chat') {
+    if (remote) throw StateError('Goal tests are local only');
+    if (stage == 'create') {
+      test('save a plan and its first verified model output', () async {
+        final journal = GoalJournal(session.handle);
+        final goal = TextGoal(gateway, journal: journal);
+        addTearDown(goal.dispose);
+        await goal.plan(
+          'Write one short welcome sentence for Orange Agent.',
+          'Orange',
+          save: true,
+        );
+        expect(goal.phase, GoalPhase.review);
+        expect(goal.proposal, isNotEmpty);
+        const steps =
+            'Write a greeting for Orange Agent.\nReturn a final one-sentence greeting for Orange Agent.';
+        await goal.savePlan(steps);
+        final initial = await journal.load(goal.savedId!);
+        expect(initial.proposal, steps);
+        expect(initial.steps, isEmpty);
+        goal.addListener(() {
+          if (goal.phase == GoalPhase.running &&
+              !goal.syncing &&
+              goal.outputs.length == 1) {
+            goal.pause();
+          }
+        });
+        await goal.run(steps);
+        final deadline = DateTime.now().add(const Duration(seconds: 15));
+        while (goal.syncing && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        expect(goal.phase, GoalPhase.paused);
+        final partial = await journal.load(goal.savedId!);
+        expect(partial.outputs, hasLength(1));
+        expect(partial.pending, isNull);
+        // Cancel a prepared ticket before inference. Its unconfirmed intent must survive.
+        final ticket = await gateway.prepareLocal();
+        await gateway.cancelLocal(ticket);
+        await expectLater(
+          journal.invoke(partial, ticket, partial.modelId!, retry: false),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'CHAT_CANCELLED',
+            ),
+          ),
+        );
+        final pending = await journal.load(partial.id);
+        expect(pending.pending, ticket);
+        expect(pending.outputs, partial.outputs);
+        File('$root/expected.json').writeAsStringSync(
+          jsonEncode([pending.id, pending.revision, partial.outputs.single]),
+        );
+        debugPrint('GOAL_SAVED completed=1 unconfirmed=2');
+      });
+    } else if (stage == 'resume') {
+      test(
+        'reopen without dispatch then explicitly retry only step two',
+        () async {
+          final journal = GoalJournal(session.handle);
+          final expected = jsonDecode(
+            File('$root/expected.json').readAsStringSync(),
+          );
+          final summary = (await journal.list()).single;
+          expect(summary.id, expected[0]);
+          expect(summary.uncertain, isTrue);
+          final goal = TextGoal(gateway, journal: journal);
+          addTearDown(goal.dispose);
+          await goal.reopen(summary.id);
+          expect(goal.phase, GoalPhase.paused);
+          expect(goal.outputs, [expected[2]]);
+          await goal.run();
+          expect((await journal.load(summary.id)).revision, expected[1]);
+          await goal.retryUncertain();
+          expect(goal.phase, GoalPhase.check);
+          expect(goal.outputs, hasLength(2));
+          expect(goal.outputs.first, expected[2]);
+          expect(goal.verified, isTrue);
+          expect((await journal.load(summary.id)).accepted, isFalse);
+          await goal.accept();
+          expect(goal.phase, GoalPhase.accepted);
+          await expectLater(
+            journal.delete(summary),
+            throwsA(isA<host.BridgeError>()),
+          );
+          debugPrint(
+            'GOAL_RESUMED originalPreserved=true explicitRetry=true verified=true',
+          );
+        },
+      );
+    } else if (stage == 'verify') {
+      testWidgets('open accepted goal, remove it and verify no reappearance', (
+        t,
+      ) async {
+        final journal = GoalJournal(session.handle);
+        final record = await t.runAsync(
+          () async => (await journal.list()).single,
+        );
+        expect(record!.accepted, isTrue);
+        Future<void> wait(Finder f) async {
+          final end = DateTime.now().add(const Duration(seconds: 15));
+          while (f.evaluate().isEmpty) {
+            if (DateTime.now().isAfter(end)) fail('Missing $f');
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 40)),
+            );
+            await t.pump(const Duration(milliseconds: 40));
+          }
+        }
+
+        Future<void> tap(Finder f) async {
+          await wait(f);
+          await t.ensureVisible(f);
+          await t.pumpAndSettle();
+          await t.tap(f);
+          await t.pump();
+        }
+
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: TextGoalPanel(gateway: gateway, journal: journal),
+              ),
+            ),
+          ),
+        );
+        await tap(find.text('查看已保存目标'));
+        await tap(find.byKey(ValueKey('saved-${record.id}')));
+        await wait(find.text('已确认完成'));
+        await tap(find.text('返回新建页'));
+        await tap(find.text('查看已保存目标'));
+        await tap(find.byTooltip('删除本机目标'));
+        await tap(find.text('确认删除'));
+        await wait(find.text('本机暂无已保存的目标。'));
+        expect(await t.runAsync(journal.list), isEmpty);
+        await tap(find.text('收起已保存目标'));
+        await t.enterText(find.byType(TextField).first, 'UI draft');
+        await tap(find.text('自己写步骤'));
+        await wait(find.text('保存计划草稿'));
+        await t.enterText(find.byType(TextField), 'Draft a title');
+        await tap(find.text('保存计划草稿'));
+        await wait(find.text('计划草稿已保存，尚未批准执行。'));
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await t.pump();
+        expect(find.text('Draft a title'), findsNothing);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await t.pumpAndSettle();
+        await tap(find.text('查看已保存目标'));
+        await tap(find.text('UI draft'));
+        await wait(find.text('Draft a title'));
+        await tap(find.text('返回新建页'));
+        await tap(find.text('查看已保存目标'));
+        await tap(find.byTooltip('删除本机目标'));
+        await tap(find.text('确认删除'));
+        await wait(find.text('本机暂无已保存的目标。'));
+        await tap(find.text('收起已保存目标'));
+        await tap(find.text('保存到本机'));
+        await t.enterText(
+          find.byType(TextField).first,
+          'private ephemeral goal',
+        );
+        await tap(find.text('自己写步骤'));
+        await wait(find.text('批准并依次执行'));
+        expect(find.text('保存计划草稿'), findsNothing);
+        expect(await t.runAsync(journal.list), isEmpty);
+        debugPrint('GOAL_DRAFT reopened=true ephemeralNotSaved=true');
+        await t.pumpWidget(const SizedBox());
+        debugPrint('GOAL_REOPENED accepted=true deleted=true');
+      });
+    } else {
+      throw StateError('Unknown goal stage');
+    }
+    return;
+  }
   testWidgets(
     'second question references the first turn without repeating the code',
     (t) async {
