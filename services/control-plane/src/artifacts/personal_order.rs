@@ -17,6 +17,7 @@ use orange_protocol::{
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/api/v1/automation/text-order/budgets", get(budgets))
+        .route("/api/v1/automation/text-order/sharing", get(sharing))
         .route("/api/v1/automation/text-order/models", get(models))
         .route("/api/v1/automation/text-order/capacity", get(capacity))
         .route("/api/v1/automation/text-order/review", post(prepare))
@@ -91,6 +92,14 @@ async fn prepare(
     let Json(r) = body.map_err(|_| ArtifactError::Invalid)?;
     invocation_key(&headers, &r.invocation_id)?;
     if r.user_id != actor.user || r.owner_id != owner {
+        return Err(ArtifactError::Forbidden.into());
+    }
+    // Check trial access before accepting any input bytes into the object store.
+    let allowed:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM personal_trial)
+        OR EXISTS(SELECT FROM text_prices WHERE price_version=$1 AND personal_trial_candidate($2,node_id))")
+        .bind(&r.price_version).bind(&owner).fetch_one(&api.identity.pool).await
+        .map_err(|_|ArtifactError::Unavailable)?;
+    if !allowed {
         return Err(ArtifactError::Forbidden.into());
     }
     let bytes = r.input().map_err(|_| ArtifactError::Invalid)?;
@@ -215,6 +224,9 @@ fn order_error(err: StoreError) -> Error {
     match err {
         StoreError::Forbidden => ArtifactError::Forbidden.into(),
         StoreError::Invalid => ArtifactError::Invalid.into(),
+        StoreError::Database(sqlx::Error::Database(e)) if e.code().as_deref() == Some("OP501") => {
+            Error(StatusCode::CONFLICT, "TRIAL_NOT_ELIGIBLE")
+        }
         StoreError::Database(_) | StoreError::Migration(_) => ArtifactError::Unavailable.into(),
         StoreError::QuoteExpired => Error(StatusCode::CONFLICT, "QUOTE_EXPIRED"),
         StoreError::QuoteAuthorityChanged => Error(StatusCode::CONFLICT, "FUNDING_CHANGED"),
@@ -274,4 +286,31 @@ async fn recover(
     let job = crate::store::job_view(&row).map_err(order_error)?;
     authority::finish(tx, &actor).await?;
     Ok(private(Json(job).into_response()))
+}
+
+/// Read-only status under the existing personal order grant. Never expose
+/// provider account IDs, other participants, wallet keys or invitation secrets.
+async fn sharing(State(api): State<Api>, headers: HeaderMap) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let mut tx = api
+        .identity
+        .pool
+        .begin()
+        .await
+        .map_err(ArtifactError::Database)?;
+    authority::scope(&mut tx, &actor, &owner, false).await?;
+    let page:serde_json::Value=sqlx::query_scalar("SELECT jsonb_build_object(
+         'version',1,'owner_id',$1::text,'user_id',$2::text,
+         'mode',coalesce((SELECT CASE WHEN paused THEN 'paused' WHEN ends_at<=clock_timestamp() THEN 'expired' ELSE 'invited' END FROM personal_trial),'unconfigured'),
+         'routes',coalesce((SELECT jsonb_agg(jsonb_build_object('node_id',node_id,
+           'region',region_id,'ends_unix',floor(extract(epoch FROM expires_at))::bigint::text,
+           'jobs_left',max_jobs-used_jobs,'amount_left',(max_credits-held-spent)::text,
+           'held',held::text,'spent',spent::text,'eligible',eligible) ORDER BY expires_at,node_id) FROM (
+              SELECT i.*,n.region_id,personal_trial_candidate(i.buyer,n.node_id) AS eligible
+              FROM personal_invites i JOIN nodes n USING(node_id)
+              WHERE i.buyer=$1 AND i.revoked_at IS NULL AND n.owner_id=i.provider AND n.environment='dev'
+              ORDER BY expires_at DESC,node_id LIMIT 32) AS recent),'[]'::jsonb))")
+        .bind(&owner).bind(&actor.user).fetch_one(&mut *tx).await.map_err(ArtifactError::Database)?;
+    authority::finish(tx, &actor).await?;
+    Ok(private(Json(page).into_response()))
 }

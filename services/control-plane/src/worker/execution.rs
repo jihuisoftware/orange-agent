@@ -187,6 +187,21 @@ pub(crate) async fn eligible_plan(
     job: &str,
     s: &DeviceSession,
 ) -> Result<sqlx::postgres::PgRow, SessionError> {
+    // Recheck the original invitation for a new offer, acknowledgement or renewal.
+    // Existing cleanup and read-only receipt paths do not need a fresh lease.
+    let trial: bool = sqlx::query_scalar("SELECT to_regclass('public.personal_trial') IS NOT NULL")
+        .fetch_one(&mut **tx)
+        .await?;
+    if trial {
+        let live: bool = sqlx::query_scalar("SELECT public.personal_trial_dispatch($1,$2)")
+            .bind(job)
+            .bind(&s.node_id)
+            .fetch_one(&mut **tx)
+            .await?;
+        if !live {
+            return Err(SessionError::Stale);
+        }
+    }
     if !processing_route_live(tx, s, job).await? {
         return Err(SessionError::Stale);
     }

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import sys
 from urllib.parse import urlsplit
 
@@ -21,6 +22,7 @@ def main():
     mode.add_argument("--cancel",action="store_true",help="Exercise reviewed personal cancellations")
     mode.add_argument("--stream",action="store_true",help="Check temporary previews and the commit boundary")
     mode.add_argument("--result",action="store_true",help="Check personal answer access with a committed text fixture")
+    mode.add_argument("--trial",action="store_true",help="Verify invited-only limits and gift-only charging")
     args=cli.parse_args()
     private = args.environment.resolve(strict=True)
     runtime = private / "model-runtime"
@@ -32,11 +34,16 @@ def main():
     if issuer.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("Local identity required")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ORANGE_", "STRIPE_"))}
-    env.update(CARGO_NET_OFFLINE="true", ORANGE_PERSONAL_ORDER_TEST="stream" if args.stream else "cancel" if args.cancel else "result" if args.result else "1",
+    env.update(CARGO_NET_OFFLINE="true", ORANGE_PERSONAL_ORDER_TEST="trial" if args.trial else "stream" if args.stream else "cancel" if args.cancel else "result" if args.result else "1",
                ORANGE_TEST_USER_CONFIG_FILE=str(config), ORANGE_TEST_MODEL_RUNTIME_ROOT=str(runtime))
     weight = runtime / (model["sha256"] + ".gguf")
-    with weight_slot(weight, model), database(private / "database-url", "orange_text_order_") as (_, url):
+    with weight_slot(weight, model), database(private / "database-url", "orange_trial_" if args.trial else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
         env["ORANGE_TEST_DATABASE_URL"] = url
+        if args.trial:
+            private_url=Path(work)/"database-url"
+            private_url.touch(mode=0o600)
+            private_url.write_text(url)
+            env.update(ORANGE_TRIAL_DATABASE_FILE=str(private_url),ORANGE_TEST_PYTHON=sys.executable)
         subprocess.run([sys.executable, "-B", "scripts/check-real-worker.py"], cwd=ROOT, env=env,
                        check=True, timeout=1200)
 

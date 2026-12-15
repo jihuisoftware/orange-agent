@@ -35,24 +35,8 @@ pub(super) async fn call(
 
 #[tokio::test]
 async fn review_requires_exact_funding_and_atomic_input() {
-    let c = setup_priced("client-aa").await;
+    let (c, gateway, connection, _node, _journal, token, id) = trial_fixture().await;
     let pool = c.f.d.store.pool();
-    sqlx::query("UPDATE nodes SET region_id='jp' WHERE node_id=$1")
-        .bind(&c.f.d.node)
-        .execute(pool)
-        .await
-        .expect("register node region");
-    let gateway = Running::start_with_output(&c.f.d.store, c.f.objects.clone()).await;
-    let (connection, _node, _journal) = idle(&c, &gateway).await;
-    let id = Uuid::new_v4().to_string();
-    let token = format!("ot1.{id}.{}", "c".repeat(64));
-    let verifier = hash_secret(&token);
-    sqlx::query("INSERT INTO personal_job_pairings(pairing_id,session_id,user_id,owner_id,verifier,expires_unix,accepted,desktop_scope)
-        SELECT $1::text::uuid,session_id,user_id,$2,$3,floor(extract(epoch FROM clock_timestamp()))::bigint+180,true,'text:order'
-        FROM user_sessions WHERE user_id=$4").bind(&id).bind(&c.f.owner).bind(&verifier).bind(&c.f.user).execute(pool).await.expect("issue personal pairing fixture");
-    sqlx::query("INSERT INTO personal_job_grants(grant_id,session_id,user_id,owner_id,verifier,created_unix,expires_unix,desktop_scope)
-        SELECT pairing_id,session_id,user_id,owner_id,verifier,expires_unix-180,expires_unix+400,desktop_scope FROM personal_job_pairings
-        WHERE pairing_id=$1::text::uuid").bind(&id).execute(pool).await.expect("issue order grant fixture");
     for legacy in ["oj1.", "oh1.", "ow1.", "oi1.", "oc1.", "os1."] {
         assert_eq!(
             call(
@@ -73,21 +57,7 @@ async fn review_requires_exact_funding_and_atomic_input() {
     let (code,offers)=call(&c,&token,&format!("capacity?region_id=jp&model_version={}&estimated_input_units=11&output_limit=32&max_amount=990",c.f.request.model_version),None,&Value::Null).await;
     assert_eq!(code, 200, "{offers}");
     assert_eq!(offers["candidates"][0]["price"]["price_version"], c.price);
-    let r = Prepare {
-        user_id: c.f.user.clone(),
-        owner_id: c.f.owner.clone(),
-        invocation_id: Uuid::new_v4().to_string(),
-        root_budget_id: c.budget.clone(),
-        price_version: c.price.clone(),
-        output_limit: 32,
-        prompt: "Say a short greeting.".into(),
-        placement: TextPlacement {
-            region_id: "jp".into(),
-            model_version: c.f.request.model_version.clone(),
-            max_amount: "990".to_owned().try_into().expect("parse ceiling"),
-        },
-        consent: UploadConsent::UploadSingleMessageForQuoteV1,
-    };
+    let r = preparation(&c);
     let key = Some(r.invocation_id.as_str());
     let body = serde_json::to_value(&r).expect("serialize preparation");
     let mut bad = body.clone();
@@ -226,6 +196,356 @@ async fn review_requires_exact_funding_and_atomic_input() {
     println!(
         "personal_order: held={maximum} jobs=1 bound_inputs=1 approvals=1 readonly_recovery=true changed_source_effects=0 unreviewed_split=denied expired_new=denied expired_replay=original revoked_replay=denied"
     );
+    gateway.stop().await;
+    c.meter.shutdown().await.expect("stop meter");
+    c.f.objects.drain().await.expect("drain objects");
+}
+
+async fn trial_fixture() -> (
+    Case,
+    Running,
+    ControlConnection,
+    NodeJournal,
+    ExecutionJournal,
+    String,
+    String,
+) {
+    let c = setup_priced("client-aa").await;
+    let pool = c.f.d.store.pool();
+    sqlx::query("UPDATE nodes SET region_id='jp' WHERE node_id=$1")
+        .bind(&c.f.d.node)
+        .execute(pool)
+        .await
+        .expect("register node region");
+    let gateway = Running::start_with_output(&c.f.d.store, c.f.objects.clone()).await;
+    let (connection, _node, _journal) = idle(&c, &gateway).await;
+    let id = Uuid::new_v4().to_string();
+    let token = format!("ot1.{id}.{}", "c".repeat(64));
+    let verifier = hash_secret(&token);
+    sqlx::query("INSERT INTO personal_job_pairings(pairing_id,session_id,user_id,owner_id,verifier,expires_unix,accepted,desktop_scope)
+        SELECT $1::text::uuid,session_id,user_id,$2,$3,floor(extract(epoch FROM clock_timestamp()))::bigint+180,true,'text:order'
+        FROM user_sessions WHERE user_id=$4").bind(&id).bind(&c.f.owner).bind(&verifier).bind(&c.f.user).execute(pool).await.expect("issue personal pairing fixture");
+    sqlx::query("INSERT INTO personal_job_grants(grant_id,session_id,user_id,owner_id,verifier,created_unix,expires_unix,desktop_scope)
+        SELECT pairing_id,session_id,user_id,owner_id,verifier,expires_unix-180,expires_unix+400,desktop_scope FROM personal_job_pairings
+        WHERE pairing_id=$1::text::uuid").bind(&id).execute(pool).await.expect("issue order grant fixture");
+    (c, gateway, connection, _node, _journal, token, id)
+}
+fn preparation(c: &Case) -> Prepare {
+    Prepare {
+        user_id: c.f.user.clone(),
+        owner_id: c.f.owner.clone(),
+        invocation_id: Uuid::new_v4().to_string(),
+        root_budget_id: c.budget.clone(),
+        price_version: c.price.clone(),
+        output_limit: 32,
+        prompt: "Say a short greeting.".into(),
+        placement: TextPlacement {
+            region_id: "jp".into(),
+            model_version: c.f.request.model_version.clone(),
+            max_amount: "990".to_owned().try_into().expect("parse ceiling"),
+        },
+        consent: UploadConsent::UploadSingleMessageForQuoteV1,
+    }
+}
+
+fn operator(args: &[&str]) -> Value {
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../distribution/personal/trial.py");
+    let output =
+        std::process::Command::new(std::env::var_os("ORANGE_TEST_PYTHON").expect("Python"))
+            .arg("-I")
+            .arg(script)
+            .arg("--database-url-file")
+            .arg(std::env::var_os("ORANGE_TRIAL_DATABASE_FILE").expect("isolated URL file"))
+            .args(args)
+            .output()
+            .expect("run private trial helper");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("operator response")
+}
+fn invite(c: &Case, quota: i64) -> String {
+    let r = operator(&[
+        "invite",
+        "--buyer",
+        &c.f.owner,
+        "--node",
+        &c.f.d.node,
+        "--max-credits",
+        &quota.to_string(),
+        "--max-jobs",
+        "1",
+        "--hours",
+        "2",
+    ]);
+    assert_eq!(r["provider"], c.f.d.owner);
+    r["invite_id"].as_str().expect("invitation").to_owned()
+}
+async fn reviewed(c: &Case, token: &str, r: &Prepare) -> Approval {
+    let (code, data) = call(c, token, "review", Some(&r.invocation_id), &json!(r)).await;
+    assert_eq!(code, 200, "{data}");
+    let review: Review = serde_json::from_value(data).expect("trial review");
+    r.matches(&review.terms).expect("review terms");
+    Approval {
+        hold: review
+            .preview(&c.f.user, &c.f.owner, std::time::Duration::ZERO)
+            .expect("funding"),
+        terms: review.terms,
+        consent: Consent::RemoteTextAndPersonalHoldV1,
+    }
+}
+
+#[tokio::test]
+async fn invited_only_reservations_and_recovery() {
+    let (c, gateway, mut connection, mut node, mut journal, token, _id) = trial_fixture().await;
+    let pool = c.f.d.store.pool();
+    assert_eq!(operator(&["start", "--days", "14"])["paused"], false);
+    let r = preparation(&c);
+    let capacity = format!(
+        "capacity?region_id=jp&model_version={}&estimated_input_units=11&output_limit=32&max_amount=990",
+        r.placement.model_version
+    );
+    let count = || async {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM artifacts")
+            .fetch_one(pool)
+            .await
+            .expect("objects")
+    };
+    let before = count().await;
+    assert_eq!(
+        call(&c, &token, "review", Some(&r.invocation_id), &json!(r))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(count().await, before);
+    assert_eq!(
+        call(&c, &token, &capacity, None, &Value::Null).await.1["candidates"],
+        json!([])
+    );
+    let empty = call(&c, &token, "sharing", None, &Value::Null).await;
+    assert_eq!(empty.0, 200);
+    assert_eq!(empty.1["routes"], json!([]));
+    let first = invite(&c, 1000);
+    let view = call(&c, &token, "sharing", None, &Value::Null).await;
+    assert_eq!(view.1["mode"], "invited");
+    assert_eq!(view.1["routes"][0]["jobs_left"], 1);
+    assert_eq!(view.1["routes"][0]["node_id"], c.f.d.node);
+    assert!(!view.1.to_string().contains(&c.f.d.owner));
+    let approval = reviewed(&c, &token, &r).await;
+    let key = Some(r.invocation_id.as_str());
+    assert_eq!(operator(&["pause"])["paused"], true);
+    assert_eq!(
+        call(&c, &token, "submit", key, &json!(approval)).await.0,
+        409
+    );
+    assert_eq!(operator(&["resume"])["paused"], false);
+    assert_eq!(operator(&["withdraw", &first])["invite_id"], first);
+    assert_eq!(operator(&["withdraw", &first])["invite_id"], first);
+    let second = invite(&c, 1000);
+    assert_eq!(
+        call(&c, &token, "submit", key, &json!(approval)).await.0,
+        409,
+        "new invitation cannot revive old quote"
+    );
+    let stats = || async {
+        sqlx::query_as::<_,(i64,i64,i32,i64,i64)>("SELECT w.reserved_gift,w.reserved_purchased,i.used_jobs,i.held,i.spent
+        FROM wallets w JOIN personal_invites i ON i.buyer=w.owner_id WHERE i.invite_id=$1::text::uuid")
+        .bind(&second).fetch_one(pool).await.expect("wallet and trial")
+    };
+    assert_eq!(stats().await, (0, 0, 0, 0, 0));
+    let r = preparation(&c);
+    let approved = reviewed(&c, &token, &r).await;
+    let another = preparation(&c);
+    let extra = reviewed(&c, &token, &another).await;
+    let maximum = approved.terms.quote.max_amount.0.units();
+    assert!(maximum > 0);
+    let data = json!(approved);
+    let key = Some(r.invocation_id.as_str());
+    let (a, b) = tokio::join!(
+        call(&c, &token, "submit", key, &data),
+        call(&c, &token, "submit", key, &data)
+    );
+    assert_eq!(a.0, 200, "{}", a.1);
+    assert_eq!(a, b);
+    assert_eq!(stats().await, (maximum, 0, 1, maximum, 0));
+    let view = call(&c, &token, "sharing", None, &Value::Null).await;
+    assert_eq!(view.1["routes"][0]["jobs_left"], 0);
+    assert_eq!(view.1["routes"][0]["eligible"], false);
+    assert_eq!(view.1["routes"][0]["held"], maximum.to_string());
+    assert_eq!(
+        call(
+            &c,
+            &token,
+            "submit",
+            Some(&another.invocation_id),
+            &json!(extra)
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(
+        call(&c, &token, &capacity, None, &Value::Null).await.1["candidates"],
+        json!([])
+    );
+    let job = sqlx::query_scalar::<_, String>(
+        "SELECT job_id FROM personal_trial_holds WHERE invite_id=$1::text::uuid",
+    )
+    .bind(&second)
+    .fetch_one(pool)
+    .await
+    .expect("trial reservation");
+    let can_dispatch = || async {
+        sqlx::query_scalar::<_, bool>("SELECT personal_trial_dispatch($1,$2)")
+            .bind(&job)
+            .bind(&c.f.d.node)
+            .fetch_one(pool)
+            .await
+            .expect("gate")
+    };
+    assert!(can_dispatch().await);
+    sqlx::query(
+        "UPDATE personal_invites SET revoked_at=clock_timestamp() WHERE invite_id=$1::text::uuid",
+    )
+    .bind(&second)
+    .execute(pool)
+    .await
+    .expect("withdraw before dispatch");
+    assert!(!can_dispatch().await);
+    assert_eq!(
+        call(
+            &c,
+            &token,
+            &format!("orders/{}", r.invocation_id),
+            None,
+            &Value::Null
+        )
+        .await,
+        a
+    );
+    for _ in 0..2 {
+        c.f.d
+            .store
+            .cancel_queued(&c.f.owner, &job, "trial-cleanup")
+            .await
+            .expect("release");
+    }
+    assert_eq!(stats().await, (0, 0, 1, 0, 0));
+    println!(
+        "personal_trial uninvited_uploads=0 pause_denied=true old_quote_denied=true holds=1 quota_denied=true revoked_dispatch=false released=1"
+    );
+    let empty = call(&c, &token, "sharing", None, &Value::Null).await;
+    assert_eq!(empty.1["routes"], json!([]));
+    let third = invite(&c, 1000);
+    let mut real = preparation(&c);
+    real.prompt = "Reply only with the word orange.".into();
+    let confirmed = reviewed(&c, &token, &real).await;
+    let submit = json!(confirmed);
+    let submitted = call(&c, &token, "submit", Some(&real.invocation_id), &submit).await;
+    assert_eq!(submitted.0, 200, "{}", submitted.1);
+    let job: String = sqlx::query_scalar(
+        "SELECT job_id FROM personal_trial_holds WHERE invite_id=$1::text::uuid",
+    )
+    .bind(&third)
+    .fetch_one(pool)
+    .await
+    .expect("new invited task");
+    let assigned = tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let poll = connection
+                .poll_execution("priced-test", &mut node, &mut journal)
+                .await
+                .expect("poll approved task");
+            if let Some(assignment) = poll.assignment {
+                break assignment;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("invited worker dispatch");
+    let (broker, supervisor) = broker(&c.f).await;
+    let engine = runtime();
+    let mut worker = spawn_cpu(
+        CpuResources {
+            connection,
+            node_journal: node,
+            journal,
+            broker,
+            supervisor,
+        },
+        CpuExecutionSpec {
+            command_id: assigned.command_id.clone(),
+            profile_id: c.f.profile.clone(),
+            profile: profile(),
+            runtime_directory: engine.path().to_path_buf(),
+            capability_snapshot: "priced-test".into(),
+        },
+    );
+    let mut exit = tokio::time::timeout(Duration::from_secs(110), worker.wait())
+        .await
+        .expect("bounded real inference")
+        .expect("owner");
+    assert!(exit.report.cleanup_confirmed, "{}", exit.report.outcome);
+    let candidate = exit.report.response.expect("real answer required");
+    assert!(candidate.text.to_lowercase().contains("orange"));
+    assert!(candidate.tool_calls.is_empty());
+    let result = exit
+        .resources
+        .connection
+        .commit_output(
+            &mut exit.resources.journal,
+            &assigned.command_id,
+            &candidate,
+        )
+        .await
+        .expect("commit output");
+    let recovery = exit
+        .resources
+        .connection
+        .query_output(&mut exit.resources.journal, &assigned.command_id)
+        .await
+        .expect("recover original receipt");
+    assert_eq!(result, recovery);
+    for _ in 0..2 {
+        assert_eq!(
+            c.f.objects.settle_ready(50).await.expect("recheck settled"),
+            (0, 0)
+        );
+    }
+    let row:(i64,i64,i64,i64,i64,i64,i64)=sqlx::query_as("SELECT j.charge,w.gift,w.reserved_gift,i.spent,i.held,v.pending_earned,
+        (SELECT count(*) FROM ledger_transactions WHERE business_key='settle:'||j.job_id)
+        FROM jobs j JOIN personal_trial_holds h USING(job_id) JOIN personal_invites i USING(invite_id)
+        JOIN wallets w ON w.owner_id=i.buyer JOIN wallets v ON v.owner_id=i.provider
+        WHERE j.job_id=$1 AND j.settlement_state='settled' AND j.charge=h.charge")
+        .bind(&job).fetch_one(pool).await.expect("single settlement and cap");
+    let charge = row.0;
+    assert!(charge > 0 && charge <= confirmed.terms.quote.max_amount.0.units());
+    assert_eq!(
+        row,
+        (
+            charge,
+            1000 - charge,
+            0,
+            charge,
+            0,
+            charge - (charge * 2000 / 10000),
+            1
+        )
+    );
+    println!(
+        "trial_delivery real_cpu=true original_receipt=true settled_once=true charge={charge} held=0 provider_pending={} tools=0",
+        row.5
+    );
+    let final_status = operator(&["status"]);
+    assert_eq!(final_status["invites"][0]["spent"], charge);
+    assert_eq!(final_status["invites"][0]["held"], 0);
+    exit.resources.connection.close();
+
     gateway.stop().await;
     c.meter.shutdown().await.expect("stop meter");
     c.f.objects.drain().await.expect("drain objects");

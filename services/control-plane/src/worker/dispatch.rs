@@ -64,6 +64,9 @@ pub(super) async fn next_candidate(
     )
     .fetch_one(&mut **tx)
     .await?;
+    let trial: bool = sqlx::query_scalar("SELECT to_regclass('public.personal_trial') IS NOT NULL")
+        .fetch_one(&mut **tx)
+        .await?;
     let retry = has_retry && session.rejection_receipts_version == 1;
     let audio = session.transcription_input_version == 1;
     let mut statement = sqlx::QueryBuilder::<Postgres>::new("SELECT j.job_id,");
@@ -99,6 +102,9 @@ pub(super) async fn next_candidate(
         statement.push(" OR (j.purpose<>'transcription' AND t.attempt_id IS NOT NULL)");
     }
     statement.push(')');
+    if trial {
+        statement.push(" AND public.personal_trial_dispatch(j.job_id,p.target_node_id) ");
+    }
     if has_authority {
         statement.push(
             " AND public.orange_inference_offer_candidate(j.quote_id,p.target_node_id,

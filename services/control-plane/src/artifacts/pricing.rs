@@ -107,11 +107,13 @@ async fn owner_price_in(
     placement: Option<&TextPlacement>,
 ) -> Result<sqlx::postgres::PgRow, ArtifactError> {
     let row = price_in(tx, version, meter, placement).await?;
-    let allowed: bool = sqlx::query_scalar("SELECT public.orange_inference_candidate($1,$2)")
-        .bind(owner)
-        .bind(row.try_get::<&str, _>("node_id")?)
-        .fetch_one(&mut **tx)
-        .await?;
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT public.orange_inference_candidate($1,$2) AND personal_trial_candidate($1,$2)",
+    )
+    .bind(owner)
+    .bind(row.try_get::<&str, _>("node_id")?)
+    .fetch_one(&mut **tx)
+    .await?;
     if !allowed {
         return Err(ArtifactError::InferenceRouteUnavailable);
     }
@@ -276,7 +278,7 @@ impl ArtifactStore {
         let d = meter.descriptor();
         let versions: Vec<String> = sqlx::query_scalar(eligible_price_sql!(
             "SELECT p.price_version ",
-            " AND public.orange_inference_candidate($6,n.node_id) ORDER BY p.price_version LIMIT 100"
+            " AND public.orange_inference_candidate($6,n.node_id) AND personal_trial_candidate($6,n.node_id) ORDER BY p.price_version LIMIT 100"
         ))
         .bind(&d.profile_digest)
         .bind(serde_json::to_value(d).map_err(|_| ArtifactError::Invalid)?)
@@ -356,7 +358,7 @@ impl ArtifactStore {
             let rows=sqlx::query(concat!("WITH eligible AS (",eligible_price_sql!(
                 "SELECT p.price_version,p.node_id,p.input_price,p.output_price,p.output_limit,p.fee_bps,m.profile_digest AS meter_profile_digest,r.model_version_id,n.region_id,
                  div($7::bigint*p.input_price::numeric+999,1000)+div($8::bigint*p.output_price::numeric+999,1000) AS estimate ",
-                " AND n.region_id=$6 AND public.orange_inference_candidate($10,n.node_id) AND c.node_id=n.node_id AND p.output_limit>=$8 AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
+                " AND n.region_id=$6 AND public.orange_inference_candidate($10,n.node_id) AND personal_trial_candidate($10,n.node_id) AND c.node_id=n.node_id AND p.output_limit>=$8 AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
                  AND EXISTS(SELECT 1 FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=p.execution_profile_id AND cpu.context_tokens>=$7+$8)
                  AND NOT EXISTS(SELECT 1 FROM worker_execution_attempts attempt WHERE attempt.node_id=n.node_id AND attempt.state IN ('offered','started','unknown'))
                  AND NOT EXISTS(SELECT 1 FROM quote_execution_plans qp JOIN jobs j USING(quote_id) WHERE qp.target_node_id=n.node_id
