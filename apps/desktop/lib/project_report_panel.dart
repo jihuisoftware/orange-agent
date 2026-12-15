@@ -37,6 +37,17 @@ String compactReport(ProjectReportView r) {
   final result = jsonEncode({
     'language': r.language,
     'state': r.phase,
+    if (r.coding case final c?) ...{
+      'goal': clipText(c.goal, 480),
+      'recentAttempts': [
+        for (final t in c.steps.reversed.take(4))
+          {
+            'function': clipText(t.symbol, 72),
+            'outcome': t.state,
+            'passed': t.passed,
+          },
+      ],
+    },
     'passed': r.passed,
     'failed': r.failed,
     'recheckPassed': r.recheckedPassed,
@@ -123,7 +134,7 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
     note = null;
   }
 
-  Future<ProjectReportView> read(WorkspaceView w) => inspectProjectReport(
+  Future<ProjectReportView> read(WorkspaceView w) => inspectProjectReportV2(
     handle: widget.gateway.handle,
     scope: HostWorkspaceRef(
       workspaceId: w.workspaceId,
@@ -267,6 +278,10 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
             const Text(
               '在项目工具中运行 Rust 或 Dart 测试并导出 orange-project.json。这里仅核对当前文件和报告，不执行报告中的命令。',
             ),
+            const SizedBox(height: 6),
+            const Text(
+              '有未通过的验收测试时，可在 Orange-Project.command 选择“本机模型编程”，输入需求并导出报告。先核对修改差异，再决定是否批准写入。',
+            ),
             const SizedBox(height: 14),
             DropdownButtonFormField<String>(
               key: ValueKey(selected?.sessionToken),
@@ -335,6 +350,8 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
               if (r.recheckedPassed != null)
                 Text('复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。'),
               const Text('结果由外部项目工具报告。摘要一致只代表文件匹配，不能证明报告来源。'),
+              if (r.coding case final c?)
+                CodingReview(report: c, total: r.passed + r.failed),
               ExpansionTile(
                 title: const Text('检查范围与报告摘要'),
                 children: [
@@ -372,6 +389,78 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class CodingReview extends StatelessWidget {
+  const CodingReview({super.key, required this.report, required this.total});
+  final ProjectCodingView report;
+  final int total;
+  String describe(String state) => switch (state) {
+    'rejected' => '未得到可用的函数修改',
+    'duplicate' => '已尝试过相同修改',
+    'compile_failed' => '编译失败',
+    'regression' => '破坏了原先通过的测试，已拒绝',
+    'unchanged' => '通过数未增加',
+    'partial' => '保留在临时副本中，尝试配合下一处修改',
+    'improved' => '通过数增加',
+    'verified' => '独立副本复测通过',
+    _ => '结果未确认',
+  };
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('本机编程需求', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 6),
+          SelectableText(report.goal, key: const ValueKey('coding-goal')),
+          const SizedBox(height: 10),
+          Text('候选修改与测试', style: theme.textTheme.titleSmall),
+          for (final (index, step) in report.steps.indexed)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${index + 1}. ', style: theme.textTheme.labelMedium),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${step.path} · ${step.symbol} · ${step.method == "test_literal" ? "测试常量搜索" : "本机模型"}',
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                        Text(
+                          '${describe(step.state)}${step.passed == null ? "" : " · ${step.passed}/$total"}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: step.state == 'regression'
+                                ? theme.colorScheme.error
+                                : null,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('模型和测试清单摘要'),
+            children: [
+              SelectableText(
+                '模型 SHA-256\n${report.modelSha256}\n测试清单 SHA-256\n${report.suiteSha256}',
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

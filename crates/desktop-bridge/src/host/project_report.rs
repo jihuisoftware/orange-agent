@@ -1,7 +1,10 @@
 //! Inspect a developer-exported report strictly through existing workspace grants.
 //! File hashes establish freshness, not the provenance of external test results.
 use super::{BridgeError, failure, project_schema::*, selected_workspace_grant};
-use crate::api::{checks::ProjectReportView, host::HostWorkspaceRef};
+use crate::api::{
+    checks::{ProjectCodingView, ProjectReportView, ProjectTrialView},
+    host::HostWorkspaceRef,
+};
 use orange_agent_runtime::workspace::{WorkspaceGrant, WorkspaceRequest, WorkspaceResult};
 use orange_protocol::tools::{ListDirectoryArgs, ReadFileArgs, SearchFilesArgs};
 use std::collections::BTreeSet;
@@ -144,6 +147,22 @@ pub(crate) async fn inspect(handle: String, scope: HostWorkspaceRef) -> Result<P
                 return Err(changed());
             }
             Ok(ProjectReportView {
+                coding: r.coding.map(|c| ProjectCodingView {
+                    goal: c.goal,
+                    model_sha256: c.model_sha256,
+                    suite_sha256: c.suite_sha256,
+                    steps: c
+                        .steps
+                        .into_iter()
+                        .map(|t| ProjectTrialView {
+                            path: t.path,
+                            symbol: t.symbol,
+                            method: t.method,
+                            state: t.state,
+                            passed: t.passed,
+                        })
+                        .collect(),
+                }),
                 language: r.language,
                 phase: r.phase,
                 paths: r.files.into_keys().collect(),

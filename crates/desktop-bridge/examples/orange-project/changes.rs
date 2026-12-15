@@ -17,6 +17,22 @@ struct Record {
 impl Record {
     fn id(&self, root: &Path, undo: bool) -> Result<String> {
         let meta = root.metadata()?;
+        if let Some(trace) = &self.report.coding {
+            return Ok(digest(serde_json::to_vec(&(
+                "orange-project-v2",
+                meta.dev(),
+                meta.ino(),
+                undo,
+                &self.nonce,
+                &self.report.files,
+                &self.report.diff,
+                &self.before,
+                &self.after,
+                trace,
+                &self.report.baseline,
+                &self.report.verified,
+            ))?));
+        }
         Ok(digest(serde_json::to_vec(&(
             "orange-project-v1",
             meta.dev(),
@@ -183,7 +199,7 @@ impl State {
             || !r.before.keys().eq(r.after.keys())
             || !r.before.iter().all(|(k, b)| {
                 supported(k, &r.report.language)
-                    && is_editable(k, b)
+                    && coding::allows(&r.report, k, b, &r.after[k])
                     && r.report.files.get(k) == Some(&digest(b))
             })
         {
@@ -208,6 +224,7 @@ impl State {
             return Ok(());
         }
         let r = self.load()?;
+        coding::describe(&r.report);
         println!(
             "{}\n{}\n{}",
             r.stage,
@@ -234,7 +251,7 @@ impl State {
         for (k, old) in before {
             let new = after.get(k).ok_or("missing candidate")?;
             if old != new {
-                if !is_editable(k, old) {
+                if !coding::allows(report, k, old, new) {
                     return Err("tests and manifests are immutable".into());
                 }
                 prev.insert(k.clone(), old.clone());
@@ -285,6 +302,7 @@ impl State {
         }
         if !undo {
             let test = runner::verify(&candidate, lang)?;
+            coding::verify_suite(&r.report, &test)?;
             if !test.success() || test.passed != r.report.baseline.passed + r.report.baseline.failed
             {
                 return Err("candidate no longer passes; refused".into());
@@ -308,6 +326,7 @@ impl State {
             return Err("post-write version changed; inspect status".into());
         }
         let verified = runner::verify(target, lang)?;
+        coding::verify_suite(&r.report, &verified)?;
         if read_tree(root, lang)? != *target {
             return Err("post-test version changed; inspect status".into());
         }

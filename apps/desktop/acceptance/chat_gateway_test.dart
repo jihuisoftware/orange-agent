@@ -106,11 +106,16 @@ void main() {
     registerStudio(stage, root, () => session, () => gateway);
     return;
   }
-  if (stage == 'project') {
+  if (stage == 'project' || stage == 'coding') {
     if (remote) {
       throw StateError('Project reports are local only');
     }
-    registerProjectReport(root, () => session, () => gateway);
+    registerProjectReport(
+      root,
+      () => session,
+      () => gateway,
+      coding: stage == 'coding',
+    );
     return;
   }
   if (stage == 'checks') {

@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<CheckReport> checkWorkspaceCases({
   required String handle,
@@ -44,10 +44,12 @@ Future<void> discardWorkspaceRepair({
   runId: runId,
 );
 
-Future<ProjectReportView> inspectProjectReport({
+/// V2 adds typed programming evidence. The new symbol also fences incompatible
+/// bridge libraries whose original signature did not include the new fields.
+Future<ProjectReportView> inspectProjectReportV2({
   required String handle,
   required HostWorkspaceRef scope,
-}) => RustLib.instance.api.crateApiChecksInspectProjectReport(
+}) => RustLib.instance.api.crateApiChecksInspectProjectReportV2(
   handle: handle,
   scope: scope,
 );
@@ -140,8 +142,40 @@ class CheckSelection {
           cases == other.cases;
 }
 
+class ProjectCodingView {
+  final String goal;
+  final String modelSha256;
+  final String suiteSha256;
+  final List<ProjectTrialView> steps;
+
+  const ProjectCodingView({
+    required this.goal,
+    required this.modelSha256,
+    required this.suiteSha256,
+    required this.steps,
+  });
+
+  @override
+  int get hashCode =>
+      goal.hashCode ^
+      modelSha256.hashCode ^
+      suiteSha256.hashCode ^
+      steps.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectCodingView &&
+          runtimeType == other.runtimeType &&
+          goal == other.goal &&
+          modelSha256 == other.modelSha256 &&
+          suiteSha256 == other.suiteSha256 &&
+          steps == other.steps;
+}
+
 /// Descriptive output only. A project file cannot approve or execute a command.
 class ProjectReportView {
+  final ProjectCodingView? coding;
   final String language;
   final String phase;
   final List<String> paths;
@@ -155,6 +189,7 @@ class ProjectReportView {
   final String diff;
 
   const ProjectReportView({
+    this.coding,
     required this.language,
     required this.phase,
     required this.paths,
@@ -170,6 +205,7 @@ class ProjectReportView {
 
   @override
   int get hashCode =>
+      coding.hashCode ^
       language.hashCode ^
       phase.hashCode ^
       paths.hashCode ^
@@ -187,6 +223,7 @@ class ProjectReportView {
       identical(this, other) ||
       other is ProjectReportView &&
           runtimeType == other.runtimeType &&
+          coding == other.coding &&
           language == other.language &&
           phase == other.phase &&
           paths == other.paths &&
@@ -198,6 +235,41 @@ class ProjectReportView {
           attempts == other.attempts &&
           diagnostics == other.diagnostics &&
           diff == other.diff;
+}
+
+class ProjectTrialView {
+  final String method;
+  final String path;
+  final String symbol;
+  final String state;
+  final int? passed;
+
+  const ProjectTrialView({
+    required this.method,
+    required this.path,
+    required this.symbol,
+    required this.state,
+    this.passed,
+  });
+
+  @override
+  int get hashCode =>
+      method.hashCode ^
+      path.hashCode ^
+      symbol.hashCode ^
+      state.hashCode ^
+      passed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectTrialView &&
+          runtimeType == other.runtimeType &&
+          method == other.method &&
+          path == other.path &&
+          symbol == other.symbol &&
+          state == other.state &&
+          passed == other.passed;
 }
 
 class RepairRequest {

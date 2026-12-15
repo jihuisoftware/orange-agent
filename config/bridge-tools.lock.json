@@ -505,14 +505,16 @@
         "CaseResult",
         "RepairRequest",
         "RepairReview",
-        "ProjectReportView"
+        "ProjectReportView",
+        "ProjectCodingView",
+        "ProjectTrialView"
       ],
       "functions": [
         "checkWorkspaceCases",
         "suggestWorkspaceRepair",
         "applyWorkspaceRepair",
         "discardWorkspaceRepair",
-        "inspectProjectReport"
+        "inspectProjectReportV2"
       ]
     },
     "studio": {

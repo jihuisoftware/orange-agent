@@ -42,6 +42,8 @@ pub struct Outcome {
     pub passed: u32,
     pub failed: u32,
     pub diagnostics: String,
+    #[serde(skip)]
+    pub cases: Vec<(String, bool)>,
 }
 impl Outcome {
     pub fn success(&self) -> bool {
@@ -60,6 +62,29 @@ pub struct Report {
     pub attempts: u32,
     pub diff: String,
     pub receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coding: Option<Coding>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Coding {
+    pub goal: String,
+    pub model_sha256: String,
+    pub suite_sha256: String,
+    pub steps: Vec<Trial>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Trial {
+    pub method: String,
+    pub path: String,
+    pub symbol: String,
+    pub state: String,
+    pub passed: Option<u32>,
+}
+pub fn safe_text(s: &str) -> bool {
+    !s.chars()
+        .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
 impl Report {
     pub fn valid(&self) -> bool {
@@ -73,8 +98,53 @@ impl Report {
                 && r.failed <= 10000
                 && r.passed + r.failed > 0
                 && r.diagnostics.len() <= 6000
+                && (r.cases.is_empty() || r.cases.len() == (r.passed + r.failed) as usize)
         };
-        self.version == 1
+        let schema = match (self.version, &self.coding) {
+            (1, None) => true,
+            (2, Some(c)) => {
+                !c.goal.trim().is_empty()
+                    && c.goal.len() <= 800
+                    && safe_text(&c.goal)
+                    && hash(&c.model_sha256)
+                    && hash(&c.suite_sha256)
+                    && c.steps.len() == self.attempts as usize
+                    && c.steps.len() <= 12
+                    && c.steps.iter().all(|t| {
+                        matches!(t.method.as_str(), "model" | "test_literal")
+                            && self.files.contains_key(&t.path)
+                            && (t.path.starts_with("src/") || t.path.starts_with("lib/"))
+                            && !t.symbol.is_empty()
+                            && t.symbol.len() <= 128
+                            && safe_text(&t.symbol)
+                            && matches!(
+                                t.state.as_str(),
+                                "rejected"
+                                    | "duplicate"
+                                    | "compile_failed"
+                                    | "regression"
+                                    | "unchanged"
+                                    | "improved"
+                                    | "verified"
+                                    | "partial"
+                            )
+                            && t.passed.is_none_or(|n| n <= 10000)
+                    })
+                    && (match self.phase.as_str() {
+                        "applied" | "proposed" | "reverted" => c.steps.last().is_some_and(|t| {
+                            t.state == "verified"
+                                && t.passed
+                                    == Some(
+                                        self.baseline.passed.saturating_add(self.baseline.failed),
+                                    )
+                        }),
+                        "unresolved" => true,
+                        _ => false,
+                    })
+            }
+            _ => false,
+        };
+        schema
             && self.files.len() <= MAX_FILES
             && !self.files.is_empty()
             && self

@@ -135,6 +135,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OrderDraft dco_decode_box_autoadd_order_draft(dynamic raw);
 
   @protected
+  ProjectCodingView dco_decode_box_autoadd_project_coding_view(dynamic raw);
+
+  @protected
   RemovalReview dco_decode_box_autoadd_removal_review(dynamic raw);
 
   @protected
@@ -462,6 +465,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ProjectTrialView> dco_decode_list_project_trial_view(dynamic raw);
+
+  @protected
   List<RemoteBudgetView> dco_decode_list_remote_budget_view(dynamic raw);
 
   @protected
@@ -655,6 +661,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemoryOutcome? dco_decode_opt_box_autoadd_memory_outcome(dynamic raw);
 
   @protected
+  ProjectCodingView? dco_decode_opt_box_autoadd_project_coding_view(
+    dynamic raw,
+  );
+
+  @protected
   RemovalReview? dco_decode_opt_box_autoadd_removal_review(dynamic raw);
 
   @protected
@@ -741,7 +752,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PersonalJobStatus dco_decode_personal_job_status(dynamic raw);
 
   @protected
+  ProjectCodingView dco_decode_project_coding_view(dynamic raw);
+
+  @protected
   ProjectReportView dco_decode_project_report_view(dynamic raw);
+
+  @protected
+  ProjectTrialView dco_decode_project_trial_view(dynamic raw);
 
   @protected
   RecoveryDecisionView dco_decode_recovery_decision_view(dynamic raw);
@@ -1075,6 +1092,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OrderDraft sse_decode_box_autoadd_order_draft(SseDeserializer deserializer);
+
+  @protected
+  ProjectCodingView sse_decode_box_autoadd_project_coding_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RemovalReview sse_decode_box_autoadd_removal_review(
@@ -1488,6 +1510,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ProjectTrialView> sse_decode_list_project_trial_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<RemoteBudgetView> sse_decode_list_remote_budget_view(
     SseDeserializer deserializer,
   );
@@ -1729,6 +1756,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectCodingView? sse_decode_opt_box_autoadd_project_coding_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RemovalReview? sse_decode_opt_box_autoadd_removal_review(
     SseDeserializer deserializer,
   );
@@ -1829,9 +1861,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectCodingView sse_decode_project_coding_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectReportView sse_decode_project_report_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ProjectTrialView sse_decode_project_trial_view(SseDeserializer deserializer);
 
   @protected
   RecoveryDecisionView sse_decode_recovery_decision_view(
@@ -2247,6 +2287,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_order_draft(
     OrderDraft self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_coding_view(
+    ProjectCodingView self,
     SseSerializer serializer,
   );
 
@@ -2794,6 +2840,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_trial_view(
+    List<ProjectTrialView> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_remote_budget_view(
     List<RemoteBudgetView> self,
     SseSerializer serializer,
@@ -3115,6 +3167,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_project_coding_view(
+    ProjectCodingView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_removal_review(
     RemovalReview? self,
     SseSerializer serializer,
@@ -3232,8 +3290,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_project_coding_view(
+    ProjectCodingView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_report_view(
     ProjectReportView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_trial_view(
+    ProjectTrialView self,
     SseSerializer serializer,
   );
 

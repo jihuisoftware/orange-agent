@@ -14,6 +14,7 @@ use std::{
 mod schema;
 use schema::*;
 mod changes;
+mod coding;
 mod runner;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -225,7 +226,8 @@ fn execute() -> Result<bool> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [action, dir, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: orange-project check|plan|apply|rollback|status|retire PROJECT [DIGEST]".into(),
+            "usage: orange-project check|plan|code|apply|rollback|status|retire PROJECT [DIGEST]"
+                .into(),
         );
     };
     let root = Path::new(dir).canonicalize()?;
@@ -246,11 +248,17 @@ fn execute() -> Result<bool> {
         }
         ("apply", [id]) => state.publish(&root, lang, id, false)?,
         ("rollback", [id]) => state.publish(&root, lang, id, true)?,
-        ("check" | "plan", []) => {
+        ("check" | "plan" | "code", []) => {
+            let goal = if action == "code" {
+                Some(coding::read_goal()?)
+            } else {
+                None
+            };
             let initial = read_tree(&root, lang)?;
             let baseline = runner::verify(&initial, lang)?;
             let mut report = Report {
                 version: 1,
+                coding: None,
                 phase: "checked".into(),
                 language: lang.into(),
                 files: hashes(&initial),
@@ -260,7 +268,24 @@ fn execute() -> Result<bool> {
                 diff: String::new(),
                 receipt: None,
             };
-            if action == "plan" && !report.baseline.success() {
+            if let Some(goal) = goal {
+                if report.baseline.success() {
+                    return Err(
+                        "provide failing acceptance tests for the requested change first".into(),
+                    );
+                }
+                let (candidate, trace, verified) =
+                    coding::solve(&root, &initial, lang, &report.baseline, goal)?;
+                report.version = 2;
+                report.attempts = trace.steps.len() as u32;
+                report.coding = Some(trace);
+                if let Some(v) = verified {
+                    report.verified = Some(v);
+                    state.propose(&root, &initial, &candidate, &mut report)?;
+                } else {
+                    report.phase = "unresolved".into();
+                }
+            } else if action == "plan" && !report.baseline.success() {
                 let (candidate, count, outcome) = search(&initial, lang, &report.baseline)?;
                 report.attempts = count;
                 if let Some(validated) = outcome {
@@ -285,6 +310,7 @@ fn execute() -> Result<bool> {
         report.baseline.failed,
         report.attempts
     );
+    coding::describe(&report);
     println!("{}", report.baseline.diagnostics);
     if !report.diff.is_empty() {
         println!("{}", report.diff);

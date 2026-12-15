@@ -158,7 +158,21 @@ fn rust_result(r: Run) -> Result<Outcome> {
     if passed > 10000 || failed > 10000 || passed + failed == 0 || r.ok != (failed == 0) {
         return Err("no tests or inconsistent Rust results".into());
     }
+    let mut cases = Vec::new();
+    let mut target = "";
+    for line in r.log.lines() {
+        if let Some(name) = line.trim_start().strip_prefix("Running ") {
+            target = name.split(" (").next().unwrap_or_default();
+        } else if let Some((name, status)) = line
+            .strip_prefix("test ")
+            .and_then(|s| s.rsplit_once(" ... "))
+            && matches!(status, "ok" | "FAILED")
+        {
+            cases.push((format!("{target}::{name}"), status == "ok"));
+        }
+    }
     Ok(Outcome {
+        cases,
         passed,
         failed,
         diagnostics: summarize(&r.log),
@@ -218,9 +232,11 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
         passed: 0,
         failed: 0,
         diagnostics: String::new(),
+        cases: Vec::new(),
     };
     for name in entries {
         let r = run(work, &dart, &["--enable-asserts", name], false)?;
+        result.cases.push((name.to_string(), r.ok));
         if r.ok {
             result.passed += 1;
         } else {

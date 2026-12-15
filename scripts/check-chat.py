@@ -31,6 +31,8 @@ def exercise(root, args, loopback=None):
                ORANGE_CHAT_LAN='yes' if args.pair else 'no',
                ORANGE_CHAT_DEVICE=args.device or '', ORANGE_CHAT_ENDPOINT=args.endpoint or '')
     stages = ['project'] if args.project_runner else ['chat']
+    if args.coding:
+        stages = ['coding']
     if args.workspace_checks:
         stages = ['checks']
     if args.memory:
@@ -148,6 +150,7 @@ def main():
     mode.add_argument('--pair', type=Path, help='Private single-use offer for an authorized test device only')
     parser.add_argument('--model-host', type=Path)
     parser.add_argument('--project-runner', type=Path, help='Prepare real Rust and Dart project reports before starting the local fixture')
+    parser.add_argument('--coding',action='store_true',help='Use the pinned 0.5B coder to generate reports for desktop inspection')
     parser.add_argument('--workspace-checks',action='store_true',help='Exercise a disposable JS and SQL repair workspace')
     parser.add_argument('--memory', action='store_true', help='Check personal memory recall across process restarts')
     parser.add_argument('--gateway', action='store_true', help='Verify explicit routes on the isolated 0.5B service')
@@ -156,6 +159,8 @@ def main():
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.coding and not args.project_runner:
+        parser.error('Coding requires --project-runner')
     if args.memory and (args.gateway or args.studio or args.goal_restart or args.pair or args.project_runner or args.workspace_checks):
         parser.error('Memory checks require a dedicated local model fixture')
     if args.gateway and (args.studio or args.goal_restart or args.pair or args.project_runner or args.workspace_checks):
@@ -176,11 +181,19 @@ def main():
             env.update(HOME=str(root/'home'),ORANGE_EXPORT_REPORT='1',
                        ORANGE_CARGO=str(tools['cargo'].resolve()),
                        ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve()))
+            source='project-coding' if args.coding else 'project-checks'
+            if args.coding:
+                runtime=args.runtime.resolve(strict=True)
+                env.update(ORANGE_LLAMA_SERVER=str(runtime/'build/bin/llama-server'),
+                    ORANGE_CODER_GGUF=str(runtime/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
             for name in ('rust','dart'):
                 folder=root/name
-                shutil.copytree(ROOT/'examples/project-checks'/name,folder)
-                subprocess.run([args.project_runner.resolve(strict=True),'plan',folder],
-                               cwd=root,env=env,check=True,timeout=210)
+                shutil.copytree(ROOT/'examples'/source/name,folder)
+                goal=('Normalize labels by trimming whitespace and converting to lowercase. '
+                      'A label needs review if and only if it is empty after trimming.')
+                subprocess.run([args.project_runner.resolve(strict=True),'code' if args.coding else 'plan',folder],
+                               input=goal if args.coding else None,text=True,
+                               cwd=root,env=env,check=True,timeout=405)
         if args.pair:
             if not args.device or not args.endpoint or args.pair.is_symlink() or args.pair.stat().st_mode & 0o077:
                 parser.error('Provide a private pairing file and independently verified device and endpoint')

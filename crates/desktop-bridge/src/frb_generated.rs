@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2065230454;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 700409285;
 
 // Section: executor
 
@@ -5301,7 +5301,7 @@ fn wire__crate__api__owned_node__inspect_owned_task_impl(
         },
     )
 }
-fn wire__crate__api__checks__inspect_project_report_impl(
+fn wire__crate__api__checks__inspect_project_report_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -5309,7 +5309,7 @@ fn wire__crate__api__checks__inspect_project_report_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "inspect_project_report",
+            debug_name: "inspect_project_report_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -5330,7 +5330,7 @@ fn wire__crate__api__checks__inspect_project_report_impl(
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
                         let output_ok =
-                            crate::api::checks::inspect_project_report(api_handle, api_scope)
+                            crate::api::checks::inspect_project_report_v2(api_handle, api_scope)
                                 .await?;
                         std::result::Result::Ok(output_ok)
                     })()
@@ -12860,6 +12860,20 @@ impl SseDecode for Vec<u8> {
     }
 }
 
+impl SseDecode for Vec<crate::api::checks::ProjectTrialView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::checks::ProjectTrialView>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::account::RemoteBudgetView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -13857,6 +13871,19 @@ impl SseDecode for Option<crate::api::memory::MemoryOutcome> {
     }
 }
 
+impl SseDecode for Option<crate::api::checks::ProjectCodingView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::checks::ProjectCodingView>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::memory::RemovalReview> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14287,9 +14314,27 @@ impl SseDecode for crate::api::personal_jobs::PersonalJobStatus {
     }
 }
 
+impl SseDecode for crate::api::checks::ProjectCodingView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_goal = <String>::sse_decode(deserializer);
+        let mut var_modelSha256 = <String>::sse_decode(deserializer);
+        let mut var_suiteSha256 = <String>::sse_decode(deserializer);
+        let mut var_steps = <Vec<crate::api::checks::ProjectTrialView>>::sse_decode(deserializer);
+        return crate::api::checks::ProjectCodingView {
+            goal: var_goal,
+            model_sha256: var_modelSha256,
+            suite_sha256: var_suiteSha256,
+            steps: var_steps,
+        };
+    }
+}
+
 impl SseDecode for crate::api::checks::ProjectReportView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_coding =
+            <Option<crate::api::checks::ProjectCodingView>>::sse_decode(deserializer);
         let mut var_language = <String>::sse_decode(deserializer);
         let mut var_phase = <String>::sse_decode(deserializer);
         let mut var_paths = <Vec<String>>::sse_decode(deserializer);
@@ -14302,6 +14347,7 @@ impl SseDecode for crate::api::checks::ProjectReportView {
         let mut var_diagnostics = <String>::sse_decode(deserializer);
         let mut var_diff = <String>::sse_decode(deserializer);
         return crate::api::checks::ProjectReportView {
+            coding: var_coding,
             language: var_language,
             phase: var_phase,
             paths: var_paths,
@@ -14313,6 +14359,24 @@ impl SseDecode for crate::api::checks::ProjectReportView {
             attempts: var_attempts,
             diagnostics: var_diagnostics,
             diff: var_diff,
+        };
+    }
+}
+
+impl SseDecode for crate::api::checks::ProjectTrialView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_method = <String>::sse_decode(deserializer);
+        let mut var_path = <String>::sse_decode(deserializer);
+        let mut var_symbol = <String>::sse_decode(deserializer);
+        let mut var_state = <String>::sse_decode(deserializer);
+        let mut var_passed = <Option<u32>>::sse_decode(deserializer);
+        return crate::api::checks::ProjectTrialView {
+            method: var_method,
+            path: var_path,
+            symbol: var_symbol,
+            state: var_state,
+            passed: var_passed,
         };
     }
 }
@@ -16156,9 +16220,12 @@ fn pde_ffi_dispatcher_primary_impl(
         124 => {
             wire__crate__api__owned_node__inspect_owned_task_impl(port, ptr, rust_vec_len, data_len)
         }
-        125 => {
-            wire__crate__api__checks__inspect_project_report_impl(port, ptr, rust_vec_len, data_len)
-        }
+        125 => wire__crate__api__checks__inspect_project_report_v2_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         126 => wire__crate__api__host__inspect_recovery_impl(port, ptr, rust_vec_len, data_len),
         127 => {
             wire__crate__api__host__inspect_recovery_outcome_impl(port, ptr, rust_vec_len, data_len)
@@ -19010,9 +19077,33 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_jobs::PersonalJobSta
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectCodingView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.goal.into_into_dart().into_dart(),
+            self.model_sha256.into_into_dart().into_dart(),
+            self.suite_sha256.into_into_dart().into_dart(),
+            self.steps.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::checks::ProjectCodingView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::ProjectCodingView>
+    for crate::api::checks::ProjectCodingView
+{
+    fn into_into_dart(self) -> crate::api::checks::ProjectCodingView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectReportView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.coding.into_into_dart().into_dart(),
             self.language.into_into_dart().into_dart(),
             self.phase.into_into_dart().into_dart(),
             self.paths.into_into_dart().into_dart(),
@@ -19036,6 +19127,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::ProjectReportView>
     for crate::api::checks::ProjectReportView
 {
     fn into_into_dart(self) -> crate::api::checks::ProjectReportView {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectTrialView {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.method.into_into_dart().into_dart(),
+            self.path.into_into_dart().into_dart(),
+            self.symbol.into_into_dart().into_dart(),
+            self.state.into_into_dart().into_dart(),
+            self.passed.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::checks::ProjectTrialView
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::ProjectTrialView>
+    for crate::api::checks::ProjectTrialView
+{
+    fn into_into_dart(self) -> crate::api::checks::ProjectTrialView {
         self
     }
 }
@@ -21681,6 +21796,16 @@ impl SseEncode for Vec<u8> {
     }
 }
 
+impl SseEncode for Vec<crate::api::checks::ProjectTrialView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::checks::ProjectTrialView>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::account::RemoteBudgetView> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -22345,6 +22470,16 @@ impl SseEncode for Option<crate::api::memory::MemoryOutcome> {
     }
 }
 
+impl SseEncode for Option<crate::api::checks::ProjectCodingView> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::checks::ProjectCodingView>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::memory::RemovalReview> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -22633,9 +22768,20 @@ impl SseEncode for crate::api::personal_jobs::PersonalJobStatus {
     }
 }
 
+impl SseEncode for crate::api::checks::ProjectCodingView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.goal, serializer);
+        <String>::sse_encode(self.model_sha256, serializer);
+        <String>::sse_encode(self.suite_sha256, serializer);
+        <Vec<crate::api::checks::ProjectTrialView>>::sse_encode(self.steps, serializer);
+    }
+}
+
 impl SseEncode for crate::api::checks::ProjectReportView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::checks::ProjectCodingView>>::sse_encode(self.coding, serializer);
         <String>::sse_encode(self.language, serializer);
         <String>::sse_encode(self.phase, serializer);
         <Vec<String>>::sse_encode(self.paths, serializer);
@@ -22647,6 +22793,17 @@ impl SseEncode for crate::api::checks::ProjectReportView {
         <u32>::sse_encode(self.attempts, serializer);
         <String>::sse_encode(self.diagnostics, serializer);
         <String>::sse_encode(self.diff, serializer);
+    }
+}
+
+impl SseEncode for crate::api::checks::ProjectTrialView {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.method, serializer);
+        <String>::sse_encode(self.path, serializer);
+        <String>::sse_encode(self.symbol, serializer);
+        <String>::sse_encode(self.state, serializer);
+        <Option<u32>>::sse_encode(self.passed, serializer);
     }
 }
 

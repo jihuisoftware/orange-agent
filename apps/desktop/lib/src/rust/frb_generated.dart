@@ -90,7 +90,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2065230454;
+  int get rustContentHash => 700409285;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -839,7 +839,7 @@ abstract class RustLibApi extends BaseApi {
     required String id,
   });
 
-  Future<ProjectReportView> crateApiChecksInspectProjectReport({
+  Future<ProjectReportView> crateApiChecksInspectProjectReportV2({
     required String handle,
     required HostWorkspaceRef scope,
   });
@@ -6429,7 +6429,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ProjectReportView> crateApiChecksInspectProjectReport({
+  Future<ProjectReportView> crateApiChecksInspectProjectReportV2({
     required String handle,
     required HostWorkspaceRef scope,
   }) {
@@ -6450,16 +6450,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_project_report_view,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiChecksInspectProjectReportConstMeta,
+        constMeta: kCrateApiChecksInspectProjectReportV2ConstMeta,
         argValues: [handle, scope],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiChecksInspectProjectReportConstMeta =>
+  TaskConstMeta get kCrateApiChecksInspectProjectReportV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "inspect_project_report",
+        debugName: "inspect_project_report_v2",
         argNames: ["handle", "scope"],
       );
 
@@ -12198,6 +12198,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectCodingView dco_decode_box_autoadd_project_coding_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_project_coding_view(raw);
+  }
+
+  @protected
   RemovalReview dco_decode_box_autoadd_removal_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_removal_review(raw);
@@ -13260,6 +13266,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectTrialView> dco_decode_list_project_trial_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_project_trial_view).toList();
+  }
+
+  @protected
   List<RemoteBudgetView> dco_decode_list_remote_budget_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_remote_budget_view).toList();
@@ -13933,6 +13945,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectCodingView? dco_decode_opt_box_autoadd_project_coding_view(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_project_coding_view(raw);
+  }
+
+  @protected
   RemovalReview? dco_decode_opt_box_autoadd_removal_review(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_removal_review(raw);
@@ -14241,23 +14261,53 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectCodingView dco_decode_project_coding_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ProjectCodingView(
+      goal: dco_decode_String(arr[0]),
+      modelSha256: dco_decode_String(arr[1]),
+      suiteSha256: dco_decode_String(arr[2]),
+      steps: dco_decode_list_project_trial_view(arr[3]),
+    );
+  }
+
+  @protected
   ProjectReportView dco_decode_project_report_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return ProjectReportView(
-      language: dco_decode_String(arr[0]),
-      phase: dco_decode_String(arr[1]),
-      paths: dco_decode_list_String(arr[2]),
-      fingerprint: dco_decode_String(arr[3]),
-      passed: dco_decode_u_32(arr[4]),
-      failed: dco_decode_u_32(arr[5]),
-      recheckedPassed: dco_decode_opt_box_autoadd_u_32(arr[6]),
-      recheckedFailed: dco_decode_opt_box_autoadd_u_32(arr[7]),
-      attempts: dco_decode_u_32(arr[8]),
-      diagnostics: dco_decode_String(arr[9]),
-      diff: dco_decode_String(arr[10]),
+      coding: dco_decode_opt_box_autoadd_project_coding_view(arr[0]),
+      language: dco_decode_String(arr[1]),
+      phase: dco_decode_String(arr[2]),
+      paths: dco_decode_list_String(arr[3]),
+      fingerprint: dco_decode_String(arr[4]),
+      passed: dco_decode_u_32(arr[5]),
+      failed: dco_decode_u_32(arr[6]),
+      recheckedPassed: dco_decode_opt_box_autoadd_u_32(arr[7]),
+      recheckedFailed: dco_decode_opt_box_autoadd_u_32(arr[8]),
+      attempts: dco_decode_u_32(arr[9]),
+      diagnostics: dco_decode_String(arr[10]),
+      diff: dco_decode_String(arr[11]),
+    );
+  }
+
+  @protected
+  ProjectTrialView dco_decode_project_trial_view(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return ProjectTrialView(
+      method: dco_decode_String(arr[0]),
+      path: dco_decode_String(arr[1]),
+      symbol: dco_decode_String(arr[2]),
+      state: dco_decode_String(arr[3]),
+      passed: dco_decode_opt_box_autoadd_u_32(arr[4]),
     );
   }
 
@@ -15673,6 +15723,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OrderDraft sse_decode_box_autoadd_order_draft(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_order_draft(deserializer));
+  }
+
+  @protected
+  ProjectCodingView sse_decode_box_autoadd_project_coding_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_project_coding_view(deserializer));
   }
 
   @protected
@@ -17108,6 +17166,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProjectTrialView> sse_decode_list_project_trial_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProjectTrialView>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_project_trial_view(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<RemoteBudgetView> sse_decode_list_remote_budget_view(
     SseDeserializer deserializer,
   ) {
@@ -18085,6 +18157,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectCodingView? sse_decode_opt_box_autoadd_project_coding_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_project_coding_view(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   RemovalReview? sse_decode_opt_box_autoadd_removal_review(
     SseDeserializer deserializer,
   ) {
@@ -18497,10 +18582,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ProjectCodingView sse_decode_project_coding_view(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_goal = sse_decode_String(deserializer);
+    var var_modelSha256 = sse_decode_String(deserializer);
+    var var_suiteSha256 = sse_decode_String(deserializer);
+    var var_steps = sse_decode_list_project_trial_view(deserializer);
+    return ProjectCodingView(
+      goal: var_goal,
+      modelSha256: var_modelSha256,
+      suiteSha256: var_suiteSha256,
+      steps: var_steps,
+    );
+  }
+
+  @protected
   ProjectReportView sse_decode_project_report_view(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_coding = sse_decode_opt_box_autoadd_project_coding_view(
+      deserializer,
+    );
     var var_language = sse_decode_String(deserializer);
     var var_phase = sse_decode_String(deserializer);
     var var_paths = sse_decode_list_String(deserializer);
@@ -18513,6 +18618,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_diagnostics = sse_decode_String(deserializer);
     var var_diff = sse_decode_String(deserializer);
     return ProjectReportView(
+      coding: var_coding,
       language: var_language,
       phase: var_phase,
       paths: var_paths,
@@ -18524,6 +18630,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       attempts: var_attempts,
       diagnostics: var_diagnostics,
       diff: var_diff,
+    );
+  }
+
+  @protected
+  ProjectTrialView sse_decode_project_trial_view(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_method = sse_decode_String(deserializer);
+    var var_path = sse_decode_String(deserializer);
+    var var_symbol = sse_decode_String(deserializer);
+    var var_state = sse_decode_String(deserializer);
+    var var_passed = sse_decode_opt_box_autoadd_u_32(deserializer);
+    return ProjectTrialView(
+      method: var_method,
+      path: var_path,
+      symbol: var_symbol,
+      state: var_state,
+      passed: var_passed,
     );
   }
 
@@ -20142,6 +20265,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_project_coding_view(
+    ProjectCodingView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_project_coding_view(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_removal_review(
     RemovalReview self,
     SseSerializer serializer,
@@ -21292,6 +21424,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_project_trial_view(
+    List<ProjectTrialView> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_project_trial_view(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_remote_budget_view(
     List<RemoteBudgetView> self,
     SseSerializer serializer,
@@ -22054,6 +22198,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_project_coding_view(
+    ProjectCodingView? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_project_coding_view(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_removal_review(
     RemovalReview? self,
     SseSerializer serializer,
@@ -22370,11 +22527,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_project_coding_view(
+    ProjectCodingView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.goal, serializer);
+    sse_encode_String(self.modelSha256, serializer);
+    sse_encode_String(self.suiteSha256, serializer);
+    sse_encode_list_project_trial_view(self.steps, serializer);
+  }
+
+  @protected
   void sse_encode_project_report_view(
     ProjectReportView self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_project_coding_view(self.coding, serializer);
     sse_encode_String(self.language, serializer);
     sse_encode_String(self.phase, serializer);
     sse_encode_list_String(self.paths, serializer);
@@ -22386,6 +22556,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.attempts, serializer);
     sse_encode_String(self.diagnostics, serializer);
     sse_encode_String(self.diff, serializer);
+  }
+
+  @protected
+  void sse_encode_project_trial_view(
+    ProjectTrialView self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.method, serializer);
+    sse_encode_String(self.path, serializer);
+    sse_encode_String(self.symbol, serializer);
+    sse_encode_String(self.state, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.passed, serializer);
   }
 
   @protected

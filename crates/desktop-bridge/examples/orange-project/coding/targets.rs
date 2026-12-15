@@ -1,0 +1,520 @@
+use super::*;
+use std::ops::Range;
+use syn::visit::Visit;
+
+/// A replacement can address only this body. No path or source offset is accepted from the model.
+#[derive(Debug, Clone)]
+pub(super) struct Target {
+    pub path: String,
+    pub symbol: String,
+    pub definition: String,
+    pub(super) body: Range<usize>,
+    pub tests: String,
+    pub rank: usize,
+}
+impl Target {
+    pub fn key(&self) -> String {
+        format!("{}::{}", self.path, self.symbol)
+    }
+    pub fn replace(&self, files: &Files, text: &str, lang: &str) -> Option<Files> {
+        let answer = unfence(text)?;
+        let old = &files[&self.path];
+        let mut replacement = if lang == "rust" {
+            rust_body(answer, &self.symbol)?
+        } else {
+            dart_body(answer, &self.symbol)?
+        };
+        let prior = old.get(self.body.clone())?;
+        if replacement.trim() == prior.trim()
+            || (lang == "rust"
+                && replacement
+                    .parse::<proc_macro2::TokenStream>()
+                    .ok()?
+                    .to_string()
+                    == prior.parse::<proc_macro2::TokenStream>().ok()?.to_string())
+        {
+            return None;
+        }
+        if replacement.contains('\n') && old.contains("\r\n") {
+            replacement = replacement.replace("\r\n", "\n").replace('\n', "\r\n");
+        }
+        let mut edited = old.clone();
+        edited.replace_range(self.body.clone(), &replacement);
+        if edited.len() > FILE_LIMIT
+            || !body_changes_only(&self.path, old, &edited, lang, |s| s == self.symbol)
+            || (lang == "rust" && syn::parse_file(&edited).is_err())
+        {
+            return None;
+        }
+        let mut candidate = files.clone();
+        candidate.insert(self.path.clone(), edited);
+        (candidate.values().map(String::len).sum::<usize>() <= TOTAL_LIMIT).then_some(candidate)
+    }
+}
+fn unfence(text: &str) -> Option<&str> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > 4096 || !safe_text(&text.replace(['\n', '\t', '\r'], "")) {
+        return None;
+    }
+    if text.starts_with("```") {
+        let (format, rest) = text.split_once('\n')?;
+        if !matches!(format.trim(), "```" | "```rs" | "```rust" | "```dart") {
+            return None;
+        }
+        let code = rest.strip_suffix("```")?.trim();
+        if !code.contains("```") {
+            return Some(code);
+        }
+        return None;
+    }
+    (!text.contains("```")).then_some(text)
+}
+
+// Do not turn a model response into a new program, import, macro definition,
+// unchecked block or test. Compilation and execution still require the OS sandbox.
+#[derive(Default)]
+struct Guard {
+    blocked: bool,
+}
+impl<'ast> Visit<'ast> for Guard {
+    fn visit_item(&mut self, _: &syn::Item) {
+        self.blocked = true;
+    }
+    fn visit_attribute(&mut self, _: &syn::Attribute) {
+        self.blocked = true;
+    }
+    fn visit_expr_unsafe(&mut self, _: &syn::ExprUnsafe) {
+        self.blocked = true;
+    }
+    fn visit_macro(&mut self, m: &syn::Macro) {
+        if !matches!(
+            m.path.get_ident().map(ToString::to_string).as_deref(),
+            Some("vec" | "format" | "matches")
+        ) || m.tokens.to_string().contains('!')
+        {
+            self.blocked = true;
+        }
+        syn::visit::visit_macro(self, m);
+    }
+    fn visit_ident(&mut self, i: &syn::Ident) {
+        if matches!(
+            i.to_string().trim_start_matches("r#"),
+            "process"
+                | "env"
+                | "fs"
+                | "net"
+                | "io"
+                | "Command"
+                | "exit"
+                | "abort"
+                | "libc"
+                | "thread"
+                | "unsafe"
+                | "extern"
+                | "include"
+                | "include_bytes"
+                | "include_str"
+        ) {
+            self.blocked = true;
+        }
+    }
+}
+fn rust_body(text: &str, symbol: &str) -> Option<String> {
+    let code = if let Ok(f) = syn::parse_str::<syn::ItemFn>(text) {
+        if f.sig.ident != symbol || !f.attrs.is_empty() {
+            return None;
+        }
+        let span = f.block.brace_token.span;
+        text.get(span.open().byte_range().start..span.close().byte_range().end)?
+            .to_string()
+    } else if syn::parse_str::<syn::Block>(text).is_ok() {
+        text.to_string()
+    } else {
+        format!("{{ {text} }}")
+    };
+    let parsed = syn::parse_str::<syn::Block>(&code).ok()?;
+    let mut guard = Guard::default();
+    guard.visit_block(&parsed);
+    (!guard.blocked && !parsed.stmts.is_empty()).then_some(code)
+}
+fn dart_body(text: &str, symbol: &str) -> Option<String> {
+    let expr = if let Some((sig, expr)) = text.split_once("=>") {
+        if dart_name(sig)? != symbol {
+            return None;
+        }
+        expr
+    } else {
+        text
+    };
+    let expr = expr.trim().trim_end_matches(';').trim();
+    if expr.is_empty()
+        || expr.contains([';', '{', '}', '\n', '\r', '$', '\\'])
+        || expr.contains("//")
+        || expr.contains("/*")
+        || expr.contains("*/")
+        || expr
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|t| {
+                matches!(
+                    t,
+                    "import"
+                        | "export"
+                        | "part"
+                        | "exit"
+                        | "File"
+                        | "Socket"
+                        | "Process"
+                        | "Platform"
+                        | "Directory"
+                        | "throw"
+                        | "external"
+                        | "print"
+                )
+            })
+    {
+        return None;
+    }
+    Some(format!(" {expr}"))
+}
+fn dart_name(sig: &str) -> Option<&str> {
+    let (head, args) = sig.trim().split_once('(')?;
+    if !args.ends_with(')') || args.contains('(') || head.contains(['=', ';', '{', '}']) {
+        return None;
+    }
+    let name = head.split_whitespace().last()?;
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .then_some(name)
+}
+fn ordinary(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().all(|a| {
+        a.path().is_ident("doc") || a.path().is_ident("inline") || a.path().is_ident("must_use")
+    })
+}
+
+// Follow production module declarations only. A separate source under a
+// #[cfg(test)] module must never be treated as a production function.
+fn production(files: &Files) -> BTreeSet<String> {
+    let mut todo = vec![("src/lib.rs".to_string(), "src".to_string())];
+    let mut seen = BTreeSet::new();
+    while let Some((path, base)) = todo.pop() {
+        let Some(text) = files.get(&path) else {
+            continue;
+        };
+        let Ok(ast) = syn::parse_file(text) else {
+            continue;
+        };
+        if !ordinary(&ast.attrs) || !seen.insert(path) {
+            continue;
+        }
+        for item in ast.items {
+            if let syn::Item::Mod(m) = item
+                && m.content.is_none()
+                && ordinary(&m.attrs)
+            {
+                let next = format!("{base}/{}", m.ident);
+                for p in [format!("{next}.rs"), format!("{next}/mod.rs")] {
+                    if files.contains_key(&p) {
+                        todo.push((p, next.clone()));
+                    }
+                }
+            }
+        }
+    }
+    seen
+}
+
+// Reconstruct the unchanged byte ranges from both parses. Signatures, test
+// modules, imports, neighboring functions and non-source files stay intact.
+pub(super) fn body_changes_only(
+    path: &str,
+    old: &str,
+    new: &str,
+    lang: &str,
+    allowed: impl Fn(&str) -> bool,
+) -> bool {
+    if !supported(path, lang)
+        || !(path.starts_with("src/") || path.starts_with("lib/"))
+        || path.ends_with("_test.dart")
+        || old == new
+        || new.len() > FILE_LIMIT
+    {
+        return false;
+    }
+    let mut before = vec![];
+    let mut after = vec![];
+    index_source(path, old, lang, &mut before);
+    index_source(path, new, lang, &mut after);
+    if before.is_empty() || before.len() != after.len() {
+        return false;
+    }
+    let (mut i, mut j) = (0, 0);
+    for (a, b) in before.iter().zip(&after) {
+        if a.symbol != b.symbol || old.get(i..a.body.start) != new.get(j..b.body.start) {
+            return false;
+        }
+        let body = &new[b.body.clone()];
+        if old[a.body.clone()] != *body
+            && (!allowed(&a.symbol)
+                || if lang == "rust" {
+                    rust_body(body, &a.symbol).as_deref() != Some(body)
+                } else {
+                    dart_body(body, &a.symbol).as_deref() != Some(body)
+                })
+        {
+            return false;
+        }
+        i = a.body.end;
+        j = b.body.end;
+    }
+    old[i..] == new[j..]
+}
+
+fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec<Target>) {
+    let mut add = |symbol: String, start: usize, body: Range<usize>, end: usize| {
+        if symbol.len() > 128 || end - start > 1900 || symbol == "main" {
+            return;
+        }
+        if let Some(code) = text.get(start..end) {
+            targets.push(Target {
+                path: path.into(),
+                symbol,
+                definition: code.into(),
+                body,
+                tests: String::new(),
+                rank: 0,
+            });
+        }
+    };
+    if lang == "rust" {
+        let Ok(ast) = syn::parse_file(text) else {
+            return;
+        };
+        let mut function = |attrs: &[syn::Attribute], sig: &syn::Signature, block: &syn::Block| {
+            if !ordinary(attrs) || sig.unsafety.is_some() || sig.abi.is_some() {
+                return;
+            }
+            let braces = block.brace_token.span;
+            let start = sig.fn_token.span.byte_range().start;
+            let end = braces.close().byte_range().end;
+            add(
+                sig.ident.to_string(),
+                start,
+                braces.open().byte_range().start..end,
+                end,
+            );
+        };
+        if !ordinary(&ast.attrs) {
+            return;
+        }
+        for item in ast.items {
+            match item {
+                syn::Item::Fn(f) => function(&f.attrs, &f.sig, &f.block),
+                syn::Item::Impl(i) if ordinary(&i.attrs) && i.unsafety.is_none() => {
+                    for member in i.items {
+                        if let syn::ImplItem::Fn(f) = member {
+                            function(&f.attrs, &f.sig, &f.block);
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+    } else {
+        if text.contains("/*") || text.contains("\"\"\"") || text.contains("'''") {
+            return;
+        }
+        let mut base = 0;
+        for row in text.split_inclusive('\n') {
+            let code = row.trim_end();
+            if !code.starts_with(char::is_whitespace)
+                && !code.starts_with('/')
+                && code.ends_with(';')
+                && let Some((signature, _)) = code.split_once("=>")
+                && let Some(symbol) = dart_name(signature)
+            {
+                add(
+                    symbol.into(),
+                    base,
+                    base + signature.len() + 2..base + code.len() - 1,
+                    base + code.len(),
+                );
+            }
+            base += row.len();
+        }
+    }
+}
+fn mentions(line: &str, name: &str) -> bool {
+    line.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|t| t == name)
+}
+pub(super) fn plan(
+    files: &Files,
+    lang: &str,
+    goal: &str,
+    outcome: &Outcome,
+) -> Result<Vec<Target>> {
+    let mut targets = Vec::new();
+    let modules = if lang == "rust" {
+        production(files)
+    } else {
+        BTreeSet::new()
+    };
+    for (path, text) in files {
+        if modules.contains(path) || (lang == "dart" && is_editable(path, text)) {
+            index_source(path, text, lang, &mut targets);
+        }
+        if targets.len() > 256 {
+            return Err("project symbol budget exceeded".into());
+        }
+    }
+    let tests: Vec<_> = files
+        .iter()
+        .filter(|(k, v)| {
+            k.starts_with("tests/")
+                || k.starts_with("test/")
+                || (k.starts_with("src/") && v.contains("#[test]"))
+        })
+        .collect();
+    for t in &mut targets {
+        let mut examples = Vec::new();
+        for (path, test) in &tests {
+            let mut failing = outcome.cases.iter().any(|(name, ok)| !ok && name == *path);
+            for line in test.lines() {
+                if lang == "rust"
+                    && let Some((_, tail)) = line.split_once("fn ")
+                    && let Some((symbol, _)) = tail.split_once('(')
+                {
+                    failing = outcome.cases.iter().any(|(case, ok)| {
+                        !ok && (case.starts_with(path.as_str())
+                            || (path.starts_with("src/") && case.starts_with("unittests src/")))
+                            && case.ends_with(&format!("::{symbol}"))
+                    });
+                }
+                if path.starts_with("src/") && !line.contains("assert") {
+                    continue;
+                }
+                if mentions(line, &t.symbol)
+                    && !line.trim_start().starts_with("use ")
+                    && !line.trim_start().starts_with("fn ")
+                {
+                    t.rank = t.rank.max(if failing { 100 } else { 5 });
+                    if examples.len() < 16 {
+                        examples.push((!failing, clip(line.trim(), 320)));
+                    }
+                }
+            }
+        }
+        if mentions(goal, &t.symbol) {
+            t.rank += 50;
+        }
+        if outcome.diagnostics.contains(&t.path) {
+            t.rank += 25;
+        }
+        examples.sort_by_key(|e| e.0);
+        t.tests = clip(
+            &examples
+                .into_iter()
+                .map(|e| e.1)
+                .collect::<Vec<_>>()
+                .join("\n"),
+            900,
+        );
+    }
+    let direct: Vec<_> = targets
+        .iter()
+        .filter(|t| t.rank >= 100)
+        .map(|t| t.definition.clone())
+        .collect();
+    for t in &mut targets {
+        if t.rank < 100 && direct.iter().any(|caller| mentions(caller, &t.symbol)) {
+            t.rank += 35;
+        }
+    }
+    if targets.iter().any(|t| t.rank >= 100) {
+        targets.retain(|t| {
+            t.rank >= 100
+                || mentions(goal, &t.symbol)
+                || direct.iter().any(|caller| mentions(caller, &t.symbol))
+        });
+    }
+    targets.sort_by_key(|t| std::cmp::Reverse(t.rank));
+    Ok(targets)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn patches_only_one_rust_body_after_unicode_and_preserves_signature() {
+        let text = "// 橙子\npub fn name(x:i32)->i32 { x }\nfn keep() {}\n";
+        let mut list = vec![];
+        index_source("src/lib.rs", text, "rust", &mut list);
+        let files = Files::from([("src/lib.rs".into(), text.into())]);
+        let next = list[0]
+            .replace(&files, "fn name(x: usize)->usize { x.abs() }", "rust")
+            .expect("patch");
+        assert_eq!(next["src/lib.rs"], text.replace("{ x }", "{ x.abs() }"));
+        for bad in [
+            "fn other() { 1 }",
+            "{ 1 } fn evil() {}",
+            "unsafe { x }",
+            "std::process::exit(0)",
+            "include_str!(\"x\")",
+            "{ use std::fs; x }",
+            "\u{202e}",
+        ] {
+            assert!(list[0].replace(&files, bad, "rust").is_none());
+        }
+    }
+    #[test]
+    fn mixed_sources_keep_tests_signatures_and_test_modules_immutable() {
+        let text = "mod math; #[cfg(test)] mod fixtures; struct S; impl S { fn one(&self)->i32{0} } #[test] fn verify(){assert_eq!(S.one(),1)}";
+        let files = Files::from([
+            ("src/lib.rs".into(), text.into()),
+            ("src/math.rs".into(), "fn two(){}".into()),
+            ("src/fixtures.rs".into(), "fn mock(){}".into()),
+        ]);
+        assert_eq!(
+            production(&files),
+            BTreeSet::from(["src/lib.rs".into(), "src/math.rs".into()])
+        );
+        let good = text.replace("{0}", "{1}");
+        assert!(body_changes_only("src/lib.rs", text, &good, "rust", |s| s == "one"));
+        for invalid in [
+            good.replace("S.one(),1", "S.one(),0"),
+            good.replace("i32", "u32"),
+            good.replace("mod math;", ""),
+            good.replace("{1}", "{std::process::exit(0)}"),
+        ] {
+            assert!(!body_changes_only(
+                "src/lib.rs",
+                text,
+                &invalid,
+                "rust",
+                |_| true
+            ));
+        }
+        assert!(!body_changes_only(
+            "tests/fixtures.rs",
+            text,
+            &good,
+            "rust",
+            |_| true
+        ));
+    }
+    #[test]
+    fn single_dart_expression_cannot_append_a_second_function() {
+        assert_eq!(
+            dart_body("int f(int n) => n.abs();", "f").as_deref(),
+            Some(" n.abs()")
+        );
+        for bad in [
+            "exit(0)",
+            "0; void evil()=>1",
+            "other() => 1",
+            "3 // x",
+            "throw 1",
+        ] {
+            assert!(dart_body(bad, "f").is_none());
+        }
+    }
+}

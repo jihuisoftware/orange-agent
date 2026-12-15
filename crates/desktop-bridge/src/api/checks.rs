@@ -92,6 +92,7 @@ pub async fn discard_workspace_repair(handle: String, run_id: String) -> Result<
 /// Descriptive output only. A project file cannot approve or execute a command.
 #[derive(Debug, Clone)]
 pub struct ProjectReportView {
+    pub coding: Option<ProjectCodingView>,
     pub language: String,
     pub phase: String,
     pub paths: Vec<String>,
@@ -104,7 +105,24 @@ pub struct ProjectReportView {
     pub diagnostics: String,
     pub diff: String,
 }
-pub async fn inspect_project_report(
+#[derive(Debug, Clone)]
+pub struct ProjectCodingView {
+    pub goal: String,
+    pub model_sha256: String,
+    pub suite_sha256: String,
+    pub steps: Vec<ProjectTrialView>,
+}
+#[derive(Debug, Clone)]
+pub struct ProjectTrialView {
+    pub method: String,
+    pub path: String,
+    pub symbol: String,
+    pub state: String,
+    pub passed: Option<u32>,
+}
+/// V2 adds typed programming evidence. The new symbol also fences incompatible
+/// bridge libraries whose original signature did not include the new fields.
+pub async fn inspect_project_report_v2(
     handle: String,
     scope: HostWorkspaceRef,
 ) -> Result<ProjectReportView, BridgeError> {
