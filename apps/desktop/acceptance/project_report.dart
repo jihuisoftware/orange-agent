@@ -28,7 +28,7 @@ void registerProjectReport(
         sessionToken: w.sessionToken!,
       );
       Future<ProjectReportView> inspect() =>
-          inspectProjectReportV2(handle: handle, scope: scope);
+          inspectProjectReportV4(handle: handle, scope: scope);
       final r = await inspect();
       expect(r.language, name);
       expect(r.phase, 'proposed');

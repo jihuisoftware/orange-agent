@@ -42,7 +42,7 @@ void main() {
     RustLib.dispose();
   });
   Future<ProjectReportView> inspect() =>
-      inspectProjectReportV2(handle: handle, scope: scope);
+      inspectProjectReportV4(handle: handle, scope: scope);
   test(
     'v4 creation report checks the body, digest, inventory and destination',
     () async {

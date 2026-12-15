@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2141018447;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -250898699;
 
 // Section: executor
 
@@ -6890,7 +6890,7 @@ fn wire__crate__api__owned_node__inspect_owned_task_impl(
         },
     )
 }
-fn wire__crate__api__checks__inspect_project_report_v2_impl(
+fn wire__crate__api__checks__inspect_project_report_v4_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -6898,7 +6898,7 @@ fn wire__crate__api__checks__inspect_project_report_v2_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "inspect_project_report_v2",
+            debug_name: "inspect_project_report_v4",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -6919,7 +6919,7 @@ fn wire__crate__api__checks__inspect_project_report_v2_impl(
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
                         let output_ok =
-                            crate::api::checks::inspect_project_report_v2(api_handle, api_scope)
+                            crate::api::checks::inspect_project_report_v4(api_handle, api_scope)
                                 .await?;
                         std::result::Result::Ok(output_ok)
                     })()
@@ -20233,7 +20233,7 @@ fn pde_ffi_dispatcher_primary_impl(
         162 => {
             wire__crate__api__owned_node__inspect_owned_task_impl(port, ptr, rust_vec_len, data_len)
         }
-        163 => wire__crate__api__checks__inspect_project_report_v2_impl(
+        163 => wire__crate__api__checks__inspect_project_report_v4_impl(
             port,
             ptr,
             rust_vec_len,

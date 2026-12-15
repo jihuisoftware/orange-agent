@@ -44,12 +44,12 @@ Future<void> discardWorkspaceRepair({
   runId: runId,
 );
 
-/// V2 adds typed programming evidence. The new symbol also fences incompatible
-/// bridge libraries whose original signature did not include the new fields.
-Future<ProjectReportView> inspectProjectReportV2({
+/// Reads v1 through v4, returning the creation-aware DTO. A distinct method
+/// name also changes the binding hash for clients that lack the new field.
+Future<ProjectReportView> inspectProjectReportV4({
   required String handle,
   required HostWorkspaceRef scope,
-}) => RustLib.instance.api.crateApiChecksInspectProjectReportV2(
+}) => RustLib.instance.api.crateApiChecksInspectProjectReportV4(
   handle: handle,
   scope: scope,
 );

@@ -42,7 +42,7 @@ void main() {
     RustLib.dispose();
   });
   Future<ProjectReportView> inspect() =>
-      inspectProjectReportV2(handle: handle, scope: scope);
+      inspectProjectReportV4(handle: handle, scope: scope);
   test(
     'real v3 report rejects invented test counts and modified files',
     () async {

@@ -44,7 +44,7 @@ void main() {
     RustLib.dispose();
   });
   Future<ProjectReportView> inspect() =>
-      inspectProjectReportV2(handle: handle, scope: scope);
+      inspectProjectReportV4(handle: handle, scope: scope);
   test(
     'verify frozen multi-package reports, reject drift and new members',
     () async {

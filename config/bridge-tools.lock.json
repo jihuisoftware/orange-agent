@@ -598,7 +598,7 @@
         "suggestWorkspaceRepair",
         "applyWorkspaceRepair",
         "discardWorkspaceRepair",
-        "inspectProjectReportV2"
+        "inspectProjectReportV4"
       ]
     },
     "studio": {

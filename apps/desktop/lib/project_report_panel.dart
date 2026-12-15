@@ -138,7 +138,7 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
     note = null;
   }
 
-  Future<ProjectReportView> read(WorkspaceView w) => inspectProjectReportV2(
+  Future<ProjectReportView> read(WorkspaceView w) => inspectProjectReportV4(
     handle: widget.gateway.handle,
     scope: HostWorkspaceRef(
       workspaceId: w.workspaceId,

@@ -126,9 +126,9 @@ pub struct ProjectTrialView {
     pub state: String,
     pub passed: Option<u32>,
 }
-/// V2 adds typed programming evidence. The new symbol also fences incompatible
-/// bridge libraries whose original signature did not include the new fields.
-pub async fn inspect_project_report_v2(
+/// Reads v1 through v4, returning the creation-aware DTO. A distinct method
+/// name also changes the binding hash for clients that lack the new field.
+pub async fn inspect_project_report_v4(
     handle: String,
     scope: HostWorkspaceRef,
 ) -> Result<ProjectReportView, BridgeError> {

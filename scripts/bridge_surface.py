@@ -47,3 +47,14 @@ def verify_locked_bridge(root, app):
                 raise SystemExit('Stale bridge generation: '+name)
     if actual!=locked:
         raise SystemExit('Stale bridge generator version or paired content hash')
+
+
+def verify_codec_change(previous,current):
+    """FRB may leave its hash unchanged after a returned DTO gains fields."""
+    if previous['content_hash']!=current['content_hash']:
+        return
+    def modules(lock):
+        return {name:digest for name,digest in lock['generated_sha256'].items()
+                if '/lib/src/rust/api/' in name and name.endswith('.dart')}
+    if modules(previous)!=modules(current):
+        raise SystemExit('Generated API changed without an ABI hash change. Version the affected Rust entry point before regenerating.')

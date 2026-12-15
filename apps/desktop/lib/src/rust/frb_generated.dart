@@ -94,7 +94,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2141018447;
+  int get rustContentHash => -250898699;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1070,7 +1070,7 @@ abstract class RustLibApi extends BaseApi {
     required String id,
   });
 
-  Future<ProjectReportView> crateApiChecksInspectProjectReportV2({
+  Future<ProjectReportView> crateApiChecksInspectProjectReportV4({
     required String handle,
     required HostWorkspaceRef scope,
   });
@@ -8271,7 +8271,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<ProjectReportView> crateApiChecksInspectProjectReportV2({
+  Future<ProjectReportView> crateApiChecksInspectProjectReportV4({
     required String handle,
     required HostWorkspaceRef scope,
   }) {
@@ -8292,16 +8292,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_project_report_view,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiChecksInspectProjectReportV2ConstMeta,
+        constMeta: kCrateApiChecksInspectProjectReportV4ConstMeta,
         argValues: [handle, scope],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiChecksInspectProjectReportV2ConstMeta =>
+  TaskConstMeta get kCrateApiChecksInspectProjectReportV4ConstMeta =>
       const TaskConstMeta(
-        debugName: "inspect_project_report_v2",
+        debugName: "inspect_project_report_v4",
         argNames: ["handle", "scope"],
       );
 
