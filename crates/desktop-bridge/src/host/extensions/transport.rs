@@ -123,6 +123,7 @@ async fn receive(mut r: Response, id: &str) -> Result<Value> {
 
 pub(super) struct Session {
     client: Client,
+    paired: bool,
     port: u16,
     endpoint: String,
     session: Option<String>,
@@ -131,22 +132,33 @@ pub(super) struct Session {
 }
 
 impl Session {
-    fn build(port: u16) -> Result<Self> {
+    fn build(port: u16, grant: Option<&pairing::Access>) -> Result<Self> {
         if port < 1024 {
             return Err(invalid());
         }
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(25))
-            .build()
-            .map_err(|_| offline())?;
+        let (scheme, client) = if let Some(grant) = grant {
+            if grant.port != port || !grant.valid() {
+                return Err(failure("MCP_PAIRING"));
+            }
+            ("https", grant.client.clone())
+        } else {
+            (
+                "http",
+                Client::builder()
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .retry(reqwest::retry::never())
+                    .connect_timeout(Duration::from_secs(3))
+                    .timeout(Duration::from_secs(25))
+                    .build()
+                    .map_err(|_| offline())?,
+            )
+        };
         Ok(Self {
+            paired: grant.is_some(),
             client,
             port,
-            endpoint: format!("http://127.0.0.1:{port}/mcp"),
+            endpoint: format!("{scheme}://127.0.0.1:{port}/mcp"),
             session: None,
             server: String::new(),
             version: String::new(),
@@ -204,6 +216,9 @@ impl Session {
             return Err(failure("MCP_VERSION"));
         }
         self.server = label(&data["serverInfo"]["name"], 128)?;
+        if (self.server == pairing::SERVER) != self.paired {
+            return Err(failure("MCP_PAIRING"));
+        }
         self.version = label(&data["serverInfo"]["version"], 96)?;
         let r = self
             .bind(self.post(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})))
@@ -254,8 +269,8 @@ impl Session {
         }
         Err(protocol())
     }
-    pub async fn open(port: u16) -> Result<(Self, Vec<Entry>)> {
-        let mut s = Self::build(port)?;
+    pub async fn open(port: u16, grant: Option<&pairing::Access>) -> Result<(Self, Vec<Entry>)> {
+        let mut s = Self::build(port, grant)?;
         match tokio::time::timeout(Duration::from_secs(15), s.scan()).await {
             Ok(Ok(items)) => Ok((s, items)),
             Ok(Err(e)) => {

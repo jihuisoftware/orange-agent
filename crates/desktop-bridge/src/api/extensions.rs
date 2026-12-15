@@ -1,4 +1,4 @@
-//! Loopback tool plugins. No arbitrary URL, command, credential, workspace or account handle.
+//! Loopback tool plugins. No arbitrary URL, command, account credential, workspace or account handle.
 use super::{host::BridgeError, personal_media::AttachmentPreview};
 use crate::host::extensions as ext;
 
@@ -124,4 +124,26 @@ pub async fn summarize_extension_output(
         model_id,
     )
     .await
+}
+
+/// Ticket scopes concurrent pairing and cancellation. No session bearer leaves Rust.
+pub async fn begin_extension_pairing(handle: String) -> Result<String, BridgeError> {
+    ext::pairing::begin(handle).await
+}
+pub async fn connect_extension_session(
+    handle: String,
+    ticket: String,
+    code: String,
+) -> Result<u16, BridgeError> {
+    ext::pairing::connect(handle, ticket, code).await
+}
+pub async fn check_extension_session(handle: String, ticket: String) -> Result<(), BridgeError> {
+    ext::pairing::check(handle, ticket).await
+}
+/// A false result means local access ended without confirmed peer revocation.
+pub async fn disconnect_extension_session(
+    handle: String,
+    ticket: String,
+) -> Result<bool, BridgeError> {
+    ext::pairing::disconnect(handle, ticket).await
 }

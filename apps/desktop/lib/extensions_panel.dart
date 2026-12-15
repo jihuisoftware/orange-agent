@@ -15,6 +15,9 @@ import 'src/rust/api/host.dart'
 String toolProblem(Object e) => switch (e) {
   BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
   BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
+  BridgeError(code: 'MCP_PAIRING') =>
+    '无法核对配对。请重新打开 Orange-Tools.command，使用新的一次性配对码。',
+  BridgeError(code: 'MCP_BUSY') => '另一个配对或工具调用正在进行，请先结束它。',
   BridgeError(code: 'MCP_OFFLINE') => '无法连接本机 MCP 服务，请检查端口与运行状态。',
   BridgeError(code: 'MCP_VERSION') => '服务端不支持所需的协议版本或工具发现。',
   BridgeError(code: 'MCP_SCHEMA') => '工具规则无法在离线环境中安全校验。',
@@ -52,6 +55,10 @@ class ExtensionsPanel extends StatefulWidget {
 class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   late final api = widget.gateway;
   String get handle => api.handle;
+  final pairingCode = TextEditingController();
+  String? ticket;
+  int? securePort;
+  Timer? checkTimer;
   final port = TextEditingController(text: '43148');
   final arguments = TextEditingController(text: '{}');
   final prompt = TextEditingController();
@@ -112,6 +119,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     final id = review?.id ?? answer?.id;
     if (id != null) unawaited(discard(id));
     if (request != null) unawaited(stop(request!));
+    pairingCode.clear();
     content.clear();
     prompt.clear();
     arguments.text = '{}';
@@ -137,6 +145,8 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     clear();
+    forgetPairing();
+    pairingCode.dispose();
     arguments.dispose();
     content.dispose();
     prompt.dispose();
@@ -151,6 +161,9 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
         clear();
         installed = [];
         discovered = [];
+        if (securePort == null || state != AppLifecycleState.inactive) {
+          forgetPairing();
+        }
       });
     } else {
       unawaited(refresh());
@@ -194,6 +207,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
 
   Future<void> refresh([String? message]) async {
     setState(() {
+      if (securePort == null) forgetPairing();
       clear();
       installed = [];
       discovered = [];
@@ -208,6 +222,104 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
       }
     });
     scrollTop();
+  }
+
+  Future<bool> release(String id) async {
+    try {
+      return await disconnectExtensionSession(handle: handle, ticket: id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void forgetPairing() {
+    checkTimer?.cancel();
+    final id = ticket;
+    ticket = null;
+    securePort = null;
+    if (id != null) unawaited(release(id));
+  }
+
+  void watchPairing(String id) {
+    checkTimer?.cancel();
+    checkTimer = Timer(const Duration(seconds: 5), () async {
+      if (!mounted || ticket != id) return;
+      try {
+        await checkExtensionSession(handle: handle, ticket: id);
+        if (mounted && ticket == id) watchPairing(id);
+      } catch (_) {
+        if (!mounted || ticket != id) return;
+        forgetPairing();
+        await refresh('本机工具连接已失效，内容已收起。请重新配对。已发出的调用不会重发。');
+      }
+    });
+  }
+
+  Future<void> disconnect() async {
+    final id = ticket;
+    if (id == null) return;
+    checkTimer?.cancel();
+    setState(() {
+      clear();
+      ticket = null;
+      securePort = null;
+      discovered = [];
+      busy = true;
+    });
+    final n = epoch;
+    final ok = await release(id);
+    if (live(n)) {
+      await refresh(
+        ok ? '已断开配对，服务确认撤销。已发出的操作无法收回。' : '已清空本机视图，服务端撤销未确认。请关闭对应的工具进程。',
+      );
+    }
+  }
+
+  Future<void> pair() async {
+    if (busy || ticket != null) return;
+    final code = pairingCode.text.trim();
+    setState(() {
+      clear();
+      discovered = [];
+    });
+    if (!code.startsWith('ot2.')) {
+      setState(() => note = '请粘贴 Orange Tools 终端窗口中的完整配对码。');
+      return;
+    }
+    await perform((n) async {
+      final id = await beginExtensionPairing(handle: handle);
+      if (!live(n)) {
+        await release(id);
+        return;
+      }
+      ticket = id;
+      try {
+        final number = await connectExtensionSession(
+          handle: handle,
+          ticket: id,
+          code: code,
+        );
+        if (!live(n) || ticket != id) {
+          await release(id);
+          return;
+        }
+        setState(() {
+          securePort = number;
+          port.text = number.toString();
+        });
+        watchPairing(id);
+        final items = await discoverExtensions(handle: handle, port: number);
+        if (live(n) && ticket == id) {
+          setState(() {
+            discovered = items;
+            note = '已核对证书，发现 ${items.length} 个工具。每次调用都需要你的批准。';
+          });
+        }
+      } catch (_) {
+        if (ticket == id) forgetPairing();
+        rethrow;
+      }
+    });
   }
 
   Future<void> discover() async {
@@ -655,6 +767,23 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                   ),
               ],
             ),
+            if (securePort != null)
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 10,
+                children: [
+                  const Icon(Icons.lock_outline, size: 18),
+                  Text(
+                    'Orange Tools 已配对 · 本机 $securePort',
+                    key: const ValueKey('paired-status'),
+                  ),
+                  TextButton(
+                    onPressed: disconnect,
+                    key: const ValueKey('paired-end'),
+                    child: const Text('断开配对'),
+                  ),
+                ],
+              ),
             if (busy) const LinearProgressIndicator(),
             if (note != null)
               Padding(
@@ -679,9 +808,48 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   }
 
   Iterable<Widget> catalog() sync* {
-    yield const Text(
-      '只连接你指定的本机 MCP 服务。请先确认服务可信且免费。端口和描述摘要不能证明程序身份，服务本身可能存储数据或访问网络。',
-    );
+    if (securePort == null) {
+      yield Text(
+        '配对 Orange Tools',
+        style: Theme.of(context).textTheme.titleMedium,
+      );
+      yield const Text(
+        '打开随包的 Orange-Tools.command，复制终端中以 ot2. 开头的整行。配对码限用一次，3 分钟内有效。',
+      );
+      yield const SizedBox(height: 10);
+      yield TextField(
+        key: const ValueKey('mcp-pair-code'),
+        controller: pairingCode,
+        enabled: !busy,
+        obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        inputFormatters: [LengthLimitingTextInputFormatter(128)],
+        decoration: const InputDecoration(
+          labelText: '一次性配对码',
+          prefixIcon: Icon(Icons.key),
+          border: OutlineInputBorder(),
+        ),
+        onSubmitted: (_) => pair(),
+      );
+      yield const SizedBox(height: 8);
+      yield Wrap(
+        spacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          FilledButton.icon(
+            key: const ValueKey('mcp-pair'),
+            onPressed: busy ? null : pair,
+            icon: const Icon(Icons.link),
+            label: const Text('配对并读取工具'),
+          ),
+          const Text('仅本次会话 · 最多 15 分钟'),
+        ],
+      );
+      yield const Divider(height: 28);
+    }
+
     yield const SizedBox(height: 12);
     yield Text(
       '已安装 · ${installed.length}/32',
@@ -709,7 +877,11 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     }
     yield const Divider(height: 30);
     yield Text('发现本机工具', style: Theme.of(context).textTheme.titleMedium);
-    yield const Text('按 2025-11-25 协议读取 /mcp 工具目录，不发送聊天、文件或账户凭据。');
+    yield Text(
+      securePort == null
+          ? '普通本机 MCP 服务使用 HTTP，端口和描述无法验证身份。仅连接你信任的免费服务。随包工具请在上方配对。'
+          : '指定已配对端口会使用 HTTPS。其他端口使用普通 HTTP，不附带配对凭据。',
+    );
     yield const SizedBox(height: 10);
     yield Wrap(
       spacing: 12,
@@ -829,6 +1001,10 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
           child: const Text('停用并撤销批准'),
         ),
       );
+      if (t.server == 'orange-tools-paired' && t.port != securePort) {
+        yield const Text('请返回工具列表，重新配对此端口的 Orange Tools。');
+        return;
+      }
       if (answer case final r?) {
         yield* showAnswer(r);
       } else if (review case final r?) {

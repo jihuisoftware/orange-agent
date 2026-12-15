@@ -9,9 +9,27 @@ import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/extensions_panel.dart';
 import 'package:orange_desktop/src/rust/api/extensions.dart';
 
-void registerExtensionsUi(ChatGateway Function() api, int port) {
+String terminalCode(String root, String name) {
+  final channel = File('$root/$name').openSync();
+  try {
+    final data = Uint8List(128);
+    final size = channel.readIntoSync(data);
+    if (size < 80) throw StateError('No terminal pairing');
+    return String.fromCharCodes(data, 0, size);
+  } finally {
+    channel.closeSync();
+  }
+}
+
+void registerExtensionsUi(
+  ChatGateway Function() api,
+  int port, {
+  String? pairingRoot,
+}) {
+  final paired = pairingRoot != null;
+  final mode = paired ? 'paired' : 'local';
   testWidgets(
-    'local CSV through a disabled plugin, review, result and revocation',
+    '$mode CSV through a disabled plugin, review, result and revocation',
     (t) async {
       final gateway = api();
       t.view.devicePixelRatio = 1;
@@ -88,8 +106,19 @@ void registerExtensionsUi(ChatGateway Function() api, int port) {
             field('mcp-port').evaluate().isNotEmpty &&
             find.byType(LinearProgressIndicator).evaluate().isEmpty,
       );
-      await t.enterText(field('mcp-port'), port.toString());
-      await tap(find.text('读取工具目录'));
+      if (paired) {
+        await t.enterText(
+          field('mcp-pair-code'),
+          terminalCode(pairingRoot, 'pair-ui'),
+        );
+        await tap(field('mcp-pair'));
+        await wait(() => field('paired-status').evaluate().isNotEmpty);
+        expect(field('mcp-pair-code'), findsNothing);
+        expect(find.textContaining('已配对 · 本机 $port'), findsOneWidget);
+      } else {
+        await t.enterText(field('mcp-port'), port.toString());
+        await tap(find.text('读取工具目录'));
+      }
       await tap(field('inspect-csv_profile'));
       await tap(find.text('确认安装此工具'));
       await tap(plugin);
@@ -131,7 +160,7 @@ void registerExtensionsUi(ChatGateway Function() api, int port) {
         await t.runAsync(() async {
           final image = await surface.toImage(pixelRatio: 1);
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          await File('$preview/extensions.png')
+          await File(paired ? '$preview/paired.png' : '$preview/extensions.png')
               .writeAsBytes(bytes!.buffer.asUint8List());
           image.dispose();
         });
@@ -153,6 +182,18 @@ void registerExtensionsUi(ChatGateway Function() api, int port) {
       await tap(find.text('确认卸载并清除本机记录'));
       await wait(() => find.text('已安装 · 0/32').evaluate().isNotEmpty);
       expect(await installed(), isEmpty);
+      if (paired) {
+        await tap(field('paired-end'));
+        await wait(() => find.textContaining('服务确认撤销').evaluate().isNotEmpty);
+        expect(field('paired-status'), findsNothing);
+        expect(
+          t.widget<TextField>(field('mcp-pair-code')).controller!.text,
+          isEmpty,
+        );
+        debugPrint(
+          'MCP_PAIRED_UI csvRows=2 approved=true skill=true revoked=true',
+        );
+      }
       await t.pumpWidget(const SizedBox());
       debugPrint(
         'MCP_UI installOff=true abandonedCalls=0 csvRows=2 summary=true removed=true',

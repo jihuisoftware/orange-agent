@@ -531,6 +531,10 @@
         "ExtensionEvent"
       ],
       "functions": [
+        "beginExtensionPairing",
+        "connectExtensionSession",
+        "checkExtensionSession",
+        "disconnectExtensionSession",
         "discoverExtensions",
         "installExtension",
         "listExtensions",

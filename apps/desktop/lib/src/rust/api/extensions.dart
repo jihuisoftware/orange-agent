@@ -118,6 +118,39 @@ Future<String> summarizeExtensionOutput({
   modelId: modelId,
 );
 
+/// Ticket scopes concurrent pairing and cancellation. No session bearer leaves Rust.
+Future<String> beginExtensionPairing({required String handle}) => RustLib
+    .instance
+    .api
+    .crateApiExtensionsBeginExtensionPairing(handle: handle);
+
+Future<int> connectExtensionSession({
+  required String handle,
+  required String ticket,
+  required String code,
+}) => RustLib.instance.api.crateApiExtensionsConnectExtensionSession(
+  handle: handle,
+  ticket: ticket,
+  code: code,
+);
+
+Future<void> checkExtensionSession({
+  required String handle,
+  required String ticket,
+}) => RustLib.instance.api.crateApiExtensionsCheckExtensionSession(
+  handle: handle,
+  ticket: ticket,
+);
+
+/// A false result means local access ended without confirmed peer revocation.
+Future<bool> disconnectExtensionSession({
+  required String handle,
+  required String ticket,
+}) => RustLib.instance.api.crateApiExtensionsDisconnectExtensionSession(
+  handle: handle,
+  ticket: ticket,
+);
+
 class ExtensionAnswer {
   final String id;
   final String pin;

@@ -1,8 +1,19 @@
 #!/usr/bin/env python3
-"""Stateless loopback MCP companion. All tools operate exclusively on submitted data."""
+"""Session-paired loopback MCP companion. All tools operate exclusively on submitted data."""
 import argparse
 import base64
 import csv
+import hashlib
+import hmac
+import os
+from pathlib import Path
+import secrets
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 import io
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -217,16 +228,24 @@ class Handler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
+    def identity(self):
+        return dict(name='orange-tools',version='1.0.0')
+
     def do_POST(self):
         if self.path!='/mcp' or self.headers.get_all('Host')!=[f'127.0.0.1:{self.server.server_port}'] or self.headers.get('Origin') is not None:
             self.finish_response(403)
+            return
+        if self.headers.get_all('Content-Type')!=['application/json'] and getattr(self.server,'grant',None):
+            self.finish_response(400)
             return
         try:
             check(self.headers.get_content_type()=='application/json' and 'Transfer-Encoding' not in self.headers)
             check(len(self.headers.get_all('Content-Length',[]))==1)
             n=int(self.headers['Content-Length'])
             check(0<n<=MAX_BODY)
-            req=json.loads(self.rfile.read(n))
+            raw=self.rfile.read(n)
+            check(len(raw)==n)
+            req=json.loads(raw)
             check(req['jsonrpc']=='2.0' and isinstance(req.get('params',{}),dict))
             method=req['method']
             if method!='initialize':
@@ -239,11 +258,13 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError,TypeError,ValueError,RecursionError):
             self.finish_response(400)
             return
+        if getattr(self.server,'grant',None) and not self.server.grant.active():
+            return self.finish_response(401)
         data=req.get('params',{})
         reply=dict(jsonrpc='2.0',id=rid)
         if method=='initialize':
             reply['result']=dict(protocolVersion=VERSION,capabilities={'tools':{'listChanged':False}},
-                                 serverInfo=dict(name='orange-tools',version='1.0.0'))
+                                 serverInfo=self.identity())
         elif method=='tools/list' and data.get('cursor') in (None,'media'):
             reply['result']=dict(tools=TOOLS[4:]) if data.get('cursor') else dict(tools=TOOLS[:4],nextCursor='media')
         elif method=='tools/call':
@@ -267,16 +288,150 @@ class Server(HTTPServer):
         pass
 
 
-if __name__=='__main__':
+
+class Session:
+    """Single-use pairing and one non-renewable, memory-only session."""
+    def __init__(self):
+        self.secret=secrets.token_urlsafe(24)
+        self.token=None
+        self.deadline=time.monotonic()+180
+
+    def active(self):
+        return time.monotonic()<self.deadline
+
+    def authorized(self,headers,pair=False):
+        key=self.secret if pair else self.token
+        return (self.active() and key is not None and len(headers)==1 and headers[0].isascii()
+                and hmac.compare_digest(headers[0],'Bearer '+key))
+
+    def redeem(self):
+        self.secret=None
+        self.token=secrets.token_urlsafe(32)
+        self.deadline=time.monotonic()+900
+        return self.token
+
+    def revoke(self):
+        self.deadline=0
+        self.token=self.secret=None
+
+
+class PrivateHandler(Handler):
+    def identity(self):
+        return dict(name='orange-tools-paired',version='2.0.0')
+
+    def do_POST(self):
+        grant=self.server.grant
+        if (self.headers.get_all('Host')!=[f'127.0.0.1:{self.server.server_port}']
+                or 'Origin' in self.headers or 'Transfer-Encoding' in self.headers):
+            return self.finish_response(403)
+        if not grant.authorized(self.headers.get_all('Authorization',[]),self.path=='/pair'):
+            return self.finish_response(401)
+        if self.path in ('/pair','/revoke','/check'):
+            if self.headers.get_all('Content-Length')!=['0']:
+                return self.finish_response(400)
+            if self.path=='/check':return self.finish_response(204)
+            if self.path=='/revoke':
+                grant.revoke()
+                return self.finish_response(204)
+            return self.finish_response(200,dict(token=grant.redeem()))
+        super().do_POST()
+
+
+class CertificateHandler(BaseHTTPRequestHandler):
+    # No session material on this listener. The client pins the SHA-256
+    # from the terminal before using the certificate for any TLS request.
+    def log_message(self,*_):pass
+
+    def do_GET(self):
+        if (self.path!='/certificate' or 'Authorization' in self.headers or 'Origin' in self.headers or
+                self.headers.get_all('Host')!=[f'127.0.0.1:{self.server.server_port}']):
+            self.send_error(403)
+            return
+        self.send_response(200)
+        self.send_header('Content-Type','application/pkix-cert')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Content-Length',str(len(self.server.der)))
+        self.end_headers()
+        self.wfile.write(self.server.der)
+
+
+class LocalServer(Server):
+    def get_request(self):
+        conn,addr=super().get_request()
+        conn.settimeout(3)
+        try:
+            if hasattr(self,'context'):
+                conn=self.context.wrap_socket(conn,server_side=True)
+            return conn,addr
+        except OSError:
+            conn.close()
+            raise
+
+
+def certificate():
+    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version=ssl.TLSVersion.TLSv1_2
+    with tempfile.TemporaryDirectory(prefix='oa-local-cert-') as root:
+        cert,key,config=(Path(root)/name for name in ('leaf.pem','key.pem','request.cnf'))
+        config.write_text("""[req]
+distinguished_name=subject
+prompt=no
+x509_extensions=extensions
+[subject]
+CN=Orange Tools
+[extensions]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=IP:127.0.0.1
+""")
+        subprocess.run(['/usr/bin/openssl','req','-config',config,'-x509','-newkey','rsa:2048','-nodes',
+                        '-days','1','-sha256','-out',cert,'-keyout',key],check=True,timeout=15,
+                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin'})
+        ctx.load_cert_chain(cert,key)
+        return ctx,ssl.PEM_cert_to_DER_cert(cert.read_text())
+
+
+def serve_paired(port,show):
+    ctx,der=certificate()
+    grant=Session()
+    with LocalServer(('127.0.0.1',port),PrivateHandler) as service, LocalServer(('127.0.0.1',0),CertificateHandler) as public:
+        service.context,service.grant,service.timeout=ctx,grant,.4
+        public.der=der
+        digest=base64.urlsafe_b64encode(hashlib.sha256(der).digest()).decode().rstrip('=')
+        task=threading.Thread(target=public.serve_forever,kwargs={'poll_interval':.15},daemon=True)
+        task.start()
+        try:
+            show(f'ot2.{service.server_port}.{public.server_port}.{digest}.{grant.secret}')
+            while grant.active():
+                service.handle_request()
+        finally:
+            grant.revoke()
+            public.shutdown()
+            task.join(4)
+
+
+def main():
+    os.umask(0o077)
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=0)
     opts=parser.parse_args()
     if opts.port!=0 and not 1024<=opts.port<=65535:
         parser.error('expected 0 or 1024..65535')
-    with Server(('127.0.0.1',opts.port),Handler) as server:
-        print(f'Orange Tools · 127.0.0.1:{server.server_port}/mcp',flush=True)
-        print('只接收本机请求。关闭时按 Ctrl+C。',flush=True)
-        try:
-            server.serve_forever()
-        except KeyboardInterrupt:
-            pass
+    if not sys.stdout.isatty():
+        parser.error('请从本机终端运行。配对码不能重定向到文件。')
+    def display(code):
+        print('Orange Tools · 在桌面“工具与扩展”中粘贴下面的一次性配对码。')
+        print('3 分钟内有效。请勿分享。配对后最多使用 15 分钟。按 Ctrl+C 可停止。')
+        print(code,flush=True)
+    try:
+        serve_paired(opts.port,display)
+    except KeyboardInterrupt:
+        pass
+    except (OSError,subprocess.SubprocessError):
+        sys.exit('无法启动本机工具。请检查端口是否已占用及系统 OpenSSL。')
+    print('本次连接已关闭。再次使用请重新打开 Orange-Tools.command。')
+
+
+if __name__=='__main__':
+    main()

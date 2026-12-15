@@ -292,4 +292,85 @@ void registerExtensions(String stage, String root, ChatGateway Function() api) {
     },
   );
   registerExtensionsUi(api, ports['tool'] as int);
+  registerExtensionsUi(api, ports['pair-ui'] as int, pairingRoot: root);
+  test('a private session never becomes an anonymous tool', () async {
+    final port = ports['pair-api'] as int;
+    final code = terminalCode(root, 'pair-api');
+    Future<int> pair(String id, String body) =>
+        connectExtensionSession(handle: handle(), ticket: id, code: body);
+    String altered(int part) {
+      final pieces = code.split('.');
+      pieces[part] =
+          (pieces[part][0] == 'A' ? 'B' : 'A') + pieces[part].substring(1);
+      return pieces.join('.');
+    }
+
+    final old = await beginExtensionPairing(handle: handle());
+    final id = await beginExtensionPairing(handle: handle());
+    await expectLater(pair(old, code), refused('MCP_PAIRING'));
+    await expectLater(pair(id, altered(3)), refused('MCP_PAIRING'));
+    await expectLater(pair(id, altered(4)), refused('MCP_PAIRING'));
+    expect(await pair(id, code), port);
+    await expectLater(pair(id, code), refused('MCP_PAIRING'));
+    await expectLater(
+      disconnectExtensionSession(handle: handle(), ticket: old),
+      refused('MCP_CHANGED'),
+    );
+    await checkExtensionSession(handle: handle(), ticket: id);
+    final tools = await discoverExtensions(handle: handle(), port: port);
+    expect(tools, hasLength(6));
+    final p = await enable(tools.firstWhere((t) => t.name == 'text_metrics'));
+    final review1 = await review(p, {'text': 'paired-only-marker'});
+    final answer = await send(review1);
+    expect(jsonDecode(answer.structured!)['bytes'], 18);
+    await expectLater(send(review1), refused('MCP_CHANGED'));
+    File('$root/mode').writeAsStringSync('normal');
+    await discoverExtensions(handle: handle(), port: ports['fault']);
+    final earlier = await review(p, {'text': 'must not send to new process'});
+    File('$root/restart-tools').createSync();
+    final end = DateTime.now().add(const Duration(seconds: 18));
+    while (!File('$root/new-terminal').existsSync()) {
+      if (DateTime.now().isAfter(end)) fail('replacement unavailable');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    }
+    await expectLater(send(earlier), refused('MCP_OFFLINE'));
+    await expectLater(
+      checkExtensionSession(handle: handle(), ticket: id),
+      refused('MCP_PAIRING'),
+    );
+    await expectLater(
+      review(p, {'text': 'must not send'}),
+      refused('MCP_PAIRING'),
+    );
+    expect(await events(p), hasLength(1));
+    final replacement = await beginExtensionPairing(handle: handle());
+    expect(await pair(replacement, terminalCode(root, 'pair-again')), port);
+    await expectLater(send(earlier), refused('MCP_CHANGED'));
+    await expectLater(
+      disconnectExtensionSession(handle: handle(), ticket: id),
+      refused('MCP_CHANGED'),
+    );
+    await checkExtensionSession(handle: handle(), ticket: replacement);
+    final updated = await send(await review(p, {'text': '橙'}));
+    expect(jsonDecode(updated.structured!)['bytes'], 3);
+    debugPrint(
+      'MCP_REBIND samePort=true oldCertDenied=true oldApprovalDenied=true freshApproval=true',
+    );
+    final pending = await review(p, {'text': 'must not send'});
+    expect(
+      await disconnectExtensionSession(handle: handle(), ticket: replacement),
+      isTrue,
+    );
+    await expectLater(send(pending), refused('MCP_CHANGED'));
+    await expectLater(
+      review(p, {'text': 'must not send'}),
+      refused('MCP_PAIRING'),
+    );
+    expect(await events(p), hasLength(2));
+    await change(p, 'disable');
+    await change((await plugins()).single, 'remove');
+    debugPrint(
+      'MCP_PAIR verified=true wrongCodeDenied=true wrongPinDenied=true isolated=true staleDenied=true calls=2',
+    );
+  });
 }

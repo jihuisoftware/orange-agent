@@ -141,7 +141,72 @@ def fixtures(root,python):
     with ExitStack() as stack:
         ports=dict(tool=stack.enter_context(serve(companion['Handler'])),fault=stack.enter_context(serve(Faults)))
         verify_companion(ports['tool'])
+        for name in ('pair-ui','pair-api'):
+            ports[name]=stack.enter_context(paired_terminal(root,name))
         if python:
             ports['sdk']=stack.enter_context(sdk(root,python))
         (root/'mcp.json').write_text(json.dumps(ports))
         yield
+
+
+@contextmanager
+def paired_terminal(root,name,port=0):
+    """Run the actual CLI in a private PTY. Pass the one-time code via a FIFO only."""
+    import pty
+    import select
+    import sys
+    from pathlib import Path
+    entry=Path(os.environ.get('ORANGE_TOOLS_TEST_SCRIPT',Path(__file__).with_name('orange-tools.py')))
+    if entry.read_bytes()!=Path(__file__).with_name('orange-tools.py').read_bytes():
+        raise ValueError('Packaged companion differs from current source')
+    fifo=root/name
+    os.mkfifo(fifo,mode=0o600)
+    master,slave=pty.openpty()
+    with os.fdopen(master,'rb',buffering=0) as terminal,os.fdopen(slave,'wb',buffering=0) as output, \
+         os.fdopen(os.open(fifo,os.O_RDWR|os.O_NONBLOCK),'wb',buffering=0) as channel, \
+         subprocess.Popen([sys.executable,'-I',str(entry),'--port',str(port)],stdin=subprocess.DEVNULL,stdout=output,
+                          stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin'},cwd=root) as proc:
+        try:
+            data=b''
+            while b'ot2.' not in data or not data.endswith(b'\n'):
+                if proc.poll() is not None or len(data)>2048 or not select.select([terminal],[],[],12)[0]:
+                    raise RuntimeError('No pairing prompt')
+                data+=terminal.read(512)
+            code,=[row for row in data.splitlines() if row.startswith(b'ot2.')]
+            assert 80<=len(code)<=128 and channel.write(code)==len(code)
+            current=int(code.split(b'.')[1])
+            if name=='pair-api':
+                import signal
+                from concurrent.futures import ThreadPoolExecutor
+                finished=threading.Event()
+                def rotate():
+                    while not finished.wait(.04):
+                        if not (root/'restart-tools').exists():continue
+                        proc.send_signal(signal.SIGINT)
+                        assert proc.wait(timeout=6)==0
+                        with paired_terminal(root,'pair-again',current) as bound:
+                            assert bound==current
+                            (root/'new-terminal').touch()
+                            assert finished.wait(30)
+                        return
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    second=pool.submit(rotate)
+                    try:yield current
+                    finally:finished.set()
+                    second.result(timeout=16)
+            else:
+                yield current
+            assert proc.wait(timeout=8)==0
+            dbs=0
+            for item in (root/'client').rglob('*'):
+                if item.is_file() and not item.is_symlink():
+                    content=item.read_bytes()
+                    assert code not in content and code.split(b'.')[-1] not in content and b'paired-only-marker' not in content
+                    dbs+=int('.sqlite' in item.name)
+            assert dbs>0
+            print('MCP_PRIVATE',name,'closed=true persistedMarkers=0 databases='+str(dbs))
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=8)
+            fifo.unlink()
