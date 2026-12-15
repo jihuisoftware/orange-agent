@@ -259,3 +259,58 @@ pub async fn delete_virtual_project(
 ) -> Result<VirtualProject, BridgeError> {
     node::project::act(handle, id, None, node::project::Action::Delete(peer)).await
 }
+
+#[derive(Clone, Debug)]
+pub struct PoolMember {
+    pub device: OwnedDevice,
+    pub included: bool,
+    pub label: String,
+    pub revision: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct PoolObservation {
+    pub peer: String,
+    pub revision: String,
+    pub state: String,
+    pub latency_ms: u32,
+    pub observation: String,
+    pub expires_unix: Option<String>,
+}
+pub async fn owned_pool_members(handle: String) -> Result<Vec<PoolMember>, BridgeError> {
+    node::pool::members(handle).await
+}
+pub async fn configure_pool_member(
+    handle: String,
+    peer: String,
+    revision: String,
+    included: bool,
+    label: String,
+) -> Result<(), BridgeError> {
+    node::pool::configure(handle, peer, revision, included, label).await
+}
+pub async fn probe_owned_pool(handle: String) -> Result<Vec<PoolObservation>, BridgeError> {
+    node::pool::probe(handle).await
+}
+pub async fn review_pool_task(
+    handle: String,
+    peer: String,
+    observation: String,
+    text: String,
+    output_limit: u32,
+) -> Result<OwnedReview, BridgeError> {
+    node::pool::review(handle, peer, observation, text, output_limit).await
+}
+pub async fn confirm_pool_task(
+    handle: String,
+    review_id: String,
+    digest: String,
+) -> Result<OwnedTask, BridgeError> {
+    node::pool::confirm(handle, review_id, digest).await
+}
+pub async fn discard_pool_task(handle: String, review_id: String) -> Result<(), BridgeError> {
+    node::pool::discard(handle, review_id).await
+}
+pub async fn list_pool_tasks(handle: String) -> Result<Vec<OwnedTask>, BridgeError> {
+    node::pool::history(handle).await
+}

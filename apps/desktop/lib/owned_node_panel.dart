@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'owned_task_watch.dart';
+import 'owned_pool.dart';
 import 'owned_run_dialog.dart';
 import 'virtual_project_dialog.dart';
 import 'src/rust/api/host.dart' show BridgeError, WorkspaceView;
@@ -405,6 +406,24 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               label: const Text('自有设备推理'),
             ),
             if (expanded) ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  onPressed: locked
+                      ? null
+                      : () => run((ticket) async {
+                          await showDialog<void>(
+                            context: context,
+                            builder: (_) => OwnedPool(handle: handle),
+                          );
+                          if (live(ticket)) {
+                            await load(ticket, selected?.peer);
+                          }
+                        }),
+                  icon: const Icon(Icons.hub_outlined),
+                  label: const Text('我的算力池'),
+                ),
+              ),
               const Text('默认在本机工作。此处可单独把一条文本发到自己的设备，使用通用 0.5B 模型。无积分或交易。'),
               const SizedBox(height: 12),
               if (r == null) ...[

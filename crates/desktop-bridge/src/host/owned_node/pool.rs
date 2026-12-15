@@ -1,0 +1,380 @@
+//! Explicit owner-selected private nodes only. No automatic redirection,
+//! retry or transfer of a prompt during capacity discovery.
+use super::pool_wire::{Availability, Capacity, Dispatch, POOL_TTL, Ticket};
+use super::*;
+use crate::api::owned_node::{PoolMember, PoolObservation};
+use rusqlite::TransactionBehavior;
+use std::collections::HashMap;
+
+const MAX_MEMBERS: usize = 8;
+fn stale() -> BridgeError {
+    failure("POOL_CHANGED")
+}
+fn uid() -> String {
+    Uuid::new_v4().to_string()
+}
+
+struct Ready {
+    observation: PoolObservation,
+    device: OwnedDevice,
+    ticket: Ticket,
+    seen: Instant,
+}
+struct Review {
+    view: OwnedReview,
+    ready: Ready,
+    request: Dispatch,
+}
+#[derive(Default)]
+pub(crate) struct Registry {
+    generation: String,
+    offers: HashMap<String, Ready>,
+    pending: Option<Review>,
+    confirming: Option<String>,
+}
+impl Registry {
+    pub(super) fn reset(&mut self) {
+        self.generation = uid();
+        self.offers.clear();
+        self.pending = None;
+        self.confirming = None;
+    }
+}
+fn inventory(c: &Connection) -> Result<Vec<PoolMember>> {
+    let mut q = c
+        .prepare(
+            "SELECT p.peer,p.device,p.endpoint,p.state,p.backend,
+       coalesce(m.enabled,0),coalesce(m.label,''),coalesce(m.revision,'')
+       FROM owned_peers p LEFT JOIN owned_pool_members m ON m.peer=p.peer
+       WHERE p.state='ready' ORDER BY coalesce(m.enabled,0) DESC,p.rowid DESC",
+        )
+        .map_err(storage)?;
+    q.query_map([], |r| {
+        Ok(PoolMember {
+            device: public(r)?,
+            included: r.get(5)?,
+            label: r.get(6)?,
+            revision: r.get(7)?,
+        })
+    })
+    .map_err(storage)?
+    .collect::<rusqlite::Result<_>>()
+    .map_err(storage)
+}
+pub(crate) async fn members(handle: String) -> Result<Vec<PoolMember>> {
+    local(&handle, |h| inventory(&db(h)?)).await
+}
+fn edit(c: &mut Connection, peer: &str, revision: &str, included: bool, label: &str) -> Result<()> {
+    let label = label.trim();
+    if label.chars().count() > 36
+        || label
+            .chars()
+            .any(|v| v.is_control() || matches!(v,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    {
+        return Err(invalid());
+    }
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let rows = inventory(&tx)?;
+    let m = rows
+        .iter()
+        .find(|m| m.device.peer == peer && m.revision == revision)
+        .ok_or_else(stale)?;
+    if included && !m.included && rows.iter().filter(|m| m.included).count() >= MAX_MEMBERS {
+        return Err(failure("POOL_LIMIT"));
+    }
+    tx.execute("INSERT INTO owned_pool_members(peer,revision,enabled,label) VALUES(?,?,?,?)
+      ON CONFLICT(peer) DO UPDATE SET revision=excluded.revision,enabled=excluded.enabled,label=excluded.label",
+      params![peer,uid(),included,label]).map_err(storage)?;
+    tx.commit().map_err(storage)
+}
+pub(crate) async fn configure(
+    handle: String,
+    peer: String,
+    revision: String,
+    included: bool,
+    label: String,
+) -> Result<()> {
+    local(&handle, move |h| {
+        edit(&mut db(h)?, &peer, &revision, included, &label)?;
+        h.device_pool.reset();
+        Ok(())
+    })
+    .await
+}
+
+fn matching(c: &Connection, d: &OwnedDevice, rev: &str) -> Result<Access> {
+    let a = access(c, &d.peer)?;
+    if a.view.state!="ready" || a.view.device!=d.device || a.view.backend!=d.backend || a.view.endpoint!=d.endpoint ||
+      !c.query_row("SELECT EXISTS(SELECT 1 FROM owned_pool_members WHERE peer=? AND revision=? AND enabled=1)",
+         params![d.peer,rev],|r|r.get::<_,bool>(0)).map_err(storage)?{return Err(stale());}
+    Ok(a)
+}
+async fn capacity(a: &Access) -> Result<Capacity> {
+    let req = transport(&a.view.endpoint, &a.cert, &a.view.device)?
+        .get(format!("{}/v4/pool", a.view.endpoint))
+        .bearer_auth(&a.key)
+        .timeout(Duration::from_secs(5));
+    let v: Capacity = response(req).await?;
+    a.verify(&v.device)?;
+    if !v.valid(now()?) {
+        return Err(stale());
+    }
+    Ok(v)
+}
+fn label(v: &Result<Capacity>) -> &'static str {
+    match v {
+        Ok(r) => match r.state {
+            Availability::Idle => "idle",
+            Availability::Busy => "busy",
+            Availability::Scheduled => "scheduled",
+            Availability::Paused => "paused",
+            Availability::Quarantined => "quarantined",
+            Availability::Closing => "closing",
+        },
+        Err(e) => match e.code.as_str() {
+            "OWNED_NOT_FOUND" => "unsupported",
+            "OWNED_DENIED" => "denied",
+            "OWNED_UNCONFIRMED" => "unreachable",
+            _ => "invalid",
+        },
+    }
+}
+pub(crate) async fn probe(handle: String) -> Result<Vec<PoolObservation>> {
+    let (generation, requests) = local(&handle, |h| {
+        h.device_pool.reset();
+        let c = db(h)?;
+        let mut requests = vec![];
+        for m in inventory(&c)?.into_iter().filter(|m| m.included) {
+            if requests.len() >= MAX_MEMBERS {
+                return Err(failure("POOL_LIMIT"));
+            }
+            requests.push((matching(&c, &m.device, &m.revision)?, m.revision));
+        }
+        Ok((h.device_pool.generation.clone(), requests))
+    })
+    .await?;
+    let mut queries = tokio::task::JoinSet::new();
+    for (a, revision) in requests {
+        queries.spawn(async move {
+            let seen = Instant::now();
+            let r = capacity(&a).await;
+            let ms = seen.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+            (a.view, revision, seen, ms, r)
+        });
+    }
+    let mut results = vec![];
+    while let Some(v) = queries.join_next().await {
+        let row = v.map_err(unknown)?;
+        if row.4.as_ref().is_err_and(|e| e.code == "OWNED_DENIED") {
+            clear_access(&handle, row.0.peer).await?;
+            return Err(failure("OWNED_DENIED"));
+        }
+        results.push(row);
+    }
+    local(&handle, move |h| {
+        if generation != h.device_pool.generation {
+            return Err(stale());
+        }
+        let c = db(h)?;
+        let mut out = vec![];
+        let mut offers = HashMap::new();
+        for (device, revision, seen, latency_ms, result) in results {
+            matching(&c, &device, &revision)?;
+            let state = label(&result);
+            let ticket = result.ok().and_then(|v| v.ticket);
+            let row = PoolObservation {
+                peer: device.peer.clone(),
+                revision,
+                state: state.into(),
+                latency_ms,
+                observation: uid(),
+                expires_unix: ticket.as_ref().map(|t| t.expires.to_string()),
+            };
+            if let Some(ticket) = ticket {
+                offers.insert(
+                    device.peer.clone(),
+                    Ready {
+                        observation: row.clone(),
+                        device,
+                        ticket,
+                        seen,
+                    },
+                );
+            }
+            out.push(row);
+        }
+        out.sort_by_key(|v| (v.state != "idle", v.latency_ms, v.peer.clone()));
+        h.device_pool.offers = offers;
+        Ok(out)
+    })
+    .await
+}
+fn current(ready: &Ready, c: &Connection) -> Result<Access> {
+    if ready.seen.elapsed() >= Duration::from_secs(POOL_TTL as u64)
+        || ready.ticket.expires <= now()?
+    {
+        return Err(stale());
+    }
+    matching(c, &ready.device, &ready.observation.revision)
+}
+pub(crate) async fn review(
+    handle: String,
+    peer: String,
+    observation: String,
+    text: String,
+    limit: u32,
+) -> Result<OwnedReview> {
+    super::super::gateway::budget(limit)?;
+    local(&handle, move |h| {
+        h.device_pool.pending = None;
+        h.device_pool.confirming = None;
+        let ready = h
+            .device_pool
+            .offers
+            .remove(&peer)
+            .filter(|r| r.observation.observation == observation)
+            .ok_or_else(stale)?;
+        current(&ready, &db(h)?)?;
+        let d = &ready.device;
+        let q = Question {
+            id: uid(),
+            device: d.device.clone(),
+            peer,
+            purpose: PURPOSE.into(),
+            backend: d.backend.clone(),
+            model_sha256: MODEL.into(),
+            text,
+            max_tokens: limit,
+            expires: ready.ticket.expires,
+        };
+        if !q.valid() {
+            return Err(invalid());
+        }
+        let view = OwnedReview {
+            review_id: q.id.clone(),
+            digest: Dispatch::proof(&ready.ticket, &q),
+            device: q.device.clone(),
+            peer: q.peer.clone(),
+            endpoint: d.endpoint.clone(),
+            backend: q.backend.clone(),
+            model_sha256: q.model_sha256.clone(),
+            expires_unix: q.expires.to_string(),
+            question: Some(q.text.clone()),
+            output_limit: Some(limit),
+        };
+        let request = Dispatch {
+            ticket: ready.ticket.clone(),
+            question: q,
+            approval: view.digest.clone(),
+        };
+        h.device_pool.pending = Some(Review {
+            view: view.clone(),
+            ready,
+            request,
+        });
+        Ok(view)
+    })
+    .await
+}
+pub(crate) async fn discard(handle: String, id: String) -> Result<()> {
+    local(&handle, move |h| {
+        let pool = &mut h.device_pool;
+        if pool
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.view.review_id == id)
+        {
+            pool.pending = None;
+        }
+        if pool.confirming.as_ref() == Some(&id) {
+            pool.confirming = None;
+        }
+        Ok(())
+    })
+    .await
+}
+fn record(c: &mut Connection, r: &Review) -> Result<Access> {
+    let tx = c
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let a = current(&r.ready, &tx)?;
+    let v = &r.view;
+    tx.execute(
+        "INSERT INTO owned_tasks(id,peer,approval,phase) VALUES(?,?,?,'unknown')",
+        params![v.review_id, v.peer, v.digest],
+    )
+    .map_err(storage)?;
+    tx.execute(
+        "INSERT INTO owned_pool_jobs(id,peer) VALUES(?,?)",
+        params![v.review_id, v.peer],
+    )
+    .map_err(storage)?;
+    tx.commit().map_err(storage)?;
+    Ok(a)
+}
+pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result<OwnedTask> {
+    let (r, a) = local(&handle, move |h| {
+        let p = &mut h.device_pool;
+        if p.pending.as_ref().is_none_or(|r| r.view.review_id != id) {
+            return Err(stale());
+        }
+        let r = p.pending.take().ok_or_else(stale)?;
+        if r.view.digest != proof || !r.request.valid() {
+            return Err(stale());
+        }
+        let a = current(&r.ready, &db(h)?)?;
+        h.device_pool.confirming = Some(id);
+        Ok((r, a))
+    })
+    .await?;
+    // Refresh only the chosen peer. A failed check or a different ticket
+    // cannot switch the destination or authorize an automatic second POST.
+    let fresh = match capacity(&a).await {
+        Ok(v) => v,
+        Err(e) if e.code == "OWNED_DENIED" => {
+            clear_access(&handle, a.view.peer).await?;
+            return Err(e);
+        }
+        Err(_) => return Err(failure("POOL_PREFLIGHT")),
+    };
+    if fresh.ticket.as_ref() != Some(&r.ready.ticket) {
+        return Err(stale());
+    }
+    let (a, r) = local(&handle, move |h| {
+        if h.device_pool.confirming.as_ref() != Some(&r.view.review_id) {
+            return Err(stale());
+        }
+        h.device_pool.confirming = None;
+        super::super::resources::admit(&h.root, 2 * 1024 * 1024)?;
+        let a = record(&mut db(h)?, &r)?;
+        Ok((a, r))
+    })
+    .await?;
+    let req = transport(&a.view.endpoint, &a.cert, &a.view.device)?
+        .post(format!("{}/v4/pool/tasks", a.view.endpoint))
+        .bearer_auth(&a.key)
+        .json(&r.request);
+    let receipt: Receipt = match response(req).await {
+        Ok(v) => v,
+        Err(e) if e.code == "OWNED_DENIED" => {
+            clear_access(&handle, a.view.peer).await?;
+            return Err(e);
+        }
+        Err(_) => return Err(unknown(())),
+    };
+    save_receipt(&handle, a.view, r.view.review_id, r.view.digest, 0, receipt).await
+}
+pub(crate) async fn history(handle: String) -> Result<Vec<OwnedTask>> {
+    local(&handle,|h|{
+        let c=db(h)?;
+        let mut stmt=c.prepare("SELECT t.id,t.peer,t.approval,t.phase FROM owned_tasks t
+          JOIN owned_pool_jobs j ON t.id=j.id AND t.peer=j.peer
+          JOIN owned_peers p ON t.peer=p.peer AND p.state='ready'
+          JOIN owned_pool_members m ON m.peer=t.peer AND m.enabled=1
+          ORDER BY t.phase IN ('unknown','running','cancelling','cancel_pending','delete_pending') DESC,t.rowid DESC LIMIT 100").map_err(storage)?;
+        stmt.query_map([],|r|Ok(OwnedTask{id:r.get(0)?,peer:r.get(1)?,approval:r.get(2)?,phase:r.get(3)?,result:None,expires_unix:None}))
+        .map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
+    }).await
+}

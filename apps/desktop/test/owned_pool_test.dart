@@ -1,0 +1,79 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/owned_pool.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart';
+
+void main() {
+  PoolMember member(
+    String peer, {
+    bool gpu = false,
+    bool included = true,
+    String state = 'ready',
+  }) => PoolMember(
+    device: OwnedDevice(
+      device: peer,
+      peer: peer,
+      state: state,
+      backend: gpu ? 'nvidia-llama.cpp' : 'cpu-llama.cpp',
+      endpoint: 'https://127.0.0.1:1234',
+    ),
+    revision: 'v1',
+    included: included,
+    label: peer,
+  );
+  PoolObservation check(
+    String peer,
+    int latency, {
+    String revision = 'v1',
+    int deadline = 101,
+    String state = 'idle',
+  }) => PoolObservation(
+    peer: peer,
+    revision: revision,
+    observation: 'opaque',
+    state: state,
+    latencyMs: latency,
+    expiresUnix: deadline.toString(),
+  );
+  test(
+    'preserves explicit preference but excludes stale or unavailable members',
+    () {
+      final members = [
+        member('gpu', gpu: true),
+        member('cpu'),
+        member('retired', state: 'revoking'),
+        member('excluded', included: false),
+        member('stale'),
+      ];
+      final checks = {
+        'cpu': check('cpu', 8),
+        'gpu': check('gpu', 11),
+        'retired': check('retired', 1),
+        'excluded': check('excluded', 0),
+        'stale': check('stale', 0, revision: 'previous'),
+      };
+      List<String> ranking(String preference) => rankPool(
+        members,
+        checks,
+        preference,
+        100,
+      ).map((m) => m.device.peer).toList();
+      expect(ranking(''), ['cpu', 'gpu']);
+      expect(ranking('nvidia-llama.cpp'), ['gpu', 'cpu']);
+      checks['gpu'] = check('gpu', 0, deadline: 100);
+      expect(ranking('nvidia-llama.cpp'), ['cpu']);
+      for (final status in [
+        'busy',
+        'paused',
+        'scheduled',
+        'unreachable',
+        'unsupported',
+        'quarantined',
+        'closing',
+        'other',
+      ]) {
+        checks['cpu'] = check('cpu', 1, state: status);
+        expect(ranking('cpu-llama.cpp'), isEmpty);
+      }
+    },
+  );
+}

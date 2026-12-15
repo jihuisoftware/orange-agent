@@ -43,3 +43,10 @@ for key,name,pin in [('snapshot','workspace_wire.rs','97b27e147e323dd6b3775febbc
             workspace['module_sha256' if key=='module' else 'sha256']!=pin):
         raise ValueError('Unreviewed workspace module or protocol')
 print('PASS pinned virtual workspace protocol and summary module',workspace['producer'])
+
+pool=json.loads((ROOT/'config/owned-pool.lock.json').read_bytes())
+expected={'producer': 'ded7623ef21a47bc44fc777d112c4d587ec80e2a', 'source': 'contracts/personal-node/pool_v4.rs', 'snapshot': 'crates/desktop-bridge/src/host/owned_node/pool_wire.rs', 'sha256': 'a4a27f603beadc84ca4e1bb868ca34540d75ff0e59b1aab240c488e23994c946'}
+wire=ROOT/expected['snapshot']
+if pool!=expected or wire.resolve()!=wire or hashlib.sha256(wire.read_bytes()).hexdigest()!=expected['sha256']:
+    raise ValueError('Unreviewed private pool protocol')
+print('PASS pinned personal pool admission and ticket contract', pool['producer'])

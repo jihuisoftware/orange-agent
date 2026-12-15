@@ -1,6 +1,8 @@
 //! Personal device only. Reviewing an offer or a prompt never opens a socket.
 //! Pairing payloads and questions live in memory only. Persist the local credential
 //! and operation identity before I/O so losing a reply never requires a new POST.
+pub(crate) mod pool;
+mod pool_wire;
 pub(crate) mod project;
 mod run_wire;
 pub(crate) mod schedule;
@@ -58,6 +60,9 @@ fn db(host: &Host) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS owned_tasks(
          id TEXT PRIMARY KEY,peer TEXT NOT NULL,approval TEXT NOT NULL,phase TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS owned_by_peer ON owned_tasks(peer);
+        CREATE TABLE IF NOT EXISTS owned_pool_members(
+          peer TEXT PRIMARY KEY,revision TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),label TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS owned_pool_jobs(id TEXT PRIMARY KEY,peer TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS owned_runs(
             id TEXT PRIMARY KEY,peer TEXT NOT NULL,fingerprint TEXT NOT NULL,state TEXT NOT NULL,
             completed INTEGER NOT NULL,total INTEGER NOT NULL,deadline INTEGER NOT NULL,
@@ -363,6 +368,7 @@ pub(crate) async fn check(handle: String, peer: String) -> Result<OwnedDevice> {
 pub(crate) async fn revoke(handle: String, peer: String) -> Result<()> {
     let id = peer.clone();
     let a = local(&handle, move |h| {
+        h.device_pool.reset();
         h.owned_review = None;
         h.owned_plan = None;
         h.virtual_review=None;
@@ -393,8 +399,14 @@ async fn clear_access(handle: &str, peer: String) -> Result<()> {
             [&peer],
         )
         .map_err(storage)?;
+        h.device_pool.reset();
+        h.owned_review = None;
         h.owned_plan = None;
         h.virtual_review = None;
+        tx.execute("DELETE FROM owned_pool_members WHERE peer=?", [&peer])
+            .map_err(storage)?;
+        tx.execute("DELETE FROM owned_pool_jobs WHERE peer=?", [&peer])
+            .map_err(storage)?;
         tx.execute("DELETE FROM virtual_projects WHERE peer=?", [&peer])
             .map_err(storage)?;
         tx.execute("DELETE FROM owned_runs WHERE peer=?", [&peer])
@@ -464,7 +476,14 @@ pub(crate) async fn task(
         Action::Cancel => a.request(Method::POST, &format!("{path}/cancel"))?,
         Action::Delete => a.request(Method::DELETE, &path)?,
     };
-    let receipt = response(request).await?;
+    let receipt = match response(request).await {
+        Ok(v) => v,
+        Err(e) if e.code == "OWNED_DENIED" => {
+            clear_access(&handle, a.view.peer).await?;
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
     save_receipt(&handle, a.view, id, proof, revision, receipt).await
 }
 async fn save_receipt(
@@ -491,8 +510,10 @@ async fn save_receipt(
         let phase=serde_json::to_value(r.phase).map_err(storage)?.as_str().ok_or_else(invalid)?.to_string();
         let db=db(h)?;
         let n=db.execute("UPDATE owned_tasks SET phase=?1,revision=revision+1 WHERE id=?2 AND peer=?3 AND approval=?4 AND revision=?5
-         AND (phase!='deleted' OR ?1='deleted') AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?3 AND state='ready')",
-            params![phase,id,r.peer,proof,revision]).map_err(storage)?;
+         AND (phase NOT IN ('deleted','cancelled','expired','failed') OR ?1=phase OR ?1='deleted')
+         AND (phase!='completed' OR ?1 IN ('completed','expired','deleted'))
+         AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?3 AND state='ready' AND device=?6 AND endpoint=?7 AND backend=?8)",
+            params![phase,id,r.peer,proof,revision,device.device,device.endpoint,device.backend]).map_err(storage)?;
         if n!=1{return Err(changed())}
         Ok(OwnedTask{id,peer:r.peer,approval:proof,phase,result:r.result,expires_unix:Some(r.expires.to_string())})
     }).await

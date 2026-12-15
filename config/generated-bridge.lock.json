@@ -1,15 +1,15 @@
 {
   "codegen_version": "2.13.0",
-  "content_hash": "-53618422",
+  "content_hash": "545629057",
   "source_sha256": {
     "Cargo.toml": "1df645b60e9c634417027eb87e5a473dae97e195d52415bd30ef5975c2887ce5",
     "Cargo.lock": "ca30d4efca3255366eb183c44de938d8a43e943e8fc8d1716f2a93d548e6dc29",
     "config/runtime.lock.json": "c40a5b2c61d2e9b9f4db980f2bde601fd13e9d92dca467b82893f2d879b2ba3f",
-    "config/bridge-tools.lock.json": "0019f90a43ae6bf2e5202d6c3050bb237912ad7cbd1e3595412f020189d9c6e3",
+    "config/bridge-tools.lock.json": "b7485cec9b7e051d93af6d39689280cef65682f57d8a1252a932220db938738c",
     "crates/desktop-bridge/Cargo.toml": "2b08c34c97683f59cd94769473d8f135020e04e94c60349c0f0af71774e1a91c",
     "crates/desktop-bridge/rust-toolchain.toml": "3855acb0e4bf2e1d78cd8c4a5223d3f628e0a6f193de415a7a5ef94daae953c1",
     "crates/desktop-bridge/src/lib.rs": "8a5b5974984b34364f44ef94da46d1ccd87fe900056715286c706281e4710b9c",
-    "crates/desktop-bridge/src/host.rs": "6a8013ec2f87b2dfe814082170a05b9659c6903b234f4bc2e9a08e98d88217b6",
+    "crates/desktop-bridge/src/host.rs": "73e43b2d8f999d432a99d22ca9e2883a0808c73e553c7fabd62bb000be8f24ef",
     "crates/desktop-bridge/src/actor.rs": "cd543554252ef4c1ae1e7efe72b98998103e2ee7362b0e42e69ee428fadd5c89",
     "crates/desktop-bridge/src/host/runs.rs": "5fb55d52631a93ee14f7cf2392e83c9b322ea21f41e753cd8ba95ca36ac6396d",
     "crates/desktop-bridge/src/api/mod.rs": "dd072fee157257780ba1994b5f642fc4cc19fcf1c0e357b7beceb9e96867c6e0",
@@ -26,7 +26,7 @@
     "crates/desktop-bridge/src/api/knowledge.rs": "1fcc4118ffed53ce72212c00941041df8188f8c6d131d693c2924b695796522c",
     "crates/desktop-bridge/src/api/local_txt.rs": "c3ec9db238a385ff99775c4d7fbcc0081fbc3efffd5e55c359925b79a302cb05",
     "crates/desktop-bridge/src/api/memory.rs": "6614d10e82e8a64294e61c43198e47f1e12ef36497707efbb7da1583ccb315b1",
-    "crates/desktop-bridge/src/api/owned_node.rs": "ef3eb677cb9c7f223c2c7dad6bb2814767be7099f5b5dac9c643d720258a64f2",
+    "crates/desktop-bridge/src/api/owned_node.rs": "fec3cb671eb8f9d68c2854ab53a3319fb4c8eb1635c86880a49fabf97cf8a9f6",
     "crates/desktop-bridge/src/api/personal_cancel.rs": "7569526619b885c2ac504ba45c0dd7c5a38b49639d8d5311ed2d0eba0973c9cf",
     "crates/desktop-bridge/src/api/personal_checkout.rs": "53a0774c36a935da08efa25f90babdc20ad55b23ece34620a6bacd86a73d5bd0",
     "crates/desktop-bridge/src/api/personal_jobs.rs": "46c4816230fed95c1258ca6552a94decc78db8cbf6aad25be72f4345fc6c3bff",
@@ -75,12 +75,14 @@
     "crates/desktop-bridge/src/host/local_txt.rs": "13ab8bbd17da6ede67216821a93ef32eec3a128ca7c588ff0eb2a9910dde2be2",
     "crates/desktop-bridge/src/host/managed.rs": "d72f0463aac4c01d3ce3c137a0d6b813302a2d3271340b86862ab4bfaf0968ad",
     "crates/desktop-bridge/src/host/memory.rs": "0e987e03e1f0c7fe1cdc38586381a606fa48fb8872cf89b97a25c3c3036f97ce",
+    "crates/desktop-bridge/src/host/owned_node/pool.rs": "f61c335c07619500e5e6d80224c15bba1244c125331096887d320808e3577c66",
+    "crates/desktop-bridge/src/host/owned_node/pool_wire.rs": "a4a27f603beadc84ca4e1bb868ca34540d75ff0e59b1aab240c488e23994c946",
     "crates/desktop-bridge/src/host/owned_node/project.rs": "0ec58ac414c98ff337856cf9522bc33b64225cf94ee1107ddfd5b7687eec45ed",
     "crates/desktop-bridge/src/host/owned_node/run_wire.rs": "a8ff073cc55c08c2c2aae6cdae754e84e36467de7606934a2c8b98a52ae47285",
     "crates/desktop-bridge/src/host/owned_node/schedule.rs": "e5b65f389ac0b7e3cbc0f49badcf016c04aa46afbdb4d5f8c9dfb96e5974f382",
     "crates/desktop-bridge/src/host/owned_node/wire.rs": "14c83015502cb07ab8863e80af313cd0f75586588eb19aae0c84665603aea2f8",
     "crates/desktop-bridge/src/host/owned_node/workspace_wire.rs": "97b27e147e323dd6b3775febbcf4eb68046c9c7d1ee789691178e20dd2a5d4ab",
-    "crates/desktop-bridge/src/host/owned_node.rs": "8898b85b348b798d501f157c8a8fa94cf655ab2f20b4674ad588ab699dd477c0",
+    "crates/desktop-bridge/src/host/owned_node.rs": "91d098628edbe28171c30fd1acb2d5d608199045925b3e4d40ec7211d1dc74f4",
     "crates/desktop-bridge/src/host/personal_cancel.rs": "d0efa178199909988456bec8f0416f90f44d1f7a5a9ac68561fe98f6c36b70e1",
     "crates/desktop-bridge/src/host/personal_checkout.rs": "b74959365828053f544b83cf13299d612550fcb14cccfde70e4e54804a899dd3",
     "crates/desktop-bridge/src/host/personal_jobs.rs": "05a6a8d419ee54d9db5fd43be182024825f4a70577a5789d7354d57ac35b901d",
@@ -124,7 +126,7 @@
     "crates/desktop-bridge/src/actor/schedules.rs": "c7ef069262aa8991abf47d3d5d042090ee0bf7d7eec84f592dbf8b40cb134941"
   },
   "generated_sha256": {
-    "crates/desktop-bridge/src/frb_generated.rs": "0ccc672fc50b67177f630fde94716d83c6db39ddc9f9923bd78d69c0c848f20a",
+    "crates/desktop-bridge/src/frb_generated.rs": "3cb8c7ea3bd083330974a18c35e8ea47644dc255c3b93ff96796c5722ff3a085",
     "apps/desktop/lib/src/rust/api/account.dart": "d421dc76a370c33cb5cac411611038b921985cbfddb59827a55d143fc279509b",
     "apps/desktop/lib/src/rust/api/chat.dart": "91bc8664f5da80f30f9e9b4e07ea9fef6b792d54cb217ac8a1d27e53c313a3d3",
     "apps/desktop/lib/src/rust/api/checks.dart": "a4c18b6e1f58708c9092df39d07e99b7f5135666aafa1bfe49e05270d7b7fa79",
@@ -136,7 +138,7 @@
     "apps/desktop/lib/src/rust/api/knowledge.dart": "6f2e16238c3446025cee7c23716264f03607919337e251f6d0957856a2e7713f",
     "apps/desktop/lib/src/rust/api/local_txt.dart": "40c0ab929e62c3cdbe57fc0779b4e26f01de9cd3b1c897558216f10a80882997",
     "apps/desktop/lib/src/rust/api/memory.dart": "05d6d33568b1cc7001143e1456bb0ab9d5d7ea6f181ce496d5f30fed76525bd5",
-    "apps/desktop/lib/src/rust/api/owned_node.dart": "ea4d204a4d2b638f33b646be7412d897d08a957395ee4618af9080022ef30ed8",
+    "apps/desktop/lib/src/rust/api/owned_node.dart": "37cce0b289ca17972971b61bbbf01b53317dcea5a6dcf3cb485823b40d97619d",
     "apps/desktop/lib/src/rust/api/personal_cancel.dart": "2e5e0dcec67733497f23a20bc10a057fb23818e53eb1f8029ce3c7dd271e930a",
     "apps/desktop/lib/src/rust/api/personal_checkout.dart": "83910b3e6067ded1413503cdd52280811be5eee98740070999f11bbe61e8d304",
     "apps/desktop/lib/src/rust/api/personal_jobs.dart": "5862585d1af12c6881506c190ce0c76d7c3777982a7e0032e116c1b3dcb41b3e",
@@ -150,8 +152,8 @@
     "apps/desktop/lib/src/rust/api/schedules.dart": "1920a581e6f15c640384e8521fe022926b23ee8196a5db55182256b28daef48e",
     "apps/desktop/lib/src/rust/api/studio.dart": "5f2340f15ace783d4f5b350906738e26d66e1e6ab8357276ab3d2afc086906db",
     "apps/desktop/lib/src/rust/api/workflows.dart": "65106f673faaefc84d2149b3980f442d80fe27b207010351ff5b99a5caaf8231",
-    "apps/desktop/lib/src/rust/frb_generated.dart": "7dc709dffeb9bafcf8cb49e62e954d19a12b9e61e46aff58b53043a58e1ad99d",
-    "apps/desktop/lib/src/rust/frb_generated.io.dart": "b8755d6d80ccab11d00e9c875d9eb6d6e599c3945d946cf692d16d7a302ad749",
-    "apps/desktop/lib/src/rust/frb_generated.web.dart": "f1fc0225fdd9617610a67a28a75de584aafc1a22c2d2d51eca4573375ee727ac"
+    "apps/desktop/lib/src/rust/frb_generated.dart": "96be0dc767eb7a18b567218c547563b8c1cef330ff86abb3d02bb73117499731",
+    "apps/desktop/lib/src/rust/frb_generated.io.dart": "f970be6041ddea937e14de8b105fb4ce033a8dee982ca2aa7b638ccd330daad1",
+    "apps/desktop/lib/src/rust/frb_generated.web.dart": "54b0bc7d3023f290b096d3316434309fb756ed4ea6cdfed661ad952b1d963fea"
   }
 }

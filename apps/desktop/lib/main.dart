@@ -151,7 +151,7 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
               const Padding(
                 padding: EdgeInsets.only(left: 10),
                 child: Text(
-                  '1.7  PREVIEW',
+                  '2.0  PREVIEW',
                   style: TextStyle(
                     fontSize: 10,
                     letterSpacing: 1.2,

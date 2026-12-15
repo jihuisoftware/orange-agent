@@ -454,7 +454,9 @@
         "OwnedRunReview",
         "OwnedRun",
         "VirtualProject",
-        "VirtualInput"
+        "VirtualInput",
+        "PoolMember",
+        "PoolObservation"
       ],
       "functions": [
         "listOwnedDevices",
@@ -483,7 +485,14 @@
         "executeVirtualProject",
         "readVirtualProject",
         "deleteVirtualProject",
-        "listVirtualProjects"
+        "listVirtualProjects",
+        "ownedPoolMembers",
+        "configurePoolMember",
+        "probeOwnedPool",
+        "reviewPoolTask",
+        "confirmPoolTask",
+        "discardPoolTask",
+        "listPoolTasks"
       ]
     },
     "workflows": {

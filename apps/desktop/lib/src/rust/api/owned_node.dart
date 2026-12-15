@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<OwnedDevice>> listOwnedDevices({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListOwnedDevices(handle: handle);
@@ -260,6 +260,61 @@ Future<VirtualProject> deleteVirtualProject({
   id: id,
   peer: peer,
 );
+
+Future<List<PoolMember>> ownedPoolMembers({required String handle}) =>
+    RustLib.instance.api.crateApiOwnedNodeOwnedPoolMembers(handle: handle);
+
+Future<void> configurePoolMember({
+  required String handle,
+  required String peer,
+  required String revision,
+  required bool included,
+  required String label,
+}) => RustLib.instance.api.crateApiOwnedNodeConfigurePoolMember(
+  handle: handle,
+  peer: peer,
+  revision: revision,
+  included: included,
+  label: label,
+);
+
+Future<List<PoolObservation>> probeOwnedPool({required String handle}) =>
+    RustLib.instance.api.crateApiOwnedNodeProbeOwnedPool(handle: handle);
+
+Future<OwnedReview> reviewPoolTask({
+  required String handle,
+  required String peer,
+  required String observation,
+  required String text,
+  required int outputLimit,
+}) => RustLib.instance.api.crateApiOwnedNodeReviewPoolTask(
+  handle: handle,
+  peer: peer,
+  observation: observation,
+  text: text,
+  outputLimit: outputLimit,
+);
+
+Future<OwnedTask> confirmPoolTask({
+  required String handle,
+  required String reviewId,
+  required String digest,
+}) => RustLib.instance.api.crateApiOwnedNodeConfirmPoolTask(
+  handle: handle,
+  reviewId: reviewId,
+  digest: digest,
+);
+
+Future<void> discardPoolTask({
+  required String handle,
+  required String reviewId,
+}) => RustLib.instance.api.crateApiOwnedNodeDiscardPoolTask(
+  handle: handle,
+  reviewId: reviewId,
+);
+
+Future<List<OwnedTask>> listPoolTasks({required String handle}) =>
+    RustLib.instance.api.crateApiOwnedNodeListPoolTasks(handle: handle);
 
 class OwnedDevice {
   final String device;
@@ -528,6 +583,73 @@ class OwnedTask {
           phase == other.phase &&
           approval == other.approval &&
           result == other.result &&
+          expiresUnix == other.expiresUnix;
+}
+
+class PoolMember {
+  final OwnedDevice device;
+  final bool included;
+  final String label;
+  final String revision;
+
+  const PoolMember({
+    required this.device,
+    required this.included,
+    required this.label,
+    required this.revision,
+  });
+
+  @override
+  int get hashCode =>
+      device.hashCode ^ included.hashCode ^ label.hashCode ^ revision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PoolMember &&
+          runtimeType == other.runtimeType &&
+          device == other.device &&
+          included == other.included &&
+          label == other.label &&
+          revision == other.revision;
+}
+
+class PoolObservation {
+  final String peer;
+  final String revision;
+  final String state;
+  final int latencyMs;
+  final String observation;
+  final String? expiresUnix;
+
+  const PoolObservation({
+    required this.peer,
+    required this.revision,
+    required this.state,
+    required this.latencyMs,
+    required this.observation,
+    this.expiresUnix,
+  });
+
+  @override
+  int get hashCode =>
+      peer.hashCode ^
+      revision.hashCode ^
+      state.hashCode ^
+      latencyMs.hashCode ^
+      observation.hashCode ^
+      expiresUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PoolObservation &&
+          runtimeType == other.runtimeType &&
+          peer == other.peer &&
+          revision == other.revision &&
+          state == other.state &&
+          latencyMs == other.latencyMs &&
+          observation == other.observation &&
           expiresUnix == other.expiresUnix;
 }
 

@@ -522,6 +522,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PendingAttachment> dco_decode_list_pending_attachment(dynamic raw);
 
   @protected
+  List<PoolMember> dco_decode_list_pool_member(dynamic raw);
+
+  @protected
+  List<PoolObservation> dco_decode_list_pool_observation(dynamic raw);
+
+  @protected
   Uint16List dco_decode_list_prim_u_16_strict(dynamic raw);
 
   @protected
@@ -852,6 +858,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PersonalJobStatus dco_decode_personal_job_status(dynamic raw);
+
+  @protected
+  PoolMember dco_decode_pool_member(dynamic raw);
+
+  @protected
+  PoolObservation dco_decode_pool_observation(dynamic raw);
 
   @protected
   ProjectCodingView dco_decode_project_coding_view(dynamic raw);
@@ -1697,6 +1709,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PoolMember> sse_decode_list_pool_member(SseDeserializer deserializer);
+
+  @protected
+  List<PoolObservation> sse_decode_list_pool_observation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer);
 
   @protected
@@ -2099,6 +2119,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PersonalJobStatus sse_decode_personal_job_status(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PoolMember sse_decode_pool_member(SseDeserializer deserializer);
+
+  @protected
+  PoolObservation sse_decode_pool_observation(SseDeserializer deserializer);
 
   @protected
   ProjectCodingView sse_decode_project_coding_view(
@@ -3191,6 +3217,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_pool_member(
+    List<PoolMember> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_pool_observation(
+    List<PoolObservation> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_16_strict(
     Uint16List self,
     SseSerializer serializer,
@@ -3712,6 +3750,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_personal_job_status(
     PersonalJobStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_pool_member(PoolMember self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_pool_observation(
+    PoolObservation self,
     SseSerializer serializer,
   );
 

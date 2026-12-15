@@ -1,0 +1,324 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:orange_desktop/owned_node_panel.dart';
+import 'package:orange_desktop/owned_pool.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/owned_node.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final dir = Platform.environment['ORANGE_POOL_DIR']!;
+  final stage = Platform.environment['ORANGE_POOL_STAGE']!;
+  final marker = File('$dir/state.json');
+  late String h, a, b, code;
+  final denied = throwsA(isA<host.BridgeError>());
+  Future<List<PoolMember>> members() => ownedPoolMembers(handle: h);
+  Future<List<OwnedTask>> jobs() => listPoolTasks(handle: h);
+  Future<PoolObservation> probe(String peer) async =>
+      (await probeOwnedPool(handle: h)).singleWhere((r) => r.peer == peer);
+  Future<OwnedReview> review(PoolObservation o, String text) => reviewPoolTask(
+    handle: h,
+    peer: o.peer,
+    observation: o.observation,
+    text: text,
+    outputLimit: 64,
+  );
+  Future<OwnedTask> send(OwnedReview r) =>
+      confirmPoolTask(handle: h, reviewId: r.reviewId, digest: r.digest);
+  Future<void> include(PoolMember m, bool enabled, String name) =>
+      configurePoolMember(
+        handle: h,
+        peer: m.device.peer,
+        revision: m.revision,
+        included: enabled,
+        label: name,
+      );
+  Future<String> pair(String name) async {
+    final data = File('$dir/$name.json').readAsStringSync();
+    final v = await reviewOwnedPair(handle: h, offerJson: data);
+    expect(v.device, jsonDecode(data)['device']);
+    await confirmOwnedAction(handle: h, reviewId: v.reviewId, digest: v.digest);
+    return v.peer;
+  }
+
+  Future<OwnedTask> answer(OwnedTask first, String expected) async {
+    final end = DateTime.now().add(const Duration(seconds: 130));
+    while (DateTime.now().isBefore(end)) {
+      final row = await inspectOwnedTask(
+        handle: h,
+        peer: first.peer,
+        id: first.id,
+      );
+      expect(row.approval, first.approval);
+      if (row.phase == 'completed') {
+        expect(row.result, contains(expected));
+        return row;
+      }
+      expect(row.phase, 'running');
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+    }
+    fail('Timed out waiting for original node');
+  }
+
+  setUpAll(() async {
+    expect(dir, matches(RegExp(r'^/private/tmp/oa-pool-test-[a-zA-Z0-9_-]+$')));
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(
+        Platform.environment['ORANGE_POOL_BRIDGE']!,
+      ),
+    );
+    h = (await host.initializeHost(applicationDataDirectory: '$dir/client'))
+        .handle;
+    if (stage != 'setup') {
+      final saved = jsonDecode(marker.readAsStringSync());
+      a = saved['a'];
+      b = saved['b'];
+      code = saved['code'];
+    }
+  });
+  tearDownAll(() async {
+    await host.closeHost(handle: h);
+    RustLib.dispose();
+  });
+  if (stage == 'setup') {
+    test('joining is opt-in, changes revoke prior reviews and undo cannot restore them', () async {
+      a = await pair('a');
+      b = await pair('b');
+      expect(a, isNot(b));
+      code = 'ORANGE_${Random.secure().nextInt(90000) + 10000}';
+      marker.writeAsStringSync(jsonEncode({'a': a, 'b': b, 'code': code}));
+      expect(await probeOwnedPool(handle: h), isEmpty);
+      final m = (await members()).singleWhere((m) => m.device.peer == a);
+      await include(m, true, 'Desk');
+      await expectLater(include(m, false, ''), denied);
+      final only = await probeOwnedPool(handle: h);
+      expect(only.single.peer, a);
+      final r = await review(only.single, 'do not send');
+      await include((await members()).first, true, 'Local');
+      await expectLater(send(r), denied);
+      final m2 = (await members()).singleWhere((m) => m.device.peer == b);
+      await include(m2, true, 'Second');
+      final o = await probe(b);
+      await expectLater(
+        reviewPoolTask(
+          handle: h,
+          peer: a,
+          observation: o.observation,
+          text: 'not transferable',
+          outputLimit: 64,
+        ),
+        denied,
+      );
+      final bad = await review(o, 'wrong proof');
+      await expectLater(
+        confirmPoolTask(handle: h, reviewId: bad.reviewId, digest: '0' * 64),
+        denied,
+      );
+      await expectLater(send(bad), denied);
+      // A fresh challenge after a pause is required even if the device comes
+      // back before confirmation. B must not receive an implicit fallback.
+      final old = await review(
+        await probe(a),
+        'old capacity must not dispatch',
+      );
+      for (final cmd in ['pause', 'resume']) {
+        final proc = await Process.run(
+          Platform.environment['ORANGE_POOL_LOCAL_NODE']!,
+          ['--control', '$dir/a', cmd],
+        );
+        expect(proc.exitCode, 0);
+        expect(jsonDecode(proc.stdout)['paused'], cmd == 'pause');
+      }
+      await expectLater(
+        send(old),
+        throwsA(
+          isA<host.BridgeError>().having((e) => e.code, 'code', 'POOL_CHANGED'),
+        ),
+      );
+      await expectLater(send(old), denied);
+      expect(await jobs(), isEmpty);
+      debugPrint(
+        'POOL_SETUP members=2 optIn=true switchedApprovalDenied=true badDigestConsumed=true refreshedTicketRefused=true tasks=0',
+      );
+    });
+  } else if (stage == 'send') {
+    testWidgets(
+      'show paused and idle, explicit choice, review and single dispatch',
+      (t) async {
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = const Size(540, 720);
+        addTearDown(t.view.resetDevicePixelRatio);
+        addTearDown(t.view.resetPhysicalSize);
+        Future<void> wait(Finder f) async {
+          final end = DateTime.now().add(const Duration(seconds: 25));
+          final spinner = find.byType(LinearProgressIndicator);
+          final dialog = find.byType(OwnedPool);
+          while (f.evaluate().isEmpty ||
+              (dialog.evaluate().isEmpty
+                      ? spinner
+                      : find.descendant(of: dialog, matching: spinner))
+                  .evaluate()
+                  .isNotEmpty) {
+            if (DateTime.now().isAfter(end)) {
+              fail(
+                'missing $f, notice=${t.widgetList<Text>(find.byKey(const ValueKey('pool-message'))).map((v) => v.data).toList()}',
+              );
+            }
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 45)),
+            );
+            await t.pump(const Duration(milliseconds: 45));
+          }
+        }
+
+        Future<void> tap(Finder f) async {
+          await wait(f);
+          FocusManager.instance.primaryFocus?.unfocus();
+          await t.pump(const Duration(milliseconds: 260));
+          await t.ensureVisible(f);
+          await t.pump(const Duration(milliseconds: 250));
+          await t.tap(f);
+          await t.pump();
+        }
+
+        final preview = Platform.environment['ORANGE_STUDIO_PREVIEW'];
+        final shot = GlobalKey();
+        if (preview != null) {
+          await t.runAsync(() async {
+            final font = FontLoader('Roboto')
+              ..addFont(
+                File('/System/Library/Fonts/STHeiti Light.ttc')
+                    .readAsBytes()
+                    .then((b) => ByteData.view(b.buffer)),
+              );
+            await font.load();
+            final icons = FontLoader('MaterialIcons')
+              ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+            await icons.load();
+          });
+        }
+        Finder key(String v) => find.byKey(ValueKey(v));
+        await t.pumpWidget(
+          MaterialApp(
+            builder: (ctx, child) => RepaintBoundary(key: shot, child: child!),
+            home: Scaffold(
+              body: SingleChildScrollView(child: OwnedNodePanel(handle: h)),
+            ),
+          ),
+        );
+        await tap(find.text('自有设备推理'));
+        await tap(find.text('我的算力池'));
+        await tap(find.text('检查设备状态'));
+        await wait(key('choose-$b'));
+        expect(find.textContaining('已暂停'), findsOneWidget);
+        expect(key('choose-$a'), findsNothing);
+        await tap(key('choose-$b'));
+        if (preview != null) {
+          t.view.physicalSize = const Size(760, 910);
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 350));
+          final surface =
+              shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+          await t.runAsync(() async {
+            final image = await surface.toImage(pixelRatio: 1);
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            await File('$preview/pool.png')
+                .writeAsBytes(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+          t.view.physicalSize = const Size(540, 720);
+          await t.pump();
+          await t.pump(const Duration(milliseconds: 350));
+        }
+
+        await t.enterText(
+          key('pool-text'),
+          'Repeat this exact verification token without commentary: $code',
+        );
+        await t.pump();
+        await tap(find.text('预览单次分配'));
+        await wait(key('pool-preview'));
+        expect((await t.runAsync(jobs))!, isEmpty);
+        await tap(find.text('仅批准这台设备'));
+        await wait(find.text('同步原设备'));
+        final submitted = (await t.runAsync(jobs))!.single;
+        expect(submitted.peer, b);
+        expect(submitted.phase, anyOf('running', 'completed'));
+        await t.pumpWidget(const SizedBox());
+        debugPrint('POOL_SEND confirmed=true unchosen=paused target=B tasks=1');
+      },
+    );
+  } else if (stage == 'offline') {
+    test('resume an original answer while the other machine is offline', () async {
+      final rows = await probeOwnedPool(handle: h);
+      expect(rows.singleWhere((r) => r.peer == a).state, 'unreachable');
+      final task = (await jobs()).single;
+      expect(task.peer, b);
+      expect(task.result, isNull);
+      await expectLater(
+        inspectOwnedTask(handle: h, peer: a, id: task.id),
+        denied,
+      );
+      final result = await answer(task, code);
+      final second = (await members()).singleWhere((m) => m.device.peer == b);
+      await include(second, false, second.label);
+      expect(await jobs(), isEmpty);
+      await include(
+        (await members()).singleWhere((m) => m.device.peer == b),
+        true,
+        'Second',
+      );
+      expect((await jobs()).single.id, task.id);
+      expect(
+        (await forgetOwnedTask(handle: h, peer: b, id: result.id)).phase,
+        'deleted',
+      );
+      expect(
+        (await inspectOwnedTask(handle: h, peer: b, id: result.id)).result,
+        isNull,
+      );
+      debugPrint(
+        'POOL_RESUME recovered=B backend=${second.device.backend} offline=A wrongPeerDenied=true reissued=0 deleted=true',
+      );
+    });
+  } else {
+    test(
+      'a second explicit choice uses A and removes both temporary credentials',
+      () async {
+        expect(stage, 'return');
+        final rows = await probeOwnedPool(handle: h);
+        expect(rows.where((r) => r.state == 'idle'), hasLength(2));
+        final fresh = 'ORANGE_${Random.secure().nextInt(90000) + 10000}';
+        final r = await review(
+          rows.singleWhere((r) => r.peer == a),
+          'Repeat this exact verification token without commentary: $fresh',
+        );
+        final result = await send(r);
+        await expectLater(send(r), denied);
+        await answer(result, fresh);
+        expect(await jobs(), hasLength(2));
+        await forgetOwnedTask(handle: h, peer: a, id: result.id);
+        await revokeOwnedDevice(handle: h, peer: b);
+        await revokeOwnedDevice(handle: h, peer: a);
+        expect(await members(), isEmpty);
+        debugPrint(
+          'POOL_RETURN bothIdle=true destination=A freshConsent=true replayDenied=true revoked=2',
+        );
+      },
+    );
+  }
+}
