@@ -12,6 +12,7 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 cache-volume-tests = []
 
 [dependencies]
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std"] }
 flutter_rust_bridge.workspace = true
 orange-agent-runtime.workspace = true
 orange-domain.workspace = true
@@ -26,7 +27,7 @@ hex.workspace = true
 libc.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
-rusqlite = { version = "=0.39.0", features = ["bundled"] }
+rusqlite = { version = "=0.39.0", features = ["bundled", "hooks", "limits"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "=1.1.6", features = ["fs"] }

@@ -33,3 +33,5 @@ pub mod workflows;
 
 pub mod chat;
 pub mod goals;
+
+pub mod checks;

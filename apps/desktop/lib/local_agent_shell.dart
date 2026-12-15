@@ -4,6 +4,7 @@ import 'agent_controller.dart';
 import 'chat_panel.dart';
 import 'text_goal_panel.dart';
 import 'goal_journal.dart';
+import 'workspace_checks_panel.dart';
 import 'chat_gateway.dart';
 import 'agent_panel.dart';
 import 'creation_panel.dart';
@@ -241,6 +242,18 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     children: [
       if (PersonalNavigation.guideOf(context) case final key?) _guide(key),
       const TaskDestination(),
+      WorkbenchPage(
+        PersonalSection.checks,
+        child: SectionTarget(
+          PersonalSection.checks,
+          child: WorkspaceChecksPanel(
+            key: ValueKey(widget.host.handle),
+            gateway: ChatGateway(widget.host.handle),
+            workspaces: workspaces,
+            edits: editings,
+          ),
+        ),
+      ),
       WorkbenchPage(
         PersonalSection.goal,
         child: SectionTarget(

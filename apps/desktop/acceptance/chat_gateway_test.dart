@@ -9,6 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+
+import 'workspace_checks.dart';
+
 import 'package:orange_desktop/text_goal.dart';
 import 'package:orange_desktop/goal_journal.dart';
 import 'package:orange_desktop/text_goal_panel.dart';
@@ -78,6 +81,13 @@ void main() {
     }
   });
   final stage = env['ORANGE_GOAL_STAGE'] ?? 'chat';
+  if (stage == 'checks') {
+    if (remote) {
+      throw StateError('Only local models can propose workspace changes');
+    }
+    registerWorkspaceChecks(root, () => session, () => gateway);
+    return;
+  }
   if (stage != 'chat') {
     if (remote) throw StateError('Goal tests are local only');
     if (stage == 'create') {

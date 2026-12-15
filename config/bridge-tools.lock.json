@@ -497,6 +497,21 @@
         "acceptTextGoal",
         "deleteTextGoal"
       ]
+    },
+    "checks": {
+      "classes": [
+        "CheckReport",
+        "CheckSelection",
+        "CaseResult",
+        "RepairRequest",
+        "RepairReview"
+      ],
+      "functions": [
+        "checkWorkspaceCases",
+        "suggestWorkspaceRepair",
+        "applyWorkspaceRepair",
+        "discardWorkspaceRepair"
+      ]
     }
   }
 }

@@ -119,7 +119,7 @@ async fn advance_base(
 pub(super) struct ModelConnection {
     pub identity: Option<orange_protocol::local_model::LocalModelIdentity>,
     pub view: ModelConnectionView,
-    pub gateway: Box<dyn ModelGateway>,
+    pub gateway: Box<dyn ModelGateway + Sync>,
 }
 struct LocalGateway {
     id: String,
@@ -904,7 +904,7 @@ impl HostRegistry {
                 .map(|r| r.consent_id),
         )
     }
-    async fn advance_run(
+    pub(super) async fn advance_run(
         &mut self,
         handle: &str,
         run: &str,
@@ -1039,7 +1039,11 @@ impl HostRegistry {
                 .map(|r| r.consent_id),
         )
     }
-    fn cancel_run(&mut self, handle: &str, run: &str) -> Result<AgentRunView, BridgeError> {
+    pub(super) fn cancel_run(
+        &mut self,
+        handle: &str,
+        run: &str,
+    ) -> Result<AgentRunView, BridgeError> {
         let host = self.current(handle)?;
         let config = host
             .journal
@@ -1512,6 +1516,9 @@ pub(crate) async fn advance_run_from_checkpoint(
     expected: String,
 ) -> Result<AgentRunView, BridgeError> {
     crate::actor::call(handle.clone(), move |host, rt| {
+        if run.starts_with(super::checks::PREFIX) {
+            return Err(failure("CHECK_REVIEW_REQUIRED"));
+        }
         rt.block_on(host.inspect_run(&handle, &run))?;
         host.current(&handle)?
             .journal
@@ -1527,6 +1534,9 @@ pub(crate) async fn advance_run(
     expected_revision: String,
 ) -> Result<AgentRunView, BridgeError> {
     crate::actor::call(handle.clone(), move |host, rt| {
+        if run_id.starts_with(super::checks::PREFIX) {
+            return Err(failure("CHECK_REVIEW_REQUIRED"));
+        }
         rt.block_on(host.advance_run(&handle, &run_id, &expected_revision))
     })
     .await

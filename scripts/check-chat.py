@@ -27,6 +27,8 @@ def exercise(root, args):
                ORANGE_CHAT_LAN='yes' if args.pair else 'no',
                ORANGE_CHAT_DEVICE=args.device or '', ORANGE_CHAT_ENDPOINT=args.endpoint or '')
     stages = ['chat']
+    if args.workspace_checks:
+        stages = ['checks']
     if args.goal_restart:
         stages = ['create', 'resume', 'verify']
     for stage in stages:
@@ -90,10 +92,13 @@ def main():
     mode.add_argument('--runtime', type=Path)
     mode.add_argument('--pair', type=Path, help='Private single-use offer for an authorized test device only')
     parser.add_argument('--model-host', type=Path)
+    parser.add_argument('--workspace-checks',action='store_true',help='Exercise a disposable JS and SQL repair workspace')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.workspace_checks and (args.goal_restart or args.pair):
+        parser.error('Use a local model for workspace checks')
     if args.goal_restart and args.pair:
         parser.error('Saved goals are local only')
     with tempfile.TemporaryDirectory(dir='/private/tmp', prefix='oa-chat-test-') as folder:

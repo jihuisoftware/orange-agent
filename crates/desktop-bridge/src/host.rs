@@ -146,6 +146,8 @@ struct Host {
     media_state: personal_media::State,
     txt: Option<local_txt::Pending>,
     workflow: Option<workflows::Review>,
+    #[cfg(target_vendor = "apple")]
+    repair: Option<checks::Pending>,
     owned_review: Option<owned_node::Pending>,
     result_login: Option<personal_jobs::Pairing>,
     checkout_login: Option<personal_jobs::Pairing>,
@@ -269,6 +271,8 @@ impl HostRegistry {
             media_state: Default::default(),
             txt: None,
             workflow: None,
+            #[cfg(target_vendor = "apple")]
+            repair: None,
             owned_review: None,
             result_login: None,
             checkout_login: None,
@@ -1024,3 +1028,5 @@ mod tests {
 
 pub(crate) mod chat;
 pub(crate) mod goals;
+
+pub(crate) mod checks;

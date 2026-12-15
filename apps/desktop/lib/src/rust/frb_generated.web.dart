@@ -8,6 +8,7 @@
 
 import 'api/account.dart';
 import 'api/chat.dart';
+import 'api/checks.dart';
 import 'api/goals.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
@@ -78,6 +79,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
+  CheckSelection dco_decode_box_autoadd_check_selection(dynamic raw);
+
+  @protected
   CheckoutOffer dco_decode_box_autoadd_checkout_offer(dynamic raw);
 
   @protected
@@ -135,6 +139,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalTarget dco_decode_box_autoadd_removal_target(dynamic raw);
 
   @protected
+  RepairRequest dco_decode_box_autoadd_repair_request(dynamic raw);
+
+  @protected
   ReviewTicket dco_decode_box_autoadd_review_ticket(dynamic raw);
 
   @protected
@@ -185,6 +192,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CancellationReview dco_decode_cancellation_review(dynamic raw);
+
+  @protected
+  CaseResult dco_decode_case_result(dynamic raw);
+
+  @protected
+  CheckReport dco_decode_check_report(dynamic raw);
+
+  @protected
+  CheckSelection dco_decode_check_selection(dynamic raw);
 
   @protected
   CheckoutOffer dco_decode_checkout_offer(dynamic raw);
@@ -339,6 +355,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<AttachmentInfo> dco_decode_list_attachment_info(dynamic raw);
+
+  @protected
+  List<CaseResult> dco_decode_list_case_result(dynamic raw);
 
   @protected
   List<CheckoutOffer> dco_decode_list_checkout_offer(dynamic raw);
@@ -734,6 +753,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalTarget dco_decode_removal_target(dynamic raw);
 
   @protected
+  RepairRequest dco_decode_repair_request(dynamic raw);
+
+  @protected
+  RepairReview dco_decode_repair_review(dynamic raw);
+
+  @protected
   RetentionAccessView dco_decode_retention_access_view(dynamic raw);
 
   @protected
@@ -910,6 +935,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
+  CheckSelection sse_decode_box_autoadd_check_selection(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CheckoutOffer sse_decode_box_autoadd_checkout_offer(
     SseDeserializer deserializer,
   );
@@ -995,6 +1025,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RepairRequest sse_decode_box_autoadd_repair_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ReviewTicket sse_decode_box_autoadd_review_ticket(
     SseDeserializer deserializer,
   );
@@ -1065,6 +1100,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CancellationReview sse_decode_cancellation_review(
     SseDeserializer deserializer,
   );
+
+  @protected
+  CaseResult sse_decode_case_result(SseDeserializer deserializer);
+
+  @protected
+  CheckReport sse_decode_check_report(SseDeserializer deserializer);
+
+  @protected
+  CheckSelection sse_decode_check_selection(SseDeserializer deserializer);
 
   @protected
   CheckoutOffer sse_decode_checkout_offer(SseDeserializer deserializer);
@@ -1241,6 +1285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AttachmentInfo> sse_decode_list_attachment_info(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<CaseResult> sse_decode_list_case_result(SseDeserializer deserializer);
 
   @protected
   List<CheckoutOffer> sse_decode_list_checkout_offer(
@@ -1740,6 +1787,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemovalTarget sse_decode_removal_target(SseDeserializer deserializer);
 
   @protected
+  RepairRequest sse_decode_repair_request(SseDeserializer deserializer);
+
+  @protected
+  RepairReview sse_decode_repair_review(SseDeserializer deserializer);
+
+  @protected
   RetentionAccessView sse_decode_retention_access_view(
     SseDeserializer deserializer,
   );
@@ -1964,6 +2017,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_check_selection(
+    CheckSelection self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_checkout_offer(
     CheckoutOffer self,
     SseSerializer serializer,
@@ -2072,6 +2131,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_repair_request(
+    RepairRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_review_ticket(
     ReviewTicket self,
     SseSerializer serializer,
@@ -2155,6 +2220,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_cancellation_review(
     CancellationReview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_case_result(CaseResult self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_check_report(CheckReport self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_check_selection(
+    CheckSelection self,
     SseSerializer serializer,
   );
 
@@ -2386,6 +2463,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_attachment_info(
     List<AttachmentInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_case_result(
+    List<CaseResult> self,
     SseSerializer serializer,
   );
 
@@ -3033,6 +3116,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_removal_target(RemovalTarget self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_repair_request(RepairRequest self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_repair_review(RepairReview self, SseSerializer serializer);
 
   @protected
   void sse_encode_retention_access_view(

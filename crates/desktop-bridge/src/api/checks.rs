@@ -1,0 +1,90 @@
+//! User-selected, local-only verification of one source and one immutable suite.
+use super::host::{BridgeError, HostWorkspaceRef};
+#[derive(Debug, Clone)]
+pub struct CheckSelection {
+    pub scope: HostWorkspaceRef,
+    pub source: String,
+    pub cases: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct CaseResult {
+    pub index: u32,
+    pub arguments: String,
+    pub expected: String,
+    pub actual: String,
+    pub passed: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckReport {
+    pub source_sha256: String,
+    pub cases_sha256: String,
+    pub results: Vec<CaseResult>,
+}
+
+pub async fn check_workspace_cases(
+    handle: String,
+    selection: CheckSelection,
+) -> Result<CheckReport, BridgeError> {
+    crate::host::checks::check(handle, selection).await
+}
+
+#[derive(Clone, Debug)]
+pub struct RepairRequest {
+    pub selection: CheckSelection,
+    pub edit: super::host::EditingAccessView,
+    pub model_id: String,
+    pub source_sha256: String,
+    pub cases_sha256: String,
+    pub instruction: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct RepairReview {
+    pub attempts: u32,
+    pub preview: super::host::EditPreviewView,
+    pub candidate: CheckReport,
+}
+
+pub async fn suggest_workspace_repair(
+    handle: String,
+    request: RepairRequest,
+) -> Result<RepairReview, BridgeError> {
+    #[cfg(target_vendor = "apple")]
+    {
+        crate::host::checks::suggest(handle, request).await
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        let _ = (handle, request);
+        Err(crate::host::failure("EDITING_UNAVAILABLE_ON_TARGET"))
+    }
+}
+pub async fn apply_workspace_repair(
+    handle: String,
+    run_id: String,
+    preview_digest: String,
+) -> Result<CheckReport, BridgeError> {
+    #[cfg(target_vendor = "apple")]
+    {
+        crate::host::checks::apply(handle, run_id, preview_digest).await
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        let _ = (handle, run_id, preview_digest);
+        Err(crate::host::failure("EDITING_UNAVAILABLE_ON_TARGET"))
+    }
+}
+pub async fn discard_workspace_repair(handle: String, run_id: String) -> Result<(), BridgeError> {
+    #[cfg(target_vendor = "apple")]
+    {
+        crate::host::checks::discard(handle, run_id).await
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        let _ = (handle, run_id);
+        Err(crate::host::failure("EDITING_UNAVAILABLE_ON_TARGET"))
+    }
+}

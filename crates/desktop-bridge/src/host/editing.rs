@@ -407,7 +407,7 @@ pub(crate) async fn start_editing_run(
     .await
 }
 impl HostRegistry {
-    async fn editing_preview(
+    pub(super) async fn editing_preview(
         &mut self,
         handle: &str,
         run: &str,
@@ -445,7 +445,7 @@ impl HostRegistry {
             removed_lines: p.removed_lines,
         })
     }
-    async fn editing_approve(
+    pub(super) async fn editing_approve(
         &mut self,
         handle: &str,
         run: &str,
@@ -496,6 +496,9 @@ pub(crate) async fn approve_editing_tool(
     digest: String,
 ) -> Result<crate::api::host::AgentRunView, BridgeError> {
     crate::actor::call(handle.clone(), move |host, rt| {
+        if run.starts_with(super::checks::PREFIX) {
+            return Err(failure("CHECK_REVIEW_REQUIRED"));
+        }
         rt.block_on(host.editing_approve(&handle, &run, &operation, &digest))
     })
     .await
