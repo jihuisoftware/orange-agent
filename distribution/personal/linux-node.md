@@ -1,10 +1,10 @@
 # 个人 Linux GPU 节点
 
-适用于 Ubuntu 24.04 x86_64、单张 NVIDIA 显卡和 Python 3.12，使用本机已有的 Ollama 0.40.10 所附 llama-server 与 CUDA 12 库。该开发包只接受 Qwen2.5-0.5B-Instruct Q4_K_M 单次文本推理。节点不会接收工作区、工具执行权、支付授权或自动续发的任务。
+适用于 Ubuntu 24.04 x86_64、单张 NVIDIA 显卡和 Python 3.12，使用本机已有的 Ollama 0.40.10 所附 llama-server 与 CUDA 12 库。该开发包只接受 Qwen2.5-0.5B-Instruct Q4_K_M 单次问答和逐步批准的计划文本任务。节点不会接收工作区、工具执行权、支付授权或自动续发的任务。
 
 ## 安装一次
 
-由普通用户在受信任的私有局域网中运行。准备已解压的 6ab6945 Linux 调试包，目录中应有 `node`、`run-llama12` 和单独复制的 `qwen2.5-0.5b-instruct-q4_k_m.gguf`。在服务器仓库中运行以下命令，提前设置 `KIT` 为该目录、`NODE_IP` 为本机固定私有 IPv4 地址。
+由普通用户在受信任的私有局域网中运行。准备已解压的 625dbbe Linux 测试包，目录中应有 `node`、`run-llama12` 和单独复制的 `qwen2.5-0.5b-instruct-q4_k_m.gguf`。在服务器仓库中运行以下命令，提前设置 `KIT` 为该目录、`NODE_IP` 为本机固定私有 IPv4 地址。
 
 ```sh
 python3 -I distribution/personal/linux-node.py install "$KIT" --ip "$NODE_IP" --port 43138
@@ -32,6 +32,14 @@ systemctl --user status orange-personal.service
 暂停拒绝新任务。需要撤权时从 status 读取对应的配对 ID，再执行 revoke。停用登录自启和监听时执行 `systemctl --user disable --now orange-personal.service`。保留私有状态，避免丢失设备身份。恢复时执行 `systemctl --user enable --now orange-personal.service`。
 
 后端更新导致摘要不匹配时，服务会停止。核对安装来源、重新验证并更新版本锁后再启动。出现隔离状态或缺少回收证据时先检查 GPU 进程与任务记录，禁止直接清空数据库后复用资源。
+
+## 已批准的计划任务
+
+使用支持 V2 的桌面和节点。配对后在“自有设备推理”选择设备，打开“设备计划任务”。输入每一步的问题、可选的检查文字和输出上限。如需附带上一条回答，逐步勾选。预览后逐项批准，再提交一次。确认节点接收后可以退出桌面。重新打开后在原设备下点击“同步结果”，不会再次提交推理。
+
+- 计划按预览时的本地时间确定起始与截止时间，节点需要保持时钟准确和服务可用。只有排队中的步骤可在重启后续做。执行状态不明时不自动重发，资源回收不明也不会直接复用 GPU。
+- V2 在节点私有 SQLite 暂存输入及必要的中间回答，未另行加密。终止后移除输入，最终回答最多保留 24 小时。撤销配对会移除该配对的正文和结果。具体限制见[计划协议](../../contracts/personal-node/README.md)。
+- 旧版 6ab6945 仅处理单次请求，不支持计划。现有服务安装目录不会被新安装器覆盖。切换版本前应先核对未完成的任务及设备状态，保留旧程序与配套安装器。不要同时用两个实例占用同一 GPU。此测试包不包含模型、驱动和系统服务配置。
 
 ## 独立执行一次已核对的文本任务
 

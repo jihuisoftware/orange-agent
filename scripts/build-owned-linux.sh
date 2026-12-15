@@ -1,0 +1,29 @@
+#!/bin/bash
+# Run at the server repository root. Fixed offline host tools on the Apple Silicon builder.
+set -eu
+umask 077
+: "${ZIG_BIN:?absolute path to the approved zig 0.14.1 binary required}"
+[[ "$ZIG_BIN" = /* && "$("$ZIG_BIN" version)" = 0.14.1 ]]
+[[ "$(rustc --version)" == 'rustc 1.97.1 '* ]]
+[[ "$(protoc --version)" = 'libprotoc 36.2' ]]
+[[ $# -eq 1 && "$1" = /* && ! -e "$1" && ! -L "$1" ]]
+out=$1
+work=$(mktemp -d /private/tmp/oa-cross.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+export ZIG_LOCAL_CACHE_DIR="$work/local" ZIG_GLOBAL_CACHE_DIR="$work/global"
+export CC_x86_64_unknown_linux_musl="$work/cc" AR_x86_64_unknown_linux_musl="$work/ar"
+cat > "$work/cc" <<'WRAPPER'
+#!/bin/bash
+args=()
+for a in "$@"; do [[ "$a" = --target=x86_64-unknown-linux-musl ]] || args+=("$a"); done
+exec "$ZIG_BIN" cc -target x86_64-linux-musl "${args[@]}"
+WRAPPER
+printf '#!/bin/bash\nexec "$ZIG_BIN" ar "$@"\n' > "$work/ar"
+chmod 700 "$work/cc" "$work/ar"
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/rust-lld"
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C linker-flavor=ld.lld -C strip=symbols"
+export CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_TARGET_DIR="$work/target"
+cargo build --locked --offline -p orange-worker --bin orange-personal-node --target x86_64-unknown-linux-musl
+cp -n "$work/target/x86_64-unknown-linux-musl/debug/orange-personal-node" "$out"
+shasum -a 256 "$out"

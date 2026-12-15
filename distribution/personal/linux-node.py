@@ -18,7 +18,7 @@ ROOT = Path.home() / '.local/share/orange-personal'
 STATE = ROOT / 'state'
 UNIT = Path.home() / '.config/systemd/user/orange-personal.service'
 PINS = {
-    'node': '2e1de0149c43d76aa7d1731880bffa45f1274da98e6e335bd2ed179dab9aaf67',
+    'node': '3e5d9f665e6d014ff0052358e459ee5be465b8c74307bc156ace24bff95d1601',
     'run-llama12': 'cb1334e238035bdd5976066b9298296f3ddccbc771885fd96b8c7083a2452b47',
     'qwen2.5-0.5b-instruct-q4_k_m.gguf': '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
 }
