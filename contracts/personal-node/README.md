@@ -79,6 +79,10 @@ Windows 目标采用 Linux 用户态节点和 WSL2。运行环境须能提供已
 
 仅 `--workspaces --rust-vm DIRECTORY PIN` 显式开启。沿用 V3 信封、分片、审批与租约，profile 为 `rustc-1.97.1-kvm-v1:` 加 64 位小写十六进制镜像配置摘要。旧节点拒绝未知 profile。编号 0 固定 src/lib.rs，其他文件为 src 下的 .rs 模块。required 必须为空。执行前重新校验私有目录、KVM 和镜像。结果为 version、verdict 和 log 组成的 JSON 文本，传输完成与测试通过分别判断。详见[使用和限制](../../distribution/personal/rust-vm/README.md)。
 
+### 可选 Cargo 工作区
+
+单独指定 --cargo-vm 后接受 `cargo-1.97.1-kvm-v1:` 加已核验配置 SHA-256。编号 0 是根 Cargo.toml，其后为按路径字节升序排列的其余文件，必须包含 Cargo.lock。与原单库和 Wasm 使用相同的上传、执行、查询和删除路由。最多 96 个文件，合计 2 MiB。清单、成员和依赖先由客户端核对，节点在提交及领取时再次检查。来宾使用独立锁定的 Cargo 层和只读 /project。报告为版本 2 JSON，包含原始日志、编译和测试退出码、通过、失败、跳过数量及判定。无有效分项或不一致的汇总不能通过。详见[节点使用说明](../../distribution/personal/rust-vm/README.md)。
+
 ### 自定义程序
 
 使用 `examples/personal-workspace/build.sh /绝对路径/summary.wasm` 编译无外部依赖的示例，ZIG_BIN 指向 Zig 0.14.1。模块导出 memory 和 `orange_run(input_ptr, input_size, output_ptr, output_capacity) -> i32`，四个参数均为 i32，返回实际字节数。输入按小端 u32 文件数量开始，每份文件依次为小端 u32 名称长度、u32 内容长度、名称字节和内容字节。运行时在模块已有内存末尾追加缓冲区，不复用其他任务内存。

@@ -1,7 +1,10 @@
 use super::{Error, Profile, Result, hex64};
 use crate::owned::{
     wire::digest,
-    workspace_wire::{MAX_FILE, MAX_INPUTS, MAX_TOTAL, rust_source},
+    workspace_wire::{
+        CARGO_FILES, CARGO_PIN, CARGO_TOTAL, MAX_FILE, MAX_INPUTS, MAX_TOTAL, cargo_path,
+        cargo_snapshot, rust_source,
+    },
 };
 use rustix::{
     fs::{MemfdFlags, memfd_create},
@@ -104,15 +107,25 @@ fn number(input: &mut &[u8]) -> Result<usize> {
     input.read_exact(&mut bytes)?;
     Ok(u32::from_le_bytes(bytes) as usize)
 }
-fn source(out: &mut File, mut input: &[u8]) -> Result<()> {
+fn source(out: &mut File, mut input: &[u8], cargo: bool) -> Result<()> {
     let size = number(&mut input)?;
     if !(8..=MAX_FILE as usize).contains(&size) {
         return Err(Error::Config);
     }
     let code = input.split_off(..size).ok_or(Error::Config)?;
-    record(out, "src/lib.rs", 0o100444, code)?;
+    let mut files = BTreeMap::new();
+    if cargo {
+        files.insert(
+            "Cargo.toml".to_owned(),
+            std::str::from_utf8(code)
+                .map_err(|_| Error::Config)?
+                .to_owned(),
+        );
+    } else {
+        record(out, "src/lib.rs", 0o100444, code)?;
+    }
     let count = number(&mut input)?;
-    if !(1..=MAX_INPUTS).contains(&count) {
+    if count == 0 || count > if cargo { CARGO_FILES - 1 } else { MAX_INPUTS } {
         return Err(Error::Config);
     }
     let mut names = BTreeSet::new();
@@ -122,11 +135,32 @@ fn source(out: &mut File, mut input: &[u8]) -> Result<()> {
         let length = number(&mut input)?;
         let len = number(&mut input)?;
         total += len;
-        if length > 160 || len > MAX_FILE as usize || total > MAX_TOTAL as usize {
+        if length > 160
+            || len > MAX_FILE as usize
+            || total
+                > if cargo {
+                    CARGO_TOTAL as usize - size
+                } else {
+                    MAX_TOTAL as usize
+                }
+        {
             return Err(Error::Config);
         }
         let path = std::str::from_utf8(input.split_off(..length).ok_or(Error::Config)?)
             .map_err(|_| Error::Config)?;
+        if cargo {
+            if !cargo_path(path) || files.contains_key(path) {
+                return Err(Error::Config);
+            }
+            let body = input.split_off(..len).ok_or(Error::Config)?;
+            files.insert(
+                path.to_owned(),
+                std::str::from_utf8(body)
+                    .map_err(|_| Error::Config)?
+                    .to_owned(),
+            );
+            continue;
+        }
         if !rust_source(path)
             || !names.insert(path)
             || path.split('/').count() > 8
@@ -154,6 +188,20 @@ fn source(out: &mut File, mut input: &[u8]) -> Result<()> {
     if !input.is_empty() {
         return Err(Error::Config);
     }
+    if cargo {
+        cargo_snapshot(&files).ok_or(Error::Config)?;
+        record(out, "project", 0o40555, &[])?;
+        let mut parents = BTreeSet::new();
+        for (name, bytes) in files {
+            for (index, _) in name.match_indices('/') {
+                let parent = format!("project/{}", &name[..index]);
+                if parents.insert(parent.clone()) {
+                    record(out, &parent, 0o40555, &[])?;
+                }
+            }
+            record(out, &format!("project/{name}"), 0o100444, bytes.as_bytes())?;
+        }
+    }
     record(out, "TRAILER!!!", 0, &[])
 }
 
@@ -170,11 +218,24 @@ pub fn launch() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let profile = Profile::open(path.into(), pin.clone())?;
     let dir = &profile.dir;
     let mut frame = Vec::new();
-    io::stdin().take(335000).read_to_end(&mut frame)?;
+    let cargo = pin == CARGO_PIN;
+    let max = if cargo {
+        CARGO_TOTAL as usize + CARGO_FILES * 168 + 8
+    } else {
+        335000
+    };
+    io::stdin().take(max as u64 + 1).read_to_end(&mut frame)?;
+    if frame.len() > max {
+        return Err("oversized guest input".into());
+    }
     let mut ram = File::from(memfd_create("orange-guest", MemfdFlags::empty())?);
     io::copy(&mut File::open(dir.join("base.gz"))?, &mut ram)?;
     align(&mut ram)?;
-    source(&mut ram, &frame)?;
+    if cargo {
+        io::copy(&mut File::open(dir.join("cargo.gz"))?, &mut ram)?;
+        align(&mut ram)?;
+    }
+    source(&mut ram, &frame, cargo)?;
     ram.rewind()?;
     let initrd = format!("/proc/self/fd/{}", ram.as_raw_fd());
     let error = Command::new(dir.join("qemu"))
@@ -213,7 +274,11 @@ pub fn launch() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "-initrd",
             &initrd,
             "-append",
-            "console=ttyS0,115200 quiet loglevel=1 rootfstype=ramfs panic=-1 init=/init",
+            if cargo {
+                "console=ttyS0,115200 quiet loglevel=1 rootfstype=ramfs panic=-1 rdinit=/cargo-init"
+            } else {
+                "console=ttyS0,115200 quiet loglevel=1 rootfstype=ramfs panic=-1 init=/init"
+            },
         ])
         .exec();
     Err(error.into())

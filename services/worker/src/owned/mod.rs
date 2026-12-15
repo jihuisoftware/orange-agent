@@ -1,4 +1,6 @@
 //! Private one-owner inference. No registration with the shared dispatch or settlement plane.
+#[path = "../../../../contracts/personal-node/cargo_layout.rs"]
+pub mod cargo_layout;
 mod guest;
 mod resources;
 pub mod rust_vm;

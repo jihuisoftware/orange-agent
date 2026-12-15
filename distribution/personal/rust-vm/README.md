@@ -28,6 +28,24 @@ python3 -I scripts/check-personal-rust-vm.py --binary ./node --vm vm --pin "$PIN
 python3 -I scripts/check-rust-vm-interruption.py --binary ./node --vm vm --pin "$PIN" --config "$CONFIG"
 ```
 
+## 可选的 Cargo 多包任务
+
+运行单库任务不需要以下步骤。启用离线多包任务须先构建上面的 vm，再在同一私有目录执行下列命令。fetch.py --cargo 另外获取 Rust 官方 Cargo 1.97.1，已有对应归档时可加 --offline。不会改动原 vm。
+
+```sh
+python3 -I "$VMKIT/fetch.py" deps --cargo
+python3 -I "$VMKIT/cargo_layer.py" --base vm --output cargo-vm --cargo deps/cargo-1.97.1-x86_64-unknown-linux-gnu.tar.xz --crate archives/itoa-1.0.18.crate
+CARGO_PIN=b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417
+echo "$CARGO_PIN  cargo-vm/profile.json" | sha256sum -c -
+python3 -I scripts/check-personal-cargo-vm.py --binary ./node --config "$CONFIG" --vm cargo-vm --sample workspace
+```
+
+下面启动节点时追加 `--cargo-vm "$PWD/cargo-vm" "$CARGO_PIN"`。可与 --rust-vm 同时启用。它们共享一个执行槽。关闭 Cargo 选项后不再接收新 Cargo 任务。确认状态中的 cargo_vm 指纹。请确保仅有自己信任的配对，本选项对该私有节点已授权的配对生效。
+
+桌面构建 25 可选择 Cargo 根目录。命令行则在下面 prepare 示例中将 --source 和其后参数替换成 `--source "$PWD/workspace" --cargo-vm "$CARGO_PIN" --delay 30`。程序按清单枚举整个支持范围，务必逐项审核。含根清单、根锁文件、成员清单、各库 src 和 tests 下的 Rust 文件。最多 16 个库包、96 个文件、单文件 64 KiB、合计 2 MiB。显式成员和如 crates/* 的单层通配可用。内置示例的预期结果是 2 项通过和 2 项断言失败。测试结果只展示，不写回本机源码。
+
+来宾只含 itoa 1.0.18 这一个第三方归档及其许可材料。支持仅成员间路径依赖的工程。其他 registry 版本、未锁定或越界依赖、项目构建脚本、自定义目标和 Git 依赖不支持。Cargo 在无网来宾中用 --frozen --offline 分两步构建和测试。报告中 compile_exit、test_exit 和逐目标结果共同决定 verdict，编译错误不会计为运行测试。请不要把任务状态 completed 用作通过标识。
+
 ## 使用
 
 新建一个仅供预览使用的配置副本。以下设置只在 Linux 回环端口运行。端口冲突时另选空闲的本机端口。此进程也包含个人推理路由，未选定个人设备和单独批准时不要发起模型调用。不要同时用两个节点调度同一张 GPU。
@@ -61,6 +79,6 @@ python3 -I "$TOOL" "$CLIENT" revoke
 
 ## 结果边界
 
-- 仅支持 `src/lib.rs` 和显式选定的 1 至 16 个 src 下的 UTF-8 Rust 模块。每份最多 64 KiB，附加模块合计最多 256 KiB。Rust 1.97.1 的 rustc --test 使用 2024 edition 与 musl 目标，无 Cargo 依赖解析、build.rs、集成测试目录、远程终端或宿主文件写回。
+- 单库模式仅支持 `src/lib.rs` 和显式选定的 1 至 16 个 src 下的 UTF-8 Rust 模块。每份最多 64 KiB，附加模块合计最多 256 KiB。Rust 1.97.1 的 rustc --test 使用 2024 edition 与 musl 目标，无 Cargo 依赖解析、build.rs、集成测试目录、远程终端或宿主文件写回。
 - completed 表示已经收到运行报告。判断测试必须同时检查 `tests_passed` 和 `verdict`。只有 passed 为通过。compile_error、test_failed、incomplete 分别表示编译错误、测试失败、零测试或跳过测试。测试报告来自提交的程序，不能充当第三方可信证明。日志超过 8192 字节、进程异常或无法确认输出会拒绝报告。
-- 若虚拟机未启用、工具链或镜像摘要有变、文件类型不符或 KVM 不可用，停止操作。没有宿主执行降级路径。此能力不适用于公开算力市场。当前入口为命令行，Flutter 原有工作区仍使用 Wasm 文件统计。
+- 若虚拟机未启用、工具链或镜像摘要有变、文件类型不符或 KVM 不可用，停止操作。没有宿主执行降级路径。此能力不适用于公开算力市场。Flutter 仍可独立使用 Wasm 文件统计。

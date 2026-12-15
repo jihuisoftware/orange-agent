@@ -29,8 +29,13 @@ async fn begin(
 ) -> Result<Json<WorkspaceReceipt>> {
     let n = shared.lock()?;
     available(&n)?;
+    let profile = if req.workspace.cargo() {
+        &n.cargo_vm
+    } else {
+        &n.rust_vm
+    };
     if let Some(pin) = req.workspace.vm_pin()
-        && n.rust_vm.as_ref().map(Profile::pin) != Some(pin)
+        && profile.as_ref().map(Profile::pin) != Some(pin)
     {
         return Err(Error::Denied);
     }
@@ -45,8 +50,12 @@ async fn part(
     let n = shared.lock()?;
     available(&n)?;
     let peer = n.peer(&h)?;
-    n.store
-        .require_workspace_profile(&peer, &id, n.rust_vm.as_ref().map(Profile::pin))?;
+    n.store.require_workspace_profile(
+        &peer,
+        &id,
+        n.rust_vm.as_ref().map(Profile::pin),
+        n.cargo_vm.as_ref().map(Profile::pin),
+    )?;
     Ok(Json(n.store.part(&peer, &id, index, &body, now()?)?))
 }
 async fn commit(
@@ -58,8 +67,12 @@ async fn commit(
     let n = shared.lock()?;
     available(&n)?;
     let peer = n.peer(&h)?;
-    n.store
-        .require_workspace_profile(&peer, &id, n.rust_vm.as_ref().map(Profile::pin))?;
+    n.store.require_workspace_profile(
+        &peer,
+        &id,
+        n.rust_vm.as_ref().map(Profile::pin),
+        n.cargo_vm.as_ref().map(Profile::pin),
+    )?;
     Ok(Json(n.store.commit_workspace(&peer, &id, &req, now()?)?))
 }
 async fn read(
@@ -139,7 +152,9 @@ async fn execute(
         if data.len() > MAX_OUTPUT {
             return None;
         }
-        if work.vm_pin.is_some() {
+        if work.vm_pin.as_deref() == Some(crate::owned::workspace_wire::CARGO_PIN) {
+            crate::owned::rust_vm::cargo_report(&data)
+        } else if work.vm_pin.is_some() {
             crate::owned::rust_vm::report(&data)
         } else {
             String::from_utf8(data).ok()
@@ -189,7 +204,11 @@ impl Shared {
             cancel,
         });
         let state = self.clone();
-        let profile = node.rust_vm.clone();
+        let profile = if work.vm_pin.as_deref() == Some(crate::owned::workspace_wire::CARGO_PIN) {
+            node.cargo_vm.clone()
+        } else {
+            node.rust_vm.clone()
+        };
         tokio::spawn(async move {
             let (answer, clean) = execute(&work, profile, rx).await;
             if let Ok(mut n) = state.lock() {

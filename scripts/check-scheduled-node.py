@@ -31,10 +31,10 @@ def digest(v):
 
 
 @contextmanager
-def running(exe,root,cfg,prior=None,workspaces=False,pool=False,vm=None):
+def running(exe,root,cfg,prior=None,workspaces=False,pool=False,vm=None,cargo=None):
     config=root/'config.json'
     config.write_bytes(wire(cfg))
-    proc=subprocess.Popen([exe,config,root,*(['--pair'] if prior is None else []),*(['--workspaces'] if workspaces else []),*(['--pool'] if pool else []),*(['--rust-vm',*vm] if vm else [])],cwd=root,env={'PATH':'/usr/bin:/bin'},stdout=subprocess.PIPE)
+    proc=subprocess.Popen([exe,config,root,*(['--pair'] if prior is None else []),*(['--workspaces'] if workspaces else []),*(['--pool'] if pool else []),*(['--rust-vm',*vm] if vm else []),*(['--cargo-vm',*cargo] if cargo else [])],cwd=root,env={'PATH':'/usr/bin:/bin'},stdout=subprocess.PIPE)
     try:
         with selectors.DefaultSelector() as sel:
             sel.register(proc.stdout,selectors.EVENT_READ)

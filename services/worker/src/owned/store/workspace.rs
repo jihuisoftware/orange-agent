@@ -57,6 +57,7 @@ fn manifest(db: &Connection, peer: &str, id: &str, state: &str) -> Result<Worksp
 }
 
 fn materialize(db: &Connection, w: &Workspace) -> Result<(Vec<u8>, Vec<u8>)> {
+    let mut cargo = std::collections::BTreeMap::new();
     let mut module = vec![];
     let mut input = (w.files.len() as u32).to_le_bytes().to_vec();
     for (index, spec) in w.items().enumerate() {
@@ -71,6 +72,12 @@ fn materialize(db: &Connection, w: &Workspace) -> Result<(Vec<u8>, Vec<u8>)> {
         if body.len() != spec.bytes as usize || digest(&body) != spec.sha256 {
             return Err(Error::Conflict);
         }
+        if w.cargo() {
+            cargo.insert(
+                spec.name.clone(),
+                String::from_utf8(body.clone()).map_err(|_| Error::Conflict)?,
+            );
+        }
         if index == 0 {
             module = body;
             continue;
@@ -79,6 +86,9 @@ fn materialize(db: &Connection, w: &Workspace) -> Result<(Vec<u8>, Vec<u8>)> {
         input.extend(spec.bytes.to_le_bytes());
         input.extend(spec.name.as_bytes());
         input.extend(body);
+    }
+    if w.cargo() {
+        crate::owned::workspace_wire::cargo_snapshot(&cargo).ok_or(Error::Denied)?;
     }
     Ok((module, input))
 }
@@ -154,9 +164,15 @@ impl Store {
             params![w.id,peer,w.fingerprint(),raw,w.start_at,w.deadline,w.deadline.min(at+900)])?!=1{return Err(Error::Busy);}
         self.workspace(peer, &w.id, at)
     }
-    pub fn require_workspace_profile(&self, peer: &str, id: &str, pin: Option<&str>) -> Result<()> {
+    pub fn require_workspace_profile(
+        &self,
+        peer: &str,
+        id: &str,
+        pin: Option<&str>,
+        cargo: Option<&str>,
+    ) -> Result<()> {
         let w = manifest(&self.db, peer, id, "uploading")?;
-        if w.vm_pin().is_some() && w.vm_pin() != pin {
+        if w.vm_pin().is_some() && w.vm_pin() != if w.cargo() { cargo } else { pin } {
             return Err(Error::Denied);
         }
         Ok(())
@@ -367,6 +383,66 @@ mod tests {
         assert_eq!(s.db.query_row("SELECT count(*) FROM workspaces WHERE manifest IS NOT NULL OR output IS NOT NULL OR lease IS NOT NULL",[],|r|r.get::<_,i64>(0)).expect("state"),0);
     }
     #[test]
+    fn cargo_requires_approved_tree_and_matching_profile() {
+        use crate::owned::workspace_wire::{CARGO_PIN, CARGO_PROFILE};
+        let (_d, s, q) = fixture();
+        let peer = &q.question.peer;
+        let bytes = [
+            "[package]\nname='example'\nversion='0.1.0'",
+            "version=4\n[[package]]\nname='example'\nversion='0.1.0'",
+            "#[test]fn works(){}",
+        ];
+        let spec = |name: &str, body: &str| FileSpec {
+            name: name.into(),
+            bytes: body.len() as u32,
+            sha256: digest(body),
+        };
+        for reject in [true, false] {
+            let mut request = sample(peer, &s.device);
+            let w = &mut request.workspace;
+            let lock = if reject { "version=4" } else { bytes[1] };
+            w.profile = CARGO_PROFILE.into();
+            w.required.clear();
+            w.module = spec("Cargo.toml", bytes[0]);
+            w.files = vec![spec("Cargo.lock", lock), spec("src/lib.rs", bytes[2])];
+            request.approval = w.approval("upload");
+            let auth = Commit {
+                approval: w.approval("execute"),
+            };
+            let id = w.id.clone();
+            s.begin_workspace(peer, &request, 1200).expect("review");
+            assert!(
+                s.require_workspace_profile(peer, &id, Some(CARGO_PIN), None)
+                    .is_err()
+            );
+            assert!(
+                s.require_workspace_profile(peer, &id, None, Some(&"0".repeat(64)))
+                    .is_err()
+            );
+            s.require_workspace_profile(peer, &id, None, Some(CARGO_PIN))
+                .expect("confirmed profile");
+            s.part(peer, &id, 0, bytes[0].as_bytes(), 1201)
+                .expect("manifest");
+            assert!(s.commit_workspace(peer, &id, &auth, 1201).is_err());
+            assert!(s.part(peer, &id, 1, b"changed", 1202).is_err());
+            s.part(peer, &id, 1, lock.as_bytes(), 1202).expect("lock");
+            s.part(peer, &id, 2, bytes[2].as_bytes(), 1203)
+                .expect("source");
+            if reject {
+                assert!(s.commit_workspace(peer, &id, &auth, 1204).is_err());
+                assert!(s.claim_workspace(1400).expect("queue").is_none());
+            } else {
+                s.commit_workspace(peer, &id, &auth, 1204).expect("commit");
+                assert!(s.commit_workspace(peer, &id, &auth, 1205).is_err());
+                let work = s.claim_workspace(1400).expect("queue").expect("claim");
+                assert_eq!(work.vm_pin.as_deref(), Some(CARGO_PIN));
+                assert!(s.claim_workspace(1401).expect("lease").is_none());
+            }
+            s.delete_workspace(peer, &id, 1402).expect("delete");
+            empty(&s);
+        }
+    }
+    #[test]
     fn native_manifest_binds_the_profile_and_rust_sources() {
         use crate::owned::workspace_wire::RUST_VM;
         let (_dir, store, question) = fixture();
@@ -397,14 +473,18 @@ mod tests {
         }
         store.begin_workspace(peer, &r, 1200).expect("begin");
         let id = &r.workspace.id;
-        assert!(store.require_workspace_profile(peer, id, None).is_err());
         assert!(
             store
-                .require_workspace_profile(peer, id, Some(&digest("changed")))
+                .require_workspace_profile(peer, id, None, None)
+                .is_err()
+        );
+        assert!(
+            store
+                .require_workspace_profile(peer, id, Some(&digest("changed")), None)
                 .is_err()
         );
         store
-            .require_workspace_profile(peer, id, Some(&pin))
+            .require_workspace_profile(peer, id, Some(&pin), None)
             .expect("pinned");
         store.part(peer, id, 0, code, 1200).expect("Rust entry");
         store.part(peer, id, 1, b"note", 1200).expect("Rust source");

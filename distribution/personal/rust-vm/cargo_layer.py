@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import runpy
 import stat
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -76,3 +77,42 @@ def layer(folder,cargo,crate):
     payload=gzip.compress(data.getvalue(),compresslevel=2,mtime=0)
     if hashlib.sha256(payload).hexdigest()!=LAYER_HASH:raise ValueError('unexpected Cargo guest layer')
     return payload
+
+
+PROFILE='b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417'
+
+
+def assemble(vm,output,cargo,crate):
+    if (os.getuid()==0 or vm.absolute()!=vm.resolve() or vm.stat().st_uid!=os.getuid()
+            or vm.stat().st_mode&0o077 or os.path.lexists(output)):
+        raise ValueError('private owner base and new destination required')
+    policy=vm/'profile.json'
+    if policy.is_symlink() or base['sha'](policy)!=base['PIN']:raise ValueError('unexpected base')
+    files=json.loads(policy.read_bytes())
+    if {entry.name for entry in vm.iterdir()}!=set(files)|{'profile.json'}:raise ValueError('unlisted file')
+    with tempfile.TemporaryDirectory(dir=output.absolute().parent) as tmp:
+        dest=Path(tmp)/'image'
+        dest.mkdir(mode=0o700)
+        for name,digest in files.items():
+            part=vm/name
+            if part.is_symlink() or not part.is_file():raise ValueError('unexpected base file')
+            shutil.copyfile(part,dest/name)
+            if base['sha'](dest/name)!=digest:raise ValueError('base changed')
+        (dest/'qemu').chmod(0o500)
+        (dest/'cargo.gz').write_bytes(layer(dest,cargo,crate))
+        files['cargo.gz']=LAYER_HASH
+        manifest=dest/'profile.json'
+        manifest.write_text(json.dumps(files,sort_keys=True,indent=2)+'\n')
+        if base['sha'](manifest)!=PROFILE:raise ValueError('profile changed')
+        dest.rename(output)
+    print('cargo-kvm-v1',PROFILE)
+
+
+if __name__=='__main__':
+    import argparse
+    os.umask(0o077)
+    p=argparse.ArgumentParser()
+    for name in ['base','output','cargo','crate']:
+        p.add_argument('--'+name,type=Path,required=True)
+    args=p.parse_args()
+    assemble(args.base,args.output,args.cargo,args.crate)

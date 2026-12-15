@@ -26,13 +26,16 @@ def regular(path):
     return stat.S_ISREG(m.st_mode) and m.st_nlink==1 and m.st_uid==os.getuid()
 
 
-def fetch(folder,offline):
+def fetch(folder,offline,cargo=False):
     os.umask(0o077)
     if not offline:folder.mkdir(mode=0o700,exist_ok=True)
     if (os.geteuid()==0 or folder.absolute()!=folder.resolve() or not folder.is_dir() or
         folder.stat().st_uid!=os.getuid() or folder.stat().st_mode & 0o077):
         raise ValueError('use a private owner directory')
     lock=json.loads((DIR/'inputs.json').read_bytes())
+    if cargo:
+        layer=runpy.run_path(str(DIR/'cargo_layer.py'))
+        lock[layer['CARGO']+'.tar.xz']=layer['CARGO_HASH']
     urls={Path(s).name.split('_')[0]+'.deb':'https://archive.ubuntu.com/ubuntu/pool/main/'+s for s in UBUNTU.splitlines()}
     for name in lock:
         if name.endswith('.tar.xz') and Path(name).name==name:
@@ -56,5 +59,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('deps',type=Path)
     parser.add_argument('--offline',action='store_true')
+    parser.add_argument("--cargo",action="store_true")
     args=parser.parse_args()
-    fetch(args.deps,args.offline)
+    fetch(args.deps,args.offline,args.cargo)

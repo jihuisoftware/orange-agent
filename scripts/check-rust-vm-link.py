@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 HERE=Path(__file__).resolve().parent
 
 
-def agent(pin):
+def agent(pin,cargo=False):
     # stdout is a private channel to the test parent. Never log pairing data.
     if sys.stdout.isatty():raise RuntimeError('private pipe required')
     signal.alarm(180)
@@ -29,7 +29,8 @@ def agent(pin):
     cfg.update(bind='127.0.0.1:0',allow_private_lan=False)
     with tempfile.TemporaryDirectory(prefix='oa-vm-link-') as tmp:
         state=Path(tmp)
-        with harness['running'](Path('node').resolve(),state,cfg,workspaces=True,vm=(Path('vm').resolve(),pin)) as (offer,_):
+        opts={'cargo':(Path('cargo-vm').resolve(),pin)} if cargo else {'vm':(Path('vm').resolve(),pin)}
+        with harness['running'](Path('node').resolve(),state,cfg,workspaces=True,**opts) as (offer,_):
             print(json.dumps(offer),flush=True)
             with sqlite3.connect((state/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
                 for cmd in sys.stdin:
@@ -136,12 +137,13 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--pin',required=True)
     parser.add_argument('--agent',action='store_true')
+    parser.add_argument('--cargo',action='store_true')
     parser.add_argument('--host')
     parser.add_argument('--socket',type=Path)
     parser.add_argument('--folder')
     args=parser.parse_args()
     assert re.fullmatch('[0-9a-f]{64}',args.pin)
-    if args.agent:agent(args.pin)
+    if args.agent:agent(args.pin,args.cargo)
     else:
         with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-vm-client-') as d:
             check(args,Path(d))

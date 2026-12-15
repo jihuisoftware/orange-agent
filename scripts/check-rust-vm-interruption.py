@@ -34,7 +34,12 @@ def test(root,node,cfg,vm,pin):
             return
         assert item.returncode==0,actions[0]
         return json.loads(item.stdout)
-    command=[node,config,state,'--workspaces','--pair','--rust-vm',vm]
+    cargo=pin==runpy.run_path(str(HERE.parent/'distribution/personal/workspace.py'))['CARGO_PIN']
+    if cargo:
+        (path/'Cargo.toml').write_text("[package]\nname='probe'\nversion='0.1.0'\nedition='2024'\n")
+        (path/'Cargo.lock').write_text("version=4\n[[package]]\nname='probe'\nversion='0.1.0'\n")
+    mode='--cargo-vm' if cargo else '--rust-vm'
+    command=[node,config,state,'--workspaces','--pair',mode,vm]
     mismatch=subprocess.run([*command,'0'*64],capture_output=True,timeout=15)
     assert mismatch.returncode!=0 and not (state/'pair.json').exists()
     process=subprocess.Popen([*command,pin],stdout=subprocess.PIPE,cwd=root)
@@ -46,7 +51,7 @@ def test(root,node,cfg,vm,pin):
         cfg['bind']=hello['endpoint'].removeprefix('https://')
         offer=json.loads((state/'pair.json').read_bytes())
         token=cli('prepare','--offer',state/'pair.json','--source',path,'--device',hello['device'],
-                  '--endpoint',hello['endpoint'],'--rust-vm',pin,'src/worker.rs')['upload']
+                  '--endpoint',hello['endpoint'],mode,pin,*([] if cargo else ['src/worker.rs']))['upload']
         auth=cli('upload','--approve',token)['execute']
         assert cli('execute','--approve',auth)['state']=='queued'
         child=None
@@ -75,7 +80,8 @@ def test(root,node,cfg,vm,pin):
         if process.poll() is None:
             process.kill()
             process.wait(5)
-    with S['running'](node,state,cfg,offer,workspaces=True,vm=(vm,pin)):
+    options={'cargo' if cargo else 'vm':(vm,pin)}
+    with S['running'](node,state,cfg,offer,workspaces=True,**options):
         assert cli('result')['state']=='unknown'
         cli('execute','--approve',auth,fail=True)
         time.sleep(1.5)

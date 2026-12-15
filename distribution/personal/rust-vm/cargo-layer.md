@@ -1,6 +1,6 @@
 # Cargo 来宾离线验收
 
-本目录的 cargo_layer.py 与 scripts/check-frozen-cargo-vm.py 仅用于本人 Linux KVM 设备的离线实验。没有注册节点路由、端口或服务。桌面构建 24 的多包工具在 macOS 本机沙盒中运行。远程 V3 仍使用原有单库协议和原来宾。
+本目录的 cargo_layer.py 与 scripts/check-frozen-cargo-vm.py 仅用于本人 Linux KVM 设备的离线实验。独立实验工具不注册节点路由、端口或服务。构建 24 的桌面多包工具在 macOS 本机执行。自构建 25 起，新增面向远程提交的 --cargo-vm 模式，操作方式见 README.md。
 
 ## 复测准备
 

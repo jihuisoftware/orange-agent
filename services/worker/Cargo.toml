@@ -30,6 +30,7 @@ tokio-stream.workspace = true
 windows-registry = "=0.6.1"
 
 [target.'cfg(unix)'.dependencies]
+toml = { version = "=1.1.4", default-features = false, features = ["std","parse","serde"] }
 orange-model-runtime.workspace = true
 wasmi = { version = "=2.0.6", default-features = false, features = ["stable", "std", "validate", "extra-checks", "deterministic", "portable-dispatch"] }
 axum.workspace = true

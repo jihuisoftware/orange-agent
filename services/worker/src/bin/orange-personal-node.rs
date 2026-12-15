@@ -31,14 +31,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (mut pairing, mut workspaces, mut pool) = (false, false, false);
     let mut vm = None;
+    let mut cargo = None;
     while let Some(flag) = args.next() {
-        if flag == "--rust-vm" && vm.is_none() {
+        if flag == "--rust-vm" || flag == "--cargo-vm" {
+            let dest = if flag == "--rust-vm" {
+                &mut vm
+            } else {
+                &mut cargo
+            };
+            if dest.is_some() {
+                return Err("duplicate VM option".into());
+            }
             let path = args.next().ok_or("missing VM directory")?;
             let pin = args
                 .next()
                 .and_then(|v| v.into_string().ok())
                 .ok_or("missing VM digest")?;
-            vm = Some(orange_worker::owned::rust_vm::Profile::open(
+            *dest = Some(orange_worker::owned::rust_vm::Profile::open(
                 path.into(),
                 pin,
             )?);
@@ -62,6 +71,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         workspaces,
         pool,
         vm,
+        cargo,
     )
     .await?;
     Ok(())

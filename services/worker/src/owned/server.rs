@@ -72,6 +72,7 @@ struct Node {
     workspace: Option<Active>,
     workspace_enabled: bool,
     rust_vm: Option<super::rust_vm::Profile>,
+    cargo_vm: Option<super::rust_vm::Profile>,
     quarantined: bool,
     closing: bool,
     config: Config,
@@ -418,7 +419,16 @@ pub async fn serve_with_options(
     workspace_enabled: bool,
     pool_enabled: bool,
 ) -> Result<()> {
-    serve_with_vm(root, config, pairing, workspace_enabled, pool_enabled, None).await
+    serve_with_vm(
+        root,
+        config,
+        pairing,
+        workspace_enabled,
+        pool_enabled,
+        None,
+        None,
+    )
+    .await
 }
 
 pub async fn serve_with_vm(
@@ -428,8 +438,16 @@ pub async fn serve_with_vm(
     workspace_enabled: bool,
     pool_enabled: bool,
     rust_vm: Option<super::rust_vm::Profile>,
+    cargo_vm: Option<super::rust_vm::Profile>,
 ) -> Result<()> {
-    if rust_vm.is_some() && !workspace_enabled {
+    if ((rust_vm.is_some() || cargo_vm.is_some()) && !workspace_enabled)
+        || rust_vm
+            .as_ref()
+            .is_some_and(|vm| vm.pin() == super::workspace_wire::CARGO_PIN)
+        || cargo_vm
+            .as_ref()
+            .is_some_and(|vm| vm.pin() != super::workspace_wire::CARGO_PIN)
+    {
         return Err(Error::Config);
     }
     if !root.is_absolute()
@@ -495,6 +513,7 @@ pub async fn serve_with_vm(
         workspace: None,
         workspace_enabled,
         rust_vm,
+        cargo_vm,
         quarantined: false,
         closing: false,
     })));

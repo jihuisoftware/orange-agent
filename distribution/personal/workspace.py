@@ -16,12 +16,16 @@ import stat
 import sys
 import tempfile
 import time
+import tomllib
 from urllib.parse import urlsplit
 import uuid
 
 PROTOCOL = 'orange-owned-workspace-v3'
 PROFILE = 'wasmi-2.0.6-pure-frame-v1'
 RUST_VM = 'rustc-1.97.1-kvm-v1:'
+CARGO_PIN = 'b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417'
+CARGO_PROFILE = 'cargo-1.97.1-kvm-v1:'+CARGO_PIN
+ITOA = '8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682'
 
 
 def check(ok, message):
@@ -146,8 +150,83 @@ def spec(name, data):
     return dict(name=name, bytes=len(data), sha256=sha(data))
 
 
+def cargo_files(root):
+    """Re-enumerate every time, including a fresh scan before showing a result."""
+    config=tomllib.loads(read_file(root,'Cargo.toml').decode())
+    policy=config.get('workspace',{})
+    check(isinstance(policy,dict) and 'exclude' not in policy,'invalid layout')
+    members=[''] if 'package' in config else []
+    paths={'Cargo.lock'}
+    remaining=512
+    def children(directory):
+        nonlocal remaining
+        check(directory.resolve(strict=True)==directory and directory.is_dir(),'invalid directory')
+        with os.scandir(directory) as nodes:
+            for row in nodes:
+                remaining-=1
+                check(remaining>=0 and not row.is_symlink(),'invalid or excessive input')
+                yield row
+    def scan(directory):
+        for row in children(directory):
+            if row.is_dir(follow_symlinks=False):
+                check(len(Path(row.path).relative_to(root).parts)<8,'deep directory')
+                scan(Path(row.path))
+            else:
+                check(row.is_file(follow_symlinks=False) and row.name.endswith('.rs'),'unexpected file')
+                paths.add(Path(row.path).relative_to(root).as_posix())
+                check(len(paths)<96,'too many files')
+    def valid(path):
+        return 1<=len(path.split('/'))<=5 and all(re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*',p)
+            and p not in ('src','tests','target','out','vendor','cargo','pubcache') for p in path.split('/'))
+    for member in policy.get('members',[]):
+        if member=='.' and '' in members:continue
+        if member.endswith('/*'):
+            prefix=member[:-2]
+            check(valid(prefix),'invalid wildcard')
+            names=[prefix+'/'+row.name for row in children(root/prefix)]
+            check(names,'empty wildcard')
+        else:names=[member]
+        for name in names:
+            check(valid(name) and len(members)<16 and name+'/' not in members,'invalid package')
+            members.append(name+'/')
+    check(members,'no library packages')
+    for name in members:
+        if name:paths.add(name+'Cargo.toml')
+        read_file(root,name+'Cargo.toml')
+        check(not os.path.lexists(root/name/'build.rs'),'build script')
+        scan(root/name/'src')
+        check(name+'src/lib.rs' in paths,'expected library')
+        if os.path.lexists(root/name/'tests'):scan(root/name/'tests')
+    for item in tomllib.loads(read_file(root,'Cargo.lock').decode())['package']:
+        if 'source' in item:
+            check((item['name'],item['version'],item['source'],item.get('checksum'))==(
+                'itoa','1.0.18','registry+https://github.com/rust-lang/crates.io-index',ITOA),'unsupported dependency')
+    check(len(paths)<96,'too many files')
+    return sorted(paths)
+
+
+def cargo_verdict(body):
+    check(set(body)=={'version','verdict','log','passed','failed','ignored','compile_exit','test_exit'}
+          and body['version']==2 and isinstance(body['log'],str) and 0<len(body['log'].encode())<=8192,
+          'invalid cargo report')
+    c,t=body['compile_exit'],body['test_exit']
+    numbers=[body[k] for k in ('passed','failed','ignored')]
+    check(all(type(n)==int and 0<=n<=8192 for n in numbers),'invalid counts')
+    if (c,t)==(101,-1):
+        check(numbers==[0,0,0] and body['verdict']=='compile_error','invalid build failure')
+        return
+    check(c==0 and t in (0,101),'invalid exits')
+    scores=re.findall(r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; 0 measured; 0 filtered out;',body['log'],re.M)
+    check(scores and [sum(map(int,column)) for column in zip(*scores)]==numbers,'inconsistent results')
+    passed,failed,ignored=numbers
+    verdict='test_failed' if failed else 'incomplete' if not passed or ignored else 'passed'
+    check(verdict==body['verdict'] and (t==0)==(failed==0),'invalid verdict')
+
+
 def snapshot(job):
     w = job['workspace']
+    if w['profile']==CARGO_PROFILE:
+        check(cargo_files(Path(job['root']))==[f['name'] for f in w['files']],'Cargo inputs changed')
     path = Path(job['module'])
     blobs = [read_file(path.parent, path.name)]
     blobs.extend(read_file(Path(job['root']), f['name']) for f in w['files'])
@@ -160,11 +239,19 @@ def snapshot(job):
 def prepare(root, opts):
     offer = json.loads(read_file(opts.offer.parent, opts.offer.name, 24000, private=True))
     address(offer, opts.endpoint, opts.device)
-    check(1 <= len(opts.files) <= 16 and len(set(opts.files)) == len(opts.files)
+    if opts.cargo_vm is not None:
+        check(opts.cargo_vm==CARGO_PIN and not opts.files and not opts.require,'expected pinned Cargo profile')
+        opts.files=cargo_files(opts.source)
+    check(1 <= len(opts.files) <= (95 if opts.cargo_vm else 16) and len(set(opts.files)) == len(opts.files)
           and 'program.wasm' not in opts.files, 'select one to sixteen different files')
     check(not root.is_relative_to(opts.source) and not opts.source.is_relative_to(root)
           and not opts.offer.is_relative_to(opts.source), 'separate private state and offer from source')
-    if opts.rust_vm is not None:
+    if opts.cargo_vm is not None:
+        profile=CARGO_PROFILE
+        entry='Cargo.toml'
+        opts.module=opts.source/entry
+        code=read_file(opts.source,entry)
+    elif opts.rust_vm is not None:
         check(re.fullmatch(r'[0-9a-f]{64}',opts.rust_vm) and not opts.require,'invalid Rust VM pin or text check')
         check(all(n.startswith('src/') and n.endswith('.rs') and n!='src/lib.rs'
                   and not any(part.endswith('.rs') for part in n.split('/')[:-1])
@@ -181,11 +268,11 @@ def prepare(root, opts):
         check(code.startswith(bytes.fromhex('0061736d01000000')), 'expected a WebAssembly module')
     contents=[read_file(opts.source,name) for name in opts.files]
     files=[spec(name,content) for name,content in zip(opts.files,contents,strict=True)]
-    if opts.rust_vm is not None:
+    if opts.rust_vm is not None or opts.cargo_vm is not None:
         for content in [code,*contents]:
             check(b'\0' not in content,'not a text source')
             content.decode('utf-8')
-    check(sum(f['bytes'] for f in files) <= 262144, 'snapshot exceeds budget')
+    check(sum(f['bytes'] for f in files) <= (2097152-len(code) if opts.cargo_vm else 262144), 'snapshot exceeds budget')
     t = int(time.time())
     check(offer['expires'] > t + 10 and 0 <= opts.delay <= 82800, 'expired or invalid window')
     check(len(opts.require.encode()) <= 160 and opts.require.isprintable() or not opts.require, 'invalid check')
@@ -247,7 +334,8 @@ def upload(root, job, token, limit):
 def act(root, job, options):
     op = options.action
     if op == 'upload':
-        check(1 <= options.limit <= 17, 'invalid part count')
+        if options.limit is None:options.limit=96 if job['workspace']['profile']==CARGO_PROFILE else 17
+        check(1 <= options.limit <= (96 if job['workspace']['profile']==CARGO_PROFILE else 17), 'invalid part count')
         return upload(root, job, options.approve, options.limit)
     if op == 'revoke':
         check(job['phase'] != 'review', 'no paired device')
@@ -282,7 +370,11 @@ def act(root, job, options):
     if r['state']=='completed':
         snapshot(job)
         view.update(sha256=r['sha256'], result=r['result'])
-        if w['profile'].startswith(RUST_VM):
+        if w['profile']==CARGO_PROFILE:
+            report=json.loads(r['result'])
+            cargo_verdict(report)
+            view.update(verdict=report['verdict'],tests_passed=report['verdict']=='passed')
+        elif w['profile'].startswith(RUST_VM):
             report=json.loads(r['result'])
             check(set(report)=={'version','verdict','log'} and report['version']==1 and
                   report['verdict'] in ('passed','test_failed','compile_error','incomplete')
@@ -313,14 +405,15 @@ def main():
     choice.add_argument('--rust-vm',metavar='SHA256',help='owner-approved KVM profile. Includes src/lib.rs and selected .rs files')
     for key in ['offer','source']:
         review.add_argument('--'+key,type=lambda p: Path(p).absolute(),required=True)
+    choice.add_argument('--cargo-vm',metavar='SHA256',help='preview the entire supported offline Cargo workspace')
     review.add_argument('--endpoint',required=True)
     review.add_argument('--device',required=True)
     review.add_argument('--delay',type=int,default=0)
     review.add_argument('--require',default='')
-    review.add_argument('files',nargs='+')
+    review.add_argument('files',nargs='*')
     transfer=sub.add_parser('upload')
     transfer.add_argument('--approve',required=True)
-    transfer.add_argument('--limit',type=int,default=17)
+    transfer.add_argument('--limit',type=int)
     sub.add_parser('execute').add_argument('--approve',required=True)
     sub.add_parser('result')
     sub.add_parser('export').add_argument('--sha256',required=True)

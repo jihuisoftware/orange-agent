@@ -12,7 +12,8 @@ import tomllib
 
 ROOT=Path(__file__).resolve().parents[1]
 NOTICES='d1e9d50a77e5d570c925adb03afa8a7e9b8c58cf14dff947f6839f35bd757558'
-NODE='1cac962e40aa635d027df0682e90b6887c721dbebf2ada2253bf24c2c7c7fb3f'
+NODE='f1c75a26e7488c1e2e184186087df868c0ebaf2cdf5fafe1b5a5dcca9981f746'
+COMPANION='ad2edd981280519eb81c2e98ca3df6ff96c289cc90bf03c00fb374a2e311ccb8'
 WASM='4799be8ecea8ba69611d341ac6caeb2c5099a57f4ca568e3ed828c42ac09665a'
 
 
@@ -35,7 +36,7 @@ def pack(opts):
     assert b'/private/tmp/oa-cross.' not in binary and bytes(Path.home())+b'/' not in binary
     files={'node':binary,'summary.wasm':opts.wasm.read_bytes(),'Cargo.lock':read('Cargo.lock')}
     assert sha(files['summary.wasm'])==WASM
-    for name in ['distribution/personal/workspace.py','contracts/personal-node/workspace_v3.rs',
+    for name in ['contracts/personal-node/cargo_layout.rs','scripts/check-personal-cargo-vm.py','distribution/personal/workspace.py','contracts/personal-node/workspace_v3.rs',
                  'contracts/personal-node/v1.rs','scripts/check-personal-rust-vm.py','scripts/check-scheduled-node.py',
                  'scripts/check-workspace-node.py','scripts/check-rust-vm-interruption.py','scripts/check-rust-vm-link.py',
                  'examples/personal-workspace/summary.c']:
@@ -50,22 +51,49 @@ def pack(opts):
             member=bundle.getmember('orange-platform/'+name)
             assert member.isfile()
             return bundle.extractfile(member).read()
-        assert files['Cargo.lock']==extract('Cargo.lock')
+
         files['licenses/inventory.json']=extract('licenses/inventory.json')
         inventory=json.loads(files['licenses/inventory.json'])
         packages=inventory['packages']
         assert not inventory['without_packaged_notice']
-        assert {(row['name'],row['version'],row['registry_checksum']) for row in packages}=={
-            (p['name'],p['version'],p['checksum']) for p in tomllib.loads(files['Cargo.lock'].decode())['package']
-            if p.get('source','').startswith('registry+')}
+
         for row in packages:
             assert row['notice_files']
             for path in row['notice_files']:
                 assert path.startswith('licenses/')
                 files[path]=extract(path)
+    required={(p['name'],p['version'],p['checksum']) for p in tomllib.loads(files['Cargo.lock'].decode())['package']
+              if p.get('source','').startswith('registry+')}
+    existing={(p['name'],p['version'],p['registry_checksum']) for p in packages}
+    assert existing<=required and sha(opts.companion.read_bytes())==COMPANION
+    with tarfile.open(opts.companion) as bundle:
+        def companion(name):
+            assert not Path(name).is_absolute() and '..' not in Path(name).parts
+            item=bundle.getmember('Orange-Project/'+name)
+            assert item.isfile()
+            return bundle.extractfile(item).read()
+        for row in json.loads(companion('licenses/inventory.json'))['packages']:
+            key=(row['name'],row['version'],row['registry_checksum'])
+            if key in required-existing:
+                assert row['notice_files']
+                for path in row['notice_files']:
+                    assert path.startswith('licenses/')
+                    files[path]=companion(path)
+                packages.append(row)
+                existing.add(key)
+        assert existing==required and len(packages)==len(required)
+        for item in bundle:
+            if item.isfile() and item.name.startswith('Orange-Project/workspace/'):
+                name=item.name.removeprefix('Orange-Project/')
+                files[name]=companion(name)
+        crate='archives/itoa-1.0.18.crate'
+        files[crate]=companion(crate)
+        assert sha(files[crate])=='8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682'
+    packages.sort(key=lambda row:(row['name'],row['version']))
+    files['licenses/inventory.json']=(json.dumps(inventory,sort_keys=True,indent=2)+'\n').encode()
     receipt=dict(source=rev,target='x86_64-unknown-linux-musl',node=sha(binary),development_only=True,
                  compiler='1.97.1',zig='0.14.1',protoc='36.2',assumes_existing_node_config=True,
-                 vm_default=False,registry_packages=len(packages),notice_source=NOTICES)
+                 vm_default=False,cargo_default=False,companion=COMPANION,registry_packages=len(packages),notice_source=NOTICES)
     files['preview.json']=(json.dumps(receipt,sort_keys=True,indent=2)+'\n').encode()
     files['SHA256SUMS']=''.join(sha(data)+'  '+name+'\n' for name,data in sorted(files.items())).encode()
     with opts.out.open('xb') as out,gzip.GzipFile(filename='',fileobj=out,mode='wb',mtime=0) as gz,tarfile.open(fileobj=gz,mode='w') as archive:
@@ -83,6 +111,6 @@ def pack(opts):
 if __name__=='__main__':
     os.umask(0o077)
     parser=argparse.ArgumentParser()
-    for item in ('first','second','wasm','notices','out'):
+    for item in ('first','second','wasm','notices','companion','out'):
         parser.add_argument('--'+item,required=True,type=Path)
     pack(parser.parse_args())

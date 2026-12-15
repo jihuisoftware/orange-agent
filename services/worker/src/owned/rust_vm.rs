@@ -26,9 +26,15 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::launch;
 
-pub(super) fn report(bytes: &[u8]) -> Option<String> {
+pub(super) fn cargo_report(bytes: &[u8]) -> Option<String> {
+    let (compile, tests, log) = frame(bytes, "OA_CARGO_1 ")?;
+    let report = super::workspace_wire::CargoReport::from_guest(compile, tests, log)?;
+    let body = serde_json::to_string(&report).ok()?;
+    (body.len() <= super::workspace_wire::MAX_OUTPUT).then_some(body)
+}
+fn frame(bytes: &[u8], prefix: &str) -> Option<(i32, i32, String)> {
     let text = std::str::from_utf8(bytes).ok()?;
-    let mut lines = text.lines().filter_map(|l| l.strip_prefix("OA_RUST_1 "));
+    let mut lines = text.lines().filter_map(|l| l.strip_prefix(prefix));
     let frame = lines.next()?.strip_suffix(" END")?;
     if lines.next().is_some() {
         return None;
@@ -40,6 +46,10 @@ pub(super) fn report(bytes: &[u8]) -> Option<String> {
     if log.len() > 8192 || log.trim().is_empty() || fields.next().is_some() {
         return None;
     }
+    Some((compile, tests, log))
+}
+pub(super) fn report(bytes: &[u8]) -> Option<String> {
+    let (compile, tests, log) = frame(bytes, "OA_RUST_1 ")?;
     let verdict = match (compile, tests) {
         (1, -1) => "compile_error",
         (0, 101) => "test_failed",
