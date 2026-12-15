@@ -4,10 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'agent_controller.dart';
+import 'studio_activity.dart';
 import 'personal_navigation.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_controller.dart';
+import 'studio_attachment.dart';
 import 'studio_markdown.dart';
 
 /// Persistent local chats are deliberately separate from device and tool sessions.
@@ -18,8 +21,10 @@ class StudioPanel extends StatefulWidget {
     required this.workspaces,
     this.modelReady = true,
     this.onTask,
+    this.agent,
   });
   final ChatGateway gateway;
+  final AgentController? agent;
   final List<WorkspaceView> workspaces;
   final bool modelReady;
   final bool Function(WorkspaceView)? onTask;
@@ -33,7 +38,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   final editor = FocusNode(), finder = FocusNode();
   final scroll = ScrollController();
   Timer? debounce;
-  bool showList = false;
+  bool showList = false, activity = false;
   String? displayed;
   int count = 0;
   ColorScheme get colors => Theme.of(context).colorScheme;
@@ -51,6 +56,15 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
     HardwareKeyboard.instance.addHandler(shortcuts);
     c.addListener(sync);
     unawaited(c.refresh());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Returning to the workbench must never revive a deleted goal snapshot.
+    if (PersonalNavigation.current(context) != PersonalSection.studio) {
+      activity = false;
+    }
   }
 
   @override
@@ -73,6 +87,14 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   void sync() {
     if (!mounted) return;
     final room = c.room;
+    if (c.sending &&
+        (!scroll.hasClients || scroll.position.extentAfter < 100)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && scroll.hasClients && c.sending) {
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+        }
+      });
+    }
     if (!c.busy &&
         (displayed != room?.head.id ||
             count != (room?.turns.length ?? 0) ||
@@ -92,6 +114,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   void hide() {
     debounce?.cancel();
     c.suspend();
+    activity = false;
     displayed = null;
     count = 0;
     draft.clear();
@@ -380,7 +403,10 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
 
   void focusSearch() {
     if (c.busy || c.hidden) return;
-    setState(() => showList = true);
+    setState(() {
+      showList = true;
+      activity = false;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) finder.requestFocus();
     });
@@ -404,6 +430,17 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
           final split =
               size.maxWidth >= 640 &&
               MediaQuery.textScalerOf(context).scale(14) <= 19;
+          final wide =
+              size.maxWidth >= 930 &&
+              MediaQuery.textScalerOf(context).scale(14) <= 19;
+          Widget details() => StudioActivity(
+            key: ValueKey(c.projectId),
+            studio: c,
+            agent: widget.agent,
+            ready: widget.modelReady,
+            close: () => setState(() => activity = false),
+          );
+          if (activity && !wide) return details();
           return DecoratedBox(
             decoration: BoxDecoration(
               color: colors.surface,
@@ -428,6 +465,10 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                       key: const ValueKey('studio-main'),
                       child: conversation(!split),
                     ),
+                  if (activity) ...[
+                    const VerticalDivider(width: 1),
+                    SizedBox(width: 238, child: details()),
+                  ],
                 ],
               ),
             ),
@@ -781,6 +822,16 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                   icon: const Icon(Icons.add_comment_outlined),
                   onPressed: c.busy || locked ? null : create,
                 ),
+              IconButton(
+                key: const ValueKey('studio-activity'),
+                tooltip: '任务进度',
+                onPressed: () => setState(() => activity = !activity),
+                icon: Icon(
+                  activity
+                      ? Icons.view_sidebar_rounded
+                      : Icons.view_sidebar_outlined,
+                ),
+              ),
               if (linked != null && !locked && widget.onTask != null)
                 IconButton(
                   tooltip: '在关联目录开始工作区任务 · ${linked.displayPath}',
@@ -824,7 +875,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
         Expanded(
           child: locked
               ? const Center(child: Text('项目已锁定'))
-              : rows.isEmpty
+              : rows.isEmpty && !c.sending
               ? welcome()
               : ListView.builder(
                   key: ValueKey(h?.id),
@@ -833,8 +884,65 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                     vertical: 14,
                     horizontal: 18,
                   ),
-                  itemCount: rows.length,
+                  itemCount: rows.length + (c.sending ? 1 : 0),
                   itemBuilder: (context, index) {
+                    if (index == rows.length) {
+                      return Column(
+                        key: const ValueKey('studio-generating'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (c.pendingQuestion.isNotEmpty)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: Container(
+                                margin: const EdgeInsets.only(
+                                  left: 26,
+                                  bottom: 16,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 15,
+                                  vertical: 11,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.primaryContainer,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Text(c.pendingQuestion),
+                              ),
+                            ),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.auto_awesome_rounded,
+                                color: colors.primary,
+                                size: 17,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  c.stopping
+                                      ? '正在停止…'
+                                      : c.preview.isEmpty
+                                      ? '正在等待本机模型…'
+                                      : '生成中 · 未保存',
+                                  style: Theme.of(context).textTheme.labelLarge,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (c.preview.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Text(
+                                c.preview,
+                                key: const ValueKey('studio-live-prefix'),
+                                style: Theme.of(context).textTheme.bodyLarge
+                                    ?.copyWith(height: 1.55),
+                              ),
+                            ),
+                        ],
+                      );
+                    }
                     final t = rows[index];
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -998,30 +1106,63 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
       ),
       child: Column(
         children: [
-          TextField(
-            key: const ValueKey('studio-input'),
-            controller: draft,
-            focusNode: editor,
-            readOnly: c.busy,
-            minLines: 1,
-            maxLines: 4,
-            decoration: const InputDecoration(
-              contentPadding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-              border: InputBorder.none,
-              hintText: '输入问题，⌘/Ctrl + Enter 发送',
+          if (!c.sending)
+            TextField(
+              key: const ValueKey('studio-input'),
+              controller: draft,
+              focusNode: editor,
+              readOnly: c.busy,
+              minLines: 1,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                contentPadding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                border: InputBorder.none,
+                hintText: '输入问题，⌘/Ctrl + Enter 发送',
+              ),
+              onChanged: (_) => setState(() {}),
             ),
-            onChanged: (_) => setState(() {}),
-          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
             child: Row(
               children: [
-                IconButton(
-                  tooltip: '保存草稿',
-                  key: const ValueKey('studio-save'),
-                  onPressed: !dirty || c.busy ? null : () => compose(false),
-                  icon: const Icon(Icons.save_outlined, size: 19),
-                ),
+                if (!c.sending && c.project?.workspaceId != null)
+                  IconButton(
+                    key: const ValueKey('studio-attach'),
+                    tooltip: '引用项目文件',
+                    icon: const Icon(Icons.attach_file_rounded, size: 19),
+                    onPressed: c.busy
+                        ? null
+                        : () {
+                            final workspace = scopes
+                                .where(
+                                  (w) =>
+                                      w.workspaceId == c.project?.workspaceId,
+                                )
+                                .firstOrNull;
+                            if (workspace == null) return;
+                            showDialog<void>(
+                              context: context,
+                              barrierDismissible: false,
+                              builder: (context) => StudioAttachmentDialog(
+                                gateway: widget.gateway,
+                                projectId: c.projectId,
+                                scope: HostWorkspaceRef(
+                                  workspaceId: workspace.workspaceId,
+                                  permissionVersion:
+                                      workspace.permissionVersion,
+                                  sessionToken: workspace.sessionToken!,
+                                ),
+                              ),
+                            );
+                          },
+                  ),
+                if (!c.sending)
+                  IconButton(
+                    tooltip: '保存草稿',
+                    key: const ValueKey('studio-save'),
+                    onPressed: !dirty || c.busy ? null : () => compose(false),
+                    icon: const Icon(Icons.save_outlined, size: 19),
+                  ),
                 Expanded(
                   child: Text(
                     c.sending

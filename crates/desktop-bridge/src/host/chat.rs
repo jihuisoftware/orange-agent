@@ -65,35 +65,86 @@ pub(crate) async fn answer(
     history: Vec<String>,
     question: String,
 ) -> Result<String, BridgeError> {
+    perform(handle, id, model, history, question, Delivery::Final).await
+}
+
+pub(super) enum Delivery {
+    Final,
+    Saved(Option<orange_agent_runtime::workspace::WorkspaceGrant>),
+    Attachment(orange_agent_runtime::workspace::WorkspaceGrant),
+}
+
+tokio::task_local! {
+    static PREVIEW: (String, watch::Sender<String>);
+}
+pub(super) fn preview_sender(id: &str) -> Option<watch::Sender<String>> {
+    PREVIEW
+        .try_with(|(request, sender)| (request == id).then(|| sender.clone()))
+        .ok()
+        .flatten()
+}
+
+pub(super) async fn perform(
+    handle: String,
+    id: String,
+    model: String,
+    history: Vec<String>,
+    question: String,
+    delivery: Delivery,
+) -> Result<String, BridgeError> {
     crate::actor::call(handle.clone(),move |r,rt|{
-        let mut stop = {
-            let signals = r.signals.lock().map_err(|_|failure("HOST_INTERNAL"))?;
-            let (_,sender)=signals.chat.as_ref().filter(|(expected,_)| expected==&id).ok_or_else(||failure("CHAT_STALE"))?;
+        let signals=r.signals.clone();
+        let mut stop={
+            let state=signals.lock().map_err(|_|failure("HOST_INTERNAL"))?;
+            let (_,sender)=state.chat.as_ref().filter(|(expected,_)|expected==&id).ok_or_else(||failure("CHAT_STALE"))?;
             sender.subscribe()
         };
         let result=(||{
             let connection=local_txt::model(r.current(&handle)?)?;
-            if connection.view.model_id!=model {return Err(failure("CHAT_MODEL_CHANGED"));}
-            if connection.view.display_name=="orange-local-qwen-coder-v1" {return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));}
-            let input=request(id,model,history,question,connection.view.context_tokens)?;
-            if *stop.borrow(){return Err(failure("CHAT_CANCELLED"));}
+            if connection.view.model_id!=model{return Err(failure("CHAT_MODEL_CHANGED"));}
+            if connection.view.display_name=="orange-local-qwen-coder-v1"{return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));}
+            let input=request(id.clone(),model,history,question,connection.view.context_tokens)?;
+            let grant=match &delivery{
+                Delivery::Saved(g)=>g.as_ref(),
+                Delivery::Attachment(g)=>Some(g),
+                Delivery::Final=>None,
+            };
+            let revoked=||grant.is_some_and(|g|g.is_revoked());
+            if *stop.borrow()||revoked(){return Err(failure("CHAT_CANCELLED"));}
+            let live=if let Delivery::Saved(g)=&delivery{
+                let (sender,receiver)=watch::channel(String::new());
+                signals.lock().map_err(|_|failure("HOST_INTERNAL"))?.live_chat=Some(crate::actor::LiveChat{
+                    request:id.clone(),receiver,grant:g.clone()
+                });
+                Some(sender)
+            }else{None};
             let response=rt.block_on(async{
                 let cancel=stop.clone();
+                let generate=async{
+                    let response=connection.gateway.generate_observed(&input,cancel);
+                    match live {
+                        Some(sender)=>PREVIEW.scope((id,sender),response).await,
+                        None=>response.await
+                    }
+                };
                 tokio::select!{
                     biased;
                     _=stop.changed()=>Err(failure("CHAT_CANCELLED")),
-                    output=tokio::time::timeout(Duration::from_secs(120),connection.gateway.generate_observed(&input,cancel))=>{
+                    _=async{while !revoked(){tokio::time::sleep(Duration::from_millis(75)).await}},if grant.is_some()=>Err(failure("STUDIO_LOCKED")),
+                    output=tokio::time::timeout(Duration::from_secs(120),generate)=>{
                         output.ok().and_then(Result::ok).ok_or_else(||failure("CHAT_UNCONFIRMED"))
                     }
                 }
             })?;
-            if *stop.borrow(){return Err(failure("CHAT_CANCELLED"));}
+            if *stop.borrow()||revoked(){return Err(failure("CHAT_CANCELLED"));}
             if response.finish_reason!="stop" || !response.tool_calls.is_empty() || response.text.trim().is_empty() || response.text.len()>16384 {
                 return Err(failure("CHAT_UNCONFIRMED"));
             }
             Ok(response.text)
         })();
-        r.signals.lock().map_err(|_|failure("HOST_INTERNAL"))?.chat=None;
+        let mut state=signals.lock().map_err(|_|failure("HOST_INTERNAL"))?;
+        state.live_chat=None;
+        state.chat=None;
         result
     }).await
 }

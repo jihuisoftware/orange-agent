@@ -1,4 +1,7 @@
 import 'dart:io';
+
+import 'studio_extras.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -32,6 +35,7 @@ void registerStudio(
 ) {
   final marker = File('$root/studio.json');
   if (stage == 'studio-create') {
+    registerStudioExtras(root, host, gateway);
     test(
       'personal conversations and project drafts commit independently',
       () async {
@@ -251,6 +255,13 @@ void registerStudio(
       await tap(find.text('Orange 方案').first);
       await wait(find.byTooltip('复制回答').first);
       await take('thread');
+      await tap(key('activity'));
+      expect(find.text('2 轮完整问答'), findsOneWidget);
+      expect(key('input'), findsOneWidget);
+      await tap(find.text('查看本机目标进度'));
+      await wait(find.text('暂无待处理目标'));
+      await take('activity');
+      await tap(find.byTooltip('收起任务进度'));
       await tap(find.byTooltip('编辑问题并另开会话').last);
       await settle();
       expect(
@@ -296,6 +307,15 @@ void registerStudio(
         await settle();
         expect(t.widget<TextField>(key('input')).controller!.text, '示例草稿');
       }
+      t.view.physicalSize = const Size(490, 600);
+      await settle();
+      await tap(key('activity'));
+      expect(find.text('当前会话'), findsOneWidget);
+      expect(key('input'), findsNothing);
+      await tap(find.byTooltip('收起任务进度'));
+      expect(t.widget<TextField>(key('input')).controller!.text, '示例草稿');
+      t.view.physicalSize = const Size(1200, 600);
+      await settle();
       await tap(find.byTooltip('外观'));
       await tap(find.text('深色'));
       await settle();

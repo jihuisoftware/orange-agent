@@ -24,6 +24,49 @@ class StudioController extends ChangeNotifier {
       sending = false,
       stopping = false;
   String? notice, request;
+  String preview = '', pendingQuestion = '';
+  int _streamEpoch = 0;
+
+  void _clearStream() {
+    ++_streamEpoch;
+    preview = '';
+    pendingQuestion = '';
+  }
+
+  Future<void> _follow(int ticket, String id) async {
+    final stream = ++_streamEpoch;
+    bool active() =>
+        live(ticket) &&
+        stream == _streamEpoch &&
+        request == id &&
+        sending &&
+        !stopping;
+    while (active()) {
+      try {
+        final next = await studioPreview(handle: handle, requestId: id);
+        if (!active()) return;
+        if (next != null &&
+            next.length > preview.length &&
+            next.startsWith(preview)) {
+          preview = next;
+          notifyListeners();
+        } else if (next == null && preview.isNotEmpty) {
+          preview = '';
+          notifyListeners();
+          return;
+        }
+      } catch (_) {
+        if (active()) {
+          preview = '';
+          notifyListeners();
+        }
+        // Preview loss never cancels or resubmits the in-flight turn.
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 42));
+    }
+  }
+
   int _epoch = 0, _search = 0;
   bool _alive = true;
   bool live(int n) => _alive && !hidden && n == _epoch;
@@ -86,6 +129,7 @@ class StudioController extends ChangeNotifier {
       if (live(n)) await _index(n);
     } catch (e) {
       if (!live(n)) return;
+      _clearStream();
       notice = describe(e);
       final id = room?.head.id;
       room = null;
@@ -101,6 +145,7 @@ class StudioController extends ChangeNotifier {
       }
     } finally {
       if (live(n)) {
+        _clearStream();
         request = null;
         busy = false;
         sending = false;
@@ -111,6 +156,7 @@ class StudioController extends ChangeNotifier {
   }
 
   void suspend() {
+    _clearStream();
     ++_epoch;
     ++_search;
     final id = request;
@@ -139,6 +185,7 @@ class StudioController extends ChangeNotifier {
   void stop() {
     if (!sending || stopping) return;
     stopping = true;
+    _clearStream();
     if (request case final id?) unawaited(_cancel(id));
     notifyListeners();
   }
@@ -293,6 +340,7 @@ class StudioController extends ChangeNotifier {
       return;
     }
     sending = true;
+    pendingQuestion = text.trim();
     notifyListeners();
     final id = await gateway.prepareLocal();
     if (!live(n) || stopping) {
@@ -300,6 +348,7 @@ class StudioController extends ChangeNotifier {
       return;
     }
     request = id;
+    unawaited(_follow(n, id));
     final reply = await sendStudioTurn(
       handle: handle,
       id: head.id,
@@ -309,6 +358,7 @@ class StudioController extends ChangeNotifier {
       question: text.trim(),
     );
     if (live(n)) {
+      _clearStream();
       room = reply;
       query = '';
       archived = false;

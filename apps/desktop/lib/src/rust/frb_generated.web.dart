@@ -157,6 +157,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace dco_decode_box_autoadd_schedule_workspace(dynamic raw);
 
   @protected
+  StudioAttachment dco_decode_box_autoadd_studio_attachment(dynamic raw);
+
+  @protected
   SupplyChange dco_decode_box_autoadd_supply_change(dynamic raw);
 
   @protected
@@ -811,6 +814,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatementEntry dco_decode_statement_entry(dynamic raw);
 
   @protected
+  StudioAttachment dco_decode_studio_attachment(dynamic raw);
+
+  @protected
   StudioProject dco_decode_studio_project(dynamic raw);
 
   @protected
@@ -1071,6 +1077,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScheduleWorkspace sse_decode_box_autoadd_schedule_workspace(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioAttachment sse_decode_box_autoadd_studio_attachment(
     SseDeserializer deserializer,
   );
 
@@ -1883,6 +1894,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatementEntry sse_decode_statement_entry(SseDeserializer deserializer);
 
   @protected
+  StudioAttachment sse_decode_studio_attachment(SseDeserializer deserializer);
+
+  @protected
   StudioProject sse_decode_studio_project(SseDeserializer deserializer);
 
   @protected
@@ -2210,6 +2224,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_schedule_workspace(
     ScheduleWorkspace self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_attachment(
+    StudioAttachment self,
     SseSerializer serializer,
   );
 
@@ -3257,6 +3277,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_statement_entry(
     StatementEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_studio_attachment(
+    StudioAttachment self,
     SseSerializer serializer,
   );
 

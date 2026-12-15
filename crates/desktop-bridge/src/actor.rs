@@ -114,6 +114,7 @@ pub(crate) enum ModelTransferSource {
 #[derive(Default)]
 pub(crate) struct Signals {
     pub chat: Option<(String, watch::Sender<bool>)>,
+    pub live_chat: Option<LiveChat>,
     pub txt: Option<(String, watch::Sender<bool>)>,
     pub workflow: Option<(String, watch::Sender<bool>)>,
     schedules: HashMap<(String, String), schedules::ScheduleControl>,
@@ -566,6 +567,68 @@ pub(crate) fn cancel_workflow(handle: &str, request: &str) -> Result<(), BridgeE
     }
 }
 
+pub(crate) struct LiveChat {
+    pub request: String,
+    pub receiver: watch::Receiver<String>,
+    pub grant: Option<WorkspaceGrant>,
+}
+
+impl Signals {
+    fn visible_chat(&self, request: &str) -> Option<String> {
+        let (id, stop) = self.chat.as_ref()?;
+        let live = self.live_chat.as_ref()?;
+        if request != id
+            || live.request != request
+            || *stop.borrow()
+            || live.grant.as_ref().is_some_and(WorkspaceGrant::is_revoked)
+        {
+            return None;
+        }
+        let text = live.receiver.borrow();
+        (!text.is_empty()).then(|| text.clone())
+    }
+}
+
+// Do not queue this read behind the inference that owns the SQLite actor.
+pub(crate) fn studio_preview(handle: &str, request: &str) -> Result<Option<String>, BridgeError> {
+    let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
+    let session = registry
+        .as_ref()
+        .filter(|s| s.view.handle == handle && !s.closed.load(Ordering::Acquire))
+        .ok_or_else(|| failure("STALE_HOST_HANDLE"))?;
+    let signals = session
+        .signals
+        .lock()
+        .map_err(|_| failure("HOST_INTERNAL"))?;
+    Ok(signals.visible_chat(request))
+}
+
+#[cfg(test)]
+mod live_chat_tests {
+    use super::*;
+    #[test]
+    fn only_current_uncancelled_ticket_can_read_a_preview() {
+        let (stop, _) = watch::channel(false);
+        let (tx, rx) = watch::channel(String::new());
+        let mut state = Signals {
+            chat: Some(("turn".into(), stop.clone())),
+            live_chat: Some(LiveChat {
+                request: "turn".into(),
+                receiver: rx,
+                grant: None,
+            }),
+            ..Default::default()
+        };
+        assert!(state.visible_chat("turn").is_none());
+        tx.send_replace("草稿".into());
+        assert!(state.visible_chat("other").is_none());
+        assert_eq!(state.visible_chat("turn").as_deref(), Some("草稿"));
+        stop.send_replace(true);
+        assert!(state.visible_chat("turn").is_none());
+        state.chat = None;
+        assert!(state.visible_chat("turn").is_none());
+    }
+}
 pub(crate) fn cancel_chat(handle: &str, request: &str) -> Result<(), BridgeError> {
     let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
     let session = registry

@@ -145,8 +145,13 @@ impl LocalGateway {
         let projection =
             llama_memory::Projection::for_request(&actual).map_err(GatewayIssue::from)?;
         let wire = projection.as_ref().map_or(&actual, |p| &p.request);
-        let answer = client
-            .generate(wire, cancel)
+        let preview = if wire.tools.is_empty() {
+            super::chat::preview_sender(&wire.invocation_id)
+        } else {
+            None
+        };
+        let (answer, _) = client
+            .generate_observed(wire, cancel, preview)
             .await
             .map_err(GatewayIssue::from)?;
         match projection {

@@ -520,7 +520,8 @@
         "StudioProject",
         "StudioSession",
         "StudioTurn",
-        "SessionHead"
+        "SessionHead",
+        "StudioAttachment"
       ],
       "functions": [
         "studioProjects",
@@ -531,7 +532,11 @@
         "openStudioSession",
         "changeStudioSession",
         "forkStudioSession",
-        "sendStudioTurn"
+        "sendStudioTurn",
+        "studioPreview",
+        "studioFiles",
+        "studioAttachment",
+        "askStudioAttachment"
       ]
     }
   }

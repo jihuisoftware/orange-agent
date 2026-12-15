@@ -228,6 +228,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
 
   Widget _studio() {
     Widget home() => StudioPanel(
+      agent: controller,
       key: ValueKey(widget.host.handle),
       gateway: ChatGateway(widget.host.handle),
       workspaces: workspaces,

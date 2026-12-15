@@ -101,3 +101,52 @@ pub async fn send_studio_turn(
 ) -> Result<StudioSession, BridgeError> {
     studio::send(handle, id, revision, request_id, model_id, question).await
 }
+
+/// Transient SSE prefix. Not a durable model result.
+pub async fn studio_preview(
+    handle: String,
+    request_id: String,
+) -> Result<Option<String>, BridgeError> {
+    crate::actor::studio_preview(&handle, &request_id)
+}
+
+#[derive(Clone, Debug)]
+pub struct StudioAttachment {
+    pub path: String,
+    pub sha256: String,
+    pub text: String,
+    pub total_bytes: String,
+    pub truncated: bool,
+}
+
+pub async fn studio_files(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    pattern: String,
+) -> Result<Vec<String>, BridgeError> {
+    studio::files(handle, project_id, scope, pattern).await
+}
+pub async fn studio_attachment(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    path: String,
+) -> Result<StudioAttachment, BridgeError> {
+    studio::attachment(handle, project_id, scope, path).await
+}
+/// One approved temporary question. No transcript, draft or tool dispatch.
+pub async fn ask_studio_attachment(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    attachment: StudioAttachment,
+    request_id: String,
+    model_id: String,
+    question: String,
+) -> Result<String, BridgeError> {
+    studio::ask_attachment(
+        handle, project_id, scope, attachment, request_id, model_id, question,
+    )
+    .await
+}

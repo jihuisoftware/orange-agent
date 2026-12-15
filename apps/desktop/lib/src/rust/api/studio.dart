@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<StudioProject>> studioProjects({required String handle}) =>
     RustLib.instance.api.crateApiStudioStudioProjects(handle: handle);
@@ -107,6 +107,58 @@ Future<StudioSession> sendStudioTurn({
   question: question,
 );
 
+/// Transient SSE prefix. Not a durable model result.
+Future<String?> studioPreview({
+  required String handle,
+  required String requestId,
+}) => RustLib.instance.api.crateApiStudioStudioPreview(
+  handle: handle,
+  requestId: requestId,
+);
+
+Future<List<String>> studioFiles({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required String pattern,
+}) => RustLib.instance.api.crateApiStudioStudioFiles(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  pattern: pattern,
+);
+
+Future<StudioAttachment> studioAttachment({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required String path,
+}) => RustLib.instance.api.crateApiStudioStudioAttachment(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  path: path,
+);
+
+/// One approved temporary question. No transcript, draft or tool dispatch.
+Future<String> askStudioAttachment({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required StudioAttachment attachment,
+  required String requestId,
+  required String modelId,
+  required String question,
+}) => RustLib.instance.api.crateApiStudioAskStudioAttachment(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  attachment: attachment,
+  requestId: requestId,
+  modelId: modelId,
+  question: question,
+);
+
 class SessionHead {
   final String id;
   final String projectId;
@@ -160,6 +212,41 @@ class SessionHead {
           turnCount == other.turnCount &&
           hasDraft == other.hasDraft &&
           unconfirmed == other.unconfirmed;
+}
+
+class StudioAttachment {
+  final String path;
+  final String sha256;
+  final String text;
+  final String totalBytes;
+  final bool truncated;
+
+  const StudioAttachment({
+    required this.path,
+    required this.sha256,
+    required this.text,
+    required this.totalBytes,
+    required this.truncated,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      sha256.hashCode ^
+      text.hashCode ^
+      totalBytes.hashCode ^
+      truncated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioAttachment &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          sha256 == other.sha256 &&
+          text == other.text &&
+          totalBytes == other.totalBytes &&
+          truncated == other.truncated;
 }
 
 class StudioProject {
