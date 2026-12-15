@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,10 +15,11 @@ import 'package:orange_desktop/src/rust/api/memory.dart' as mem;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
 import 'managed_model_test.dart'
-    show confirmedCleanup, reopen, until, enterEditablePrompt, tapRendered;
+    show confirmedCleanup, reopen, enterEditablePrompt, tapRendered;
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
+      LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
   setUpAll(() => RustLib.init());
   testWidgets(
     'packaged CPU model reads and writes memory through separate native UI approvals',
@@ -100,6 +103,12 @@ void main() {
           serviceDirectory: () async => '${data.path}/m',
         );
         controller = agent;
+        agent.addListener(() {
+          final view = agent.view;
+          debugPrintSynchronously(
+            'memory-window state phase=${view?.phase} busy=${agent.busy} pending=${view?.pending.firstOrNull?.toolName} error=${agent.error != null}',
+          );
+        });
         debugPrint('memory-window stage 1');
         await agent.connect();
         expect(agent.model, isNotNull);
@@ -118,21 +127,41 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        var clicks = 0;
         Future<void> click(Finder finder) async {
-          await tapRendered(tester, finder);
-          await tester
-              .pump(const Duration(milliseconds: 100))
-              .timeout(const Duration(seconds: 15));
+          final call = ++clicks;
+          debugPrintSynchronously('memory-window before tap $call');
+          await tapRendered(
+            tester,
+            finder,
+          ).timeout(const Duration(seconds: 45));
+          tester.binding.scheduleFrame();
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          debugPrintSynchronously('memory-window after tap $call');
         }
 
         Future<void> waitFor(bool Function() predicate) async {
-          await until(
-            tester,
-            () => predicate() || agent.error != null,
-            handle: h,
-          );
-          expect(agent.error, isNull);
-          expect(predicate(), isTrue);
+          // Listen to controller state. Do not wait for a rendered frame while
+          // the host is computing, nor accept an approval while it is busy.
+          final ready = Completer<void>();
+          void changed() {
+            if (!ready.isCompleted &&
+                (!agent.busy && predicate() || agent.error != null)) {
+              ready.complete();
+            }
+          }
+
+          agent.addListener(changed);
+          try {
+            changed();
+            await ready.future.timeout(const Duration(seconds: 90));
+            expect(agent.error, isNull);
+            expect(predicate(), isTrue);
+            tester.binding.scheduleFrame();
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+          } finally {
+            agent.removeListener(changed);
+          }
         }
 
         await click(find.byType(DropdownButtonFormField<String>));
@@ -237,6 +266,9 @@ void main() {
             'sourceWithdrawn': true,
           }),
         );
+      } catch (error) {
+        debugPrintSynchronously('memory-window failed: ${error.runtimeType}');
+        rethrow;
       } finally {
         try {
           await tester
