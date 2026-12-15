@@ -5,6 +5,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let config = args.next().ok_or("expected config file")?;
     let root = args.next().ok_or("expected private state directory")?;
+    if config == "--control" {
+        let command = args
+            .map(|v| v.into_string().map_err(|_| "invalid command"))
+            .collect::<Result<Vec<_>, _>>()?
+            .join(" ");
+        let answer = orange_worker::owned::control(std::path::Path::new(&root), &command).await?;
+        println!("{answer}");
+        return Ok(());
+    }
     let pairing = match args.next().as_deref() {
         None => false,
         Some(flag) if flag == "--pair" => true,

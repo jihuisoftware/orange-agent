@@ -1,11 +1,12 @@
 //! Private one-owner inference. No registration with the shared dispatch or settlement plane.
+mod resources;
 mod server;
 mod store;
 #[path = "../../../../contracts/personal-node/v1.rs"]
 pub mod wire;
 use orange_model_runtime::supervisor::CpuProfile;
 use serde::Deserialize;
-pub use server::serve;
+pub use server::{control, serve};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Deserialize, Clone)]
@@ -16,8 +17,17 @@ pub struct Config {
     pub executable: PathBuf,
     pub executable_sha256: String,
     pub model: PathBuf,
+    #[serde(default)]
+    pub nvidia: Option<resources::Nvidia>,
 }
 impl Config {
+    fn backend(&self) -> &'static str {
+        if self.nvidia.is_some() {
+            "nvidia-llama.cpp"
+        } else {
+            "cpu-llama.cpp"
+        }
+    }
     fn profile(&self) -> CpuProfile {
         CpuProfile {
             socket_directory: None,

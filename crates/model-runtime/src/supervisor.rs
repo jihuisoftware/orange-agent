@@ -1,5 +1,5 @@
-//! Owned CPU-only backend process. Callers must reserve this private directory
-//! outside every workspace grant. No arbitrary command/argument or GPU interface.
+//! Owned backend process. Callers must reserve this private directory
+//! outside every workspace grant. The CPU entry points never select an accelerator.
 use crate::llama::LlamaClient;
 use orange_protocol::{valid_digest, valid_id};
 use serde::{Deserialize, Serialize};
@@ -109,9 +109,37 @@ impl ManagedCpuModel {
     pub async fn launch_from_host_with_threads(
         root: &Path,
         profile: CpuProfile,
+        cancellation: tokio::sync::watch::Receiver<bool>,
+        instance_id: Option<String>,
+        threads: u16,
+    ) -> Result<Self, ProcessError> {
+        Self::launch_selected(root, profile, cancellation, instance_id, threads, None).await
+    }
+
+    /// A separate entry point for a single physical GPU selected by the
+    /// personal node broker. The caller must independently verify residency.
+    pub async fn launch_personal_nvidia(
+        root: &Path,
+        profile: CpuProfile,
+        cancellation: tokio::sync::watch::Receiver<bool>,
+        gpu_uuid: &str,
+    ) -> Result<Self, ProcessError> {
+        if !cfg!(target_os = "linux")
+            || !gpu_uuid.strip_prefix("GPU-").is_some_and(|s| {
+                uuid::Uuid::parse_str(s).is_ok_and(|id| !id.is_nil() && id.to_string() == s)
+            })
+        {
+            return Err(ProcessError::Invalid);
+        }
+        Self::launch_selected(root, profile, cancellation, None, 2, Some(gpu_uuid)).await
+    }
+    async fn launch_selected(
+        root: &Path,
+        profile: CpuProfile,
         mut cancellation: tokio::sync::watch::Receiver<bool>,
         instance_id: Option<String>,
         threads: u16,
+        gpu: Option<&str>,
     ) -> Result<Self, ProcessError> {
         if !(1..=16).contains(&threads) {
             return Err(ProcessError::Invalid);
@@ -149,7 +177,7 @@ impl ManagedCpuModel {
             let record: ProcessRecord =
                 serde_json::from_slice(&bytes).map_err(|_| ProcessError::RecoveryRequired)?;
             if record.phase != "stopped"
-                || !record.cpu_only
+                || record.cpu_only != gpu.is_none()
                 || !valid_id(&record.instance_id)
                 || !valid_id(&record.model_version)
                 || !valid_digest(&record.executable_sha256)
@@ -202,10 +230,15 @@ impl ManagedCpuModel {
             phase: "starting".into(),
             pid: None,
             exit_code: None,
-            cpu_only: true,
+            cpu_only: gpu.is_none(),
         };
         save_record(&root, &record)?;
-        let child = Command::new(&profile.executable)
+        let mut command = Command::new(&profile.executable);
+        command.env_clear();
+        if let Some(id) = gpu {
+            command.env("CUDA_VISIBLE_DEVICES", id);
+        }
+        let child = command
             .args(["--model"])
             .arg(&profile.model)
             .args(["--host"])
@@ -222,7 +255,7 @@ impl ManagedCpuModel {
                 "--parallel",
                 "1",
                 "--n-gpu-layers",
-                "0",
+                if gpu.is_some() { "99" } else { "0" },
             ])
             .args([
                 "--threads-http",
@@ -233,7 +266,6 @@ impl ManagedCpuModel {
                 "--no-context-shift",
             ])
             .current_dir(&root)
-            .env_clear()
             // The backend retains stdin; this inherited lease prevents another
             // instance after parent death. It is not a parent-crash cleanup claim.
             .stdin(Stdio::from(lease.try_clone()?))

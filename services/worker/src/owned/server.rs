@@ -1,4 +1,5 @@
-use super::{Config, Error, Result, now, store::Store, wire::*};
+mod operator;
+use super::{Config, Error, Result, now, resources::Slot, store::Store, wire::*};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path as Route, State},
@@ -6,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+pub use operator::control;
 use orange_model_runtime::{
     GenerateRequest, Message, Role,
     supervisor::{ManagedCpuModel, ProcessError},
@@ -65,6 +67,10 @@ struct Node {
     closing: bool,
     config: Config,
     engine: PathBuf,
+    offer: PathBuf,
+    endpoint: String,
+    certificate: String,
+    slot: Arc<tokio::sync::Mutex<Slot>>,
 }
 #[derive(Clone)]
 struct Shared(Arc<Mutex<Node>>);
@@ -101,11 +107,20 @@ impl Node {
     }
 }
 async fn pair(State(shared): State<Shared>, Json(req): Json<Pair>) -> Result<Json<Device>> {
-    Ok(Json(shared.lock()?.store.pair(req, now()?)?))
+    let mut node = shared.lock()?;
+    if node.closing || node.store.paused()? {
+        return Err(Error::Busy);
+    }
+    let mut info = node.store.pair(req, now()?)?;
+    let _ = fs::remove_file(&node.offer);
+    info.backend = node.config.backend().into();
+    Ok(Json(info))
 }
 async fn status(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Device>> {
     let node = shared.lock()?;
-    Ok(Json(node.store.info(&node.peer(&h)?)))
+    let mut info = node.store.info(&node.peer(&h)?);
+    info.backend = node.config.backend().into();
+    Ok(Json(info))
 }
 async fn revoke(State(shared): State<Shared>, h: HeaderMap) -> Result<StatusCode> {
     let mut node = shared.lock()?;
@@ -157,12 +172,17 @@ async fn submit(
 ) -> Result<Json<Receipt>> {
     let mut node = shared.lock()?;
     let peer = node.peer(&h)?;
+    if req.question.backend != node.config.backend() {
+        return Err(Error::Conflict);
+    }
     if node.closing || node.quarantined {
         return Err(Error::Busy);
     }
     let (view, new) = node.store.admit(&peer, &req, now()?)?;
     if new {
         let (cancel, rx) = watch::channel(false);
+        let interrupt = cancel.clone();
+        let slot = node.slot.clone();
         node.active = Some(Active {
             peer,
             id: view.id.clone(),
@@ -174,9 +194,10 @@ async fn submit(
         let id = view.id.clone();
         // Once the durable intent exists the operation outlives its HTTP connection.
         tokio::spawn(async move {
-            let (answer, released) = tokio::spawn(infer(cfg, root, req.question, rx))
-                .await
-                .unwrap_or((None, false));
+            let (answer, released) =
+                tokio::spawn(leased(slot, cfg, root, req.question, rx, interrupt))
+                    .await
+                    .unwrap_or((None, false));
             if let Ok(mut node) = state.lock() {
                 let recorded =
                     now().and_then(|at| node.store.finish(&id, answer.as_deref(), released, at));
@@ -187,11 +208,47 @@ async fn submit(
     }
     Ok(Json(view))
 }
+async fn leased(
+    resources: Arc<tokio::sync::Mutex<Slot>>,
+    cfg: Config,
+    engine: PathBuf,
+    question: Question,
+    rx: watch::Receiver<bool>,
+    interrupt: watch::Sender<bool>,
+) -> (Option<String>, bool) {
+    let mut slot = resources.lock().await;
+    let Ok((grant, baseline)) = slot.reserve(&question.id).await else {
+        return (None, false);
+    };
+    let mut work = Box::pin(infer(cfg, engine, question, rx, baseline));
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(4));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let (answer, stopped) = loop {
+        tokio::select! {
+            biased;
+            _=heartbeat.tick()=>{
+                if slot.renew(&grant).is_err(){
+                    interrupt.send_replace(true);
+                    let _=work.await;
+                    return (None,false);
+                }
+            }
+            finished=&mut work=>break finished,
+        }
+    };
+    drop(work);
+    if !stopped || slot.renew(&grant).is_err() || slot.release(&grant).await.is_err() {
+        return (None, false);
+    }
+    (answer, true)
+}
+
 async fn infer(
     config: Config,
     root: PathBuf,
     q: Question,
     rx: watch::Receiver<bool>,
+    baseline: Option<u32>,
 ) -> (Option<String>, bool) {
     let profile = config.profile();
     let request = GenerateRequest {
@@ -204,7 +261,13 @@ async fn infer(
     if request.validate().is_err() {
         return (None, true);
     }
-    let mut engine = match ManagedCpuModel::launch_with_cancel(&root, profile, rx.clone()).await {
+    let launched = match &config.nvidia {
+        Some(gpu) => {
+            ManagedCpuModel::launch_personal_nvidia(&root, profile, rx.clone(), &gpu.uuid).await
+        }
+        None => ManagedCpuModel::launch_with_cancel(&root, profile, rx.clone()).await,
+    };
+    let mut engine = match launched {
         Ok(engine) => engine,
         Err(
             ProcessError::CleanupUnknown
@@ -214,6 +277,16 @@ async fn infer(
         ) => return (None, false),
         Err(_) => return (None, true),
     };
+    if let Some(gpu) = &config.nvidia
+        && (engine.record().cpu_only
+            || gpu
+                .resident(engine.record().pid, baseline.unwrap_or(0))
+                .await
+                .is_err())
+    {
+        let _ = engine.shutdown().await;
+        return (None, false);
+    }
     let candidate = if let Ok(client) = engine.client() {
         timeout(
             Duration::from_secs(120),
@@ -266,7 +339,7 @@ struct Identity {
     cert: String,
     key: String,
 }
-fn private(path: &Path) -> Result<File> {
+pub(super) fn private(path: &Path) -> Result<File> {
     let f = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -353,39 +426,33 @@ pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new().mode(0o700).create(&engine)?;
     }
+    let slot = Arc::new(tokio::sync::Mutex::new(
+        Slot::open(root, &engine, &config)
+            .await
+            .map_err(|_| Error::Busy)?,
+    ));
     let offer = root.join("pair.json");
     if offer.try_exists()? {
         private(&offer)?;
         fs::remove_file(&offer)?;
     }
-    if pairing {
-        let code = format!(
-            "{}{}",
-            uuid::Uuid::new_v4().simple(),
-            uuid::Uuid::new_v4().simple()
-        );
-        let expires = now()? + 600;
-        store.offer(&digest(&code), expires)?;
-        save(
-            &offer,
-            &Offer {
-                protocol: PROTOCOL.into(),
-                device: device.clone(),
-                endpoint: endpoint.clone(),
-                cert_hex: id.cert,
-                code,
-                expires,
-            },
-        )?;
-    }
     let state = Shared(Arc::new(Mutex::new(Node {
         store,
+        slot,
+        endpoint: endpoint.clone(),
+        certificate: id.cert,
+        offer: offer.clone(),
         config,
         engine,
         active: None,
         quarantined: false,
         closing: false,
     })));
+    if pairing {
+        state.lock()?.issue_offer()?;
+    }
+    let (shutdown, mut requested) = watch::channel(false);
+    let ops = operator::start(root, state.clone(), shutdown)?;
     println!(
         "{}",
         serde_json::json!({"endpoint":endpoint,"device":device,"pairing":pairing,"protocol":PROTOCOL})
@@ -393,7 +460,8 @@ pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
     let stop = state.clone();
     axum::serve(listener, routes(state.clone()))
         .with_graceful_shutdown(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            tokio::select! {_=tokio::signal::ctrl_c()=>(),_=requested.changed()=>()}
+
             if let Ok(mut node) = stop.lock() {
                 node.closing = true;
                 if let Some(job) = &node.active {
@@ -405,6 +473,9 @@ pub async fn serve(root: &Path, config: Config, pairing: bool) -> Result<()> {
     while state.lock()?.active.is_some() {
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
+    ops.abort();
+    let _ = ops.await;
+    fs::remove_file(root.join("owner.sock"))?;
     if offer.try_exists()? {
         fs::remove_file(offer)?;
     }

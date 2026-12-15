@@ -8,6 +8,15 @@ pub const MODEL: &str = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7
 pub const PURPOSE: &str = "answer-text-on-own-device";
 pub const TTL: i64 = 120;
 
+pub fn cpu_backend() -> String {
+    "cpu-llama.cpp".into()
+}
+fn is_cpu(backend: &str) -> bool {
+    backend == "cpu-llama.cpp"
+}
+pub fn supported_backend(backend: &str) -> bool {
+    is_cpu(backend) || backend == "nvidia-llama.cpp"
+}
 pub fn digest(bytes: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -31,6 +40,8 @@ pub struct Offer {
     pub device: String,
     pub endpoint: String,
     pub cert_hex: String,
+    #[serde(default = "cpu_backend", skip_serializing_if = "is_cpu")]
+    pub backend: String,
     pub code: String,
     pub expires: i64,
 }
@@ -59,6 +70,8 @@ pub struct Question {
     pub device: String,
     pub peer: String,
     pub purpose: String,
+    #[serde(default = "cpu_backend", skip_serializing_if = "is_cpu")]
+    pub backend: String,
     pub model_sha256: String,
     pub text: String,
     pub max_tokens: u32,
@@ -70,6 +83,7 @@ impl Question {
             && uuid4(&self.peer)
             && hex64(&self.device)
             && self.purpose == PURPOSE
+            && supported_backend(&self.backend)
             && self.model_sha256 == MODEL
             && !self.text.trim().is_empty()
             && self.text.len() <= 3000

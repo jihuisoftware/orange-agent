@@ -14,6 +14,8 @@ impl Store {
         )?;
         db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON; PRAGMA synchronous=FULL;
           CREATE TABLE IF NOT EXISTS node(device TEXT PRIMARY KEY);
+          CREATE TABLE IF NOT EXISTS operator_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),paused INTEGER NOT NULL CHECK(paused IN(0,1)));
+          INSERT OR IGNORE INTO operator_state VALUES(1,0);
           CREATE TABLE IF NOT EXISTS offers(hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
           CREATE TABLE IF NOT EXISTS peers(id TEXT PRIMARY KEY, verifier TEXT NOT NULL UNIQUE, revoked INTEGER NOT NULL DEFAULT 0);
           CREATE TABLE IF NOT EXISTS tasks(
@@ -37,7 +39,41 @@ impl Store {
         db.execute("DELETE FROM offers", [])?;
         Ok(Self { db, device })
     }
+    pub fn paused(&self) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT paused FROM operator_state WHERE singleton=1",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn pause(&self, value: bool) -> Result<()> {
+        self.db.execute(
+            "UPDATE operator_state SET paused=? WHERE singleton=1",
+            [value],
+        )?;
+        Ok(())
+    }
+    pub fn peers(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT id FROM peers WHERE revoked=0 ORDER BY rowid")?;
+        Ok(stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn sweep(&self, at: i64) -> Result<bool> {
+        self.db.execute(
+            "UPDATE tasks SET answer=NULL,state='expired' WHERE state='completed' AND expires<=?",
+            [at],
+        )?;
+        self.db
+            .execute("DELETE FROM offers WHERE expires<=?", [at])?;
+        Ok(self
+            .db
+            .query_row("SELECT EXISTS(SELECT 1 FROM offers)", [], |r| r.get(0))?)
+    }
     pub fn offer(&self, hash: &str, expires: i64) -> Result<()> {
+        self.db.execute("DELETE FROM offers", [])?;
         self.db
             .execute("INSERT INTO offers VALUES(?,?)", params![hash, expires])?;
         Ok(())
@@ -141,6 +177,9 @@ impl Store {
             Err(Error::Missing) => (),
             Err(e) => return Err(e),
         }
+        if self.paused()? {
+            return Err(Error::Busy);
+        }
         if q.expires <= at || q.expires > at + TTL {
             return Err(Error::Denied);
         }
@@ -227,6 +266,7 @@ mod tests {
             peer,
             device: store.device.clone(),
             purpose: PURPOSE.into(),
+            backend: cpu_backend(),
             model_sha256: MODEL.into(),
             text: "private test text".into(),
             max_tokens: 200,

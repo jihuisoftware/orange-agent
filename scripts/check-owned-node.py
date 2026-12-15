@@ -119,13 +119,23 @@ def exercise(exe,runtime,root):
     cfg=dict(bind='127.0.0.1:0',allow_private_lan=False,executable=str(runtime/'build/bin/llama-server'),
              executable_sha256=manifest['executable_sha256'],model=str(runtime/(MODEL+'.gguf')))
     (root/'config.json').write_bytes(wire(cfg))
+    def control(*args):
+        return json.loads(subprocess.check_output([exe,'--control',root,*args],cwd=root,timeout=10))
     marker='ORANGE_'+secrets.token_hex(8)
     with running(exe,root,cfg) as (offer,send):
         peer,key=pair(send,offer)
+        assert control('status')['peers']==[peer] and not (root/'pair.json').exists()
+        assert control('pause')['paused'] is True
+        held=question(offer,peer,'must not run while paused')
+        send('POST','tasks',503,key,held)
+        send('GET','tasks/'+held['question']['id'],404,key)
+        assert control('resume')['paused'] is False
         task=question(offer,peer,'Repeat this exact verification token without commentary: '+marker)
         path='tasks/'+task['question']['id']
         send('POST','tasks',403,key,dict(task,question=dict(task['question'],text='changed')))
         send('POST','tasks',403,key,dict(task,approval='0'*64))
+        swapped=dict(task['question'],backend='nvidia-llama.cpp')
+        send('POST','tasks',409,key,dict(question=swapped,approval=sha(wire([offer['protocol'],swapped]))))
         send('GET',path,404,key)
         send('POST','tasks',200,key,task,abandon=True)
         # Lost response. Recovery uses GET only.
@@ -150,16 +160,35 @@ def exercise(exe,runtime,root):
         assert wait(send,key2,other,'cancelled')['result'] is None
         send('DELETE','device',204,key2)
         send('GET','device',403,key2)
+        assert control('pair')['file']=='pair.json'
+        peer3,key3=pair(send,json.loads((root/'pair.json').read_bytes()))
+        revoked=question(again,peer3,'This run will be withdrawn.')
+        assert send('POST','tasks',200,key3,revoked)['phase']=='running'
+        assert control('revoke',peer3)['revoked']==peer3
+        send('GET','device',403,key3)
+        send('GET','tasks/'+revoked['question']['id'],403,key3)
+        until=time.monotonic()+30
+        while control('status')['active'] is not None:
+            assert time.monotonic()<until
+            time.sleep(.1)
+        assert control('status')['peers']==[peer]
+        print('PASS private owner controls, pause, new pairing and active peer revocation',flush=True)
         send('DELETE','device',204,key)
         send('GET',path,403,key)
     with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
-        assert db.execute('SELECT count(*),count(answer) FROM tasks').fetchone()==(2,0)
+        assert db.execute('SELECT count(*),count(answer) FROM tasks').fetchone()==(3,0)
         assert db.execute('SELECT count(*) FROM peers WHERE NOT revoked').fetchone()==(0,)
         assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
+    with sqlite3.connect((root/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+        rows = db.execute("SELECT state,mode FROM grants ORDER BY rowid").fetchall()
+        assert rows==[('released','local')]*3,rows
+        assert db.execute("SELECT state FROM slots WHERE device_id='cpu'").fetchone()==('idle',)
+        assert db.execute("SELECT count(*) FROM broker_events WHERE kind='slot.reconciled'").fetchone()[0]>=5
+    print('PASS three local reservations, confirmed cleanup, idle after cancellation, no cloud leases')
     print('PASS restart, cross-peer isolation, cancellation, deletion fence, revocation and no replay')
     return dict(passed=True,model_sha256=MODEL,backend_sha256=manifest['executable_sha256'],
-                device=offer['device'],single_machine=True,peers=2,started_tasks=2,accepted_answers=1,
-                cancelled=1,unrevoked_peers=0,remaining_answers=0,gpu_verified=False,multi_machine=False)
+                device=offer['device'],single_machine=True,peers=3,started_tasks=3,accepted_answers=1,
+                cancelled=1,owner_revoked=1,confirmed_local_releases=3,unrevoked_peers=0,remaining_answers=0,gpu_verified=False,multi_machine=False)
 
 
 if __name__=='__main__':
