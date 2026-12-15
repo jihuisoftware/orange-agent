@@ -31,6 +31,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("text-stream", DesktopScope::TextStream),
         ("text-cancel", DesktopScope::TextCancel),
         ("text-result", DesktopScope::TextResult),
+        ("delivery-review", DesktopScope::Review),
         ("text-order", DesktopScope::Order),
         ("test-checkout", DesktopScope::Checkout),
         ("wallet-activity", DesktopScope::Activity),
@@ -53,7 +54,9 @@ async fn begin(
     State(identity): State<Arc<UserIdentity>>,
     query: Result<Query<Challenge>, QueryRejection>,
 ) -> Result<Response, UserApiError> {
-    if scope == DesktopScope::Checkout && identity.config.environment != "dev" {
+    if matches!(scope, DesktopScope::Checkout | DesktopScope::Review)
+        && identity.config.environment != "dev"
+    {
         return Err(AuthError::Forbidden.into());
     }
     let Query(request) = query.map_err(|_| AuthError::Invalid)?;
@@ -105,6 +108,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::TextResult => (
             "个人文本结果只读授权",
             "允许查看本人已提交并成功生成的个人文本回复。不能读取输入、浏览全部订单、发起任务或付款。仅在本人设备上确认。",
+        ),
+        DesktopScope::Review => (
+            "个人交付复核授权",
+            "仅查看本人参与的开发试点复核和计量证据。供给方可答复，申请人可同意结案或保留异议。不能读取问答、自动退款、下单或控制设备。",
         ),
         DesktopScope::Order => (
             "个人远程文本下单授权",

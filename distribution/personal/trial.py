@@ -122,10 +122,12 @@ def main():
         result=operate(path,"""WITH totals AS (
             SELECT j.job_id,j.owner_id,j.execution_state,j.settlement_state,h.charge,coalesce(s.platform_fee,0) fee,
             coalesce(s.provider_pending,0) earned,
+            CASE WHEN j.execution_state='succeeded' AND j.settlement_state='settled'
+              THEN coalesce(x.verified,false) ELSE coalesce(h.charge,0)=0 AND coalesce(s.charge,0)=0 END checked,
             (SELECT count(*) FROM worker_execution_attempts a WHERE a.job_id=j.job_id) attempts,
             (SELECT count(*) FROM personal_delivery_reviews r WHERE r.job_id=j.job_id AND NOT EXISTS
               (SELECT FROM personal_review_closures x WHERE x.job_id=r.job_id)) unresolved
-            FROM personal_trial_holds h JOIN jobs j USING(job_id) LEFT JOIN job_settlements s USING(job_id)
+            FROM personal_trial_holds h JOIN jobs j USING(job_id) LEFT JOIN job_settlements s USING(job_id) LEFT JOIN personal_trial_receipts x USING(job_id)
         ) SELECT jsonb_build_object('tasks',count(*),'buyers',count(DISTINCT owner_id),
             'repeat_buyers',(SELECT count(*) FROM (SELECT owner_id FROM totals GROUP BY owner_id HAVING count(*)>1) r),
             'settled',count(*) FILTER(WHERE settlement_state='settled'),
@@ -136,7 +138,10 @@ def main():
             'released',count(*) FILTER(WHERE settlement_state='reversed'),
             'completion_ratio',round(count(*) FILTER(WHERE execution_state='succeeded' AND settlement_state='settled')::numeric/nullif(count(*),0),4),
             'test_credits',coalesce(sum(charge),0)::text,'provider_pending',coalesce(sum(earned),0)::text,
-            'platform_fee',coalesce(sum(fee),0)::text,'reconciled',coalesce(sum(charge),0)=coalesce(sum(earned+fee),0),
+            'platform_fee',coalesce(sum(fee),0)::text,'reconciled',coalesce(bool_and(checked),true) AND coalesce(sum(charge),0)=coalesce(sum(earned+fee),0),
+            'unmatched_receipts',count(*) FILTER(WHERE NOT checked),
+            'resolved_reviews',(SELECT count(*) FROM personal_review_closures WHERE action='resolved'),
+            'contested_reviews',(SELECT count(*) FROM personal_review_dialogue WHERE evidence->>'state'='contested'),
             'attempts',coalesce(sum(attempts),0),'open_reviews',coalesce(sum(unresolved),0),
             'actual_unit_cost',null,'physical_gpu_utilization',null) FROM totals""")
     elif a.action=='status':

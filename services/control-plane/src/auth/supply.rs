@@ -4,6 +4,8 @@ use super::*;
 use serde::Serialize;
 use sqlx::{Postgres, Row, Transaction};
 use users::DesktopScope;
+#[path = "supply/reviews.rs"]
+mod reviews;
 #[path = "supply/settings.rs"]
 mod settings;
 #[path = "supply/statement.rs"]
@@ -11,6 +13,10 @@ mod statement;
 
 pub(super) fn router() -> Router<Arc<UserIdentity>> {
     Router::new()
+        .route(
+            "/api/v1/automation/delivery-reviews",
+            get(reviews::list).post(reviews::respond),
+        )
         .route("/api/v1/automation/supply", get(list))
         .route("/api/v1/automation/supply-statement", get(statement::list))
         .route(
@@ -85,7 +91,12 @@ impl Access {
         if database_time(&mut tx).await? >= expiry {
             return Err(AuthError::Unauthenticated.into());
         }
-        if write && !matches!(scope, DesktopScope::Control | DesktopScope::Interrupt) {
+        if write
+            && !matches!(
+                scope,
+                DesktopScope::Control | DesktopScope::Interrupt | DesktopScope::Review
+            )
+        {
             return Err(AuthError::Forbidden.into());
         }
         Ok(Self {

@@ -1,3 +1,5 @@
+#[path = "personal_dialogue.rs"]
+mod dialogue;
 use super::*;
 use orange_protocol::personal_order::{Approval, Consent, Prepare, Review, UploadConsent};
 use orange_protocol::pricing::TextPlacement;
@@ -574,37 +576,6 @@ async fn invited_only_reservations_and_recovery() {
     assert_eq!(bill.1["evidence"]["charge"], charge.to_string());
     assert_eq!(bill.1["review"], Value::Null);
     let key = Some(real.invocation_id.as_str());
-    let open = json!({"job_id":job,"action":"charge","confirmed":true});
-    let mut wrong = open.clone();
-    wrong["job_id"] = json!("someone-else");
-    assert_eq!(call(&c, &token, &assessment, key, &wrong).await.0, 403);
-    let mut rejected = open.clone();
-    rejected["confirmed"] = json!(false);
-    assert_eq!(call(&c, &token, &assessment, key, &rejected).await.0, 422);
-    let (left, right) = tokio::join!(
-        call(&c, &token, &assessment, key, &open),
-        call(&c, &token, &assessment, key, &open)
-    );
-    assert_eq!(left.0, 200, "{}", left.1);
-    assert_eq!(left, right);
-    assert_eq!(left.1["review"]["status"], "verified");
-    assert_eq!(
-        call(&c, &token, &assessment, None, &Value::Null).await,
-        left
-    );
-    let mut close = json!({"job_id":job,"action":"accepted","confirmed":true,"ticket":"wrong"});
-    assert_eq!(call(&c, &token, &assessment, key, &close).await.0, 409);
-    close["ticket"] = left.1["review"]["ticket"].clone();
-    let ended = call(&c, &token, &assessment, key, &close).await;
-    assert_eq!(ended.1["review"]["status"], "accepted", "{}", ended.1);
-    assert_eq!(call(&c, &token, &assessment, key, &close).await, ended);
-    let posted: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM ledger_transactions WHERE business_key=$1")
-            .bind(format!("settle:{job}"))
-            .fetch_one(pool)
-            .await
-            .expect("one settlement");
-    assert_eq!(posted, 1);
     assert_eq!(operator(&["withdraw", &third])["invite_id"], third);
     let listing = operator(&[
         "list-node",
@@ -654,6 +625,44 @@ async fn invited_only_reservations_and_recovery() {
         .await
         .expect("release market hold");
     assert_eq!(operator(&["status"])["listings"][0]["held"], 0);
+    // Desktop startup must not extend the worker lease. Finish the live
+    // capacity checks first, then review the original order after delisting.
+    if let Ok(category) = std::env::var("ORANGE_TRIAL_DIALOGUE") {
+        assert!(matches!(category.as_str(), "quality" | "delivery"));
+        dialogue::exercise(&c, &token, &job, &real.invocation_id, &category).await;
+    } else {
+        let open = json!({"job_id":job,"action":"charge","confirmed":true});
+        let mut wrong = open.clone();
+        wrong["job_id"] = json!("someone-else");
+        assert_eq!(call(&c, &token, &assessment, key, &wrong).await.0, 403);
+        let mut rejected = open.clone();
+        rejected["confirmed"] = json!(false);
+        assert_eq!(call(&c, &token, &assessment, key, &rejected).await.0, 422);
+        let (left, right) = tokio::join!(
+            call(&c, &token, &assessment, key, &open),
+            call(&c, &token, &assessment, key, &open)
+        );
+        assert_eq!(left.0, 200, "{}", left.1);
+        assert_eq!(left, right);
+        assert_eq!(left.1["review"]["status"], "verified");
+        assert_eq!(
+            call(&c, &token, &assessment, None, &Value::Null).await,
+            left
+        );
+        let mut close = json!({"job_id":job,"action":"accepted","confirmed":true,"ticket":"wrong"});
+        assert_eq!(call(&c, &token, &assessment, key, &close).await.0, 409);
+        close["ticket"] = left.1["review"]["ticket"].clone();
+        let ended = call(&c, &token, &assessment, key, &close).await;
+        assert_eq!(ended.1["review"]["status"], "accepted", "{}", ended.1);
+        assert_eq!(call(&c, &token, &assessment, key, &close).await, ended);
+    }
+    let posted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ledger_transactions WHERE business_key=$1")
+            .bind(format!("settle:{job}"))
+            .fetch_one(pool)
+            .await
+            .expect("one settlement");
+    assert_eq!(posted, 1);
     println!(
         "local_market matched=true withdrawal_stopped_dispatch=true hold_released=true charge_verified=true review_deduplicated=true closed=true ledger_mutations_during_review=0"
     );

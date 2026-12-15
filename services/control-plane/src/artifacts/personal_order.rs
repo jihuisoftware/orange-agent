@@ -377,23 +377,14 @@ async fn assess(
     let user = actor.user.clone();
     let row:(String,serde_json::Value,bool)=sqlx::query_as(
         "SELECT j.job_id,jsonb_build_object(
-        'input_units',u.input_units::text,'output_units',u.output_units::text,'input_price',m.input_price::text,
-        'output_price',m.output_price::text,'maximum',j.reserved::text,'charge',s.charge::text,
-        'platform_fee',s.platform_fee::text,'provider_pending',s.provider_pending::text,
-        'node_id',p.target_node_id,'price_version',q.price_version,
+        'input_units',x.input_units::text,'output_units',x.output_units::text,'input_price',x.input_price::text,
+        'output_price',x.output_price::text,'maximum',j.reserved::text,'charge',x.charge::text,
+        'platform_fee',x.platform_fee::text,'provider_pending',x.provider_pending::text,
+        'node_id',x.node_id,'price_version',x.price_version,
         'result_available',coalesce(orange_artifact_content_live(c.artifact_id),false)),
-        (u.input_units=m.input_units AND NOT u.has_tools AND u.output_units<=m.output_limit AND s.charge=j.charge
-          AND j.charge=h.charge AND s.charge<=j.reserved AND m.provider_owner_id=s.provider_owner_id
-          AND s.platform_fee=div(s.charge::numeric*m.fee_bps,10000)
-          AND s.charge=div(u.input_units::numeric*m.input_price+999,1000)+div(u.output_units::numeric*m.output_price+999,1000)
-          AND s.provider_pending+s.platform_fee=s.charge AND c.response_digest=u.response_digest
-          AND t.business_key='settle:'||j.job_id)
-        FROM jobs j JOIN personal_text_approvals a ON a.job_id=j.job_id AND a.quote_id=j.quote_id
-        JOIN personal_trial_holds h ON h.job_id=j.job_id AND h.quote_id=j.quote_id
-        JOIN quotes q ON q.quote_id=j.quote_id JOIN quote_execution_plans p ON p.quote_id=q.quote_id
-        JOIN quote_metering m ON m.quote_id=q.quote_id AND m.owner_id=j.owner_id AND m.requester_id=j.submitting_user_id
-        JOIN job_usage_facts u ON u.job_id=j.job_id JOIN job_settlements s ON s.job_id=j.job_id
-        JOIN job_response_commits c ON c.job_id=j.job_id JOIN ledger_transactions t ON t.transaction_id=s.transaction_id
+        x.verified
+        FROM jobs j JOIN personal_trial_receipts x USING(job_id)
+        JOIN job_response_commits c ON c.job_id=j.job_id
         WHERE j.owner_id=$1 AND j.submitting_user_id=$2 AND j.invocation_id=$3 AND j.settlement_state='settled'
         FOR UPDATE OF j")
         .bind(&owner).bind(&user).bind(&invocation).fetch_optional(&mut *tx).await
