@@ -1,4 +1,5 @@
 mod operator;
+mod pool;
 mod schedule;
 mod workspace;
 use super::{Config, Error, Result, now, resources::Slot, store::Store, wire::*};
@@ -65,6 +66,8 @@ struct Active {
 }
 struct Node {
     store: Store,
+    tickets: pool::Tickets,
+    pool_enabled: bool,
     active: Option<Active>,
     workspace: Option<Active>,
     workspace_enabled: bool,
@@ -131,6 +134,7 @@ async fn revoke(State(shared): State<Shared>, h: HeaderMap) -> Result<StatusCode
     let mut node = shared.lock()?;
     let peer = node.peer(&h)?;
     node.store.revoke(&peer)?;
+    node.tickets.invalidate();
     if let Some(job) = &node.workspace
         && job.peer == peer
     {
@@ -303,7 +307,7 @@ async fn infer(
         .map(|c| c.text);
     (text, released)
 }
-fn routes(state: Shared, enabled: bool) -> Router {
+fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
     let ordinary = Router::new()
         .route("/v1/pair", post(pair))
         .route("/v1/device", get(status).delete(revoke))
@@ -315,8 +319,15 @@ fn routes(state: Shared, enabled: bool) -> Router {
         )
         .route("/v2/runs/{id}/cancel", post(schedule::cancel))
         .route("/v1/tasks/{id}", get(inspect).delete(forget))
-        .route("/v1/tasks/{id}/cancel", post(cancel))
-        .layer(DefaultBodyLimit::max(24 * 1024));
+        .route("/v1/tasks/{id}/cancel", post(cancel));
+    let ordinary = if pool_enabled {
+        ordinary
+            .route("/v4/pool", get(pool::probe))
+            .route("/v4/pool/tasks", post(pool::submit))
+    } else {
+        ordinary
+    };
+    let ordinary = ordinary.layer(DefaultBodyLimit::max(24 * 1024));
     let router = if enabled {
         ordinary.merge(workspace::routes())
     } else {
@@ -397,6 +408,15 @@ pub async fn serve_with_workspaces(
     pairing: bool,
     workspace_enabled: bool,
 ) -> Result<()> {
+    serve_with_options(root, config, pairing, workspace_enabled, false).await
+}
+pub async fn serve_with_options(
+    root: &Path,
+    config: Config,
+    pairing: bool,
+    workspace_enabled: bool,
+    pool_enabled: bool,
+) -> Result<()> {
     if !root.is_absolute()
         || root.canonicalize()? != root
         || !root.is_dir()
@@ -448,6 +468,8 @@ pub async fn serve_with_workspaces(
     }
     let state = Shared(Arc::new(Mutex::new(Node {
         store,
+        tickets: pool::Tickets::default(),
+        pool_enabled,
         slot,
         endpoint: endpoint.clone(),
         certificate: id.cert,
@@ -471,21 +493,24 @@ pub async fn serve_with_workspaces(
     );
     let scheduler = tokio::spawn(schedule::scheduler(state.clone()));
     let stop = state.clone();
-    axum::serve(listener, routes(state.clone(), workspace_enabled))
-        .with_graceful_shutdown(async move {
-            tokio::select! {_=tokio::signal::ctrl_c()=>(),_=requested.changed()=>()}
+    axum::serve(
+        listener,
+        routes(state.clone(), workspace_enabled, pool_enabled),
+    )
+    .with_graceful_shutdown(async move {
+        tokio::select! {_=tokio::signal::ctrl_c()=>(),_=requested.changed()=>()}
 
-            if let Ok(mut node) = stop.lock() {
-                node.closing = true;
-                if let Some(w) = &node.workspace {
-                    w.cancel.send_replace(true);
-                }
-                if let Some(job) = &node.active {
-                    job.cancel.send_replace(true);
-                }
+        if let Ok(mut node) = stop.lock() {
+            node.closing = true;
+            if let Some(w) = &node.workspace {
+                w.cancel.send_replace(true);
             }
-        })
-        .await?;
+            if let Some(job) = &node.active {
+                job.cancel.send_replace(true);
+            }
+        }
+    })
+    .await?;
     while {
         let n = state.lock()?;
         n.active.is_some() || n.workspace.is_some()

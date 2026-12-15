@@ -25,10 +25,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("{answer}");
         return Ok(());
     }
-    let (mut pairing, mut workspaces) = (false, false);
+    let (mut pairing, mut workspaces, mut pool) = (false, false, false);
     for flag in args {
         if flag == "--pair" && !pairing {
             pairing = true;
+        } else if flag == "--pool" && !pool {
+            pool = true;
         } else if flag == "--workspaces" && !workspaces {
             workspaces = true;
         } else {
@@ -36,11 +38,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let config = serde_json::from_reader(std::fs::File::open(config)?)?;
-    orange_worker::owned::serve_with_workspaces(
+    orange_worker::owned::serve_with_options(
         std::path::Path::new(&root),
         config,
         pairing,
         workspaces,
+        pool,
     )
     .await?;
     Ok(())

@@ -63,12 +63,13 @@ impl Node {
             "status" => Ok(
                 json!({"device":self.store.device,"endpoint":self.endpoint,"backend":self.config.backend(),
                 "peers":self.store.peers()?,"paused":self.store.paused()?,"quarantined":self.quarantined,
-                "workspaces":self.workspace_enabled,"workspace_active":self.workspace.is_some(),"active":self.active.as_ref().map(|job|(&job.peer,&job.id))}),
+                "pool":self.pool_enabled,"workspaces":self.workspace_enabled,"workspace_active":self.workspace.is_some(),"active":self.active.as_ref().map(|job|(&job.peer,&job.id))}),
             ),
             "pair" => Ok(json!({"expires":self.issue_offer()?,"file":"pair.json"})),
             "pause" | "resume" => {
                 let value = command == "pause";
                 self.store.pause(value)?;
+                self.tickets.invalidate();
                 Ok(json!({"paused":value}))
             }
             "stop" => {
@@ -81,6 +82,7 @@ impl Node {
                     .filter(|v| uuid4(v))
                     .ok_or(Error::Config)?;
                 self.store.revoke(peer)?;
+                self.tickets.invalidate();
                 if let Some(w) = &self.workspace
                     && w.peer == peer
                 {

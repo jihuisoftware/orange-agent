@@ -176,13 +176,30 @@ impl Store {
             expires,
         })
     }
+    pub fn scheduled_due(&self, at: i64) -> Result<bool> {
+        Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_runs WHERE state='queued' AND due<=?1 AND deadline>?1)",[at],|r|r.get(0))?)
+    }
+    pub fn admit_pool(
+        &self,
+        peer: &str,
+        req: &super::pool_wire::Dispatch,
+        at: i64,
+    ) -> Result<(Receipt, bool)> {
+        if !req.valid() || req.question.peer != peer || req.question.device != self.device {
+            return Err(Error::Denied);
+        }
+        self.start(peer, &req.question, &req.approval, at)
+    }
     pub fn admit(&self, peer: &str, req: &Submission, at: i64) -> Result<(Receipt, bool)> {
         let q = &req.question;
         if !q.valid() || q.peer != peer || q.device != self.device || req.approval != q.approval() {
             return Err(Error::Denied);
         }
+        self.start(peer, q, &req.approval, at)
+    }
+    fn start(&self, peer: &str, q: &Question, approval: &str, at: i64) -> Result<(Receipt, bool)> {
         match self.read(peer, &q.id, at) {
-            Ok(old) if old.approval == req.approval => return Ok((old, false)),
+            Ok(old) if old.approval == approval => return Ok((old, false)),
             Ok(_) => return Err(Error::Conflict),
             Err(Error::Missing) => (),
             Err(e) => return Err(e),
@@ -196,7 +213,7 @@ impl Store {
         if self.db.execute(
             "INSERT OR IGNORE INTO tasks(id,peer,approval,state,expires)
         SELECT ?1,?2,?3,'running',?4 WHERE EXISTS(SELECT 1 FROM peers WHERE id=?2 AND revoked=0)",
-            params![q.id, peer, req.approval, at + 86400],
+            params![q.id, peer, approval, at + 86400],
         )? != 1
         {
             return Err(Error::Busy);

@@ -72,6 +72,7 @@ impl Shared {
         let id = dispatch
             .as_ref()
             .map_or_else(|| q.id.clone(), |d| d.id.clone());
+        node.tickets.invalidate();
         node.active = Some(Active {
             peer: q.peer.clone(),
             id: id.clone(),

@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--state',type=Path,required=True)
     parser.add_argument('--model',type=Path)
     parser.add_argument('--port',type=int,default=43138)
+    parser.add_argument('--pool',action='store_true',help='offer idle slots to explicitly paired personal devices')
     parser.add_argument('--pair',action='store_true')
     parser.add_argument('--control',nargs='+')
     args=parser.parse_args()
@@ -70,7 +71,7 @@ def main():
             Path(tmp.name).unlink()
     if args.pair:
         print('一次性配对文件',state/'pair.json',flush=True)
-    os.execv(node,[str(node),str(path),str(state)]+(['--pair'] if args.pair else []))
+    os.execv(node,[str(node),str(path),str(state)]+(['--pair'] if args.pair else [])+(['--pool'] if args.pool else []))
 
 
 if __name__=='__main__':
