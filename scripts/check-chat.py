@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import selectors
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -26,7 +27,7 @@ def exercise(root, args):
     env.update(ORANGE_CHAT_FIXTURE=str(root), ORANGE_CHAT_BRIDGE=str(args.bridge.resolve(strict=True)),
                ORANGE_CHAT_LAN='yes' if args.pair else 'no',
                ORANGE_CHAT_DEVICE=args.device or '', ORANGE_CHAT_ENDPOINT=args.endpoint or '')
-    stages = ['chat']
+    stages = ['project'] if args.project_runner else ['chat']
     if args.workspace_checks:
         stages = ['checks']
     if args.goal_restart:
@@ -92,17 +93,31 @@ def main():
     mode.add_argument('--runtime', type=Path)
     mode.add_argument('--pair', type=Path, help='Private single-use offer for an authorized test device only')
     parser.add_argument('--model-host', type=Path)
+    parser.add_argument('--project-runner', type=Path, help='Prepare real Rust and Dart project reports before starting the local fixture')
     parser.add_argument('--workspace-checks',action='store_true',help='Exercise a disposable JS and SQL repair workspace')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.project_runner and (args.pair or args.goal_restart or args.workspace_checks):
+        parser.error('Project verification requires its own local fixture')
     if args.workspace_checks and (args.goal_restart or args.pair):
         parser.error('Use a local model for workspace checks')
     if args.goal_restart and args.pair:
         parser.error('Saved goals are local only')
     with tempfile.TemporaryDirectory(dir='/private/tmp', prefix='oa-chat-test-') as folder:
         root = Path(folder)
+        if args.project_runner:
+            env, tools = tool_environment()
+            (root/'home').mkdir()
+            env.update(HOME=str(root/'home'),ORANGE_EXPORT_REPORT='1',
+                       ORANGE_CARGO=str(tools['cargo'].resolve()),
+                       ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve()))
+            for name in ('rust','dart'):
+                folder=root/name
+                shutil.copytree(ROOT/'examples/project-checks'/name,folder)
+                subprocess.run([args.project_runner.resolve(strict=True),'plan',folder],
+                               cwd=root,env=env,check=True,timeout=210)
         if args.pair:
             if not args.device or not args.endpoint or args.pair.is_symlink() or args.pair.stat().st_mode & 0o077:
                 parser.error('Provide a private pairing file and independently verified device and endpoint')

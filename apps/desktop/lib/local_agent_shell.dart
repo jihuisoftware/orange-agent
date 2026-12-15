@@ -5,6 +5,7 @@ import 'chat_panel.dart';
 import 'text_goal_panel.dart';
 import 'goal_journal.dart';
 import 'workspace_checks_panel.dart';
+import 'project_report_panel.dart';
 import 'chat_gateway.dart';
 import 'agent_panel.dart';
 import 'creation_panel.dart';
@@ -58,6 +59,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
 
   void recordModelState() => diagnostics.observe(models?.view);
   final taskPanel = GlobalKey<AgentPanelState>();
+  final memoryPanel = GlobalKey<MemoryPanelState>();
   final deviceEntry = GlobalKey();
   final mediaEntry = GlobalKey();
   final accountPanel = GlobalKey<PersonalAccountAreaState>();
@@ -243,6 +245,17 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
       if (PersonalNavigation.guideOf(context) case final key?) _guide(key),
       const TaskDestination(),
       WorkbenchPage(
+        PersonalSection.projects,
+        child: SectionTarget(
+          PersonalSection.projects,
+          child: ProjectReportPanel(
+            key: ValueKey(widget.host.handle),
+            gateway: ChatGateway(widget.host.handle),
+            workspaces: workspaces,
+          ),
+        ),
+      ),
+      WorkbenchPage(
         PersonalSection.checks,
         child: SectionTarget(
           PersonalSection.checks,
@@ -280,6 +293,17 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
             key: ValueKey(widget.host.handle),
             gateway: ChatGateway(widget.host.handle),
             memory: memory.chatReference,
+            toMemory: (question, answer) {
+              if (memoryPanel.currentState?.stagePersonalDraft(
+                    question,
+                    answer,
+                  ) !=
+                  true) {
+                return false;
+              }
+              PersonalNavigation.jumpTo(context, PersonalSection.memory);
+              return true;
+            },
             knowledge: () => knowledgePanel.currentState?.chatReference(),
           ),
         ),
@@ -421,7 +445,11 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         PersonalSection.memory,
         child: SectionTarget(
           PersonalSection.memory,
-          child: MemoryPanel(controller: memory, workspaces: workspaces),
+          child: MemoryPanel(
+            key: memoryPanel,
+            controller: memory,
+            workspaces: workspaces,
+          ),
         ),
       ),
       WorkbenchPage(

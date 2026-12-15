@@ -1,0 +1,255 @@
+use super::*;
+use rustix::process::{Pid, Signal, kill_process_group};
+use std::{
+    os::unix::process::CommandExt,
+    process::Stdio,
+    thread,
+    time::{Duration, Instant},
+};
+
+// Trusted developer projects only. The profile is inherited by build and test
+// processes. Never fall back to running on the actual checkout.
+fn profile(work: &Path, tools: &Path) -> Result<String> {
+    let literal = |p: &Path| -> Result<String> {
+        Ok(serde_json::to_string(
+            p.to_str().ok_or("non-UTF8 tool path")?,
+        )?)
+    };
+    if !cfg!(target_os = "macos") {
+        return Err("macOS isolation unavailable".into());
+    }
+    Ok(format!(
+        r#"(version 1)
+(deny default)
+(import "system.sb")
+(allow syscall* mach-bootstrap file-map-executable process-fork process-exec sysctl-read file-read-metadata)
+(deny network*)
+(allow file-read* (subpath "/usr") (subpath "/System") (subpath "/Library/Developer") (subpath "/Applications/Xcode.app") (subpath "/private/etc") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (subpath {}))
+(allow file-read* file-write* (subpath {}) (literal "/dev/null"))
+"#,
+        literal(tools)?,
+        literal(work)?
+    ))
+}
+fn xcrun(args: &[&str]) -> Result<PathBuf> {
+    let out = Command::new("/usr/bin/xcrun")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err("Xcode SDK unavailable".into());
+    }
+    Ok(PathBuf::from(String::from_utf8(out.stdout)?.trim()).canonicalize()?)
+}
+struct Run {
+    ok: bool,
+    log: String,
+}
+fn run(work: &Path, tool: &Path, args: &[&str], rust: bool) -> Result<Run> {
+    let tools = tool
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("invalid compiler path")?;
+    if tools.parent().is_none() || !tools.is_dir() {
+        return Err("invalid tool directory".into());
+    }
+    let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    let log = tempfile::tempfile()?;
+    cmd.args(["-p", &profile(work, tools)?])
+        .arg(tool)
+        .args(args)
+        .current_dir(work)
+        .env_clear()
+        .env("HOME", work)
+        .env("TMPDIR", work)
+        .env("PATH", "/usr/bin:/bin")
+        .env("DART_SUPPRESS_ANALYTICS", "true")
+        .env("PUB_CACHE", work.join("pubcache"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log.try_clone()?))
+        .process_group(0);
+    if rust {
+        cmd.env("RUSTC", tools.join("bin/rustc"))
+            .env("CARGO_HOME", work.join("cargo"))
+            .env("CARGO_TARGET_DIR", work.join("out"))
+            .env("CARGO_BUILD_JOBS", "2")
+            .env("CARGO_PROFILE_TEST_DEBUG", "0")
+            .env("CARGO_PROFILE_TEST_STRIP", "none")
+            .env("CARGO_INCREMENTAL", "0")
+            .env("SDKROOT", xcrun(&["--sdk", "macosx", "--show-sdk-path"])?)
+            .env(
+                "RUSTFLAGS",
+                format!("-C linker={}", xcrun(&["-f", "clang"])?.display()),
+            );
+    }
+    let mut child = cmd.spawn()?;
+    let pid = Pid::from_raw(child.id() as i32).ok_or("no child PID")?;
+    let start = Instant::now();
+    let result = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() > Duration::from_secs(35) || log.metadata()?.len() > 512 * 1024 {
+            let _ = kill_process_group(pid, Signal::KILL);
+            let _ = child.kill();
+            child.wait()?;
+            return Err("test exceeded time or output budget".into());
+        }
+        thread::sleep(Duration::from_millis(25));
+    };
+    let _ = kill_process_group(pid, Signal::KILL);
+    if log.metadata()?.len() > 512 * 1024 {
+        return Err("output limit exceeded".into());
+    }
+    use std::io::{Seek, SeekFrom};
+    let mut log = log;
+    log.seek(SeekFrom::Start(0))?;
+    let mut data = Vec::new();
+    log.take(512 * 1024).read_to_end(&mut data)?;
+    let text = String::from_utf8_lossy(&data)
+        .replace(&*work.to_string_lossy(), "<project>")
+        .replace(&*tools.to_string_lossy(), "<toolchain>");
+    Ok(Run {
+        ok: result.success(),
+        log: text
+            .chars()
+            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .collect(),
+    })
+}
+fn summarize(text: &str) -> String {
+    let mut out = String::new();
+    for line in text
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("Compiling "))
+    {
+        if out.len() + line.len() > 5500 {
+            break;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn rust_result(r: Run) -> Result<Outcome> {
+    let mut passed = 0u32;
+    let mut failed = 0u32;
+    for line in r
+        .log
+        .lines()
+        .filter(|line| line.starts_with("test result: "))
+    {
+        let words: Vec<_> = line.split_whitespace().collect();
+        if let [_, _, _, p, "passed;", f, "failed;", ..] = words.as_slice() {
+            passed = passed.checked_add(p.parse()?).ok_or("count overflow")?;
+            failed = failed.checked_add(f.parse()?).ok_or("count overflow")?;
+        }
+    }
+    if !r.ok && failed == 0 {
+        return Err(format!(
+            "cargo compilation or execution failed\n{}",
+            summarize(&r.log)
+        )
+        .into());
+    }
+    if passed > 10000 || failed > 10000 || passed + failed == 0 || r.ok != (failed == 0) {
+        return Err("no tests or inconsistent Rust results".into());
+    }
+    Ok(Outcome {
+        passed,
+        failed,
+        diagnostics: summarize(&r.log),
+    })
+}
+
+pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
+    let dir = tempfile::Builder::new()
+        .prefix("orange-source-")
+        .tempdir_in("/private/tmp")?;
+    let work = dir.path();
+    materialize(work, files)?;
+    if language == "rust" {
+        let cargo = tool("ORANGE_CARGO", "cargo")?;
+        let summary = rust_result(run(
+            work,
+            &cargo,
+            &[
+                "test",
+                "--offline",
+                "--frozen",
+                "--lib",
+                "--tests",
+                "--no-fail-fast",
+                "--",
+                "--test-threads=1",
+            ],
+            true,
+        )?)?;
+        if read_tree(work, language)? != *files {
+            return Err("test changed source snapshot".into());
+        }
+        return Ok(summary);
+    }
+    let dart = tool("ORANGE_DART", "dart")?;
+    let entries: Vec<_> = files
+        .keys()
+        .filter(|k| k.starts_with("test/") && k.ends_with("_test.dart"))
+        .collect();
+    if entries.is_empty() || entries.len() > 8 {
+        return Err("expected 1–8 Dart test entrypoints".into());
+    }
+    let packages = run(
+        work,
+        &dart,
+        &["pub", "get", "--offline", "--no-precompile"],
+        false,
+    )?;
+    if !packages.ok {
+        return Err(format!(
+            "Dart dependencies unavailable\n{}",
+            summarize(&packages.log)
+        )
+        .into());
+    }
+    let mut result = Outcome {
+        passed: 0,
+        failed: 0,
+        diagnostics: String::new(),
+    };
+    for name in entries {
+        let r = run(work, &dart, &["--enable-asserts", name], false)?;
+        if r.ok {
+            result.passed += 1;
+        } else {
+            result.failed += 1;
+        }
+        result.diagnostics.push_str(&format!(
+            "{} {}\n{}",
+            if r.ok { "PASS" } else { "FAIL" },
+            name,
+            r.log
+        ));
+        if read_tree(work, language)? != *files {
+            return Err("test changed its source snapshot".into());
+        }
+    }
+    result.diagnostics = summarize(&result.diagnostics);
+    Ok(result)
+}
+fn tool(var: &str, default: &str) -> Result<PathBuf> {
+    let p = PathBuf::from(
+        env::var_os(var)
+            .ok_or_else(|| format!("{var} must identify the installed {default} binary"))?,
+    );
+    let tool = p.canonicalize()?;
+    if !p.is_absolute()
+        || tool.file_name().and_then(|s| s.to_str()) != Some(default)
+        || !tool.is_file()
+    {
+        return Err("invalid compiler selection".into());
+    }
+    Ok(tool)
+}

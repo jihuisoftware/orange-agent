@@ -22,7 +22,8 @@ enum PersonalSection {
   media('本地媒体', Icons.perm_media_outlined, LogicalKeyboardKey.keyM),
   chat('多轮对话', Icons.forum_outlined, LogicalKeyboardKey.keyJ),
   goal('文本目标', Icons.flag_outlined, LogicalKeyboardKey.keyG),
-  checks('验证与修复', Icons.fact_check_outlined, LogicalKeyboardKey.keyT);
+  checks('验证与修复', Icons.fact_check_outlined, LogicalKeyboardKey.keyT),
+  projects('项目验证', Icons.account_tree_outlined, LogicalKeyboardKey.keyP);
 
   const PersonalSection(this.label, this.icon, this.shortcut);
   final String label;
@@ -34,6 +35,7 @@ enum PersonalSection {
     PersonalSection.chat => 'J',
     PersonalSection.goal => 'G',
     PersonalSection.checks => 'T',
+    PersonalSection.projects => 'P',
     _ => '${(index + 1) % 10}',
   };
 }
@@ -118,6 +120,7 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
             PersonalSection.chat,
             PersonalSection.goal,
             PersonalSection.checks,
+            PersonalSection.projects,
             PersonalSection.devices,
             PersonalSection.workspace,
             PersonalSection.knowledge,
@@ -327,7 +330,8 @@ class WorkbenchPage extends StatelessWidget {
     if ((section == PersonalSection.devices ||
             section == PersonalSection.chat ||
             section == PersonalSection.goal ||
-            section == PersonalSection.checks) &&
+            section == PersonalSection.checks ||
+            section == PersonalSection.projects) &&
         !visible) {
       return const SizedBox.shrink();
     }

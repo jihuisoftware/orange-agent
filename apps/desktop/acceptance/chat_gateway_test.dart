@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 
 import 'workspace_checks.dart';
+import 'project_report.dart';
 
 import 'package:orange_desktop/text_goal.dart';
 import 'package:orange_desktop/goal_journal.dart';
@@ -81,6 +82,13 @@ void main() {
     }
   });
   final stage = env['ORANGE_GOAL_STAGE'] ?? 'chat';
+  if (stage == 'project') {
+    if (remote) {
+      throw StateError('Project reports are local only');
+    }
+    registerProjectReport(root, () => session, () => gateway);
+    return;
+  }
   if (stage == 'checks') {
     if (remote) {
       throw StateError('Only local models can propose workspace changes');

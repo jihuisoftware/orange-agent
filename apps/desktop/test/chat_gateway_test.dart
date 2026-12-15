@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -77,6 +78,59 @@ class Fixture extends ChatGateway {
 }
 
 void main() {
+  test('local compaction keeps the opening question and respects byte and source boundaries', () {
+    final turns = List.generate(
+      20,
+      (i) => ChatTurn('local', '约束$i：${"橙🍊" * 16}', '回答$i：${"a" * 140}'),
+    );
+    final r = ChatInput.compose(
+      'local',
+      turns,
+      '再问',
+      remote: false,
+      includeHistory: true,
+      compact: true,
+    );
+    expect(r.excerpts.first, contains('约束0'));
+    expect(r.history.last.question, turns.last.question);
+    expect(r.excerpts.length + r.history.length + r.omitted, 20);
+    expect(
+      utf8.encode(r.wire).length +
+          r.history.fold<int>(
+            0,
+            (n, t) =>
+                n +
+                utf8.encode(t.question).length +
+                utf8.encode(t.answer).length +
+                64,
+          ),
+      lessThanOrEqualTo(3000),
+    );
+    expect(r.wire, isNot(contains('�')));
+    final off = ChatInput.compose(
+      'local',
+      turns,
+      '再问',
+      remote: false,
+      includeHistory: false,
+      compact: true,
+    );
+    expect(off.wire, '再问');
+    expect(off.excerpts, isEmpty);
+    turns[0] = const ChatTurn('other', 'private', 'secret');
+    expect(
+      () => ChatInput.compose(
+        'local',
+        turns,
+        'question',
+        remote: false,
+        includeHistory: true,
+        compact: true,
+      ),
+      throwsFormatException,
+    );
+  });
+
   test('keeps newest complete rounds and refuses cross-device history', () {
     final turns = List.generate(20, (i) => ChatTurn('local', 'q$i', 'a$i'));
     final c = ChatInput.compose(

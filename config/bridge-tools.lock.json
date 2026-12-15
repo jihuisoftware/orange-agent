@@ -504,13 +504,15 @@
         "CheckSelection",
         "CaseResult",
         "RepairRequest",
-        "RepairReview"
+        "RepairReview",
+        "ProjectReportView"
       ],
       "functions": [
         "checkWorkspaceCases",
         "suggestWorkspaceRepair",
         "applyWorkspaceRepair",
-        "discardWorkspaceRepair"
+        "discardWorkspaceRepair",
+        "inspectProjectReport"
       ]
     }
   }

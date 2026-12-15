@@ -88,3 +88,25 @@ pub async fn discard_workspace_repair(handle: String, run_id: String) -> Result<
         Err(crate::host::failure("EDITING_UNAVAILABLE_ON_TARGET"))
     }
 }
+
+/// Descriptive output only. A project file cannot approve or execute a command.
+#[derive(Debug, Clone)]
+pub struct ProjectReportView {
+    pub language: String,
+    pub phase: String,
+    pub paths: Vec<String>,
+    pub fingerprint: String,
+    pub passed: u32,
+    pub failed: u32,
+    pub rechecked_passed: Option<u32>,
+    pub rechecked_failed: Option<u32>,
+    pub attempts: u32,
+    pub diagnostics: String,
+    pub diff: String,
+}
+pub async fn inspect_project_report(
+    handle: String,
+    scope: HostWorkspaceRef,
+) -> Result<ProjectReportView, BridgeError> {
+    crate::host::project_report::inspect(handle, scope).await
+}

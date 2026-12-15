@@ -709,6 +709,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PersonalJobStatus dco_decode_personal_job_status(dynamic raw);
 
   @protected
+  ProjectReportView dco_decode_project_report_view(dynamic raw);
+
+  @protected
   RecoveryDecisionView dco_decode_recovery_decision_view(dynamic raw);
 
   @protected
@@ -1725,6 +1728,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PersonalJobStatus sse_decode_personal_job_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectReportView sse_decode_project_report_view(
     SseDeserializer deserializer,
   );
 
@@ -3036,6 +3044,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_personal_job_status(
     PersonalJobStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_report_view(
+    ProjectReportView self,
     SseSerializer serializer,
   );
 

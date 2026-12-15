@@ -15,10 +15,10 @@ class MemoryPanel extends StatefulWidget {
   final MemoryController controller;
   final List<WorkspaceView> workspaces;
   @override
-  State<MemoryPanel> createState() => _MemoryPanelState();
+  State<MemoryPanel> createState() => MemoryPanelState();
 }
 
-class _MemoryPanelState extends State<MemoryPanel> {
+class MemoryPanelState extends State<MemoryPanel> {
   final title = TextEditingController(),
       content = TextEditingController(),
       scopeId = TextEditingController(),
@@ -28,6 +28,36 @@ class _MemoryPanelState extends State<MemoryPanel> {
   int visibility = -1;
   String? displayedEntry, displayedScope;
   MemoryController get c => widget.controller;
+  bool stagePersonalDraft(String question, String answer) {
+    final scope = c.scope;
+    if (!mounted ||
+        c.busy ||
+        !c.canWrite ||
+        scope == null ||
+        scope.shared ||
+        !scope.enabled ||
+        c.preview != null ||
+        c.pendingRequest != null ||
+        c.entry != null ||
+        newEntry ||
+        title.text.isNotEmpty ||
+        content.text.isNotEmpty ||
+        question.trim().isEmpty ||
+        answer.trim().isEmpty) {
+      return false;
+    }
+    c.beginNew();
+    setState(() {
+      newEntry = true;
+      enabled = false;
+      title.text = String.fromCharCodes(
+        question.trim().replaceAll(RegExp(r'\s+'), ' ').runes.take(36),
+      );
+      content.text = '问题\n$question\n\n本机模型回答，需核对\n$answer';
+    });
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();

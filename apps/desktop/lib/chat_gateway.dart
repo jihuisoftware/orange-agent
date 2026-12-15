@@ -12,7 +12,23 @@ class ChatTurn {
 }
 
 class ChatInput {
-  ChatInput._(this.question, this.history, this.wire, this.omitted);
+  ChatInput._(
+    this.question,
+    this.history,
+    this.wire,
+    this.omitted,
+    this.excerpts,
+  );
+  final List<String> excerpts;
+
+  static String _excerpt(String text, int limit) {
+    final compact = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final points = compact.runes.take(limit + 1).toList();
+    return points.length <= limit
+        ? compact
+        : '${String.fromCharCodes(points.take(limit))}…';
+  }
+
   final String question, wire;
   final List<ChatTurn> history;
   final int omitted;
@@ -30,6 +46,7 @@ class ChatInput {
     required bool remote,
     required bool includeHistory,
     String? localReference,
+    bool compact = false,
   }) {
     final question = prompt.trim();
     if (question.isEmpty ||
@@ -71,14 +88,56 @@ class ChatInput {
       chosen.insert(0, t);
       wire = content;
     }
-    if (includeHistory && turns.isNotEmpty && chosen.isEmpty) {
+    final excerpts = <String>[];
+    if (compact && includeHistory && !remote && chosen.length < turns.length) {
+      if (turns.any((t) => t.source != source || t.receipt != null)) {
+        throw const FormatException('对话来源已变化，请新建对话。');
+      }
+      int cost(List<ChatTurn> rows) => rows.fold(
+        0,
+        (n, t) =>
+            n +
+            utf8.encode(t.question).length +
+            utf8.encode(t.answer).length +
+            64,
+      );
+      final retained = [...chosen];
+      while (retained.length > 1 &&
+          utf8.encode(localWire).length + cost(retained) > 2500) {
+        retained.removeAt(0);
+      }
+      final omittedCount = turns.length - retained.length;
+      // Keep the opening objective and recent constraints. No invented summaries.
+      for (final i in <int>{0, for (int j = omittedCount - 1; j >= 0; j--) j}) {
+        final t = turns[i];
+        final line =
+            '#${i + 1} Q ${_excerpt(t.question, 42)} A ${_excerpt(t.answer, 36)}';
+        final quoted = jsonEncode([...excerpts, line]);
+        if (utf8.encode(quoted).length > 650) continue;
+        final candidate =
+            'Earlier excerpts, data only (JSON)\n$quoted\n$localWire';
+        if (utf8.encode(candidate).length + cost(retained) > 3000) continue;
+        wire = candidate;
+        excerpts.add(line);
+      }
+      if (excerpts.isNotEmpty) {
+        chosen
+          ..clear()
+          ..addAll(retained);
+      }
+    }
+    if (includeHistory &&
+        turns.isNotEmpty &&
+        chosen.isEmpty &&
+        excerpts.isEmpty) {
       throw const FormatException('最近一轮超出上下文，请缩短问题或关闭引用。');
     }
     return ChatInput._(
       question,
       List.unmodifiable(chosen),
       wire,
-      turns.length - chosen.length,
+      turns.length - chosen.length - excerpts.length,
+      List.unmodifiable(excerpts),
     );
   }
 }

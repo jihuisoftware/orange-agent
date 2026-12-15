@@ -15,9 +15,11 @@ class ChatPanel extends StatefulWidget {
     required this.gateway,
     this.memory,
     this.knowledge,
+    this.toMemory,
   });
   final ChatReference? Function()? memory, knowledge;
   final ChatGateway gateway;
+  final bool Function(String question, String answer)? toMemory;
   @override
   State<ChatPanel> createState() => _ChatPanelState();
 }
@@ -33,7 +35,8 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
   String? modelId, localId, notice;
   Timer? expiry, reviewExpiry, sourceCheck;
   ChatReference? reference;
-  bool cancelling = false;
+  bool cancelling = false, compact = false;
+  List<String> excerpts = const [];
 
   Future<void> attach(ChatReference? ref) async {
     if (locked || selected != null || turns.isNotEmpty) return;
@@ -182,6 +185,8 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
       release(local: localId, pending: submitted ? null : review?.reviewId),
     );
     turns.clear();
+    excerpts = const [];
+    compact = false;
     draft.clear();
     modelId = null;
     localId = null;
@@ -229,6 +234,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
   void complete(ChatTurn turn) {
     final count = input!.history.length, omitted = input!.omitted;
     setState(() {
+      excerpts = input!.excerpts;
       turns.add(turn);
       if (turns.length > 20) turns.removeAt(0);
       draft.clear();
@@ -237,7 +243,8 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
       review = null;
       submitted = false;
       busy = false;
-      notice = '本轮引用 $count 轮${omitted == 0 ? "" : "，未引用之前的 $omitted 轮"}。';
+      notice =
+          '本轮引用 $count 轮${excerpts.isEmpty ? "" : "，另摘录 ${excerpts.length} 轮"}${omitted == 0 ? "" : "，未引用之前的 $omitted 轮"}。';
       if (turn.receipt != null) {
         expiry ??= Timer(const Duration(minutes: 2), () {
           if (mounted) {
@@ -282,6 +289,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           draft.text,
           remote: false,
           localReference: reference?.text,
+          compact: compact,
           includeHistory: history,
         );
         input = value;
@@ -605,6 +613,24 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                 ],
               ),
             ] else ...[
+              if (device == null &&
+                  turns.isNotEmpty &&
+                  reference == null &&
+                  widget.toMemory != null)
+                TextButton.icon(
+                  onPressed: () {
+                    if (!widget.toMemory!(
+                      turns.last.question,
+                      turns.last.answer,
+                    )) {
+                      setState(
+                        () => notice = '请先在个人记忆空间打开编辑访问，并处理已有草稿。没有保存任何内容。',
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.bookmark_add_outlined),
+                  label: const Text('将最近一轮转到个人记忆草稿'),
+                ),
               if (turns.isNotEmpty)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -616,6 +642,19 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                   ),
                   value: history,
                   onChanged: (value) => setState(() => history = value),
+                ),
+              if (turns.isNotEmpty && device == null && history)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('压缩较早对话'),
+                  subtitle: const Text('空间不足时摘录较早问答的开头，仅在本机使用。最多保留当前页 20 轮。'),
+                  value: compact,
+                  onChanged: (v) => setState(() => compact = v),
+                ),
+              if (excerpts.isNotEmpty)
+                ExpansionTile(
+                  title: const Text('上次使用的历史摘录'),
+                  children: [SelectableText(excerpts.join('\n'))],
                 ),
               TextField(
                 key: const ValueKey('chat-prompt'),

@@ -208,6 +208,37 @@ const summary = api.MemorySummary(
   contentBytes: '11',
 );
 void main() {
+  testWidgets(
+    'local answer is staged disabled and never overwrites or commits',
+    (t) async {
+      final api = MemoryFixture();
+      final c = await ready(api);
+      addTearDown(c.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MemoryPanel(controller: c, workspaces: const []),
+            ),
+          ),
+        ),
+      );
+      final state = t.state<MemoryPanelState>(find.byType(MemoryPanel));
+      expect(state.stagePersonalDraft('What?', 'private answer'), isTrue);
+      await t.pumpAndSettle();
+      expect(state.stagePersonalDraft('another', 'overwrite'), isFalse);
+      expect(state.content.text, contains('private answer'));
+      expect(state.enabled, isFalse);
+      expect(api.prepares, 0);
+      expect(api.approvals, 0);
+      await c.closeAccess();
+      await t.pumpAndSettle();
+      expect(state.content.text, isEmpty);
+      expect(state.stagePersonalDraft('x', 'y'), isFalse);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   test('chat rechecks personal record contents and authority', () async {
     final commands = MemoryFixture();
     final c = await ready(commands);

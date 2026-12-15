@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<CheckReport> checkWorkspaceCases({
   required String handle,
@@ -42,6 +42,14 @@ Future<void> discardWorkspaceRepair({
 }) => RustLib.instance.api.crateApiChecksDiscardWorkspaceRepair(
   handle: handle,
   runId: runId,
+);
+
+Future<ProjectReportView> inspectProjectReport({
+  required String handle,
+  required HostWorkspaceRef scope,
+}) => RustLib.instance.api.crateApiChecksInspectProjectReport(
+  handle: handle,
+  scope: scope,
 );
 
 class CaseResult {
@@ -130,6 +138,66 @@ class CheckSelection {
           scope == other.scope &&
           source == other.source &&
           cases == other.cases;
+}
+
+/// Descriptive output only. A project file cannot approve or execute a command.
+class ProjectReportView {
+  final String language;
+  final String phase;
+  final List<String> paths;
+  final String fingerprint;
+  final int passed;
+  final int failed;
+  final int? recheckedPassed;
+  final int? recheckedFailed;
+  final int attempts;
+  final String diagnostics;
+  final String diff;
+
+  const ProjectReportView({
+    required this.language,
+    required this.phase,
+    required this.paths,
+    required this.fingerprint,
+    required this.passed,
+    required this.failed,
+    this.recheckedPassed,
+    this.recheckedFailed,
+    required this.attempts,
+    required this.diagnostics,
+    required this.diff,
+  });
+
+  @override
+  int get hashCode =>
+      language.hashCode ^
+      phase.hashCode ^
+      paths.hashCode ^
+      fingerprint.hashCode ^
+      passed.hashCode ^
+      failed.hashCode ^
+      recheckedPassed.hashCode ^
+      recheckedFailed.hashCode ^
+      attempts.hashCode ^
+      diagnostics.hashCode ^
+      diff.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectReportView &&
+          runtimeType == other.runtimeType &&
+          language == other.language &&
+          phase == other.phase &&
+          paths == other.paths &&
+          fingerprint == other.fingerprint &&
+          passed == other.passed &&
+          failed == other.failed &&
+          recheckedPassed == other.recheckedPassed &&
+          recheckedFailed == other.recheckedFailed &&
+          attempts == other.attempts &&
+          diagnostics == other.diagnostics &&
+          diff == other.diff;
 }
 
 class RepairRequest {

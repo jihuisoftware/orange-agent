@@ -1,0 +1,321 @@
+//! Explicit, offline developer companion for small trusted projects.
+//! No listener, shell command input, repository hooks or implicit write approval.
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    fs::{File, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    process::Command,
+};
+#[path = "../../src/host/project_schema.rs"]
+mod schema;
+use schema::*;
+mod changes;
+mod runner;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Files = BTreeMap<String, String>;
+
+fn read(path: &Path, limit: usize) -> Result<String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.len() > limit as u64 {
+        return Err("not a bounded, unlinked regular file".into());
+    }
+    let mut text = String::new();
+    file.take(limit as u64 + 1).read_to_string(&mut text)?;
+    if text.len() > limit || text.contains('\0') {
+        return Err("invalid or oversized text".into());
+    }
+    Ok(text)
+}
+fn scan(
+    root: &Path,
+    relative: &str,
+    lang: &str,
+    out: &mut Files,
+    budget: &mut usize,
+) -> Result<()> {
+    if relative.split('/').count() > 10 {
+        return Err("directory depth limit".into());
+    }
+    let path = root.join(relative);
+    let m = path.symlink_metadata()?;
+    if m.is_symlink() || path.canonicalize()? != path {
+        return Err("non-canonical source path".into());
+    }
+    if m.is_dir() {
+        for row in fs::read_dir(path)? {
+            *budget = budget.checked_sub(1).ok_or("too many entries")?;
+            let name = row?.file_name().into_string().map_err(|_| "invalid name")?;
+            scan(root, &format!("{relative}/{name}"), lang, out, budget)?;
+        }
+    } else {
+        if !supported(relative, lang) || out.len() >= MAX_FILES {
+            return Err(format!("unsupported source or entry count: {relative:?}").into());
+        }
+        out.insert(relative.into(), read(&path, FILE_LIMIT)?);
+        if out.values().map(String::len).sum::<usize>() > TOTAL_LIMIT {
+            return Err("source budget exceeded".into());
+        }
+    }
+    Ok(())
+}
+fn read_tree(root: &Path, lang: &str) -> Result<Files> {
+    let mut out = Files::new();
+    let mut budget = 256;
+    let paths: &[&str] = if lang == "rust" {
+        &["Cargo.toml", "Cargo.lock", "src", "tests"]
+    } else {
+        &["pubspec.yaml", "lib", "test"]
+    };
+    for path in paths {
+        if *path == "tests" && !root.join(path).try_exists()? {
+            continue;
+        }
+        scan(root, path, lang, &mut out, &mut budget)?;
+    }
+    if lang == "rust" && !out.contains_key("src/lib.rs") {
+        return Err("expected Rust library with src/lib.rs".into());
+    }
+    Ok(out)
+}
+fn hashes(files: &Files) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|(name, body)| (name.clone(), digest(body)))
+        .collect()
+}
+fn materialize(root: &Path, files: &Files) -> Result<()> {
+    for (name, body) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().ok_or("missing directory")?)?;
+        File::create_new(path)?.write_all(body.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn language(root: &Path) -> Result<&'static str> {
+    match (
+        root.join("Cargo.toml").try_exists()?,
+        root.join("pubspec.yaml").try_exists()?,
+    ) {
+        (true, false) => Ok("rust"),
+        (false, true) => Ok("dart"),
+        _ => Err("select one package with Cargo.toml or pubspec.yaml".into()),
+    }
+}
+
+fn is_editable(name: &str, body: &str) -> bool {
+    (name.starts_with("src/") || name.starts_with("lib/"))
+        && !name.ends_with("_test.dart")
+        && !body.contains("#[test]")
+        && !body.contains("cfg(test)")
+        && !body.contains("assert!")
+        && !body.contains("assert_eq!")
+}
+
+// Every edge in this bounded search changes one operator in a production file.
+// The harness, test inputs and manifests are never proposed as edits.
+fn neighbors(files: &Files) -> Vec<(String, String)> {
+    let mut patches = Vec::new();
+    for (name, body) in files {
+        if !is_editable(name, body) {
+            continue;
+        }
+        for ops in [
+            &[" + ", " - ", " * ", " / "][..],
+            &[" < ", " <= ", " > ", " >= "][..],
+        ] {
+            for old in ops {
+                for (offset, _) in body.match_indices(old) {
+                    for new in ops {
+                        if old == new {
+                            continue;
+                        }
+                        let mut text = body.clone();
+                        text.replace_range(offset..offset + old.len(), new);
+                        patches.push((name.clone(), text));
+                        if patches.len() == 24 {
+                            return patches;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    patches
+}
+fn search(
+    initial: &Files,
+    lang: &str,
+    baseline: &Outcome,
+) -> Result<(Files, u32, Option<Outcome>)> {
+    let mut files = initial.clone();
+    let mut score = baseline.passed;
+    let mut attempts = 0;
+    let total = baseline.passed + baseline.failed;
+    let mut seen = std::collections::BTreeSet::new();
+    seen.insert(hashes(initial));
+    let start = std::time::Instant::now();
+    for _ in 0..4 {
+        let mut best = None;
+        for (path, replacement) in neighbors(&files) {
+            if attempts >= 24 || start.elapsed().as_secs() >= 150 {
+                break;
+            }
+            let mut candidate = files.clone();
+            candidate.insert(path.clone(), replacement);
+            if !seen.insert(hashes(&candidate)) {
+                continue;
+            }
+            attempts += 1;
+            let outcome = match runner::verify(&candidate, lang) {
+                Ok(v) => v,
+                Err(e)
+                    if e.to_string()
+                        .starts_with("cargo compilation or execution failed") =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            eprintln!(
+                "trial {attempts} {path} passed={} failed={}",
+                outcome.passed, outcome.failed
+            );
+            if outcome.passed + outcome.failed != total {
+                continue;
+            }
+            if outcome.success() {
+                return Ok((candidate, attempts, Some(outcome)));
+            }
+            if outcome.passed > score {
+                score = outcome.passed;
+                best = Some(candidate);
+                break;
+            }
+        }
+        if let Some(next) = best {
+            files = next;
+        } else {
+            break;
+        }
+    }
+    Ok((initial.clone(), attempts, None))
+}
+
+fn main() {
+    match execute() {
+        Ok(true) => (),
+        Ok(false) => std::process::exit(1),
+        Err(e) => {
+            eprintln!("orange-project: {e}");
+            std::process::exit(2);
+        }
+    }
+}
+fn execute() -> Result<bool> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let [action, dir, rest @ ..] = args.as_slice() else {
+        return Err(
+            "usage: orange-project check|plan|apply|rollback|status|retire PROJECT [DIGEST]".into(),
+        );
+    };
+    let root = Path::new(dir).canonicalize()?;
+    if root.parent().is_none() || !root.is_dir() || Path::new(dir).is_symlink() {
+        return Err("select a real project directory".into());
+    }
+    let lang = language(&root)?;
+    let state = changes::State::open(&root)?;
+    let report = match (action.as_str(), rest) {
+        ("status", []) => {
+            state.status()?;
+            return Ok(true);
+        }
+        ("retire", [id]) => {
+            state.retire(&root, id)?;
+            println!("Local review and rollback data retired. Source unchanged.");
+            return Ok(true);
+        }
+        ("apply", [id]) => state.publish(&root, lang, id, false)?,
+        ("rollback", [id]) => state.publish(&root, lang, id, true)?,
+        ("check" | "plan", []) => {
+            let initial = read_tree(&root, lang)?;
+            let baseline = runner::verify(&initial, lang)?;
+            let mut report = Report {
+                version: 1,
+                phase: "checked".into(),
+                language: lang.into(),
+                files: hashes(&initial),
+                baseline,
+                attempts: 0,
+                verified: None,
+                diff: String::new(),
+                receipt: None,
+            };
+            if action == "plan" && !report.baseline.success() {
+                let (candidate, count, outcome) = search(&initial, lang, &report.baseline)?;
+                report.attempts = count;
+                if let Some(validated) = outcome {
+                    report.verified = Some(validated);
+                    state.propose(&root, &initial, &candidate, &mut report)?;
+                } else {
+                    report.phase = "unresolved".into();
+                }
+            }
+            report
+        }
+        _ => return Err("invalid command or missing explicit digest".into()),
+    };
+    if !report.valid() || hashes(&read_tree(&root, lang)?) != report.files {
+        return Err("project changed during verification; discard report".into());
+    }
+    println!(
+        "{} {}    passed={} failed={} trials={}",
+        report.language,
+        report.phase,
+        report.baseline.passed,
+        report.baseline.failed,
+        report.attempts
+    );
+    println!("{}", report.baseline.diagnostics);
+    if !report.diff.is_empty() {
+        println!("{}", report.diff);
+    }
+    if let Some(after) = &report.verified {
+        println!("recheck passed={} failed={}", after.passed, after.failed);
+    }
+    if let Some(id) = &report.receipt {
+        println!(
+            "{} digest: {id}",
+            if report.phase == "proposed" {
+                "apply"
+            } else {
+                "rollback"
+            }
+        );
+    }
+    if env::var_os("ORANGE_EXPORT_REPORT").is_some_and(|s| s == "1") {
+        let dest = root.join(REPORT);
+        if dest.try_exists()? {
+            let old: Report = serde_json::from_str(&read(&dest, 256 * 1024)?)?;
+            if !old.valid() {
+                return Err("unrecognized existing report".into());
+            }
+        }
+        changes::save(&dest, &report)?;
+    }
+    Ok(report.phase == "reverted"
+        || report
+            .verified
+            .as_ref()
+            .unwrap_or(&report.baseline)
+            .success())
+}
