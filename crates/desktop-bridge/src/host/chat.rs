@@ -77,8 +77,15 @@ pub(crate) async fn answer(
 
 pub(super) enum Delivery {
     Final,
-    Routed { protocol: String, limit: u32 },
-    Saved(Option<orange_agent_runtime::workspace::WorkspaceGrant>),
+    Routed {
+        protocol: String,
+        limit: u32,
+    },
+    Saved {
+        grant: Option<orange_agent_runtime::workspace::WorkspaceGrant>,
+        protocol: String,
+        limit: u32,
+    },
     Attachment(orange_agent_runtime::workspace::WorkspaceGrant),
 }
 
@@ -136,7 +143,7 @@ pub(crate) async fn routed(
     .await
 }
 
-async fn perform_report(
+pub(super) async fn perform_report(
     handle: String,
     id: String,
     model: String,
@@ -200,7 +207,10 @@ impl Invocation {
             return Err(failure("CHAT_MODEL_CHANGED"));
         }
         let (protocol, limit) = match &delivery {
-            Delivery::Routed { protocol, limit } => (protocol.as_str(), *limit),
+            Delivery::Routed { protocol, limit }
+            | Delivery::Saved {
+                protocol, limit, ..
+            } => (protocol.as_str(), *limit),
             _ => (gateway::CHAT, 256),
         };
         gateway::budget(limit)?;
@@ -219,7 +229,7 @@ impl Invocation {
             limit,
         )?;
         let grant = match &delivery {
-            Delivery::Saved(g) => g.as_ref(),
+            Delivery::Saved { grant: g, .. } => g.as_ref(),
             Delivery::Attachment(g) => Some(g),
             Delivery::Final | Delivery::Routed { .. } => None,
         };
@@ -227,7 +237,7 @@ impl Invocation {
         if *stop.borrow() || revoked() {
             return Err(failure("CHAT_CANCELLED"));
         }
-        let live = if let Delivery::Saved(g) = &delivery {
+        let live = if let Delivery::Saved { grant: g, .. } = &delivery {
             let (sender, receiver) = watch::channel(String::new());
             let preview = crate::actor::LiveChat {
                 request: id.clone(),

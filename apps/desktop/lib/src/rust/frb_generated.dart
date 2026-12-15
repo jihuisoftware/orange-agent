@@ -1478,6 +1478,7 @@ abstract class RustLibApi extends BaseApi {
     required String requestId,
     required String modelId,
     required String question,
+    required StudioContext selection,
   });
 
   Future<String> crateApiHostSetLocalSkillEnabled({
@@ -10297,6 +10298,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String requestId,
     required String modelId,
     required String question,
+    required StudioContext selection,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -10308,6 +10310,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(requestId, serializer);
           sse_encode_String(modelId, serializer);
           sse_encode_String(question, serializer);
+          sse_encode_box_autoadd_studio_context(selection, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -10320,7 +10323,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiStudioSendStudioTurnConstMeta,
-        argValues: [handle, id, revision, requestId, modelId, question],
+        argValues: [
+          handle,
+          id,
+          revision,
+          requestId,
+          modelId,
+          question,
+          selection,
+        ],
         apiImpl: this,
       ),
     );
@@ -10336,6 +10347,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "requestId",
           "modelId",
           "question",
+          "selection",
         ],
       );
 
@@ -12236,6 +12248,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  StudioContext dco_decode_box_autoadd_studio_context(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_studio_context(raw);
+  }
+
+  @protected
+  StudioUsage dco_decode_box_autoadd_studio_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_studio_usage(raw);
+  }
+
+  @protected
   SupplyChange dco_decode_box_autoadd_supply_change(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_supply_change(raw);
@@ -13218,6 +13242,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Uint32List;
+  }
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as List<int>;
@@ -13930,6 +13960,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return raw == null
         ? null
         : dco_decode_box_autoadd_run_permission_selection(raw);
+  }
+
+  @protected
+  StudioUsage? dco_decode_opt_box_autoadd_studio_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_studio_usage(raw);
   }
 
   @protected
@@ -14708,6 +14744,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  StudioContext dco_decode_studio_context(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return StudioContext(
+      ordinals: dco_decode_list_prim_u_32_strict(arr[0]),
+      protocol: dco_decode_String(arr[1]),
+      outputLimit: dco_decode_u_32(arr[2]),
+    );
+  }
+
+  @protected
   StudioProject dco_decode_studio_project(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -14742,11 +14791,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StudioTurn dco_decode_studio_turn(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return StudioTurn(
-      question: dco_decode_String(arr[0]),
-      answer: dco_decode_String(arr[1]),
+      usage: dco_decode_opt_box_autoadd_studio_usage(arr[0]),
+      question: dco_decode_String(arr[1]),
+      answer: dco_decode_String(arr[2]),
+    );
+  }
+
+  @protected
+  StudioUsage dco_decode_studio_usage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return StudioUsage(
+      selection: dco_decode_studio_context(arr[0]),
+      inputTokens: dco_decode_opt_box_autoadd_u_32(arr[1]),
+      outputTokens: dco_decode_opt_box_autoadd_u_32(arr[2]),
+      elapsedMs: dco_decode_u_32(arr[3]),
     );
   }
 
@@ -15673,6 +15737,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_studio_attachment(deserializer));
+  }
+
+  @protected
+  StudioContext sse_decode_box_autoadd_studio_context(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_studio_context(deserializer));
+  }
+
+  @protected
+  StudioUsage sse_decode_box_autoadd_studio_usage(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_studio_usage(deserializer));
   }
 
   @protected
@@ -17007,6 +17087,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint32List(len_);
+  }
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -18050,6 +18137,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  StudioUsage? sse_decode_opt_box_autoadd_studio_usage(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_studio_usage(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   SupplySettings? sse_decode_opt_box_autoadd_supply_settings(
     SseDeserializer deserializer,
   ) {
@@ -19025,6 +19125,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  StudioContext sse_decode_studio_context(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ordinals = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_protocol = sse_decode_String(deserializer);
+    var var_outputLimit = sse_decode_u_32(deserializer);
+    return StudioContext(
+      ordinals: var_ordinals,
+      protocol: var_protocol,
+      outputLimit: var_outputLimit,
+    );
+  }
+
+  @protected
   StudioProject sse_decode_studio_project(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -19063,9 +19176,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   StudioTurn sse_decode_studio_turn(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_usage = sse_decode_opt_box_autoadd_studio_usage(deserializer);
     var var_question = sse_decode_String(deserializer);
     var var_answer = sse_decode_String(deserializer);
-    return StudioTurn(question: var_question, answer: var_answer);
+    return StudioTurn(
+      usage: var_usage,
+      question: var_question,
+      answer: var_answer,
+    );
+  }
+
+  @protected
+  StudioUsage sse_decode_studio_usage(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_selection = sse_decode_studio_context(deserializer);
+    var var_inputTokens = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_outputTokens = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_elapsedMs = sse_decode_u_32(deserializer);
+    return StudioUsage(
+      selection: var_selection,
+      inputTokens: var_inputTokens,
+      outputTokens: var_outputTokens,
+      elapsedMs: var_elapsedMs,
+    );
   }
 
   @protected
@@ -20078,6 +20211,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_studio_attachment(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_studio_context(
+    StudioContext self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_studio_context(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_studio_usage(
+    StudioUsage self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_studio_usage(self, serializer);
   }
 
   @protected
@@ -21109,6 +21260,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint32List(self);
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_loose(
     List<int> self,
     SseSerializer serializer,
@@ -21945,6 +22106,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_studio_usage(
+    StudioUsage? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_studio_usage(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_supply_settings(
     SupplySettings? self,
     SseSerializer serializer,
@@ -22605,6 +22779,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_studio_context(StudioContext self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_prim_u_32_strict(self.ordinals, serializer);
+    sse_encode_String(self.protocol, serializer);
+    sse_encode_u_32(self.outputLimit, serializer);
+  }
+
+  @protected
   void sse_encode_studio_project(StudioProject self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -22628,8 +22810,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_studio_turn(StudioTurn self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_studio_usage(self.usage, serializer);
     sse_encode_String(self.question, serializer);
     sse_encode_String(self.answer, serializer);
+  }
+
+  @protected
+  void sse_encode_studio_usage(StudioUsage self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_studio_context(self.selection, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.inputTokens, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.outputTokens, serializer);
+    sse_encode_u_32(self.elapsedMs, serializer);
   }
 
   @protected

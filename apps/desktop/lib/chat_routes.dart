@@ -33,24 +33,38 @@ class RouteControls extends StatelessWidget {
     spacing: 16,
     children: [
       if (protocol != null)
-        DropdownButton<String>(
-          key: const ValueKey('text-protocol'),
-          value: protocol,
-          items: [
-            for (final e in _protocols.entries)
-              if (external || e.key != 'ollama_chat')
-                DropdownMenuItem(value: e.key, child: Text(e.value)),
-          ],
-          onChanged: onProtocol == null ? null : (p) => onProtocol!(p!),
+        SizedBox(
+          width: 215,
+          child: DropdownButton<String>(
+            isExpanded: true,
+            key: const ValueKey('text-protocol'),
+            value: protocol,
+            items: [
+              for (final e in _protocols.entries)
+                if (external || e.key != 'ollama_chat')
+                  DropdownMenuItem(
+                    value: e.key,
+                    child: Text(e.value, overflow: TextOverflow.ellipsis),
+                  ),
+            ],
+            onChanged: onProtocol == null ? null : (p) => onProtocol!(p!),
+          ),
         ),
-      DropdownButton<int>(
-        key: const ValueKey('text-limit'),
-        value: limit,
-        items: [
-          for (final n in [64, 128, 256, 512])
-            DropdownMenuItem(value: n, child: Text('最多 $n tokens')),
-        ],
-        onChanged: onLimit == null ? null : (n) => onLimit!(n!),
+      SizedBox(
+        width: 185,
+        child: DropdownButton<int>(
+          isExpanded: true,
+          key: const ValueKey('text-limit'),
+          value: limit,
+          items: [
+            for (final n in [64, 128, 256, 512])
+              DropdownMenuItem(
+                value: n,
+                child: Text('最多 $n tokens', overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: onLimit == null ? null : (n) => onLimit!(n!),
+        ),
       ),
     ],
   );

@@ -520,6 +520,8 @@
         "StudioProject",
         "StudioSession",
         "StudioTurn",
+        "StudioContext",
+        "StudioUsage",
         "SessionHead",
         "StudioAttachment"
       ],

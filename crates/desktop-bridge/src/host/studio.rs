@@ -44,7 +44,11 @@ fn db(root: &Path) -> Result<Connection> {
     CREATE TABLE IF NOT EXISTS studio_turns_v1(
       session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
       ordinal INTEGER NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,
-      PRIMARY KEY(session,ordinal));").map_err(storage)?;
+      PRIMARY KEY(session,ordinal));
+    CREATE TABLE IF NOT EXISTS studio_usage_v1(
+      session TEXT NOT NULL,ordinal INTEGER NOT NULL,usage TEXT NOT NULL,
+      PRIMARY KEY(session,ordinal),
+      FOREIGN KEY(session,ordinal) REFERENCES studio_turns_v1(session,ordinal) ON DELETE CASCADE);").map_err(storage)?;
     Ok(conn)
 }
 async fn local<T: Send + 'static>(
@@ -222,13 +226,25 @@ fn read(c: &Connection, id: &str) -> Result<StudioSession> {
         )
         .map_err(storage)?;
     let mut q = c
-        .prepare("SELECT question,answer FROM studio_turns_v1 WHERE session=? ORDER BY ordinal")
+        .prepare("SELECT t.question,t.answer,u.usage FROM studio_turns_v1 t LEFT JOIN studio_usage_v1 u USING(session,ordinal) WHERE t.session=? ORDER BY t.ordinal")
         .map_err(storage)?;
     let turns = q
         .query_map([id], |r| {
             Ok(StudioTurn {
                 question: r.get(0)?,
                 answer: r.get(1)?,
+                usage: r
+                    .get::<_, Option<String>>(2)?
+                    .map(|s| {
+                        serde_json::from_str(&s).map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                2,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })
+                    })
+                    .transpose()?,
             })
         })
         .map_err(storage)?
@@ -340,10 +356,42 @@ pub(crate) async fn fork(
         let title=format!("分支 · {}",room.head.title.chars().take(70).collect::<String>());
         let new=insert(c,&room.head.project_id,&title)?;
         c.execute("INSERT INTO studio_turns_v1 SELECT ?1,ordinal,question,answer FROM studio_turns_v1 WHERE session=?2 AND ordinal<=?3",params![new,id,n]).map_err(storage)?;
+        c.execute("INSERT INTO studio_usage_v1 SELECT ?1,ordinal,usage FROM studio_usage_v1 WHERE session=?2 AND ordinal<=?3",params![new,id,n]).map_err(storage)?;
         c.execute("UPDATE studio_sessions_v1 SET model=? WHERE id=?",params![room.model_id,new]).map_err(storage)?;
         read(c,&new)
     }).await
 }
+fn selected_history(
+    turns: &[StudioTurn],
+    question: &str,
+    selection: &StudioContext,
+) -> Result<Vec<String>> {
+    super::gateway::budget(selection.output_limit)?;
+    if !matches!(
+        selection.protocol.as_str(),
+        super::gateway::CHAT | super::gateway::RESPONSES
+    ) || selection.ordinals.len() > 8
+    {
+        return Err(invalid());
+    }
+    let mut previous = 0;
+    let mut used = question.len();
+    let mut history = Vec::new();
+    for &n in &selection.ordinals {
+        if n <= previous || n as usize > turns.len() {
+            return Err(invalid());
+        }
+        let turn = &turns[n as usize - 1];
+        used += turn.question.len() + turn.answer.len() + 64;
+        if used > 3000 {
+            return Err(failure("CHAT_LIMIT"));
+        }
+        history.extend([turn.question.clone(), turn.answer.clone()]);
+        previous = n;
+    }
+    Ok(history)
+}
+
 fn reserve(
     c: &Connection,
     id: &str,
@@ -351,6 +399,7 @@ fn reserve(
     request: &str,
     model: &str,
     question: &str,
+    selection: &StudioContext,
 ) -> Result<(String, Vec<String>)> {
     let room = read(c, id)?;
     if room.head.revision != revision || room.head.archived || room.head.unconfirmed {
@@ -369,20 +418,7 @@ fn reserve(
     {
         return Err(invalid());
     }
-    let mut available = 3000 - question.len();
-    let mut start = room.turns.len();
-    for t in room.turns.iter().rev().take(8) {
-        let cost = t.question.len() + t.answer.len() + 64;
-        if cost > available {
-            break;
-        }
-        available -= cost;
-        start -= 1;
-    }
-    let history = room.turns[start..]
-        .iter()
-        .flat_map(|t| [t.question.clone(), t.answer.clone()])
-        .collect();
+    let history = selected_history(&room.turns, question, selection)?;
     let next = key();
     let title = if room.turns.is_empty() && room.head.title == "新会话" {
         question
@@ -413,6 +449,7 @@ fn finish(
     request: &str,
     model: &str,
     answer: &str,
+    usage: &StudioUsage,
 ) -> Result<StudioSession> {
     if answer.trim().is_empty() || answer.len() > 16384 {
         return Err(invalid());
@@ -431,6 +468,15 @@ fn finish(
         params![id, room.head.turn_count + 1, room.draft, answer],
     )
     .map_err(storage)?;
+    c.execute(
+        "INSERT INTO studio_usage_v1(session,ordinal,usage) VALUES(?,?,?)",
+        params![
+            id,
+            room.head.turn_count + 1,
+            serde_json::to_string(usage).map_err(storage)?
+        ],
+    )
+    .map_err(storage)?;
     touch(c, &room.head.project_id)?;
     read(c, id)
 }
@@ -441,9 +487,10 @@ pub(crate) async fn send(
     request: String,
     model: String,
     question: String,
+    selection: StudioContext,
 ) -> Result<StudioSession> {
     let (sid, req, mid, text) = (id.clone(), request.clone(), model.clone(), question.clone());
-    let (rev, history, grant) = local(handle.clone(), move |h, c| {
+    let (rev, history, grant, selection) = local(handle.clone(), move |h, c| {
         let room = load(h, c, &sid)?;
         let grant = access(h, c, &room.head.project_id)?;
         let connected = super::local_txt::model(h)?;
@@ -453,22 +500,32 @@ pub(crate) async fn send(
         if connected.view.display_name == "orange-local-qwen-coder-v1" {
             return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));
         }
-        let (rev, history) = reserve(c, &sid, &revision, &req, &mid, &text)?;
-        Ok((rev, history, grant))
+        let (rev, history) = reserve(c, &sid, &revision, &req, &mid, &text, &selection)?;
+        Ok((rev, history, grant, selection))
     })
     .await?;
-    let answer = chat::perform(
+    let answer = chat::perform_report(
         handle.clone(),
         request.clone(),
         model.clone(),
         history,
         question,
-        chat::Delivery::Saved(grant),
+        chat::Delivery::Saved {
+            grant,
+            protocol: selection.protocol.clone(),
+            limit: selection.output_limit,
+        },
     )
     .await?;
     local(handle, move |h, c| {
         load(h, c, &id)?;
-        finish(c, &id, &rev, &request, &model, &answer)
+        let usage = StudioUsage {
+            selection,
+            input_tokens: answer.input_tokens,
+            output_tokens: answer.output_tokens,
+            elapsed_ms: answer.elapsed_ms,
+        };
+        finish(c, &id, &rev, &request, &model, &answer.text, &usage)
     })
     .await
 }
@@ -666,37 +723,106 @@ mod tests {
             assert!(!allowed_file(bad));
         }
     }
+    fn context(ordinals: Vec<u32>) -> StudioContext {
+        StudioContext {
+            ordinals,
+            protocol: "chat_completions".into(),
+            output_limit: 256,
+        }
+    }
+    #[test]
+    fn selection_excludes_unselected_text_and_rejects_duplicates_reordering_and_excess_bytes() {
+        let turns: Vec<_> = (1..=10)
+            .map(|n| StudioTurn {
+                question: n.to_string(),
+                answer: format!("answer-{n}"),
+                usage: None,
+            })
+            .collect();
+        assert_eq!(
+            selected_history(&turns, "next", &context(vec![1, 9])).expect("selected"),
+            ["1", "answer-1", "9", "answer-9"]
+        );
+        assert!(
+            selected_history(&turns, "next", &context(vec![]))
+                .expect("none")
+                .is_empty()
+        );
+        for bad in [vec![0], vec![2, 2], vec![3, 1], vec![11], (1..=9).collect()] {
+            assert!(selected_history(&turns, "next", &context(bad)).is_err());
+        }
+        assert!(selected_history(&turns, &"橙".repeat(990), &context(vec![1])).is_err());
+    }
     #[test]
     fn restart_never_replays_a_pending_turn_and_deletion_fences_late_results() {
         let root =
             tempfile::tempdir_in(std::env::temp_dir().canonicalize().expect("temp")).expect("dir");
         let c = db(root.path()).expect("open");
         let id = insert(&c, "personal", "新会话").expect("new");
+        let usage = StudioUsage {
+            selection: context(vec![]),
+            input_tokens: Some(8),
+            output_tokens: Some(2),
+            elapsed_ms: 20,
+        };
         let initial = read(&c, &id).expect("head").head;
         let req = key();
-        let (pending, _) =
-            reserve(&c, &id, &initial.revision, &req, "m", "first").expect("save intent");
+        let (pending, _) = reserve(
+            &c,
+            &id,
+            &initial.revision,
+            &req,
+            "m",
+            "first",
+            &context(vec![]),
+        )
+        .expect("save intent");
         drop(c);
         let c = db(root.path()).expect("reopen");
         let saved = read(&c, &id).expect("saved");
         assert!(saved.head.unconfirmed);
         assert_eq!(saved.draft, "first");
-        assert!(reserve(&c, &id, &pending, &key(), "m", "retry").is_err());
-        assert!(finish(&c, &id, &pending, &key(), "m", "wrong").is_err());
-        let done = finish(&c, &id, &pending, &req, "m", "ok").expect("matching response");
-        assert!(finish(&c, &id, &pending, &req, "m", "duplicate").is_err());
-        assert!(reserve(&c, &id, &done.head.revision, &key(), "other", "next").is_err());
+        assert!(reserve(&c, &id, &pending, &key(), "m", "retry", &context(vec![])).is_err());
+        assert!(finish(&c, &id, &pending, &key(), "m", "wrong", &usage).is_err());
+        let done = finish(&c, &id, &pending, &req, "m", "ok", &usage).expect("matching response");
+        assert!(finish(&c, &id, &pending, &req, "m", "duplicate", &usage).is_err());
+        assert!(
+            reserve(
+                &c,
+                &id,
+                &done.head.revision,
+                &key(),
+                "other",
+                "next",
+                &context(vec![])
+            )
+            .is_err()
+        );
         let next = key();
-        let (rev, history) =
-            reserve(&c, &id, &done.head.revision, &next, "m", "follow up").expect("new turn");
+        let (rev, history) = reserve(
+            &c,
+            &id,
+            &done.head.revision,
+            &next,
+            "m",
+            "follow up",
+            &context(vec![1]),
+        )
+        .expect("new turn");
         assert_eq!(history, ["first", "ok"]);
         c.execute("DELETE FROM studio_sessions_v1 WHERE id=?", [&id])
             .expect("delete");
-        assert!(finish(&c, &id, &rev, &next, "m", "after delete").is_err());
+        assert!(finish(&c, &id, &rev, &next, "m", "after delete", &usage).is_err());
         let n: i64 = c
             .query_row("SELECT count(*) FROM studio_turns_v1", [], |row| row.get(0))
             .expect("no orphan");
         assert_eq!(n, 0);
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM studio_usage_v1", [], |r| r
+                .get::<_, i64>(0))
+                .expect("no usage"),
+            0
+        );
     }
     #[test]
     fn project_deletion_cascades_and_separate_roots_do_not_share_history() {

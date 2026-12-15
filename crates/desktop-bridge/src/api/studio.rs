@@ -28,9 +28,25 @@ pub struct SessionHead {
 }
 #[derive(Debug, Clone)]
 pub struct StudioTurn {
+    pub usage: Option<StudioUsage>,
     pub question: String,
     pub answer: String,
 }
+/// Only existing one-based turn numbers from the specified session revision.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StudioContext {
+    pub ordinals: Vec<u32>,
+    pub protocol: String,
+    pub output_limit: u32,
+}
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StudioUsage {
+    pub selection: StudioContext,
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
+    pub elapsed_ms: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct StudioSession {
     pub head: SessionHead,
@@ -98,8 +114,12 @@ pub async fn send_studio_turn(
     request_id: String,
     model_id: String,
     question: String,
+    selection: StudioContext,
 ) -> Result<StudioSession, BridgeError> {
-    studio::send(handle, id, revision, request_id, model_id, question).await
+    studio::send(
+        handle, id, revision, request_id, model_id, question, selection,
+    )
+    .await
 }
 
 /// Transient SSE prefix. Not a durable model result.

@@ -159,6 +159,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioAttachment dco_decode_box_autoadd_studio_attachment(dynamic raw);
 
   @protected
+  StudioContext dco_decode_box_autoadd_studio_context(dynamic raw);
+
+  @protected
+  StudioUsage dco_decode_box_autoadd_studio_usage(dynamic raw);
+
+  @protected
   SupplyChange dco_decode_box_autoadd_supply_change(dynamic raw);
 
   @protected
@@ -445,6 +451,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint16List dco_decode_list_prim_u_16_strict(dynamic raw);
 
   @protected
+  Uint32List dco_decode_list_prim_u_32_strict(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
@@ -660,6 +669,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  StudioUsage? dco_decode_opt_box_autoadd_studio_usage(dynamic raw);
+
+  @protected
   SupplySettings? dco_decode_opt_box_autoadd_supply_settings(dynamic raw);
 
   @protected
@@ -822,6 +834,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioAttachment dco_decode_studio_attachment(dynamic raw);
 
   @protected
+  StudioContext dco_decode_studio_context(dynamic raw);
+
+  @protected
   StudioProject dco_decode_studio_project(dynamic raw);
 
   @protected
@@ -829,6 +844,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioTurn dco_decode_studio_turn(dynamic raw);
+
+  @protected
+  StudioUsage dco_decode_studio_usage(dynamic raw);
 
   @protected
   SupplyAuthorization dco_decode_supply_authorization(dynamic raw);
@@ -1095,6 +1113,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioAttachment sse_decode_box_autoadd_studio_attachment(
     SseDeserializer deserializer,
   );
+
+  @protected
+  StudioContext sse_decode_box_autoadd_studio_context(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioUsage sse_decode_box_autoadd_studio_usage(SseDeserializer deserializer);
 
   @protected
   SupplyChange sse_decode_box_autoadd_supply_change(
@@ -1451,6 +1477,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer);
 
   @protected
+  Uint32List sse_decode_list_prim_u_32_strict(SseDeserializer deserializer);
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
@@ -1718,6 +1747,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  StudioUsage? sse_decode_opt_box_autoadd_studio_usage(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SupplySettings? sse_decode_opt_box_autoadd_supply_settings(
     SseDeserializer deserializer,
   );
@@ -1914,6 +1948,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioAttachment sse_decode_studio_attachment(SseDeserializer deserializer);
 
   @protected
+  StudioContext sse_decode_studio_context(SseDeserializer deserializer);
+
+  @protected
   StudioProject sse_decode_studio_project(SseDeserializer deserializer);
 
   @protected
@@ -1921,6 +1958,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioTurn sse_decode_studio_turn(SseDeserializer deserializer);
+
+  @protected
+  StudioUsage sse_decode_studio_usage(SseDeserializer deserializer);
 
   @protected
   SupplyAuthorization sse_decode_supply_authorization(
@@ -2253,6 +2293,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_studio_attachment(
     StudioAttachment self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_context(
+    StudioContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_usage(
+    StudioUsage self,
     SseSerializer serializer,
   );
 
@@ -2725,6 +2777,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_prim_u_32_strict(
+    Uint32List self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
@@ -3079,6 +3137,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_studio_usage(
+    StudioUsage? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_supply_settings(
     SupplySettings? self,
     SseSerializer serializer,
@@ -3322,6 +3386,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_studio_context(StudioContext self, SseSerializer serializer);
+
+  @protected
   void sse_encode_studio_project(StudioProject self, SseSerializer serializer);
 
   @protected
@@ -3329,6 +3396,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_turn(StudioTurn self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_usage(StudioUsage self, SseSerializer serializer);
 
   @protected
   void sse_encode_supply_authorization(

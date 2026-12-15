@@ -9608,6 +9608,7 @@ fn wire__crate__api__studio__send_studio_turn_impl(
             let api_request_id = <String>::sse_decode(&mut deserializer);
             let api_model_id = <String>::sse_decode(&mut deserializer);
             let api_question = <String>::sse_decode(&mut deserializer);
+            let api_selection = <crate::api::studio::StudioContext>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
@@ -9619,6 +9620,7 @@ fn wire__crate__api__studio__send_studio_turn_impl(
                             api_request_id,
                             api_model_id,
                             api_question,
+                            api_selection,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -12834,6 +12836,18 @@ impl SseDecode for Vec<u16> {
     }
 }
 
+impl SseDecode for Vec<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<u32>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -13895,6 +13909,17 @@ impl SseDecode for Option<crate::api::host::RunPermissionSelection> {
     }
 }
 
+impl SseDecode for Option<crate::api::studio::StudioUsage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::studio::StudioUsage>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::personal_supply::SupplySettings> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14895,6 +14920,20 @@ impl SseDecode for crate::api::studio::StudioAttachment {
     }
 }
 
+impl SseDecode for crate::api::studio::StudioContext {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_ordinals = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_protocol = <String>::sse_decode(deserializer);
+        let mut var_outputLimit = <u32>::sse_decode(deserializer);
+        return crate::api::studio::StudioContext {
+            ordinals: var_ordinals,
+            protocol: var_protocol,
+            output_limit: var_outputLimit,
+        };
+    }
+}
+
 impl SseDecode for crate::api::studio::StudioProject {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -14936,11 +14975,29 @@ impl SseDecode for crate::api::studio::StudioSession {
 impl SseDecode for crate::api::studio::StudioTurn {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_usage = <Option<crate::api::studio::StudioUsage>>::sse_decode(deserializer);
         let mut var_question = <String>::sse_decode(deserializer);
         let mut var_answer = <String>::sse_decode(deserializer);
         return crate::api::studio::StudioTurn {
+            usage: var_usage,
             question: var_question,
             answer: var_answer,
+        };
+    }
+}
+
+impl SseDecode for crate::api::studio::StudioUsage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_selection = <crate::api::studio::StudioContext>::sse_decode(deserializer);
+        let mut var_inputTokens = <Option<u32>>::sse_decode(deserializer);
+        let mut var_outputTokens = <Option<u32>>::sse_decode(deserializer);
+        let mut var_elapsedMs = <u32>::sse_decode(deserializer);
+        return crate::api::studio::StudioUsage {
+            selection: var_selection,
+            input_tokens: var_inputTokens,
+            output_tokens: var_outputTokens,
+            elapsed_ms: var_elapsedMs,
         };
     }
 }
@@ -19729,6 +19786,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioAttachment>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioContext {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.ordinals.into_into_dart().into_dart(),
+            self.protocol.into_into_dart().into_dart(),
+            self.output_limit.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::studio::StudioContext
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioContext>
+    for crate::api::studio::StudioContext
+{
+    fn into_into_dart(self) -> crate::api::studio::StudioContext {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioProject {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -19781,6 +19860,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioSession>
 impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioTurn {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.usage.into_into_dart().into_dart(),
             self.question.into_into_dart().into_dart(),
             self.answer.into_into_dart().into_dart(),
         ]
@@ -19795,6 +19875,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioTurn>
     for crate::api::studio::StudioTurn
 {
     fn into_into_dart(self) -> crate::api::studio::StudioTurn {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioUsage {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.selection.into_into_dart().into_dart(),
+            self.input_tokens.into_into_dart().into_dart(),
+            self.output_tokens.into_into_dart().into_dart(),
+            self.elapsed_ms.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::studio::StudioUsage
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioUsage>
+    for crate::api::studio::StudioUsage
+{
+    fn into_into_dart(self) -> crate::api::studio::StudioUsage {
         self
     }
 }
@@ -21558,6 +21661,16 @@ impl SseEncode for Vec<u16> {
     }
 }
 
+impl SseEncode for Vec<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <u32>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -22272,6 +22385,16 @@ impl SseEncode for Option<crate::api::host::RunPermissionSelection> {
     }
 }
 
+impl SseEncode for Option<crate::api::studio::StudioUsage> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::studio::StudioUsage>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::personal_supply::SupplySettings> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -22887,6 +23010,15 @@ impl SseEncode for crate::api::studio::StudioAttachment {
     }
 }
 
+impl SseEncode for crate::api::studio::StudioContext {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<u32>>::sse_encode(self.ordinals, serializer);
+        <String>::sse_encode(self.protocol, serializer);
+        <u32>::sse_encode(self.output_limit, serializer);
+    }
+}
+
 impl SseEncode for crate::api::studio::StudioProject {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -22913,8 +23045,19 @@ impl SseEncode for crate::api::studio::StudioSession {
 impl SseEncode for crate::api::studio::StudioTurn {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::studio::StudioUsage>>::sse_encode(self.usage, serializer);
         <String>::sse_encode(self.question, serializer);
         <String>::sse_encode(self.answer, serializer);
+    }
+}
+
+impl SseEncode for crate::api::studio::StudioUsage {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::studio::StudioContext>::sse_encode(self.selection, serializer);
+        <Option<u32>>::sse_encode(self.input_tokens, serializer);
+        <Option<u32>>::sse_encode(self.output_tokens, serializer);
+        <u32>::sse_encode(self.elapsed_ms, serializer);
     }
 }
 

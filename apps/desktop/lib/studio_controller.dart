@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'chat_gateway.dart';
+import 'studio_context.dart';
 import 'src/rust/api/host.dart' show BridgeError, HostWorkspaceRef;
 import 'src/rust/api/studio.dart';
 
@@ -308,7 +309,11 @@ class StudioController extends ChangeNotifier {
       room = value;
     }
   });
-  Future<void> compose(String text, {required bool send}) => _run((n) async {
+  Future<void> compose(
+    String text, {
+    required bool send,
+    TurnChoices? choices,
+  }) => _run((n) async {
     if (utf8.encode(text).length > 3000 ||
         text.contains('\u0000') ||
         (send && text.trim().isEmpty)) {
@@ -316,6 +321,11 @@ class StudioController extends ChangeNotifier {
       return;
     }
     if (room?.head.archived == true || room?.head.unconfirmed == true) return;
+    final plan = (choices ?? TurnChoices()).plan(room?.turns ?? const [], text);
+    if (send && !plan.valid) {
+      notice = '问题和历史超出预算，请减少引用或缩短问题。';
+      return;
+    }
     final model = send ? await gateway.localModel() : null;
     if (!live(n)) return;
     final value =
@@ -356,6 +366,7 @@ class StudioController extends ChangeNotifier {
       requestId: id,
       modelId: model!.modelId,
       question: text.trim(),
+      selection: plan.selection,
     );
     if (live(n)) {
       _clearStream();

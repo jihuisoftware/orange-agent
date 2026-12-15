@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<StudioProject>> studioProjects({required String handle}) =>
     RustLib.instance.api.crateApiStudioStudioProjects(handle: handle);
@@ -98,6 +98,7 @@ Future<StudioSession> sendStudioTurn({
   required String requestId,
   required String modelId,
   required String question,
+  required StudioContext selection,
 }) => RustLib.instance.api.crateApiStudioSendStudioTurn(
   handle: handle,
   id: id,
@@ -105,6 +106,7 @@ Future<StudioSession> sendStudioTurn({
   requestId: requestId,
   modelId: modelId,
   question: question,
+  selection: selection,
 );
 
 /// Transient SSE prefix. Not a durable model result.
@@ -249,6 +251,32 @@ class StudioAttachment {
           truncated == other.truncated;
 }
 
+/// Only existing one-based turn numbers from the specified session revision.
+class StudioContext {
+  final Uint32List ordinals;
+  final String protocol;
+  final int outputLimit;
+
+  const StudioContext({
+    required this.ordinals,
+    required this.protocol,
+    required this.outputLimit,
+  });
+
+  @override
+  int get hashCode =>
+      ordinals.hashCode ^ protocol.hashCode ^ outputLimit.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioContext &&
+          runtimeType == other.runtimeType &&
+          ordinals == other.ordinals &&
+          protocol == other.protocol &&
+          outputLimit == other.outputLimit;
+}
+
 class StudioProject {
   final String id;
   final String revision;
@@ -321,19 +349,52 @@ class StudioSession {
 }
 
 class StudioTurn {
+  final StudioUsage? usage;
   final String question;
   final String answer;
 
-  const StudioTurn({required this.question, required this.answer});
+  const StudioTurn({this.usage, required this.question, required this.answer});
 
   @override
-  int get hashCode => question.hashCode ^ answer.hashCode;
+  int get hashCode => usage.hashCode ^ question.hashCode ^ answer.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is StudioTurn &&
           runtimeType == other.runtimeType &&
+          usage == other.usage &&
           question == other.question &&
           answer == other.answer;
+}
+
+class StudioUsage {
+  final StudioContext selection;
+  final int? inputTokens;
+  final int? outputTokens;
+  final int elapsedMs;
+
+  const StudioUsage({
+    required this.selection,
+    this.inputTokens,
+    this.outputTokens,
+    required this.elapsedMs,
+  });
+
+  @override
+  int get hashCode =>
+      selection.hashCode ^
+      inputTokens.hashCode ^
+      outputTokens.hashCode ^
+      elapsedMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioUsage &&
+          runtimeType == other.runtimeType &&
+          selection == other.selection &&
+          inputTokens == other.inputTokens &&
+          outputTokens == other.outputTokens &&
+          elapsedMs == other.elapsedMs;
 }

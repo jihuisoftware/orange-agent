@@ -10,6 +10,7 @@ import 'personal_navigation.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_controller.dart';
+import 'studio_context.dart';
 import 'studio_attachment.dart';
 import 'studio_markdown.dart';
 
@@ -39,6 +40,14 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   final scroll = ScrollController();
   Timer? debounce;
   bool showList = false, activity = false;
+  bool choosing = false;
+  TurnChoices choices = TurnChoices();
+  void resetChoices() {
+    choosing = false;
+    choices = TurnChoices();
+  }
+
+  List<StudioTurn> get turns => c.room?.turns ?? const <StudioTurn>[];
   String? displayed;
   int count = 0;
   ColorScheme get colors => Theme.of(context).colorScheme;
@@ -99,6 +108,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
         (displayed != room?.head.id ||
             count != (room?.turns.length ?? 0) ||
             room?.head.unconfirmed == true)) {
+      resetChoices();
       displayed = room?.head.id;
       count = room?.turns.length ?? 0;
       draft.text = room?.draft ?? '';
@@ -114,6 +124,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   void hide() {
     debounce?.cancel();
     c.suspend();
+    resetChoices();
     activity = false;
     displayed = null;
     count = 0;
@@ -169,6 +180,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   Future<bool> leave() async =>
       !dirty || await confirm('舍弃未保存的草稿？', '切换后将丢失当前编辑内容。你可以先保存草稿再继续。', '舍弃草稿');
   void cleanEditor() {
+    resetChoices();
     draft.clear();
     displayed = null;
     count = 0;
@@ -211,7 +223,12 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
     }
     final before = draft.text;
     final previous = c.room?.head.id;
-    await c.compose(before, send: send);
+    if (send && !choices.plan(turns, before).valid) {
+      setState(() => choosing = true);
+      return;
+    }
+    if (send) setState(() => choosing = false);
+    await c.compose(before, send: send, choices: choices);
     if (!mounted || c.hidden) return;
     if (c.notice != null &&
         previous == null &&
@@ -875,6 +892,20 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
         Expanded(
           child: locked
               ? const Center(child: Text('项目已锁定'))
+              : choosing &&
+                    !c.busy &&
+                    h?.archived != true &&
+                    h?.unconfirmed != true
+              ? Material(
+                  type: MaterialType.transparency,
+                  child: ContextPicker(
+                    turns: rows,
+                    draft: draft.text,
+                    options: choices,
+                    onUpdate: () => setState(() {}),
+                    onClose: () => setState(() => choosing = false),
+                  ),
+                )
               : rows.isEmpty && !c.sending
               ? welcome()
               : ListView.builder(
@@ -1008,6 +1039,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                           ],
                         ),
                         StudioMarkdown(t.answer),
+                        if (t.usage case final usage?) TurnUsage(usage),
                         const SizedBox(height: 18),
                       ],
                     );
@@ -1125,6 +1157,18 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
             child: Row(
               children: [
+                if (!c.sending)
+                  IconButton(
+                    key: const ValueKey('studio-context'),
+                    tooltip: '本轮上下文与输出上限',
+                    icon: Icon(
+                      choosing ? Icons.chat_outlined : Icons.tune_rounded,
+                      size: 19,
+                    ),
+                    onPressed: c.busy
+                        ? null
+                        : () => setState(() => choosing = !choosing),
+                  ),
                 if (!c.sending && c.project?.workspaceId != null)
                   IconButton(
                     key: const ValueKey('studio-attach'),
@@ -1168,7 +1212,9 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                     c.sending
                         ? '本机正在回答…'
                         : dirty
-                        ? '未保存 · 切后台前请保存'
+                        ? '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 未保存'
+                        : turns.isNotEmpty
+                        ? '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 本机会话'
                         : '会话保存在本机',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

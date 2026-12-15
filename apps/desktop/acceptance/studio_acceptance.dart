@@ -18,6 +18,7 @@ import 'package:orange_desktop/main.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/studio_controller.dart';
+import 'package:orange_desktop/studio_context.dart';
 
 class _Dismissed implements GuidePreference {
   const _Dismissed();
@@ -113,17 +114,46 @@ void registerStudio(
       expect(c.sessions.single.id, saved['first']);
       await c.open(saved['first']);
       expect(c.room!.head.pinned, isTrue);
+      final original = c.room!.turns.single.usage!;
+      expect(original.selection.ordinals, isEmpty);
+      expect(original.selection.protocol, 'chat_completions');
+      expect(original.outputTokens, greaterThan(0));
+      final selected = TurnChoices()
+        ..protocol = 'responses'
+        ..outputLimit = 64
+        ..manual = {1};
+      final tooLarge = '橙' * 999;
+      await c.compose(tooLarge, send: true, choices: selected);
+      expect(c.notice, contains('超出预算'));
+      expect(c.room!.head.unconfirmed, isFalse);
+      expect(c.room!.turns, hasLength(1));
       await c.compose(
         'Repeat the exact code from the previous answer and nothing else.',
         send: true,
+        choices: selected,
       );
       expect(c.room!.turns, hasLength(2));
       expect(c.room!.turns.last.answer, contains(saved['code']));
+      final usage = c.room!.turns.last.usage!;
+      expect(usage.selection.protocol, 'responses');
+      expect(usage.selection.ordinals, [1]);
+      expect(usage.selection.outputLimit, 64);
+      expect(usage.outputTokens, inInclusiveRange(1, 64));
       await c.branch(1);
       final fork = c.room!.head;
       expect(fork.id, isNot(saved['first']));
       expect(c.room!.turns, hasLength(1));
-      await c.change(fork, 'archive');
+      expect(c.room!.turns.single.usage!.inputTokens, original.inputTokens);
+      await c.compose(
+        'Reply with just 48921.',
+        send: true,
+        choices: TurnChoices()..manual = {},
+      );
+      final independent = c.room!.turns.last;
+      expect(independent.usage!.selection.ordinals, isEmpty);
+      expect(independent.answer, contains('48921'));
+      expect(independent.answer, isNot(contains(saved['code'])));
+      await c.change(c.room!.head, 'archive');
       await c.archiveFilter(true);
       expect(c.sessions.single.archived, isTrue);
       await c.change(c.sessions.single, 'restore');
@@ -255,6 +285,14 @@ void registerStudio(
       await tap(find.text('Orange 方案').first);
       await wait(find.byTooltip('复制回答').first);
       await take('thread');
+      await tap(key('context'));
+      expect(find.textContaining('引用 2 / 8 轮'), findsOneWidget);
+      await tap(find.text('不引用历史'));
+      expect(find.textContaining('引用 0 / 8 轮'), findsOneWidget);
+      await tap(key('pick-1'));
+      expect(find.textContaining('引用 1 / 8 轮'), findsOneWidget);
+      await tap(find.text('返回对话'));
+      expect(find.textContaining('引用 1 轮 · 本机会话'), findsOneWidget);
       await tap(key('activity'));
       expect(find.text('2 轮完整问答'), findsOneWidget);
       expect(key('input'), findsOneWidget);
