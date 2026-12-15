@@ -1192,6 +1192,218 @@ void main() {
       await finish(t);
     },
   );
+  Future<void> advance(WidgetTester t, int milliseconds) async {
+    await t.pump(Duration(milliseconds: milliseconds));
+    await t.pump();
+  }
+
+  String health(WidgetTester t) => t
+      .state<PersonalOrderPanelState>(find.byType(PersonalOrderPanel))
+      .streamDiagnostic;
+
+  for (final cause in [
+    'STREAM_STATUS_BUSY',
+    'STREAM_COMMIT_BUSY',
+    'STREAM_STATUS_TIMEOUT',
+    'STREAM_COMMIT_TIMEOUT',
+  ]) {
+    testWidgets(
+      'bounded read recovery $cause clears text and only rechecks original job',
+      (t) async {
+        final api = await streaming(t)
+          ..streamError = cause;
+        await tick(t);
+        expect(find.text('临时'), findsNothing);
+        expect(find.byKey(const ValueKey('stream-recovery')), findsOneWidget);
+        expect(find.textContaining('1/2'), findsOneWidget);
+        expect(
+          health(t),
+          contains(
+            cause.contains('COMMIT') ? 'state=commit-' : 'state=status-',
+          ),
+        );
+        expect(api.streamRetired, 0);
+        await advance(t, 180);
+        expect(find.textContaining('2/2'), findsOneWidget);
+        api.streamError = null;
+        api.nextFrame = Orders.frame(
+          prefix: null,
+          phase: 'succeeded',
+          committed: '已复核的回答',
+        );
+        await advance(t, 480);
+        expect(find.byKey(const ValueKey('stream-recovery')), findsNothing);
+        expect(find.text('已复核的回答'), findsOneWidget);
+        expect(api.streamReads, 4);
+        expect(api.streamBegins, 1);
+        expect(api.submits, 0);
+        expect(api.cancelPosts, 0);
+        expect(health(t), startsWith('state=committed '));
+        expect(health(t), isNot(contains('已复核')));
+        await finish(t);
+      },
+    );
+  }
+
+  testWidgets(
+    'a third failure requires explicit pairing instead of more GETs',
+    (t) async {
+      final api = await streaming(t)
+        ..streamError = 'STREAM_COMMIT_BUSY';
+      await tick(t);
+      await advance(t, 180);
+      await advance(t, 480);
+      expect(find.textContaining('已停止自动核对'), findsOneWidget);
+      expect(health(t), contains('commit-busy-exhausted'));
+      expect(find.text('临时'), findsNothing);
+      expect(api.streamRetired, 1);
+      await advance(t, 16000);
+      expect(api.streamReads, 4);
+      expect(api.submits, 0);
+      expect(api.cancelPosts, 0);
+      await finish(t);
+    },
+  );
+
+  testWidgets('no downgrade to previews after failed commit read', (t) async {
+    final api = await streaming(t)
+      ..streamError = 'STREAM_COMMIT_BUSY';
+    await tick(t);
+    api.streamError = null;
+    api.nextFrame = Orders.frame(prefix: '迟到的预览');
+    await advance(t, 180);
+    expect(find.text('迟到的预览'), findsNothing);
+    expect(api.streamRetired, 1);
+    expect(health(t), contains('state=mismatch'));
+    await finish(t);
+  });
+
+  testWidgets('generation remains bound even while body is hidden', (t) async {
+    final api = await streaming(t)
+      ..streamError = 'STREAM_STATUS_BUSY';
+    await tick(t);
+    api.streamError = null;
+    api.nextFrame = Orders.frame(
+      generation: 'other',
+      prefix: null,
+      phase: 'succeeded',
+      committed: '外来内容',
+    );
+    await advance(t, 180);
+    expect(find.text('外来内容'), findsNothing);
+    expect(api.streamRetired, 1);
+    await finish(t);
+  });
+
+  for (final code in [
+    'ACCOUNT_KEY_INACTIVE',
+    'RESULT_EXPIRED',
+    'RESULT_NOT_VISIBLE',
+    'STREAM_RESPONSE_INVALID',
+    'STREAM_SESSION_CHANGED',
+    'PRIVATE_UNEXPECTED_ERROR',
+  ]) {
+    testWidgets('deny $code during recovery without another retry', (t) async {
+      final api = await streaming(t)
+        ..streamError = 'STREAM_STATUS_BUSY';
+      await tick(t);
+      api.streamError = code;
+      await advance(t, 180);
+      await advance(t, 5000);
+      expect(api.streamRetired, 1);
+      expect(api.streamReads, 3);
+      expect(find.text('临时'), findsNothing);
+      expect(find.byKey(const ValueKey('stream-recovery')), findsNothing);
+      expect(health(t), isNot(contains(code)));
+      expect(find.textContaining('PRIVATE_UNEXPECTED_ERROR'), findsNothing);
+      expect(api.submits, 0);
+      await finish(t);
+    });
+  }
+
+  testWidgets(
+    'change in visible account stops pending recovery before any read',
+    (t) async {
+      final api = await streaming(t)
+        ..streamError = 'STREAM_COMMIT_BUSY';
+      await tick(t);
+      api.other = (userId: 'bob', ownerId: 'another');
+      await advance(t, 250);
+      expect(api.streamReads, 2);
+      expect(api.streamRetired, 1);
+      expect(health(t), contains('state=identity'));
+      await finish(t);
+    },
+  );
+  testWidgets('close cancels backoff without displaying or sending anything', (
+    t,
+  ) async {
+    final api = await streaming(t)
+      ..streamError = 'STREAM_STATUS_BUSY';
+    await tick(t);
+    // Do not advance the fake clock through the retry timer before tapping.
+    await t.ensureVisible(key('disconnect'));
+    await t.pump();
+    expect(api.streamReads, 2);
+    await t.tap(key('disconnect'));
+    await t.pump();
+    expect(api.streamReads, 2);
+    await advance(t, 5000);
+    expect(api.streamReads, 2);
+    expect(api.streamRetired, 1);
+    expect(find.text('临时'), findsNothing);
+    expect(api.submits, 0);
+    await finish(t);
+  });
+  testWidgets(
+    'disconnect while the recovery GET is pending fences its eventual body',
+    (t) async {
+      final api = await streaming(t)
+        ..streamError = 'STREAM_STATUS_BUSY';
+      await tick(t);
+      api.streamError = null;
+      api.lateFrame = Completer<LiveTextFrame>();
+      await advance(t, 180);
+      expect(api.streamReads, 3);
+      await tap(t, key('disconnect'));
+      api.lateFrame!.complete(
+        Orders.frame(
+          prefix: null,
+          phase: 'succeeded',
+          committed: 'stale-after-close',
+        ),
+      );
+      await advance(t, 5000);
+      expect(find.text('stale-after-close'), findsNothing);
+      expect(api.streamReads, 3);
+      expect(api.streamRetired, 1);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+
+  testWidgets('retry cannot refresh the four second visibility deadline', (
+    t,
+  ) async {
+    final api = await streaming(t)
+      ..streamError = 'STREAM_COMMIT_TIMEOUT';
+    await tick(t);
+    api.streamError = null;
+    api.lateFrame = Completer<LiveTextFrame>();
+    await advance(t, 180);
+    await advance(t, 3520);
+    expect(api.streamRetired, 1);
+    api.lateFrame!.complete(
+      Orders.frame(prefix: null, phase: 'succeeded', committed: '晚到的结果'),
+    );
+    await advance(t, 200);
+    expect(find.text('晚到的结果'), findsNothing);
+    expect(health(t), contains('visibility-expired'));
+    expect(api.streamReads, 3);
+    expect(api.submits, 0);
+    await finish(t);
+  });
+
   testWidgets('stream to cancellation requires a separate fresh pairing', (
     t,
   ) async {

@@ -60,10 +60,26 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       Finder key(String k) => find.byKey(ValueKey(k));
+      String lastRead = '';
+      String readStatus() {
+        final panel = find.byType(PersonalOrderPanel);
+        if (!streaming || panel.evaluate().length != 1) return 'off';
+        final status = t.state<PersonalOrderPanelState>(panel).streamDiagnostic;
+        if (status != lastRead) {
+          lastRead = status;
+          debugPrint('STREAM_READ $status');
+        }
+        return status;
+      }
+
       Future<void> waitFor(Finder finder) async {
         final end = DateTime.now().add(const Duration(seconds: 24));
         while (finder.evaluate().isEmpty) {
+          final status = readStatus();
           if (DateTime.now().isAfter(end)) {
+            if (streaming) {
+              fail('Missing order control $finder (read $status)');
+            }
             final errors = t
                 .widgetList<SelectableText>(find.byType(SelectableText))
                 .map((v) => v.data ?? '')
@@ -301,7 +317,18 @@ void main() {
         final resumed = t.widget<SelectableText>(provisional).data!;
         expect(resumed.startsWith(second), isTrue);
         File('${tmp.path}/resumed').createSync();
+        if (Platform.environment['ORANGE_REPAIR_AFTER_LIMIT'] == '1') {
+          await waitFor(find.textContaining('已停止自动核对'));
+          expect(readStatus(), contains('commit-busy-exhausted'));
+          expect(provisional, findsNothing);
+          expect(committed, findsNothing);
+          await t.pump(const Duration(seconds: 2));
+          expect(readStatus(), contains('commit-busy-exhausted'));
+          await signedIn(stream: true);
+          debugPrint('STREAM_MANUAL staleCleared=true pairedAgain=true');
+        }
         await waitFor(committed);
+        expect(readStatus(), startsWith('state=committed '));
         final delivered = jsonDecode(
           (await file('settled')).readAsStringSync(),
         );

@@ -65,18 +65,17 @@ impl State {
         Ok((*self.generation.get_or_insert_with(Uuid::new_v4), ticket))
     }
 
-    fn accept(
-        &mut self,
+    fn watermark(
+        &self,
         ticket: Uuid,
-        value: Observation,
+        value: &Observation,
         budget: &str,
         maximum: i64,
-        committed: Option<TextAnswer>,
-    ) -> Result<LiveTextFrame> {
+        committed: Option<&TextAnswer>,
+    ) -> Result<(Watermark, bool)> {
         if self.ticket != Some(ticket) {
             return Err(stale());
         }
-        self.ticket = None;
         let key = self.key.as_ref().ok_or_else(stale)?;
         if !value.valid()
             || self.generation.ok_or_else(stale)?.to_string() != value.connection_generation
@@ -86,16 +85,15 @@ impl State {
             || value.job.invocation_id != key.invocation_id
             || value.job.root_budget_id != budget
             || value.job.reserved.0.units() > maximum
-            || (value.job.execution_state == "succeeded") != committed.is_some()
         {
             return Err(invalid());
         }
-        let job = value.job;
+        let job = &value.job;
         let mut next = Watermark {
             stream: value.stream_id.clone(),
             seq: positive(&value.seq).ok_or_else(invalid)?,
             revision: positive(&value.job_version).ok_or_else(invalid)?,
-            job_digest: request_digest("personal-stream-job.v1", &job).map_err(|_| invalid())?,
+            job_digest: request_digest("personal-stream-job.v1", job).map_err(|_| invalid())?,
             terminal: matches!(
                 job.execution_state.as_str(),
                 "succeeded" | "cancelled" | "failed"
@@ -104,8 +102,8 @@ impl State {
             attempt: value.attempt.as_ref().map(|a| (a.id.clone(), a.number)),
             prefix: None,
             commit: committed
-                .as_ref()
-                .map(|a| (a.commit_id.clone(), a.text_sha256.clone())),
+                .map(|a| (a.commit_id.clone(), a.text_sha256.clone()))
+                .or_else(|| self.last.as_ref().and_then(|last| last.commit.clone())),
         };
         let mut reset = next.attempt.as_ref().is_some_and(|(_, n)| *n > 1);
         if let Some(old) = &self.last {
@@ -149,6 +147,40 @@ impl State {
                 Sha256::digest(p.text.as_bytes()).into(),
             ));
         }
+        Ok((next, reset))
+    }
+
+    // Once an authenticated read reports success, even an interrupted body read
+    // must fence older previews. Only identifiers and hashes live in this state.
+    fn expect_commit(
+        &mut self,
+        ticket: Uuid,
+        value: &Observation,
+        budget: &str,
+        maximum: i64,
+    ) -> Result<()> {
+        if value.job.execution_state != "succeeded" {
+            return Err(invalid());
+        }
+        let (next, _) = self.watermark(ticket, value, budget, maximum, None)?;
+        self.last = Some(next);
+        Ok(())
+    }
+
+    fn accept(
+        &mut self,
+        ticket: Uuid,
+        value: Observation,
+        budget: &str,
+        maximum: i64,
+        committed: Option<TextAnswer>,
+    ) -> Result<LiveTextFrame> {
+        if (value.job.execution_state == "succeeded") != committed.is_some() {
+            return Err(invalid());
+        }
+        let (next, reset) = self.watermark(ticket, &value, budget, maximum, committed.as_ref())?;
+        self.ticket = None;
+        let job = value.job;
         self.last = Some(next);
         Ok(LiveTextFrame {
             receipt: OrderReceipt {
@@ -173,6 +205,43 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Read {
+    Status,
+    Commit,
+}
+
+impl Read {
+    fn transient(self, status: u16) -> Option<BridgeError> {
+        match (self, status) {
+            (Self::Status, 502..=504) => Some(failure("STREAM_STATUS_BUSY")),
+            (Self::Commit, 502..=504) => Some(failure("STREAM_COMMIT_BUSY")),
+            _ => None,
+        }
+    }
+}
+
+async fn read_once(request: reqwest::RequestBuilder, stage: Read, limit: usize) -> Result<Vec<u8>> {
+    let response = request
+        .timeout(std::time::Duration::from_secs(2))
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                failure(match stage {
+                    Read::Status => "STREAM_STATUS_TIMEOUT",
+                    Read::Commit => "STREAM_COMMIT_TIMEOUT",
+                })
+            } else {
+                failure("STREAM_UNAVAILABLE")
+            }
+        })?;
+    if let Some(error) = stage.transient(response.status().as_u16()) {
+        return Err(error);
+    }
+    personal_result::checked_body(response, limit).await
+}
+
 pub(crate) async fn observe(
     handle: String,
     reference: String,
@@ -193,39 +262,35 @@ pub(crate) async fn observe(
         key.invocation_id, key.job_id
     );
     url.set_path(&route);
-    let mut bytes = None;
-    for retry in [false, true] {
-        let res = client
-            .get(url.clone())
-            .header(header::AUTHORIZATION, auth.clone())
-            .header(header::ACCEPT, "application/json")
-            .header("x-orange-connection-generation", generation.to_string())
-            .timeout(std::time::Duration::from_secs(2))
-            .send()
-            .await
-            .map_err(|_| failure("STREAM_UNAVAILABLE"))?;
-        if !retry && res.status().as_u16() == 503 {
-            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-            continue;
-        }
-        bytes = Some(personal_result::checked_body(res, PREVIEW_LIMIT * 6 + 8192).await?);
-        break;
-    }
-    let value: Observation =
-        serde_json::from_slice(&bytes.ok_or_else(invalid)?).map_err(|_| invalid())?;
-    let committed = if value.job.execution_state == "succeeded" {
+    // Flutter owns the bounded recovery window, so each call issues at most
+    // one GET per phase. Never repeat an order, an upload or a pairing here.
+    let req = client
+        .get(url.clone())
+        .header(header::AUTHORIZATION, auth.clone())
+        .header(header::ACCEPT, "application/json")
+        .header("x-orange-connection-generation", generation.to_string());
+    let bytes = read_once(req, Read::Status, PREVIEW_LIMIT * 6 + 8192).await?;
+    let value: Observation = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let (value, committed) = if value.job.execution_state == "succeeded" {
+        let (h, r, k) = (handle.clone(), reference.clone(), key.clone());
+        let (value, client, auth) = actor::call(handle.clone(), move |registry, _| {
+            let host = registry.current(&h)?;
+            let (current, auth, service) = personal_jobs::stream_session(host, &r)?;
+            let (budget, limit) = personal_order::order_limits(&host.root, &service, &k)?;
+            host.stream_state
+                .expect_commit(ticket, &value, &budget, limit)?;
+            Ok((value, current, auth))
+        })
+        .await?;
         url.set_path(&format!("{route}/committed"));
-        let res = client
+        let req = client
             .get(url)
             .header(header::AUTHORIZATION, auth)
-            .header(header::ACCEPT, "application/json")
-            .send()
-            .await
-            .map_err(|_| failure("STREAM_UNAVAILABLE"))?;
-        let bytes = personal_result::checked_body(res, personal_result::MAX_WIRE).await?;
-        Some(personal_result::decode(&key, &bytes)?)
+            .header(header::ACCEPT, "application/json");
+        let bytes = read_once(req, Read::Commit, personal_result::MAX_WIRE).await?;
+        (value, Some(personal_result::decode(&key, &bytes)?))
     } else {
-        None
+        (value, None)
     };
     actor::call(handle.clone(), move |registry, _| {
         let host = registry.current(&handle)?;
@@ -340,6 +405,68 @@ mod tests {
         assert!(current.temporary.is_none() && current.committed.expect("body").text.is_empty());
         let (_, t) = s.start(&key()).expect("late");
         assert!(apply(&mut s, t, frame(g, 1, 8, 2, "late")).is_err());
+    }
+    #[test]
+    fn a_missing_body_cannot_reopen_previews_or_rewrite_a_verified_commit() {
+        let mut s = State::default();
+        let (g, t) = s.start(&key()).expect("read");
+        apply(&mut s, t, frame(g, 1, 5, 1, "draft")).expect("prefix");
+        let (_, t) = s.start(&key()).expect("succeeded");
+        let mut done = frame(g, 1, 6, 1, "draft");
+        done.temporary = None;
+        done.job.execution_state = "succeeded".into();
+        done.job_version = "3".into();
+        assert!(s.expect_commit(t, &done, "other", 300).is_err());
+        let mut foreign = done.clone();
+        foreign.job.job_id = "elsewhere".into();
+        assert!(s.expect_commit(t, &foreign, "budget", 300).is_err());
+        s.expect_commit(t, &done, "budget", 300)
+            .expect("body read pending");
+        let (_, new) = s.start(&key()).expect("retry after 503");
+        assert!(s.expect_commit(t, &done, "budget", 300).is_err());
+        let mut late = frame(g, 1, 7, 2, "draft copy");
+        late.job_version = "4".into();
+        assert!(apply(&mut s, new, late).is_err());
+        let (_, new) = s.start(&key()).expect("fresh read");
+        let answer = TextAnswer {
+            commit_id: "published".into(),
+            text: "verified".into(),
+            text_sha256: hex::encode(Sha256::digest(b"verified")),
+        };
+        s.expect_commit(new, &done, "budget", 300)
+            .expect("new observation");
+        assert!(
+            s.accept(t, done.clone(), "budget", 300, Some(answer.clone()))
+                .is_err()
+        );
+        s.accept(new, done.clone(), "budget", 300, Some(answer.clone()))
+            .expect("verified");
+        let (_, next) = s.start(&key()).expect("check again");
+        s.expect_commit(next, &done, "budget", 300)
+            .expect("same job");
+        let other = TextAnswer {
+            commit_id: "changed".into(),
+            ..answer
+        };
+        assert!(s.accept(next, done, "budget", 300, Some(other)).is_err());
+    }
+    #[test]
+    fn only_transient_read_statuses_offer_recovery() {
+        for phase in [Read::Status, Read::Commit] {
+            for status in 100..=599 {
+                let issue = phase.transient(status);
+                assert_eq!(issue.is_some(), matches!(status, 502..=504));
+                if let Some(error) = issue {
+                    assert_eq!(
+                        error.code,
+                        match phase {
+                            Read::Status => "STREAM_STATUS_BUSY",
+                            Read::Commit => "STREAM_COMMIT_BUSY",
+                        }
+                    );
+                }
+            }
+        }
     }
     #[test]
     fn identity_and_budget_mismatch_never_become_visible() {

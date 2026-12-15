@@ -11,7 +11,7 @@ from urllib.parse import urlsplit,parse_qs
 from environment import APP,tool_environment
 
 
-def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False,market=False,selection=None,quality=False):
+def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cancel_hooks=None,stream=False,market=False,selection=None,quality=False,repair_after_limit=False):
     env,tools=tool_environment()
     env.update(CARGO_NET_OFFLINE="true",CARGO_BUILD_JOBS="2",CARGO_INCREMENTAL="0",CARGO_PROFILE_DEV_DEBUG="0",
                ORANGE_ORDER_BRIDGE=str(bridge.resolve(strict=True)))
@@ -33,10 +33,15 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
     env.pop("ORANGE_CANCEL_RUNNING",None)
     env.pop("ORANGE_READ_REPLY",None)
     scopes=["text:order","text:order"]
+    env.pop('ORANGE_REPAIR_AFTER_LIMIT',None)
+    assert not repair_after_limit or stream
     if stream:
         assert not cancel_hooks and not read_reply
         env["ORANGE_STREAM_TEXT"]="1"
         scopes=["text:order","text:stream","text:stream"]
+        if repair_after_limit:
+            scopes.append("text:stream")
+            env['ORANGE_REPAIR_AFTER_LIMIT']='1'
     if cancel_hooks is not None:
         assert not read_reply
         env["ORANGE_CANCEL_RUNNING"]="1"
@@ -90,7 +95,8 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                     assert sql(f"SELECT user_id,owner_id,desktop_scope FROM personal_job_pairings "
                                f"WHERE pairing_id='{grant}' AND NOT accepted")==f"{user}|{owner}|{scope}"
                     if scope=="text:stream":
-                        assert job and len(grants) in (2,3)
+                        assert job and 2<=len(grants)<=len(scopes)
+                        if len(grants)==4:assert repair_after_limit and 'settled' in stages
                         assert sql(f"SELECT revoked FROM personal_job_grants WHERE grant_id='{grants[-2]}'")=="t"
                     if scope=="text:cancel":
                         assert len(grants)==2 and facts is not None
@@ -187,6 +193,9 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                 assert 'VERIFIED two offers and fresh consent after delisting' in text
             if stream:
                 expected=["confirmation","no-upload","terms","confirmation","still-running","confirmation","settled"]
+                if repair_after_limit:
+                    expected.append("confirmation")
+                    assert "STREAM_MANUAL staleCleared=true pairedAgain=true" in text
                 assert "VERIFIED live prefixes before commit, reconnected original, final digest and revocation" in text
                 sizes,=re.findall(r"LIVE_PREFIX_BYTES (\d+) (\d+) (\d+) (\d+)",text)
                 sizes=list(map(int,sizes))

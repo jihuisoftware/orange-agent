@@ -69,6 +69,23 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   bool _cancelInFlight = false;
   TextAnswer? _answer;
   LiveTextFrame? _frame;
+  // Keep only the binding during a recovery. Never retain the prior frame's text.
+  (String, String)? _streamBinding;
+  static const _backoff = [
+    Duration(milliseconds: 180),
+    Duration(milliseconds: 480),
+  ];
+  int _retryCount = 0;
+  bool _commitPending = false;
+  String? _recovering;
+  int _streamReads = 0;
+  String _readPhase = 'idle';
+  int _readMs = 0;
+
+  // Deliberately omit pairing handles, identifiers, raw errors and model output.
+  String get streamDiagnostic =>
+      'state=$_readPhase reads=$_streamReads retries=$_retryCount elapsedMs=$_readMs';
+
   bool _attemptReset = false;
   Timer? _visibilityDeadline;
   Timer? _expiry, _countdown, _refresh;
@@ -103,6 +120,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _reset(oldHandle: oldWidget.handle);
       _endpoint = null;
       if (_expanded) _discover();
+    } else if (_mode == _Mode.stream &&
+        _selected != null &&
+        !canDisplayPersonalRead(
+          widget.otherIdentity,
+          _selected!.userId,
+          _selected!.ownerId,
+        )) {
+      _reset(message: accountConflict);
+      _readPhase = 'identity';
     }
   }
 
@@ -181,6 +207,14 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _visibilityDeadline?.cancel();
     _answer = null;
     _frame = null;
+    _streamBinding = null;
+    _commitPending = false;
+    _recovering = null;
+    _retryCount = 0;
+    _streamReads = 0;
+    _readPhase = 'idle';
+    _readMs = 0;
+    _visibilityDeadline = null;
     _attemptReset = false;
     _selected = null;
     _login = null;
@@ -357,6 +391,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _linked = true;
       _expire(seconds);
       if (_mode == _Mode.stream) {
+        _streamReads = 0;
+        _retryCount = 0;
+        _readMs = 0;
         await _observe(_selected!, epoch);
       } else if (_mode == _Mode.cancellation) {
         _busy = false;
@@ -542,15 +579,43 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     TextResultKey key, {
     required String message,
     bool retry = false,
+    String phase = 'closed',
   }) {
     setState(() {
+      final last = (_streamReads, _readMs, _retryCount);
       _reset(message: message);
+      _streamReads = last.$1;
+      _readMs = last.$2;
+      _retryCount = last.$3;
+      _readPhase = phase;
       if (retry) {
         _selected = key;
         _mode = _Mode.stream;
       }
     });
   }
+
+  void _armVisibility(TextResultKey key, int epoch, bool active) {
+    _visibilityDeadline?.cancel();
+    _visibilityDeadline = Timer(Duration(seconds: active ? 4 : 15), () {
+      if (_current(epoch)) {
+        _leaveStream(
+          key,
+          message: '未能及时核对任务状态，已清除内容。请重新配对原任务。',
+          retry: true,
+          phase: 'visibility-expired',
+        );
+      }
+    });
+  }
+
+  static String? _recoverableRead(String code) => switch (code) {
+    'STREAM_STATUS_BUSY' => 'status-busy',
+    'STREAM_COMMIT_BUSY' => 'commit-busy',
+    'STREAM_STATUS_TIMEOUT' => 'status-timeout',
+    'STREAM_COMMIT_TIMEOUT' => 'commit-timeout',
+    _ => null,
+  };
 
   Future<void> _observe(TextResultKey key, int epoch) async {
     if (!_current(epoch) ||
@@ -562,9 +627,14 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     bool permitted() =>
         canDisplayPersonalRead(widget.otherIdentity, key.userId, key.ownerId);
     if (!permitted()) {
-      _leaveStream(key, message: accountConflict);
+      _leaveStream(key, message: accountConflict, phase: 'identity');
       return;
     }
+    // A retry must never extend the last successful display's authority.
+    if (_visibilityDeadline == null) _armVisibility(key, epoch, true);
+    final elapsed = Stopwatch()..start();
+    _streamReads++;
+    _readPhase = _retryCount == 0 ? 'observing' : 'retrying';
     try {
       final fresh = await observePersonalText(
         handle: widget.handle,
@@ -572,40 +642,44 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         key: key,
       );
       if (!_current(epoch)) return;
+      _readMs = elapsed.elapsedMilliseconds;
       if (!permitted()) {
-        _leaveStream(key, message: accountConflict);
+        _leaveStream(key, message: accountConflict, phase: 'identity');
         return;
       }
-      final prior = _frame;
+      final binding = (fresh.connectionGeneration, fresh.streamId);
       if (fresh.receipt.jobId != key.jobId ||
           fresh.receipt.invocationId != key.invocationId ||
-          (prior != null &&
-              (fresh.connectionGeneration != prior.connectionGeneration ||
-                  fresh.streamId != prior.streamId)) ||
+          (_streamBinding != null && _streamBinding != binding) ||
+          (_commitPending && fresh.committed == null) ||
           (fresh.temporary != null &&
               (fresh.receipt.execution != 'running' ||
                   fresh.attemptId == null ||
                   fresh.previewSeq == null)) ||
           (fresh.receipt.execution == 'succeeded') !=
               (fresh.committed != null)) {
-        _leaveStream(key, message: '预览与原任务不一致，已清除内容。');
+        _leaveStream(key, message: '预览与原任务不一致，已清除内容。', phase: 'mismatch');
         return;
       }
-      if (prior != fresh || _busy) {
+      _streamBinding = binding;
+      _readPhase = fresh.committed != null
+          ? 'committed'
+          : fresh.temporary != null
+          ? 'preview'
+          : 'status';
+      if (_frame != fresh || _busy || _recovering != null) {
         setState(() {
           _busy = false;
+          _retryCount = 0;
+          _commitPending = fresh.committed != null;
+          _recovering = null;
           _frame = fresh;
           _attemptReset |= fresh.attemptReset;
         });
       }
       final active =
           _canCancel(fresh.receipt) || fresh.receipt.execution == 'cancelling';
-      _visibilityDeadline?.cancel();
-      _visibilityDeadline = Timer(Duration(seconds: active ? 4 : 15), () {
-        if (_current(epoch)) {
-          _leaveStream(key, message: '未能及时核对任务状态，已清除内容。请重新配对原任务。', retry: true);
-        }
-      });
+      _armVisibility(key, epoch, active);
       _refresh = Timer(
         active
             ? const Duration(milliseconds: 300)
@@ -616,22 +690,55 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       );
     } catch (e) {
       if (!_current(epoch)) return;
+      _readMs = elapsed.elapsedMilliseconds;
+      if (!permitted()) {
+        _leaveStream(key, message: accountConflict, phase: 'identity');
+        return;
+      }
       final code = e is BridgeError ? e.code : '';
+      final issue = _recoverableRead(code);
+      if (issue != null) {
+        final isCommit = issue.startsWith('commit');
+        final what = isCommit ? '最终回复' : '任务状态';
+        final reason = issue.endsWith('timeout') ? '读取超时' : '服务暂时不可用';
+        if (_retryCount < _backoff.length) {
+          final delay = _backoff[_retryCount];
+          setState(() {
+            _busy = false;
+            _frame = null;
+            _commitPending |= isCommit;
+            _readPhase = issue;
+            _retryCount++;
+            _recovering =
+                '$what$reason，已收起内容。正在只读核对原任务（$_retryCount/${_backoff.length}），不会重复下单。';
+          });
+          _refresh = Timer(delay, () {
+            if (_current(epoch)) unawaited(_observe(key, epoch));
+          });
+          return;
+        }
+        _leaveStream(
+          key,
+          retry: true,
+          phase: '$issue-exhausted',
+          message: '$what$reason，已停止自动核对。请重新配对原任务，不会重复下单。',
+        );
+        return;
+      }
       final retry = const {
         'STREAM_UNAVAILABLE',
         'ACCOUNT_READ_UNCONFIRMED',
         'ACCOUNT_CONNECTION_FAILED',
       }.contains(code);
-      _leaveStream(
-        key,
-        retry: retry,
-        message: switch (code) {
-          'ACCOUNT_KEY_INACTIVE' => '预览授权或原始输入已失效，已清除内容。',
-          'RESULT_EXPIRED' => '回复已删除或过期。',
-          'RESULT_NOT_VISIBLE' => '没有可见的原任务或回复。',
-          _ => retry ? '连接中断，已清除预览。请重新配对原任务，不会重复下单。' : '无法验证当前预览，已清除内容。',
-        },
-      );
+      final (phase, message) = switch (code) {
+        'ACCOUNT_KEY_INACTIVE' => ('revoked', '预览授权或原始输入已失效，已清除内容。'),
+        'RESULT_EXPIRED' => ('expired', '回复已删除或过期。'),
+        'RESULT_NOT_VISIBLE' => ('hidden', '没有可见的原任务或回复。'),
+        'STREAM_SESSION_CHANGED' => ('session', '预览连接已变化，已清除内容。'),
+        _ when retry => ('disconnected', '连接中断，已清除预览。请重新配对原任务，不会重复下单。'),
+        _ => ('invalid', '无法验证当前预览，已清除内容。'),
+      };
+      _leaveStream(key, retry: retry, message: message, phase: phase);
     }
   }
 
@@ -1520,6 +1627,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           if (_selected case final key?) ...[
             SelectableText('个人账户 ${key.ownerId} · 作业 ${key.jobId}'),
             if (_mode == _Mode.cancellation && _linked) _cancelPanel(),
+            if (_recovering case final message?)
+              Semantics(
+                liveRegion: true,
+                child: Text(message, key: const ValueKey('stream-recovery')),
+              ),
             if (_frame case final frame?) _streamPanel(key, frame),
             if (_answer case final answer?)
               _block('模型回复', [
@@ -1607,7 +1719,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         ],
         if (_busy) const LinearProgressIndicator(),
         if (_notice != null)
-          Semantics(liveRegion: true, child: SelectableText(_notice!)),
+          Semantics(
+            liveRegion: true,
+            child: SelectableText(
+              _notice!,
+              key: const ValueKey('order-notice'),
+            ),
+          ),
         if (_page case final p?) ...[
           SelectableText('用户 ${p.userId}  ·  个人账户 ${p.ownerId}'),
           if (_receipt case final r?) _result(r),
