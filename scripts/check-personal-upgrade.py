@@ -20,7 +20,9 @@ from model_bundle import digest, verify_embedded
 
 LOCK_SHA256 = "b83afd380fcc06ea5f0617e89b237f7fd1325bbc57daacfd4f692196ae743748"
 # The spawned interruption probe reads the same argv as its parent.
-OFFLINE_DATA = "--offline-data" in sys.argv[1:]
+V02_DATA = "--v02-data" in sys.argv[1:]
+OFFLINE_DATA = V02_DATA or "--offline-data" in sys.argv[1:]
+V02_SHA256 = "6e3c069f1db4c7ade8cf99460f120658c0bc4dd4afea4d53bd0454b8f59c2370"
 OFFLINE_LOCK_SHA256 = "7e4f261c1167dbb55ab42a140673f5193998b0f1a343f2d0abc7aff00f4370a3"
 APP = "orange_desktop.app"
 
@@ -42,12 +44,16 @@ def unique(items):
 
 def profile():
     lock = "offline-rehearsal.lock.json" if OFFLINE_DATA else "desktop-rehearsal.lock.json"
+    if V02_DATA:
+        lock = "personal-v02-rehearsal.lock.json"
     raw = (ROOT / "config" / lock).read_bytes()
-    require(hashlib.sha256(raw).hexdigest() == (OFFLINE_LOCK_SHA256 if OFFLINE_DATA else LOCK_SHA256), "unknown local release profile")
+    require(hashlib.sha256(raw).hexdigest() == (V02_SHA256 if V02_DATA else OFFLINE_LOCK_SHA256 if OFFLINE_DATA else LOCK_SHA256), "unknown local release profile")
     config = json.loads(raw, object_pairs_hook=unique)
     require(config["format"] == 1 and config["scope"] == "local-macos-arm64-rehearsal", "profile scope")
     releases = config["releases"]
     labels = ["build-6", "build-7"] if OFFLINE_DATA else ["checkout", "wallet"]
+    if V02_DATA:
+        labels = ["build-7", "build-8"]
     require([r["label"] for r in releases] == labels, "unexpected release direction")
     pins = {r["archive_sha256"]: r for r in releases}
     require(len(pins) == 2, "duplicate slot")
@@ -65,8 +71,7 @@ def private_root(root):
 
 
 def tree_digest(app):
-    # The bundle identifier and display version are identical across these
-    # releases. Bind every file, executable bit and internal link to its slot.
+    # Bind every file, executable bit and internal link to its slot.
     entries = {}
     for p in [app, *app.rglob("*")]:
         key = p.relative_to(app.parent).as_posix()
@@ -249,6 +254,26 @@ def check_data(root, phase):
     env.update(ORANGE_REHEARSAL_PHASE=phase, ORANGE_REHEARSAL_ROOT=str(root),
                ORANGE_REHEARSAL_NONCE=(root / "nonce").read_text(),
                ORANGE_REHEARSAL_BRIDGE=str(bridge), CARGO_NET_OFFLINE="true")
+    if V02_DATA:
+        # Load each installed framework with the FRB client from its own source.
+        revision = PINS[bundle]["source"]
+        driver = root / ("driver-" + revision)
+        source = driver / "apps/desktop"
+        if not driver.exists():
+            driver.mkdir(mode=0o700)
+            inputs = ["apps/desktop/" + name for name in (
+                "pubspec.yaml","pubspec.lock","lib/src/rust",
+                "acceptance/offline_upgrade_test.dart","integration_test/reopen_host.dart")]
+            with tempfile.TemporaryFile() as tar:
+                subprocess.run(["git","archive","--format=tar",revision,"--",*inputs],
+                               stdout=tar,cwd=ROOT,check=True)
+                tar.seek(0)
+                with tarfile.open(fileobj=tar) as checkout:
+                    require(all(m.isdir() or m.isfile() for m in checkout),"invalid test driver")
+                    checkout.extractall(driver,filter="data")
+            subprocess.run([tools["flutter"],"--suppress-analytics","--no-version-check",
+                            "pub","get","--offline","--enforce-lockfile"],
+                           cwd=source,check=True,timeout=90,env=env)
     run = subprocess.run([tools["flutter"], "--suppress-analytics", "--no-version-check", "test",
                           "--no-pub", "--reporter", "expanded", "acceptance/offline_upgrade_test.dart"],
                          text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=source,
@@ -267,8 +292,11 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--offline-data", action="store_true",
                         help="Use build 6 and 7 pins and check data across both installed frameworks")
+    parser.add_argument("--v02-data", action="store_true",
+                        help="Check build 7 and 8 with their respective pinned native bindings")
     args = parser.parse_args()
-    require(args.offline_data == OFFLINE_DATA, "unexpected release selection")
+    require(not (args.v02_data and args.offline_data), "ambiguous release selection")
+    require((args.v02_data or args.offline_data) == OFFLINE_DATA and args.v02_data==V02_DATA, "unexpected release selection")
     with tempfile.TemporaryDirectory(prefix="oa-v01-" if OFFLINE_DATA else "oa-slot-", dir="/private/tmp") as tmp:
         root = Path(tmp).resolve()
         before = stage(args.previous, PREVIOUS, root)
@@ -293,7 +321,7 @@ def main():
         new_abi = probe(root, CANDIDATE)
         if OFFLINE_DATA:
             check_data(root, "upgrade")
-        # Both are valid local signatures and report 0.1.0. Swapping two valid
+        # Both have valid local signatures. Swapping two valid
         # apps must still be refused by their independent inventory bindings.
         moved = root / "exchange.app"
         before.rename(moved)
