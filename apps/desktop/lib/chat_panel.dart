@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
@@ -63,6 +64,10 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
     if (locked || selected != null || turns.isNotEmpty) return;
     if (ref == null) {
       setState(() => notice = '请先在记忆或知识库中打开一条已授权的内容。');
+      return;
+    }
+    if (utf8.encode(ref.text).length > 3000) {
+      setState(() => notice = '资料超过 3000 字节，请先在个人记忆中选段或选择更短的知识片段。');
       return;
     }
     final ticket = ++generation;

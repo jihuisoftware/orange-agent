@@ -281,10 +281,60 @@ class MemoryController extends ChangeNotifier {
     );
   }
 
+  int _excerptEpoch = 0;
+  ({int start, int end})? _range;
+  bool _edited = false;
+  bool get hasExcerpt => _range != null;
+  bool get canExcerpt =>
+      entry?.enabled == true &&
+      scope?.shared == false &&
+      !busy &&
+      !_edited &&
+      selection != null;
+
+  void markEdited() {
+    if (entry == null || _edited) return;
+    _range = null;
+    _edited = true;
+    ++_excerptEpoch;
+    _notify();
+  }
+
+  void clearExcerpt() {
+    _range = null;
+    ++_excerptEpoch;
+    _notify();
+  }
+
+  bool selectExcerpt(int start, int end) {
+    final text = entry?.content;
+    if (!canExcerpt ||
+        text == null ||
+        start < 0 ||
+        end <= start ||
+        end > text.length) {
+      return false;
+    }
+    bool validBoundary(int offset) =>
+        offset == text.length || (text.codeUnitAt(offset) & 0xfc00) != 0xdc00;
+    if (!validBoundary(start) || !validBoundary(end)) return false;
+    final selected = text.substring(start, end);
+    if (selected.trim().isEmpty || utf8.encode(selected).length > 2000) {
+      return false;
+    }
+    _range = (start: start, end: end);
+    ++_excerptEpoch;
+    _notify();
+    return true;
+  }
+
   ChatReference? chatReference() {
     final chosen = selection;
     final record = entry;
     final epoch = visibilityEpoch;
+    final generation = _excerptEpoch;
+    final excerpt = _range;
+    if (_edited) return null;
     if (_disposed ||
         busy ||
         chosen == null ||
@@ -300,6 +350,7 @@ class MemoryController extends ChangeNotifier {
       return !_disposed &&
           !busy &&
           epoch == visibilityEpoch &&
+          generation == _excerptEpoch &&
           entry == record &&
           current != null &&
           current.scopeId == chosen.scopeId &&
@@ -316,20 +367,28 @@ class MemoryController extends ChangeNotifier {
           scope?.enabled == true;
     }
 
-    return ChatReference('个人记忆 · ${record.title}', record.content, () async {
+    final text = excerpt == null
+        ? record.content
+        : record.content.substring(excerpt.start, excerpt.end);
+    final label = excerpt == null
+        ? '个人记忆'
+        : '个人记忆选段 · ${utf8.encode(text).length} 字节';
+    return ChatReference('$label · ${record.title}', text, () async {
       if (!same()) return false;
-      final fresh = await commands.read(
+      final fresh = await _readFull(
         chosen,
         record.entryId,
         record.version,
-        0,
+        same,
       );
-      return same() && fresh.enabled && fresh == record;
+      return same() && fresh != null && fresh.enabled && fresh == record;
     });
   }
 
   void _hide() {
     visibilityEpoch++;
+    _range = null;
+    _edited = false;
     removalEntries = [];
     removalCursor = null;
     removalReview = null;
@@ -625,20 +684,33 @@ class MemoryController extends ChangeNotifier {
     if (selected == null) return;
     _hide();
     _notify();
+    final value = await _readFull(
+      selected,
+      summary.entryId,
+      summary.version,
+      () => _live(n),
+    );
+    if (value == null || !_live(n)) return;
+    entry = value;
+    _targetEntry = value.entryId;
+    targetVersion = value.version;
+  });
+
+  Future<api.MemoryEntry?> _readFull(
+    api.MemorySelection selected,
+    String id,
+    String version,
+    bool Function() current,
+  ) async {
     final buffer = StringBuffer();
     api.MemoryEntry? first;
     int start = 0;
     for (int count = 0; count < 16; count++) {
-      final part = await commands.read(
-        selected,
-        summary.entryId,
-        summary.version,
-        start,
-      );
-      if (!_live(n)) return;
+      final part = await commands.read(selected, id, version, start);
+      if (!current()) return null;
       if (part.scopeId != selected.scopeId ||
-          part.entryId != summary.entryId ||
-          part.version != summary.version ||
+          part.entryId != id ||
+          part.version != version ||
           part.startByte != start.toString()) {
         throw const FormatException('Entry changed');
       }
@@ -646,6 +718,8 @@ class MemoryController extends ChangeNotifier {
       if (part.title != first.title ||
           part.totalBytes != first.totalBytes ||
           part.origin != first.origin ||
+          part.sourceActor != first.sourceActor ||
+          part.sourceRun != first.sourceRun ||
           part.enabled != first.enabled) {
         throw const FormatException('Entry metadata changed');
       }
@@ -657,7 +731,7 @@ class MemoryController extends ChangeNotifier {
       }
       if (part.nextByte == null) {
         if (bytes != total) throw const FormatException('Partial entry');
-        entry = api.MemoryEntry(
+        return api.MemoryEntry(
           scopeId: part.scopeId,
           entryId: part.entryId,
           version: part.version,
@@ -670,9 +744,6 @@ class MemoryController extends ChangeNotifier {
           totalBytes: part.totalBytes,
           startByte: '0',
         );
-        _targetEntry = part.entryId;
-        targetVersion = part.version;
-        return;
       }
       final next = int.tryParse(part.nextByte!);
       if (next == null || next <= start || next != bytes || next > total) {
@@ -681,7 +752,8 @@ class MemoryController extends ChangeNotifier {
       start = next;
     }
     throw const FormatException('Too many entry segments');
-  });
+  }
+
   void beginNew() {
     if (busy) return;
     _hide();

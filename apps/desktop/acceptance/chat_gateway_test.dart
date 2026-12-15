@@ -12,6 +12,7 @@ import 'package:orange_desktop/chat_gateway.dart';
 
 import 'workspace_checks.dart';
 import 'gateway_acceptance.dart';
+import 'memory_acceptance.dart';
 import 'studio_acceptance.dart';
 import 'project_report.dart';
 
@@ -88,6 +89,10 @@ void main() {
   });
   if (stage == 'loopback') {
     registerLoopback(() => gateway, int.parse(env['ORANGE_TEST_LISTENER']!));
+    return;
+  }
+  if (stage.startsWith('memory-')) {
+    registerPersonalMemory(stage, () => gateway);
     return;
   }
   if (stage == 'gateway') {

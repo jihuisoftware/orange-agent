@@ -478,24 +478,64 @@ class MemoryPanelState extends State<MemoryPanel> {
               ),
               TextField(
                 key: const Key('memory-title'),
+                onChanged: (_) => c.markEdited(),
                 controller: title,
                 readOnly: !c.canWrite || c.busy,
                 decoration: const InputDecoration(labelText: '标题'),
               ),
               TextField(
                 key: const Key('memory-content'),
+                onChanged: (_) => c.markEdited(),
                 controller: content,
                 readOnly: !c.canWrite || c.busy,
                 minLines: 3,
                 maxLines: 10,
                 decoration: const InputDecoration(labelText: '内容'),
               ),
+              if (c.canExcerpt) ...[
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton.icon(
+                      key: const Key('memory-excerpt'),
+                      icon: const Icon(Icons.format_quote_outlined),
+                      label: const Text('将选中文字用于临时对话'),
+                      onPressed: () {
+                        final range = content.selection;
+                        final ok =
+                            content.text == c.entry?.content &&
+                            title.text == c.entry?.title &&
+                            c.selectExcerpt(range.start, range.end);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? '已选择片段。请在临时对话中点击引用，尚未发送。'
+                                  : '请在已保存的正文中选取 1 至 2000 个 UTF-8 字节。',
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    if (c.hasExcerpt)
+                      TextButton(
+                        onPressed: c.clearExcerpt,
+                        child: const Text('取消选段'),
+                      ),
+                  ],
+                ),
+                if (c.hasExcerpt) Text(c.chatReference()?.title ?? '选段已失效'),
+                if (!c.hasExcerpt) const Text('未选段时，临时对话会引用整条记忆。较长的内容请先选段。'),
+              ],
               if (c.canWrite) ...[
                 CheckboxListTile(
                   value: enabled,
                   onChanged: c.busy
                       ? null
-                      : (v) => setState(() => enabled = v ?? true),
+                      : (v) {
+                          c.markEdited();
+                          setState(() => enabled = v ?? true);
+                        },
                   title: const Text('启用条目'),
                 ),
                 Wrap(

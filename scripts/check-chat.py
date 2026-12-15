@@ -33,6 +33,8 @@ def exercise(root, args, loopback=None):
     stages = ['project'] if args.project_runner else ['chat']
     if args.workspace_checks:
         stages = ['checks']
+    if args.memory:
+        stages = ['memory-create', 'memory-recall', 'memory-removed']
     if args.gateway:
         stages = ['loopback' if loopback else 'gateway']
         if loopback:
@@ -147,12 +149,15 @@ def main():
     parser.add_argument('--model-host', type=Path)
     parser.add_argument('--project-runner', type=Path, help='Prepare real Rust and Dart project reports before starting the local fixture')
     parser.add_argument('--workspace-checks',action='store_true',help='Exercise a disposable JS and SQL repair workspace')
+    parser.add_argument('--memory', action='store_true', help='Check personal memory recall across process restarts')
     parser.add_argument('--gateway', action='store_true', help='Verify explicit routes on the isolated 0.5B service')
     parser.add_argument('--studio', action='store_true', help='Exercise saved projects across three independent desktop processes')
     parser.add_argument('--goal-restart', action='store_true', help='Use three separate desktop processes to test recovery')
     parser.add_argument('--device')
     parser.add_argument('--endpoint')
     args = parser.parse_args()
+    if args.memory and (args.gateway or args.studio or args.goal_restart or args.pair or args.project_runner or args.workspace_checks):
+        parser.error('Memory checks require a dedicated local model fixture')
     if args.gateway and (args.studio or args.goal_restart or args.pair or args.project_runner or args.workspace_checks):
         parser.error('Gateway checks require a dedicated local model fixture')
     if args.studio and (args.goal_restart or args.pair or args.project_runner or args.workspace_checks):

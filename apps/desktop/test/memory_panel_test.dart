@@ -254,6 +254,72 @@ void main() {
     expect(await selected.valid(), isFalse);
     expect(c.chatReference(), isNull);
   });
+  test(
+    'recheck the full multi-page memory even when only one excerpt is selected',
+    () async {
+      final commands = MemoryFixture()..body = '🍊Code ${"a" * 5000}end';
+      final c = await ready(commands);
+      addTearDown(c.dispose);
+      await c.readEntry(summary);
+      final full = c.chatReference()!;
+      expect(await full.valid(), isTrue);
+      expect(c.selectExcerpt(1, 5), isFalse);
+      expect(c.selectExcerpt(0, 1), isFalse);
+      expect(c.selectExcerpt(2, 2010), isFalse);
+      expect(c.selectExcerpt(2, 6), isTrue);
+      expect(await full.valid(), isFalse);
+      final part = c.chatReference()!;
+      expect(part.text, 'Code');
+      expect(await part.valid(), isTrue);
+      commands.body = commands.body.replaceAll('end', 'bad');
+      expect(await part.valid(), isFalse);
+      commands.body = commands.body.replaceAll('bad', 'end');
+      c.clearExcerpt();
+      expect(await part.valid(), isFalse);
+      expect(c.selectExcerpt(2, 6), isTrue);
+      final chosen = c.chatReference()!;
+      c.markEdited();
+      expect(c.chatReference(), isNull);
+      expect(await chosen.valid(), isFalse);
+      expect(c.selectExcerpt(2, 6), isFalse);
+    },
+  );
+  testWidgets('selected memory text is staged locally and editing revokes it', (
+    t,
+  ) async {
+    final commands = MemoryFixture()..body = 'private 7182 data';
+    final c = await ready(commands);
+    await c.readEntry(summary);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: MemoryPanel(controller: c, workspaces: const []),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final field = find.byKey(const Key('memory-content'));
+    await t.ensureVisible(field);
+    final controller = t.widget<TextField>(field).controller!;
+    controller.selection = const TextSelection(baseOffset: 8, extentOffset: 12);
+    final button = find.byKey(const Key('memory-excerpt'));
+    await t.ensureVisible(button);
+    await t.pumpAndSettle();
+    await t.tap(button);
+    await t.pumpAndSettle();
+    final reference = c.chatReference()!;
+    expect(reference.text, '7182');
+    expect(commands.prepares, 0);
+    expect(commands.approvals, 0);
+    await t.enterText(field, 'changed');
+    await t.pumpAndSettle();
+    expect(c.chatReference(), isNull);
+    expect(await reference.valid(), isFalse);
+    await t.pumpWidget(const SizedBox());
+    c.dispose();
+  });
   test('complete UTF8 body is loaded before editing and partial reads cannot become saved replacements', () async {
     final commands = MemoryFixture()..body = '${'甲' * 1365}${'乙' * 1000}';
     final c = await ready(commands);
