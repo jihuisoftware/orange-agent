@@ -22,6 +22,8 @@ void main() {
       expected = env['ORANGE_TEST_VERDICT']!;
   final root = '$base/domain';
   final sourceCase = env['ORANGE_UTILITIES_TASK'] != null;
+  final withPlatformCase = expected != 'passed';
+  final testCount = (sourceCase ? 14 : 3) + (withPlatformCase ? 1 : 0);
   final record = File('$base/goal-ticket');
   late String handle, secret;
   late WorkspaceView w;
@@ -209,8 +211,11 @@ void main() {
       final baseline = await action('check');
       if (sourceCase) {
         expect(baseline.failed, 1);
-        expect(baseline.passed, 13);
+        expect(baseline.passed, testCount - 1);
         expect(baseline.diagnostics, contains('duration_must_not_wrap'));
+        if (withPlatformCase) {
+          expect(baseline.diagnostics, contains('test same_case ... ok'));
+        }
       }
       final g = (await manage('create', checked: baseline.fingerprint))!;
       final candidate = await action('generate', revision: g.revision);
@@ -220,7 +225,8 @@ void main() {
         expect(candidate.coding!.steps.last.path, 'utils/elapsed/src/lib.rs');
         expect(candidate.coding!.steps.last.symbol, 'format_duration');
         expect(candidate.coding!.steps.last.state, 'verified');
-        expect(candidate.recheckedPassed, 14);
+        expect(candidate.recheckedPassed, testCount);
+        expect(candidate.recheckedFailed, 0);
         debugPrint(
           'UTILITIES_PROPOSAL method=${candidate.coding!.steps.last.method} trials=${candidate.attempts}',
         );
@@ -237,10 +243,7 @@ void main() {
       final current = await goal();
       expect(current.stage, 'verified');
       expect(current.remote, isNull);
-      expect(
-        current.verifiedPassed,
-        (sourceCase ? 14 : 3) + (expected == 'passed' ? 0 : 1),
-      );
+      expect(current.verifiedPassed, testCount);
       expect(tested.passed, current.verifiedPassed);
       record.writeAsStringSync(
         jsonEncode({
@@ -392,6 +395,18 @@ void main() {
               .where((s) => s.trimLeft().startsWith('Running '))
               .toList();
           expect(headers.length, expected == 'passed' ? 3 : 4);
+          if (expected == 'mismatch') {
+            expect(result.testLog, contains('test other_case ... ok'));
+            expect(result.testLog, isNot(contains('test same_case ... ok')));
+          }
+          if (expected == 'test_failed') {
+            expect(result.testLog, contains('test same_case ... FAILED'));
+          }
+          final identities = RegExp(
+            r'^test .+ \.\.\. (?:ok|FAILED)$',
+            multiLine: true,
+          ).allMatches(result.testLog!);
+          expect(identities.length, testCount);
           debugPrint('UTILITIES_TARGETS ${jsonEncode(headers)}');
           expect(
             result.testLog,
