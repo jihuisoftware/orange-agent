@@ -25,18 +25,29 @@ fn tokens(s: &str) -> impl Iterator<Item = &str> {
         .filter(|s| !s.is_empty())
 }
 
+pub(super) fn integer_name(cast:&syn::ExprCast) -> Option<&syn::Ident> {
+    let syn::Type::Path(ty)=cast.ty.as_ref() else {return None};
+    let name=ty.path.get_ident()?;
+    (cast.attrs.is_empty() && ty.qself.is_none() && matches!(
+        name.to_string().as_str(),
+        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "isize"
+    )).then_some(name)
+}
+pub(super) fn bound_requested(goal: &str) -> bool {
+    tokens(&goal.to_ascii_lowercase())
+        .any(|t| matches!(t, "cap" | "clamp" | "saturate" | "saturating"))
+        || ["饱和", "封顶", "上限", "截到最大"]
+            .iter()
+            .any(|s| goal.contains(s))
+}
+
 // A small model sometimes copies a lossy cast unchanged. Only propose
 // saturation for an explicit upper-bound goal. Converting through u128
 // requires an unsigned input at compile time and evaluates it exactly once.
 // The normal body guard, frozen tests, replay and review still apply.
 pub(super) fn bounded_casts(body: &str, goal: &str) -> Vec<String> {
     use syn::spanned::Spanned;
-    let request = goal.to_ascii_lowercase();
-    if !tokens(&request).any(|t| matches!(t, "cap" | "clamp" | "saturate" | "saturating"))
-        && !["饱和", "封顶", "上限", "截到最大"]
-            .iter()
-            .any(|s| goal.contains(s))
-    {
+    if !bound_requested(goal) {
         return vec![];
     }
     let Ok(block) = syn::parse_str::<syn::Block>(body) else {
@@ -51,23 +62,7 @@ pub(super) fn bounded_casts(body: &str, goal: &str) -> Vec<String> {
             if self.choices.len() >= 6 {
                 return;
             }
-            if expr.attrs.is_empty()
-                && let syn::Type::Path(ty) = &*expr.ty
-                && ty.qself.is_none()
-                && let Some(name) = ty.path.get_ident()
-                && matches!(
-                    name.to_string().as_str(),
-                    "i8" | "i16"
-                        | "i32"
-                        | "i64"
-                        | "i128"
-                        | "u8"
-                        | "u16"
-                        | "u32"
-                        | "u64"
-                        | "usize"
-                        | "isize"
-                )
+            if let Some(name) = integer_name(expr)
                 && let Some(input) = self.body.get(expr.expr.span().byte_range())
             {
                 let mut edited = self.body.to_owned();

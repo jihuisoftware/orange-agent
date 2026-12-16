@@ -5,6 +5,7 @@ use syn::visit::Visit;
 /// A replacement can address only this body. No path or source offset is accepted from the model.
 #[derive(Debug, Clone)]
 pub(super) struct Target {
+    pub expression: Option<super::expression::Edit>,
     pub path: String,
     pub symbol: String,
     pub definition: String,
@@ -51,7 +52,7 @@ impl Target {
         (candidate.values().map(String::len).sum::<usize>() <= TOTAL_LIMIT).then_some(candidate)
     }
 }
-fn unfence(text: &str) -> Option<&str> {
+pub(super) fn unfence(text: &str) -> Option<&str> {
     let text = text.trim();
     if text.is_empty() || text.len() > 4096 || !safe_text(&text.replace(['\n', '\t', '\r'], "")) {
         return None;
@@ -298,6 +299,7 @@ pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec
         }
         if let Some(code) = text.get(start..end) {
             targets.push(Target {
+                expression: None,
                 path: path.into(),
                 symbol,
                 definition: code.into(),

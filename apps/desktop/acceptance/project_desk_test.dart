@@ -203,18 +203,25 @@ void main() {
       checked: checked,
     ),
   );
-  for (final planned in [false, true]) {
+  final replan = env['OA_REPLAN_TASK'];
+  for (final planned in replan == null ? [false, true] : [false]) {
     testWidgets(
-      planned
+      replan != null
+          ? 'Rust project replans three files and rolls back after independent review'
+          : planned
           ? 'Goal UI advances from failed suite to verified change'
           : 'Flutter review and deliberate publish then rollback',
       (t) async {
         final scheduled = planned && env['OA_SCHEDULE_UI'] == '1';
-        root = '$base/tool/compile/dart';
-        w = (await t.runAsync(() => grant(root, 'dart-three-$planned')))!;
-        final editor = (await t.runAsync(() => edit('dart-editor-$planned')))!;
+        root = replan == null
+            ? '$base/tool/compile/dart'
+            : '$base/tool/application';
+        w = (await t.runAsync(() => grant(root, 'three-$planned')))!;
+        final editor = (await t.runAsync(() => edit('editor-$planned')))!;
         final before = snapshot();
-        final secret = (await t.runAsync(() => start(9)))!;
+        final secret = (await t.runAsync(
+          () => start(replan == null ? 9 : 10),
+        ))!;
         t.view.devicePixelRatio = 1;
         t.view.physicalSize = const Size(680, 1060);
         addTearDown(t.view.resetPhysicalSize);
@@ -260,10 +267,7 @@ void main() {
         await click(by('desk-pair'));
         await wait(by('desk-code'));
         expect(find.text(secret), findsNothing);
-        await t.enterText(
-          by('desk-goal'),
-          'normalizeLabel trims whitespace and converts to lowercase. labelSize returns the length after trimming whitespace. needsReview returns true only if the input is empty after trimming whitespace.',
-        );
+        await t.enterText(by('desk-goal'), replan ?? objective);
         if (planned) {
           await click(by('desk-check'));
           await wait(by('plan-options'));
@@ -303,7 +307,39 @@ void main() {
         }
         await wait(find.text('复测通过 · 等待逐文件核对'));
         expect(snapshot(), before);
-        final files = ['lib/label.dart', 'lib/review.dart', 'lib/size.dart'];
+        final files = replan == null
+            ? ['lib/label.dart', 'lib/review.dart', 'lib/size.dart']
+            : ['query/src/lib.rs', 'src/main.rs', 'utils/elapsed/src/lib.rs'];
+        if (replan != null) {
+          expect(find.text('原始测试通过 17，失败 3。'), findsOneWidget);
+          expect(find.text('复测通过 20，失败 0。'), findsOneWidget);
+          final trace = t
+              .widget<CodingReview>(find.byType(CodingReview))
+              .report;
+          expect(trace.goal, replan);
+          expect(trace.steps.map((s) => s.method), [
+            'model',
+            'model',
+            'model',
+            'model_expression',
+            'model_conversion',
+            'model_conversion',
+          ]);
+          expect(trace.steps.map((s) => s.state), [
+            'rejected',
+            'rejected',
+            'rejected',
+            'improved',
+            'improved',
+            'verified',
+          ]);
+          expect(trace.steps.skip(3).map((s) => s.path), files);
+          expect(trace.steps.skip(3).map((s) => s.passed), [18, 19, 20]);
+          expect(find.textContaining('本机模型 · 带类型转换提示'), findsNWidgets(2));
+          debugPrint(
+            'REPLAN_UI tests=17,18,19,20 calls=6 expressions=1 guided=2 rules=0',
+          );
+        }
         Future<void> select() async {
           for (final f in files) {
             expect(t.widget<FilledButton>(by('desk-review')).onPressed, isNull);
@@ -387,6 +423,14 @@ void main() {
           after.keys.where((p) => after[p] != before[p]).toSet(),
           files.map((s) => '$root/$s').toSet(),
         );
+        if (replan != null) {
+          for (final entry in after.entries) {
+            final path = entry.key.substring(root.length + 1);
+            final out = File('$base/verified/$path');
+            out.parent.createSync(recursive: true);
+            out.writeAsBytesSync(base64Decode(entry.value));
+          }
+        }
         await select();
         await click(by('desk-confirm'));
         await wait(find.text('已回滚并复测原件'));
@@ -409,6 +453,12 @@ void main() {
           return;
         }
         await t.pumpWidget(const SizedBox());
+        if (replan != null) {
+          debugPrint(
+            'REPLAN_APPROVAL files=3 prematureWrites=0 cancelled=true applied=true rollback=true',
+          );
+          return;
+        }
         debugPrint(
           'DESK_UI paired=true model=0.5B files=3 approvalCancelled=true applied=true rollback=true exported=false',
         );

@@ -360,7 +360,11 @@ impl Report {
                     && c.steps.len() <= 12
                     && c.steps.iter().all(|t| {
                         (matches!(t.method.as_str(), "model" | "test_literal")
-                            || (self.language == "rust" && t.method == "bounded_cast")
+                            || (self.language == "rust"
+                                && matches!(
+                                    t.method.as_str(),
+                                    "bounded_cast" | "model_expression" | "model_conversion"
+                                ))
                             || (matches!(self.version, 4 | 5)
                                 && self.language == "dart"
                                 && t.method == "operator")
