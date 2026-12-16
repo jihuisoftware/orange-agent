@@ -1,5 +1,6 @@
 //! Fixed-profile local llama.cpp adapter. No arbitrary URL, remote media, tool execution or paid calls.
 use crate::adapter_contract::{CHAT_PATH, EMBEDDINGS_PATH, LocalAdapterSpec, RESPONSES_PATH};
+use crate::responses::ResponsesAssembler;
 use crate::{
     GenerateRequest, ModelError, ResponseCandidate,
     stream::{ChatAssembler, SseDecoder},
@@ -33,6 +34,73 @@ impl LocalTextProtocol {
         match self {
             Self::ChatCompletions => CHAT_PATH,
             Self::Responses => RESPONSES_PATH,
+        }
+    }
+}
+/// Diagnostics contain no request body, endpoint, credentials or model output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GenerationStage {
+    Input,
+    Submission,
+    Stream,
+    Completion,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("model {stage:?} failed (HTTP {status:?}): {cause}")]
+pub struct GenerationFailure {
+    pub stage: GenerationStage,
+    pub status: Option<u16>,
+    pub cause: ModelError,
+}
+impl GenerationFailure {
+    fn at(stage: GenerationStage, cause: ModelError) -> Self {
+        Self {
+            stage,
+            status: None,
+            cause,
+        }
+    }
+    fn http(stage: GenerationStage, status: reqwest::StatusCode, cause: ModelError) -> Self {
+        Self {
+            stage,
+            status: Some(status.as_u16()),
+            cause,
+        }
+    }
+    /// Only a failed, read-only token count can be attempted again.
+    pub fn transient_input(&self) -> bool {
+        self.stage == GenerationStage::Input
+            && matches!(self.cause, ModelError::Unavailable)
+            && matches!(self.status, None | Some(408 | 502 | 503 | 504))
+    }
+}
+
+/// The checked projection and its immutable request stay paired. A prepared
+/// request is consumed by submission and cannot be cloned or dispatched twice.
+pub struct PreparedGeneration<'a> {
+    client: &'a LlamaClient,
+    request: &'a GenerateRequest,
+    body: Value,
+    input_tokens: u64,
+}
+impl PreparedGeneration<'_> {
+    pub fn input_tokens(&self) -> u64 {
+        self.input_tokens
+    }
+    pub async fn submit(
+        self,
+        mut cancellation: watch::Receiver<bool>,
+    ) -> Result<ResponseCandidate, GenerationFailure> {
+        let cancelled =
+            || GenerationFailure::at(GenerationStage::Submission, ModelError::Cancelled);
+        if *cancellation.borrow() || cancellation.has_changed().is_err() {
+            return Err(cancelled());
+        }
+        tokio::select! {
+            biased;
+            _=cancellation.changed()=>Err(cancelled()),
+            result=self.client.send_checked(self.request,self.body,None)=>result.map(|(answer,_)|answer),
         }
     }
 }
@@ -102,6 +170,9 @@ impl LlamaClient {
         }
         let client = Client::builder()
             .unix_socket(socket)
+            // Do not reuse an idle HTTP connection across local test builds.
+            .pool_max_idle_per_host(0)
+            .retry(reqwest::retry::never())
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
@@ -140,6 +211,7 @@ impl LlamaClient {
             return Err(ModelError::Invalid);
         }
         let client = Client::builder()
+            .retry(reqwest::retry::never())
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
@@ -243,20 +315,51 @@ impl LlamaClient {
     }
     /// Count the actual fixed model/template projection, not a client-provided hint.
     pub async fn input_tokens(&self, request: &GenerateRequest) -> Result<u64, ModelError> {
-        let value = self
-            .json(
+        self.count_input(request)
+            .await
+            .map_err(|failure| failure.cause)
+    }
+    async fn count_input(&self, request: &GenerateRequest) -> Result<u64, GenerationFailure> {
+        let stage = GenerationStage::Input;
+        let input = |cause| GenerationFailure::at(stage, cause);
+        let response = self
+            .post(
                 &format!("{}/input_tokens", self.protocol.path()),
-                self.request(request, false)?,
+                &self.request(request, false).map_err(input)?,
             )
-            .await?;
-        let count = value["input_tokens"].as_u64().ok_or(ModelError::Protocol)?;
+            .await
+            .map_err(input)?;
+        let status = response.status();
+        check_status(status).map_err(|e| GenerationFailure::http(stage, status, e))?;
+        let value: Value = serde_json::from_slice(&bounded(response).await.map_err(input)?)
+            .map_err(|_| input(ModelError::Protocol))?;
+        let count = value["input_tokens"]
+            .as_u64()
+            .ok_or_else(|| input(ModelError::Protocol))?;
         if count
             .checked_add(u64::from(request.max_output_tokens))
-            .is_none_or(|total| total > u64::from(self.context_tokens))
+            .is_none_or(|n| n > u64::from(self.context_tokens))
         {
-            return Err(ModelError::Limit);
+            return Err(input(ModelError::Limit));
         }
         Ok(count)
+    }
+    /// Prepare without inference. The caller must still acquire its own
+    /// authorization and budget immediately before consuming the result.
+    pub async fn prepare<'a>(
+        &'a self,
+        request: &'a GenerateRequest,
+    ) -> Result<PreparedGeneration<'a>, GenerationFailure> {
+        let input_tokens = self.count_input(request).await?;
+        let body = self
+            .request(request, true)
+            .map_err(|e| GenerationFailure::at(GenerationStage::Input, e))?;
+        Ok(PreparedGeneration {
+            client: self,
+            request,
+            body,
+            input_tokens,
+        })
     }
     /// Text-only MP-03 route, restricted to the separately audited local embedding profile.
     pub async fn embed(
@@ -351,19 +454,47 @@ impl LlamaClient {
         request: &GenerateRequest,
         preview: Option<watch::Sender<String>>,
     ) -> Result<(ResponseCandidate, StreamTiming), ModelError> {
-        self.input_tokens(request).await?;
-        let body = self.request(request, true)?;
-        let start = Instant::now();
-        let mut first_visible_text_us = None;
-        let mut response = self
-            .client
-            .post(self.url(self.protocol.path())?)
-            .bearer_auth(&self.key)
-            .json(&body)
-            .send()
+        let ready = self.prepare(request).await.map_err(|f| f.cause)?;
+        self.send_checked(ready.request, ready.body, preview)
             .await
-            .map_err(|_| ModelError::Unavailable)?;
-        check_status(response.status())?;
+            .map_err(|f| f.cause)
+    }
+    async fn send_checked(
+        &self,
+        request: &GenerateRequest,
+        body: Value,
+        preview: Option<watch::Sender<String>>,
+    ) -> Result<(ResponseCandidate, StreamTiming), GenerationFailure> {
+        let start = Instant::now();
+        let response = self
+            .post(self.protocol.path(), &body)
+            .await
+            .map_err(|e| GenerationFailure::at(GenerationStage::Submission, e))?;
+        let status = response.status();
+        check_status(status)
+            .map_err(|e| GenerationFailure::http(GenerationStage::Submission, status, e))?;
+        let (chat, responses, first_visible_text_us) = self
+            .receive_stream(response, preview, start)
+            .await
+            .map_err(|e| GenerationFailure::http(GenerationStage::Stream, status, e))?;
+        let candidate = self
+            .finish_stream(request, chat, responses)
+            .map_err(|e| GenerationFailure::http(GenerationStage::Completion, status, e))?;
+        Ok((
+            candidate,
+            StreamTiming {
+                first_visible_text_us,
+                complete_us: micros(start.elapsed()),
+            },
+        ))
+    }
+    async fn receive_stream(
+        &self,
+        mut response: Response,
+        preview: Option<watch::Sender<String>>,
+        start: Instant,
+    ) -> Result<(ChatAssembler, ResponsesAssembler, Option<u64>), ModelError> {
+        let mut first_visible_text_us = None;
         if !response
             .headers()
             .get("content-type")
@@ -414,6 +545,14 @@ impl LlamaClient {
             }
         }
         decoder.finish()?;
+        Ok((chat, responses, first_visible_text_us))
+    }
+    fn finish_stream(
+        &self,
+        request: &GenerateRequest,
+        chat: ChatAssembler,
+        responses: ResponsesAssembler,
+    ) -> Result<ResponseCandidate, ModelError> {
         let candidate = match self.protocol {
             LocalTextProtocol::ChatCompletions => chat.finish()?,
             LocalTextProtocol::Responses => {
@@ -434,13 +573,7 @@ impl LlamaClient {
         {
             return Err(ModelError::Protocol);
         }
-        Ok((
-            candidate,
-            StreamTiming {
-                first_visible_text_us,
-                complete_us: micros(start.elapsed()),
-            },
-        ))
+        Ok(candidate)
     }
 }
 fn check_status(status: reqwest::StatusCode) -> Result<(), ModelError> {
