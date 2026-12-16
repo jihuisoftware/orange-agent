@@ -254,7 +254,8 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           : switch (code) {
               'CHAT_LIMIT' => '上下文太长，请缩短问题或关闭引用。',
               'CHAT_MODEL_CHANGED' => '本机模型已变化，上轮对话已清除。',
-              'MODEL_CAPABILITY_UNAVAILABLE' => '代码模型仅支持 TXT 问答，请切换到通用模型。',
+              'MODEL_CAPABILITY_UNAVAILABLE' =>
+                '代码模型可用于项目纯文本会话和 TXT 问答。临时对话请切换到通用模型。',
               'ROUTE_BUSY' => '模型繁忙，请稍后再试。',
               'ROUTE_BUDGET' => '模型返回的用量超出上限，本次结果未采用。',
               'ROUTE_PROTOCOL' || 'ROUTE_CHANGED' => '协议或模型不匹配，请核对当前服务。',

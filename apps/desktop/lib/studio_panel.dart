@@ -22,6 +22,8 @@ class StudioPanel extends StatefulWidget {
     required this.gateway,
     required this.workspaces,
     this.modelReady = true,
+    this.modelInstance,
+    this.coder = false,
     this.onTask,
     this.onProjectDesk,
     this.agent,
@@ -30,6 +32,8 @@ class StudioPanel extends StatefulWidget {
   final AgentController? agent;
   final List<WorkspaceView> workspaces;
   final bool modelReady;
+  final String? modelInstance;
+  final bool coder;
   final bool Function(WorkspaceView)? onTask;
   final ValueChanged<WorkspaceView>? onProjectDesk;
   @override
@@ -45,6 +49,38 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   bool showList = false, activity = false;
   bool visitedBackups = false;
   bool choosing = false;
+  ModelConnectionView? connection;
+  String? editingModel;
+  int identityTicket = 0;
+  String? get sourceModel => c.room?.modelId ?? editingModel;
+  bool get differentModel =>
+      connection != null &&
+      sourceModel != null &&
+      sourceModel != connection!.modelId;
+  bool get canSend => connection != null && !differentModel;
+  String get modelLabel => widget.coder ? '代码 0.5B' : '通用 0.5B';
+
+  Future<void> inspectModel() async {
+    final ticket = ++identityTicket;
+    connection = null;
+    if (!widget.modelReady) return;
+    try {
+      final actual = await widget.gateway.localModel();
+      if (!mounted ||
+          ticket != identityTicket ||
+          (actual.displayName == 'orange-local-qwen-coder-v1') !=
+              widget.coder) {
+        return;
+      }
+      setState(() => connection = actual);
+    } catch (_) {
+      // Reading history and saving drafts remain available without a model.
+      if (mounted && ticket == identityTicket) {
+        setState(() => connection = null);
+      }
+    }
+  }
+
   TurnChoices choices = TurnChoices();
   void resetChoices() {
     choosing = false;
@@ -68,6 +104,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     HardwareKeyboard.instance.addHandler(shortcuts);
     c.addListener(sync);
+    unawaited(inspectModel());
     unawaited(c.refresh());
   }
 
@@ -95,6 +132,12 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(StudioPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.modelReady != oldWidget.modelReady ||
+        widget.modelInstance != oldWidget.modelInstance ||
+        widget.coder != oldWidget.coder) {
+      resetChoices();
+      unawaited(inspectModel());
+    }
     final id = c.project?.workspaceId;
     if (id != null &&
         oldWidget.workspaces.where((w) => w.workspaceId == id).firstOrNull !=
@@ -127,6 +170,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
       resetChoices();
       displayed = room?.head.id;
       count = room?.turns.length ?? 0;
+      editingModel = null;
       draft.text = room?.draft ?? '';
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && scroll.hasClients) {
@@ -140,6 +184,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   void hide() {
     debounce?.cancel();
     c.suspend();
+    editingModel = null;
     resetChoices();
     activity = false;
     displayed = null;
@@ -196,6 +241,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   Future<bool> leave() async =>
       !dirty || await confirm('舍弃未保存的草稿？', '切换后将丢失当前编辑内容。你可以先保存草稿再继续。', '舍弃草稿');
   void cleanEditor() {
+    editingModel = null;
     resetChoices();
     draft.clear();
     displayed = null;
@@ -234,7 +280,8 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
         c.hidden ||
         c.project == null ||
         c.project!.locked ||
-        (send && draft.text.trim().isEmpty)) {
+        (!send && differentModel && c.room?.modelId == null) ||
+        (send && (!canSend || draft.text.trim().isEmpty))) {
       return;
     }
     final before = draft.text;
@@ -244,7 +291,12 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
       return;
     }
     if (send) setState(() => choosing = false);
-    await c.compose(before, send: send, choices: choices);
+    await c.compose(
+      before,
+      send: send,
+      choices: choices,
+      expectedModel: connection?.modelId,
+    );
     if (!mounted || c.hidden) return;
     if (c.notice != null &&
         previous == null &&
@@ -430,11 +482,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
     if (c.busy || !await leave() || !mounted || c.hidden) return;
     final old = c.room!.head.id;
     clearSearch();
-    if (index == 0) {
-      await c.newSession();
-    } else {
-      await c.branch(index);
-    }
+    await c.branch(index);
     if (!mounted || c.hidden || c.room == null || c.room!.head.id == old) {
       return;
     }
@@ -481,7 +529,8 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
             key: ValueKey(c.projectId),
             studio: c,
             agent: widget.agent,
-            ready: widget.modelReady,
+            ready: connection != null,
+            coder: widget.coder,
             close: () => setState(() => activity = false),
           );
           if (activity && !wide) return details();
@@ -847,6 +896,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
               ),
               if (!compact)
                 TextButton.icon(
+                  key: const ValueKey('studio-model'),
                   onPressed: c.busy
                       ? null
                       : () => PersonalNavigation.jumpTo(
@@ -856,9 +906,21 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                   icon: Icon(
                     Icons.circle,
                     size: 9,
-                    color: widget.modelReady ? Colors.green : colors.outline,
+                    color: connection != null ? Colors.green : colors.outline,
                   ),
-                  label: Text(widget.modelReady ? '本机模型' : '模型设置'),
+                  label: Text(connection != null ? modelLabel : '模型设置'),
+                ),
+              if (compact)
+                IconButton(
+                  key: const ValueKey('studio-model'),
+                  tooltip: connection != null ? modelLabel : '模型设置',
+                  onPressed: c.busy
+                      ? null
+                      : () => PersonalNavigation.jumpTo(
+                          context,
+                          PersonalSection.models,
+                        ),
+                  icon: Icon(widget.coder ? Icons.code : Icons.memory_outlined),
                 ),
               if (compact)
                 IconButton(
@@ -1092,6 +1154,13 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
               style: TextStyle(color: colors.primary),
             ),
           ),
+        if (differentModel && !locked)
+          TextButton.icon(
+            key: const ValueKey('studio-new-model-session'),
+            onPressed: c.busy ? null : create,
+            icon: const Icon(Icons.add_comment_outlined),
+            label: Text('此会话绑定其他模型。用$modelLabel 新建空白会话'),
+          ),
         if (h?.unconfirmed == true)
           TextButton(
             onPressed: c.busy ? null : () => sessionAction('clear_pending'),
@@ -1187,7 +1256,13 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                 border: InputBorder.none,
                 hintText: '输入问题，⌘/Ctrl + Enter 发送',
               ),
-              onChanged: (_) => setState(() {}),
+              onChanged: (text) => setState(() {
+                if (text.isEmpty) {
+                  editingModel = null;
+                } else {
+                  editingModel ??= connection?.modelId;
+                }
+              }),
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
@@ -1219,7 +1294,9 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                                 VisionDialog(handle: widget.gateway.handle),
                           ),
                   ),
-                if (!c.sending && c.project?.workspaceId != null)
+                if (!c.sending &&
+                    !widget.coder &&
+                    c.project?.workspaceId != null)
                   IconButton(
                     key: const ValueKey('studio-attach'),
                     tooltip: '引用项目文件',
@@ -1254,7 +1331,12 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                   IconButton(
                     tooltip: '保存草稿',
                     key: const ValueKey('studio-save'),
-                    onPressed: !dirty || c.busy ? null : () => compose(false),
+                    onPressed:
+                        !dirty ||
+                            c.busy ||
+                            (differentModel && c.room?.modelId == null)
+                        ? null
+                        : () => compose(false),
                     icon: const Icon(Icons.save_outlined, size: 19),
                   ),
                 Expanded(
@@ -1282,7 +1364,10 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                     key: const ValueKey('studio-send'),
                     tooltip: '发送',
                     onPressed:
-                        c.busy || c.project == null || draft.text.trim().isEmpty
+                        c.busy ||
+                            !canSend ||
+                            c.project == null ||
+                            draft.text.trim().isEmpty
                         ? null
                         : () => compose(true),
                     icon: const Icon(Icons.arrow_upward_rounded),

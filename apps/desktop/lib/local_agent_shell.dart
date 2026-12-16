@@ -259,9 +259,9 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         PersonalNavigation.jumpTo(context, PersonalSection.task);
         return true;
       },
-      modelReady:
-          models == null ||
-          (_modelState == LocalModelState.ready && !models!.coder),
+      modelReady: models == null || _modelState == LocalModelState.ready,
+      modelInstance: models?.view?.instanceId,
+      coder: models?.coder ?? false,
     );
     final service = models;
     return service == null

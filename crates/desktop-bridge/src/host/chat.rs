@@ -151,7 +151,7 @@ pub(crate) async fn routed(
     .await
 }
 
-pub(super) async fn perform_report(
+async fn perform_report(
     handle: String,
     id: String,
     model: String,
@@ -159,6 +159,24 @@ pub(super) async fn perform_report(
     question: String,
     delivery: Delivery,
 ) -> Result<TextReceipt, BridgeError> {
+    let (answer, ()) = perform_checked(handle, id, model, question, move |_| {
+        Ok((history, delivery, ()))
+    })
+    .await?;
+    Ok(answer)
+}
+
+// Check and consume the chat ticket in the same actor turn as the journal
+// reservation. A stale ticket must never put a different room into pending.
+pub(super) async fn perform_checked<T: Send + 'static>(
+    handle: String,
+    id: String,
+    model: String,
+    question: String,
+    prepare: impl FnOnce(&super::Host) -> Result<(Vec<String>, Delivery, T), BridgeError>
+    + Send
+    + 'static,
+) -> Result<(TextReceipt, T), BridgeError> {
     crate::actor::call(handle.clone(), move |r, rt| {
         let signals = r.signals.clone();
         let mut stop = {
@@ -171,14 +189,19 @@ pub(super) async fn perform_report(
             sender.subscribe()
         };
         let result = r.current(&handle).and_then(|host| {
-            Invocation {
+            if *stop.borrow() {
+                return Err(failure("CHAT_CANCELLED"));
+            }
+            let (history, delivery, prepared) = prepare(host)?;
+            let answer = Invocation {
                 id,
                 model,
                 history,
                 question,
                 delivery,
             }
-            .run(host, rt, &signals, &mut stop)
+            .run(host, rt, &signals, &mut stop)?;
+            Ok((answer, prepared))
         });
         let mut state = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
         state.live_chat = None;
@@ -255,7 +278,10 @@ impl Invocation {
             _ => (gateway::CHAT, 256),
         };
         gateway::budget(limit)?;
-        let route = gateway::managed(connection, protocol)?;
+        let route = match &delivery {
+            Delivery::Saved { .. } => gateway::studio(connection, protocol)?,
+            _ => gateway::managed(connection, protocol)?,
+        };
         let mode = match protocol {
             gateway::CHAT => LocalTextProtocol::ChatCompletions,
             gateway::RESPONSES => LocalTextProtocol::Responses,

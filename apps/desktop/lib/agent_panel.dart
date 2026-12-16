@@ -279,7 +279,8 @@ class AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                 ],
               ),
               if (controller.model != null) const Text('本地开发模型，尚未取得生产模型认证。'),
-              if (txtOnly) const Text('当前代码模型仅支持本机 TXT 问答。如需工具，请停止并切换到通用模型。'),
+              if (txtOnly)
+                const Text('代码模型支持项目纯文本会话和本机 TXT 问答。如需工具，请停止并切换到通用模型。'),
               if (controller.model == null)
                 const Text('连接已在本机安装并启动的模型服务。模型不可用时不会开始执行。'),
               const SizedBox(height: 16),

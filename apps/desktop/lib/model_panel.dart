@@ -28,7 +28,7 @@ class ModelPanel extends StatelessWidget {
                 }.contains(view.modelName)) ...[
                   Text(
                     controller.coder
-                        ? '代码模型 · 0.5B · 4096 上下文 · 仅本机 TXT 问答。工具与记忆不可用。'
+                        ? '代码模型 · 0.5B · 4096 上下文 · 支持项目纯文本会话和本机 TXT 问答。工具、附件与记忆不可用。'
                         : '通用模型 · 0.5B · 4096 上下文 · 支持本机 TXT、会话和单独批准的工具。',
                   ),
                   if (controller.canSelect)

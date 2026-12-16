@@ -35,18 +35,43 @@ fn pin(mut route: TextRoute) -> Result<TextRoute> {
     Ok(route)
 }
 pub(super) fn managed(m: &runs::ModelConnection, protocol: &str) -> Result<TextRoute> {
+    local_route(m, protocol, false)
+}
+
+// Only an explicitly selected saved conversation may use the local Coder
+// weight. Never advertise it to temporary chat, attachments or agent tasks.
+pub(super) fn studio(m: &runs::ModelConnection, protocol: &str) -> Result<TextRoute> {
+    local_route(m, protocol, true)
+}
+
+fn text_capability(alias: &str, sha: &str, context: u32, saved: bool) -> Result<bool> {
+    let coder = alias == "orange-local-qwen-coder-v1";
+    if coder != (sha == crate::service::CODER_SHA) || (coder && context != 4096) {
+        return Err(stale());
+    }
+    if coder && !saved {
+        return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));
+    }
+    Ok(!coder)
+}
+
+fn local_route(m: &runs::ModelConnection, protocol: &str, saved: bool) -> Result<TextRoute> {
     if !matches!(protocol, CHAT | RESPONSES) {
         return Err(invalid());
     }
     let identity = m.identity.as_ref().ok_or_else(stale)?;
     if identity.connection_id().ok().as_ref() != Some(&m.view.model_id)
         || identity.alias != m.view.display_name
+        || identity.context_tokens != m.view.context_tokens
     {
         return Err(stale());
     }
-    if identity.alias == "orange-local-qwen-coder-v1" {
-        return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));
-    }
+    let permits_references = text_capability(
+        &identity.alias,
+        &identity.model_sha256,
+        identity.context_tokens,
+        saved,
+    )?;
     pin(TextRoute {
         id: String::new(),
         location: "managed".into(),
@@ -58,8 +83,21 @@ pub(super) fn managed(m: &runs::ModelConnection, protocol: &str) -> Result<TextR
         context_tokens: Some(identity.context_tokens),
         max_output: MAX,
         needs_approval: false,
-        permits_references: true,
+        permits_references,
     })
+}
+
+#[test]
+fn studio_coder_is_text_only_and_bound_to_the_approved_weight() {
+    let coder = "orange-local-qwen-coder-v1";
+    let general = "orange-local-qwen-v1";
+    let sha = crate::service::CODER_SHA;
+    assert!(!text_capability(coder, sha, 4096, true).expect("studio"));
+    assert!(text_capability(general, &"a".repeat(64), 4096, true).expect("general"));
+    assert!(text_capability(coder, sha, 4096, false).is_err());
+    assert!(text_capability(general, sha, 4096, true).is_err());
+    assert!(text_capability(coder, &"a".repeat(64), 4096, true).is_err());
+    assert!(text_capability(coder, sha, 8192, true).is_err());
 }
 
 pub(crate) async fn routes(handle: String) -> Result<Vec<TextRoute>> {

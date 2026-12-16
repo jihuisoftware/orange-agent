@@ -64,14 +64,18 @@ def main():
     parser.add_argument('--coder',type=Path,help='Optional pinned 0.5B Coder GGUF for --txt-ui')
     parser.add_argument('--automation-ui',action='store_true',help='Validate local skills and then a real timer in isolated workspaces')
     parser.add_argument('--references-only',action='store_true',help='Validate two project sources using the actual macOS model service')
+    parser.add_argument('--studio-switch',action='store_true',help='Verify isolated Studio sessions across both pinned local models')
     args=parser.parse_args()
+    if args.studio_switch and (not args.model or not args.coder or any(
+            value is True for name,value in vars(args).items() if name != 'studio_switch')):
+        parser.error('Studio switching requires both local model files and no other test mode')
     if args.references_only and (not args.model or any((args.automation_ui,args.coder,args.txt_ui,args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
         parser.error('Reference checks require only the locked local model')
     if args.automation_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.txt_ui,args.coder,args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
         parser.error('Automation requires only the fixed general 0.5B fixture')
     if args.coder:
         regular(args.coder)
-        if not args.txt_ui or args.coder.stat().st_size!=491400064 or digest(args.coder)!='1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32':
+        if not (args.txt_ui or args.studio_switch) or args.coder.stat().st_size!=491400064 or digest(args.coder)!='1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32':
             parser.error("Use the exact local 0.5B Coder fixture with --txt-ui")
     if args.txt_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
         parser.error("The TXT window requires just the pinned 0.5B model")
@@ -109,7 +113,19 @@ def main():
         subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
         if args.schedule_ui:command.append("--dart-define=ORANGE_LOCAL_SCHEDULE_UI=true")
-        if args.references_only:
+        if args.studio_switch:
+            from managed_window_execution import prepare,command as run_window
+            prepare(tools['flutter'],app,environment,original['runtime_commit'])
+            command[3]='integration_test/studio_switch_test.dart'
+            observed=run_window(command,app,environment,900)
+            if not all(marker in observed for marker in (
+                'STUDIO_SWITCH original=true fresh=true isolated=true toolsDenied=true',
+                'STUDIO_TICKET replayDenied=true journalUnchanged=true',
+                'STUDIO_SOURCES firstEditBound=true draftBound=true referencesDenied=true',
+                'STUDIO_RETURN unchanged=true budgetDenied=true revoked=true stopped=true',
+                'All tests passed!')):
+                raise RuntimeError('Incomplete native switching acceptance')
+        elif args.references_only:
             from managed_window_execution import prepare,command as run_window
             prepare(tools['flutter'],app,environment,original['runtime_commit'])
             command[3]='integration_test/managed_references_test.dart'

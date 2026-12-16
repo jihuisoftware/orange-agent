@@ -338,8 +338,13 @@ pub(crate) async fn change_session(
                    "clear_pending" if meta.unconfirmed=>meta.unconfirmed=false,
                    _=>return Err(invalid())
                 }
-                ensure(c.execute("UPDATE studio_sessions_v1 SET title=?,pinned=?,archived=?,draft=?,pending=CASE WHEN ? THEN pending ELSE NULL END,updated=?,revision=? WHERE id=? AND revision=?",
-                    params![meta.title,meta.pinned,meta.archived,draft,meta.unconfirmed,runs::now()?,key(),id,revision]).map_err(storage)?)?;
+                // A draft written offline has no selected model. When connected,
+                // keep the original source even across a switch before turn one.
+                let source=if action=="draft" && !draft.is_empty() {
+                    h.model.as_ref().map(|m|m.view.model_id.as_str())
+                } else {None};
+                ensure(c.execute("UPDATE studio_sessions_v1 SET title=?,pinned=?,archived=?,draft=?,model=COALESCE(model,?),pending=CASE WHEN ? THEN pending ELSE NULL END,updated=?,revision=? WHERE id=? AND revision=?",
+                    params![meta.title,meta.pinned,meta.archived,draft,source,meta.unconfirmed,runs::now()?,key(),id,revision]).map_err(storage)?)?;
             }
             _=>return Err(invalid())
         }
@@ -354,7 +359,9 @@ pub(crate) async fn fork(
 ) -> Result<StudioSession> {
     local(handle,move|h,c|{
         let room=load(h,c,&id)?;
-        if room.head.revision!=revision || n>room.head.turn_count || n==0{return Err(changed());}
+        // Editing the first question copies no answers, but the question still
+        // belongs to the original model. Only a blank new session is unbound.
+        if room.head.revision!=revision || n>room.head.turn_count || room.head.turn_count==0 || room.model_id.is_none(){return Err(changed());}
         let title=format!("分支 · {}",room.head.title.chars().take(70).collect::<String>());
         let new=insert(c,&room.head.project_id,&title)?;
         c.execute("INSERT INTO studio_turns_v1 SELECT ?1,ordinal,question,answer FROM studio_turns_v1 WHERE session=?2 AND ordinal<=?3",params![new,id,n]).map_err(storage)?;
@@ -435,9 +442,18 @@ fn reserve(
     };
     ensure(
         c.execute(
-            "UPDATE studio_sessions_v1 SET revision=?,title=?,draft=?,pending=?,updated=?
+            "UPDATE studio_sessions_v1 SET revision=?,title=?,draft=?,pending=?,model=?,updated=?
        WHERE id=? AND revision=? AND archived=0 AND pending IS NULL",
-            params![next, title, question, request, runs::now()?, id, revision],
+            params![
+                next,
+                title,
+                question,
+                request,
+                model,
+                runs::now()?,
+                id,
+                revision
+            ],
         )
         .map_err(storage)?,
     )?;
@@ -459,9 +475,9 @@ fn finish(
     let room = read(c, id)?;
     ensure(
         c.execute(
-            "UPDATE studio_sessions_v1 SET revision=?,pending=NULL,draft='',model=?,updated=?
-       WHERE id=? AND revision=? AND pending=? AND archived=0",
-            params![key(), model, runs::now()?, id, revision, request],
+            "UPDATE studio_sessions_v1 SET revision=?,pending=NULL,draft='',updated=?
+       WHERE id=? AND revision=? AND pending=? AND archived=0 AND model=?",
+            params![key(), runs::now()?, id, revision, request, model],
         )
         .map_err(storage)?,
     )?;
@@ -492,31 +508,30 @@ pub(crate) async fn send(
     selection: StudioContext,
 ) -> Result<StudioSession> {
     let (sid, req, mid, text) = (id.clone(), request.clone(), model.clone(), question.clone());
-    let (rev, history, grant, selection) = local(handle.clone(), move |h, c| {
-        let room = load(h, c, &sid)?;
-        let grant = access(h, c, &room.head.project_id)?;
-        let connected = super::local_txt::model(h)?;
-        if connected.view.model_id != mid {
-            return Err(failure("CHAT_MODEL_CHANGED"));
-        }
-        if connected.view.display_name == "orange-local-qwen-coder-v1" {
-            return Err(failure("MODEL_CAPABILITY_UNAVAILABLE"));
-        }
-        super::resources::before_dispatch(c)?;
-        let (rev, history) = reserve(c, &sid, &revision, &req, &mid, &text, &selection)?;
-        Ok((rev, history, grant, selection))
-    })
-    .await?;
-    let answer = chat::perform_report(
+    let (answer, (rev, selection)) = chat::perform_checked(
         handle.clone(),
         request.clone(),
         model.clone(),
-        history,
         question,
-        chat::Delivery::Saved {
-            grant,
-            protocol: selection.protocol.clone(),
-            limit: selection.output_limit,
+        move |h| {
+            let mut conn = db(&h.root)?;
+            let tx = conn.transaction().map_err(storage)?;
+            let room = load(h, &tx, &sid)?;
+            let grant = access(h, &tx, &room.head.project_id)?;
+            let connected = super::local_txt::model(h)?;
+            if connected.view.model_id != mid {
+                return Err(failure("CHAT_MODEL_CHANGED"));
+            }
+            super::gateway::studio(connected, &selection.protocol)?;
+            super::resources::before_dispatch(&tx)?;
+            let (rev, history) = reserve(&tx, &sid, &revision, &req, &mid, &text, &selection)?;
+            tx.commit().map_err(storage)?;
+            let delivery = chat::Delivery::Saved {
+                grant,
+                protocol: selection.protocol.clone(),
+                limit: selection.output_limit,
+            };
+            Ok((history, delivery, (rev, selection)))
         },
     )
     .await?;
@@ -785,6 +800,8 @@ mod tests {
         let saved = read(&c, &id).expect("saved");
         assert!(saved.head.unconfirmed);
         assert_eq!(saved.draft, "first");
+        assert_eq!(saved.model_id.as_deref(), Some("m"));
+        assert!(finish(&c, &id, &pending, &req, "other", "wrong model", &usage).is_err());
         assert!(reserve(&c, &id, &pending, &key(), "m", "retry", &context(vec![])).is_err());
         assert!(finish(&c, &id, &pending, &key(), "m", "wrong", &usage).is_err());
         let done = finish(&c, &id, &pending, &req, "m", "ok", &usage).expect("matching response");

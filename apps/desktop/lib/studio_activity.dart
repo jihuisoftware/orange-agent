@@ -16,11 +16,13 @@ class StudioActivity extends StatefulWidget {
     required this.studio,
     required this.agent,
     required this.ready,
+    this.coder = false,
     required this.close,
   });
   final StudioController studio;
   final AgentController? agent;
   final bool ready;
+  final bool coder;
   final VoidCallback close;
   @override
   State<StudioActivity> createState() => _StudioActivityState();
@@ -74,7 +76,9 @@ class _StudioActivityState extends State<StudioActivity> {
           ),
           const SizedBox(height: 6),
           Text(
-            widget.ready ? '本机通用模型已连接' : '本机通用模型未就绪',
+            widget.ready
+                ? (widget.coder ? '本机代码模型已连接' : '本机通用模型已连接')
+                : '本机模型未就绪',
             style: theme.textTheme.bodySmall,
           ),
           if (c.sending)

@@ -86,14 +86,14 @@ class StudioController extends ChangeNotifier {
     BridgeError(code: 'STUDIO_INVALID') => '请核对标题或输入内容的长度。',
     BridgeError(code: 'CHAT_MODEL_CHANGED') => '本机模型与会话记录不同，请切回原模型或另开会话。',
     BridgeError(code: 'MODEL_CAPABILITY_UNAVAILABLE') =>
-      '请选择本机通用模型。代码模型仅支持 TXT 问答。',
+      '当前模型不支持这项操作。代码模型可用于纯文本会话和本机 TXT 问答。',
     BridgeError(code: 'CHAT_LIMIT') => '上下文过长，请缩短问题。',
     BridgeError(
       code: 'MODEL_NOT_CONFIGURED' ||
           'MODEL_SERVICE_UNAVAILABLE' ||
           'MODEL_NOT_INSTALLED',
     ) =>
-      '请先在模型页启动本机通用模型。',
+      '请先在模型页启动本机模型。',
     BridgeError(code: 'STUDIO_STORAGE') => '本机存储不可用，请先核对磁盘空间。',
     _ => '操作未确认，请重新打开会话核对。没有自动重发。',
   };
@@ -318,6 +318,7 @@ class StudioController extends ChangeNotifier {
     String text, {
     required bool send,
     TurnChoices? choices,
+    String? expectedModel,
   }) => _run((n) async {
     if (utf8.encode(text).length > 3000 ||
         text.contains('\u0000') ||
@@ -333,6 +334,12 @@ class StudioController extends ChangeNotifier {
     }
     final model = send ? await gateway.localModel() : null;
     if (!live(n)) return;
+    if (model != null &&
+        ((expectedModel != null && expectedModel != model.modelId) ||
+            (room?.modelId != null && room!.modelId != model.modelId))) {
+      notice = '本机模型已变化，请切回原模型或另开会话。';
+      return;
+    }
     final value =
         room ?? await createStudioSession(handle: handle, projectId: projectId);
     if (!live(n)) return;

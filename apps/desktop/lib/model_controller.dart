@@ -537,7 +537,7 @@ String describeModelFailureCode(String code) {
     'WEIGHT_REMOVAL_UNCONFIRMED' => '清理结果未完全确认，请先重新检查缓存。',
     'MODEL_PRIVATE_PATH_REQUIRED' || 'VISION_CLEANUP' => '无法确认本机目录或文件归属，已停止清理。',
     'MODEL_NOT_APPROVED' || 'MODEL_IMPORT_REQUIRED' => '请选择清单中的模型，并从本机导入对应文件。',
-    'MODEL_CAPABILITY_UNAVAILABLE' => '此模型仅支持本机 TXT 问答。',
+    'MODEL_CAPABILITY_UNAVAILABLE' => '此模型支持项目纯文本会话和本机 TXT 问答。',
     'MODEL_CONTROL_HEARTBEAT_LOST' ||
     'MODEL_CONTROL_SEND_FAILED' => '本地模型连接已中断，请核对状态后重新启动。',
     'MODEL_HOST_EXITED' || 'MODEL_BACKEND_EXITED' => '本地模型进程已退出，请核对状态后重新启动。',

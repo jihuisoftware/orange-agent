@@ -3,7 +3,7 @@ mod bundle;
 mod io;
 mod owner;
 pub(crate) mod vision;
-pub(crate) use bundle::Bundle;
+pub(crate) use bundle::{Bundle, CODER_SHA};
 pub(crate) use owner::{Client, Settings};
 
 impl Settings {

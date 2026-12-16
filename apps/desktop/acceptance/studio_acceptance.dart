@@ -83,6 +83,7 @@ void registerStudio(
         await c.compose('private draft 876', send: false);
         expect(c.notice, startsWith('草稿'));
         expect(c.room!.draft, 'private draft 876');
+        expect(c.room!.modelId, (await gateway().localModel()).modelId);
         marker.writeAsStringSync(
           jsonEncode({
             'code': code,

@@ -75,7 +75,7 @@ class ContextPicker extends StatelessWidget {
             TextButton(onPressed: onClose, child: const Text('返回对话')),
           ],
         ),
-        const Text('仅发送到本机通用模型。设置只用于这一轮，不随草稿保存。单独选中的回答可能包含更早的信息。'),
+        const Text('仅发送到当前会话的本机模型。设置只用于这一轮，不随草稿保存。单独选中的回答可能包含更早的信息。'),
         RouteControls(
           protocol: options.protocol,
           limit: options.outputLimit,

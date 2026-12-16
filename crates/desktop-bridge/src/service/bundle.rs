@@ -112,7 +112,7 @@ fn version(value: &str) -> Result<[u32; 3], BridgeError> {
 // ModelScope revision a6334d62a67c0c52fa73688c9dfd3f3d4c917e0d,
 // same SHA-256 as the publisher's Hugging Face GGUF pointer.
 const CODER_FILE: &str = "qwen2.5-coder-0.5b-instruct-q4_k_m.gguf";
-const CODER_SHA: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
+pub(crate) const CODER_SHA: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
 impl Bundle {
     // Always start from the catalog verified by Bundle::open. Paths and
     // executable identities cannot be supplied by the selector or disk state.
