@@ -61,7 +61,7 @@ def main():
     parser.add_argument("--summary-only",action="store_true",help="Run just the native real-clock summary and stopped-model history case")
     parser.add_argument("--source-commit",help="Build only the named local Git object")
     parser.add_argument("--txt-ui",action="store_true",help="Exercise two independent TXT approvals before ordered quotation")
-    parser.add_argument('--coder',type=Path,help='Optional pinned 0.5B Coder GGUF for --txt-ui')
+    parser.add_argument('--coder',type=Path,help='Pinned 0.5B Coder GGUF for --txt-ui or --studio-switch')
     parser.add_argument('--automation-ui',action='store_true',help='Validate local skills and then a real timer in isolated workspaces')
     parser.add_argument('--references-only',action='store_true',help='Validate two project sources using the actual macOS model service')
     parser.add_argument('--studio-switch',action='store_true',help='Verify isolated Studio sessions across both pinned local models')
@@ -76,7 +76,7 @@ def main():
     if args.coder:
         regular(args.coder)
         if not (args.txt_ui or args.studio_switch) or args.coder.stat().st_size!=491400064 or digest(args.coder)!='1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32':
-            parser.error("Use the exact local 0.5B Coder fixture with --txt-ui")
+            parser.error("Use the exact local 0.5B Coder fixture with --txt-ui or --studio-switch")
     if args.txt_ui and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.summary_only,args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
         parser.error("The TXT window requires just the pinned 0.5B model")
     if args.summary_only and (not args.model or digest(args.model)!="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db" or any((args.checkpoint_ui,args.schedule_ui,args.skills_only,args.ui_search_only,args.ui_memory_only,args.download_only,args.live_download))):
@@ -203,7 +203,9 @@ def main():
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
             subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)
-    if args.references_only:
+    if args.studio_switch:
+        print("PASS native Studio switching between general and Coder 0.5B, scoped history, approval and revocation")
+    elif args.references_only:
         print("PASS private managed 0.5B reference integration and stale input refusal")
     elif args.automation_ui:
         print("PASS native skills, selected sources, one scheduled model call, history and withdrawal")
