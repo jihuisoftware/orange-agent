@@ -212,7 +212,7 @@ pub async fn review_virtual_project(
     scope: HostWorkspaceRef,
     paths: Vec<String>,
 ) -> Result<VirtualProject, BridgeError> {
-    node::project::review(handle, peer, scope, paths, None, false).await
+    node::project::review(handle, peer, scope, paths, None, false, None).await
 }
 /// Explicitly select a pinned Linux Rust test VM. The first path is the crate root.
 pub async fn review_rust_project(
@@ -222,7 +222,7 @@ pub async fn review_rust_project(
     paths: Vec<String>,
     delay_seconds: u32,
 ) -> Result<VirtualProject, BridgeError> {
-    node::project::review(handle, peer, scope, paths, Some(delay_seconds), false).await
+    node::project::review(handle, peer, scope, paths, Some(delay_seconds), false, None).await
 }
 /// Snapshot supported files under a live grant. Does not contact the node.
 pub async fn review_cargo_project(
@@ -231,7 +231,43 @@ pub async fn review_cargo_project(
     scope: HostWorkspaceRef,
     delay_seconds: u32,
 ) -> Result<VirtualProject, BridgeError> {
-    node::project::review(handle, peer, scope, Vec::new(), Some(delay_seconds), true).await
+    node::project::review(
+        handle,
+        peer,
+        scope,
+        Vec::new(),
+        Some(delay_seconds),
+        true,
+        None,
+    )
+    .await
+}
+/// Preview a goal's already published Cargo inputs. No remote contact yet.
+pub async fn review_goal_cargo(
+    handle: String,
+    scope: HostWorkspaceRef,
+    peer: String,
+    goal_revision: String,
+    delay_seconds: u32,
+) -> Result<VirtualProject, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        node::project::review(
+            handle,
+            peer,
+            scope,
+            Vec::new(),
+            Some(delay_seconds),
+            true,
+            Some(goal_revision),
+        )
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, peer, goal_revision, delay_seconds);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
 }
 pub async fn discard_virtual_review(handle: String, id: String) -> Result<(), BridgeError> {
     node::project::discard(handle, id).await

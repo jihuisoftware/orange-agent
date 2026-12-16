@@ -1,0 +1,415 @@
+// Four independent native clients, a real 0.5B helper and a private KVM node.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/project_report_panel.dart';
+import 'package:orange_desktop/src/rust/api/checks.dart';
+import 'package:orange_desktop/src/rust/api/host.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final env = Platform.environment,
+      base = Platform.environment['ORANGE_RUN_ROOT']!;
+  final stage = env['ORANGE_RUN_STAGE']!,
+      expected = env['ORANGE_TEST_VERDICT']!;
+  final root = '$base/domain';
+  final record = File('$base/goal-ticket');
+  late String handle, secret;
+  late WorkspaceView w;
+  late HostWorkspaceRef scope;
+  late Process helper;
+  late OwnedDevice device;
+  late ProjectDeskView desk;
+  Future<ProjectReportView> action(
+    String op, {
+    String? revision,
+    String reviewed = '',
+    String? edit,
+    String? add,
+  }) => runProjectDesk(
+    handle: handle,
+    request: ProjectDeskRequest(
+      scope: scope,
+      session: desk.id,
+      operation: op,
+      goal: '',
+      declarations: '',
+      goalRevision: revision,
+      reviewed: reviewed,
+      editingToken: edit,
+      creationToken: add,
+    ),
+  );
+  Future<ProjectGoalView?> manage(
+    String op, {
+    String revision = '',
+    String checked = '',
+  }) => projectGoal(
+    handle: handle,
+    command: ProjectGoalCommand(
+      scope: scope,
+      session: desk.id,
+      action: op,
+      revision: revision,
+      checked: checked,
+      budget: 6,
+      objective: op == 'create'
+          ? 'normalize must trim surrounding whitespace and lowercase the input. word_count counts words with split_whitespace().'
+          : '',
+      declarations: op == 'create'
+          ? 'src/labels.rs | pub fn normalize(s: &str) -> String;'
+          : '',
+    ),
+  );
+  Future<ProjectGoalView> goal() async => (await manage('load'))!;
+  Future<void> denied(Future<Object?> call, [String? code]) => expectLater(
+    call,
+    throwsA(
+      code == null
+          ? isA<BridgeError>()
+          : isA<BridgeError>().having((e) => e.code, 'code', code),
+    ),
+  );
+  Future<ProjectReportView> write(
+    String op,
+    String revision,
+    String fingerprint,
+  ) async {
+    final edit = await authorizeEditingAccess(
+      handle: handle,
+      workspaceId: w.workspaceId,
+      requestId: 'edit-$stage',
+      selectedDirectory: root,
+    );
+    final create = await authorizeCreationAccess(
+      handle: handle,
+      workspaceId: w.workspaceId,
+      requestId: 'add-$stage',
+      selectedDirectory: root,
+    );
+    return action(
+      op,
+      revision: revision,
+      reviewed: fingerprint,
+      edit: edit.sessionToken,
+      add: create.sessionToken,
+    );
+  }
+
+  Future<List<VirtualProject>> history() =>
+      listVirtualProjects(handle: handle, peer: device.peer);
+  Future<VirtualProject> read(String id) =>
+      readVirtualProject(handle: handle, id: id, scope: scope);
+  Future<VirtualProject> execute(VirtualProject r) => executeVirtualProject(
+    handle: handle,
+    id: r.id,
+    scope: scope,
+    approval: r.approval!,
+  );
+  Future<void> drift(Future<Object?> Function() invoke) async {
+    final file = File('$root/tests/behavior.rs'),
+        old = fileBytes('$root/tests/behavior.rs');
+    file.writeAsBytesSync([...old, 10]);
+    try {
+      await denied(invoke());
+    } finally {
+      file.writeAsBytesSync(old);
+    }
+  }
+
+  setUpAll(() async {
+    expect(base, matches(RegExp(r'^/private/tmp/oa-vm-ui-[a-zA-Z0-9_-]+$')));
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(env['ORANGE_RUN_BRIDGE']!),
+    );
+    handle = (await initializeHost(applicationDataDirectory: '$base/client'))
+        .handle;
+    if (stage == 'create') {
+      final r = await reviewOwnedPair(
+        handle: handle,
+        offerJson: File('$base/pair.json').readAsStringSync(),
+      );
+      expect(r.device, env['ORANGE_RUN_DEVICE']);
+      expect(r.endpoint, env['ORANGE_RUN_ENDPOINT']);
+      await confirmOwnedAction(
+        handle: handle,
+        reviewId: r.reviewId,
+        digest: r.digest,
+      );
+    }
+    if (stage != 'prepare') {
+      device = (await listOwnedDevices(handle: handle)).single;
+      expect(device.device, env['ORANGE_RUN_DEVICE']);
+    }
+    w = await authorizeWorkspace(
+      handle: handle,
+      requestId: 'workspace-$stage',
+      selectedDirectory: root,
+    );
+    scope = HostWorkspaceRef(
+      workspaceId: w.workspaceId,
+      permissionVersion: w.permissionVersion,
+      sessionToken: w.sessionToken!,
+    );
+    helper = await Process.start(
+      env['ORANGE_GOAL_RUNNER']!,
+      ['desk', root],
+      workingDirectory: base,
+      environment: {
+        'HOME': '$base/companion',
+        'ORANGE_CODER_GGUF': stage == 'prepare'
+            ? env['ORANGE_CODER_GGUF']!
+            : '$base/missing',
+      },
+    );
+    final key = Completer<String>();
+    helper.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((row) {
+          if (row.startsWith('OA1-') && !key.isCompleted) {
+            key.complete(row);
+          }
+        });
+    helper.stderr.listen((_) {});
+    await helper.stdin.close();
+    secret = await key.future.timeout(const Duration(seconds: 12));
+    if (stage != 'create') {
+      desk = await pairProjectDesk(handle: handle, scope: scope, code: secret);
+    }
+  });
+  tearDownAll(() async {
+    await closeHost(handle: handle);
+    RustLib.dispose();
+    try {
+      await helper.exitCode.timeout(const Duration(seconds: 4));
+    } on TimeoutException {
+      helper.kill();
+      await helper.exitCode;
+      fail('helper did not stop');
+    }
+  });
+  if (stage == 'prepare') {
+    test('verify locally with no paired device', () async {
+      final baseline = await action('check');
+      final g = (await manage('create', checked: baseline.fingerprint))!;
+      final candidate = await action('generate', revision: g.revision);
+      expect(candidate.phase, 'proposed');
+      expect(candidate.coding!.created.single.path, 'src/labels.rs');
+      final sent = await write(
+        'apply',
+        (await goal()).revision,
+        candidate.fingerprint,
+      );
+      expect(sent.phase, 'applied');
+      final tested = await action('verify', revision: (await goal()).revision);
+      final current = await goal();
+      expect(current.stage, 'verified');
+      expect(current.remote, isNull);
+      expect(current.verifiedPassed, expected == 'passed' ? 3 : 4);
+      expect(tested.passed, current.verifiedPassed);
+      record.writeAsStringSync(
+        jsonEncode({
+          'revision': current.revision,
+          'used': current.used,
+          'suite': current.suite,
+        }),
+      );
+      debugPrint('GOAL_LOCAL verified=${current.verifiedPassed} remote=false');
+    }, timeout: const Timeout(Duration(minutes: 4)));
+  } else if (stage == 'create') {
+    testWidgets('select goal and approve upload in the workbench', (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(940, 850);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      Finder key(String v) => find.byKey(ValueKey(v));
+      Future<void> wait(Finder f) async {
+        final end = DateTime.now().add(const Duration(seconds: 18));
+        while (f.evaluate().isEmpty) {
+          if (DateTime.now().isAfter(end)) {
+            fail('missing $f');
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await t.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      Future<void> tap(Finder f) async {
+        await wait(f);
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f);
+        await t.pump();
+      }
+
+      final saved = jsonDecode(record.readAsStringSync());
+      await t.runAsync(() async {
+        Future<VirtualProject> preview(String rev) => reviewGoalCargo(
+          handle: handle,
+          scope: scope,
+          peer: device.peer,
+          goalRevision: rev,
+          delaySeconds: 30,
+        );
+        await denied(preview('wrong'));
+        final stale = await preview(saved['revision']);
+        await drift(
+          () => transferVirtualProject(
+            handle: handle,
+            id: stale.id,
+            approval: stale.approval!,
+          ),
+        );
+        expect(await history(), isEmpty);
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ProjectReportPanel(
+                gateway: ChatGateway(handle),
+                workspaces: [w],
+                initialWorkspace: w,
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.enterText(key('desk-key'), secret);
+      await tap(key('desk-pair'));
+      await tap(key('plan-remote'));
+      await tap(key('plan-device-${device.peer}'));
+      await tap(find.text('批准后立即排队'));
+      await tap(find.text('预览生成 30 秒后').last);
+      await tap(find.text('核对清单并预览'));
+      await wait(find.text('仅批准上传副本'));
+      expect(find.textContaining('src/labels.rs ·'), findsOneWidget);
+      expect(find.textContaining('.env'), findsNothing);
+      expect(find.textContaining(env['ORANGE_RUST_PIN']!), findsOneWidget);
+      expect(find.text('批准运行 Cargo 测试'), findsNothing);
+      await tap(find.text('仅批准上传副本'));
+      await wait(find.text('批准运行 Cargo 测试'));
+      final row = (await t.runAsync(history))!.single;
+      expect(row.state, 'ready');
+      expect(row.files, isEmpty);
+      expect(row.testLog, isNull);
+      saved['id'] = row.id;
+      saved['proof'] = row.fingerprint;
+      record.writeAsStringSync(jsonEncode(saved));
+      await tap(find.byTooltip('关闭隔离工作区'));
+      await wait(find.textContaining('上传完成，仍需批准执行'));
+      expect(key('plan-accept'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      debugPrint('GOAL_UPLOAD separate=true immutable=true historyHidden=true');
+    }, timeout: const Timeout(Duration(seconds: 65)));
+  } else {
+    test('resume original task $stage', () async {
+      final saved = jsonDecode(record.readAsStringSync());
+      final id = saved['id'] as String;
+      final current = await goal();
+      expect(current.remote!.id, id);
+      expect(current.remote!.fingerprint, saved['proof']);
+      expect(current.used, saved['used']);
+      expect(current.suite, saved['suite']);
+      expect((await history()).single.id, id);
+      await denied(
+        reviewGoalCargo(
+          handle: handle,
+          scope: scope,
+          peer: device.peer,
+          goalRevision: current.revision,
+          delaySeconds: 0,
+        ),
+      );
+      await action('review', revision: current.revision);
+      var fresh = await goal();
+      await denied(
+        manage('accept', revision: fresh.revision),
+        'PROJECT_GOAL_REMOTE_REQUIRED',
+      );
+      if (stage == 'execute') {
+        expect(current.remote!.state, 'ready');
+        final ready = await read(id);
+        await drift(() => execute(ready));
+        final queued = await execute(ready);
+        expect(queued.state, 'queued');
+        await denied(execute(ready));
+        expect((await history()).single.id, id);
+        debugPrint(
+          'GOAL_EXECUTE staleDenied=true duplicateDenied=true localCannotAccept=true',
+        );
+      } else {
+        expect(stage, 'collect');
+        await drift(() => read(id));
+        final result = await read(id);
+        expect(result.state, 'completed');
+        expect(result.resultSha256, env['ORANGE_EXPECTED_REPORT']);
+        expect(
+          result.testVerdict,
+          expected == 'test_failed' ? 'test_failed' : 'passed',
+        );
+        fresh = await goal();
+        final status = expected == 'passed'
+            ? 'matched'
+            : expected == 'mismatch'
+            ? 'mismatch'
+            : 'failed';
+        if (fresh.remote!.verdict != status) {
+          debugPrint(
+            result.testLog
+                ?.split('\n')
+                .where((v) => v.contains('Running ') || v.startsWith('test '))
+                .join('\n'),
+          );
+        }
+        expect(fresh.remote!.verdict, status);
+        expect(fresh.remote!.resultSha256, result.resultSha256);
+        expect((await read(id)).resultSha256, result.resultSha256);
+        if (expected == 'passed') {
+          fresh = (await manage('accept', revision: fresh.revision))!;
+          expect(fresh.stage, 'accepted');
+        } else {
+          await denied(
+            manage('accept', revision: fresh.revision),
+            'PROJECT_GOAL_REMOTE_REQUIRED',
+          );
+        }
+        await deleteVirtualProject(handle: handle, id: id, peer: device.peer);
+        expect(await history(), isEmpty);
+        expect((await goal()).remote!.verdict, isNull);
+        await denied(read(id));
+        await revokeOwnedDevice(handle: handle, peer: device.peer);
+        expect((await goal()).remote!.device, isEmpty);
+        final rest = await action('review', revision: fresh.revision);
+        final undo = await write(
+          'rollback',
+          (await goal()).revision,
+          rest.fingerprint,
+        );
+        expect(undo.phase, 'reverted');
+        await revokeWorkspace(
+          handle: handle,
+          workspaceId: w.workspaceId,
+          expectedVersion: w.permissionVersion,
+        );
+        await denied(goal());
+        debugPrint(
+          'GOAL_COLLECT verdict=$status bound=true purged=true revoked=true',
+        );
+      }
+    }, timeout: const Timeout(Duration(seconds: 65)));
+  }
+}
+
+List<int> fileBytes(String path) => File(path).readAsBytesSync();

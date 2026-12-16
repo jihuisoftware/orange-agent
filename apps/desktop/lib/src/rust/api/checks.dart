@@ -194,6 +194,49 @@ class CreatedModule {
           sha256 == other.sha256;
 }
 
+class GoalRemoteView {
+  final String id;
+  final String peer;
+  final String device;
+  final String state;
+  final String fingerprint;
+  final String? verdict;
+  final String? resultSha256;
+
+  const GoalRemoteView({
+    required this.id,
+    required this.peer,
+    required this.device,
+    required this.state,
+    required this.fingerprint,
+    this.verdict,
+    this.resultSha256,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      peer.hashCode ^
+      device.hashCode ^
+      state.hashCode ^
+      fingerprint.hashCode ^
+      verdict.hashCode ^
+      resultSha256.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GoalRemoteView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          peer == other.peer &&
+          device == other.device &&
+          state == other.state &&
+          fingerprint == other.fingerprint &&
+          verdict == other.verdict &&
+          resultSha256 == other.resultSha256;
+}
+
 class ProjectCodingView {
   final List<CreatedModule> created;
   final String goal;
@@ -354,6 +397,7 @@ class ProjectGoalCommand {
 }
 
 class ProjectGoalView {
+  final GoalRemoteView? remote;
   final String revision;
   final String objective;
   final String declarations;
@@ -369,6 +413,7 @@ class ProjectGoalView {
   final String? suite;
 
   const ProjectGoalView({
+    this.remote,
     required this.revision,
     required this.objective,
     required this.declarations,
@@ -386,6 +431,7 @@ class ProjectGoalView {
 
   @override
   int get hashCode =>
+      remote.hashCode ^
       revision.hashCode ^
       objective.hashCode ^
       declarations.hashCode ^
@@ -405,6 +451,7 @@ class ProjectGoalView {
       identical(this, other) ||
       other is ProjectGoalView &&
           runtimeType == other.runtimeType &&
+          remote == other.remote &&
           revision == other.revision &&
           objective == other.objective &&
           declarations == other.declarations &&

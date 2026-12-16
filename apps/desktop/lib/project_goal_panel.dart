@@ -4,6 +4,7 @@ part of 'project_report_panel.dart';
 class _ProjectGoalPlan extends StatelessWidget {
   const _ProjectGoalPlan({
     required this.plan,
+    required this.onRemote,
     required this.coder,
     required this.hasReport,
     required this.control,
@@ -12,6 +13,7 @@ class _ProjectGoalPlan extends StatelessWidget {
     required this.toggleDelete,
   });
   final ProjectGoalView plan;
+  final VoidCallback? onRemote;
   final bool coder, hasReport, deleting;
   final ValueChanged<String> control, step;
   final VoidCallback toggleDelete;
@@ -50,6 +52,29 @@ class _ProjectGoalPlan extends StatelessWidget {
         !g.paused &&
         (g.pending == null || g.pending == 'verify') &&
         const {'verify', 'failed', 'verified'}.contains(g.stage);
+    final remote = g.remote;
+    final bound =
+        remote != null &&
+        !const {'unavailable', 'expired', 'deleted'}.contains(remote.state);
+    final remoteStatus = switch (remote?.state) {
+      'ready' => '上传完成，仍需批准执行',
+      'uploading' => '等待核对上传进度',
+      'unconfirmed' => '执行未确认，只查询原任务',
+      'queued' => '已排队',
+      'running' => '执行中',
+      'failed' => '运行失败',
+      'unknown' => '执行结果未知，不会自动重试',
+      'deleting' => '删除未确认',
+      'deleted' => '副本已删除',
+      'expired' => '结果已过期',
+      'unavailable' => '原设备已不可用',
+      'completed' => switch (remote?.verdict) {
+        'matched' => '通过，测试名称和数量均一致',
+        'mismatch' => '测试清单与本机不一致，无法验收',
+        _ => '未通过，无法验收',
+      },
+      _ => '未选择',
+    };
     final theme = Theme.of(context);
     Widget action(String text, String op, {bool task = false}) =>
         OutlinedButton(
@@ -84,6 +109,24 @@ class _ProjectGoalPlan extends StatelessWidget {
             ),
             if (g.verifiedPassed > 0 && g.stage != 'reverted')
               Text('独立复测通过 ${g.verifiedPassed} 项，测试清单一致。'),
+            if (remote != null && g.stage != 'reverted') ...[
+              Text(
+                'Linux 复测 · $remoteStatus',
+                key: const ValueKey('plan-remote-status'),
+              ),
+              if (remote.id.isNotEmpty) SelectableText('任务 ${remote.id}'),
+              if (remote.verdict == 'matched' &&
+                  !hasReport &&
+                  g.stage == 'verified')
+                const Text('请先核对已保存的修改，再确认验收。'),
+              if (remote.state == 'deleted' ||
+                  remote.state == 'expired' ||
+                  remote.state == 'unavailable')
+                if (g.stage == 'verified')
+                  const Text('远程依据已失效，须重新选择设备并复测后才能验收。'),
+              if (remote.resultSha256 != null)
+                SelectableText('报告摘要 ${remote.resultSha256}'),
+            ],
             if (g.pending != null)
               const Text('已停止自动推进。先核对上次操作，写入中断请用工具操作 3 检查。不会自动重试。'),
             if (!coder && g.stage == 'ready')
@@ -100,7 +143,7 @@ class _ProjectGoalPlan extends StatelessWidget {
             ),
             if (deleting) ...[
               const Text(
-                '仅删除桌面目标记录。源码不会回滚，工具中的私有恢复记录仍会保留。删除后需用独立工具核对、回滚或清理该记录。',
+                '仅删除桌面目标记录。已上传的副本需在设备中另行删除。源码不会回滚，工具中的私有恢复记录仍会保留。删除后需用独立工具核对、回滚或清理该记录。',
               ),
               Wrap(
                 spacing: 8,
@@ -119,6 +162,17 @@ class _ProjectGoalPlan extends StatelessWidget {
                 children: [
                   if (!g.paused &&
                       g.pending == null &&
+                      onRemote != null &&
+                      (g.stage == 'verified' ||
+                          (g.stage == 'accepted' && bound)))
+                    OutlinedButton.icon(
+                      key: const ValueKey('plan-remote'),
+                      onPressed: onRemote,
+                      icon: const Icon(Icons.dns_outlined),
+                      label: Text(bound ? '核对 Linux 复测' : '选择 Linux 复测'),
+                    ),
+                  if (!g.paused &&
+                      g.pending == null &&
                       g.stage == 'ready' &&
                       coder)
                     action('推进到待批准', 'generate', task: true),
@@ -127,6 +181,7 @@ class _ProjectGoalPlan extends StatelessWidget {
                   if (!g.paused &&
                       g.pending == null &&
                       g.stage == 'verified' &&
+                      (remote == null || remote.verdict == 'matched') &&
                       hasReport)
                     action('确认验收目标', 'accept'),
                   if (g.paused)

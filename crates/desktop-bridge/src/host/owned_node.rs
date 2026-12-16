@@ -7,7 +7,7 @@ pub(crate) mod project;
 mod run_wire;
 pub(crate) mod schedule;
 mod wire;
-mod workspace_wire;
+pub(crate) mod workspace_wire;
 use super::project_schema::cargo_layout;
 use super::{Host, failure, personal_jobs, runs::now};
 use crate::api::{
@@ -69,6 +69,8 @@ fn db(host: &Host) -> Result<Connection> {
             completed INTEGER NOT NULL,total INTEGER NOT NULL,deadline INTEGER NOT NULL,
             next_at INTEGER,expires INTEGER,revision INTEGER NOT NULL DEFAULT 0);
         CREATE INDEX IF NOT EXISTS owned_run_peer ON owned_runs(peer);
+        CREATE TABLE IF NOT EXISTS virtual_goal_links(
+            id TEXT PRIMARY KEY,goal TEXT NOT NULL,verdict TEXT,sha TEXT,expires INTEGER) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS virtual_projects(
             id TEXT PRIMARY KEY,peer TEXT NOT NULL,workspace TEXT NOT NULL,permission TEXT NOT NULL,
             proof TEXT NOT NULL,manifest TEXT,state TEXT NOT NULL,parts INTEGER NOT NULL DEFAULT 0,
@@ -408,6 +410,7 @@ async fn clear_access(handle: &str, peer: String) -> Result<()> {
             .map_err(storage)?;
         tx.execute("DELETE FROM owned_pool_jobs WHERE peer=?", [&peer])
             .map_err(storage)?;
+        tx.execute("DELETE FROM virtual_goal_links WHERE id IN (SELECT id FROM virtual_projects WHERE peer=?)",[&peer]).map_err(storage)?;
         tx.execute("DELETE FROM virtual_projects WHERE peer=?", [&peer])
             .map_err(storage)?;
         tx.execute("DELETE FROM owned_runs WHERE peer=?", [&peer])

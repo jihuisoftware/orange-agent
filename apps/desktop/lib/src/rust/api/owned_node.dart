@@ -221,6 +221,21 @@ Future<VirtualProject> reviewCargoProject({
   delaySeconds: delaySeconds,
 );
 
+/// Preview a goal's already published Cargo inputs. No remote contact yet.
+Future<VirtualProject> reviewGoalCargo({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String peer,
+  required String goalRevision,
+  required int delaySeconds,
+}) => RustLib.instance.api.crateApiOwnedNodeReviewGoalCargo(
+  handle: handle,
+  scope: scope,
+  peer: peer,
+  goalRevision: goalRevision,
+  delaySeconds: delaySeconds,
+);
+
 Future<void> discardVirtualReview({
   required String handle,
   required String id,

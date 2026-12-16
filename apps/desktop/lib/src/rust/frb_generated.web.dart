@@ -124,6 +124,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest dco_decode_box_autoadd_fork_run_request(dynamic raw);
 
   @protected
+  GoalRemoteView dco_decode_box_autoadd_goal_remote_view(dynamic raw);
+
+  @protected
   HostWorkspaceRef dco_decode_box_autoadd_host_workspace_ref(dynamic raw);
 
   @protected
@@ -388,6 +391,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalCheckpoint dco_decode_goal_checkpoint(dynamic raw);
+
+  @protected
+  GoalRemoteView dco_decode_goal_remote_view(dynamic raw);
 
   @protected
   GoalSummary dco_decode_goal_summary(dynamic raw);
@@ -775,6 +781,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExportOutcomeView? dco_decode_opt_box_autoadd_export_outcome_view(
     dynamic raw,
   );
+
+  @protected
+  GoalRemoteView? dco_decode_opt_box_autoadd_goal_remote_view(dynamic raw);
 
   @protected
   HostWorkspaceRef? dco_decode_opt_box_autoadd_host_workspace_ref(dynamic raw);
@@ -1261,6 +1270,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  GoalRemoteView sse_decode_box_autoadd_goal_remote_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   HostWorkspaceRef sse_decode_box_autoadd_host_workspace_ref(
     SseDeserializer deserializer,
   );
@@ -1595,6 +1609,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   GoalCheckpoint sse_decode_goal_checkpoint(SseDeserializer deserializer);
+
+  @protected
+  GoalRemoteView sse_decode_goal_remote_view(SseDeserializer deserializer);
 
   @protected
   GoalSummary sse_decode_goal_summary(SseDeserializer deserializer);
@@ -2094,6 +2111,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExportOutcomeView? sse_decode_opt_box_autoadd_export_outcome_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  GoalRemoteView? sse_decode_opt_box_autoadd_goal_remote_view(
     SseDeserializer deserializer,
   );
 
@@ -2688,6 +2710,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_goal_remote_view(
+    GoalRemoteView self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_host_workspace_ref(
     HostWorkspaceRef self,
     SseSerializer serializer,
@@ -3134,6 +3162,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_goal_checkpoint(
     GoalCheckpoint self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_goal_remote_view(
+    GoalRemoteView self,
     SseSerializer serializer,
   );
 
@@ -3803,6 +3837,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_export_outcome_view(
     ExportOutcomeView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_goal_remote_view(
+    GoalRemoteView? self,
     SseSerializer serializer,
   );
 

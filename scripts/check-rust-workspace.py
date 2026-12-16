@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -65,12 +66,40 @@ def cargo_example(args,root,env,tools):
 
 def run(args,root,config):
     env,tools=tool_environment()
+    assert args.goal or args.case!="mismatch"
     assert re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.@-]+',args.host)
     assert re.fullmatch(r'/var/tmp/oa-project\.[A-Za-z0-9]+/kit',args.remote)
     assert args.socket.is_socket() and args.socket.stat().st_uid==os.getuid()
     assert hashlib.sha256(args.package.read_bytes()).hexdigest()==config['producer_archive_sha256']
     restore=None
-    if args.cargo:
+    if args.goal:
+        assert args.cargo and args.case in ('passed','mismatch','test_failed')
+        project=root/'domain'
+        shutil.copytree(ROOT/'examples/project-create/rust',project)
+        if args.case!='passed':
+            # Keep the total unchanged. A different test name or a Linux-only
+            # failure must both prevent accepting the explicitly remote goal.
+            linux_name='other_case' if args.case=='mismatch' else 'same_case'
+            result='true' if args.case=='mismatch' else 'false'
+            (project/'tests/platform.rs').write_text(
+              '#[cfg(not(target_os="linux"))] #[test] fn same_case(){assert!(true);}\n'
+              f'#[cfg(target_os="linux")] #[test] fn {linux_name}(){{{{assert!({result});}}}}\n')
+        (project/'.env').write_text('excluded file')
+        def snapshot():return {p.relative_to(project):hashlib.sha256(p.read_bytes()).hexdigest() for p in project.rglob('*') if p.is_file()}
+        before=snapshot()
+        (root/'companion').mkdir()
+        pin=config['cargo_vm_sha256']
+        model=args.runtime.resolve(strict=True)
+        env.update(ORANGE_RUN_ROOT=str(root),ORANGE_RUN_BRIDGE=str(args.bridge.resolve(strict=True)),
+             ORANGE_RUST_PIN=pin,ORANGE_TEST_VERDICT=args.case,ORANGE_GOAL_RUNNER=str(args.runner.resolve(strict=True)),
+             ORANGE_CARGO=str(tools['cargo'].resolve()),ORANGE_LLAMA_SERVER=str(model/'build/bin/llama-server'),
+             ORANGE_CODER_GGUF=str(model/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
+        env.pop('ORANGE_EXPORT_REPORT',None)
+        env.pop('ORANGE_CRATE_DIR',None)
+        subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded',
+                        'acceptance/goal_cargo_test.dart'],cwd=APP,env=dict(env,ORANGE_RUN_STAGE='prepare'),check=True,timeout=460)
+        assert (project/'src/labels.rs').is_file()
+    elif args.cargo:
         restore=cargo_example(args,root,env,tools)
         pin=config['cargo_vm_sha256']
     else:
@@ -122,7 +151,7 @@ def run(args,root,config):
         def client(stage):
             with link():
                 subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
-                                '--reporter','expanded','acceptance/rust_workspace_test.dart'],
+                                '--reporter','expanded','acceptance/goal_cargo_test.dart' if args.goal else 'acceptance/rust_workspace_test.dart'],
                                cwd=APP,env=dict(env,ORANGE_RUN_STAGE=stage),timeout=90,check=True)
         client('create')
         (root/'pair.json').unlink()
@@ -135,8 +164,11 @@ def run(args,root,config):
         send('verify')
         assert reply(15)=='purged'
         assert process.wait(30)==0
+        if args.goal:
+            assert before==snapshot()
+            print('GOAL_CARGO restored=true independentProcesses=4',flush=True)
         if restore:restore()
-        print('KVM_UI',json.dumps(dict(verdict=args.case,flutter_processes=3,profile=pin,report=answer['sha'],
+        print('KVM_UI',json.dumps(dict(verdict=args.case,flutter_processes=4 if args.goal else 3,profile=pin,report=answer['sha'],
               disconnected_during_run=True,ssh_management=True,deleted=True,revoked=True)),flush=True)
     finally:
         process.stdin.close()
@@ -147,8 +179,9 @@ if __name__=='__main__':
     if not __debug__:raise RuntimeError('assertions required')
     os.umask(0o077)
     parser=argparse.ArgumentParser()
-    parser.add_argument('--case',choices=['passed','compile_error','test_failed','incomplete'],required=True)
+    parser.add_argument('--case',choices=['passed','mismatch','compile_error','test_failed','incomplete'],required=True)
     parser.add_argument('--cargo',action='store_true')
+    parser.add_argument('--goal',action='store_true')
     parser.add_argument('--runtime',type=Path)
     parser.add_argument('--runner',type=Path)
     parser.add_argument('--host',required=True)

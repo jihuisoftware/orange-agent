@@ -7,6 +7,8 @@ import 'chat_gateway.dart';
 import 'personal_navigation.dart';
 import 'src/rust/api/checks.dart';
 import 'src/rust/api/host.dart';
+import 'src/rust/api/owned_node.dart' as node;
+import 'virtual_project_dialog.dart';
 
 part 'project_desk.dart';
 part 'project_goal_panel.dart';

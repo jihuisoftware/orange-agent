@@ -16,6 +16,8 @@ use crate::api::{
     host::HostWorkspaceRef,
     owned_node::{VirtualInput, VirtualProject},
 };
+#[cfg(target_os = "macos")]
+use crate::host::project_desk::goals::remote;
 use orange_agent_runtime::workspace::{WorkspaceGrant, WorkspaceRequest, WorkspaceResult};
 use orange_protocol::tools::{ReadFileArgs, SearchFilesArgs};
 use reqwest::Method;
@@ -31,6 +33,7 @@ pub(crate) struct Pending {
     w: Workspace,
     scope: HostWorkspaceRef,
     issued: Instant,
+    goal_revision: Option<String>,
 }
 pub(crate) enum Action {
     Resume,
@@ -240,7 +243,11 @@ pub(crate) async fn review(
     paths: Vec<String>,
     rust_delay: Option<u32>,
     cargo: bool,
+    goal_revision: Option<String>,
 ) -> Result<VirtualProject> {
+    if goal_revision.is_some() && (!cargo || !cfg!(target_os = "macos")) {
+        return Err(invalid());
+    }
     if cargo {
         if !paths.is_empty() || rust_delay.is_none_or(|delay| delay > 82800) {
             return Err(invalid());
@@ -323,6 +330,10 @@ pub(crate) async fn review(
         if !w.valid() {
             return Err(invalid());
         }
+        #[cfg(target_os = "macos")]
+        if let Some(rev) = &goal_revision {
+            remote::preview(&db(h)?, &scope, &g, &w, rev)?
+        }
         let view = VirtualProject {
             id: w.id.clone(),
             peer: w.peer.clone(),
@@ -348,6 +359,7 @@ pub(crate) async fn review(
             w,
             scope,
             issued: Instant::now(),
+            goal_revision,
         });
         Ok(view)
     })
@@ -385,26 +397,35 @@ pub(crate) async fn begin(handle: String, id: String, approval: String) -> Resul
     .await?;
     check(&g, &pending.w).await?;
     let (w, s) = (pending.w.clone(), pending.scope.clone());
+    let revision = pending.goal_revision;
     let a = local(&handle, move |h| {
         grant(h, &s)?;
         let a = ready(h, &w.peer)?;
         if a.view.device != w.device || w.approve_by <= now()? || g.is_revoked() {
             return Err(changed());
         }
-        db(h)?
-            .execute(
-                "INSERT INTO virtual_projects(id,peer,workspace,permission,proof,manifest,state)
+        let mut conn = db(h)?;
+        let tx = conn.transaction().map_err(storage)?;
+        if let Some(_rev) = revision {
+            #[cfg(target_os = "macos")]
+            remote::bind(&tx, &s, &g, &w, &_rev)?;
+            #[cfg(not(target_os = "macos"))]
+            return Err(invalid());
+        }
+        tx.execute(
+            "INSERT INTO virtual_projects(id,peer,workspace,permission,proof,manifest,state)
            VALUES(?,?,?,?,?,?,'uploading')",
-                params![
-                    w.id,
-                    w.peer,
-                    s.workspace_id,
-                    s.permission_version,
-                    w.fingerprint(),
-                    serde_json::to_string(&w).map_err(storage)?
-                ],
-            )
-            .map_err(storage)?;
+            params![
+                w.id,
+                w.peer,
+                s.workspace_id,
+                s.permission_version,
+                w.fingerprint(),
+                serde_json::to_string(&w).map_err(storage)?
+            ],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)?;
         Ok(a)
     })
     .await?;
@@ -418,7 +439,12 @@ pub(crate) async fn begin(handle: String, id: String, approval: String) -> Resul
         Err(error) if matches!(error.code.as_str(), "OWNED_DENIED" | "OWNED_NOT_FOUND") => {
             // A definitive refusal precedes any file transfer. Keep ambiguous requests recoverable.
             local(&handle,move|h|{
-                db(h)?.execute("DELETE FROM virtual_projects WHERE id=? AND revision=0 AND parts=0 AND state='uploading'",[id]).map_err(storage)?;
+                let mut conn=db(h)?;
+                let tx=conn.transaction().map_err(storage)?;
+                if tx.execute("DELETE FROM virtual_projects WHERE id=? AND revision=0 AND parts=0 AND state='uploading'",[&id]).map_err(storage)?==1{
+                    tx.execute("DELETE FROM virtual_goal_links WHERE id=?",[id]).map_err(storage)?;
+                }
+                tx.commit().map_err(storage)?;
                 Ok(())
             }).await?;
             return Err(error);
@@ -509,7 +535,11 @@ pub(crate) async fn act(
                 return Err(changed());
             }
             let s = s.ok_or_else(changed)?;
-            Some((entry.plan(&s, &a)?, grant(h, &s)?))
+            let w = entry.plan(&s, &a)?;
+            let g = grant(h, &s)?;
+            #[cfg(target_os = "macos")]
+            remote::guard(&db, &s, &g, &w)?;
+            Some((w, g))
         };
         if commit && entry.state != "ready" {
             return Err(changed());
@@ -538,9 +568,13 @@ pub(crate) async fn act(
                 scope.clone().ok_or_else(changed)?,
                 entry.revision,
             );
+            let _current = w.clone();
             local(&handle,move|h|{
-                grant(h,&s)?;
-                if db(h)?.execute("UPDATE virtual_projects SET state='unconfirmed',revision=revision+1 WHERE id=? AND revision=? AND state='ready'
+                let _live=grant(h,&s)?;
+                let conn=db(h)?;
+                #[cfg(target_os="macos")]
+                remote::guard(&conn,&s,&_live,&_current)?;
+                if conn.execute("UPDATE virtual_projects SET state='unconfirmed',revision=revision+1 WHERE id=? AND revision=? AND state='ready'
                   AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=virtual_projects.peer AND state='ready')",params![key,revision]).map_err(storage)?!=1{return Err(changed());}
                 Ok(())
             }).await?;
@@ -581,9 +615,13 @@ pub(crate) async fn act(
                     scope.clone().ok_or_else(changed)?,
                     entry.revision,
                 );
+                let _current = w.clone();
                 local(&handle,move|h|{
-                    grant(h,&s)?;
-                    if !db(h)?.query_row("SELECT EXISTS(SELECT 1 FROM virtual_projects v JOIN owned_peers p ON v.peer=p.peer
+                    let _live=grant(h,&s)?;
+                    let conn=db(h)?;
+                    #[cfg(target_os="macos")]
+                    remote::guard(&conn,&s,&_live,&_current)?;
+                    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM virtual_projects v JOIN owned_peers p ON v.peer=p.peer
                       WHERE v.id=? AND v.revision=? AND v.state='uploading' AND p.state='ready')",
                       params![key,revision],|row|row.get::<_,bool>(0)).map_err(storage)?{return Err(changed());}
                     Ok(())
@@ -657,11 +695,19 @@ pub(crate) async fn act(
         view.state = "deleted".into();
     }
     local(&handle,move|h|{
-        if let Some(s)=scope {grant(h,&s)?;}
+        let mut conn=db(h)?;
+        let tx=conn.transaction().map_err(storage)?;
+        if let Some(s)=scope {
+            let _live=grant(h,&s)?;
+            #[cfg(target_os="macos")]
+            remote::record(&tx,&s,&_live,&view)?;
+        }
         let removed=view.state=="deleted";
-        if db(h)?.execute("UPDATE virtual_projects SET state=?1,parts=?2,revision=revision+1,manifest=CASE WHEN ?3 THEN NULL ELSE manifest END
+        if tx.execute("UPDATE virtual_projects SET state=?1,parts=?2,revision=revision+1,manifest=CASE WHEN ?3 THEN NULL ELSE manifest END
           WHERE id=?4 AND revision=?5 AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?6 AND state='ready')",
           params![view.state,view.received,removed,view.id,entry.revision,view.peer]).map_err(storage)?!=1{return Err(changed());}
+        if removed{tx.execute("UPDATE virtual_goal_links SET verdict=NULL,sha=NULL,expires=NULL WHERE id=?",[&view.id]).map_err(storage)?;}
+        tx.commit().map_err(storage)?;
         Ok(view)
     }).await
 }

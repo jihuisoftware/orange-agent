@@ -27,6 +27,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   ProjectGoalView? plan;
   int budget = 6;
   bool deleting = false;
+  bool remoteOpen = false;
+  ModalRoute<node.OwnedDevice>? devicePicker;
   ProjectReportView? result;
   String? note, busy;
   int epoch = 0;
@@ -79,6 +81,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed && mounted) {
+      final picker = devicePicker;
+      if (picker != null && picker.isCurrent) {
+        picker.navigator?.pop();
+      }
       setState(() => release(widget.handle));
     }
   }
@@ -109,6 +115,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     expiry?.cancel();
     final prev = session;
     session = null;
+    remoteOpen = false;
     plan = null;
     deleting = false;
     budget = 6;
@@ -172,6 +179,114 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     ),
   );
 
+  Future<void> remote() async {
+    final g = plan;
+    if (g == null ||
+        busy != null ||
+        confirming ||
+        g.paused ||
+        session?.language != 'rust') {
+      return;
+    }
+    final ticket = ++epoch;
+    timer?.cancel();
+    expiry?.cancel();
+    setState(() {
+      busy = '正在核对已配对设备';
+      note = null;
+      reviewed.clear();
+    });
+    try {
+      final devices = (await node.listOwnedDevices(handle: widget.handle))
+          .where((d) => d.state == 'ready')
+          .toList();
+      if (!mounted || !live(ticket)) return;
+      setState(() {
+        remoteOpen = true;
+        busy = '正在核对 Linux 复测';
+      });
+      final task = g.remote;
+      final bound =
+          task != null &&
+          !const {'unavailable', 'expired', 'deleted'}.contains(task.state);
+      node.OwnedDevice? selected;
+      if (bound) {
+        selected = devices
+            .where((d) => d.peer == task.peer && d.device == task.device)
+            .firstOrNull;
+      } else if (devices.isNotEmpty) {
+        selected = await showDialog<node.OwnedDevice>(
+          context: context,
+          builder: (ctx) {
+            devicePicker = ModalRoute.of<node.OwnedDevice>(ctx);
+            return SimpleDialog(
+              title: const Text('选择自有 Linux 设备'),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('选择设备只会生成本机预览。批准上传后，此目标必须通过远端复测才能验收。'),
+                ),
+                for (final d in devices)
+                  SimpleDialogOption(
+                    key: ValueKey('plan-device-${d.peer}'),
+                    onPressed: () => Navigator.pop(ctx, d),
+                    child: Text('${d.endpoint}\n设备指纹  ${d.device}'),
+                  ),
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('取消'),
+                ),
+              ],
+            );
+          },
+        );
+        devicePicker = null;
+      }
+      if (!mounted || !live(ticket)) return;
+      if (selected != null) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => VirtualProjectDialog(
+            handle: widget.handle,
+            device: selected!,
+            folders: [workspace],
+            goalRevision: g.revision,
+            goalTask: bound ? task.id : null,
+          ),
+        );
+      } else if (devices.isEmpty || bound) {
+        note = '设备不可用。请先在“自有设备推理”中配对并开启隔离工作区。';
+      }
+      if (!live(ticket)) return;
+      final fresh = await command('load');
+      if (!live(ticket)) return;
+      if (fresh == null) throw StateError('missing goal');
+      if (result case final r?) {
+        await issue('validate', hash: r.fingerprint);
+        if (!live(ticket)) return;
+        monitor(ticket, r.fingerprint);
+      } else {
+        watchPlan(ticket);
+      }
+      setState(() => plan = fresh);
+    } catch (_) {
+      if (live(ticket)) {
+        setState(() {
+          release(widget.handle);
+          note = '远程操作未确认，请重新配对后按原任务核对。';
+        });
+      }
+    } finally {
+      if (live(ticket)) {
+        setState(() {
+          busy = null;
+          remoteOpen = false;
+        });
+      }
+    }
+  }
+
   void watchPlan(int ticket) {
     timer?.cancel();
     timer = Timer(const Duration(seconds: 5), () async {
@@ -185,6 +300,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             note = '目标已变化，请重新配对核对。';
           });
         } else {
+          if (current.remote != plan?.remote) setState(() => plan = current);
           watchPlan(ticket);
         }
       } catch (_) {
@@ -264,6 +380,15 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       if (!live(ticket)) return;
       try {
         await issue('validate', hash: hash);
+        if (!live(ticket)) return;
+        if (plan != null) {
+          final fresh = await command('load');
+          if (!live(ticket)) return;
+          if (fresh == null || fresh.revision != plan?.revision) {
+            throw StateError('goal changed');
+          }
+          if (fresh.remote != plan?.remote) setState(() => plan = fresh);
+        }
         if (live(ticket)) monitor(ticket, hash);
       } catch (_) {
         if (live(ticket)) {
@@ -559,7 +684,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           ),
         ],
         if (busy != null) ...[
-          const LinearProgressIndicator(),
+          if (!remoteOpen) const LinearProgressIndicator(),
           Text(busy!),
           TextButton(
             onPressed: () => setState(() {
@@ -575,6 +700,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           if (!confirming && plan != null)
             _ProjectGoalPlan(
               plan: plan!,
+              onRemote: link.language == "rust" ? remote : null,
               coder: link.coder,
               hasReport: result != null,
               control: control,

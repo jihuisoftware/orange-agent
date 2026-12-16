@@ -206,7 +206,17 @@ pub struct ProjectGoalCommand {
     pub budget: u32,
     pub checked: String,
 }
+pub struct GoalRemoteView {
+    pub id: String,
+    pub peer: String,
+    pub device: String,
+    pub state: String,
+    pub fingerprint: String,
+    pub verdict: Option<String>,
+    pub result_sha256: Option<String>,
+}
 pub struct ProjectGoalView {
+    pub remote: Option<GoalRemoteView>,
     pub revision: String,
     pub objective: String,
     pub declarations: String,

@@ -12,9 +12,12 @@ class VirtualProjectDialog extends StatefulWidget {
     super.key,
     required this.handle,
     required this.device,
+    this.goalRevision,
+    this.goalTask,
     required this.folders,
   });
   final String handle;
+  final String? goalRevision, goalTask;
   final OwnedDevice device;
   final List<WorkspaceView> folders;
   @override
@@ -39,6 +42,7 @@ class _ProjectState extends State<VirtualProjectDialog>
   List<VirtualProject> items = [];
   WorkspaceView? folder;
   VirtualProject? current;
+  late String? boundTask = widget.goalTask;
   bool busy = false;
   bool rust = false;
   bool cargo = false;
@@ -53,7 +57,16 @@ class _ProjectState extends State<VirtualProjectDialog>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(index());
+    if (widget.goalRevision != null &&
+        boundTask == null &&
+        folders.length == 1) {
+      folder = folders.single;
+      rust = true;
+      cargo = true;
+      mode = _Mode.choose;
+    } else {
+      unawaited(index());
+    }
   }
 
   @override
@@ -117,7 +130,13 @@ class _ProjectState extends State<VirtualProjectDialog>
       final rows = await listVirtualProjects(handle: handle, peer: device.peer);
       if (live(n)) {
         setState(() {
-          items = rows;
+          items = widget.goalRevision == null
+              ? rows
+              : rows
+                    .where(
+                      (r) => r.id == boundTask && r.cargo && match(r) != null,
+                    )
+                    .toList();
           busy = false;
         });
       }
@@ -231,6 +250,9 @@ class _ProjectState extends State<VirtualProjectDialog>
       setState(() {
         busy = false;
         mode = _Mode.inspect;
+        if (widget.goalRevision != null && r.state != 'review') {
+          boundTask = r.id;
+        }
         current = r;
       });
       if (r.state == 'completed') {
@@ -309,7 +331,7 @@ class _ProjectState extends State<VirtualProjectDialog>
               children: [
                 Expanded(
                   child: Text(
-                    '隔离工作区',
+                    widget.goalRevision == null ? '隔离工作区' : '项目目标 · Linux 复测',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
@@ -393,62 +415,69 @@ class _ProjectState extends State<VirtualProjectDialog>
       const SizedBox(height: 8),
       const Text('仅向已配对的个人设备发送选中的副本。上传和执行分别批准。'),
       const SizedBox(height: 14),
-      Card.outlined(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Rust 项目测试', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 4),
-              const Text(
-                '在自己的 Linux 设备上用一次性 KVM 虚拟机运行测试。单库模式手动选取模块，Cargo 模式按清单核对库包和依赖。',
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: folders.isEmpty
-                        ? null
-                        : () => choose(true, workspace: true),
-                    icon: const Icon(Icons.account_tree_outlined),
-                    label: const Text('Cargo 多包测试'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: folders.isEmpty ? null : () => choose(true),
-                    icon: const Icon(Icons.science_outlined),
-                    label: const Text('选择 Rust 项目'),
-                  ),
-                ],
-              ),
-            ],
+      if (widget.goalRevision != null && items.isEmpty)
+        const Text('没有可核对的原任务，请关闭窗口并刷新目标。'),
+      if (widget.goalRevision == null)
+        Card.outlined(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Rust 项目测试',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  '在自己的 Linux 设备上用一次性 KVM 虚拟机运行测试。单库模式手动选取模块，Cargo 模式按清单核对库包和依赖。',
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: folders.isEmpty
+                          ? null
+                          : () => choose(true, workspace: true),
+                      icon: const Icon(Icons.account_tree_outlined),
+                      label: const Text('Cargo 多包测试'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: folders.isEmpty ? null : () => choose(true),
+                      icon: const Icon(Icons.science_outlined),
+                      label: const Text('选择 Rust 项目'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-      ),
       const SizedBox(height: 12),
-      Card.outlined(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('文件统计', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 4),
-              const Text('使用内置 Wasm 程序统计行数和 TODO 数量，不执行文件中的代码。'),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: folders.isEmpty ? null : () => choose(false),
-                icon: const Icon(Icons.description_outlined),
-                label: const Text('选择文件副本'),
-              ),
-            ],
+      if (widget.goalRevision == null)
+        Card.outlined(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('文件统计', style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 4),
+                const Text('使用内置 Wasm 程序统计行数和 TODO 数量，不执行文件中的代码。'),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: folders.isEmpty ? null : () => choose(false),
+                  icon: const Icon(Icons.description_outlined),
+                  label: const Text('选择文件副本'),
+                ),
+              ],
+            ),
           ),
         ),
-      ),
       const SizedBox(height: 16),
       if (folders.isEmpty) const Text('请先在工作区授权本机目录。'),
       if (items.isNotEmpty)
@@ -561,12 +590,20 @@ class _ProjectState extends State<VirtualProjectDialog>
           onPressed: folder == null
               ? null
               : () => run(
-                  () => reviewCargoProject(
-                    handle: handle,
-                    peer: device.peer,
-                    scope: scope(folder!),
-                    delaySeconds: delay,
-                  ),
+                  () => widget.goalRevision != null
+                      ? reviewGoalCargo(
+                          handle: handle,
+                          peer: device.peer,
+                          scope: scope(folder!),
+                          delaySeconds: delay,
+                          goalRevision: widget.goalRevision!,
+                        )
+                      : reviewCargoProject(
+                          handle: handle,
+                          peer: device.peer,
+                          scope: scope(folder!),
+                          delaySeconds: delay,
+                        ),
                 ),
           icon: const Icon(Icons.fact_check_outlined),
           label: const Text('核对清单并预览'),
@@ -780,6 +817,8 @@ class _ProjectState extends State<VirtualProjectDialog>
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const SizedBox(height: 10),
+      if (widget.goalRevision != null && r.testLog != null)
+        const Text('下方为设备测试结果。关闭此窗口后，请在项目目标中核对测试清单是否一致。'),
       if (r.testLog != null)
         testReport(r)
       else ...[
@@ -792,6 +831,8 @@ class _ProjectState extends State<VirtualProjectDialog>
         ],
       ],
       if (r.state == 'review') ...[
+        if (widget.goalRevision != null)
+          const Text('批准上传后，目标验收还需远程用例与本机一致。关闭窗口不会取消已提交的任务。'),
         if (r.cargo)
           const Text('请逐项核对清单，确认不含密钥或隐私信息。批准后发送列表中的全部文件，暂存副本未单独加密。此步不会运行测试。')
         else if (r.vmSha256 != null)

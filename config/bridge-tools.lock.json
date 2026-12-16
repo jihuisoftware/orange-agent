@@ -482,6 +482,7 @@
         "findVirtualInputs",
         "reviewVirtualProject",
         "reviewRustProject",
+        "reviewGoalCargo",
         "reviewCargoProject",
         "discardVirtualReview",
         "transferVirtualProject",
@@ -595,6 +596,7 @@
         "ProjectDeskView",
         "ProjectDeskRequest",
         "ProjectGoalCommand",
+        "GoalRemoteView",
         "ProjectGoalView"
       ],
       "functions": [

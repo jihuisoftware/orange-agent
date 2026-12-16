@@ -1,6 +1,7 @@
 //! One active project goal per selected workspace. Store hashes, objective and
 //! counters only. Approval authority always comes from a fresh native review.
 use super::*;
+pub(crate) mod remote;
 use crate::api::checks::{ProjectGoalCommand as Command, ProjectGoalView as View};
 use project_wire::Binding;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -56,6 +57,8 @@ struct Goal {
     suite: Option<String>,
     proposal: Option<String>,
     published: Option<String>,
+    #[serde(default)]
+    remote_id: Option<String>,
 }
 fn key() -> String {
     Uuid::new_v4().to_string()
@@ -70,8 +73,9 @@ fn valid_digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 impl Goal {
-    fn view(self) -> View {
-        View {
+    fn view(self, conn: &Connection) -> Result<View> {
+        Ok(View {
+            remote: remote::status(conn, &self)?,
             revision: self.revision,
             objective: self.objective,
             declarations: self.declarations,
@@ -85,13 +89,16 @@ impl Goal {
             verified_passed: self.verified,
             snapshot: self.original,
             suite: self.suite,
-        }
+        })
     }
     fn validate(&self) -> Result<()> {
         if !valid_id(&self.id)
             || !valid_id(&self.revision)
             || self.workspace.is_empty()
             || self.version.is_empty()
+            || self.remote_id.as_deref().is_some_and(|id| {
+                !valid_id(id) || self.language != "rust" || self.published.is_none()
+            })
             || self.objective.trim().is_empty()
             || !safe_text(&self.objective)
             || self.objective.len() > 800
@@ -189,7 +196,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
         let s = session(host, &q.session, &q.scope)?;
         let current = read(&conn, &q.scope, &g)?;
         if q.action == "load" {
-            return Ok(current.map(Goal::view));
+            return current.map(|v| v.view(&conn)).transpose();
         }
         if s.wire.is_none() {
             return Err(failure("DESK_BUSY"));
@@ -231,6 +238,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
                 suite: s.suite.clone(),
                 proposal: None,
                 published: None,
+                remote_id: None,
             };
             if goal.suite.is_some() == r.compilation_blocked() {
                 return Err(changed());
@@ -238,7 +246,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
             resources::before_dispatch(&conn)?;
             goal.save(&conn, true)?;
             s.review = None;
-            return Ok(Some(goal.view()));
+            return Ok(Some(goal.view(&conn)?));
         }
         let mut goal = current
             .filter(|v| v.revision == q.revision)
@@ -268,12 +276,13 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
                     return Err(changed());
                 }
                 rt.block_on(project_report::validate_tree(&g, r))?;
+                remote::accept(&conn, &goal)?;
                 goal.stage = "accepted".into()
             }
             _ => return Err(changed()),
         }
         goal.save(&conn, false)?;
-        Ok(Some(goal.view()))
+        Ok(Some(goal.view(&conn)?))
     })
     .await
 }
@@ -465,6 +474,7 @@ mod tests {
             suite: Some(digest("tests")),
             proposal: None,
             published: None,
+            remote_id: None,
         };
         goal.save(&conn, true)?;
         Ok(Ticket {
