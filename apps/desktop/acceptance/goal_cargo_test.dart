@@ -134,6 +134,22 @@ void main() {
     }
   }
 
+  Future<void> restore(String revision) async {
+    final rest = await action('review', revision: revision);
+    final undo = await write(
+      'rollback',
+      (await goal()).revision,
+      rest.fingerprint,
+    );
+    expect(undo.phase, 'reverted');
+    await revokeWorkspace(
+      handle: handle,
+      workspaceId: w.workspaceId,
+      expectedVersion: w.permissionVersion,
+    );
+    await denied(goal());
+  }
+
   setUpAll(() async {
     expect(base, matches(RegExp(r'^/private/tmp/oa-vm-ui-[a-zA-Z0-9_-]+$')));
     await RustLib.init(
@@ -387,6 +403,24 @@ void main() {
         expect(stage, 'collect');
         await drift(() => read(id));
         final result = await read(id);
+        if (expected == 'revoked') {
+          expect(result.state, 'running');
+          expect(result.resultSha256, isNull);
+          await revokeOwnedDevice(handle: handle, peer: device.peer);
+          await denied(read(id));
+          final withdrawn = await goal();
+          expect(withdrawn.remote!.device, isEmpty);
+          expect(withdrawn.remote!.verdict, isNull);
+          await denied(
+            manage('accept', revision: withdrawn.revision),
+            'PROJECT_GOAL_REMOTE_REQUIRED',
+          );
+          await restore(withdrawn.revision);
+          debugPrint(
+            'GOAL_COLLECT verdict=revoked bound=true purged=true revoked=true',
+          );
+          return;
+        }
         expect(result.state, 'completed');
         expect(result.resultSha256, env['ORANGE_EXPECTED_REPORT']);
         if (sourceCase) {
@@ -455,19 +489,7 @@ void main() {
         await denied(read(id));
         await revokeOwnedDevice(handle: handle, peer: device.peer);
         expect((await goal()).remote!.device, isEmpty);
-        final rest = await action('review', revision: fresh.revision);
-        final undo = await write(
-          'rollback',
-          (await goal()).revision,
-          rest.fingerprint,
-        );
-        expect(undo.phase, 'reverted');
-        await revokeWorkspace(
-          handle: handle,
-          workspaceId: w.workspaceId,
-          expectedVersion: w.permissionVersion,
-        );
-        await denied(goal());
+        await restore(fresh.revision);
         debugPrint(
           'GOAL_COLLECT verdict=$status bound=true purged=true revoked=true',
         );

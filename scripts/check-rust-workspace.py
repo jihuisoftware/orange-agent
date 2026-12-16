@@ -73,7 +73,8 @@ def run(args,root,config):
     assert hashlib.sha256(args.package.read_bytes()).hexdigest()==config['producer_archive_sha256']
     restore=None
     if args.goal:
-        assert args.cargo and args.case in ('passed','mismatch','test_failed')
+        assert args.cargo and args.case in ('passed','mismatch','test_failed','revoked')
+        if args.case=='revoked':assert args.utilities_source and args.restart_worker
         project=root/'domain'
         if args.utilities_source:
             from cargo_source_case import TASK, REVISION, materialize
@@ -87,7 +88,7 @@ def run(args,root,config):
             # Keep the total unchanged. A different test name or a Linux-only
             # failure must both prevent accepting the explicitly remote goal.
             linux_name='other_case' if args.case=='mismatch' else 'same_case'
-            result='true' if args.case=='mismatch' else 'false'
+            result={'mismatch':'true','test_failed':'false','revoked':'{std::thread::sleep(std::time::Duration::from_secs(30)); true}'}[args.case]
             tests=project/('utils/elapsed/tests' if args.utilities_source else 'tests')
             (tests/'platform.rs').write_text(
               '#[cfg(not(target_os="linux"))] #[test] fn same_case(){assert!(true);}\n'
@@ -134,7 +135,13 @@ def run(args,root,config):
         pin=config['rust_vm_sha256']
     ssh=['ssh','-S',str(args.socket),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=8']
     # The reviewed Linux fixture creates an ephemeral state dir and loopback-only node.
-    process=subprocess.Popen([*ssh,args.host,'cd '+args.remote+' && exec python3 -I scripts/check-rust-vm-link.py --agent --pin '+pin+(' --cargo' if args.cargo else '')],
+    if args.restart_worker:
+        assert args.goal and args.utilities_source and args.case in ('passed','revoked')
+        digest=hashlib.sha256((ROOT/'scripts/check-cargo-restart.py').read_bytes()).hexdigest()
+        agent=f'echo "{digest}  ../check-cargo-restart.py" | sha256sum --quiet -c - && exec python3 -I ../check-cargo-restart.py {pin} {args.case}'
+    else:
+        agent='exec python3 -I scripts/check-rust-vm-link.py --agent --pin '+pin+(' --cargo' if args.cargo else '')
+    process=subprocess.Popen([*ssh,args.host,'cd '+args.remote+' && '+agent],
                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
     def reply(timeout):
         with selectors.DefaultSelector() as sel:
@@ -172,15 +179,22 @@ def run(args,root,config):
         client('execute')
         send('offline')
         answer=json.loads(reply(85))
-        assert re.fullmatch('[0-9a-f]{64}',answer['sha'])
-        env['ORANGE_EXPECTED_REPORT']=answer['sha']
+        if args.restart_worker:
+            assert answer['restarted'] and answer['same_order'] and answer['phase']==('running' if args.case=='revoked' else 'completed')
+        if args.case=='revoked':
+            assert answer['sha'] is None
+        else:
+            assert re.fullmatch('[0-9a-f]{64}',answer['sha'])
+            env['ORANGE_EXPECTED_REPORT']=answer['sha']
         client('collect')
         send('verify')
-        assert reply(15)=='purged'
+        assert reply(45 if args.restart_worker else 15)=='purged'
         assert process.wait(30)==0
         if args.goal:
             assert before==snapshot()
             print('GOAL_CARGO restored=true independentProcesses=4',flush=True)
+        if args.restart_worker:
+            print('UTILITIES_RESTART queued=true sameOrder=true purgeSurvived=true',flush=True)
         if restore:restore()
         print('KVM_UI',json.dumps(dict(verdict=args.case,flutter_processes=4 if args.goal else 3,profile=pin,report=answer['sha'],
               disconnected_during_run=True,ssh_management=True,deleted=True,revoked=True)),flush=True)
@@ -193,7 +207,8 @@ if __name__=='__main__':
     if not __debug__:raise RuntimeError('assertions required')
     os.umask(0o077)
     parser=argparse.ArgumentParser()
-    parser.add_argument('--case',choices=['passed','mismatch','compile_error','test_failed','incomplete'],required=True)
+    parser.add_argument('--case',choices=['passed','mismatch','compile_error','test_failed','incomplete','revoked'],required=True)
+    parser.add_argument('--restart-worker', action='store_true',help='Restart the disposable Linux node around the queued task and after purging')
     parser.add_argument('--cargo',action='store_true')
     parser.add_argument('--goal',action='store_true')
     parser.add_argument('--utilities-source',type=Path,help='Local Codex Git checkout containing the pinned utilities')
@@ -206,6 +221,8 @@ if __name__=='__main__':
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-vm-ui-') as folder:
         args=parser.parse_args()
+        if (args.restart_worker or args.case=='revoked') and not (args.goal and args.cargo and args.utilities_source and args.restart_worker and args.case in ('passed','revoked')):
+            parser.error('Restart checks require the pinned test workspace and passed or revoked mode')
         if args.utilities_source and not (args.goal and args.cargo):
             parser.error('Use the pinned workspace only with --goal --cargo')
         run(args,Path(folder),json.loads((ROOT/'config/owned-workspace.lock.json').read_bytes()))
