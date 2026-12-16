@@ -81,6 +81,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   final accountPanel = GlobalKey<PersonalAccountAreaState>();
   final knowledgePanel = GlobalKey<KnowledgePanelState>();
   List<WorkspaceView> workspaces = [];
+  WorkspaceView? deskWorkspace;
   List<CreationAccessView> creations = [];
   List<EditingAccessView> editings = [];
   @override
@@ -247,6 +248,10 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
       key: ValueKey(widget.host.handle),
       gateway: ChatGateway(widget.host.handle),
       workspaces: workspaces,
+      onProjectDesk: (w) {
+        setState(() => deskWorkspace = w);
+        PersonalNavigation.jumpTo(context, PersonalSection.projects);
+      },
       onTask: (w) {
         if (taskPanel.currentState?.selectProjectFolder(w) != true) {
           return false;
@@ -301,7 +306,10 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         child: SectionTarget(
           PersonalSection.projects,
           child: ProjectReportPanel(
-            key: ValueKey(widget.host.handle),
+            key: ValueKey((widget.host.handle, deskWorkspace?.workspaceId)),
+            initialWorkspace: deskWorkspace,
+            editings: editings,
+            creations: creations,
             gateway: ChatGateway(widget.host.handle),
             workspaces: workspaces,
           ),

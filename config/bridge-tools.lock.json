@@ -591,14 +591,19 @@
         "ProjectReportView",
         "CreatedModule",
         "ProjectCodingView",
-        "ProjectTrialView"
+        "ProjectTrialView",
+        "ProjectDeskView",
+        "ProjectDeskRequest"
       ],
       "functions": [
         "checkWorkspaceCases",
         "suggestWorkspaceRepair",
         "applyWorkspaceRepair",
         "discardWorkspaceRepair",
-        "inspectProjectReportV4"
+        "inspectProjectReportV4",
+        "pairProjectDesk",
+        "runProjectDesk",
+        "closeProjectDesk"
       ]
     },
     "studio": {

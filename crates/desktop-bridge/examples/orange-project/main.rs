@@ -15,7 +15,10 @@ mod schema;
 use schema::*;
 mod changes;
 mod coding;
+mod desk;
 mod runner;
+#[path = "../../src/host/project_wire.rs"]
+mod wire;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Files = BTreeMap<String, String>;
@@ -273,7 +276,7 @@ fn execute() -> Result<bool> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [action, dir, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: orange-project check|plan|code|create|apply|resume|rollback|status|retire PROJECT [DIGEST]"
+            "usage: orange-project desk|check|plan|code|create|apply|resume|rollback|status|retire PROJECT [DIGEST]"
                 .into(),
         );
     };
@@ -282,6 +285,10 @@ fn execute() -> Result<bool> {
         return Err("select a real project directory".into());
     }
     let lang = language(&root)?;
+    if action == "desk" && rest.is_empty() {
+        desk::serve(&root, lang)?;
+        return Ok(true);
+    }
     let state = changes::State::open(&root)?;
     let report = match (action.as_str(), rest) {
         ("status", []) => {
@@ -307,78 +314,7 @@ fn execute() -> Result<bool> {
             } else {
                 None
             };
-            let initial = read_tree(&root, lang)?;
-            let (baseline, issues) = runner::compiler::inspect(&initial, lang)?;
-            let blocked = !issues.is_empty();
-            let blocked_version = if lang == "dart" { 5 } else { 3 };
-            let mut report = Report {
-                version: if blocked { blocked_version } else { 1 },
-                coding: None,
-                phase: "checked".into(),
-                language: lang.into(),
-                files: hashes(&initial),
-                baseline,
-                attempts: 0,
-                verified: None,
-                diff: String::new(),
-                receipt: None,
-            };
-            if let Some(goal) = goal {
-                if report.baseline.success() {
-                    return Err(
-                        "provide failing acceptance tests for the requested change first".into(),
-                    );
-                }
-                if request.is_empty() && lang == "rust" && blocked {
-                    request = coding::create::inferred(&initial, &issues);
-                }
-                if request.is_empty() && lang == "dart" && blocked {
-                    request = coding::infer_dart(&initial, &issues);
-                }
-                if !request.is_empty() {
-                    let (candidate, trace, out) = coding::create::solve(
-                        &root,
-                        &initial,
-                        lang,
-                        &report.baseline,
-                        goal,
-                        request,
-                    )?;
-                    report.version = if blocked && lang == "dart" { 5 } else { 4 };
-                    report.attempts = trace.steps.len() as u32;
-                    report.coding = Some(trace);
-                    report.verified = Some(out);
-                    state.propose(&root, &initial, &candidate, &mut report)?;
-                } else {
-                    let (candidate, trace, verified) =
-                        coding::solve(&root, &initial, lang, &report.baseline, goal, issues)?;
-                    report.version = if blocked { blocked_version } else { 2 };
-                    report.attempts = trace.steps.len() as u32;
-                    report.coding = Some(trace);
-                    if let Some(v) = verified {
-                        report.verified = Some(v);
-                        state.propose(&root, &initial, &candidate, &mut report)?;
-                    } else {
-                        report.phase = "unresolved".into();
-                    }
-                }
-            } else if action == "plan" && blocked {
-                return Err(format!(
-                    "{}Use code with a requirement to repair a compiler error",
-                    report.baseline.diagnostics
-                )
-                .into());
-            } else if action == "plan" && !report.baseline.success() {
-                let (candidate, count, outcome) = search(&initial, lang, &report.baseline)?;
-                report.attempts = count;
-                if let Some(validated) = outcome {
-                    report.verified = Some(validated);
-                    state.propose(&root, &initial, &candidate, &mut report)?;
-                } else {
-                    report.phase = "unresolved".into();
-                }
-            }
-            report
+            preview(&root, lang, &state, action, goal, request)?
         }
         _ => return Err("invalid command or missing explicit digest".into()),
     };
@@ -437,4 +373,78 @@ fn execute() -> Result<bool> {
             .as_ref()
             .unwrap_or(&report.baseline)
             .success())
+}
+
+fn preview(
+    root: &Path,
+    lang: &str,
+    state: &changes::State,
+    action: &str,
+    goal: Option<String>,
+    mut request: coding::create::Request,
+) -> Result<Report> {
+    let initial = read_tree(root, lang)?;
+    let (baseline, issues) = runner::compiler::inspect(&initial, lang)?;
+    let blocked = !issues.is_empty();
+    let blocked_version = if lang == "dart" { 5 } else { 3 };
+    let mut report = Report {
+        version: if blocked { blocked_version } else { 1 },
+        coding: None,
+        phase: "checked".into(),
+        language: lang.into(),
+        files: hashes(&initial),
+        baseline,
+        attempts: 0,
+        verified: None,
+        diff: String::new(),
+        receipt: None,
+    };
+    if let Some(goal) = goal {
+        if report.baseline.success() {
+            return Err("provide failing acceptance tests for the requested change first".into());
+        }
+        if request.is_empty() && lang == "rust" && blocked {
+            request = coding::create::inferred(&initial, &issues);
+        }
+        if request.is_empty() && lang == "dart" && blocked {
+            request = coding::infer_dart(&initial, &issues);
+        }
+        if !request.is_empty() {
+            let (candidate, trace, out) =
+                coding::create::solve(root, &initial, lang, &report.baseline, goal, request)?;
+            report.version = if blocked && lang == "dart" { 5 } else { 4 };
+            report.attempts = trace.steps.len() as u32;
+            report.coding = Some(trace);
+            report.verified = Some(out);
+            state.propose(root, &initial, &candidate, &mut report)?;
+        } else {
+            let (candidate, trace, verified) =
+                coding::solve(root, &initial, lang, &report.baseline, goal, issues)?;
+            report.version = if blocked { blocked_version } else { 2 };
+            report.attempts = trace.steps.len() as u32;
+            report.coding = Some(trace);
+            if let Some(v) = verified {
+                report.verified = Some(v);
+                state.propose(root, &initial, &candidate, &mut report)?;
+            } else {
+                report.phase = "unresolved".into();
+            }
+        }
+    } else if action == "plan" && blocked {
+        return Err(format!(
+            "{}Use code with a requirement to repair a compiler error",
+            report.baseline.diagnostics
+        )
+        .into());
+    } else if action == "plan" && !report.baseline.success() {
+        let (candidate, count, outcome) = search(&initial, lang, &report.baseline)?;
+        report.attempts = count;
+        if let Some(validated) = outcome {
+            report.verified = Some(validated);
+            state.propose(root, &initial, &candidate, &mut report)?;
+        } else {
+            report.phase = "unresolved".into();
+        }
+    }
+    Ok(report)
 }

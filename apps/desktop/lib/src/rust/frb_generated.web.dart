@@ -157,6 +157,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectCodingView dco_decode_box_autoadd_project_coding_view(dynamic raw);
 
   @protected
+  ProjectDeskRequest dco_decode_box_autoadd_project_desk_request(dynamic raw);
+
+  @protected
   RemovalReview dco_decode_box_autoadd_removal_review(dynamic raw);
 
   @protected
@@ -894,6 +897,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectCodingView dco_decode_project_coding_view(dynamic raw);
 
   @protected
+  ProjectDeskRequest dco_decode_project_desk_request(dynamic raw);
+
+  @protected
+  ProjectDeskView dco_decode_project_desk_view(dynamic raw);
+
+  @protected
   ProjectReportView dco_decode_project_report_view(dynamic raw);
 
   @protected
@@ -1280,6 +1289,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectCodingView sse_decode_box_autoadd_project_coding_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectDeskRequest sse_decode_box_autoadd_project_desk_request(
     SseDeserializer deserializer,
   );
 
@@ -2207,6 +2221,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectDeskRequest sse_decode_project_desk_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectDeskView sse_decode_project_desk_view(SseDeserializer deserializer);
+
+  @protected
   ProjectReportView sse_decode_project_report_view(
     SseDeserializer deserializer,
   );
@@ -2690,6 +2712,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_project_coding_view(
     ProjectCodingView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_desk_request(
+    ProjectDeskRequest self,
     SseSerializer serializer,
   );
 
@@ -3902,6 +3930,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_coding_view(
     ProjectCodingView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_desk_request(
+    ProjectDeskRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_desk_view(
+    ProjectDeskView self,
     SseSerializer serializer,
   );
 

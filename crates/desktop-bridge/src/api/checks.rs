@@ -134,3 +134,62 @@ pub async fn inspect_project_report_v4(
 ) -> Result<ProjectReportView, BridgeError> {
     crate::host::project_report::inspect(handle, scope).await
 }
+
+/// Ephemeral connection to the independently started personal project tool.
+pub struct ProjectDeskView {
+    pub id: String,
+    pub language: String,
+    pub coder: bool,
+}
+
+pub struct ProjectDeskRequest {
+    pub scope: HostWorkspaceRef,
+    pub session: String,
+    pub operation: String,
+    pub goal: String,
+    pub declarations: String,
+    pub reviewed: String,
+    pub editing_token: Option<String>,
+    pub creation_token: Option<String>,
+}
+
+pub async fn pair_project_desk(
+    handle: String,
+    scope: HostWorkspaceRef,
+    code: String,
+) -> Result<ProjectDeskView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::pair(handle, scope, code).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, code);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+pub async fn run_project_desk(
+    handle: String,
+    request: ProjectDeskRequest,
+) -> Result<ProjectReportView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::run(handle, request).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, request);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+pub async fn close_project_desk(handle: String, session: String) -> Result<(), BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::close(handle, session).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, session);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}

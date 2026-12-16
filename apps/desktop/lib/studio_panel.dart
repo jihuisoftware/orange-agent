@@ -23,6 +23,7 @@ class StudioPanel extends StatefulWidget {
     required this.workspaces,
     this.modelReady = true,
     this.onTask,
+    this.onProjectDesk,
     this.agent,
   });
   final ChatGateway gateway;
@@ -30,6 +31,7 @@ class StudioPanel extends StatefulWidget {
   final List<WorkspaceView> workspaces;
   final bool modelReady;
   final bool Function(WorkspaceView)? onTask;
+  final ValueChanged<WorkspaceView>? onProjectDesk;
   @override
   State<StudioPanel> createState() => _StudioPanelState();
 }
@@ -874,6 +876,15 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                       : Icons.view_sidebar_outlined,
                 ),
               ),
+              if (linked != null && !locked && widget.onProjectDesk != null)
+                IconButton(
+                  key: const ValueKey('studio-project-desk'),
+                  tooltip: '在关联目录测试与编程',
+                  icon: const Icon(Icons.code),
+                  onPressed: c.busy
+                      ? null
+                      : () => widget.onProjectDesk!(linked),
+                ),
               if (linked != null && !locked && widget.onTask != null)
                 IconButton(
                   tooltip: '在关联目录开始工作区任务 · ${linked.displayPath}',

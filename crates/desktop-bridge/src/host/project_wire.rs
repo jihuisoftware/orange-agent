@@ -1,0 +1,151 @@
+//! One ephemeral loopback connection for one selected project. No command
+//! strings, executable names, paths, persistent keys or OS grants on the wire.
+use ring::{
+    aead, hmac,
+    rand::{SecureRandom, SystemRandom},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    io::{self, Read, Write},
+    net::TcpStream,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const LABEL: &[u8] = b"orange.project.desk/1";
+const MAX: usize = 512 * 1024;
+pub const LIFE: Duration = Duration::from_secs(1800);
+
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub enum Request {
+    Check,
+    Code { input: String },
+    Create { input: String },
+    Review,
+    Apply { fingerprint: String },
+    Rollback { fingerprint: String },
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum Reply<T> {
+    Ready { language: String, coder: bool },
+    Guard,
+    Done(T),
+    Error(String),
+}
+fn invalid() -> io::Error {
+    io::ErrorKind::InvalidData.into()
+}
+pub fn random<const N: usize>() -> io::Result<[u8; N]> {
+    let mut b = [0; N];
+    SystemRandom::new().fill(&mut b).map_err(|_| invalid())?;
+    Ok(b)
+}
+pub fn identity(path: &Path) -> io::Result<Vec<u8>> {
+    let m = path.symlink_metadata()?;
+    if !m.is_dir() || path.canonicalize()? != path {
+        return Err(invalid());
+    }
+    Ok(serde_json::to_vec(&(path, m.dev(), m.ino(), m.created()?))?)
+}
+pub struct Wire {
+    pub stream: TcpStream,
+    key: aead::LessSafeKey,
+    send: u64,
+    recv: u64,
+    start: Instant,
+}
+impl Wire {
+    pub fn new(
+        mut stream: TcpStream,
+        secret: &[u8; 24],
+        root: &[u8],
+        server: bool,
+    ) -> io::Result<Self> {
+        if !stream.peer_addr()?.ip().is_loopback() {
+            return Err(invalid());
+        }
+        stream.set_nodelay(true)?;
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+        let ours = random::<32>()?;
+        let mut theirs = [0; 32];
+        stream.write_all(&ours)?;
+        stream.read_exact(&mut theirs)?;
+        let (a, b) = if server {
+            (ours, theirs)
+        } else {
+            (theirs, ours)
+        };
+        let mut k = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, secret));
+        for field in [LABEL, &a, &b, root] {
+            k.update(field)
+        }
+        let key = aead::UnboundKey::new(&aead::CHACHA20_POLY1305, k.sign().as_ref())
+            .map_err(|_| invalid())?;
+        Ok(Self {
+            stream,
+            key: aead::LessSafeKey::new(key),
+            send: server as u64,
+            recv: (!server) as u64,
+            start: Instant::now(),
+        })
+    }
+    fn next(n: &mut u64) -> io::Result<aead::Nonce> {
+        let mut bytes = [0; 12];
+        bytes[4..].copy_from_slice(&n.to_be_bytes());
+        *n = n.checked_add(2).ok_or_else(invalid)?;
+        Ok(aead::Nonce::assume_unique_for_key(bytes))
+    }
+    pub fn send<T: Serialize>(&mut self, msg: &T) -> io::Result<()> {
+        let mut data = serde_json::to_vec(msg)?;
+        if data.len() + 16 > MAX || self.start.elapsed() >= LIFE {
+            return Err(invalid());
+        }
+        self.key
+            .seal_in_place_append_tag(
+                Self::next(&mut self.send)?,
+                aead::Aad::from(LABEL),
+                &mut data,
+            )
+            .map_err(|_| invalid())?;
+        self.stream.write_all(&(data.len() as u32).to_be_bytes())?;
+        self.stream.write_all(&data)
+    }
+    fn exact(&mut self, mut slice: &mut [u8], limit: Duration) -> io::Result<()> {
+        let end = (Instant::now() + limit).min(self.start + LIFE);
+        while !slice.is_empty() {
+            let remaining = end
+                .checked_duration_since(Instant::now())
+                .ok_or_else(invalid)?;
+            self.stream.set_read_timeout(Some(remaining))?;
+            let n = self.stream.read(slice)?;
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            slice = &mut slice[n..];
+        }
+        Ok(())
+    }
+    pub fn receive<T: DeserializeOwned>(&mut self, wait: Duration, max: usize) -> io::Result<T> {
+        let mut head = [0; 4];
+        self.exact(&mut head, wait)?;
+        let size = u32::from_be_bytes(head) as usize;
+        if !(17..=max.min(MAX)).contains(&size) {
+            return Err(invalid());
+        }
+        let mut data = vec![0; size];
+        self.exact(&mut data, Duration::from_secs(5))?;
+        let msg = self
+            .key
+            .open_in_place(
+                Self::next(&mut self.recv)?,
+                aead::Aad::from(LABEL),
+                &mut data,
+            )
+            .map_err(|_| invalid())?;
+        Ok(serde_json::from_slice(msg)?)
+    }
+}

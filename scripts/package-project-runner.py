@@ -162,7 +162,7 @@ def main():
             if shutil.disk_usage(temp).free<6*1024**3:raise RuntimeError('Disk space low')
             tree=temp/str(i)
             tree.mkdir()
-            raw=git('archive',rev,'--',runtime,'distribution/project-runner','crates/desktop-bridge/examples/orange-project','crates/desktop-bridge/src/host/project_schema.rs','crates/desktop-bridge/src/host/cargo_layout.rs')
+            raw=git('archive',rev,'--',runtime,'distribution/project-runner','crates/desktop-bridge/examples/orange-project','crates/desktop-bridge/src/host/project_wire.rs','crates/desktop-bridge/src/host/project_schema.rs','crates/desktop-bridge/src/host/cargo_layout.rs')
             with tarfile.open(fileobj=io.BytesIO(raw)) as source:
                 assert all(f.isfile() or f.isdir() for f in source)
                 source.extractall(tree,filter='data')

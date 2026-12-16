@@ -1,0 +1,515 @@
+part of 'project_report_panel.dart';
+
+class ProjectDeskPanel extends StatefulWidget {
+  const ProjectDeskPanel({
+    super.key,
+    required this.handle,
+    required this.workspace,
+    required this.editings,
+    required this.creations,
+    required this.onExit,
+  });
+  final String handle;
+  final WorkspaceView workspace;
+  final List<EditingAccessView> editings;
+  final List<CreationAccessView> creations;
+  final VoidCallback onExit;
+  @override
+  State<ProjectDeskPanel> createState() => _DeskState();
+}
+
+class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
+  final code = TextEditingController(),
+      goal = TextEditingController(),
+      declarations = TextEditingController();
+  final reviewed = <String>{};
+  ProjectDeskView? session;
+  ProjectReportView? result;
+  String? note, busy;
+  int epoch = 0;
+  bool confirming = false;
+  Timer? timer, expiry;
+  WorkspaceView get workspace => widget.workspace;
+  HostWorkspaceRef get scope => HostWorkspaceRef(
+    workspaceId: workspace.workspaceId,
+    permissionVersion: workspace.permissionVersion,
+    sessionToken: workspace.sessionToken!,
+  );
+  String? get edit => widget.editings
+      .where(
+        (p) =>
+            p.permissionActive &&
+            p.workspaceId == workspace.workspaceId &&
+            p.sessionToken != null,
+      )
+      .firstOrNull
+      ?.sessionToken;
+  String? get create => widget.creations
+      .where(
+        (p) =>
+            p.permissionActive &&
+            p.workspaceId == workspace.workspaceId &&
+            p.sessionToken != null,
+      )
+      .firstOrNull
+      ?.sessionToken;
+  bool live(int id) => mounted && id == epoch;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didUpdateWidget(ProjectDeskPanel old) {
+    super.didUpdateWidget(old);
+    if (old.workspace != workspace || old.handle != widget.handle) {
+      release(old.handle);
+    } else if (confirming &&
+        (old.editings != widget.editings ||
+            old.creations != widget.creations)) {
+      confirming = false;
+      reviewed.clear();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && mounted) {
+      setState(() => release(widget.handle));
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    release(widget.handle);
+    for (final c in [code, goal, declarations]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> close(String handle, String id) async {
+    try {
+      await closeProjectDesk(handle: handle, session: id);
+    } on BridgeError catch (e) {
+      if (e.code != 'STALE_HOST_HANDLE' && mounted && session == null) {
+        setState(() => note = '断开未确认，请关闭项目工具并核对状态。');
+      }
+    }
+  }
+
+  void release(String handle) {
+    ++epoch;
+    timer?.cancel();
+    expiry?.cancel();
+    final prev = session;
+    session = null;
+    result = null;
+    busy = null;
+    note = null;
+    confirming = false;
+    reviewed.clear();
+    for (final c in [code, goal, declarations]) {
+      c.clear();
+    }
+    if (prev != null) unawaited(close(handle, prev.id));
+  }
+
+  Future<void> pair() async {
+    if (busy != null) return;
+    final value = code.text.trim(), handle = widget.handle, ticket = ++epoch;
+    code.clear();
+    setState(() {
+      busy = '正在核对目录与配对码';
+      note = null;
+    });
+    try {
+      final connection = await pairProjectDesk(
+        handle: handle,
+        scope: scope,
+        code: value,
+      );
+      if (!live(ticket)) {
+        await close(handle, connection.id);
+        return;
+      }
+      setState(() => session = connection);
+    } catch (_) {
+      if (live(ticket)) setState(() => note = '配对失败。请确认目录相同，重新选择操作 10 生成新码。');
+    } finally {
+      if (live(ticket)) setState(() => busy = null);
+    }
+  }
+
+  Future<ProjectReportView> issue(String op, {String hash = ''}) {
+    final coding = op == 'code' || op == 'create',
+        write = op == 'apply' || op == 'rollback';
+    return runProjectDesk(
+      handle: widget.handle,
+      request: ProjectDeskRequest(
+        scope: scope,
+        session: session!.id,
+        operation: op,
+        reviewed: hash,
+        goal: coding ? goal.text.trim() : '',
+        declarations: op == 'create' ? declarations.text.trim() : '',
+        editingToken: write ? edit : null,
+        creationToken: write ? create : null,
+      ),
+    );
+  }
+
+  void monitor(int ticket, String hash) {
+    timer?.cancel();
+    timer = Timer(const Duration(seconds: 4), () async {
+      if (!live(ticket)) return;
+      try {
+        await issue('validate', hash: hash);
+        if (live(ticket)) monitor(ticket, hash);
+      } catch (_) {
+        if (live(ticket)) {
+          setState(() {
+            release(widget.handle);
+            note = '权限或项目已变化，已隐藏结果并断开。';
+          });
+        }
+      }
+    });
+  }
+
+  Future<void> run(String op) async {
+    if (session == null || busy != null) return;
+    final write = op == 'apply' || op == 'rollback';
+    final r = result;
+    if (write && (!confirming || r == null || !ready(r))) return;
+    if ((op == 'code' || op == 'create') &&
+        (goal.text.trim().isEmpty ||
+            utf8.encode(goal.text.trim()).length > 800)) {
+      setState(() => note = '请填写单行需求，最多 800 个 UTF-8 字节。');
+      return;
+    }
+    final ticket = ++epoch;
+    timer?.cancel();
+    expiry?.cancel();
+    setState(() {
+      busy = switch (op) {
+        'check' => '正在隔离副本中编译和测试',
+        'review' => '正在核对本机记录与项目文件',
+        'apply' => '正在复测候选、逐文件写入并复核',
+        'rollback' => '正在核对原件、回滚并复测',
+        _ => '正在分析失败、生成候选并独立复测',
+      };
+      result = null;
+      note = null;
+      reviewed.clear();
+      confirming = false;
+    });
+    try {
+      final next = await issue(op, hash: write ? r!.fingerprint : '');
+      if (!live(ticket)) return;
+      setState(() => result = next);
+      monitor(ticket, next.fingerprint);
+    } catch (e) {
+      if (!live(ticket)) return;
+      final reason = e is BridgeError ? e.code : 'DESK_DISCONNECTED';
+      setState(() {
+        if (reason == 'DESK_DISCONNECTED' || reason.startsWith('WORKSPACE_')) {
+          release(widget.handle);
+        }
+        note = switch (reason) {
+          'DESK_GREEN' => '当前测试均通过。请先补充能验证新需求的失败测试。',
+          'DESK_EMPTY' => '当前目录没有待处理的提案或已写入记录。',
+          'DESK_NEED_EDIT' || 'DESK_NEED_CREATE' => '请在工作区重新授权对应的文件操作。',
+          'DESK_BUSY' => '此项目有任务运行中，请稍后核对记录。',
+          'DESK_INVALID' => '输入或审批已失效，请核对需求和最新提案。',
+          'DESK_RECOVERY' => '请先在项目工具中选择操作 3，处理上次写入记录。',
+          'PROJECT_CHANGED' => '项目或记录已变化，已停止。请重新核对。',
+          _ =>
+            write
+                ? '写入结果未确认。请先查看本机记录或工具操作 3，切勿重复提交。'
+                : '未能确认任务结果。请检查项目工具和目录权限，必要时重新配对。',
+        };
+      });
+    } finally {
+      if (live(ticket)) setState(() => busy = null);
+    }
+  }
+
+  List<String> sections(ProjectReportView r) => r.diff
+      .split(RegExp(r'(?=^diff --git )', multiLine: true))
+      .where((v) => v.isNotEmpty)
+      .toList();
+  String? path(String section) =>
+      RegExp(r'^diff --git a/[^ ]+ b/new/([^\n]+)\n')
+          .firstMatch(section)
+          ?.group(1);
+  bool ready(ProjectReportView r) {
+    final chunks = sections(r);
+    return edit != null &&
+        (r.coding?.created.isNotEmpty != true || create != null) &&
+        chunks.isNotEmpty &&
+        chunks.length == reviewed.length &&
+        chunks.every((s) => reviewed.contains(path(s)));
+  }
+
+  void confirm() {
+    expiry?.cancel();
+    setState(() => confirming = true);
+    expiry = Timer(const Duration(seconds: 60), () {
+      if (mounted) {
+        setState(() {
+          confirming = false;
+          reviewed.clear();
+        });
+      }
+    });
+  }
+
+  Widget review(ProjectReportView r) {
+    final undo = r.phase == 'applied', writable = undo || r.phase == 'proposed';
+    final files = r.coding?.created.map((c) => c.path).toSet() ?? <String>{};
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: 28),
+        Text(
+          switch (r.phase) {
+            'proposed' => '复测通过 · 等待逐文件核对',
+            'applied' => '已写入并复测通过',
+            'reverted' => '已回滚并复测原件',
+            'unresolved' => '仍有失败，未写入源码',
+            _ => '测试完成 · 未写入源码',
+          },
+          key: const ValueKey('desk-phase'),
+          style: theme.textTheme.titleMedium,
+        ),
+        if (r.passed + r.failed == 0)
+          if (r.language == 'dart')
+            DartBuildReview(report: r)
+          else
+            const Text('原始项目编译失败，未执行测试。')
+        else
+          Text('原始测试通过 ${r.passed}，失败 ${r.failed}。'),
+        if (r.recheckedPassed != null)
+          Text(
+            r.recheckedPassed == 0 && r.recheckedFailed == 0
+                ? '原始编译错误已还原。'
+                : '复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。',
+          ),
+        if (r.coding case final c?)
+          CodingReview(
+            report: c,
+            total: c.steps.lastOrNull?.passed ?? (r.passed + r.failed),
+          ),
+        ExpansionTile(
+          title: Text('原始诊断与检查范围 · ${r.paths.length} 个文件'),
+          children: [
+            SelectableText(
+              '${r.diagnostics}\n${r.paths.join("\n")}\n${r.fingerprint}',
+            ),
+          ],
+        ),
+        for (final part in sections(r))
+          Builder(
+            builder: (context) {
+              final file = path(part);
+              return ExpansionTile(
+                key: ValueKey('desk-file-$file'),
+                title: Text(file ?? '未识别的差异'),
+                subtitle: Text(
+                  files.contains(file)
+                      ? (undo ? '回滚会移除此文件' : '新文件')
+                      : (undo ? '回滚会恢复原件' : '修改已有文件'),
+                ),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SelectableText(
+                    part,
+                    style: const TextStyle(fontFamily: 'monospace'),
+                  ),
+                  if (writable && file != null)
+                    CheckboxListTile(
+                      key: ValueKey('desk-accept-$file'),
+                      title: Text(undo ? '已核对需要撤回的修改' : '已核对这份修改'),
+                      value: reviewed.contains(file),
+                      onChanged: confirming
+                          ? null
+                          : (v) => setState(() {
+                              if (v == true) {
+                                reviewed.add(file);
+                              } else {
+                                reviewed.remove(file);
+                              }
+                            }),
+                    ),
+                ],
+              );
+            },
+          ),
+        if (writable) ...[
+          if (edit == null || files.isNotEmpty && create == null)
+            Text(
+              '请先在工作区授予文件编辑${files.isEmpty ? "" : "和创建"}权限。重新配对后可点击“核对上次修改”。',
+            ),
+          if (!confirming)
+            FilledButton(
+              key: const ValueKey('desk-review'),
+              onPressed: ready(r) ? confirm : null,
+              child: Text(
+                '${undo ? "核对回滚" : "核对写入"} · ${reviewed.length}/${sections(r).length}',
+              ),
+            )
+          else ...[
+            Text(
+              '${workspace.displayPath}\n${r.fingerprint}\n本次逐文件${undo ? "回滚" : "写入"}并复测。中断时可能只有部分文件生效。确认在 60 秒内有效。',
+            ),
+            Wrap(
+              children: [
+                TextButton(
+                  onPressed: () {
+                    expiry?.cancel();
+                    setState(() => confirming = false);
+                  },
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  key: const ValueKey('desk-confirm'),
+                  onPressed: ready(r)
+                      ? () => run(undo ? 'rollback' : 'apply')
+                      : null,
+                  child: Text(undo ? '仅批准本次回滚' : '仅批准本次写入'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final link = session;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              link == null
+                  ? '连接本机编程工具'
+                  : '${link.language == "dart" ? "Dart" : "Rust"} · 本机编程',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            TextButton(
+              onPressed: widget.onExit,
+              child: Text(link == null ? '返回' : '断开连接'),
+            ),
+          ],
+        ),
+        if (link == null && busy == null) ...[
+          const Text(
+            '打开 Orange-Project.command，选择同一目录和操作 10。粘贴两分钟内有效的配对码。请只运行可信项目。',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('desk-key'),
+            controller: code,
+            obscureText: true,
+            enableSuggestions: false,
+            autocorrect: false,
+            onSubmitted: (_) => pair(),
+            decoration: const InputDecoration(
+              labelText: '一次性配对码',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          FilledButton(
+            key: const ValueKey('desk-pair'),
+            onPressed: pair,
+            child: const Text('配对当前目录'),
+          ),
+        ],
+        if (busy != null) ...[
+          const LinearProgressIndicator(),
+          Text(busy!),
+          TextButton(
+            onPressed: () => setState(() {
+              release(widget.handle);
+              note = '已停止等待。写入中断时，先核对本机记录。';
+            }),
+            child: const Text('停止等待并断开'),
+          ),
+        ],
+        if (note != null) Text(note!, key: const ValueKey('desk-notice')),
+        if (link != null && busy == null) ...[
+          const Text('测试在隔离副本中执行。离开页面或切到后台会断开连接。修改源码需要单独批准。'),
+          if (!confirming) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('desk-check'),
+                  onPressed: () => run('check'),
+                  icon: const Icon(Icons.science_outlined),
+                  label: const Text('运行测试'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('desk-restore'),
+                  onPressed: () => run('review'),
+                  child: const Text('核对上次修改'),
+                ),
+              ],
+            ),
+            if (link.coder && result?.phase != 'applied') ...[
+              const SizedBox(height: 14),
+              TextField(
+                key: const ValueKey('desk-goal'),
+                controller: goal,
+                decoration: const InputDecoration(
+                  labelText: '编程需求',
+                  hintText: '说明希望通过哪些测试',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              ExpansionTile(
+                title: const Text('可选 · 声明新文件和函数接口'),
+                children: [
+                  TextField(
+                    key: const ValueKey('desk-declarations'),
+                    controller: declarations,
+                    minLines: 2,
+                    maxLines: 8,
+                    decoration: InputDecoration(
+                      hintText: link.language == 'dart'
+                          ? 'lib/labels.dart | String normalize(String s);'
+                          : 'src/labels.rs | pub fn normalize(s: &str) -> String;',
+                      helperText: '每行一个接口，最多 8 行。清空后由工具判断是否需要新文件。',
+                    ),
+                  ),
+                ],
+              ),
+              FilledButton.icon(
+                key: const ValueKey('desk-code'),
+                onPressed: () =>
+                    run(declarations.text.trim().isEmpty ? 'code' : 'create'),
+                icon: const Icon(Icons.auto_fix_high_outlined),
+                label: const Text('用本机 0.5B 生成并复测'),
+              ),
+            ] else if (!link.coder)
+              const Text('未选择编程模型。可运行测试或核对已有修改。'),
+          ],
+          if (result case final r?) review(r),
+        ],
+      ],
+    );
+  }
+}

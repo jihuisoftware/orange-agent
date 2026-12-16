@@ -88,12 +88,23 @@ fn run(work: &Path, tool: &Path, args: &[&str], rust: bool) -> Result<Run> {
                 format!("-C linker={}", xcrun(&["-f", "clang"])?.display()),
             );
     }
+    super::desk::guard()?;
     let mut child = cmd.spawn()?;
     let pid = Pid::from_raw(child.id() as i32).ok_or("no child PID")?;
     let start = Instant::now();
+    let mut pulse = Instant::now();
     let result = loop {
         if let Some(status) = child.try_wait()? {
             break status;
+        }
+        if pulse.elapsed() >= Duration::from_secs(1) {
+            if let Err(error) = super::desk::guard() {
+                let _ = kill_process_group(pid, Signal::KILL);
+                let _ = child.kill();
+                child.wait()?;
+                return Err(error);
+            }
+            pulse = Instant::now();
         }
         if start.elapsed() > Duration::from_secs(35) || log.metadata()?.len() > 512 * 1024 {
             let _ = kill_process_group(pid, Signal::KILL);

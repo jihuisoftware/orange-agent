@@ -999,6 +999,7 @@ dependencies = [
  "orange-model-runtime",
  "orange-protocol",
  "proc-macro2",
+ "ring",
  "rustix",
  "serde",
  "serde_json",

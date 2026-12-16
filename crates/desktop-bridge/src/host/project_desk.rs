@@ -1,0 +1,366 @@
+//! Project desk authority stays inside the native host. Commands wait off the
+//! journal actor so a revoke or disconnect can fence a running operation.
+use super::{
+    project_schema::{Report, digest, safe_text},
+    project_wire::{self, Reply, Request, Wire},
+    *,
+};
+use crate::api::{
+    checks::{ProjectDeskRequest, ProjectDeskView, ProjectReportView},
+    host::HostWorkspaceRef,
+};
+use std::{
+    net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+use workspace::WorkspaceGrant;
+
+type Result<T> = std::result::Result<T, BridgeError>;
+pub(super) struct Session {
+    id: String,
+    token: String,
+    workspace: String,
+    language: String,
+    coder: bool,
+    stop: TcpStream,
+    wire: Option<Wire>,
+    review: Option<Report>,
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.stop.shutdown(Shutdown::Both);
+    }
+}
+pub(super) fn release(host: &mut Host, workspace: &str) {
+    if host
+        .project_desk
+        .as_ref()
+        .is_some_and(|s| s.workspace == workspace)
+    {
+        host.project_desk = None;
+    }
+}
+fn lost() -> BridgeError {
+    failure("DESK_DISCONNECTED")
+}
+fn invalid() -> BridgeError {
+    failure("DESK_INVALID")
+}
+fn grant(h: &Host, s: &HostWorkspaceRef) -> Result<WorkspaceGrant> {
+    selected_workspace_grant(h, &s.workspace_id, &s.permission_version, &s.session_token)
+}
+fn session<'a>(h: &'a mut Host, id: &str, scope: &HostWorkspaceRef) -> Result<&'a mut Session> {
+    h.project_desk
+        .as_mut()
+        .filter(|d| {
+            d.id == id && d.token == scope.session_token && d.workspace == scope.workspace_id
+        })
+        .ok_or_else(lost)
+}
+async fn worker<T: Send + 'static>(task: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("orange-project-desk".into())
+        .spawn(move || {
+            let _ = tx.send(task());
+        })
+        .map_err(|_| lost())?;
+    rx.await.map_err(|_| lost())
+}
+fn parse(code: &str) -> Result<(u16, [u8; 24])> {
+    let (port, key) = code
+        .strip_prefix("OA1-")
+        .and_then(|v| v.split_once('-'))
+        .ok_or_else(invalid)?;
+    let port = port
+        .parse::<u16>()
+        .ok()
+        .filter(|p| *p >= 1024)
+        .ok_or_else(invalid)?;
+    let mut secret = [0; 24];
+    hex::decode_to_slice(key, &mut secret).map_err(|_| invalid())?;
+    Ok((port, secret))
+}
+pub(crate) async fn pair(
+    handle: String,
+    scope: HostWorkspaceRef,
+    code: String,
+) -> Result<ProjectDeskView> {
+    let (port, key) = parse(&code)?;
+    let h = handle.clone();
+    let s = scope.clone();
+    let root = crate::actor::call(handle.clone(), move |registry, rt| {
+        let host = registry.current(&h)?;
+        let access = grant(host, &s)?;
+        rt.block_on(project_report::listing(&access, "."))?;
+        let view = host
+            .journal
+            .workspace(LOCAL_OWNER, &s.workspace_id)
+            .map_err(workspace_error)?;
+        let root = Path::new(&view.canonical_path);
+        let stamp = project_wire::identity(root).map_err(|_| invalid())?;
+        // The grant may still point to the original descriptor after a
+        // rename. Pair only if the live path still names that exact object.
+        let reopened = host
+            .journal
+            .open_workspace(LOCAL_OWNER, &s.workspace_id)
+            .map_err(workspace_error)?;
+        if reopened.resource_identity() != access.resource_identity()
+            || stamp != project_wire::identity(root).map_err(|_| invalid())?
+        {
+            return Err(failure("WORKSPACE_IDENTITY_CHANGED"));
+        }
+        Ok(stamp)
+    })
+    .await?;
+    let (wire, language, coder) = worker(move || -> std::io::Result<_> {
+        let stream = TcpStream::connect_timeout(
+            &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            Duration::from_secs(3),
+        )?;
+        let mut wire = Wire::new(stream, &key, &root, false)?;
+        wire.send(&"pair")?;
+        match wire.receive::<Reply<Report>>(Duration::from_secs(5), 1024)? {
+            Reply::Ready { language, coder } if matches!(language.as_str(), "rust" | "dart") => {
+                Ok((wire, language, coder))
+            }
+            _ => Err(std::io::ErrorKind::InvalidData.into()),
+        }
+    })
+    .await?
+    .map_err(|_| failure("DESK_PAIR_FAILED"))?;
+    crate::actor::call(handle.clone(), move |registry, _| {
+        let host = registry.current(&handle)?;
+        grant(host, &scope)?;
+        let id = Uuid::new_v4().to_string();
+        host.project_desk = Some(Session {
+            id: id.clone(),
+            workspace: scope.workspace_id,
+            token: scope.session_token,
+            language: language.clone(),
+            coder,
+            stop: wire.stream.try_clone().map_err(|_| lost())?,
+            wire: Some(wire),
+            review: None,
+        });
+        Ok(ProjectDeskView {
+            id,
+            language,
+            coder,
+        })
+    })
+    .await
+}
+pub(crate) async fn close(handle: String, id: String) -> Result<()> {
+    crate::actor::call(handle.clone(), move |registry, _| {
+        let host = registry.current(&handle)?;
+        if host.project_desk.as_ref().is_some_and(|s| s.id == id) {
+            host.project_desk = None;
+        }
+        Ok(())
+    })
+    .await
+}
+
+struct Access {
+    read: WorkspaceGrant,
+    flags: Vec<Arc<AtomicBool>>,
+}
+impl Access {
+    fn valid(&self) -> bool {
+        !self.read.is_revoked() && self.flags.iter().all(|v| v.load(Ordering::Acquire))
+    }
+}
+fn write_flags(
+    h: &Host,
+    q: &ProjectDeskRequest,
+    g: &WorkspaceGrant,
+    creating: bool,
+) -> Result<Vec<Arc<AtomicBool>>> {
+    let matches = |ws: &str, token: &String, expected: &Option<String>, identity: &str| {
+        ws == q.scope.workspace_id
+            && expected.as_ref() == Some(token)
+            && identity == g.resource_identity()
+    };
+    let edit = h
+        .editings
+        .values()
+        .find(|e| {
+            matches(
+                &e.workspace,
+                &e.token,
+                &q.editing_token,
+                e.grant.resource_identity(),
+            )
+        })
+        .ok_or_else(|| failure("DESK_NEED_EDIT"))?;
+    let mut flags = vec![edit.available.clone()];
+    if creating {
+        let add = h
+            .creations
+            .values()
+            .find(|e| {
+                matches(
+                    &e.workspace,
+                    &e.token,
+                    &q.creation_token,
+                    e.grant.resource_identity(),
+                )
+            })
+            .ok_or_else(|| failure("DESK_NEED_CREATE"))?;
+        flags.push(add.available.clone());
+    }
+    Ok(flags)
+}
+fn fingerprint(report: &Report) -> Result<String> {
+    serde_json::to_vec(report)
+        .map(digest)
+        .map_err(|_| invalid())
+}
+fn request(q: &ProjectDeskRequest, coder: bool) -> Result<Request> {
+    let code = matches!(q.operation.as_str(), "code" | "create");
+    let write = matches!(q.operation.as_str(), "apply" | "rollback");
+    if (!code && !q.goal.is_empty())
+        || (q.operation != "create" && !q.declarations.is_empty())
+        || (!write
+            && (!q.reviewed.is_empty() || q.creation_token.is_some() || q.editing_token.is_some()))
+        || (code
+            && (!coder || q.goal.trim().is_empty() || q.goal.len() > 800 || !safe_text(&q.goal)))
+    {
+        return Err(invalid());
+    }
+    Ok(match q.operation.as_str() {
+        "check" => Request::Check,
+        "review" => Request::Review,
+        "code" => Request::Code {
+            input: q.goal.clone(),
+        },
+        "create"
+            if !q.declarations.trim().is_empty()
+                && q.declarations.len() <= 7300
+                && q.declarations.lines().count() <= 8
+                && q.declarations.lines().all(safe_text) =>
+        {
+            Request::Create {
+                input: format!("{}\n{}", q.goal, q.declarations),
+            }
+        }
+        "apply" => Request::Apply {
+            fingerprint: q.reviewed.clone(),
+        },
+        "rollback" => Request::Rollback {
+            fingerprint: q.reviewed.clone(),
+        },
+        _ => return Err(invalid()),
+    })
+}
+fn exchange(w: &mut Wire, req: &Request, permit: &Access) -> Result<Result<Report>> {
+    if !permit.valid() {
+        return Err(lost());
+    }
+    w.send(req).map_err(|_| lost())?;
+    loop {
+        let reply = w
+            .receive::<Reply<Report>>(Duration::from_secs(180), 512 * 1024)
+            .map_err(|_| lost())?;
+        if !permit.valid() {
+            return Err(lost());
+        }
+        match reply {
+            Reply::Guard => w.send(&true).map_err(|_| lost())?,
+            Reply::Done(r) => return Ok(Ok(r)),
+            Reply::Error(code) => {
+                return Ok(Err(failure(match code.as_str() {
+                    "GREEN" => "DESK_GREEN",
+                    "MODEL" => "DESK_MODEL",
+                    "BUSY" => "DESK_BUSY",
+                    "EMPTY" => "DESK_EMPTY",
+                    "CHANGED" => "PROJECT_CHANGED",
+                    "RECOVERY" => "DESK_RECOVERY",
+                    _ => "DESK_TASK_FAILED",
+                })));
+            }
+            Reply::Ready { .. } => return Err(invalid()),
+        }
+    }
+}
+
+pub(crate) async fn run(handle: String, q: ProjectDeskRequest) -> Result<ProjectReportView> {
+    if q.operation == "validate" {
+        return crate::actor::call(handle.clone(), move |registry, rt| {
+            let host = registry.current(&handle)?;
+            let g = grant(host, &q.scope)?;
+            let s = session(host, &q.session, &q.scope)?;
+            let r = s.review.as_ref().ok_or_else(invalid)?;
+            if s.wire.is_none() || fingerprint(r)? != q.reviewed {
+                return Err(invalid());
+            }
+            rt.block_on(project_report::validate_tree(&g, r))?;
+            Ok(project_report::view(r.clone(), q.reviewed))
+        })
+        .await;
+    }
+    let scope = q.scope.clone();
+    let id = q.session.clone();
+    let h = handle.clone();
+    let (mut wire, req, permit) = crate::actor::call(handle.clone(), move |registry, rt| {
+        let host = registry.current(&h)?;
+        let read = grant(host, &q.scope)?;
+        let s = session(host, &q.session, &q.scope)?;
+        if s.wire.is_none() {
+            return Err(failure("DESK_BUSY"));
+        }
+        let req = request(&q, s.coder)?;
+        let mut flags = vec![];
+        if matches!(&req, Request::Apply { .. } | Request::Rollback { .. }) {
+            let phase = if matches!(&req, Request::Apply { .. }) {
+                "proposed"
+            } else {
+                "applied"
+            };
+            let r = s
+                .review
+                .as_ref()
+                .filter(|r| r.phase == phase)
+                .ok_or_else(invalid)?;
+            if fingerprint(r)? != q.reviewed {
+                return Err(invalid());
+            }
+            rt.block_on(project_report::validate_tree(&read, r))?;
+            let creating = r.coding.as_ref().is_some_and(|c| !c.created.is_empty());
+            flags = write_flags(host, &q, &read, creating)?;
+        }
+        let s = session(host, &q.session, &q.scope)?;
+        s.review = None;
+        Ok((s.wire.take().ok_or_else(lost)?, req, Access { read, flags }))
+    })
+    .await?;
+    let (wire, result, permit) = worker(move || {
+        let result = exchange(&mut wire, &req, &permit);
+        (wire, result, permit)
+    })
+    .await?;
+    crate::actor::call(handle.clone(), move |registry, rt| {
+        let host = registry.current(&handle)?;
+        let access = grant(host, &scope)?;
+        let s = session(host, &id, &scope)?;
+        if !permit.valid() || result.is_err() {
+            host.project_desk = None;
+            return Err(lost());
+        }
+        s.wire = Some(wire);
+        let report = result??;
+        if report.language != s.language || !report.valid() {
+            return Err(invalid());
+        }
+        rt.block_on(project_report::validate_tree(&access, &report))?;
+        if !permit.valid() {
+            return Err(lost());
+        }
+        let hash = fingerprint(&report)?;
+        s.review = Some(report.clone());
+        Ok(project_report::view(report, hash))
+    })
+    .await
+}

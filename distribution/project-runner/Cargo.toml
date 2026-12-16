@@ -15,6 +15,7 @@ name = "orange-project"
 path = "../../crates/desktop-bridge/examples/orange-project/main.rs"
 
 [dependencies]
+ring = "=0.17.14"
 tar = { version = "=0.4.46", default-features = false }
 flate2 = "=1.1.11"
 toml = { version = "=1.1.4", default-features = false, features = ["std","parse","serde"] }

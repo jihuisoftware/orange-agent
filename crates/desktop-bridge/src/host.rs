@@ -132,6 +132,8 @@ fn selected_workspace_grant(
         .ok_or_else(|| failure("WORKSPACE_SESSION_ACCESS_REQUIRED"))
 }
 struct Host {
+    #[cfg(target_os = "macos")]
+    project_desk: Option<project_desk::Session>,
     root: PathBuf,
     view: HostView,
     knowledge_cleanup_pending: bool,
@@ -264,6 +266,8 @@ impl HostRegistry {
                 .collect(),
         };
         self.host = Some(Host {
+            #[cfg(target_os = "macos")]
+            project_desk: None,
             root,
             view: view.clone(),
             knowledge_cleanup_pending,
@@ -421,6 +425,8 @@ impl HostRegistry {
         if host.access_tokens.get(&view.workspace_id) != Some(&session_token) {
             knowledge::forget_workspace(host, &view.workspace_id);
         }
+        #[cfg(target_os = "macos")]
+        project_desk::release(host, &view.workspace_id);
         host.grants.insert(view.workspace_id.clone(), grant.clone());
         host.access_tokens
             .insert(view.workspace_id.clone(), session_token.clone());
@@ -456,6 +462,8 @@ impl HostRegistry {
             .journal
             .open_workspace(LOCAL_OWNER, id)
             .map_err(workspace_error)?;
+        #[cfg(target_os = "macos")]
+        project_desk::release(host, id);
         local_txt::release(host, id);
         workflows::release(host, id);
         knowledge::forget_workspace(host, id);
@@ -504,6 +512,8 @@ impl HostRegistry {
             .map_err(workspace_error)?;
         host.grants.remove(id);
         host.access_tokens.remove(id);
+        #[cfg(target_os = "macos")]
+        project_desk::release(host, id);
         local_txt::release(host, id);
         workflows::release(host, id);
         knowledge::forget_workspace(host, id);
@@ -567,6 +577,8 @@ impl HostRegistry {
             grant.request_revoke();
         }
         host.access_tokens.remove(id);
+        #[cfg(target_os = "macos")]
+        project_desk::release(host, id);
         local_txt::release(host, id);
         workflows::release(host, id);
         knowledge::forget_workspace(host, id);
@@ -1048,8 +1060,12 @@ pub(crate) mod extensions;
 pub(crate) mod goals;
 
 pub(crate) mod checks;
+#[cfg(target_os = "macos")]
+pub(crate) mod project_desk;
 pub(crate) mod project_report;
 mod project_schema;
+#[cfg(target_os = "macos")]
+mod project_wire;
 
 pub(crate) mod gateway;
 pub(crate) mod studio;

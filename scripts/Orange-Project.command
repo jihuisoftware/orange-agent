@@ -61,6 +61,7 @@ echo "4  批准写入   5  回滚上次修改     6  清除本机回滚记录"
 echo "7  本机模型编程 · 从需求和失败测试生成修改预览"
 echo "8  写入中断后继续（需使用新的 resume 摘要）"
 echo "9  新建源码文件 · 指定目标与函数接口，先验证再批准"
+echo "10  与桌面配对 · 在工作台发起测试和编程"
 read -r -p "操作编号  " action
 case "$action" in
   1) op=check;;
@@ -71,6 +72,7 @@ case "$action" in
   6) op=retire;;
   7) op=code;;
   9) op=create;;
+  10) op=desk;;
   8) op=resume;;
   *) exit 1;;
 esac
@@ -90,6 +92,23 @@ if [[ "$op" != retire ]]; then
     echo "请在对话框中选择本机 Dart SDK 的 bin/dart。"
     ORANGE_DART=$(/usr/bin/osascript -e 'POSIX path of (choose file with prompt "选择本机 Dart SDK 中的 bin/dart")')
     export ORANGE_DART
+  fi
+  if [[ "$op" = desk ]]; then
+    printf '本次目录  %s\n' "$root"
+    echo "仅为此目录开放一次本机配对。配对桌面可以在隔离副本运行项目测试、读取提案、单独批准写入或回滚。"
+    echo "不导出项目报告。请仅对可信项目使用，不要分享配对码。"
+    read -r -p "输入 y 启用本机编程，输入 t 只连接测试与已有提案，回车取消  " mode
+    case "$mode" in
+      y)
+        if [[ ! -f "$ORANGE_CODER_GGUF" ]]; then
+          ORANGE_CODER_GGUF=$(/usr/bin/osascript -e 'POSIX path of (choose file with prompt "选择 Qwen2.5 Coder 0.5B Instruct Q4_K_M 模型文件")')
+          export ORANGE_CODER_GGUF
+        fi;;
+      t) unset ORANGE_CODER_GGUF;;
+      *) exit 1;;
+    esac
+    unset ORANGE_EXPORT_REPORT
+    exec "$here/orange-project" desk "$root"
   fi
   read -r -p "是否在项目中写入或更新 orange-project.json（可能包含需求、源码及诊断，请勿上传）？输入 y 同意  " answer
   if [[ "$answer" = y ]]; then export ORANGE_EXPORT_REPORT=1; else unset ORANGE_EXPORT_REPORT; fi

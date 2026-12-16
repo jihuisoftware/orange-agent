@@ -8,15 +8,22 @@ import 'personal_navigation.dart';
 import 'src/rust/api/checks.dart';
 import 'src/rust/api/host.dart';
 
-/// Only the verified local workspace can provide context. This view has no
-/// write, process-launch or remote inference capability.
+part 'project_desk.dart';
+
+/// Offline reports and live sessions have separate authority and views.
 class ProjectReportPanel extends StatefulWidget {
   const ProjectReportPanel({
     required this.gateway,
     required this.workspaces,
+    this.editings = const [],
+    this.creations = const [],
+    this.initialWorkspace,
     super.key,
   });
   final ChatGateway gateway;
+  final List<EditingAccessView> editings;
+  final List<CreationAccessView> creations;
+  final WorkspaceView? initialWorkspace;
   final List<WorkspaceView> workspaces;
   @override
   State<ProjectReportPanel> createState() => _ProjectReportPanelState();
@@ -82,7 +89,7 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
   String? note, advice, request;
   Timer? timer;
   int epoch = 0;
-  bool busy = false;
+  bool busy = false, desk = false;
   List<WorkspaceView> get roots => widget.workspaces
       .where(
         (w) => w.sessionAccess && w.permissionActive && w.sessionToken != null,
@@ -92,6 +99,10 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
   @override
   void initState() {
     super.initState();
+    if (roots.contains(widget.initialWorkspace)) {
+      selected = widget.initialWorkspace;
+      desk = true;
+    }
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -131,6 +142,7 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
     timer?.cancel();
     if (request != null) unawaited(stop(gateway, request!));
     busy = false;
+    desk = false;
     selected = null;
     report = null;
     advice = null;
@@ -287,15 +299,11 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
             Text('项目验证', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
             const Text(
-              '在项目工具中运行 Rust 或 Dart 测试并导出 orange-project.json。这里仅核对当前文件和报告，不执行报告中的命令。',
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              '有未通过的验收测试时，可在 Orange-Project.command 选择“本机模型编程”，输入需求并导出报告。先核对修改差异，再决定是否批准写入。',
+              '选择已授权的 Rust 或 Dart 项目。连接本机工具可测试、生成修改并逐文件核对。也可以只读取导出的报告。',
             ),
             const SizedBox(height: 14),
             DropdownButtonFormField<String>(
-              key: ValueKey(selected?.sessionToken),
+              key: ValueKey(selected?.workspaceId),
               initialValue: selected?.workspaceId,
               isExpanded: true,
               decoration: const InputDecoration(
@@ -318,30 +326,56 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
                           .firstOrNull;
                     }),
             ),
-            Wrap(
-              spacing: 8,
-              children: [
-                FilledButton.icon(
-                  onPressed: selected == null || busy ? null : load,
-                  icon: const Icon(Icons.fact_check_outlined),
-                  label: const Text('读取并核对报告'),
-                ),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => PersonalNavigation.jumpTo(
-                          context,
-                          PersonalSection.workspace,
-                        ),
-                  child: const Text('管理工作区'),
-                ),
-                if (r != null)
-                  TextButton(
-                    onPressed: () => setState(() => reset(widget.gateway)),
-                    child: Text(busy ? '停止等待' : '收起报告'),
+            const SizedBox(height: 10),
+            if (desk && selected != null)
+              ProjectDeskPanel(
+                key: ValueKey(('desk', selected!.workspaceId)),
+                handle: widget.gateway.handle,
+                workspace: selected!,
+                editings: widget.editings,
+                creations: widget.creations,
+                onExit: () => setState(() => desk = false),
+              )
+            else
+              Wrap(
+                spacing: 8,
+                children: [
+                  FilledButton.icon(
+                    key: const ValueKey('open-desk'),
+                    onPressed: selected == null || busy
+                        ? null
+                        : () => setState(() {
+                            timer?.cancel();
+                            report = null;
+                            note = null;
+                            advice = null;
+                            epoch++;
+                            desk = true;
+                          }),
+                    icon: const Icon(Icons.code),
+                    label: const Text('本机编程'),
                   ),
-              ],
-            ),
+                  OutlinedButton.icon(
+                    onPressed: selected == null || busy ? null : load,
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: const Text('读取并核对报告'),
+                  ),
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => PersonalNavigation.jumpTo(
+                            context,
+                            PersonalSection.workspace,
+                          ),
+                    child: const Text('管理工作区'),
+                  ),
+                  if (r != null)
+                    TextButton(
+                      onPressed: () => setState(() => reset(widget.gateway)),
+                      child: Text(busy ? '停止等待' : '收起报告'),
+                    ),
+                ],
+              ),
             if (busy) const LinearProgressIndicator(),
             if (note != null) Text(note!),
             if (r != null) ...[

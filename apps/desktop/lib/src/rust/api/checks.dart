@@ -54,6 +54,32 @@ Future<ProjectReportView> inspectProjectReportV4({
   scope: scope,
 );
 
+Future<ProjectDeskView> pairProjectDesk({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String code,
+}) => RustLib.instance.api.crateApiChecksPairProjectDesk(
+  handle: handle,
+  scope: scope,
+  code: code,
+);
+
+Future<ProjectReportView> runProjectDesk({
+  required String handle,
+  required ProjectDeskRequest request,
+}) => RustLib.instance.api.crateApiChecksRunProjectDesk(
+  handle: handle,
+  request: request,
+);
+
+Future<void> closeProjectDesk({
+  required String handle,
+  required String session,
+}) => RustLib.instance.api.crateApiChecksCloseProjectDesk(
+  handle: handle,
+  session: session,
+);
+
 class CaseResult {
   final int index;
   final String arguments;
@@ -193,6 +219,78 @@ class ProjectCodingView {
           modelSha256 == other.modelSha256 &&
           suiteSha256 == other.suiteSha256 &&
           steps == other.steps;
+}
+
+class ProjectDeskRequest {
+  final HostWorkspaceRef scope;
+  final String session;
+  final String operation;
+  final String goal;
+  final String declarations;
+  final String reviewed;
+  final String? editingToken;
+  final String? creationToken;
+
+  const ProjectDeskRequest({
+    required this.scope,
+    required this.session,
+    required this.operation,
+    required this.goal,
+    required this.declarations,
+    required this.reviewed,
+    this.editingToken,
+    this.creationToken,
+  });
+
+  @override
+  int get hashCode =>
+      scope.hashCode ^
+      session.hashCode ^
+      operation.hashCode ^
+      goal.hashCode ^
+      declarations.hashCode ^
+      reviewed.hashCode ^
+      editingToken.hashCode ^
+      creationToken.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectDeskRequest &&
+          runtimeType == other.runtimeType &&
+          scope == other.scope &&
+          session == other.session &&
+          operation == other.operation &&
+          goal == other.goal &&
+          declarations == other.declarations &&
+          reviewed == other.reviewed &&
+          editingToken == other.editingToken &&
+          creationToken == other.creationToken;
+}
+
+/// Ephemeral connection to the independently started personal project tool.
+class ProjectDeskView {
+  final String id;
+  final String language;
+  final bool coder;
+
+  const ProjectDeskView({
+    required this.id,
+    required this.language,
+    required this.coder,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ language.hashCode ^ coder.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectDeskView &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          language == other.language &&
+          coder == other.coder;
 }
 
 /// Descriptive output only. A project file cannot approve or execute a command.

@@ -6,6 +6,9 @@ pub type Request = BTreeMap<String, Vec<String>>;
 pub fn input() -> Result<(String, Request)> {
     let mut buf = String::new();
     std::io::stdin().take(8193).read_to_string(&mut buf)?;
+    parse(&buf)
+}
+pub fn parse(buf: &str) -> Result<(String, Request)> {
     if buf.len() > 8192 {
         return Err("creation request exceeds 8192 bytes".into());
     }

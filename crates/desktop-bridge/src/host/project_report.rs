@@ -59,7 +59,7 @@ pub(super) async fn locked_file(g: &WorkspaceGrant, expected: &str) -> Result<Ve
         .await?
         .into_bytes())
 }
-async fn listing(
+pub(super) async fn listing(
     g: &WorkspaceGrant,
     path: &str,
 ) -> Result<orange_protocol::tools::ListDirectoryResult> {
@@ -151,7 +151,7 @@ pub(super) async fn cargo_inputs(
     }
     Ok(contents)
 }
-async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
+pub(super) async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
     let mut expected = BTreeSet::new();
     let mut layout = None;
     match r.language.as_str() {
@@ -229,41 +229,44 @@ pub(crate) async fn inspect(handle: String, scope: HostWorkspaceRef) -> Result<P
             if grant.is_revoked() {
                 return Err(changed());
             }
-            Ok(ProjectReportView {
-                coding: r.coding.map(|c| ProjectCodingView {
-                    created: c
-                        .created
-                        .into_iter()
-                        .map(|(path, sha256)| CreatedModule { path, sha256 })
-                        .collect(),
-                    goal: c.goal,
-                    model_sha256: c.model_sha256,
-                    suite_sha256: c.suite_sha256,
-                    steps: c
-                        .steps
-                        .into_iter()
-                        .map(|t| ProjectTrialView {
-                            path: t.path,
-                            symbol: t.symbol,
-                            method: t.method,
-                            state: t.state,
-                            passed: t.passed,
-                        })
-                        .collect(),
-                }),
-                language: r.language,
-                phase: r.phase,
-                paths: r.files.into_keys().collect(),
-                fingerprint,
-                passed: r.baseline.passed,
-                failed: r.baseline.failed,
-                attempts: r.attempts,
-                rechecked_passed: r.verified.as_ref().map(|v| v.passed),
-                rechecked_failed: r.verified.as_ref().map(|v| v.failed),
-                diagnostics: r.baseline.diagnostics,
-                diff: r.diff,
-            })
+            Ok(view(r, fingerprint))
         })
     })
     .await
+}
+pub(super) fn view(r: Report, fingerprint: String) -> ProjectReportView {
+    ProjectReportView {
+        coding: r.coding.map(|c| ProjectCodingView {
+            created: c
+                .created
+                .into_iter()
+                .map(|(path, sha256)| CreatedModule { path, sha256 })
+                .collect(),
+            goal: c.goal,
+            model_sha256: c.model_sha256,
+            suite_sha256: c.suite_sha256,
+            steps: c
+                .steps
+                .into_iter()
+                .map(|t| ProjectTrialView {
+                    path: t.path,
+                    symbol: t.symbol,
+                    method: t.method,
+                    state: t.state,
+                    passed: t.passed,
+                })
+                .collect(),
+        }),
+        language: r.language,
+        phase: r.phase,
+        paths: r.files.into_keys().collect(),
+        fingerprint,
+        passed: r.baseline.passed,
+        failed: r.baseline.failed,
+        attempts: r.attempts,
+        rechecked_passed: r.verified.as_ref().map(|v| v.passed),
+        rechecked_failed: r.verified.as_ref().map(|v| v.failed),
+        diagnostics: r.baseline.diagnostics,
+        diff: r.diff,
+    }
 }

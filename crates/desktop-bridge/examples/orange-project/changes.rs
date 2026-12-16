@@ -233,6 +233,33 @@ impl State {
         File::open(self.path.parent().ok_or("state directory")?)?.sync_all()?;
         Ok(())
     }
+    // The on-disk journal is private. Only a matching, settled preview or
+    // publication may be reviewed in a newly paired session.
+    pub fn review(&self, root: &Path) -> Result<Report> {
+        if !self.path.try_exists()? {
+            return Err("no active change".into());
+        }
+        let r = self.load()?;
+        let undo = r.stage == "applied";
+        if (!undo && r.stage != "proposed") || r.flight.is_some() {
+            return Err("incomplete operation".into());
+        }
+        let current = read_tree(root, &r.report.language)?;
+        let (before, after) = Self::versions(&r, &current)?;
+        r.check_created(root)?;
+        if current != if undo { after } else { before }
+            || r.report.receipt.as_ref() != Some(&r.id(root, undo)?)
+        {
+            return Err("stale change".into());
+        }
+        let mut report = r.report;
+        report.phase = r.stage;
+        report.files = hashes(&current);
+        if !report.valid() {
+            return Err("invalid review".into());
+        }
+        Ok(report)
+    }
     pub fn status(&self, root: &Path) -> Result<()> {
         if !self.path.try_exists()? {
             println!("no active change");
@@ -348,6 +375,7 @@ impl State {
             return Err("invalid proposal".into());
         }
         r.report = report.clone();
+        desk::guard()?;
         save(&self.path, &r)
     }
     pub fn publish(&self, root: &Path, lang: &str, id: &str, action: Action) -> Result<Report> {
@@ -386,6 +414,7 @@ impl State {
         if read_tree(root, lang)? != current {
             return Err("project changed after review".into());
         }
+        desk::guard()?;
         self.tidy(root, &mut r)?;
         r.stage = if undo { "reverting" } else { "applying" }.into();
         let rollback_id = r.id(root, true)?;
@@ -409,6 +438,7 @@ impl State {
                     return Err("project changed during publication".into());
                 }
                 r.check_created(root)?;
+                desk::guard()?;
                 if r.created.contains_key(&path) {
                     self.create_or_retract(root, &mut r, &path)?;
                 } else {
