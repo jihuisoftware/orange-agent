@@ -1,0 +1,11 @@
+[workspace]
+members = ["query"]
+resolver = "3"
+
+[package]
+name = "orange-limit"
+edition = "2024"
+version = "0.1.0"
+
+[dependencies]
+query = { path = "query" }

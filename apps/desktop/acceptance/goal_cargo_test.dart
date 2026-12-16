@@ -22,8 +22,15 @@ void main() {
       expected = env['ORANGE_TEST_VERDICT']!;
   final root = '$base/domain';
   final sourceCase = env['ORANGE_UTILITIES_TASK'] != null;
+  final application = env['ORANGE_APP_CASE'] == '1';
   final withPlatformCase = expected != 'passed';
-  final testCount = (sourceCase ? 14 : 3) + (withPlatformCase ? 1 : 0);
+  final testCount =
+      (application
+          ? 17
+          : sourceCase
+          ? 14
+          : 3) +
+      (withPlatformCase ? 1 : 0);
   final record = File('$base/goal-ticket');
   late String handle, secret;
   late WorkspaceView w;
@@ -121,7 +128,9 @@ void main() {
   );
   Future<void> drift(Future<Object?> Function() invoke) async {
     final file = File(
-          sourceCase
+          application
+              ? '$root/tests/rules.rs'
+              : sourceCase
               ? '$root/utils/elapsed/tests/limits.rs'
               : '$root/tests/behavior.rs',
         ),
@@ -228,7 +237,10 @@ void main() {
       if (sourceCase) {
         expect(baseline.failed, 1);
         expect(baseline.passed, testCount - 1);
-        expect(baseline.diagnostics, contains('duration_must_not_wrap'));
+        expect(
+          baseline.diagnostics,
+          contains(application ? 'tests::boundary' : 'duration_must_not_wrap'),
+        );
         if (withPlatformCase) {
           expect(baseline.diagnostics, contains('test same_case ... ok'));
         }
@@ -238,8 +250,14 @@ void main() {
       expect(candidate.phase, 'proposed');
       if (sourceCase) {
         expect(candidate.coding!.created, isEmpty);
-        expect(candidate.coding!.steps.last.path, 'utils/elapsed/src/lib.rs');
-        expect(candidate.coding!.steps.last.symbol, 'format_duration');
+        expect(
+          candidate.coding!.steps.last.path,
+          application ? 'src/main.rs' : 'utils/elapsed/src/lib.rs',
+        );
+        expect(
+          candidate.coding!.steps.last.symbol,
+          application ? 'cap_minutes' : 'format_duration',
+        );
         expect(candidate.coding!.steps.last.state, 'verified');
         expect(candidate.recheckedPassed, testCount);
         expect(candidate.recheckedFailed, 0);
@@ -341,7 +359,11 @@ void main() {
       await wait(find.text('仅批准上传副本'));
       expect(
         find.textContaining(
-          sourceCase ? 'utils/elapsed/src/lib.rs ·' : 'src/labels.rs ·',
+          application
+              ? 'query/src/main.rs ·'
+              : sourceCase
+              ? 'utils/elapsed/src/lib.rs ·'
+              : 'src/labels.rs ·',
         ),
         findsOneWidget,
       );
@@ -428,7 +450,10 @@ void main() {
               .split('\n')
               .where((s) => s.trimLeft().startsWith('Running '))
               .toList();
-          expect(headers.length, expected == 'passed' ? 3 : 4);
+          expect(
+            headers.length,
+            (application ? 7 : 3) + (withPlatformCase ? 1 : 0),
+          );
           if (expected == 'mismatch') {
             expect(result.testLog, contains('test other_case ... ok'));
             expect(result.testLog, isNot(contains('test same_case ... ok')));
@@ -442,10 +467,33 @@ void main() {
           ).allMatches(result.testLog!);
           expect(identities.length, testCount);
           debugPrint('UTILITIES_TARGETS ${jsonEncode(headers)}');
-          expect(
-            result.testLog,
-            contains('test duration_must_not_wrap ... ok'),
-          );
+          if (application) {
+            for (final target in [
+              'src/main.rs',
+              'query/src/main.rs',
+              'query/src/lib.rs',
+              'query/tests/rules.rs',
+              'tests/rules.rs',
+            ]) {
+              expect(
+                headers.where((s) => s.contains('/project/$target (')),
+                hasLength(1),
+              );
+            }
+            expect(
+              'test query_value ... ok'.allMatches(result.testLog!),
+              hasLength(2),
+            );
+            expect(
+              'test tests::boundary ... ok'.allMatches(result.testLog!),
+              hasLength(2),
+            );
+          } else {
+            expect(
+              result.testLog,
+              contains('test duration_must_not_wrap ... ok'),
+            );
+          }
           expect(
             result.testLog,
             contains(

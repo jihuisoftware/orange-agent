@@ -269,7 +269,7 @@ class _ProjectState extends State<VirtualProjectDialog>
         BridgeError(code: 'CARGO_LAYOUT') =>
           '无法读取完整的 Cargo 工程。请检查根目录、工作区成员、文件权限和大小。',
         BridgeError(code: 'CARGO_UNSUPPORTED') =>
-          '请核对成员清单和 Cargo.lock。远端仅支持工作区路径依赖和锁定的 itoa 1.0.18。',
+          '请核对成员清单、入口文件和 Cargo.lock。所有直接与间接依赖须匹配节点离线清单或工作区成员。',
         BridgeError(code: 'OWNED_NOT_FOUND') => '未找到该副本，或节点未开启隔离工作区。不会自动重新上传。',
         BridgeError(code: 'OWNED_DENIED') => '设备拒绝访问。请检查配对、工作区开关和虚拟机镜像摘要。',
         BridgeError(code: 'OWNED_INVALID') => '请检查文件数量、类型、路径和大小。',
@@ -431,7 +431,7 @@ class _ProjectState extends State<VirtualProjectDialog>
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  '在自己的 Linux 设备上用一次性 KVM 虚拟机运行测试。单库模式手动选取模块，Cargo 模式按清单核对库包和依赖。',
+                  '在自己的 Linux 设备上用一次性 KVM 虚拟机运行测试。单库模式手动选取模块，Cargo 模式按清单核对应用、库和依赖。',
                 ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -527,7 +527,7 @@ class _ProjectState extends State<VirtualProjectDialog>
         Text('选择 Cargo 工作区根目录', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         const Text(
-          '读取根 Cargo.toml 和 Cargo.lock，以及各库包清单、src 与 tests 内的 Rust 文件。生成预览时不传输内容。',
+          '读取根 Cargo.toml 和 Cargo.lock，以及各包清单、src 与 tests 内的 Rust 文件。生成预览时不传输内容。',
         ),
         const SizedBox(height: 12),
       ] else if (rust) ...[
@@ -564,10 +564,12 @@ class _ProjectState extends State<VirtualProjectDialog>
       if (rust) ...[
         const SizedBox(height: 10),
         if (cargo) ...[
-          const Text('最多 16 个库包、96 个文件，每个最多 64 KiB，合计最多 2 MiB。'),
+          const Text(
+            '支持 src/main.rs 和 src/lib.rs。最多 16 个包、96 个文件，每个最多 64 KiB，合计最多 2 MiB。',
+          ),
           const SizedBox(height: 8),
           const Text(
-            '支持成员间的路径依赖和镜像内的 itoa 1.0.18。不上传依赖归档、不联网下载。需要节点开启 Cargo 模式。',
+            '节点需开启 Cargo 模式。支持成员路径依赖及以下离线版本。依赖归档不会上传或在线下载。\nitoa 1.0.18、form_urlencoded 1.2.2、percent-encoding 2.3.2、ryu 1.0.23、memchr 2.8.3、base64 0.22.1、fnv 1.0.7。',
           ),
         ] else
           const Text('入口和每个模块最多 64 KiB。可选 1 至 16 个附加模块，合计最多 256 KiB。'),

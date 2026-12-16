@@ -35,6 +35,9 @@ if [[ -z "${ORANGE_DART:-}" ]]; then
   fi
 fi
 if [[ "$#" -gt 0 ]]; then
+  if [[ -z "${ORANGE_CRATE_DIR:-}" && -f "$here/archives/approved.json" ]]; then
+    export ORANGE_CRATE_DIR="$here/archives"
+  fi
   if [[ "$#" -ge 2 && "$1" != status && "$1" != retire ]]; then select_local_cargo "$2"; fi
   exec "$here/orange-project" "$@"
 fi
@@ -43,6 +46,7 @@ echo "1  Rust 示例     2  Dart 示例     3  选择其他文件夹"
 echo "4  Rust 标签处理     5  Dart 标签处理     6  Rust 多包与锁定依赖"
 echo "7  Rust 创建模块和修复旧函数     8  Dart 创建文件和修复旧函数"
 echo "9  Dart 编译纠错与测试失败再规划"
+echo "10  Rust 命令行应用 · 混合包、同名测试与离线依赖"
 read -r -p "项目编号  " n
 case "$n" in
   1) root="$here/examples/rust";;
@@ -52,8 +56,9 @@ case "$n" in
   7) root="$here/create/rust";;
   8) root="$here/create/dart";;
   9) root="$here/compile/dart";;
+  10) root="$here/application"; export ORANGE_CRATE_DIR="$here/archives";;
   6) root="$here/workspace"; export ORANGE_CRATE_DIR="$here/archives";;
-  3) root=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选择 Cargo 工作区根目录、Rust 库或 Dart 包")');;
+  3) root=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选择 Cargo 工作区、Rust 应用、Rust 库或 Dart 包")');;
   *) exit 1;;
 esac
 echo "1  仅测试     2  生成修复预览     3  查看上次差异及摘要"
@@ -82,10 +87,12 @@ if [[ "$op" != retire ]]; then
     echo "未找到 Rust 1.98.1。请安装该工具链或指定 ORANGE_CARGO 的绝对路径。"; exit 1
   fi
   if [[ "$n" = 3 && -f "$root/Cargo.toml" && -z "${ORANGE_CRATE_DIR:-}" ]]; then
-    read -r -p "需要使用第三方依赖吗？输入 y 选择离线 .crate 目录，仅本地路径依赖请回车  " deps
+    read -r -p "回车使用随工具提供的离线依赖，输入 y 选择其他可信 .crate 目录  " deps
     if [[ "$deps" = y ]]; then
       ORANGE_CRATE_DIR=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选择可信的 .crate 归档目录")')
       export ORANGE_CRATE_DIR
+    elif [[ -f "$here/archives/approved.json" ]]; then
+      export ORANGE_CRATE_DIR="$here/archives"
     fi
   fi
   if [[ -f "$root/pubspec.yaml" && ! -x "${ORANGE_DART:-}" ]]; then
@@ -123,6 +130,14 @@ case "$op" in
     if [[ "$n" = 4 || "$n" = 5 || "$n" = 6 ]]; then
       echo "示例需求可使用下面的英文，或自行输入需求。"
       echo "Normalize labels by trimming whitespace and converting to lowercase. A label needs review if and only if it is empty after trimming."
+    fi
+    if [[ "$n" = 10 && "$op" = code ]]; then
+      goal='cap_minutes should cap the number of minutes at u16::MAX instead of wrapping. Keep smaller numbers unchanged.'
+      echo "$goal"
+      read -r -p "仅生成并复测修改候选？输入 y 同意  " use
+      [[ "$use" = y ]] || exit 1
+      printf '%s\n' "$goal" | "$here/orange-project" code "$root"
+      exit $?
     fi
     if [[ "$n" = 9 && "$op" = code ]]; then
       goal='normalizeLabel trims whitespace and converts to lowercase. labelSize returns the length after trimming whitespace. needsReview returns true only if the input is empty after trimming whitespace.'

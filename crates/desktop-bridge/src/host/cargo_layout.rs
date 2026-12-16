@@ -248,8 +248,18 @@ pub fn validate(layout: &Layout, files: &BTreeMap<String, String>) -> Check<Vec<
         {
             return Err("unsupported library or test harness");
         }
-        if !files.contains_key(&format!("{prefix}src/lib.rs")) {
-            return Err("expected src/lib.rs in every package");
+        let lib = files.contains_key(&format!("{prefix}src/lib.rs"));
+        let app = files.contains_key(&format!("{prefix}src/main.rs"));
+        if (!lib && !app)
+            || (!lib && t.contains_key("lib"))
+            || package
+                .get("autobins")
+                .is_some_and(|v| v.as_bool() != Some(true))
+            || files
+                .keys()
+                .any(|p| p.starts_with(&format!("{prefix}src/bin/")))
+        {
+            return Err("expected a default library or executable without extra binary targets");
         }
     }
     let (local, crates) = locked(files.get("Cargo.lock").ok_or("Cargo.lock required")?)?;
@@ -325,6 +335,34 @@ pub fn locked(body: &str) -> Check<(BTreeSet<String>, Vec<Archive>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frozen_library_binary_and_mixed_packages() {
+        let root = "[package]\nname='app'\nversion='1.0.0'\n";
+        let layout = Layout::parse(root).expect("root");
+        let mut files = BTreeMap::from([
+            ("Cargo.toml".to_owned(), root.to_owned()),
+            (
+                "Cargo.lock".to_owned(),
+                "version=4\n[[package]]\nname='app'\nversion='1.0.0'".to_owned(),
+            ),
+        ]);
+        assert!(validate(&layout, &files).is_err());
+        files.insert("src/main.rs".into(), "fn main() {}".into());
+        assert!(validate(&layout, &files).is_ok());
+        files.insert("src/lib.rs".into(), "pub fn value() {}".into());
+        assert!(validate(&layout, &files).is_ok());
+        for extra in [
+            "autobins=false",
+            "[[bin]]\npath='../other.rs'",
+            "build='script.rs'",
+        ] {
+            files.insert("Cargo.toml".into(), format!("{root}{extra}"));
+            assert!(validate(&layout, &files).is_err());
+        }
+        files.insert("Cargo.toml".into(), root.into());
+        files.insert("src/bin/extra.rs".into(), "fn main(){}".into());
+        assert!(validate(&layout, &files).is_err());
+    }
     #[test]
     fn reject_aliases_globs_and_escapes() {
         for name in [

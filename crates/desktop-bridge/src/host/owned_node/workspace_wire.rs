@@ -7,12 +7,39 @@ use std::collections::BTreeSet;
 pub const PROTOCOL: &str = "orange-owned-workspace-v3";
 pub const PROFILE: &str = "wasmi-2.0.6-pure-frame-v1";
 pub const RUST_VM: &str = "rustc-1.97.1-kvm-v1:";
-pub const CARGO_PIN: &str = "b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417";
+pub const CARGO_PIN: &str = "bbf92a2eca027b5a06220515484d9a1b0572879dafbb9b7ab5f81b0d40dc1f74";
 pub const CARGO_PROFILE: &str =
-    "cargo-1.97.1-kvm-v1:b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417";
+    "cargo-1.97.1-kvm-v2:bbf92a2eca027b5a06220515484d9a1b0572879dafbb9b7ab5f81b0d40dc1f74";
 pub const CARGO_FILES: usize = 96;
 pub const CARGO_TOTAL: u32 = 2 * 1024 * 1024;
 pub const CRATE_PIN: &str = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682";
+pub const CARGO_ARCHIVES: &[(&str, &str)] = &[
+    ("itoa-1.0.18", CRATE_PIN),
+    (
+        "form_urlencoded-1.2.2",
+        "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf",
+    ),
+    (
+        "percent-encoding-2.3.2",
+        "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+    ),
+    (
+        "ryu-1.0.23",
+        "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f",
+    ),
+    (
+        "memchr-2.8.3",
+        "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98",
+    ),
+    (
+        "base64-0.22.1",
+        "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6",
+    ),
+    (
+        "fnv-1.0.7",
+        "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1",
+    ),
+];
 pub fn rust_source(name: &str) -> bool {
     name.starts_with("src/")
         && name.ends_with(".rs")
@@ -205,7 +232,7 @@ pub fn cargo_snapshot(files: &std::collections::BTreeMap<String, String>) -> Opt
     let archives = cargo_layout::validate(&ws, files).ok()?;
     if archives
         .iter()
-        .any(|a| a.name != "itoa-1.0.18" || a.checksum != CRATE_PIN)
+        .any(|a| !CARGO_ARCHIVES.contains(&(a.name.as_str(), a.checksum.as_str())))
     {
         return None;
     }

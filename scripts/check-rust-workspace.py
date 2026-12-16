@@ -77,9 +77,16 @@ def run(args,root,config):
         if args.case=='revoked':assert args.utilities_source and args.restart_worker
         project=root/'domain'
         if args.utilities_source:
-            from cargo_source_case import TASK, REVISION, materialize
-            materialize(args.utilities_source, project)
-            env['ORANGE_UTILITIES_TASK']=TASK
+            from cargo_source_case import APP_TASK, TASK, REVISION, materialize
+            app=args.runner.resolve().parent/'application' if args.application else None
+            if app:
+                assert app.is_dir() and not app.is_symlink() and all(not p.is_symlink() for p in app.rglob('*'))
+                expected=ROOT/'examples/project-application'
+                def tree(folder):
+                    return {p.relative_to(folder):p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+                assert tree(expected)==tree(app)
+            materialize(args.utilities_source, project,app)
+            env['ORANGE_UTILITIES_TASK']=APP_TASK if app else TASK
             print('UTILITIES_SOURCE',REVISION,flush=True)
         else:
             env.pop('ORANGE_UTILITIES_TASK',None)
@@ -89,7 +96,7 @@ def run(args,root,config):
             # failure must both prevent accepting the explicitly remote goal.
             linux_name='other_case' if args.case=='mismatch' else 'same_case'
             result={'mismatch':'true','test_failed':'false','revoked':'{std::thread::sleep(std::time::Duration::from_secs(30)); true}'}[args.case]
-            tests=project/('utils/elapsed/tests' if args.utilities_source else 'tests')
+            tests=project/('utils/elapsed/tests' if args.utilities_source and not args.application else 'tests')
             (tests/'platform.rs').write_text(
               '#[cfg(not(target_os="linux"))] #[test] fn same_case(){assert!(true);}\n'
               f'#[cfg(target_os="linux")] #[test] fn {linux_name}(){{{{assert!({result});}}}}\n')
@@ -105,13 +112,14 @@ def run(args,root,config):
              ORANGE_CODER_GGUF=str(model/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
         env.pop('ORANGE_EXPORT_REPORT',None)
         env.pop('ORANGE_CRATE_DIR',None)
+        env['ORANGE_APP_CASE']='1' if args.application else '0'
         subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded',
                         'acceptance/goal_cargo_test.dart'],cwd=APP,env=dict(env,ORANGE_RUN_STAGE='prepare'),check=True,timeout=460)
         if args.utilities_source:
             after=snapshot()
-            assert before.keys()==after.keys() and [str(p) for p in after if after[p]!=before[p]]==['utils/elapsed/src/lib.rs']
+            assert before.keys()==after.keys() and [str(p) for p in after if after[p]!=before[p]]==['src/main.rs' if args.application else 'utils/elapsed/src/lib.rs']
             from cargo_source_case import independent
-            independent(project,root,env,runner=args.runner.resolve(strict=True))
+            independent(project,root,env,runner=args.runner.resolve(strict=True),application=args.application)
         else:
             assert (project/'src/labels.rs').is_file()
     elif args.cargo:
@@ -211,6 +219,7 @@ if __name__=='__main__':
     parser.add_argument('--restart-worker', action='store_true',help='Restart the disposable Linux node around the queued task and after purging')
     parser.add_argument('--cargo',action='store_true')
     parser.add_argument('--goal',action='store_true')
+    parser.add_argument('--application',action='store_true',help='Include the packaged binary, mixed crate and transitive dependencies')
     parser.add_argument('--utilities-source',type=Path,help='Local Codex Git checkout containing the pinned utilities')
     parser.add_argument('--runtime',type=Path)
     parser.add_argument('--runner',type=Path)
@@ -221,6 +230,7 @@ if __name__=='__main__':
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-vm-ui-') as folder:
         args=parser.parse_args()
+        if args.application and not args.utilities_source:parser.error('Application test requires pinned utilities')
         if (args.restart_worker or args.case=='revoked') and not (args.goal and args.cargo and args.utilities_source and args.restart_worker and args.case in ('passed','revoked')):
             parser.error('Restart checks require the pinned test workspace and passed or revoked mode')
         if args.utilities_source and not (args.goal and args.cargo):

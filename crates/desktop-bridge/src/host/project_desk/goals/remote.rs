@@ -119,9 +119,12 @@ pub(crate) fn guard(
 
 type Manifests = BTreeMap<String, String>;
 
-// Cargo prints "src/lib.rs" relative to each package. Resolve only library
-// targets with a known guest artifact shape, never by run order or case count.
-fn libraries(manifests: &Manifests) -> Option<BTreeMap<String, String>> {
+// Check each guest test executable against the hash-checked source snapshot.
+// A package may expose both lib.rs and main.rs with the same crate name.
+fn unit_targets(
+    manifests: &Manifests,
+    files: &[crate::api::owned_node::VirtualInput],
+) -> Option<BTreeMap<String, String>> {
     let mut names = BTreeMap::new();
     for (path, body) in manifests {
         let prefix = path.strip_suffix("Cargo.toml")?;
@@ -133,10 +136,23 @@ fn libraries(manifests: &Manifests) -> Option<BTreeMap<String, String>> {
             Some(value) => value.as_str()?.to_owned(),
             None => package.get("name")?.as_str()?.replace('-', "_"),
         };
-        if name.is_empty()
-            || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-            || names.insert(name, format!("{prefix}src/lib.rs")).is_some()
-        {
+        let mut found = false;
+        for (entry, stem) in [
+            ("lib.rs", name),
+            ("main.rs", package.get("name")?.as_str()?.replace('-', "_")),
+        ] {
+            let path = format!("{prefix}src/{entry}");
+            if files.iter().any(|f| f.path == path) {
+                if stem.is_empty()
+                    || !stem.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    || names.insert(format!("{entry}:{stem}"), path).is_some()
+                {
+                    return None;
+                }
+                found = true;
+            }
+        }
+        if !found {
             return None;
         }
     }
@@ -148,7 +164,8 @@ fn suite(
     files: &[crate::api::owned_node::VirtualInput],
     manifests: &Manifests,
 ) -> Option<String> {
-    let libraries = libraries(manifests)?;
+    let libraries = unit_targets(manifests, files)?;
+    let mut seen_executables = BTreeSet::new();
     let mut seen_targets = BTreeSet::new();
     let mut names = BTreeSet::new();
     let mut selected = None;
@@ -162,31 +179,50 @@ fn suite(
             let (kind, path) = target
                 .strip_prefix("unittests ")
                 .map_or(("", target), |p| ("unittests ", p));
+            let absolute = path.starts_with("/project/");
             let path = path.strip_prefix("/project/").unwrap_or(path);
             if kind.is_empty() && !(path.starts_with("tests/") || path.contains("/tests/")) {
                 return None;
             }
-            let library = if !kind.is_empty() && !libraries.is_empty() {
+            let library = if (!kind.is_empty() || absolute) && !libraries.is_empty() {
                 let artifact = executable
                     .strip_prefix("/work/")
                     .unwrap_or(executable)
                     .strip_prefix("out/x86_64-unknown-linux-musl/debug/deps/")?;
                 let (name, suffix) = artifact.rsplit_once('-')?;
-                if suffix.len() != 16
+                if !seen_executables.insert(artifact)
+                    || suffix.len() != 16
                     || !suffix
                         .bytes()
                         .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
                 {
                     return None;
                 }
-                Some(libraries.get(name)?)
+                if !kind.is_empty() {
+                    let entry = path.rsplit('/').next()?;
+                    Some(libraries.get(&format!("{entry}:{}", name.replace('-', "_")))?)
+                } else {
+                    let rest = path
+                        .strip_prefix("tests/")
+                        .or_else(|| path.split_once("/tests/").map(|(_, r)| r))?;
+                    let expected = rest
+                        .strip_suffix("/main.rs")
+                        .or_else(|| rest.strip_suffix(".rs"))?;
+                    if expected.contains('/')
+                        || (expected != name && expected.replace('-', "_") != name)
+                    {
+                        return None;
+                    }
+                    None
+                }
             } else {
                 None
             };
             let mut roots = files.iter().filter(|f| {
                 library.is_none_or(|p| p == &f.path)
                     && (f.path == path
-                        || f.path.strip_suffix(path).is_some_and(|p| p.ends_with('/')))
+                        || (!absolute
+                            && f.path.strip_suffix(path).is_some_and(|p| p.ends_with('/'))))
             });
             let file = roots.next()?;
             if roots.next().is_some()
@@ -295,6 +331,52 @@ mod tests {
             path: name.into(),
             bytes: 50,
             sha256: digest(name),
+        }
+    }
+    #[test]
+    fn executable_and_library_accept_only_distinct_canonical_integration_artifacts() {
+        let files = vec![
+            input("a/src/main.rs"),
+            input("a/src/lib.rs"),
+            input("b/src/lib.rs"),
+            input("a/tests/rules.rs"),
+            input("b/tests/rules.rs"),
+        ];
+        let manifests = Manifests::from([
+            ("a/Cargo.toml".into(), "[package]\nname='alpha-app'".into()),
+            ("b/Cargo.toml".into(), "[package]\nname='beta'".into()),
+        ]);
+        let mut log = String::new();
+        let mut expected = BTreeSet::new();
+        for (index, (source, exe)) in [
+            ("a/src/main.rs", "alpha_app"),
+            ("a/src/lib.rs", "alpha_app"),
+            ("b/src/lib.rs", "beta"),
+            ("a/tests/rules.rs", "rules"),
+            ("b/tests/rules.rs", "rules"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let kind = if source.contains("/src/") {
+                "unittests "
+            } else {
+                ""
+            };
+            log.push_str(&format!("Running {kind}/project/{source} (out/x86_64-unknown-linux-musl/debug/deps/{exe}-{index:016x})\ntest shared ... ok\ntest result: ok\n"));
+            expected.insert(format!("{kind}{source}::shared"));
+        }
+        assert_eq!(
+            suite(&log, &files, &manifests),
+            Some(hash(&expected).expect("digest"))
+        );
+        for bad in [
+            log.replace("rules-", "wrong-"),
+            log.replace("/project/b/tests/", "tests/"),
+            log.replace("0000000000000004", "0000000000000003"),
+            log.replace("a/src/main.rs", "a/src/lib.rs"),
+        ] {
+            assert!(suite(&bad, &files, &manifests).is_none());
         }
     }
     #[test]

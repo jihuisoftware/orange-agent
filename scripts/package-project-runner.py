@@ -81,17 +81,26 @@ def payload(rev,node,program,packaging=None):
     def blob(path):return git('show',rev+':'+path)
     files={'orange-project':program,'Orange-Project.command':git('show',(packaging or rev)+':scripts/Orange-Project.command'),
            'README.md':blob('docs/project-agent.md'),'Cargo.lock':blob('distribution/project-runner/Cargo.lock')}
-    for src,dest in [('examples/project-workspace','workspace'),('examples/project-create','create'),('examples/project-compile','compile'),('examples/project-coding','coding'),('examples/project-checks','examples')]:
+    for src,dest in [('examples/project-application','application'),('examples/project-workspace','workspace'),('examples/project-create','create'),('examples/project-compile','compile'),('examples/project-coding','coding'),('examples/project-checks','examples')]:
         for name in git('ls-tree','-r','--name-only',rev,'--',src).decode().splitlines():
             files[dest+name[len(src):]]=blob(name)
     example=tomllib.loads(files['workspace/Cargo.lock'].decode())
     dependency,=[p for p in example['package'] if 'source' in p]
     assert (dependency['name'],dependency['version'])==('itoa','1.0.18')
-    name='itoa-1.0.18.crate'
+    pins=json.loads(blob('config/cargo-offline.json'))
+    assert pins['itoa-1.0.18']==dependency['checksum']
+    files['archives/approved.json']=blob('config/cargo-offline.json')
     cache=Path(os.environ.get('CARGO_HOME',Path.home()/'.cargo'))/'registry/cache'
-    crate,=cache.glob('index.crates.io-*/'+name)
-    files['archives/'+name]=crate.read_bytes()
-    assert sha(files['archives/'+name])==dependency['checksum']
+    supplied=[]
+    for label,checksum in sorted(pins.items()):
+        assert re.fullmatch(r'[A-Za-z0-9_-]+-\d+\.\d+\.\d+',label)
+        name=label+'.crate'
+        crate,=cache.glob('index.crates.io-*/'+name)
+        files['archives/'+name]=crate.read_bytes()
+        assert sha(files['archives/'+name])==checksum
+        package,version=label.rsplit('-',1)
+        supplied.append(cached_notice(dict(name=package,version=version,checksum=checksum),files))
+    files['archives/notices.json']=(json.dumps(supplied,indent=2,sort_keys=True)+'\n').encode()
     assert sha(node.read_bytes())==NODE
     with tarfile.open(node) as archive:
         def read(name):
@@ -125,7 +134,7 @@ def payload(rev,node,program,packaging=None):
         files['licenses/inventory.json']=json.dumps({'source':rev,'packages':rows},indent=2,sort_keys=True).encode()
     def hashes(names):
         return ''.join(sha(files[n])+'  '+n+'\n' for n in sorted(names)).encode()
-    files['PROGRAMS.sha256']=hashes(['orange-project','bin/llama-server'])
+    files['PROGRAMS.sha256']=hashes(['orange-project','bin/llama-server',*[p for p in files if p.startswith('archives/')]])
     files['SHA256SUMS']=hashes(files)
     return files,len(rows)
 

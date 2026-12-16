@@ -209,8 +209,13 @@ fn ordinary(attrs: &[syn::Attribute]) -> bool {
 pub(crate) fn production(files: &Files) -> BTreeSet<String> {
     let mut todo = files
         .keys()
-        .filter(|name| cargo_layout::relative(name) == Some("src/lib.rs"))
-        .map(|name| (name.clone(), name.trim_end_matches("/lib.rs").to_string()))
+        .filter(|name| {
+            matches!(
+                cargo_layout::relative(name),
+                Some("src/lib.rs" | "src/main.rs")
+            )
+        })
+        .filter_map(|name| Some((name.clone(), name.rsplit_once('/')?.0.to_string())))
         .collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
     while let Some((path, base)) = todo.pop() {
@@ -451,6 +456,35 @@ pub(super) fn plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_binary_root_admits_helpers_but_preserves_entrypoint_and_tests() {
+        let text = "mod rules; fn main(){println!(\"{}\",answer(1));} fn answer(v:i64)->i64 {v} #[cfg(test)] mod tests {#[test] fn a(){assert!(true)}}";
+        let files = Files::from([
+            ("src/main.rs".into(), text.into()),
+            ("src/rules.rs".into(), "pub fn compute(){}".into()),
+            ("src/unused.rs".into(), "fn unused(){}".into()),
+        ]);
+        assert_eq!(
+            production(&files),
+            BTreeSet::from(["src/main.rs".into(), "src/rules.rs".into()])
+        );
+        let mut targets = vec![];
+        index_source("src/main.rs", text, "rust", &mut targets);
+        assert_eq!(targets.len(), 1);
+        let patched = targets[0]
+            .replace(&files, "{v.abs()}", "rust")
+            .expect("candidate");
+        assert_eq!(patched["src/main.rs"], text.replace("{v}", "{v.abs()}"));
+        for protected in ["answer(1)", "true"] {
+            assert!(!body_changes_only(
+                "src/main.rs",
+                text,
+                &text.replace(protected, "false"),
+                "rust",
+                |_| true
+            ));
+        }
+    }
     #[test]
     fn patches_only_one_rust_body_after_unicode_and_preserves_signature() {
         let text = "// 橙子\npub fn name(x:i32)->i32 { x }\nfn keep() {}\n";

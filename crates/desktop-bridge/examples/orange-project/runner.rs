@@ -287,7 +287,6 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
                 "--workspace",
                 "--offline",
                 "--frozen",
-                "--lib",
                 "--tests",
                 "--no-fail-fast",
                 "--message-format=json",

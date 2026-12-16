@@ -110,7 +110,6 @@ pub(super) fn diagnose(work: &Path, cargo: &Path, files: &Files) -> Result<Optio
             "--workspace",
             "--offline",
             "--frozen",
-            "--lib",
             "--tests",
             "--no-run",
             "--message-format=json",

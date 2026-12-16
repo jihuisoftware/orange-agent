@@ -88,7 +88,10 @@ pub(super) fn signature(sig: &str, lang: &str) -> Result<String> {
 pub fn inferred(files: &Files, issues: &[runner::compiler::Issue]) -> Request {
     let mut req = Request::new();
     for (path, text) in files {
-        if cargo_layout::relative(path) != Some("src/lib.rs") {
+        if !matches!(
+            cargo_layout::relative(path),
+            Some("src/lib.rs" | "src/main.rs")
+        ) {
             continue;
         }
         let Ok(ast) = syn::parse_file(text) else {
@@ -108,7 +111,10 @@ pub fn inferred(files: &Files, issues: &[runner::compiler::Issue]) -> Request {
             {
                 continue;
             }
-            let target = format!("{}/{}.rs", path.trim_end_matches("/lib.rs"), m.ident);
+            let Some((src, _)) = path.rsplit_once('/') else {
+                continue;
+            };
+            let target = format!("{src}/{}.rs", m.ident);
             if files.contains_key(&target) || module_path(&target, "rust").is_none() {
                 continue;
             }
@@ -159,7 +165,10 @@ pub fn inferred(files: &Files, issues: &[runner::compiler::Issue]) -> Request {
 }
 
 pub fn register(path: &str, old: &str, created: impl Iterator<Item = String>) -> Result<String> {
-    if cargo_layout::relative(path) != Some("src/lib.rs") {
+    if !matches!(
+        cargo_layout::relative(path),
+        Some("src/lib.rs" | "src/main.rs")
+    ) {
         return Ok(old.into());
     }
     let mut updated = old.to_string();
@@ -167,7 +176,7 @@ pub fn register(path: &str, old: &str, created: impl Iterator<Item = String>) ->
         let Some((prefix, name)) = module_path(&file, "rust") else {
             continue;
         };
-        if path != format!("{prefix}src/lib.rs") {
+        if path != format!("{prefix}src/lib.rs") && path != format!("{prefix}src/main.rs") {
             continue;
         }
         let ast = syn::parse_file(old)?;
@@ -210,7 +219,29 @@ fn prepare(files: &Files, lang: &str, req: &Request) -> Result<Files> {
             return Err("new file conflicts with project".into());
         }
         if lang == "rust" {
-            let lib = format!("{prefix}src/lib.rs");
+            let mut lib = format!("{prefix}src/lib.rs");
+            let app = format!("{prefix}src/main.rs");
+            if !files.contains_key(&lib) {
+                lib = app;
+            } else if let Some(main) = files.get(&app) {
+                let declared = |s: &str| {
+                    syn::parse_file(s).is_ok_and(|ast| {
+                        ast.items
+                            .iter()
+                            .any(|i| matches!(i,syn::Item::Mod(m) if m.ident==name))
+                    })
+                };
+                match (declared(&files[&lib]), declared(main)) {
+                    (true, false) => (),
+                    (false, true) => lib = app,
+                    _ => {
+                        return Err(
+                            "mixed library and application require one explicit module declaration"
+                                .into(),
+                        );
+                    }
+                }
+            }
             let entry = files.get(&lib).ok_or("unknown package")?;
             if files.contains_key(&format!("{prefix}src/{name}/mod.rs")) {
                 return Err("ambiguous module".into());

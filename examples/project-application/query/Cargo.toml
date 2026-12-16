@@ -1,0 +1,7 @@
+[package]
+name = "query"
+edition = "2024"
+version = "0.1.0"
+
+[dependencies]
+form_urlencoded = "=1.2.2"

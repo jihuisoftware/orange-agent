@@ -163,7 +163,9 @@ impl Report {
             let Some((prefix, _)) = module_path(name, &self.language) else {
                 return false;
             };
-            if (self.language == "rust" && !self.files.contains_key(&format!("{prefix}src/lib.rs")))
+            if (self.language == "rust"
+                && !self.files.contains_key(&format!("{prefix}src/lib.rs"))
+                && !self.files.contains_key(&format!("{prefix}src/main.rs")))
                 || (if self.phase == "applied" {
                     self.files.get(name) != Some(hash)
                 } else {

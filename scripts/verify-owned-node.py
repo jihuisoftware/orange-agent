@@ -32,20 +32,22 @@ if (schedule != expected or source.resolve() != source or
     raise ValueError('Unreviewed scheduled private text protocol')
 print('PASS pinned scheduled text contract', schedule['producer'])
 
+if hashlib.sha256((ROOT/'config/cargo-offline.json').read_bytes()).hexdigest()!='181dbfee0d5de4a28a7035d314b5ab16aafa82f3156a7e6dd048e5190087bd99':
+    raise ValueError('Unreviewed frozen dependency set')
 workspace = json.loads((ROOT/'config/owned-workspace.lock.json').read_bytes())
-if workspace['producer']!='1bbb82feed1d07d49fbe332d98bfb31869a7a41b':
+if workspace['producer']!='63b360b75401f1487f49798d1130e0274301c45f':
     raise ValueError('Unknown workspace contract revision')
-if (workspace['cargo_vm_sha256']!='b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417' or
-        workspace['cargo_layout_sha256']!='31fab1fd546cb0d62acc1e745da7c7ce17c350b3467515c8d087c373ad34cc2e' or
+if (workspace['cargo_vm_sha256']!='bbf92a2eca027b5a06220515484d9a1b0572879dafbb9b7ab5f81b0d40dc1f74' or
+        workspace['cargo_layout_sha256']!='83df3d25d2f64155cdbc394d58a6599d64aab1e4f29241892b6b1f137ce4394d' or
         hashlib.sha256((ROOT/'crates/desktop-bridge/src/host/cargo_layout.rs').read_bytes()).hexdigest()!=workspace['cargo_layout_sha256'] or
         workspace['cargo_vm_sha256'] not in (ROOT/workspace['snapshot']).read_text()):
     raise ValueError('Unreviewed Cargo workspace profile or manifest rules')
 if (workspace['rust_vm_sha256']!='489351039a52cb764b2735d63c00de8f708eb011f638500f51c30fba319770c3' or
-        workspace['producer_archive_sha256']!='0b1c903fcb69efe3a565ce62391dd006a4f48403cf395937f5ad018b85ec4d04' or
+        workspace['producer_archive_sha256']!='ffbeec8754b65cb9d51d1b64870ee0c3460bb7960c35e948462114b4794875b8' or
         workspace['source']!='contracts/personal-node/workspace_v3.rs' or
         workspace['rust_vm_sha256'] not in (ROOT/'crates/desktop-bridge/src/host/owned_node/project/rust_test.rs').read_text()):
     raise ValueError('Unreviewed personal KVM profile')
-for key,name,pin in [('snapshot','workspace_wire.rs','207fde4eb99518ee435a6fc9edc5313def3e6e8f55221495f966afffb8826827'),
+for key,name,pin in [('snapshot','workspace_wire.rs','a1e89b4ae94df49caa6c9c20e0d77105fb78daa96f09c01a6faef6dfb788524f'),
                      ('module','summary.wasm','4799be8ecea8ba69611d341ac6caeb2c5099a57f4ca568e3ed828c42ac09665a')]:
     file = ROOT/workspace[key]
     if (file!=ROOT/'crates/desktop-bridge/src/host/owned_node'/name or file.resolve()!=file or
