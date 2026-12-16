@@ -139,7 +139,15 @@ async fn execute(
     };
     let io = async {
         let mut input = child.stdin.take()?;
-        let mut pipe = child.stdout.take()?.take((MAX_OUTPUT + 1) as u64);
+        // Only the private serial stream includes Cargo artifact messages.
+        // Public receipts retain the existing MAX_OUTPUT bound.
+        let cargo = work.vm_pin.as_deref() == Some(crate::owned::workspace_wire::CARGO_PIN);
+        let limit = if cargo {
+            crate::owned::rust_vm::SERIAL_LIMIT
+        } else {
+            MAX_OUTPUT
+        };
+        let mut pipe = child.stdout.take()?.take((limit + 1) as u64);
         input
             .write_all(&(work.module.len() as u32).to_le_bytes())
             .await
@@ -149,10 +157,10 @@ async fn execute(
         drop(input);
         let mut data = Vec::new();
         pipe.read_to_end(&mut data).await.ok()?;
-        if data.len() > MAX_OUTPUT {
+        if data.len() > limit {
             return None;
         }
-        if work.vm_pin.as_deref() == Some(crate::owned::workspace_wire::CARGO_PIN) {
+        if cargo {
             crate::owned::rust_vm::cargo_report(&data)
         } else if work.vm_pin.is_some() {
             crate::owned::rust_vm::report(&data)

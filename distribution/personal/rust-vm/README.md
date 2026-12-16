@@ -34,17 +34,19 @@ python3 -I scripts/check-rust-vm-interruption.py --binary ./node --vm vm --pin "
 
 ```sh
 python3 -I "$VMKIT/fetch.py" deps --cargo
-python3 -I "$VMKIT/cargo_layer.py" --base vm --output cargo-vm --cargo deps/cargo-1.97.1-x86_64-unknown-linux-gnu.tar.xz --crate archives/itoa-1.0.18.crate
-CARGO_PIN=b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417
+python3 -I "$VMKIT/cargo_layer.py" --base vm --output cargo-vm --cargo deps/cargo-1.97.1-x86_64-unknown-linux-gnu.tar.xz --archives archives
+CARGO_PIN=bbf92a2eca027b5a06220515484d9a1b0572879dafbb9b7ab5f81b0d40dc1f74
 echo "$CARGO_PIN  cargo-vm/profile.json" | sha256sum -c -
 python3 -I scripts/check-personal-cargo-vm.py --binary ./node --config "$CONFIG" --vm cargo-vm --sample workspace
 ```
 
 下面启动节点时追加 `--cargo-vm "$PWD/cargo-vm" "$CARGO_PIN"`。可与 --rust-vm 同时启用。它们共享一个执行槽。关闭 Cargo 选项后不再接收新 Cargo 任务。确认状态中的 cargo_vm 指纹。请确保仅有自己信任的配对，本选项对该私有节点已授权的配对生效。
 
-桌面构建 25 可选择 Cargo 根目录。命令行则在下面 prepare 示例中将 --source 和其后参数替换成 `--source "$PWD/workspace" --cargo-vm "$CARGO_PIN" --delay 30`。程序按清单枚举整个支持范围，务必逐项审核。含根清单、根锁文件、成员清单、各库 src 和 tests 下的 Rust 文件。最多 16 个库包、96 个文件、单文件 64 KiB、合计 2 MiB。显式成员和如 crates/* 的单层通配可用。内置示例的预期结果是 2 项通过和 2 项断言失败。测试结果只展示，不写回本机源码。
+桌面构建 40 可选择 Cargo 根目录。命令行则在下面 prepare 示例中将 --source 和其后参数替换成 `--source "$PWD/workspace" --cargo-vm "$CARGO_PIN" --delay 30`。程序按清单枚举整个支持范围，务必逐项审核。含根清单、根锁文件、成员清单、各包 src 和 tests 下的 Rust 文件。最多 16 个包、96 个文件、单文件 64 KiB、合计 2 MiB。显式成员和如 crates/* 的单层通配可用。内置示例的预期结果是 2 项通过和 2 项断言失败。测试结果只展示，不写回本机源码。
 
-来宾只含 itoa 1.0.18 这一个第三方归档及其许可材料。支持仅成员间路径依赖的工程。其他 registry 版本、未锁定或越界依赖、项目构建脚本、自定义目标和 Git 依赖不支持。Cargo 在无网来宾中用 --frozen --offline 分两步构建和测试。报告中 compile_exit、test_exit 和逐目标结果共同决定 verdict，编译错误不会计为运行测试。请不要把任务状态 completed 用作通过标识。
+来宾预装 7 个固定归档及许可材料，支持 itoa 1.0.18、form_urlencoded 1.2.2、percent-encoding 2.3.2、ryu 1.0.23、memchr 2.8.3、base64 0.22.1、fnv 1.0.7。直接依赖和间接依赖均须匹配版本及摘要，也支持成员间路径依赖。其他 registry 版本、未锁定或越界依赖、项目构建脚本、自定义目标和 Git 依赖不支持。Cargo 在无网来宾中用 --frozen --offline 分两步构建和测试。报告中 compile_exit、test_exit 和逐目标结果共同决定 verdict，编译错误不会计为运行测试。请不要把任务状态 completed 用作通过标识。
+
+默认应用入口为 `src/main.rs`，可与 `src/lib.rs` 共存。暂不支持 `src/bin` 和自定义目标。运行 Cargo 的 `--workspace --tests`，不执行文档测试。来宾内部的编译记录和测试日志合计上限为 128 KiB，输出到桌面的测试日志上限仍为 8 KiB。节点通过 Cargo 报告的测试程序与源码路径核对每个测试目标，缺失或重复时拒绝返回可验收结果。
 
 ## 使用
 

@@ -23,9 +23,17 @@ import uuid
 PROTOCOL = 'orange-owned-workspace-v3'
 PROFILE = 'wasmi-2.0.6-pure-frame-v1'
 RUST_VM = 'rustc-1.97.1-kvm-v1:'
-CARGO_PIN = 'b882260b92649937b2b11797f074e7517bb313fc636a2a5bcd4ebeaf0965a417'
-CARGO_PROFILE = 'cargo-1.97.1-kvm-v1:'+CARGO_PIN
-ITOA = '8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682'
+CARGO_PIN = 'bbf92a2eca027b5a06220515484d9a1b0572879dafbb9b7ab5f81b0d40dc1f74'
+CARGO_PROFILE = 'cargo-1.97.1-kvm-v2:'+CARGO_PIN
+ARCHIVES={
+    "itoa-1.0.18": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682",
+    "form_urlencoded-1.2.2": "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf",
+    "percent-encoding-2.3.2": "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+    "ryu-1.0.23": "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f",
+    "memchr-2.8.3": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98",
+    "base64-0.22.1": "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6",
+    "fnv-1.0.7": "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
+}
 
 
 def check(ok, message):
@@ -189,18 +197,20 @@ def cargo_files(root):
         for name in names:
             check(valid(name) and len(members)<16 and name+'/' not in members,'invalid package')
             members.append(name+'/')
-    check(members,'no library packages')
+    check(members,'no packages')
     for name in members:
         if name:paths.add(name+'Cargo.toml')
         read_file(root,name+'Cargo.toml')
         check(not os.path.lexists(root/name/'build.rs'),'build script')
         scan(root/name/'src')
-        check(name+'src/lib.rs' in paths,'expected library')
+        check(any(name+'src/'+f in paths for f in ('main.rs','lib.rs')),'expected default Rust target')
+        check(not any(p.startswith(name+'src/bin/') for p in paths),'extra binary target')
         if os.path.lexists(root/name/'tests'):scan(root/name/'tests')
     for item in tomllib.loads(read_file(root,'Cargo.lock').decode())['package']:
         if 'source' in item:
-            check((item['name'],item['version'],item['source'],item.get('checksum'))==(
-                'itoa','1.0.18','registry+https://github.com/rust-lang/crates.io-index',ITOA),'unsupported dependency')
+            key=item['name']+'-'+item['version']
+            check(key in ARCHIVES and item['source']=='registry+https://github.com/rust-lang/crates.io-index'
+                  and item.get('checksum')==ARCHIVES[key],'unsupported dependency')
     check(len(paths)<96,'too many files')
     return sorted(paths)
 

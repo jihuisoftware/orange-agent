@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import tarfile
@@ -12,7 +13,7 @@ import tomllib
 
 ROOT=Path(__file__).resolve().parents[1]
 NOTICES='d1e9d50a77e5d570c925adb03afa8a7e9b8c58cf14dff947f6839f35bd757558'
-NODE='f1c75a26e7488c1e2e184186087df868c0ebaf2cdf5fafe1b5a5dcca9981f746'
+NODE='a4275d99649d41c62f4eb26e067eded2a46bdbc9131220b5c71823b2b8ba6acc'
 COMPANION='ad2edd981280519eb81c2e98ca3df6ff96c289cc90bf03c00fb374a2e311ccb8'
 WASM='4799be8ecea8ba69611d341ac6caeb2c5099a57f4ca568e3ed828c42ac09665a'
 
@@ -86,9 +87,17 @@ def pack(opts):
             if item.isfile() and item.name.startswith('Orange-Project/workspace/'):
                 name=item.name.removeprefix('Orange-Project/')
                 files[name]=companion(name)
-        crate='archives/itoa-1.0.18.crate'
-        files[crate]=companion(crate)
-        assert sha(files[crate])=='8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682'
+        pins=runpy.run_path(str(ROOT/'distribution/personal/rust-vm/cargo_layer.py'))['ARCHIVES']
+        assert pins==runpy.run_path(str(ROOT/'distribution/personal/workspace.py'))['ARCHIVES']
+        cache=Path(os.environ.get('CARGO_HOME',Path.home()/'.cargo'))/'registry/cache'
+        for label,checksum in sorted(pins.items()):
+            name,version=label.rsplit('-',1)
+            assert (name,version,checksum) in existing
+            item,=cache.glob('index.crates.io-*/'+label+'.crate')
+            assert item.is_file() and not item.is_symlink()
+            raw=item.read_bytes()
+            assert sha(raw)==checksum
+            files['archives/'+label+'.crate']=raw
     packages.sort(key=lambda row:(row['name'],row['version']))
     files['licenses/inventory.json']=(json.dumps(inventory,sort_keys=True,indent=2)+'\n').encode()
     receipt=dict(source=rev,target='x86_64-unknown-linux-musl',node=sha(binary),development_only=True,

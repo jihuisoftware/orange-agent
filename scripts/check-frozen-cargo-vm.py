@@ -44,8 +44,8 @@ def run(vm,layer,files):
                 '-append','console=ttyS0,115200 quiet loglevel=1 rootfstype=ramfs panic=-1 rdinit=/cargo-init'],
                 pass_fds=[fd],timeout=45,cwd=vm,env={'LD_LIBRARY_PATH':str(vm)},stdin=subprocess.DEVNULL,
                 capture_output=True,check=True)
-        if len(proc.stdout)>32768:raise ValueError('oversize guest reply')
-        response,=[row for row in proc.stdout.splitlines() if row.startswith(b'OA_CARGO_1 ')]
+        if len(proc.stdout)>266240:raise ValueError('oversize guest reply')
+        response,=[row for row in proc.stdout.splitlines() if row.startswith(b'OA_CARGO_2 ')]
         _,c,t,encoded,end=response.split()
         assert end==b'END'
         return int(c),int(t),bytes.fromhex(encoded.decode()).decode()
@@ -53,13 +53,14 @@ def run(vm,layer,files):
 
 def main():
     parser=argparse.ArgumentParser()
-    for name in ('dir','sample','crate'):parser.add_argument('--'+name,type=Path,required=True)
+    for name in ('dir','sample','archives'):parser.add_argument('--'+name,type=Path,required=True)
     opt=parser.parse_args()
     root=opt.dir.resolve(strict=True)
     if os.getuid()==0 or root.stat().st_uid!=os.getuid() or root.stat().st_mode&0o077:raise ValueError('owner directory')
     vm=root/'vm'
-    layer=LAYER['layer'](root,root/(LAYER['CARGO']+'.tar.xz'),opt.crate)
-    assert layer==LAYER['layer'](root,root/(LAYER['CARGO']+'.tar.xz'),opt.crate)
+    layer=LAYER['payload'](root,root/(LAYER['CARGO']+'.tar.xz'),opt.archives)
+    assert layer==LAYER['payload'](root,root/(LAYER['CARGO']+'.tar.xz'),opt.archives)
+    assert hashlib.sha256(layer).hexdigest()==LAYER['LAYER_HASH']
     print('CARGO_LAYER',hashlib.sha256(layer).hexdigest(),flush=True)
     def read(p):
         if not p.is_file() or p.is_symlink() or p.stat().st_size>65536:raise ValueError('invalid fixture')
@@ -75,7 +76,7 @@ def main():
             print('SNAPSHOT fixed',snapshot(files),flush=True)
         data=dict(files)
         if label=='stale':data['Cargo.toml']=files['Cargo.toml'].replace(b'1.0.18',b'1.0.17')
-        if label=='checksum':data['Cargo.lock']=files['Cargo.lock'].replace(LAYER['CRATE_HASH'].encode(),b'0'*64)
+        if label=='checksum':data['Cargo.lock']=files['Cargo.lock'].replace(LAYER['ARCHIVES']['itoa-1.0.18'].encode(),b'0'*64)
         c,t,log=run(vm,layer,data)
         scores=re.findall(r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; 0 ignored;',log,re.MULTILINE)
         passed=sum(int(x) for x,_ in scores)

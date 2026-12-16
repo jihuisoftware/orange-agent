@@ -47,11 +47,11 @@ int main(void) {
 #ifdef ORANGE_FROZEN_CARGO
     // Files in /project and /vendor are guest-only, read-only inputs.
     // Cargo's home, target and scratch data are private to this boot.
-#define CARGO "/rust/bin/cargo","test","--offline","--frozen","--workspace","--lib","--tests",\
+#define CARGO "/rust/bin/cargo","test","--offline","--frozen","--workspace","--tests",\
         "--no-fail-fast","--jobs=1","--color=never","--config","/rust/config.toml",\
         "--manifest-path","/project/Cargo.toml","--target","x86_64-unknown-linux-musl","--target-dir","/work/out"
     char *rust[]={CARGO,"--no-run",NULL};
-    char *tests[]={CARGO,"--","--test-threads=1",NULL};
+    char *tests[]={CARGO,"--message-format=json","--","--test-threads=1",NULL};
 #else
     char *rust[]={"/rust/bin/rustc","--test","--edition=2024","--target=x86_64-unknown-linux-musl",
         "--sysroot=/rust","-Clinker=/rust/bin/rust-lld","-Clinker-flavor=ld.lld","-Ccodegen-units=1",
@@ -61,11 +61,17 @@ int main(void) {
     int c=stage("/compile",rust);
     int t=c==0?stage("/tests",tests):-1;
     int fd=open(c==0?"/tests":"/compile",O_RDONLY);
-    unsigned char log[8193];
-    ssize_t len=read(fd,log,sizeof(log));
-    if (len>=0 && len<=8192 && c!=125 && t!=125) {
 #ifdef ORANGE_FROZEN_CARGO
-        printf("\nOA_CARGO_1 %d %d ",c,t);
+    // Cargo includes build events before libtest starts. The host consumes
+    // them and applies the original 8 KiB cap to the normalized test log.
+    unsigned char log[131073];
+#else
+    unsigned char log[8193];
+#endif
+    ssize_t len=read(fd,log,sizeof(log));
+    if (len>=0 && (size_t)len<sizeof(log) && c!=125 && t!=125) {
+#ifdef ORANGE_FROZEN_CARGO
+        printf("\nOA_CARGO_2 %d %d ",c,t);
 #else
         printf("\nOA_RUST_1 %d %d ",c,t);
 #endif
