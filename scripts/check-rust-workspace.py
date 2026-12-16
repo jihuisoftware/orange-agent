@@ -125,9 +125,16 @@ def run(args,root,config):
                         'acceptance/goal_cargo_test.dart'],cwd=APP,env=dict(env,ORANGE_RUN_STAGE='prepare'),check=True,timeout=460)
         if args.zh_replan:
             kit=args.runner.resolve(strict=True).parent
-            replan['check_held_out'](root,project,dict(env,ORANGE_CRATE_DIR=str(kit/'archives')),
+            # The held-out probe installs three extra tests. It must never
+            # mutate the already approved tree that is about to be uploaded.
+            published=snapshot()
+            independent_copy=root/'replan-copy'
+            shutil.copytree(project,independent_copy)
+            replan['check_held_out'](root,independent_copy,dict(env,ORANGE_CRATE_DIR=str(kit/'archives')),
                 kit/'orange-project',{path.as_posix():h for path,h in before.items()},
                 platform_case=args.case!='passed')
+            assert snapshot()==published,'independent tests changed the approved snapshot'
+            print('REPLAN_SNAPSHOT heldOutIsolated=true originalUnchanged=true',flush=True)
         elif args.utilities_source:
             after=snapshot()
             assert before.keys()==after.keys() and [str(p) for p in after if after[p]!=before[p]]==['src/main.rs' if args.application else 'utils/elapsed/src/lib.rs']
