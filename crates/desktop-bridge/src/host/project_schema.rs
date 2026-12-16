@@ -363,7 +363,10 @@ impl Report {
                             || (self.language == "rust"
                                 && matches!(
                                     t.method.as_str(),
-                                    "bounded_cast" | "model_expression" | "model_conversion"
+                                    "bounded_cast"
+                                        | "model_expression"
+                                        | "model_conversion"
+                                        | "model_text"
                                 ))
                             || (matches!(self.version, 4 | 5)
                                 && self.language == "dart"

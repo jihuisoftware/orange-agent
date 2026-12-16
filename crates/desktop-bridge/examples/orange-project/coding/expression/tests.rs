@@ -1,4 +1,47 @@
 use super::*;
+
+#[test]
+fn localized_retry_preserves_the_parser_and_neighboring_work() {
+    let (t, files, edit) = example(
+        "fn decode(x: &str) -> Result<u32, Error> { let n=2; Ok(u32::from_str(x)? * n) }",
+        "让decode去掉数值两端空白。把encode上限设为u16::MAX。",
+    );
+    assert_eq!(edit.method(), "model_text");
+    assert!(edit.prompt.contains("让decode去掉数值两端空白。"));
+    assert!(!edit.prompt.contains("encode"));
+    assert!(!edit.prompt.contains("u16::MAX"));
+    let changed = edit.replace(&t, &files, "x.trim()").unwrap();
+    assert_eq!(
+        changed[&t.path],
+        files[&t.path].replace("from_str(x)", "from_str(x.trim())")
+    );
+    for bad in [
+        "y.trim()",
+        "x; exit(0)",
+        "x.replace(x, x)",
+        "other = x.trim()",
+    ] {
+        assert!(edit.replace(&t, &files, bad).is_none(), "{bad}");
+    }
+    let (other, _, _) = example(
+        "fn decode(x:&str,y:&str) -> u32 { x.parse().unwrap() + y.parse().unwrap() }",
+        "decode",
+    );
+    assert!(Edit::plan(&other, "让decode去掉首尾空格").is_none());
+}
+
+#[test]
+fn negated_bounds_do_not_enable_conversion_advice_or_rule_search() {
+    let goal = "输出超出上限时返回错误，不要封顶。";
+    let (_, _, e) = example("fn narrow(v:u64)->u16 { v as u16 }", goal);
+    assert_eq!(e.method(), "model_expression");
+    assert!(literals::bounded_casts("{ v as u16 }", goal).is_empty());
+    let (_, _, e) = example(
+        "fn convert(k:&str)->Option<u32>{ k.parse().ok() }",
+        "convert要保留首尾空格，不去除空白。",
+    );
+    assert_eq!(e.method(), "model_expression");
+}
 use crate::coding::targets::{Target, index_source};
 
 fn example(body: &str, goal: &str) -> (Target, Files, Edit) {

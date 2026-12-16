@@ -1,4 +1,4 @@
-//! Retry a Rust edit at a return value or an unambiguous integer conversion.
+//! Retry a Rust edit at a return value, a parser input or an integer conversion.
 //! The runner owns the source range. The model supplies only a value.
 use super::{Files, literals, targets::Target};
 use std::{collections::BTreeSet, ops::Range};
@@ -13,7 +13,40 @@ pub(super) struct Edit {
     original: String,
     variables: BTreeSet<String>,
     pub prompt: String,
-    operand: Option<String>,
+    focus: Focus,
+}
+
+#[derive(Clone, Debug)]
+enum Focus {
+    Return,
+    Integer(String),
+    ParseInput,
+}
+
+// Narrow a request about trimming a parsed field to a single local name.
+// Keep the actual parser, error handling and arithmetic outside the edit.
+#[derive(Default)]
+struct ParseInputs<'a>(Vec<&'a Expr>);
+impl<'a> Visit<'a> for ParseInputs<'a> {
+    fn visit_expr_call(&mut self, call: &'a syn::ExprCall) {
+        if let Expr::Path(path) = call.func.as_ref()
+            && path
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "from_str")
+            && call.args.len() == 1
+        {
+            self.0.push(&call.args[0]);
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+    fn visit_expr_method_call(&mut self, call: &'a syn::ExprMethodCall) {
+        if call.method == "parse" && call.args.is_empty() {
+            self.0.push(&call.receiver);
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
 }
 
 #[derive(Default)]
@@ -116,10 +149,22 @@ impl Edit {
                 operand = Some(fragment(source, cast.expr.as_ref())?);
             }
         }
-        let original = fragment(source, value)?;
         if !simple_value(value) {
             return None;
         }
+        let trim = super::intent::trim_hint(&task).filter(|_| operand.is_none());
+        if trim.is_some() {
+            let mut inputs = ParseInputs::default();
+            inputs.visit_expr(value);
+            let [input] = inputs.0.as_slice() else {
+                return None;
+            };
+            let Expr::Path(name) = input else { return None };
+            name.path.get_ident()?;
+            value = input;
+            result = "&str".to_owned();
+        }
+        let original = fragment(source, value)?;
         let mut names = Names::default();
         names.visit_expr(value);
         let mut vars = std::collections::BTreeMap::new();
@@ -155,8 +200,11 @@ impl Edit {
             return None;
         }
         let variables = vars.values().cloned().collect::<Vec<_>>().join(", ");
+        let conversion = operand
+            .as_deref()
+            .and_then(|input| super::intent::saturation_hint(&task, &result, input));
         let context = if operand.is_some()
-            && !std::ptr::eq(tail, value)
+            && (conversion.is_some() || !std::ptr::eq(tail, value))
             && task.contains(&format!("{result}::MAX"))
         {
             format!("Use {result}::try_from. Use {result}::MAX on overflow.")
@@ -164,6 +212,15 @@ impl Edit {
             "Use TryFrom and unwrap_or.".to_owned()
         } else {
             format!("Original expression: {original}")
+        };
+        // Keep the entire scoped instruction, including exceptions and
+        // constraints. The hint never supplies replacement source.
+        let task = if let Some(hint) = conversion {
+            format!("{hint}\n{task}")
+        } else if let Some(hint) = trim {
+            format!("{hint} before parsing.\n{task}")
+        } else {
+            task
         };
         let prompt = format!(
             "Variables: {variables}\nRequired type: {result}\nTask: {task}\n{context}\nCorrected expression:"
@@ -176,15 +233,19 @@ impl Edit {
             original,
             variables: vars.into_keys().collect(),
             prompt,
-            operand,
+            focus: match operand {
+                Some(input) => Focus::Integer(input),
+                None if trim.is_some() => Focus::ParseInput,
+                None => Focus::Return,
+            },
         })
     }
 
     pub fn method(&self) -> &'static str {
-        if self.operand.is_some() {
-            "model_conversion"
-        } else {
-            "model_expression"
+        match self.focus {
+            Focus::Integer(_) => "model_conversion",
+            Focus::ParseInput => "model_text",
+            Focus::Return => "model_expression",
         }
     }
     pub fn replace(&self, t: &Target, files: &Files, raw: &str) -> Option<Files> {
@@ -215,7 +276,11 @@ impl Edit {
         if !simple_value(expr) {
             return None;
         }
-        if let Some(input) = &self.operand {
+        if let Some(input) = match &self.focus {
+            Focus::ParseInput => Some(&self.original),
+            Focus::Integer(s) => Some(s),
+            Focus::Return => None,
+        } {
             let mut probe = CountOperand {
                 source: text,
                 operand: input,

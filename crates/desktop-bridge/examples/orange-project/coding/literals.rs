@@ -25,15 +25,33 @@ fn tokens(s: &str) -> impl Iterator<Item = &str> {
         .filter(|s| !s.is_empty())
 }
 
-pub(super) fn integer_name(cast:&syn::ExprCast) -> Option<&syn::Ident> {
-    let syn::Type::Path(ty)=cast.ty.as_ref() else {return None};
-    let name=ty.path.get_ident()?;
-    (cast.attrs.is_empty() && ty.qself.is_none() && matches!(
-        name.to_string().as_str(),
-        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "isize"
-    )).then_some(name)
+pub(super) fn integer_name(cast: &syn::ExprCast) -> Option<&syn::Ident> {
+    let syn::Type::Path(ty) = cast.ty.as_ref() else {
+        return None;
+    };
+    let name = ty.path.get_ident()?;
+    (cast.attrs.is_empty()
+        && ty.qself.is_none()
+        && matches!(
+            name.to_string().as_str(),
+            "i8" | "i16"
+                | "i32"
+                | "i64"
+                | "i128"
+                | "u8"
+                | "u16"
+                | "u32"
+                | "u64"
+                | "u128"
+                | "usize"
+                | "isize"
+        ))
+    .then_some(name)
 }
 pub(super) fn bound_requested(goal: &str) -> bool {
+    if super::intent::prohibits_bound(goal) {
+        return false;
+    }
     tokens(&goal.to_ascii_lowercase())
         .any(|t| matches!(t, "cap" | "clamp" | "saturate" | "saturating"))
         || ["饱和", "封顶", "上限", "截到最大"]

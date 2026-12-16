@@ -317,11 +317,12 @@ void main() {
               .widget<CodingReview>(find.byType(CodingReview))
               .report;
           expect(trace.goal, replan);
+          final chinese = env['OA_REPLAN_LANGUAGE'] == 'zh';
           expect(trace.steps.map((s) => s.method), [
             'model',
             'model',
             'model',
-            'model_expression',
+            chinese ? 'model_text' : 'model_expression',
             'model_conversion',
             'model_conversion',
           ]);
@@ -336,8 +337,16 @@ void main() {
           expect(trace.steps.skip(3).map((s) => s.path), files);
           expect(trace.steps.skip(3).map((s) => s.passed), [18, 19, 20]);
           expect(find.textContaining('本机模型 · 带类型转换提示'), findsNWidgets(2));
+          if (chinese) {
+            expect(find.textContaining('本机模型 · 带文本处理提示'), findsOneWidget);
+            debugPrint(
+              'REPLAN_ZH original=true textHint=1 conversionHints=2 rules=0',
+            );
+          }
           debugPrint(
-            'REPLAN_UI tests=17,18,19,20 calls=6 expressions=1 guided=2 rules=0',
+            chinese
+                ? 'REPLAN_UI tests=17,18,19,20 calls=6 expressions=0 guided=3 rules=0'
+                : 'REPLAN_UI tests=17,18,19,20 calls=6 expressions=1 guided=2 rules=0',
           );
         }
         Future<void> select() async {

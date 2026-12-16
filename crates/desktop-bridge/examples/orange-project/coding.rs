@@ -12,8 +12,10 @@ mod compile;
 pub(crate) mod create;
 mod dart;
 mod expression;
+mod intent;
 mod literals;
 pub(crate) mod targets;
+use intent::clauses;
 const MODEL: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
 const BACKEND: &str = "d65c8c8f6ceafff9ba11130ba53e6572e1e0f8f2cc03b3aac6851776f4665a23";
 const ALIAS: &str = "orange-project-coder-v1";
@@ -244,25 +246,6 @@ pub(super) fn assess(
 }
 // Keep global constraints, but tell small local models which of several
 // named requirements is currently being verified. Never change the recorded goal.
-fn clauses(goal: &str, symbol: &str) -> String {
-    let parts: Vec<_> = goal
-        .split_inclusive(['.', '。', ';', '；', '!'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    let matches: Vec<_> = parts
-        .iter()
-        .filter(|s| {
-            s.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .any(|token| token == symbol)
-        })
-        .copied()
-        .collect();
-    if matches.is_empty() || parts.len() == matches.len() {
-        return goal.to_owned();
-    }
-    matches.join(" ")
-}
 fn focus(goal: &str, symbol: &str) -> String {
     let task = clauses(goal, symbol);
     if task == goal {
@@ -407,8 +390,9 @@ fn search_with(
                     .is_some_and(|v| seen.contains(&hashes(v))))
         {
             let body = &files[&t.path][t.body.clone()];
-            let casts = literals::bounded_casts(body, &trace.goal);
-            let values = literals::replacements(body, &t.tests, &trace.goal);
+            let scoped = clauses(&trace.goal, &t.symbol);
+            let casts = literals::bounded_casts(body, &scoped);
+            let values = literals::replacements(body, &t.tests, &scoped);
             for (strategy, alternate) in casts
                 .into_iter()
                 .map(|s| ("bounded_cast", s))
@@ -519,8 +503,10 @@ fn search_with(
                             continue;
                         } else {
                             next_hint = hints(&out);
-                            if matches!(method, "model" | "model_expression" | "model_conversion")
-                                && plateau.is_none()
+                            if matches!(
+                                method,
+                                "model" | "model_expression" | "model_conversion" | "model_text"
+                            ) && plateau.is_none()
                                 && plan.iter().any(|other| other.path != t.path)
                             {
                                 // A single failing integration test may need two coordinated edits.

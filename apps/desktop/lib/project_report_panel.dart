@@ -495,6 +495,7 @@ class CodingReview extends StatelessWidget {
     'bounded_cast' => '整数转换上限检查',
     'model_expression' => '本机模型 · 返回表达式',
     'model_conversion' => '本机模型 · 带类型转换提示',
+    'model_text' => '本机模型 · 带文本处理提示',
     'operator' => '运算符纠错',
     'create' => '本机模型生成新函数',
     _ => '本机模型',

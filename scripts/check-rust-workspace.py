@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import selectors
 import shutil
 import subprocess
@@ -67,6 +68,7 @@ def cargo_example(args,root,env,tools):
 def run(args,root,config):
     env,tools=tool_environment()
     env['ORANGE_SYNC_GOAL']='1' if args.sync_goal else '0'
+    env['ORANGE_ZH_REPLAN']='1' if args.zh_replan else '0'
     assert args.goal or args.case!="mismatch"
     assert re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.@-]+',args.host)
     assert re.fullmatch(r'/var/tmp/oa-project\.[A-Za-z0-9]+/kit',args.remote)
@@ -86,8 +88,13 @@ def run(args,root,config):
                 def tree(folder):
                     return {p.relative_to(folder):p.read_bytes() for p in folder.rglob('*') if p.is_file()}
                 assert tree(expected)==tree(app)
-            materialize(args.utilities_source, project,app)
-            env['ORANGE_UTILITIES_TASK']=APP_TASK if app else TASK
+            if args.zh_replan:
+                replan=runpy.run_path(str(ROOT/'scripts/check-rust-replan.py'))
+                replan['materialize'](project,args.utilities_source,app)
+                env['ORANGE_UTILITIES_TASK']=replan['CHINESE']
+            else:
+                materialize(args.utilities_source, project,app)
+                env['ORANGE_UTILITIES_TASK']=APP_TASK if app else TASK
             print('UTILITIES_SOURCE',REVISION,flush=True)
         else:
             env.pop('ORANGE_UTILITIES_TASK',None)
@@ -116,7 +123,12 @@ def run(args,root,config):
         env['ORANGE_APP_CASE']='1' if args.application else '0'
         subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded',
                         'acceptance/goal_cargo_test.dart'],cwd=APP,env=dict(env,ORANGE_RUN_STAGE='prepare'),check=True,timeout=460)
-        if args.utilities_source:
+        if args.zh_replan:
+            kit=args.runner.resolve(strict=True).parent
+            replan['check_held_out'](root,project,dict(env,ORANGE_CRATE_DIR=str(kit/'archives')),
+                kit/'orange-project',{path.as_posix():h for path,h in before.items()},
+                platform_case=args.case!='passed')
+        elif args.utilities_source:
             after=snapshot()
             assert before.keys()==after.keys() and [str(p) for p in after if after[p]!=before[p]]==['src/main.rs' if args.application else 'utils/elapsed/src/lib.rs']
             from cargo_source_case import independent
@@ -226,6 +238,7 @@ if __name__=='__main__':
     parser.add_argument('--cargo',action='store_true')
     parser.add_argument('--goal',action='store_true')
     parser.add_argument('--sync-goal',action='store_true',help='Wait for approved Linux results before project review')
+    parser.add_argument('--zh-replan',action='store_true',help='Verify the three-file Chinese repair, then test the same snapshot on Linux')
     parser.add_argument('--application',action='store_true',help='Include the packaged binary, mixed crate and transitive dependencies')
     parser.add_argument('--utilities-source',type=Path,help='Local Codex Git checkout containing the pinned utilities')
     parser.add_argument('--runtime',type=Path)
@@ -237,6 +250,7 @@ if __name__=='__main__':
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-vm-ui-') as folder:
         args=parser.parse_args()
+        if args.zh_replan and not args.sync_goal:parser.error('Chinese workspace requires --sync-goal')
         if args.sync_goal and not (args.goal and args.application):parser.error('Scheduled sync requires a paired application goal')
         if args.application and not args.utilities_source:parser.error('Application test requires pinned utilities')
         if (args.restart_worker or args.case=='revoked') and not (args.goal and args.cargo and args.utilities_source and args.restart_worker and args.case in ('passed','revoked')):

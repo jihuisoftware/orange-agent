@@ -10,6 +10,7 @@ import tempfile
 import cargo_source_case as upstream
 from environment import APP, ROOT, tool_environment
 
+CHINESE='在 minutes 中先去掉解码后的数字两端的空白，继续拒绝重复参数和非法输入。在 cap_minutes 中将输入上限设为 u16::MAX，超过时封顶，较小的值保持不变。在 format_duration 中将毫秒数上限设为 i64::MAX，避免溢出，较小的值保持不变。'
 GOAL=('In minutes, trim surrounding whitespace from the decoded value before parsing the number. '
       'Keep rejecting duplicate or invalid inputs. '
       'In cap_minutes, saturate the input at u16::MAX instead of wrapping and keep smaller inputs unchanged. '
@@ -68,7 +69,7 @@ def materialize(root,checkout,application):
     (root/'query/tests/whitespace.rs').write_text(WHITESPACE)
 
 
-def check_held_out(base,folder,env,executable,before):
+def check_held_out(base,folder,env,executable,before,*,platform_case=False):
     files=inventory(folder)
     assert files.keys()==before.keys()
     assert {name for name in files if files[name]!=before[name]}==CHANGED
@@ -79,10 +80,11 @@ def check_held_out(base,folder,env,executable,before):
     upstream.independent(folder,base,env,executable,application=False)
     proc=subprocess.run([executable,'check',base/'holdout'],cwd=base,
         env=dict(env,HOME=str(base/'independent-home')),capture_output=True,text=True,timeout=110)
-    assert proc.returncode==0 and 'passed=23 failed=0' in proc.stdout,proc.stderr[-300:]
+    count=24 if platform_case else 23
+    assert proc.returncode==0 and f'passed={count} failed=0' in proc.stdout,proc.stderr[-300:]
     for name in ('private_round_trip','private_query_cases','independent_integer_boundaries'):
         assert f'test {name} ... ok' in proc.stdout
-    print('REPLAN_HOLDOUT cli=39 parser=16 elapsed=39 cases=23 failed=0',flush=True)
+    print(f'REPLAN_HOLDOUT cli=39 parser=16 elapsed=39 cases={count} failed=0',flush=True)
 
 
 def exercise(opts,base):
@@ -110,7 +112,8 @@ def exercise(opts,base):
     (base/'home').mkdir()
     env.pop('ORANGE_EXPORT_REPORT',None)
     env.update(OA_DESK_ROOT=str(base),OA_DESK_BRIDGE=str(opts.bridge.resolve(strict=True)),
-        OA_REPLAN_TASK=GOAL,ORANGE_CARGO=str(tools['cargo'].resolve()),ORANGE_CRATE_DIR=str(kit/'archives'),
+        OA_REPLAN_TASK=CHINESE if opts.language=='zh' else GOAL,OA_REPLAN_LANGUAGE=opts.language,
+        ORANGE_CARGO=str(tools['cargo'].resolve()),ORANGE_CRATE_DIR=str(kit/'archives'),
         ORANGE_LLAMA_SERVER=str(runtime/'build/bin/llama-server'),
         ORANGE_CODER_GGUF=str(runtime/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
     subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
@@ -129,6 +132,7 @@ if __name__=='__main__':
     os.umask(0o077)
     p=argparse.ArgumentParser()
     p.add_argument('--runtime',type=Path,required=True)
+    p.add_argument('--language',choices=['en','zh'],default='en')
     p.add_argument('--checkout',type=Path,required=True)
     p.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     sources=p.add_mutually_exclusive_group(required=True)

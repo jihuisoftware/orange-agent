@@ -410,7 +410,7 @@ pub(super) fn all(files: &Files, lang: &str, goal: &str, outcome: &Outcome) -> R
                 }
             }
         }
-        if mentions(goal, &t.symbol) {
+        if super::intent::mentions(goal, &t.symbol) {
             t.rank += 50;
         }
         if outcome.diagnostics.contains(&t.path) {
@@ -448,7 +448,7 @@ pub(super) fn plan(
     if targets.iter().any(|t| t.rank >= 100) {
         targets.retain(|t| {
             t.rank >= 100
-                || mentions(goal, &t.symbol)
+                || super::intent::mentions(goal, &t.symbol)
                 || direct.iter().any(|caller| mentions(caller, &t.symbol))
         });
     }

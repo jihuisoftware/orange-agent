@@ -24,10 +24,13 @@ void main() {
   final sourceCase = env['ORANGE_UTILITIES_TASK'] != null;
   final application = env['ORANGE_APP_CASE'] == '1';
   final scheduled = env['ORANGE_SYNC_GOAL'] == '1';
+  final threeFiles = env['ORANGE_ZH_REPLAN'] == '1';
   final watching = stage == 'watch' || stage == 'offline';
   final withPlatformCase = expected != 'passed';
   final testCount =
-      (application
+      (threeFiles
+          ? 20
+          : application
           ? 17
           : sourceCase
           ? 14
@@ -72,7 +75,7 @@ void main() {
       action: op,
       revision: revision,
       checked: checked,
-      budget: 6,
+      budget: threeFiles ? 9 : 6,
       objective: op == 'create'
           ? env['ORANGE_UTILITIES_TASK'] ?? 'normalize must trim surrounding whitespace and lowercase the input. word_count counts words with split_whitespace().'
           : '',
@@ -269,8 +272,8 @@ void main() {
     test('verify locally with no paired device', () async {
       final baseline = await action('check');
       if (sourceCase) {
-        expect(baseline.failed, 1);
-        expect(baseline.passed, testCount - 1);
+        expect(baseline.failed, threeFiles ? 3 : 1);
+        expect(baseline.passed, testCount - (threeFiles ? 3 : 1));
         expect(
           baseline.diagnostics,
           contains(application ? 'tests::boundary' : 'duration_must_not_wrap'),
@@ -288,7 +291,7 @@ void main() {
         expect(cancelled.linuxRequired, isTrue);
         await denied(configure(cancelled, 'draft', linux: false));
         g = await configure(await configure(cancelled, 'draft'), 'enable');
-        expect(g.schedule!.codingLimit, 3);
+        expect(g.schedule!.codingLimit, threeFiles ? 6 : 3);
         expect(g.schedule!.next, 'generate');
       }
       final candidate = scheduled
@@ -299,15 +302,41 @@ void main() {
         expect(candidate.coding!.created, isEmpty);
         expect(
           candidate.coding!.steps.last.path,
-          application ? 'src/main.rs' : 'utils/elapsed/src/lib.rs',
+          application && !threeFiles
+              ? 'src/main.rs'
+              : 'utils/elapsed/src/lib.rs',
         );
         expect(
           candidate.coding!.steps.last.symbol,
-          application ? 'cap_minutes' : 'format_duration',
+          application && !threeFiles ? 'cap_minutes' : 'format_duration',
         );
         expect(candidate.coding!.steps.last.state, 'verified');
         expect(candidate.recheckedPassed, testCount);
         expect(candidate.recheckedFailed, 0);
+        if (threeFiles) {
+          final trace = candidate.coding!;
+          expect(trace.goal, env['ORANGE_UTILITIES_TASK']);
+          expect(trace.steps.map((s) => s.method), [
+            'model',
+            'model',
+            'model',
+            'model_text',
+            'model_conversion',
+            'model_conversion',
+          ]);
+          expect(trace.steps.skip(3).map((s) => s.path), [
+            'query/src/lib.rs',
+            'src/main.rs',
+            'utils/elapsed/src/lib.rs',
+          ]);
+          expect(trace.steps.skip(3).map((s) => s.passed), [
+            testCount - 2,
+            testCount - 1,
+            testCount,
+          ]);
+          expect((await goal()).used, 6);
+          debugPrint('REPLAN_REMOTE files=3 coding=6 reviewReserved=3 rules=0');
+        }
         debugPrint(
           'UTILITIES_PROPOSAL method=${candidate.coding!.steps.last.method} trials=${candidate.attempts}',
         );
@@ -600,7 +629,12 @@ void main() {
               .toList();
           expect(
             headers.length,
-            (application ? 7 : 3) + (withPlatformCase ? 1 : 0),
+            (threeFiles
+                    ? 9
+                    : application
+                    ? 7
+                    : 3) +
+                (withPlatformCase ? 1 : 0),
           );
           if (expected == 'mismatch') {
             expect(result.testLog, contains('test other_case ... ok'));
@@ -622,6 +656,8 @@ void main() {
               'query/src/lib.rs',
               'query/tests/rules.rs',
               'tests/rules.rs',
+              if (threeFiles) 'query/tests/whitespace.rs',
+              if (threeFiles) 'utils/elapsed/tests/limits.rs',
             ]) {
               expect(
                 headers.where((s) => s.contains('/project/$target (')),
@@ -641,6 +677,13 @@ void main() {
               result.testLog,
               contains('test duration_must_not_wrap ... ok'),
             );
+          }
+          if (threeFiles) {
+            expect(
+              result.testLog,
+              contains('test duration_must_not_wrap ... ok'),
+            );
+            expect(result.testLog, contains('test padded_value ... ok'));
           }
           expect(
             result.testLog,
