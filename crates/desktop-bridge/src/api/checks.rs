@@ -250,6 +250,7 @@ pub struct ProjectScheduleCommand {
     pub action: String,
     pub delay_seconds: u32,
     pub include_review: bool,
+    pub require_linux: bool,
     pub confirmation: String,
 }
 
@@ -259,11 +260,13 @@ pub struct ProjectScheduleView {
     pub due_unix: String,
     pub expires_unix: String,
     pub include_review: bool,
+    pub require_linux: bool,
     pub coding_limit: u32,
     pub confirmation: String,
 }
 
 pub struct ProjectGoalView {
+    pub linux_required: bool,
     pub schedule: Option<ProjectScheduleView>,
     pub model_issue: Option<ProjectModelIssue>,
     pub assessment: Option<ProjectReviewView>,
@@ -296,6 +299,33 @@ pub async fn configure_project_schedule(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (handle, command);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
+/// Read only the original, previously authorized Linux job. The desktop
+/// receives status and a verified digest, never a new execution credential.
+pub async fn sync_project_schedule(
+    handle: String,
+    scope: HostWorkspaceRef,
+    session: String,
+    revision: String,
+    confirmation: String,
+) -> Result<ProjectGoalView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::goals::schedule::sync::refresh(
+            handle,
+            scope,
+            session,
+            revision,
+            confirmation,
+        )
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, session, revision, confirmation);
         Err(crate::host::failure("DESK_UNAVAILABLE"))
     }
 }

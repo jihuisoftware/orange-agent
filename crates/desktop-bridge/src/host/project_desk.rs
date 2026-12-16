@@ -28,6 +28,7 @@ pub(super) struct Session {
     wire: Option<Wire>,
     review: Option<Report>,
     suite: Option<String>,
+    syncing: Arc<AtomicBool>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -146,6 +147,7 @@ pub(crate) async fn pair(
             wire: Some(wire),
             review: None,
             suite: None,
+            syncing: Arc::new(AtomicBool::new(false)),
         });
         Ok(ProjectDeskView {
             id,

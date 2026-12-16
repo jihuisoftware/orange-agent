@@ -31,6 +31,9 @@ pub(super) fn status(conn: &Connection, goal: &Goal) -> Result<Option<GoalRemote
     })))
 }
 pub(super) fn accept(conn: &Connection, goal: &Goal) -> Result<()> {
+    if goal.linux_required && goal.remote_id.is_none() {
+        return Err(failure("PROJECT_GOAL_REMOTE_REQUIRED"));
+    }
     if let Some(v) = status(conn, goal)?
         && (v.state != "completed"
             || v.verdict.as_deref() != Some("matched")

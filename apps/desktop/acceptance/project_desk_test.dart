@@ -927,6 +927,7 @@ void main() {
           action: action,
           delaySeconds: delay,
           includeReview: true,
+          requireLinux: false,
           confirmation: proof ?? g.schedule?.confirmation ?? '',
         ),
       );

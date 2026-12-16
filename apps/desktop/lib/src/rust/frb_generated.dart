@@ -94,7 +94,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -839832371;
+  int get rustContentHash => -1312368416;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -2126,6 +2126,14 @@ abstract class RustLibApi extends BaseApi {
     required String handle,
     required String peer,
     required String id,
+  });
+
+  Future<ProjectGoalView> crateApiChecksSyncProjectSchedule({
+    required String handle,
+    required HostWorkspaceRef scope,
+    required String session,
+    required String revision,
+    required String confirmation,
   });
 
   Future<LocalSummaryTick> crateApiSchedulesTickLocalSummary({
@@ -14817,6 +14825,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ProjectGoalView> crateApiChecksSyncProjectSchedule({
+    required String handle,
+    required HostWorkspaceRef scope,
+    required String session,
+    required String revision,
+    required String confirmation,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(handle, serializer);
+          sse_encode_box_autoadd_host_workspace_ref(scope, serializer);
+          sse_encode_String(session, serializer);
+          sse_encode_String(revision, serializer);
+          sse_encode_String(confirmation, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 330,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_project_goal_view,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiChecksSyncProjectScheduleConstMeta,
+        argValues: [handle, scope, session, revision, confirmation],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiChecksSyncProjectScheduleConstMeta =>
+      const TaskConstMeta(
+        debugName: "sync_project_schedule",
+        argNames: ["handle", "scope", "session", "revision", "confirmation"],
+      );
+
+  @override
   Future<LocalSummaryTick> crateApiSchedulesTickLocalSummary({
     required String handle,
     required ScheduleWorkspace workspace,
@@ -14836,7 +14885,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 330,
+            funcId: 331,
             port: port_,
           );
         },
@@ -14879,7 +14928,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 331,
+            funcId: 332,
             port: port_,
           );
         },
@@ -14918,7 +14967,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 332,
+            funcId: 333,
             port: port_,
           );
         },
@@ -14955,7 +15004,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 333,
+            funcId: 334,
             port: port_,
           );
         },
@@ -14992,7 +15041,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 334,
+            funcId: 335,
             port: port_,
           );
         },
@@ -15029,7 +15078,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 335,
+            funcId: 336,
             port: port_,
           );
         },
@@ -15070,7 +15119,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 336,
+            funcId: 337,
             port: port_,
           );
         },
@@ -15111,7 +15160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 337,
+            funcId: 338,
             port: port_,
           );
         },
@@ -15147,7 +15196,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 338,
+            funcId: 339,
             port: port_,
           );
         },
@@ -15180,7 +15229,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 339,
+            funcId: 340,
             port: port_,
           );
         },
@@ -15210,7 +15259,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 340,
+            funcId: 341,
             port: port_,
           );
         },
@@ -15247,7 +15296,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 341,
+            funcId: 342,
             port: port_,
           );
         },
@@ -15284,7 +15333,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 342,
+            funcId: 343,
             port: port_,
           );
         },
@@ -18346,26 +18395,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectGoalView dco_decode_project_goal_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 17)
-      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return ProjectGoalView(
-      schedule: dco_decode_opt_box_autoadd_project_schedule_view(arr[0]),
-      modelIssue: dco_decode_opt_box_autoadd_project_model_issue(arr[1]),
-      assessment: dco_decode_opt_box_autoadd_project_review_view(arr[2]),
-      remote: dco_decode_opt_box_autoadd_goal_remote_view(arr[3]),
-      revision: dco_decode_String(arr[4]),
-      objective: dco_decode_String(arr[5]),
-      declarations: dco_decode_String(arr[6]),
-      stage: dco_decode_String(arr[7]),
-      pending: dco_decode_opt_String(arr[8]),
-      paused: dco_decode_bool(arr[9]),
-      used: dco_decode_u_32(arr[10]),
-      budget: dco_decode_u_32(arr[11]),
-      originalPassed: dco_decode_u_32(arr[12]),
-      originalFailed: dco_decode_u_32(arr[13]),
-      verifiedPassed: dco_decode_u_32(arr[14]),
-      snapshot: dco_decode_String(arr[15]),
-      suite: dco_decode_opt_String(arr[16]),
+      linuxRequired: dco_decode_bool(arr[0]),
+      schedule: dco_decode_opt_box_autoadd_project_schedule_view(arr[1]),
+      modelIssue: dco_decode_opt_box_autoadd_project_model_issue(arr[2]),
+      assessment: dco_decode_opt_box_autoadd_project_review_view(arr[3]),
+      remote: dco_decode_opt_box_autoadd_goal_remote_view(arr[4]),
+      revision: dco_decode_String(arr[5]),
+      objective: dco_decode_String(arr[6]),
+      declarations: dco_decode_String(arr[7]),
+      stage: dco_decode_String(arr[8]),
+      pending: dco_decode_opt_String(arr[9]),
+      paused: dco_decode_bool(arr[10]),
+      used: dco_decode_u_32(arr[11]),
+      budget: dco_decode_u_32(arr[12]),
+      originalPassed: dco_decode_u_32(arr[13]),
+      originalFailed: dco_decode_u_32(arr[14]),
+      verifiedPassed: dco_decode_u_32(arr[15]),
+      snapshot: dco_decode_String(arr[16]),
+      suite: dco_decode_opt_String(arr[17]),
     );
   }
 
@@ -18446,8 +18496,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectScheduleCommand dco_decode_project_schedule_command(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ProjectScheduleCommand(
       scope: dco_decode_host_workspace_ref(arr[0]),
       session: dco_decode_String(arr[1]),
@@ -18455,7 +18505,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       action: dco_decode_String(arr[3]),
       delaySeconds: dco_decode_u_32(arr[4]),
       includeReview: dco_decode_bool(arr[5]),
-      confirmation: dco_decode_String(arr[6]),
+      requireLinux: dco_decode_bool(arr[6]),
+      confirmation: dco_decode_String(arr[7]),
     );
   }
 
@@ -18463,16 +18514,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectScheduleView dco_decode_project_schedule_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ProjectScheduleView(
       state: dco_decode_String(arr[0]),
       next: dco_decode_opt_String(arr[1]),
       dueUnix: dco_decode_String(arr[2]),
       expiresUnix: dco_decode_String(arr[3]),
       includeReview: dco_decode_bool(arr[4]),
-      codingLimit: dco_decode_u_32(arr[5]),
-      confirmation: dco_decode_String(arr[6]),
+      requireLinux: dco_decode_bool(arr[5]),
+      codingLimit: dco_decode_u_32(arr[6]),
+      confirmation: dco_decode_String(arr[7]),
     );
   }
 
@@ -23937,6 +23989,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ProjectGoalView sse_decode_project_goal_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_linuxRequired = sse_decode_bool(deserializer);
     var var_schedule = sse_decode_opt_box_autoadd_project_schedule_view(
       deserializer,
     );
@@ -23961,6 +24014,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_snapshot = sse_decode_String(deserializer);
     var var_suite = sse_decode_opt_String(deserializer);
     return ProjectGoalView(
+      linuxRequired: var_linuxRequired,
       schedule: var_schedule,
       modelIssue: var_modelIssue,
       assessment: var_assessment,
@@ -24096,6 +24150,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_action = sse_decode_String(deserializer);
     var var_delaySeconds = sse_decode_u_32(deserializer);
     var var_includeReview = sse_decode_bool(deserializer);
+    var var_requireLinux = sse_decode_bool(deserializer);
     var var_confirmation = sse_decode_String(deserializer);
     return ProjectScheduleCommand(
       scope: var_scope,
@@ -24104,6 +24159,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       action: var_action,
       delaySeconds: var_delaySeconds,
       includeReview: var_includeReview,
+      requireLinux: var_requireLinux,
       confirmation: var_confirmation,
     );
   }
@@ -24118,6 +24174,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_dueUnix = sse_decode_String(deserializer);
     var var_expiresUnix = sse_decode_String(deserializer);
     var var_includeReview = sse_decode_bool(deserializer);
+    var var_requireLinux = sse_decode_bool(deserializer);
     var var_codingLimit = sse_decode_u_32(deserializer);
     var var_confirmation = sse_decode_String(deserializer);
     return ProjectScheduleView(
@@ -24126,6 +24183,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       dueUnix: var_dueUnix,
       expiresUnix: var_expiresUnix,
       includeReview: var_includeReview,
+      requireLinux: var_requireLinux,
       codingLimit: var_codingLimit,
       confirmation: var_confirmation,
     );
@@ -29010,6 +29068,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.linuxRequired, serializer);
     sse_encode_opt_box_autoadd_project_schedule_view(self.schedule, serializer);
     sse_encode_opt_box_autoadd_project_model_issue(self.modelIssue, serializer);
     sse_encode_opt_box_autoadd_project_review_view(self.assessment, serializer);
@@ -29106,6 +29165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.action, serializer);
     sse_encode_u_32(self.delaySeconds, serializer);
     sse_encode_bool(self.includeReview, serializer);
+    sse_encode_bool(self.requireLinux, serializer);
     sse_encode_String(self.confirmation, serializer);
   }
 
@@ -29120,6 +29180,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.dueUnix, serializer);
     sse_encode_String(self.expiresUnix, serializer);
     sse_encode_bool(self.includeReview, serializer);
+    sse_encode_bool(self.requireLinux, serializer);
     sse_encode_u_32(self.codingLimit, serializer);
     sse_encode_String(self.confirmation, serializer);
   }

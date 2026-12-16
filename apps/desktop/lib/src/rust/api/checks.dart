@@ -90,6 +90,22 @@ Future<ProjectGoalView> configureProjectSchedule({
   command: command,
 );
 
+/// Read only the original, previously authorized Linux job. The desktop
+/// receives status and a verified digest, never a new execution credential.
+Future<ProjectGoalView> syncProjectSchedule({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String session,
+  required String revision,
+  required String confirmation,
+}) => RustLib.instance.api.crateApiChecksSyncProjectSchedule(
+  handle: handle,
+  scope: scope,
+  session: session,
+  revision: revision,
+  confirmation: confirmation,
+);
+
 Future<ProjectGoalView?> projectGoal({
   required String handle,
   required ProjectGoalCommand command,
@@ -453,6 +469,7 @@ class ProjectGoalCommand {
 }
 
 class ProjectGoalView {
+  final bool linuxRequired;
   final ProjectScheduleView? schedule;
   final ProjectModelIssue? modelIssue;
   final ProjectReviewView? assessment;
@@ -472,6 +489,7 @@ class ProjectGoalView {
   final String? suite;
 
   const ProjectGoalView({
+    required this.linuxRequired,
     this.schedule,
     this.modelIssue,
     this.assessment,
@@ -493,6 +511,7 @@ class ProjectGoalView {
 
   @override
   int get hashCode =>
+      linuxRequired.hashCode ^
       schedule.hashCode ^
       modelIssue.hashCode ^
       assessment.hashCode ^
@@ -516,6 +535,7 @@ class ProjectGoalView {
       identical(this, other) ||
       other is ProjectGoalView &&
           runtimeType == other.runtimeType &&
+          linuxRequired == other.linuxRequired &&
           schedule == other.schedule &&
           modelIssue == other.modelIssue &&
           assessment == other.assessment &&
@@ -736,6 +756,7 @@ class ProjectScheduleCommand {
   final String action;
   final int delaySeconds;
   final bool includeReview;
+  final bool requireLinux;
   final String confirmation;
 
   const ProjectScheduleCommand({
@@ -745,6 +766,7 @@ class ProjectScheduleCommand {
     required this.action,
     required this.delaySeconds,
     required this.includeReview,
+    required this.requireLinux,
     required this.confirmation,
   });
 
@@ -756,6 +778,7 @@ class ProjectScheduleCommand {
       action.hashCode ^
       delaySeconds.hashCode ^
       includeReview.hashCode ^
+      requireLinux.hashCode ^
       confirmation.hashCode;
 
   @override
@@ -769,6 +792,7 @@ class ProjectScheduleCommand {
           action == other.action &&
           delaySeconds == other.delaySeconds &&
           includeReview == other.includeReview &&
+          requireLinux == other.requireLinux &&
           confirmation == other.confirmation;
 }
 
@@ -778,6 +802,7 @@ class ProjectScheduleView {
   final String dueUnix;
   final String expiresUnix;
   final bool includeReview;
+  final bool requireLinux;
   final int codingLimit;
   final String confirmation;
 
@@ -787,6 +812,7 @@ class ProjectScheduleView {
     required this.dueUnix,
     required this.expiresUnix,
     required this.includeReview,
+    required this.requireLinux,
     required this.codingLimit,
     required this.confirmation,
   });
@@ -798,6 +824,7 @@ class ProjectScheduleView {
       dueUnix.hashCode ^
       expiresUnix.hashCode ^
       includeReview.hashCode ^
+      requireLinux.hashCode ^
       codingLimit.hashCode ^
       confirmation.hashCode;
 
@@ -811,6 +838,7 @@ class ProjectScheduleView {
           dueUnix == other.dueUnix &&
           expiresUnix == other.expiresUnix &&
           includeReview == other.includeReview &&
+          requireLinux == other.requireLinux &&
           codingLimit == other.codingLimit &&
           confirmation == other.confirmation;
 }

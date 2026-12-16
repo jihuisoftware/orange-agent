@@ -58,6 +58,9 @@ class _ProjectGoalPlan extends StatelessWidget {
         (g.pending == null || g.pending == 'verify') &&
         const {'verify', 'failed', 'verified'}.contains(g.stage);
     final remote = g.remote;
+    final remotePassed = remote == null
+        ? !g.linuxRequired
+        : remote.verdict == 'matched' && remote.state == 'completed';
     final bound =
         remote != null &&
         !const {'unavailable', 'expired', 'deleted'}.contains(remote.state);
@@ -117,7 +120,14 @@ class _ProjectGoalPlan extends StatelessWidget {
             if (!deleting &&
                 (g.schedule != null ||
                     (g.stage == 'ready' && !g.paused && g.pending == null)))
-              _ScheduleCard(goal: g, coder: coder, update: schedule),
+              _ScheduleCard(
+                goal: g,
+                coder: coder,
+                rust: onRemote != null,
+                update: schedule,
+              ),
+            if (g.linuxRequired && g.schedule == null && !remotePassed)
+              const Text('此目标要求 Linux 复测通过才能审阅和验收。'),
             if (remote != null && g.stage != 'reverted') ...[
               Text(
                 'Linux 复测 · $remoteStatus',
@@ -177,6 +187,7 @@ class _ProjectGoalPlan extends StatelessWidget {
               ),
             if (!deleting &&
                 g.modelIssue == null &&
+                remotePassed &&
                 !g.paused &&
                 g.pending == null &&
                 (g.stage == 'verified' ||
@@ -228,7 +239,7 @@ class _ProjectGoalPlan extends StatelessWidget {
                   if (!g.paused &&
                       g.pending == null &&
                       g.stage == 'verified' &&
-                      (remote == null || remote.verdict == 'matched') &&
+                      remotePassed &&
                       (g.schedule?.includeReview != true ||
                           g.assessment != null) &&
                       (g.assessment == null ||

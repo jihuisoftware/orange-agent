@@ -36,6 +36,8 @@ pub(crate) struct Pending {
     goal_revision: Option<String>,
 }
 pub(crate) enum Action {
+    #[cfg(target_os = "macos")]
+    Watch(crate::host::project_desk::goals::schedule::sync::Watch),
     Resume,
     Read,
     Execute(String),
@@ -527,7 +529,18 @@ pub(crate) async fn act(
         },
         matches!(action, Action::Execute(_)),
     );
+    #[cfg(target_os = "macos")]
+    let observer = match &action {
+        Action::Watch(w) => Some(w.clone()),
+        _ => None,
+    };
     let (mut entry, a, source) = local(&handle, move |h| {
+        #[cfg(target_os = "macos")]
+        if let Some(w) = observer
+            && w.check(h, s.as_ref().ok_or_else(changed)?)? != key
+        {
+            return Err(changed());
+        }
         let db = db(h)?;
         let mut entry = db
             .query_row(&format!("{SELECT} WHERE id=?"), [&key], Entry::from_row)
@@ -706,6 +719,10 @@ pub(crate) async fn act(
     local(&handle,move|h|{
         let mut conn=db(h)?;
         let tx=conn.transaction().map_err(storage)?;
+        #[cfg(target_os="macos")]
+        if let Action::Watch(w)=&action && w.check_in(h,scope.as_ref().ok_or_else(changed)?,&tx)?!=id {
+            return Err(changed());
+        }
         if let Some(s)=scope {
             let _live=grant(h,&s)?;
             #[cfg(target_os="macos")]

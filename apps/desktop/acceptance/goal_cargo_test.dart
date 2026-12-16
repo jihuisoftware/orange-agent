@@ -23,6 +23,8 @@ void main() {
   final root = '$base/domain';
   final sourceCase = env['ORANGE_UTILITIES_TASK'] != null;
   final application = env['ORANGE_APP_CASE'] == '1';
+  final scheduled = env['ORANGE_SYNC_GOAL'] == '1';
+  final watching = stage == 'watch' || stage == 'offline';
   final withPlatformCase = expected != 'passed';
   final testCount =
       (application
@@ -80,6 +82,36 @@ void main() {
     ),
   );
   Future<ProjectGoalView> goal() async => (await manage('load'))!;
+  Future<ProjectGoalView> configure(
+    ProjectGoalView g,
+    String op, {
+    bool linux = true,
+  }) => configureProjectSchedule(
+    handle: handle,
+    command: ProjectScheduleCommand(
+      scope: scope,
+      session: desk.id,
+      revision: g.revision,
+      action: op,
+      delaySeconds: 0,
+      includeReview: true,
+      requireLinux: linux,
+      confirmation: g.schedule?.confirmation ?? '',
+    ),
+  );
+  Future<ProjectGoalView> sync(ProjectGoalView g, {String? proof}) =>
+      syncProjectSchedule(
+        handle: handle,
+        scope: scope,
+        session: desk.id,
+        revision: g.revision,
+        confirmation: proof ?? g.schedule!.confirmation,
+      );
+  Future<ProjectReportView> tick(ProjectGoalView g) => action(
+    'scheduled',
+    revision: g.revision,
+    reviewed: g.schedule!.confirmation,
+  );
   Future<void> denied(Future<Object?> call, [String? code]) => expectLater(
     call,
     throwsA(
@@ -199,7 +231,9 @@ void main() {
       workingDirectory: base,
       environment: {
         'HOME': '$base/companion',
-        'ORANGE_CODER_GGUF': stage == 'prepare'
+        'ORANGE_CODER_GGUF':
+            stage == 'prepare' ||
+                (scheduled && stage == 'collect' && expected == 'passed')
             ? env['ORANGE_CODER_GGUF']!
             : '$base/missing',
       },
@@ -216,7 +250,7 @@ void main() {
     helper.stderr.listen((_) {});
     await helper.stdin.close();
     secret = await key.future.timeout(const Duration(seconds: 12));
-    if (stage != 'create') {
+    if (stage != 'create' && !watching) {
       desk = await pairProjectDesk(handle: handle, scope: scope, code: secret);
     }
   });
@@ -245,8 +279,21 @@ void main() {
           expect(baseline.diagnostics, contains('test same_case ... ok'));
         }
       }
-      final g = (await manage('create', checked: baseline.fingerprint))!;
-      final candidate = await action('generate', revision: g.revision);
+      var g = (await manage('create', checked: baseline.fingerprint))!;
+      if (scheduled) {
+        final draft = await configure(g, 'draft');
+        expect(draft.linuxRequired, isFalse);
+        final enabled = await configure(draft, 'enable');
+        final cancelled = await configure(enabled, 'cancel');
+        expect(cancelled.linuxRequired, isTrue);
+        await denied(configure(cancelled, 'draft', linux: false));
+        g = await configure(await configure(cancelled, 'draft'), 'enable');
+        expect(g.schedule!.codingLimit, 3);
+        expect(g.schedule!.next, 'generate');
+      }
+      final candidate = scheduled
+          ? await tick(g)
+          : await action('generate', revision: g.revision);
       expect(candidate.phase, 'proposed');
       if (sourceCase) {
         expect(candidate.coding!.created, isEmpty);
@@ -273,8 +320,24 @@ void main() {
         candidate.fingerprint,
       );
       expect(sent.phase, 'applied');
-      final tested = await action('verify', revision: (await goal()).revision);
+      final testPlan = await goal();
+      final tested = scheduled
+          ? await tick(testPlan)
+          : await action('verify', revision: testPlan.revision);
       final current = await goal();
+      if (scheduled) {
+        expect(current.linuxRequired, isTrue);
+        expect(current.schedule!.state, 'select_device');
+        expect(current.assessment, isNull);
+        await denied(tick(current));
+        await denied(
+          manage('accept', revision: current.revision),
+          'PROJECT_GOAL_REMOTE_REQUIRED',
+        );
+        debugPrint(
+          'SYNC_GATE required=true sticky=true automaticWrite=false noLocalAcceptance=true',
+        );
+      }
       expect(current.stage, 'verified');
       expect(current.remote, isNull);
       expect(current.verifiedPassed, testCount);
@@ -288,7 +351,7 @@ void main() {
       );
       debugPrint('GOAL_LOCAL verified=${current.verifiedPassed} remote=false');
     }, timeout: const Timeout(Duration(minutes: 4)));
-  } else if (stage == 'create') {
+  } else if (stage == 'create' || watching) {
     testWidgets('select goal and approve upload in the workbench', (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(940, 850);
@@ -304,7 +367,11 @@ void main() {
           await t.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 50)),
           );
-          await t.pump(const Duration(milliseconds: 60));
+          await t.pump(
+            watching
+                ? const Duration(milliseconds: 500)
+                : const Duration(milliseconds: 60),
+          );
         }
       }
 
@@ -317,25 +384,27 @@ void main() {
       }
 
       final saved = jsonDecode(record.readAsStringSync());
-      await t.runAsync(() async {
-        Future<VirtualProject> preview(String rev) => reviewGoalCargo(
-          handle: handle,
-          scope: scope,
-          peer: device.peer,
-          goalRevision: rev,
-          delaySeconds: 30,
-        );
-        await denied(preview('wrong'));
-        final stale = await preview(saved['revision']);
-        await drift(
-          () => transferVirtualProject(
+      if (!watching) {
+        await t.runAsync(() async {
+          Future<VirtualProject> preview(String rev) => reviewGoalCargo(
             handle: handle,
-            id: stale.id,
-            approval: stale.approval!,
-          ),
-        );
-        expect(await history(), isEmpty);
-      });
+            scope: scope,
+            peer: device.peer,
+            goalRevision: rev,
+            delaySeconds: 30,
+          );
+          await denied(preview('wrong'));
+          final stale = await preview(saved['revision']);
+          await drift(
+            () => transferVirtualProject(
+              handle: handle,
+              id: stale.id,
+              approval: stale.approval!,
+            ),
+          );
+          expect(await history(), isEmpty);
+        });
+      }
       await t.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -351,6 +420,49 @@ void main() {
       );
       await t.enterText(key('desk-key'), secret);
       await tap(key('desk-pair'));
+      if (watching) {
+        await wait(key('schedule-enable'));
+        expect(find.textContaining('重新配对后需再次确认'), findsOneWidget);
+        expect(key('plan-accept'), findsNothing);
+        expect(key('roles-approve'), findsNothing);
+        await tap(key('schedule-enable'));
+        if (stage == 'offline') {
+          await wait(key('resume-sync'));
+          expect(find.textContaining('连续 3 次'), findsOneWidget);
+          expect(find.textContaining('报告摘要'), findsNothing);
+          expect(key('roles-approve'), findsNothing);
+          expect(key('plan-accept'), findsNothing);
+          expect((await t.runAsync(history))!.single.id, saved['id']);
+          debugPrint(
+            'SYNC_OFFLINE bounded=3 original=true hidden=true noCommit=true',
+          );
+        } else {
+          if (expected == 'passed') {
+            await wait(key('roles-approve'));
+            expect(key('roles-run'), findsNothing);
+            expect(find.textContaining('测试名称和数量均一致'), findsOneWidget);
+          } else {
+            await wait(
+              find.textContaining(
+                expected == 'mismatch' ? '测试清单与本机不一致' : '未通过，无法验收',
+              ),
+            );
+            expect(key('roles-options'), findsNothing);
+            expect(key('roles-approve'), findsNothing);
+          }
+          expect(
+            find.textContaining(env['ORANGE_EXPECTED_REPORT']!),
+            findsOneWidget,
+          );
+          expect(key('plan-accept'), findsNothing);
+          expect((await t.runAsync(history))!.single.id, saved['id']);
+          debugPrint(
+            'SYNC_UI original=true matched=${expected == 'passed'} accepted=false reviewed=false',
+          );
+        }
+        await t.pumpWidget(const SizedBox());
+        return;
+      }
       await tap(key('plan-remote'));
       await tap(key('plan-device-${device.peer}'));
       await tap(find.text('批准后立即排队'));
@@ -408,14 +520,39 @@ void main() {
       var fresh = await goal();
       await denied(
         manage('accept', revision: fresh.revision),
-        'PROJECT_GOAL_REMOTE_REQUIRED',
+        scheduled && stage == 'collect' && expected == 'passed'
+            ? 'PROJECT_REVIEW_REQUIRED'
+            : 'PROJECT_GOAL_REMOTE_REQUIRED',
       );
       if (stage == 'execute') {
         expect(current.remote!.state, 'ready');
+        if (scheduled) {
+          expect(fresh.schedule!.state, 'remote_approval');
+          await denied(sync(fresh));
+          await denied(tick(fresh));
+        }
         final ready = await read(id);
         await drift(() => execute(ready));
         final queued = await execute(ready);
         expect(queued.state, 'queued');
+        if (scheduled) {
+          final detached = await goal();
+          expect(detached.schedule!.state, 'detached');
+          await denied(sync(detached));
+          final armed = await configure(detached, 'enable');
+          expect(armed.schedule!.next, 'sync');
+          await denied(sync(armed, proof: 'invalid'));
+          await denied(tick(armed));
+          await drift(() => sync(armed));
+          final observed = await sync(armed);
+          expect(observed.remote!.id, id);
+          expect(observed.remote!.state, 'queued');
+          expect(observed.used, saved['used']);
+          expect(observed.assessment, isNull);
+          debugPrint(
+            'SYNC_QUERY queued=true staleProofDenied=true driftDenied=true used=${observed.used}',
+          );
+        }
         await denied(execute(ready));
         expect((await history()).single.id, id);
         debugPrint(
@@ -423,12 +560,23 @@ void main() {
         );
       } else {
         expect(stage, 'collect');
+        if (scheduled && expected == 'revoked') {
+          final armed = await configure(fresh, 'enable');
+          final active = await sync(armed);
+          expect(active.remote!.state, 'running');
+          expect(active.assessment, isNull);
+          fresh = active;
+        }
         await drift(() => read(id));
         final result = await read(id);
         if (expected == 'revoked') {
           expect(result.state, 'running');
           expect(result.resultSha256, isNull);
           await revokeOwnedDevice(handle: handle, peer: device.peer);
+          if (scheduled) {
+            await denied(sync(fresh));
+            debugPrint('SYNC_REVOKED running=true furtherQueryDenied=true');
+          }
           await denied(read(id));
           final withdrawn = await goal();
           expect(withdrawn.remote!.device, isEmpty);
@@ -522,6 +670,46 @@ void main() {
         expect(fresh.remote!.verdict, status);
         expect(fresh.remote!.resultSha256, result.resultSha256);
         expect((await read(id)).resultSha256, result.resultSha256);
+        if (scheduled) {
+          await denied(sync(fresh));
+          expect(fresh.used, saved['used']);
+          if (expected == 'passed') {
+            expect(fresh.assessment!.state, 'draft');
+            expect(
+              fresh.assessment!.steps.every((s) => s.output == null),
+              isTrue,
+            );
+            fresh = (await manage(
+              'role_approve',
+              revision: fresh.revision,
+              checked: fresh.assessment!.confirmation,
+            ))!;
+            for (var i = 0; i < 3; i++) {
+              fresh = await advanceProjectReview(
+                handle: handle,
+                scope: scope,
+                session: desk.id,
+                revision: fresh.revision,
+                confirmation: fresh.assessment!.confirmation,
+              );
+            }
+            expect(fresh.assessment!.state, 'review');
+            expect(fresh.used, saved['used'] + 3);
+            expect(fresh.assessment!.steps.last.inputs, hasLength(2));
+            fresh = (await manage(
+              'role_ack',
+              revision: fresh.revision,
+              checked: fresh.assessment!.confirmation,
+            ))!;
+            debugPrint(
+              'SYNC_REVIEW gated=true roles=3 merged=2 sameEvidence=true',
+            );
+          } else {
+            expect(fresh.assessment, isNull);
+            await denied(tick(fresh));
+            debugPrint('SYNC_BLOCKED noRoles=true noReplay=true');
+          }
+        }
         if (expected == 'passed') {
           fresh = (await manage('accept', revision: fresh.revision))!;
           expect(fresh.stage, 'accepted');

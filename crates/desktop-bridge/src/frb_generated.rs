@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -839832371;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1312368416;
 
 // Section: executor
 
@@ -14063,6 +14063,53 @@ fn wire__crate__api__owned_node__sync_owned_run_impl(
         },
     )
 }
+fn wire__crate__api__checks__sync_project_schedule_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "sync_project_schedule",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_scope = <crate::api::host::HostWorkspaceRef>::sse_decode(&mut deserializer);
+            let api_session = <String>::sse_decode(&mut deserializer);
+            let api_revision = <String>::sse_decode(&mut deserializer);
+            let api_confirmation = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::checks::sync_project_schedule(
+                            api_handle,
+                            api_scope,
+                            api_session,
+                            api_revision,
+                            api_confirmation,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__schedules__tick_local_summary_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -18537,6 +18584,7 @@ impl SseDecode for crate::api::checks::ProjectGoalCommand {
 impl SseDecode for crate::api::checks::ProjectGoalView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_linuxRequired = <bool>::sse_decode(deserializer);
         let mut var_schedule =
             <Option<crate::api::checks::ProjectScheduleView>>::sse_decode(deserializer);
         let mut var_modelIssue =
@@ -18558,6 +18606,7 @@ impl SseDecode for crate::api::checks::ProjectGoalView {
         let mut var_snapshot = <String>::sse_decode(deserializer);
         let mut var_suite = <Option<String>>::sse_decode(deserializer);
         return crate::api::checks::ProjectGoalView {
+            linux_required: var_linuxRequired,
             schedule: var_schedule,
             model_issue: var_modelIssue,
             assessment: var_assessment,
@@ -18687,6 +18736,7 @@ impl SseDecode for crate::api::checks::ProjectScheduleCommand {
         let mut var_action = <String>::sse_decode(deserializer);
         let mut var_delaySeconds = <u32>::sse_decode(deserializer);
         let mut var_includeReview = <bool>::sse_decode(deserializer);
+        let mut var_requireLinux = <bool>::sse_decode(deserializer);
         let mut var_confirmation = <String>::sse_decode(deserializer);
         return crate::api::checks::ProjectScheduleCommand {
             scope: var_scope,
@@ -18695,6 +18745,7 @@ impl SseDecode for crate::api::checks::ProjectScheduleCommand {
             action: var_action,
             delay_seconds: var_delaySeconds,
             include_review: var_includeReview,
+            require_linux: var_requireLinux,
             confirmation: var_confirmation,
         };
     }
@@ -18708,6 +18759,7 @@ impl SseDecode for crate::api::checks::ProjectScheduleView {
         let mut var_dueUnix = <String>::sse_decode(deserializer);
         let mut var_expiresUnix = <String>::sse_decode(deserializer);
         let mut var_includeReview = <bool>::sse_decode(deserializer);
+        let mut var_requireLinux = <bool>::sse_decode(deserializer);
         let mut var_codingLimit = <u32>::sse_decode(deserializer);
         let mut var_confirmation = <String>::sse_decode(deserializer);
         return crate::api::checks::ProjectScheduleView {
@@ -18716,6 +18768,7 @@ impl SseDecode for crate::api::checks::ProjectScheduleView {
             due_unix: var_dueUnix,
             expires_unix: var_expiresUnix,
             include_review: var_includeReview,
+            require_linux: var_requireLinux,
             coding_limit: var_codingLimit,
             confirmation: var_confirmation,
         };
@@ -21536,53 +21589,56 @@ fn pde_ffi_dispatcher_primary_impl(
         ),
         329 => wire__crate__api__owned_node__sync_owned_run_impl(port, ptr, rust_vec_len, data_len),
         330 => {
+            wire__crate__api__checks__sync_project_schedule_impl(port, ptr, rust_vec_len, data_len)
+        }
+        331 => {
             wire__crate__api__schedules__tick_local_summary_impl(port, ptr, rust_vec_len, data_len)
         }
-        331 => wire__crate__api__owned_node__transfer_virtual_project_impl(
+        332 => wire__crate__api__owned_node__transfer_virtual_project_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        332 => {
+        333 => {
             wire__crate__api__memory__uncertain_task_writes_impl(port, ptr, rust_vec_len, data_len)
         }
-        333 => {
+        334 => {
             wire__crate__api__host__uninstall_local_package_impl(port, ptr, rust_vec_len, data_len)
         }
-        334 => wire__crate__api__personal_supply__update_supply_floor_impl(
+        335 => wire__crate__api__personal_supply__update_supply_floor_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        335 => wire__crate__api__personal_supply__update_supply_window_impl(
+        336 => wire__crate__api__personal_supply__update_supply_window_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        336 => wire__crate__api__personal_media__upload_attachment_impl(
+        337 => wire__crate__api__personal_media__upload_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        337 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
-        338 => {
+        338 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
+        339 => {
             wire__crate__api__workflows__validate_workflow_impl(port, ptr, rust_vec_len, data_len)
         }
-        339 => wire__crate__api__vision__vision_assets_impl(port, ptr, rust_vec_len, data_len),
-        340 => {
+        340 => wire__crate__api__vision__vision_assets_impl(port, ptr, rust_vec_len, data_len),
+        341 => {
             wire__crate__api__resources__weight_cache_items_impl(port, ptr, rust_vec_len, data_len)
         }
-        341 => wire__crate__api__schedules__withdraw_local_summary_impl(
+        342 => wire__crate__api__schedules__withdraw_local_summary_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        342 => wire__crate__api__workflows__workflow_usage_impl(port, ptr, rust_vec_len, data_len),
+        343 => wire__crate__api__workflows__workflow_usage_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -24644,6 +24700,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::ProjectGoalCommand>
 impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectGoalView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.linux_required.into_into_dart().into_dart(),
             self.schedule.into_into_dart().into_dart(),
             self.model_issue.into_into_dart().into_dart(),
             self.assessment.into_into_dart().into_dart(),
@@ -24795,6 +24852,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectScheduleComman
             self.action.into_into_dart().into_dart(),
             self.delay_seconds.into_into_dart().into_dart(),
             self.include_review.into_into_dart().into_dart(),
+            self.require_linux.into_into_dart().into_dart(),
             self.confirmation.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -24820,6 +24878,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectScheduleView {
             self.due_unix.into_into_dart().into_dart(),
             self.expires_unix.into_into_dart().into_dart(),
             self.include_review.into_into_dart().into_dart(),
+            self.require_linux.into_into_dart().into_dart(),
             self.coding_limit.into_into_dart().into_dart(),
             self.confirmation.into_into_dart().into_dart(),
         ]
@@ -29320,6 +29379,7 @@ impl SseEncode for crate::api::checks::ProjectGoalCommand {
 impl SseEncode for crate::api::checks::ProjectGoalView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.linux_required, serializer);
         <Option<crate::api::checks::ProjectScheduleView>>::sse_encode(self.schedule, serializer);
         <Option<crate::api::checks::ProjectModelIssue>>::sse_encode(self.model_issue, serializer);
         <Option<crate::api::checks::ProjectReviewView>>::sse_encode(self.assessment, serializer);
@@ -29406,6 +29466,7 @@ impl SseEncode for crate::api::checks::ProjectScheduleCommand {
         <String>::sse_encode(self.action, serializer);
         <u32>::sse_encode(self.delay_seconds, serializer);
         <bool>::sse_encode(self.include_review, serializer);
+        <bool>::sse_encode(self.require_linux, serializer);
         <String>::sse_encode(self.confirmation, serializer);
     }
 }
@@ -29418,6 +29479,7 @@ impl SseEncode for crate::api::checks::ProjectScheduleView {
         <String>::sse_encode(self.due_unix, serializer);
         <String>::sse_encode(self.expires_unix, serializer);
         <bool>::sse_encode(self.include_review, serializer);
+        <bool>::sse_encode(self.require_linux, serializer);
         <u32>::sse_encode(self.coding_limit, serializer);
         <String>::sse_encode(self.confirmation, serializer);
     }

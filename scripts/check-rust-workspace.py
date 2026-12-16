@@ -66,6 +66,7 @@ def cargo_example(args,root,env,tools):
 
 def run(args,root,config):
     env,tools=tool_environment()
+    env['ORANGE_SYNC_GOAL']='1' if args.sync_goal else '0'
     assert args.goal or args.case!="mismatch"
     assert re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.@-]+',args.host)
     assert re.fullmatch(r'/var/tmp/oa-project\.[A-Za-z0-9]+/kit',args.remote)
@@ -178,7 +179,7 @@ def run(args,root,config):
             try:yield
             finally:mode('cancel')
         def client(stage):
-            with link():
+            with (contextlib.nullcontext() if stage=='offline' else link()):
                 subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
                                 '--reporter','expanded','acceptance/goal_cargo_test.dart' if args.goal else 'acceptance/rust_workspace_test.dart'],
                                cwd=APP,env=dict(env,ORANGE_RUN_STAGE=stage),timeout=90,check=True)
@@ -194,17 +195,22 @@ def run(args,root,config):
         else:
             assert re.fullmatch('[0-9a-f]{64}',answer['sha'])
             env['ORANGE_EXPECTED_REPORT']=answer['sha']
+        phases=4 if args.goal else 3
+        if args.sync_goal and args.case!='revoked':
+            client('offline')
+            client('watch')
+            phases+=2
         client('collect')
         send('verify')
         assert reply(45 if args.restart_worker else 15)=='purged'
         assert process.wait(30)==0
         if args.goal:
             assert before==snapshot()
-            print('GOAL_CARGO restored=true independentProcesses=4',flush=True)
+            print(f'GOAL_CARGO restored=true independentProcesses={phases}',flush=True)
         if args.restart_worker:
             print('UTILITIES_RESTART queued=true sameOrder=true purgeSurvived=true',flush=True)
         if restore:restore()
-        print('KVM_UI',json.dumps(dict(verdict=args.case,flutter_processes=4 if args.goal else 3,profile=pin,report=answer['sha'],
+        print('KVM_UI',json.dumps(dict(verdict=args.case,flutter_processes=phases,profile=pin,report=answer['sha'],
               disconnected_during_run=True,ssh_management=True,deleted=True,revoked=True)),flush=True)
     finally:
         process.stdin.close()
@@ -219,6 +225,7 @@ if __name__=='__main__':
     parser.add_argument('--restart-worker', action='store_true',help='Restart the disposable Linux node around the queued task and after purging')
     parser.add_argument('--cargo',action='store_true')
     parser.add_argument('--goal',action='store_true')
+    parser.add_argument('--sync-goal',action='store_true',help='Wait for approved Linux results before project review')
     parser.add_argument('--application',action='store_true',help='Include the packaged binary, mixed crate and transitive dependencies')
     parser.add_argument('--utilities-source',type=Path,help='Local Codex Git checkout containing the pinned utilities')
     parser.add_argument('--runtime',type=Path)
@@ -230,6 +237,7 @@ if __name__=='__main__':
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-vm-ui-') as folder:
         args=parser.parse_args()
+        if args.sync_goal and not (args.goal and args.application):parser.error('Scheduled sync requires a paired application goal')
         if args.application and not args.utilities_source:parser.error('Application test requires pinned utilities')
         if (args.restart_worker or args.case=='revoked') and not (args.goal and args.cargo and args.utilities_source and args.restart_worker and args.case in ('passed','revoked')):
             parser.error('Restart checks require the pinned test workspace and passed or revoked mode')

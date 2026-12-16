@@ -30,6 +30,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   bool remoteOpen = false;
   bool autoRoles = false, pauseAfterRole = false;
   String? attemptedRevision;
+  int syncFailures = 0;
   ModalRoute<node.OwnedDevice>? devicePicker;
   ProjectReportView? result;
   String? note, busy;
@@ -121,6 +122,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     autoRoles = pauseAfterRole = false;
     plan = null;
     attemptedRevision = null;
+    syncFailures = 0;
     deleting = false;
     budget = 6;
     result = null;
@@ -304,6 +306,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       return const Duration(milliseconds: 350);
     }
     if (schedule?.state == 'waiting') return const Duration(seconds: 2);
+    if (schedule?.state == 'syncing' && syncFailures < 3) {
+      return Duration(seconds: 3 << syncFailures);
+    }
     return Duration(seconds: normal);
   }
 
@@ -318,12 +323,20 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         deleting ||
         remoteOpen ||
         session == null ||
-        attemptedRevision == g.revision ||
         schedule == null ||
-        schedule.state != 'due' ||
-        !const {'generate', 'verify', 'review'}.contains(schedule.next) ||
         ModalRoute.of(context)?.isCurrent == false ||
         !TickerMode.valuesOf(context).enabled) {
+      return false;
+    }
+    if (schedule.state == 'syncing' &&
+        schedule.next == 'sync' &&
+        syncFailures < 3) {
+      unawaited(syncRemote(ticket, g, schedule));
+      return true;
+    }
+    if (attemptedRevision == g.revision ||
+        schedule.state != 'due' ||
+        !const {'generate', 'verify', 'review'}.contains(schedule.next)) {
       return false;
     }
     attemptedRevision = g.revision;
@@ -331,7 +344,60 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     return true;
   }
 
-  Future<void> schedule(String action, int delay, bool review) async {
+  Future<void> syncRemote(
+    int ticket,
+    ProjectGoalView g,
+    ProjectScheduleView schedule,
+  ) async {
+    try {
+      final current = await syncProjectSchedule(
+        handle: widget.handle,
+        scope: scope,
+        session: session!.id,
+        revision: g.revision,
+        confirmation: schedule.confirmation,
+      );
+      if (!live(ticket)) return;
+      if (current.revision != g.revision ||
+          current.remote?.id != g.remote?.id) {
+        throw StateError('remote identity changed');
+      }
+      setState(() {
+        syncFailures = 0;
+        plan = current;
+        note = null;
+      });
+    } catch (e) {
+      if (!live(ticket)) return;
+      if (e is! BridgeError || e.code != 'OWNED_UNCONFIRMED') {
+        setState(() {
+          release(widget.handle);
+          note = '无法核对项目、配对或远端任务，已停止同步并隐藏结果。请重新授权后核对。';
+        });
+        return;
+      }
+      setState(() {
+        syncFailures++;
+        note = syncFailures >= 3
+            ? '连续 3 次未能查询，已暂停同步。原任务可能仍在执行。'
+            : '暂时无法连接设备，将再次查询原任务。';
+      });
+    }
+    if (live(ticket)) {
+      if (result case final r?) {
+        monitor(ticket, r.fingerprint);
+      } else {
+        watchPlan(ticket);
+      }
+    }
+  }
+
+  Future<void> schedule(
+    String action,
+    int delay,
+    bool review,
+    bool linux,
+  ) async {
     final g = plan;
     if (g == null ||
         busy != null ||
@@ -357,11 +423,15 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           action: action,
           delaySeconds: delay,
           includeReview: review,
+          requireLinux: linux,
           confirmation: g.schedule?.confirmation ?? '',
         ),
       );
       if (!live(ticket)) return;
-      setState(() => plan = updated);
+      setState(() {
+        plan = updated;
+        syncFailures = 0;
+      });
       if (result case final r?) {
         monitor(ticket, r.fingerprint);
       } else {
@@ -927,6 +997,21 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           ),
         ],
         if (note != null) Text(note!, key: const ValueKey('desk-notice')),
+        if (syncFailures >= 3 &&
+            plan?.schedule?.state == 'syncing' &&
+            busy == null &&
+            !confirming)
+          OutlinedButton(
+            key: const ValueKey('resume-sync'),
+            onPressed: () {
+              setState(() {
+                syncFailures = 0;
+                note = null;
+              });
+              watchPlan(++epoch);
+            },
+            child: const Text('恢复查询原任务'),
+          ),
         if (link != null && busy == null) ...[
           const Text('测试在隔离副本中执行。离开页面或切到后台会断开连接。修改源码需要单独批准。'),
           if (!confirming && plan != null)

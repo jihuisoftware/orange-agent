@@ -71,6 +71,8 @@ pub(crate) fn forget(root: &Path, id: &str) -> Result<()> {
 #[serde(deny_unknown_fields)]
 struct Goal {
     #[serde(default)]
+    linux_required: bool,
+    #[serde(default)]
     schedule: Option<schedule::Plan>,
     id: String,
     revision: String,
@@ -114,11 +116,13 @@ fn valid_digest(s: &str) -> bool {
 }
 impl Goal {
     fn view(self, conn: &Connection, reviewed: Option<&Report>, session_id: &str) -> Result<View> {
+        let remote = remote::status(conn, &self)?;
         Ok(View {
-            schedule: schedule::view(&self, session_id, runs::now()?)?,
+            linux_required: self.linux_required,
+            schedule: schedule::linked_view(&self, session_id, runs::now()?, remote.as_ref())?,
             model_issue: self.model_issue.as_ref().map(Incident::view),
             assessment: assessment::view(conn, &self, reviewed)?,
-            remote: remote::status(conn, &self)?,
+            remote,
             revision: self.revision,
             objective: self.objective,
             declarations: self.declarations,
@@ -283,6 +287,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
             }
             rt.block_on(project_report::validate_tree(&g, r))?;
             let mut goal = Goal {
+                linux_required: false,
                 schedule: None,
                 id: key(),
                 revision: String::new(),
@@ -445,7 +450,8 @@ impl Ticket {
         }
         let scheduled = q.operation == "scheduled";
         if scheduled {
-            schedule::claim(&mut goal, q, runs::now()?)?;
+            let task = remote::status(&conn, &goal)?;
+            schedule::claim_linked(&mut goal, q, runs::now()?, task.as_ref())?;
         } else if goal.schedule.is_some() && matches!(q.operation.as_str(), "generate" | "verify") {
             return Err(failure("PROJECT_SCHEDULE_REQUIRED"));
         }
@@ -629,6 +635,7 @@ mod tests {
     pub(super) fn create(path: &Path) -> Result<Ticket> {
         let conn = db(path)?;
         let mut goal = Goal {
+            linux_required: false,
             schedule: None,
             id: key(),
             revision: String::new(),

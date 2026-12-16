@@ -1,7 +1,8 @@
 //! A durable foreground plan. A wake-up is never permission to write, send
 //! files off-device, run review models, or accept a result.
 use super::*;
-use crate::api::checks::{ProjectScheduleCommand, ProjectScheduleView};
+use crate::api::checks::{GoalRemoteView, ProjectScheduleCommand, ProjectScheduleView};
+pub(crate) mod sync;
 
 const WINDOW: i64 = 86400;
 
@@ -11,6 +12,8 @@ pub(super) struct Plan {
     due: i64,
     expires: i64,
     include_review: bool,
+    #[serde(default)]
+    require_linux: bool,
     // A one-way binding to a disposable pairing, never an access credential.
     owner: Option<String>,
     // Claim each automatic operation before touching the transport. Unknown
@@ -41,6 +44,7 @@ fn draft(g: &Goal, now: i64, delay: u32, include_review: bool) -> Result<Plan> {
         due,
         expires: due.checked_add(WINDOW).ok_or_else(changed)?,
         include_review,
+        require_linux: g.linux_required,
         owner: None,
         generated: false,
         tested: false,
@@ -57,8 +61,14 @@ pub(super) fn coding_limit(g: &Goal) -> u32 {
 }
 
 pub(super) fn validate(g: &Goal) -> Result<()> {
+    if g.linux_required && g.language != "rust" {
+        return Err(changed());
+    }
     let Some(p) = &g.schedule else { return Ok(()) };
-    if p.due < 0
+    if (p.require_linux && g.language != "rust")
+        || (g.linux_required && !p.require_linux)
+        || (p.owner.is_some() && p.require_linux != g.linux_required)
+        || p.due < 0
         || p.due.checked_add(WINDOW) != Some(p.expires)
         || p.owner.as_deref().is_some_and(|s| !valid_digest(s))
         || coding_limit(g) == 0
@@ -113,6 +123,7 @@ fn state(
     p: &Plan,
     session: &str,
     now: i64,
+    remote: Option<&GoalRemoteView>,
 ) -> Result<(&'static str, Option<&'static str>)> {
     if g.pending.is_some() {
         return Ok(("pending", None));
@@ -120,13 +131,36 @@ fn state(
     if g.paused {
         return Ok(("paused", None));
     }
+    let waiting = if g.stage == "verified" && (p.require_linux || g.remote_id.is_some()) {
+        match remote {
+            None if g.remote_id.is_none() => return Ok(("select_device", None)),
+            Some(v) if matches!(v.state.as_str(), "unavailable" | "expired" | "deleted") => {
+                return Ok(("remote_invalid", None));
+            }
+            Some(v) if Some(&v.id) == g.remote_id.as_ref() => match v.state.as_str() {
+                "ready" | "uploading" => return Ok(("remote_approval", None)),
+                "queued" | "running" | "unconfirmed" if p.require_linux => true,
+                "completed"
+                    if v.verdict.as_deref() == Some("matched")
+                        && v.result_sha256.as_deref().is_some_and(valid_digest) =>
+                {
+                    false
+                }
+                _ => return Ok(("remote_blocked", None)),
+            },
+            _ => return Err(changed()),
+        }
+    } else {
+        false
+    };
     let next = match g.stage.as_str() {
         "ready" if !p.generated && g.used < coding_limit(g) => "generate",
         "review" => return Ok(("approval", None)),
         "verify" if !p.tested => "verify",
+        "verified" if waiting => "sync",
         "verified" if !p.include_review => return Ok(("acceptance", None)),
         "verified" if g.assessment.is_some() => return Ok(("roles", None)),
-        "verified" if !p.prepared && g.remote_id.is_none() => "review",
+        "verified" if !p.prepared => "review",
         "accepted" | "reverted" => return Ok(("finished", None)),
         _ => return Ok(("blocked", None)),
     };
@@ -142,27 +176,61 @@ fn state(
     if now < p.due {
         return Ok(("waiting", None));
     }
-    Ok(("due", Some(next)))
+    Ok((if next == "sync" { "syncing" } else { "due" }, Some(next)))
 }
 
+#[cfg(test)]
 pub(super) fn view(g: &Goal, session: &str, now: i64) -> Result<Option<ProjectScheduleView>> {
+    linked_view(g, session, now, None)
+}
+pub(super) fn linked_view(
+    g: &Goal,
+    session: &str,
+    now: i64,
+    remote: Option<&GoalRemoteView>,
+) -> Result<Option<ProjectScheduleView>> {
     let Some(p) = &g.schedule else {
         return Ok(None);
     };
-    let (state, next) = state(g, p, session, now)?;
+    let (state, next) = state(g, p, session, now, remote)?;
+    let base = proof(g, session)?;
+    let confirmation = match remote {
+        None => base,
+        Some(v) => hash(&(
+            "project-refresh-v1",
+            base,
+            &v.id,
+            &v.peer,
+            &v.device,
+            &v.fingerprint,
+            &v.state,
+            &v.verdict,
+            &v.result_sha256,
+        ))?,
+    };
     Ok(Some(ProjectScheduleView {
         state: state.into(),
         next: next.map(str::to_owned),
         due_unix: p.due.to_string(),
         expires_unix: p.expires.to_string(),
         include_review: p.include_review,
+        require_linux: p.require_linux,
         coding_limit: coding_limit(g),
-        confirmation: proof(g, session)?,
+        confirmation,
     }))
 }
 
+#[cfg(test)]
 pub(super) fn claim(g: &mut Goal, q: &mut ProjectDeskRequest, now: i64) -> Result<()> {
-    let plan = view(g, &q.session, now)?.ok_or_else(changed)?;
+    claim_linked(g, q, now, None)
+}
+pub(super) fn claim_linked(
+    g: &mut Goal,
+    q: &mut ProjectDeskRequest,
+    now: i64,
+    remote: Option<&GoalRemoteView>,
+) -> Result<()> {
+    let plan = linked_view(g, &q.session, now, remote)?.ok_or_else(changed)?;
     if q.reviewed != plan.confirmation
         || q.editing_token.is_some()
         || q.creation_token.is_some()
@@ -200,12 +268,19 @@ pub(crate) async fn configure(handle: String, q: ProjectScheduleCommand) -> Resu
             .ok_or_else(changed)?;
         let now = runs::now()?;
         if q.action == "draft" && q.confirmation.is_empty() {
-            g.schedule = Some(draft(&g, now, q.delay_seconds, q.include_review)?);
+            if (q.require_linux && g.language != "rust") || (g.linux_required && !q.require_linux) {
+                return Err(changed());
+            }
+            let mut p = draft(&g, now, q.delay_seconds, q.include_review)?;
+            p.require_linux = q.require_linux;
+            g.schedule = Some(p);
         } else {
-            let plan = view(&g, &desk.id, now)?.ok_or_else(changed)?;
+            let task = remote::status(&conn, &g)?;
+            let plan = linked_view(&g, &desk.id, now, task.as_ref())?.ok_or_else(changed)?;
             if q.confirmation != plan.confirmation
                 || q.delay_seconds != 0
                 || q.include_review != plan.include_review
+                || q.require_linux != plan.require_linux
             {
                 return Err(changed());
             }
@@ -215,6 +290,8 @@ pub(crate) async fn configure(handle: String, q: ProjectScheduleCommand) -> Resu
                         return Err(failure("DESK_MODEL"));
                     }
                     let tag = owner(&g, &desk.id)?;
+                    // Cancelling a timer cannot remove an approved acceptance condition.
+                    g.linux_required |= plan.require_linux;
                     g.schedule.as_mut().ok_or_else(changed)?.owner = Some(tag);
                 }
                 "cancel" => {
@@ -268,6 +345,85 @@ mod tests {
         g.validate()
     }
 
+    #[test]
+    fn remote_dependency_requires_owned_matching_completed_result_before_review() -> Result<()> {
+        let dir = root()?;
+        let t = create(dir.path())?;
+        let mut g = t.goal;
+        g.language = "rust".into();
+        g.linux_required = true;
+        g.budget = 6;
+        arm(&mut g, true)?;
+        g.stage = "verified".into();
+        g.proposal = Some(digest("patch"));
+        g.published = Some(digest("published"));
+        g.verified = 2;
+        let p = g.schedule.as_mut().expect("plan");
+        p.generated = true;
+        p.tested = true;
+        assert_eq!(view(&g, "current", 200)?.unwrap().state, "select_device");
+        assert!(remote::accept(&t.conn, &g).is_err());
+        let id = key();
+        let mut task = GoalRemoteView {
+            id: id.clone(),
+            peer: key(),
+            device: digest("device"),
+            fingerprint: digest("workspace"),
+            state: "ready".into(),
+            verdict: None,
+            result_sha256: None,
+        };
+        g.remote_id = Some(id);
+        let inspect = |task: &GoalRemoteView| {
+            linked_view(&g, "current", 201, Some(task)).map(|v| v.expect("remote"))
+        };
+        for stage in [
+            "uploading",
+            "ready",
+            "failed",
+            "unknown",
+            "expired",
+            "deleted",
+            "unavailable",
+            "deleting",
+        ] {
+            task.state = stage.to_owned();
+            assert!(inspect(&task)?.next.is_none());
+        }
+        for stage in ["unconfirmed", "running", "queued"] {
+            task.state = stage.to_owned();
+            let v = inspect(&task)?;
+            assert_eq!(v.next.as_deref(), Some("sync"));
+            assert!(
+                linked_view(&g, "other", 201, Some(&task))?
+                    .unwrap()
+                    .next
+                    .is_none()
+            );
+            assert!(
+                linked_view(&g, "current", 160 + WINDOW, Some(&task))?
+                    .unwrap()
+                    .next
+                    .is_none()
+            );
+        }
+        let stale = inspect(&task)?.confirmation;
+        task.state = "completed".into();
+        task.verdict = Some("matched".into());
+        assert!(inspect(&task)?.next.is_none());
+        task.result_sha256 = Some(digest("result"));
+        assert_eq!(inspect(&task)?.next.as_deref(), Some("review"));
+        task.verdict = Some("mismatch".into());
+        assert!(inspect(&task)?.next.is_none());
+        task.verdict = Some("matched".into());
+        let mut reissue = command(&g, "current")?;
+        reissue.reviewed = stale;
+        assert!(claim_linked(&mut g, &mut reissue, 201, Some(&task)).is_err());
+        g.schedule = None;
+        g.remote_id = None;
+        assert!(remote::accept(&t.conn, &g).is_err());
+        Ok(())
+    }
     #[test]
     fn schedule_is_pinned_to_time_session_revision_and_read_only_requests() -> Result<()> {
         let dir = root()?;

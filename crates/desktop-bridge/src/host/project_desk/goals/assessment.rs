@@ -631,6 +631,7 @@ mod tests {
     use super::*;
     fn verified(used: u32) -> Goal {
         Goal {
+            linux_required: false,
             schedule: None,
             id: key(),
             revision: key(),
