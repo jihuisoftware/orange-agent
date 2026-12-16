@@ -80,6 +80,14 @@ Future<void> closeProjectDesk({
   session: session,
 );
 
+Future<ProjectGoalView?> projectGoal({
+  required String handle,
+  required ProjectGoalCommand command,
+}) => RustLib.instance.api.crateApiChecksProjectGoal(
+  handle: handle,
+  command: command,
+);
+
 class CaseResult {
   final int index;
   final String arguments;
@@ -222,6 +230,7 @@ class ProjectCodingView {
 }
 
 class ProjectDeskRequest {
+  final String? goalRevision;
   final HostWorkspaceRef scope;
   final String session;
   final String operation;
@@ -232,6 +241,7 @@ class ProjectDeskRequest {
   final String? creationToken;
 
   const ProjectDeskRequest({
+    this.goalRevision,
     required this.scope,
     required this.session,
     required this.operation,
@@ -244,6 +254,7 @@ class ProjectDeskRequest {
 
   @override
   int get hashCode =>
+      goalRevision.hashCode ^
       scope.hashCode ^
       session.hashCode ^
       operation.hashCode ^
@@ -258,6 +269,7 @@ class ProjectDeskRequest {
       identical(this, other) ||
       other is ProjectDeskRequest &&
           runtimeType == other.runtimeType &&
+          goalRevision == other.goalRevision &&
           scope == other.scope &&
           session == other.session &&
           operation == other.operation &&
@@ -291,6 +303,121 @@ class ProjectDeskView {
           id == other.id &&
           language == other.language &&
           coder == other.coder;
+}
+
+/// Project goals require a live, paired workspace, even when reading a checkpoint.
+class ProjectGoalCommand {
+  final HostWorkspaceRef scope;
+  final String session;
+  final String action;
+  final String revision;
+  final String objective;
+  final String declarations;
+  final int budget;
+  final String checked;
+
+  const ProjectGoalCommand({
+    required this.scope,
+    required this.session,
+    required this.action,
+    required this.revision,
+    required this.objective,
+    required this.declarations,
+    required this.budget,
+    required this.checked,
+  });
+
+  @override
+  int get hashCode =>
+      scope.hashCode ^
+      session.hashCode ^
+      action.hashCode ^
+      revision.hashCode ^
+      objective.hashCode ^
+      declarations.hashCode ^
+      budget.hashCode ^
+      checked.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectGoalCommand &&
+          runtimeType == other.runtimeType &&
+          scope == other.scope &&
+          session == other.session &&
+          action == other.action &&
+          revision == other.revision &&
+          objective == other.objective &&
+          declarations == other.declarations &&
+          budget == other.budget &&
+          checked == other.checked;
+}
+
+class ProjectGoalView {
+  final String revision;
+  final String objective;
+  final String declarations;
+  final String stage;
+  final String? pending;
+  final bool paused;
+  final int used;
+  final int budget;
+  final int originalPassed;
+  final int originalFailed;
+  final int verifiedPassed;
+  final String snapshot;
+  final String? suite;
+
+  const ProjectGoalView({
+    required this.revision,
+    required this.objective,
+    required this.declarations,
+    required this.stage,
+    this.pending,
+    required this.paused,
+    required this.used,
+    required this.budget,
+    required this.originalPassed,
+    required this.originalFailed,
+    required this.verifiedPassed,
+    required this.snapshot,
+    this.suite,
+  });
+
+  @override
+  int get hashCode =>
+      revision.hashCode ^
+      objective.hashCode ^
+      declarations.hashCode ^
+      stage.hashCode ^
+      pending.hashCode ^
+      paused.hashCode ^
+      used.hashCode ^
+      budget.hashCode ^
+      originalPassed.hashCode ^
+      originalFailed.hashCode ^
+      verifiedPassed.hashCode ^
+      snapshot.hashCode ^
+      suite.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectGoalView &&
+          runtimeType == other.runtimeType &&
+          revision == other.revision &&
+          objective == other.objective &&
+          declarations == other.declarations &&
+          stage == other.stage &&
+          pending == other.pending &&
+          paused == other.paused &&
+          used == other.used &&
+          budget == other.budget &&
+          originalPassed == other.originalPassed &&
+          originalFailed == other.originalFailed &&
+          verifiedPassed == other.verifiedPassed &&
+          snapshot == other.snapshot &&
+          suite == other.suite;
 }
 
 /// Descriptive output only. A project file cannot approve or execute a command.

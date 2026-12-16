@@ -24,6 +24,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       declarations = TextEditingController();
   final reviewed = <String>{};
   ProjectDeskView? session;
+  ProjectGoalView? plan;
+  int budget = 6;
+  bool deleting = false;
   ProjectReportView? result;
   String? note, busy;
   int epoch = 0;
@@ -106,6 +109,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     expiry?.cancel();
     final prev = session;
     session = null;
+    plan = null;
+    deleting = false;
+    budget = 6;
     result = null;
     busy = null;
     note = null;
@@ -135,9 +141,99 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         await close(handle, connection.id);
         return;
       }
-      setState(() => session = connection);
+      session = connection;
+      final active = await command('load');
+      if (!live(ticket)) return;
+      setState(() => plan = active);
+      if (active != null) watchPlan(ticket);
     } catch (_) {
-      if (live(ticket)) setState(() => note = '配对失败。请确认目录相同，重新选择操作 10 生成新码。');
+      if (live(ticket)) {
+        setState(() {
+          release(handle);
+          note = '配对或加载目标失败。请检查目录和本地存储，重新选择操作 10 生成新码。';
+        });
+      }
+    } finally {
+      if (live(ticket)) setState(() => busy = null);
+    }
+  }
+
+  Future<ProjectGoalView?> command(String action) => projectGoal(
+    handle: widget.handle,
+    command: ProjectGoalCommand(
+      scope: scope,
+      session: session!.id,
+      action: action,
+      revision: plan?.revision ?? '',
+      objective: action == 'create' ? goal.text.trim() : '',
+      declarations: action == 'create' ? declarations.text.trim() : '',
+      budget: action == 'create' ? budget : 0,
+      checked: result?.fingerprint ?? '',
+    ),
+  );
+
+  void watchPlan(int ticket) {
+    timer?.cancel();
+    timer = Timer(const Duration(seconds: 5), () async {
+      if (!live(ticket)) return;
+      try {
+        final current = await command('load');
+        if (!live(ticket)) return;
+        if (current == null || current.revision != plan?.revision) {
+          setState(() {
+            release(widget.handle);
+            note = '目标已变化，请重新配对核对。';
+          });
+        } else {
+          watchPlan(ticket);
+        }
+      } catch (_) {
+        if (live(ticket)) setState(() => release(widget.handle));
+      }
+    });
+  }
+
+  Future<void> control(String action) async {
+    if (busy != null || session == null || confirming) return;
+    if (action == 'create' &&
+        (goal.text.trim().isEmpty ||
+            utf8.encode(goal.text.trim()).length > 800)) {
+      setState(() => note = '请先填写编程需求，最多 800 个 UTF-8 字节。');
+      return;
+    }
+    final ticket = ++epoch;
+    timer?.cancel();
+    setState(() {
+      busy = '正在保存目标进度';
+      note = null;
+      deleting = false;
+      reviewed.clear();
+    });
+    try {
+      final saved = await command(action);
+      if (!live(ticket)) return;
+      setState(() {
+        plan = saved;
+        if (action != 'accept') result = null;
+        if (action == 'delete' || action == 'create') {
+          goal.clear();
+          declarations.clear();
+        }
+      });
+      if (saved != null) {
+        if (result case final r?) {
+          monitor(ticket, r.fingerprint);
+        } else {
+          watchPlan(ticket);
+        }
+      }
+    } catch (_) {
+      if (live(ticket)) {
+        setState(() {
+          release(widget.handle);
+          note = '未确认目标变更。请检查输入、文件与权限，重新配对核对。';
+        });
+      }
     } finally {
       if (live(ticket)) setState(() => busy = null);
     }
@@ -149,6 +245,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     return runProjectDesk(
       handle: widget.handle,
       request: ProjectDeskRequest(
+        goalRevision: plan?.revision,
         scope: scope,
         session: session!.id,
         operation: op,
@@ -196,6 +293,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     setState(() {
       busy = switch (op) {
         'check' => '正在隔离副本中编译和测试',
+        'verify' => '正在独立复测并对照原测试清单',
         'review' => '正在核对本机记录与项目文件',
         'apply' => '正在复测候选、逐文件写入并复核',
         'rollback' => '正在核对原件、回滚并复测',
@@ -209,16 +307,40 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     try {
       final next = await issue(op, hash: write ? r!.fingerprint : '');
       if (!live(ticket)) return;
-      setState(() => result = next);
+      final saved = plan == null ? null : await command('load');
+      if (!live(ticket)) return;
+      setState(() {
+        plan = saved;
+        result = next;
+      });
+      if (op == 'apply' && saved?.stage == 'verify') {
+        setState(() => busy = null);
+        await run('verify');
+        return;
+      }
       monitor(ticket, next.fingerprint);
     } catch (e) {
       if (!live(ticket)) return;
       final reason = e is BridgeError ? e.code : 'DESK_DISCONNECTED';
+      if (plan != null && reason != 'DESK_DISCONNECTED') {
+        try {
+          final saved = await command('load');
+          if (!live(ticket)) return;
+          setState(() => plan = saved);
+          if (saved != null) watchPlan(ticket);
+        } catch (_) {
+          if (live(ticket)) setState(() => release(widget.handle));
+          return;
+        }
+      }
       setState(() {
         if (reason == 'DESK_DISCONNECTED' || reason.startsWith('WORKSPACE_')) {
           release(widget.handle);
         }
         note = switch (reason) {
+          'PROJECT_GOAL_BUDGET' => '模型调用已达上限，未写入项目。',
+          'PROJECT_GOAL_PENDING' => '上次操作尚未确认，请先核对记录。',
+          'PROJECT_GOAL_CHANGED' => '目标或测试清单已变化，请核对项目记录。',
           'DESK_GREEN' => '当前测试均通过。请先补充能验证新需求的失败测试。',
           'DESK_EMPTY' => '当前目录没有待处理的提案或已写入记录。',
           'DESK_NEED_EDIT' || 'DESK_NEED_CREATE' => '请在工作区重新授权对应的文件操作。',
@@ -450,7 +572,20 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         if (note != null) Text(note!, key: const ValueKey('desk-notice')),
         if (link != null && busy == null) ...[
           const Text('测试在隔离副本中执行。离开页面或切到后台会断开连接。修改源码需要单独批准。'),
-          if (!confirming) ...[
+          if (!confirming && plan != null)
+            _ProjectGoalPlan(
+              plan: plan!,
+              coder: link.coder,
+              hasReport: result != null,
+              control: control,
+              step: run,
+              deleting: deleting,
+              toggleDelete: () => setState(() {
+                deleting = !deleting;
+                reviewed.clear();
+              }),
+            ),
+          if (!confirming && plan == null) ...[
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -497,6 +632,34 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                   ),
                 ],
               ),
+              if (result?.phase == 'checked' &&
+                  (result!.failed > 0 || result!.passed == 0))
+                ExpansionTile(
+                  key: const ValueKey('plan-options'),
+                  title: const Text('保存为长期项目目标'),
+                  children: [
+                    const Text(
+                      '保存本次测试的文件摘要、需求与调用预算。配对后可继续，批准写入后自动独立复测。不会自动写入。',
+                    ),
+                    DropdownButtonFormField<int>(
+                      key: const ValueKey('plan-limit'),
+                      initialValue: budget,
+                      decoration: const InputDecoration(
+                        labelText: '整个目标的模型调用上限',
+                      ),
+                      items: [
+                        for (final n in [1, 3, 6, 12])
+                          DropdownMenuItem(value: n, child: Text('$n 次')),
+                      ],
+                      onChanged: (n) => setState(() => budget = n ?? 6),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('plan-create'),
+                      onPressed: () => control('create'),
+                      child: const Text('保存目标与测试起点'),
+                    ),
+                  ],
+                ),
               FilledButton.icon(
                 key: const ValueKey('desk-code'),
                 onPressed: () =>
@@ -507,7 +670,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             ] else if (!link.coder)
               const Text('未选择编程模型。可运行测试或核对已有修改。'),
           ],
-          if (result case final r?) review(r),
+          if (!deleting && result != null) review(result!),
         ],
       ],
     );

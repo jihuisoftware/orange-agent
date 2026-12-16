@@ -13,10 +13,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LABEL: &[u8] = b"orange.project.desk/1";
+const LABEL: &[u8] = b"orange.project.desk/2";
 const MAX: usize = 512 * 1024;
 pub const LIFE: Duration = Duration::from_secs(1800);
 
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub id: String,
+    pub snapshot: Option<String>,
+    pub suite: Option<String>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Envelope {
+    pub goal: Option<Binding>,
+    pub request: Request,
+}
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub enum Request {
@@ -32,7 +45,8 @@ pub enum Request {
 pub enum Reply<T> {
     Ready { language: String, coder: bool },
     Guard,
-    Done(T),
+    Model,
+    Done(T, Option<String>),
     Error(String),
 }
 fn invalid() -> io::Error {

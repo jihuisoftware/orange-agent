@@ -25,8 +25,13 @@ def exercise(base,args):
        ORANGE_CARGO=str(tools['cargo'].resolve()),ORANGE_LLAMA_SERVER=str(model/'build/bin/llama-server'),
        ORANGE_CODER_GGUF=str(model/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
     command=[tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded','acceptance/project_desk_test.dart']
-    if args.name:command+=['--name',args.name]
-    subprocess.run(command,cwd=ROOT/'apps/desktop',env=env,timeout=730,check=True)
+    if args.restart:
+        for phase in ('plan','publish','verify'):
+            subprocess.run([*command,'--name','Project goal across process boundaries'],
+                cwd=ROOT/'apps/desktop',env=dict(env,OA_GOAL_PHASE=phase),timeout=430,check=True)
+    else:
+        if args.name:command+=['--name',args.name]
+        subprocess.run(command,cwd=ROOT/'apps/desktop',env=env,timeout=730,check=True)
     assert not list(kit.rglob('orange-project.json'))
     assert not (base/'home/.rustup').exists()
 
@@ -36,7 +41,9 @@ if __name__=='__main__':
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--package',type=Path)
-    parser.add_argument('--name')
+    tests=parser.add_mutually_exclusive_group()
+    tests.add_argument('--name')
+    tests.add_argument('--restart',action='store_true')
     args=parser.parse_args()
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='oa-desk-case-',dir='/private/tmp') as tmp:exercise(Path(tmp),args)

@@ -523,6 +523,8 @@ impl HostRegistry {
             .map_err(|_| failure("HOST_INTERNAL"))?
             .workspaces
             .remove(id);
+        #[cfg(target_os = "macos")]
+        project_desk::goals::forget(&host.root, id)?;
         Ok(project_workspace(host, view))
     }
     fn suspend_workspace(

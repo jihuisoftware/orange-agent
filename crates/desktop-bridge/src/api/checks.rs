@@ -143,6 +143,7 @@ pub struct ProjectDeskView {
 }
 
 pub struct ProjectDeskRequest {
+    pub goal_revision: Option<String>,
     pub scope: HostWorkspaceRef,
     pub session: String,
     pub operation: String,
@@ -190,6 +191,48 @@ pub async fn close_project_desk(handle: String, session: String) -> Result<(), B
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (handle, session);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
+/// Project goals require a live, paired workspace, even when reading a checkpoint.
+pub struct ProjectGoalCommand {
+    pub scope: HostWorkspaceRef,
+    pub session: String,
+    pub action: String,
+    pub revision: String,
+    pub objective: String,
+    pub declarations: String,
+    pub budget: u32,
+    pub checked: String,
+}
+pub struct ProjectGoalView {
+    pub revision: String,
+    pub objective: String,
+    pub declarations: String,
+    pub stage: String,
+    pub pending: Option<String>,
+    pub paused: bool,
+    pub used: u32,
+    pub budget: u32,
+    pub original_passed: u32,
+    pub original_failed: u32,
+    pub verified_passed: u32,
+    pub snapshot: String,
+    pub suite: Option<String>,
+}
+
+pub async fn project_goal(
+    handle: String,
+    command: ProjectGoalCommand,
+) -> Result<Option<ProjectGoalView>, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::goals::manage(handle, command).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, command);
         Err(crate::host::failure("DESK_UNAVAILABLE"))
     }
 }

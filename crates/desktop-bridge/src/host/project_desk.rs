@@ -2,7 +2,7 @@
 //! journal actor so a revoke or disconnect can fence a running operation.
 use super::{
     project_schema::{Report, digest, safe_text},
-    project_wire::{self, Reply, Request, Wire},
+    project_wire::{self, Envelope, Reply, Request, Wire},
     *,
 };
 use crate::api::{
@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 use workspace::WorkspaceGrant;
+pub(crate) mod goals;
 
 type Result<T> = std::result::Result<T, BridgeError>;
 pub(super) struct Session {
@@ -26,6 +27,7 @@ pub(super) struct Session {
     stop: TcpStream,
     wire: Option<Wire>,
     review: Option<Report>,
+    suite: Option<String>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
@@ -143,6 +145,7 @@ pub(crate) async fn pair(
             stop: wire.stream.try_clone().map_err(|_| lost())?,
             wire: Some(wire),
             review: None,
+            suite: None,
         });
         Ok(ProjectDeskView {
             id,
@@ -166,10 +169,13 @@ pub(crate) async fn close(handle: String, id: String) -> Result<()> {
 struct Access {
     read: WorkspaceGrant,
     flags: Vec<Arc<AtomicBool>>,
+    ticket: Option<goals::Ticket>,
 }
 impl Access {
     fn valid(&self) -> bool {
-        !self.read.is_revoked() && self.flags.iter().all(|v| v.load(Ordering::Acquire))
+        !self.read.is_revoked()
+            && self.flags.iter().all(|v| v.load(Ordering::Acquire))
+            && self.ticket.as_ref().is_none_or(goals::Ticket::alive)
     }
 }
 fn write_flags(
@@ -255,7 +261,8 @@ fn request(q: &ProjectDeskRequest, coder: bool) -> Result<Request> {
         _ => return Err(invalid()),
     })
 }
-fn exchange(w: &mut Wire, req: &Request, permit: &Access) -> Result<Result<Report>> {
+type Completion = Result<(Report, Option<String>)>;
+fn exchange(w: &mut Wire, req: &Envelope, permit: &Access) -> Result<Completion> {
     if !permit.valid() {
         return Err(lost());
     }
@@ -269,9 +276,23 @@ fn exchange(w: &mut Wire, req: &Request, permit: &Access) -> Result<Result<Repor
         }
         match reply {
             Reply::Guard => w.send(&true).map_err(|_| lost())?,
-            Reply::Done(r) => return Ok(Ok(r)),
+            Reply::Model => {
+                if !matches!(req.request, Request::Code { .. } | Request::Create { .. }) {
+                    return Err(invalid());
+                }
+                let accepted = permit
+                    .ticket
+                    .as_ref()
+                    .map(goals::Ticket::reserve)
+                    .transpose()?
+                    .unwrap_or(true);
+                w.send(&accepted).map_err(|_| lost())?;
+            }
+            Reply::Done(r, suite) => return Ok(Ok((r, suite))),
             Reply::Error(code) => {
                 return Ok(Err(failure(match code.as_str() {
+                    "BUDGET" => "PROJECT_GOAL_BUDGET",
+                    "OTHER_GOAL" => "PROJECT_GOAL_CHANGED",
                     "GREEN" => "DESK_GREEN",
                     "MODEL" => "DESK_MODEL",
                     "BUSY" => "DESK_BUSY",
@@ -286,7 +307,7 @@ fn exchange(w: &mut Wire, req: &Request, permit: &Access) -> Result<Result<Repor
     }
 }
 
-pub(crate) async fn run(handle: String, q: ProjectDeskRequest) -> Result<ProjectReportView> {
+pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<ProjectReportView> {
     if q.operation == "validate" {
         return crate::actor::call(handle.clone(), move |registry, rt| {
             let host = registry.current(&handle)?;
@@ -311,7 +332,14 @@ pub(crate) async fn run(handle: String, q: ProjectDeskRequest) -> Result<Project
         if s.wire.is_none() {
             return Err(failure("DESK_BUSY"));
         }
-        let req = request(&q, s.coder)?;
+        let coder = s.coder;
+        let language = s.language.clone();
+        let mut ticket = goals::Ticket::prepare(&host.root, &mut q, &read, &language)?;
+        if ticket.is_some() && !coder && matches!(q.operation.as_str(), "code" | "create") {
+            return Err(failure("DESK_MODEL"));
+        }
+        let req = request(&q, coder)?;
+        let s = session(host, &q.session, &q.scope)?;
         let mut flags = vec![];
         if matches!(&req, Request::Apply { .. } | Request::Rollback { .. }) {
             let phase = if matches!(&req, Request::Apply { .. }) {
@@ -332,11 +360,21 @@ pub(crate) async fn run(handle: String, q: ProjectDeskRequest) -> Result<Project
             flags = write_flags(host, &q, &read, creating)?;
         }
         let s = session(host, &q.session, &q.scope)?;
+        let goal = ticket.as_mut().map(goals::Ticket::begin).transpose()?;
         s.review = None;
-        Ok((s.wire.take().ok_or_else(lost)?, req, Access { read, flags }))
+        s.suite = None;
+        Ok((
+            s.wire.take().ok_or_else(lost)?,
+            Envelope { request: req, goal },
+            Access {
+                read,
+                flags,
+                ticket,
+            },
+        ))
     })
     .await?;
-    let (wire, result, permit) = worker(move || {
+    let (wire, result, mut permit) = worker(move || {
         let result = exchange(&mut wire, &req, &permit);
         (wire, result, permit)
     })
@@ -350,7 +388,15 @@ pub(crate) async fn run(handle: String, q: ProjectDeskRequest) -> Result<Project
             return Err(lost());
         }
         s.wire = Some(wire);
-        let report = result??;
+        let (report, suite) = match result? {
+            Ok(value) => value,
+            Err(e) => {
+                if let Some(t) = &mut permit.ticket {
+                    t.fail(&e.code)?
+                }
+                return Err(e);
+            }
+        };
         if report.language != s.language || !report.valid() {
             return Err(invalid());
         }
@@ -358,7 +404,11 @@ pub(crate) async fn run(handle: String, q: ProjectDeskRequest) -> Result<Project
         if !permit.valid() {
             return Err(lost());
         }
+        if let Some(t) = &mut permit.ticket {
+            t.finish(&report, suite.as_ref())?
+        }
         let hash = fingerprint(&report)?;
+        s.suite = suite;
         s.review = Some(report.clone());
         Ok(project_report::view(report, hash))
     })

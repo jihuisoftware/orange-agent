@@ -84,9 +84,11 @@ void main() {
     String hash = '',
     String? token,
     String? add,
+    String? revision,
   }) => runProjectDesk(
     handle: handle,
     request: ProjectDeskRequest(
+      goalRevision: revision,
       scope: scope(w),
       session: desk.id,
       operation: op,
@@ -165,98 +167,244 @@ void main() {
       'DESK_BOUND wrongRoot=true wrongSecret=true oneUse=true noModel=true noShell=true',
     );
   });
-  testWidgets('Flutter review and deliberate publish then rollback', (t) async {
-    root = '$base/tool/compile/dart';
-    w = (await t.runAsync(() => grant(root, 'dart-three')))!;
-    final editor = (await t.runAsync(() => edit('dart-editor')))!;
-    final before = snapshot();
-    final secret = (await t.runAsync(() => start(9)))!;
-    t.view.devicePixelRatio = 1;
-    t.view.physicalSize = const Size(680, 1060);
-    addTearDown(t.view.resetPhysicalSize);
-    addTearDown(t.view.resetDevicePixelRatio);
-    Finder by(String key) => find.byKey(ValueKey(key));
-    Future<void> click(Finder f) async {
-      await t.ensureVisible(f);
-      await t.pumpAndSettle();
-      await t.tap(f);
-      await t.pump(const Duration(milliseconds: 350));
-      await t.pump();
-    }
-
-    Future<void> wait(Finder f) async {
-      final end = DateTime.now().add(const Duration(seconds: 160));
-      while (f.evaluate().isEmpty) {
-        if (by('desk-notice').evaluate().isNotEmpty) {
-          fail(t.widget<Text>(by('desk-notice')).data!);
+  const objective =
+      'normalizeLabel trims whitespace and converts to lowercase. labelSize returns the length after trimming whitespace. needsReview returns true only if the input is empty after trimming whitespace.';
+  Future<ProjectGoalView?> manage(
+    ProjectDeskView d,
+    String action, {
+    String rev = '',
+    String checked = '',
+    int limit = 6,
+    String task = objective,
+    String decl = '',
+  }) => projectGoal(
+    handle: handle,
+    command: ProjectGoalCommand(
+      scope: scope(w),
+      session: d.id,
+      action: action,
+      revision: rev,
+      objective: action == 'create' ? task : '',
+      declarations: decl,
+      budget: limit,
+      checked: checked,
+    ),
+  );
+  for (final planned in [false, true]) {
+    testWidgets(
+      planned
+          ? 'Goal UI advances from failed suite to verified change'
+          : 'Flutter review and deliberate publish then rollback',
+      (t) async {
+        root = '$base/tool/compile/dart';
+        w = (await t.runAsync(() => grant(root, 'dart-three-$planned')))!;
+        final editor = (await t.runAsync(() => edit('dart-editor-$planned')))!;
+        final before = snapshot();
+        final secret = (await t.runAsync(() => start(9)))!;
+        t.view.devicePixelRatio = 1;
+        t.view.physicalSize = const Size(680, 1060);
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        Finder by(String key) => find.byKey(ValueKey(key));
+        Future<void> click(Finder f) async {
+          await t.ensureVisible(f);
+          await t.pumpAndSettle();
+          await t.tap(f);
+          await t.pump(const Duration(milliseconds: 350));
+          await t.pump();
         }
-        if (DateTime.now().isAfter(end)) fail('timeout $f');
-        await t.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 80)),
-        );
-        await t.pump(const Duration(milliseconds: 40));
-      }
-    }
 
-    await t.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: ProjectReportPanel(
-              gateway: ChatGateway(handle),
-              workspaces: [w],
-              initialWorkspace: w,
-              editings: [editor],
+        Future<void> wait(Finder f) async {
+          final end = DateTime.now().add(const Duration(seconds: 160));
+          while (f.evaluate().isEmpty) {
+            if (by('desk-notice').evaluate().isNotEmpty) {
+              fail(t.widget<Text>(by('desk-notice')).data!);
+            }
+            if (DateTime.now().isAfter(end)) fail('timeout $f');
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 80)),
+            );
+            await t.pump(const Duration(milliseconds: 40));
+          }
+        }
+
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ProjectReportPanel(
+                  gateway: ChatGateway(handle),
+                  workspaces: [w],
+                  initialWorkspace: w,
+                  editings: [editor],
+                ),
+              ),
             ),
           ),
-        ),
-      ),
-    );
-    await t.enterText(by('desk-key'), secret);
-    await click(by('desk-pair'));
-    await wait(by('desk-code'));
-    expect(find.text(secret), findsNothing);
-    await t.enterText(
-      by('desk-goal'),
-      'normalizeLabel trims whitespace and converts to lowercase. labelSize returns the length after trimming whitespace. needsReview returns true only if the input is empty after trimming whitespace.',
-    );
-    await click(by('desk-code'));
-    await wait(find.text('复测通过 · 等待逐文件核对'));
-    expect(snapshot(), before);
-    final files = ['lib/label.dart', 'lib/review.dart', 'lib/size.dart'];
-    Future<void> select() async {
-      for (final f in files) {
-        expect(t.widget<FilledButton>(by('desk-review')).onPressed, isNull);
-        await click(by('desk-file-$f'));
-        await t.pumpAndSettle();
-        await click(by('desk-accept-$f'));
-        await t.pumpAndSettle();
-      }
-      await click(by('desk-review'));
-    }
+        );
+        await t.enterText(by('desk-key'), secret);
+        await click(by('desk-pair'));
+        await wait(by('desk-code'));
+        expect(find.text(secret), findsNothing);
+        await t.enterText(
+          by('desk-goal'),
+          'normalizeLabel trims whitespace and converts to lowercase. labelSize returns the length after trimming whitespace. needsReview returns true only if the input is empty after trimming whitespace.',
+        );
+        if (planned) {
+          await click(by('desk-check'));
+          await wait(by('plan-options'));
+          await click(by('plan-options'));
+          await t.pumpAndSettle();
+          await click(by('plan-create'));
+          await wait(by('plan-generate'));
+          await click(by('plan-pause'));
+          await wait(by('plan-resume'));
+          expect(find.text('项目目标 · 已暂停'), findsOneWidget);
+          expect(by('plan-generate'), findsNothing);
+          await click(by('plan-resume'));
+          await wait(by('plan-generate'));
+          await click(by('plan-generate'));
+        } else {
+          await click(by('desk-code'));
+        }
+        await wait(find.text('复测通过 · 等待逐文件核对'));
+        expect(snapshot(), before);
+        final files = ['lib/label.dart', 'lib/review.dart', 'lib/size.dart'];
+        Future<void> select() async {
+          for (final f in files) {
+            expect(t.widget<FilledButton>(by('desk-review')).onPressed, isNull);
+            await click(by('desk-file-$f'));
+            await t.pumpAndSettle();
+            await click(by('desk-accept-$f'));
+            await t.pumpAndSettle();
+          }
+          await click(by('desk-review'));
+        }
 
-    await select();
-    expect(snapshot(), before);
-    await click(find.text('取消'));
-    expect(snapshot(), before);
-    await click(by('desk-review'));
-    await click(by('desk-confirm'));
-    await wait(find.text('已写入并复测通过'));
-    final after = snapshot();
-    expect(after.keys.toSet(), before.keys.toSet());
-    expect(
-      after.keys.where((p) => after[p] != before[p]).toSet(),
-      files.map((s) => '$root/$s').toSet(),
+        await select();
+        expect(snapshot(), before);
+        await click(find.text('取消'));
+        expect(snapshot(), before);
+        await click(by('desk-review'));
+        await click(by('desk-confirm'));
+        if (planned) {
+          await wait(by('plan-accept'));
+          expect(find.text('独立复测通过 3 项，测试清单一致。'), findsOneWidget);
+          await click(by('plan-accept'));
+          await wait(find.text('项目目标 · 目标已验收'));
+          await click(by('plan-review'));
+        }
+        await wait(find.text('已写入并复测通过'));
+        final after = snapshot();
+        expect(after.keys.toSet(), before.keys.toSet());
+        expect(
+          after.keys.where((p) => after[p] != before[p]).toSet(),
+          files.map((s) => '$root/$s').toSet(),
+        );
+        await select();
+        await click(by('desk-confirm'));
+        await wait(find.text('已回滚并复测原件'));
+        expect(snapshot(), before);
+        if (planned) {
+          expect(find.text('项目目标 · 已恢复原始文件'), findsOneWidget);
+          await click(by('plan-remove'));
+          await click(by('plan-delete'));
+          await wait(by('desk-code'));
+          expect(by('plan-status'), findsNothing);
+          await t.pumpWidget(const SizedBox());
+          debugPrint(
+            'GOAL_UI paused=true resumed=true written=3 freshSuite=3 accepted=true reverted=true deleted=true',
+          );
+          return;
+        }
+        await t.pumpWidget(const SizedBox());
+        debugPrint(
+          'DESK_UI paired=true model=0.5B files=3 approvalCancelled=true applied=true rollback=true exported=false',
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 5)),
     );
-    await select();
-    await click(by('desk-confirm'));
-    await wait(find.text('已回滚并复测原件'));
+  }
+  test('Goal budget, drift and interrupted intent fence', () async {
+    root = '$base/tool/compile/dart';
+    w = await grant(root, 'goal-limit');
+    final before = snapshot();
+    var d = await pair(await start(9));
+    final checked = await call(d, 'check');
+    await denied(manage(d, 'create', checked: '00'), 'PROJECT_GOAL_CHANGED');
+    var plan = (await manage(
+      d,
+      'create',
+      checked: checked.fingerprint,
+      limit: 1,
+    ))!;
+    final test = File('$root/test/labels_test.dart');
+    final saved = test.readAsBytesSync();
+    test.writeAsBytesSync([...saved, 10]);
+    await denied(
+      call(d, 'generate', revision: plan.revision),
+      'PROJECT_CHANGED',
+    );
+    test.writeAsBytesSync(saved);
+    final fresh = (await manage(d, 'load'))!;
+    expect(fresh.used, 0);
+    expect(fresh.stage, 'ready');
+    await denied(
+      call(d, 'generate', revision: plan.revision),
+      'PROJECT_GOAL_CHANGED',
+    );
+    await denied(call(d, 'code', goal: objective), 'PROJECT_GOAL_CHANGED');
+    await denied(
+      call(d, 'generate', revision: fresh.revision),
+      'PROJECT_GOAL_BUDGET',
+    );
+    plan = (await manage(d, 'load'))!;
+    expect(plan.stage, 'exhausted');
+    expect(plan.used, 1);
+    expect(plan.pending, isNull);
+    await denied(call(d, 'generate', revision: plan.revision));
     expect(snapshot(), before);
-    await t.pumpWidget(const SizedBox());
+    await manage(d, 'delete', rev: plan.revision);
+    final again = await call(d, 'check');
+    plan = (await manage(d, 'create', checked: again.fingerprint))!;
+    final waiting = denied(call(d, 'generate', revision: plan.revision));
+    final stop = DateTime.now().add(const Duration(seconds: 3));
+    while ((await manage(d, 'load'))!.pending == null) {
+      if (DateTime.now().isAfter(stop)) {
+        fail('intent was not persisted');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await close(d);
+    await waiting.timeout(const Duration(seconds: 10));
+    await children.last.exitCode.timeout(const Duration(seconds: 15));
+    d = await pair(await start(9));
+    final interrupted = (await manage(d, 'load'))!;
+    expect(interrupted.pending, 'generate');
+    await denied(
+      call(d, 'generate', revision: interrupted.revision),
+      'PROJECT_GOAL_PENDING',
+    );
+    await denied(
+      call(d, 'apply', revision: interrupted.revision, hash: again.fingerprint),
+      'PROJECT_GOAL_PENDING',
+    );
+    await denied(manage(d, 'accept', rev: interrupted.revision));
+    expect(snapshot(), before);
+    await revokeWorkspace(
+      handle: handle,
+      workspaceId: w.workspaceId,
+      expectedVersion: w.permissionVersion,
+    );
+    await denied(manage(d, 'load'));
+    w = await grant(root, 'goal-new-grant');
+    d = await pair(await start(9, model: false));
+    expect(await manage(d, 'load'), isNull);
+    await close(d);
     debugPrint(
-      'DESK_UI paired=true model=0.5B files=3 approvalCancelled=true applied=true rollback=true exported=false',
+      'GOAL_LIMIT budget=1 exhausted=true driftDenied=true staleDenied=true interruptedHidden=true noReplay=true revokeIsolated=true',
     );
-  }, timeout: const Timeout(Duration(minutes: 5)));
+  }, timeout: const Timeout(Duration(minutes: 3)));
   test('Rust creation, stale proof, restore and revoke', () async {
     root = '$base/tool/create/rust';
     w = await grant(root, 'rust-module');
@@ -474,4 +622,183 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 2)),
   );
+  if (env['OA_GOAL_PHASE'] case final phase?) {
+    test('Project goal across process boundaries', () async {
+      root = '$base/tool/create/rust';
+      w = await grant(root, 'rust-$phase');
+      final desk = await pair(await start(7, model: phase == 'plan'));
+      final state = File('$base/test-state.json');
+      const task =
+          'normalize must trim surrounding whitespace and lowercase the input. word_count counts words with split_whitespace().';
+      Future<ProjectGoalView> load() async => (await manage(desk, 'load'))!;
+      try {
+        if (phase == 'plan') {
+          expect(await manage(desk, 'load'), isNull);
+          final before = snapshot();
+          final report = await call(desk, 'check');
+          final created = (await manage(
+            desk,
+            'create',
+            task: task,
+            checked: report.fingerprint,
+            limit: 6,
+            decl: 'src/labels.rs | pub fn normalize(s: &str) -> String;',
+          ))!;
+          final draft = await call(
+            desk,
+            'generate',
+            revision: created.revision,
+          );
+          expect(draft.phase, 'proposed');
+          final plan = await load();
+          expect(plan.stage, 'review');
+          expect(plan.used, inInclusiveRange(1, 6));
+          expect(plan.suite, hasLength(64));
+          expect(plan.pending, isNull);
+          await denied(manage(desk, 'accept', rev: plan.revision));
+          expect(snapshot(), before);
+          state.writeAsStringSync(
+            jsonEncode({
+              'before': before,
+              'used': plan.used,
+              'rev': plan.revision,
+              'fingerprint': draft.fingerprint,
+              'suite': plan.suite,
+            }),
+          );
+        } else {
+          final saved = jsonDecode(state.readAsStringSync());
+          var current = await load();
+          expect(current.objective, task);
+          expect(current.used, saved['used']);
+          expect(current.suite, saved['suite']);
+          expect(current.revision, saved['rev']);
+          expect(current.pending, isNull);
+          expect(desk.coder, isFalse);
+          final initial = phase == 'publish';
+          expect(current.stage, initial ? 'review' : 'verify');
+          await denied(
+            call(
+              desk,
+              initial ? 'apply' : 'rollback',
+              revision: current.revision,
+              hash: saved['fingerprint'],
+            ),
+          );
+          final restored = await call(
+            desk,
+            'review',
+            revision: current.revision,
+          );
+          current = await load();
+          final editor = await edit('edit-$phase');
+          final creator = await authorizeCreationAccess(
+            handle: handle,
+            workspaceId: w.workspaceId,
+            requestId: 'add-$phase',
+            selectedDirectory: root,
+          );
+          if (initial) {
+            expect(restored.fingerprint, saved['fingerprint']);
+            await denied(
+              call(
+                desk,
+                'apply',
+                revision: current.revision,
+                token: editor.sessionToken,
+                hash: restored.fingerprint,
+              ),
+              'DESK_NEED_CREATE',
+            );
+            final applied = await call(
+              desk,
+              'apply',
+              revision: current.revision,
+              token: editor.sessionToken,
+              add: creator.sessionToken,
+              hash: restored.fingerprint,
+            );
+            expect(applied.phase, 'applied');
+            final updated = await load();
+            expect(updated.stage, 'verify');
+            expect(updated.used, saved['used']);
+            await denied(manage(desk, 'accept', rev: updated.revision));
+            await denied(
+              call(
+                desk,
+                'apply',
+                revision: updated.revision,
+                hash: restored.fingerprint,
+                token: editor.sessionToken,
+                add: creator.sessionToken,
+              ),
+            );
+            saved['rev'] = updated.revision;
+            saved['fingerprint'] = applied.fingerprint;
+            state.writeAsStringSync(jsonEncode(saved));
+          } else {
+            expect(phase, 'verify');
+            final file = File('$root/tests/behavior.rs');
+            final bytes = file.readAsBytesSync();
+            file.writeAsBytesSync([...bytes, 10]);
+            await denied(
+              call(desk, 'verify', revision: current.revision),
+              'PROJECT_CHANGED',
+            );
+            file.writeAsBytesSync(bytes);
+            current = await load();
+            expect(current.stage, 'verify');
+            final checked = await call(
+              desk,
+              'verify',
+              revision: current.revision,
+            );
+            expect(checked.passed, 3);
+            expect(checked.failed, 0);
+            final verified = await load();
+            expect(verified.verifiedPassed, 3);
+            expect(verified.stage, 'verified');
+            file.writeAsBytesSync([...bytes, 10]);
+            await denied(
+              manage(desk, 'accept', rev: verified.revision),
+              'PROJECT_CHANGED',
+            );
+            file.writeAsBytesSync(bytes);
+            final accepted = (await manage(
+              desk,
+              'accept',
+              rev: verified.revision,
+            ))!;
+            expect(accepted.stage, 'accepted');
+            final result = await call(
+              desk,
+              'review',
+              revision: accepted.revision,
+            );
+            current = await load();
+            expect(current.used, saved['used']);
+            final undo = await call(
+              desk,
+              'rollback',
+              revision: current.revision,
+              hash: result.fingerprint,
+              token: editor.sessionToken,
+              add: creator.sessionToken,
+            );
+            expect(undo.phase, 'reverted');
+            expect(snapshot(), saved['before']);
+            final done = await load();
+            expect(done.stage, 'reverted');
+            expect(await manage(desk, 'delete', rev: done.revision), isNull);
+            expect(await manage(desk, 'load'), isNull);
+          }
+        }
+        debugPrint(
+          'GOAL_PROCESS $phase persisted=true approvedSeparately=true',
+        );
+      } finally {
+        await close(desk);
+      }
+    }, timeout: const Timeout(Duration(minutes: 4)));
+  }
 }

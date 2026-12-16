@@ -384,6 +384,7 @@ fn preview(
     mut request: coding::create::Request,
 ) -> Result<Report> {
     let initial = read_tree(root, lang)?;
+    desk::before_test(&initial)?;
     let (baseline, issues) = runner::compiler::inspect(&initial, lang)?;
     let blocked = !issues.is_empty();
     let blocked_version = if lang == "dart" { 5 } else { 3 };
@@ -400,6 +401,7 @@ fn preview(
         receipt: None,
     };
     if let Some(goal) = goal {
+        desk::compare_suite(&report.baseline)?;
         if report.baseline.success() {
             return Err("provide failing acceptance tests for the requested change first".into());
         }

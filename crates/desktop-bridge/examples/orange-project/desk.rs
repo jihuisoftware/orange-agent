@@ -6,12 +6,13 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     time::{Duration, Instant},
 };
-use wire::{Reply, Request, Wire};
+use wire::{Binding, Envelope, Reply, Request, Wire};
 
 struct Session {
     wire: Wire,
     root: PathBuf,
     identity: Vec<u8>,
+    goal: Option<Binding>,
 }
 thread_local! {
     static ACTIVE: RefCell<Option<Session>> = const { RefCell::new(None) };
@@ -33,6 +34,54 @@ pub(super) fn guard() -> Result<()> {
     })
 }
 
+pub(super) fn owner() -> Option<String> {
+    ACTIVE.with_borrow(|s| s.as_ref()?.goal.as_ref().map(|g| g.id.clone()))
+}
+pub(super) fn before_test(initial: &Files) -> Result<()> {
+    ACTIVE.with_borrow(|s| {
+        if let Some(expected) = s
+            .as_ref()
+            .and_then(|s| s.goal.as_ref())
+            .and_then(|g| g.snapshot.as_ref())
+            && digest(serde_json::to_vec(&hashes(initial))?) != *expected
+        {
+            return Err("stale change".into());
+        }
+        Ok(())
+    })
+}
+pub(super) fn before_model() -> Result<()> {
+    ACTIVE.with_borrow_mut(|slot| {
+        if let Some(s) = slot {
+            s.wire.send(&Reply::<Report>::Model)?;
+            if !s.wire.receive::<bool>(Duration::from_secs(5), 64)? {
+                return Err("model budget exhausted".into());
+            }
+        }
+        Ok(())
+    })
+}
+pub(super) fn compare_suite(out: &Outcome) -> Result<()> {
+    ACTIVE.with_borrow(|s| {
+        if let Some(expected) = s
+            .as_ref()
+            .and_then(|s| s.goal.as_ref())
+            .and_then(|g| g.suite.as_ref())
+            && coding::suite(out).as_ref().ok() != Some(expected)
+        {
+            return Err("stale change".into());
+        }
+        Ok(())
+    })
+}
+fn completion(report: Report) -> Result<Reply<Report>> {
+    let suite = if report.phase == "checked" && !report.compilation_blocked() {
+        Some(coding::suite(&report.baseline)?)
+    } else {
+        None
+    };
+    Ok(Reply::Done(report, suite))
+}
 fn operate(
     root: &Path,
     lang: &str,
@@ -107,6 +156,8 @@ fn reason(error: &str) -> String {
     match error {
         "no active change" => "EMPTY",
         "no model" => "MODEL",
+        "model budget exhausted" => "BUDGET",
+        "different goal" => "OTHER_GOAL",
         "incomplete operation" | "retain pending rollback; inspect status first" => "RECOVERY",
         "stale change" | "project changed during plan" => "CHANGED",
         "provide failing acceptance tests for the requested change first" => "GREEN",
@@ -160,6 +211,7 @@ pub(super) fn serve(root: &Path, lang: &str) -> Result<()> {
             wire,
             root: root.into(),
             identity,
+            goal: None,
         })
     });
     println!("已配对。停止配对请关闭连接。空闲 10 分钟或会话达到 30 分钟将断开。");
@@ -174,21 +226,27 @@ fn run(root: &Path, lang: &str, coder: bool) -> Result<()> {
             s.as_mut()
                 .ok_or(std::io::ErrorKind::NotConnected)?
                 .wire
-                .receive::<Request>(Duration::from_secs(600), 24 * 1024)
+                .receive::<Envelope>(Duration::from_secs(600), 24 * 1024)
         });
         let request = match request {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(e) => return Err(e.into()),
         };
-        let answer = match operate(root, lang, request, &mut last, coder) {
-            Ok(report) => Reply::Done(report),
-            Err(e) => {
-                last = None;
-                eprintln!("项目任务未完成，未自动重试。{e}");
-                Reply::Error(reason(&e.to_string()))
+        ACTIVE.with_borrow_mut(|s| {
+            if let Some(active) = s {
+                active.goal = request.goal;
             }
-        };
+        });
+        let answer =
+            match operate(root, lang, request.request, &mut last, coder).and_then(completion) {
+                Ok(done) => done,
+                Err(e) => {
+                    last = None;
+                    eprintln!("项目任务未完成，未自动重试。{e}");
+                    Reply::Error(reason(&e.to_string()))
+                }
+            };
         ACTIVE.with_borrow_mut(|s| {
             s.as_mut()
                 .ok_or(std::io::ErrorKind::NotConnected)?

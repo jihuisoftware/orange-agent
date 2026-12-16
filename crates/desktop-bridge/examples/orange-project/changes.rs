@@ -15,6 +15,8 @@ struct Record {
     flight: Option<exchange::Flight>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     created: BTreeMap<String, create::Creation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    goal: Option<String>,
     nonce: String,
     stage: String,
     report: Report,
@@ -40,6 +42,7 @@ impl Record {
                 meta.ino(),
                 undo,
                 &self.nonce,
+                &self.goal,
                 &self.report.files,
                 &self.report.diff,
                 &self.before,
@@ -57,6 +60,7 @@ impl Record {
                 meta.ino(),
                 undo,
                 &self.nonce,
+                &self.goal,
                 &self.report.files,
                 &self.report.diff,
                 &self.before,
@@ -72,6 +76,7 @@ impl Record {
             meta.ino(),
             undo,
             &self.nonce,
+            &self.goal,
             &self.report.files,
             &self.report.diff,
             &self.before,
@@ -240,6 +245,9 @@ impl State {
             return Err("no active change".into());
         }
         let r = self.load()?;
+        if r.goal != desk::owner() {
+            return Err("different goal".into());
+        }
         let undo = r.stage == "applied";
         if (!undo && r.stage != "proposed") || r.flight.is_some() {
             return Err("incomplete operation".into());
@@ -364,6 +372,7 @@ impl State {
         let mut r = Record {
             flight: None,
             created,
+            goal: desk::owner(),
             nonce: uuid::Uuid::new_v4().to_string(),
             stage: "proposed".into(),
             report: report.clone(),

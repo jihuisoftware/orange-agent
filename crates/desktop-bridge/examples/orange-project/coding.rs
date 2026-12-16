@@ -179,6 +179,7 @@ impl Model {
         };
         let (_keep, rx) = tokio::sync::watch::channel(false);
         let client = self.engine.client()?;
+        super::desk::before_model()?;
         let response = self.runtime.block_on(async {
             tokio::time::timeout(Duration::from_secs(60), client.generate(&request, rx)).await
         })??;

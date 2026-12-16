@@ -593,7 +593,9 @@
         "ProjectCodingView",
         "ProjectTrialView",
         "ProjectDeskView",
-        "ProjectDeskRequest"
+        "ProjectDeskRequest",
+        "ProjectGoalCommand",
+        "ProjectGoalView"
       ],
       "functions": [
         "checkWorkspaceCases",
@@ -603,7 +605,8 @@
         "inspectProjectReportV4",
         "pairProjectDesk",
         "runProjectDesk",
-        "closeProjectDesk"
+        "closeProjectDesk",
+        "projectGoal"
       ]
     },
     "studio": {

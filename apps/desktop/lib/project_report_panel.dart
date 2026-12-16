@@ -9,6 +9,7 @@ import 'src/rust/api/checks.dart';
 import 'src/rust/api/host.dart';
 
 part 'project_desk.dart';
+part 'project_goal_panel.dart';
 
 /// Offline reports and live sessions have separate authority and views.
 class ProjectReportPanel extends StatefulWidget {
