@@ -5,10 +5,16 @@ umask 077
 here=$(cd "$(dirname "$0")" && pwd -P)
 export PATH="/opt/homebrew/bin:$HOME/.cargo/bin:/usr/bin:/bin"
 if [[ ! -x "$here/orange-project" ]]; then echo "未找到同目录的 orange-project。"; exit 1; fi
-if [[ -z "${ORANGE_CARGO:-}" ]] && command -v rustup >/dev/null; then
-  ORANGE_CARGO=$(rustup which --toolchain 1.98.1 cargo 2>/dev/null || true)
-  export ORANGE_CARGO
-fi
+# rustup which can auto-install a missing toolchain, even for Dart projects.
+# Resolve only an already installed, pinned native compiler.
+select_local_cargo() {
+  if [[ -z "${ORANGE_CARGO:-}" && -f "$1/Cargo.toml" ]]; then
+    local bin="${RUSTUP_HOME:-$HOME/.rustup}/toolchains/1.98.1-aarch64-apple-darwin/bin"
+    if [[ "$bin" = /* && -x "$bin/cargo" && -x "$bin/rustc" ]]; then
+      export ORANGE_CARGO="$bin/cargo"
+    fi
+  fi
+}
 if [[ -f "$here/PROGRAMS.sha256" ]]; then
   (cd "$here" && /usr/bin/shasum -a 256 -c PROGRAMS.sha256 > /dev/null) || {
     echo "程序摘要不符。请停止使用并重新核对原始工具包。"; exit 1
@@ -28,7 +34,10 @@ if [[ -z "${ORANGE_DART:-}" ]]; then
     export ORANGE_DART="$(command -v dart)"
   fi
 fi
-if [[ "$#" -gt 0 ]]; then exec "$here/orange-project" "$@"; fi
+if [[ "$#" -gt 0 ]]; then
+  if [[ "$#" -ge 2 && "$1" != status && "$1" != retire ]]; then select_local_cargo "$2"; fi
+  exec "$here/orange-project" "$@"
+fi
 echo "只使用你信任的本机项目。测试会在临时副本运行。"
 echo "1  Rust 示例     2  Dart 示例     3  选择其他文件夹"
 echo "4  Rust 标签处理     5  Dart 标签处理     6  Rust 多包与锁定依赖"
@@ -66,6 +75,7 @@ case "$action" in
   *) exit 1;;
 esac
 if [[ "$op" != retire ]]; then
+  select_local_cargo "$root"
   if [[ -f "$root/Cargo.toml" && ! -x "${ORANGE_CARGO:-}" ]]; then
     echo "未找到 Rust 1.98.1。请安装该工具链或指定 ORANGE_CARGO 的绝对路径。"; exit 1
   fi

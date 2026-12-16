@@ -77,9 +77,9 @@ def cached_notice(dep,files):
                 declared_license=meta.get('license'),notice_files=sorted(selected),additional_upstream_source=None)
 
 
-def payload(rev,node,program):
+def payload(rev,node,program,packaging=None):
     def blob(path):return git('show',rev+':'+path)
-    files={'orange-project':program,'Orange-Project.command':blob('scripts/Orange-Project.command'),
+    files={'orange-project':program,'Orange-Project.command':git('show',(packaging or rev)+':scripts/Orange-Project.command'),
            'README.md':blob('docs/project-agent.md'),'Cargo.lock':blob('distribution/project-runner/Cargo.lock')}
     for src,dest in [('examples/project-workspace','workspace'),('examples/project-create','create'),('examples/project-compile','compile'),('examples/project-coding','coding'),('examples/project-checks','examples')]:
         for name in git('ls-tree','-r','--name-only',rev,'--',src).decode().splitlines():
@@ -143,7 +143,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--node-package',required=True,type=Path)
     parser.add_argument('--out',required=True,type=Path)
-    parser.add_argument('--source',help='Full source commit when only this packaging recipe changed')
+    parser.add_argument('--source',help='Full source commit when only this packaging recipe or the Finder launcher changed')
     args=parser.parse_args()
     if not __debug__ or git('status','--porcelain'):raise RuntimeError('Clean source and assertions required')
     os.umask(0o077)
@@ -151,7 +151,7 @@ def main():
     rev=args.source if args.source is not None else packaging
     assert re.fullmatch('[0-9a-f]{40}',rev)
     assert git('merge-base',rev,packaging).decode().strip()==rev
-    assert set(git('diff','--no-renames','--name-only',rev,packaging).splitlines()) <= {b'scripts/package-project-runner.py'}
+    assert set(git('diff','--no-renames','--name-only',rev,packaging).splitlines()) <= {b'scripts/package-project-runner.py',b'scripts/Orange-Project.command'}
     epoch=git('show','-s','--format=%ct',rev).decode().strip()
     runtime=json.loads(git('show',rev+':config/runtime.lock.json'))['vendor_directory']
     subprocess.run(['python3.12','-B',ROOT/'scripts/import-runtime.py','--verify'],check=True,cwd=ROOT)
@@ -168,7 +168,7 @@ def main():
                 source.extractall(tree,filter='data')
             print('Independent runner build',i,flush=True)
             binary=build(tree,epoch)
-            files,count=payload(rev,args.node_package,binary)
+            files,count=payload(rev,args.node_package,binary,packaging)
             output=temp/f'{i}.tar.gz'
             write(output,files)
             shutil.rmtree(tree)
