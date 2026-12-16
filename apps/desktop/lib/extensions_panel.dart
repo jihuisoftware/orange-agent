@@ -5,6 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'extension_selection.dart';
+import 'personal_identity.dart';
+import 'personal_order_panel.dart';
+import 'owned_pool.dart';
 import 'personal_media_panel.dart' show mediaPreview;
 import 'src/rust/api/extensions.dart';
 import 'src/rust/api/personal_media.dart'
@@ -13,6 +17,9 @@ import 'src/rust/api/host.dart'
     show BridgeError, LocalSkillChoice, listLocalSkills, setLocalSkillEnabled;
 
 String toolProblem(Object e) => switch (e) {
+  BridgeError(code: 'MCP_TRANSFER_CHANGED') => '工具结果或授权已失效，请重新核对来源。',
+  BridgeError(code: 'MCP_SELECTION_INVALID') =>
+    '请核对选段。请勿选择隐藏控制字符，要求与引用编码后合计最多 3000 字节。',
   BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
   BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
   BridgeError(code: 'MCP_PAIRING') =>
@@ -46,7 +53,14 @@ String toolProblem(Object e) => switch (e) {
 };
 
 class ExtensionsPanel extends StatefulWidget {
-  const ExtensionsPanel({super.key, required this.gateway});
+  const ExtensionsPanel({
+    super.key,
+    required this.gateway,
+    this.otherIdentity,
+    this.orderInUse,
+  });
+  final VisibleIdentity? otherIdentity;
+  final bool Function()? orderInUse;
   final ChatGateway gateway;
   @override
   State<ExtensionsPanel> createState() => _State();
@@ -74,6 +88,8 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   ExtensionTool? installing;
   ExtensionReview? review;
   ExtensionAnswer? answer;
+  final market = GlobalKey<PersonalOrderPanelState>();
+  ExtensionComputeInput? transfer;
   LocalSkillChoice? skill;
   AttachmentPreview? attachment;
   Uint8List bytes = Uint8List(0);
@@ -127,6 +143,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     installing = null;
     review = null;
     answer = null;
+    transfer = null;
     skill = null;
     summary = null;
     request = null;
@@ -726,6 +743,59 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
 
   String pretty(String raw) =>
       const JsonEncoder.withIndent('  ').convert(jsonDecode(raw));
+
+  Future<void> previewCompute(
+    String destination,
+    String task,
+    String excerpt,
+  ) async {
+    final r = answer;
+    if (r == null || busy || transfer != null) return;
+    if (destination == 'market' &&
+        market.currentState?.acceptsExtension != true) {
+      setState(
+        () => note = market.currentState?.extensionProblem ?? '请先断开个人账户页的下单授权。',
+      );
+      scrollTop();
+      return;
+    }
+    await perform((n) async {
+      final value = await previewExtensionCompute(
+        handle: handle,
+        outputId: r.id,
+        destination: destination,
+        task: task,
+        excerpt: excerpt,
+      );
+      if (!live(n) ||
+          answer?.id != r.id ||
+          value.outputId != r.id ||
+          value.destination != destination ||
+          (destination == 'market' &&
+              market.currentState?.acceptsExtension != true)) {
+        await discardExtensionCompute(
+          handle: handle,
+          transferId: value.transferId,
+        );
+        if (live(n)) setState(() => note = '会话或工具已变化，请重新预览。');
+        return;
+      }
+      setState(() => transfer = value);
+      if (destination == 'market') scrollTop();
+    });
+  }
+
+  Future<void> cancelTransfer(ExtensionComputeInput input) async {
+    if (busy || transfer != input) return;
+    await perform((n) async {
+      await discardExtensionCompute(
+        handle: handle,
+        transferId: input.transferId,
+      );
+      if (live(n)) setState(() => transfer = null);
+    });
+  }
+
   String origin(ExtensionTool t) =>
       '${t.server} · ${t.version} · 127.0.0.1:${t.port}';
   String title(String name) => switch (name) {
@@ -767,6 +837,18 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                   ),
               ],
             ),
+            if (widget.orderInUse?.call() != true)
+              PersonalOrderPanel(
+                key: market,
+                handle: handle,
+                otherIdentity: widget.otherIdentity,
+                extensionOnly: true,
+                extensionInput: transfer?.destination == 'market'
+                    ? transfer
+                    : null,
+              )
+            else
+              const Text('个人账户页已有订单会话。若要用市场处理选段，请先断开原下单授权。'),
             if (securePort != null)
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -788,7 +870,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
             if (note != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Text(note!),
+                child: Text(note!, key: const ValueKey('mcp-note')),
               ),
             if (t != null) ...[
               ...descriptor(t),
@@ -1154,6 +1236,38 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   Iterable<Widget> showAnswer(ExtensionAnswer r) sync* {
     yield Text('工具结果', style: Theme.of(context).textTheme.titleMedium);
     yield const Text('内容由服务返回。两分钟后或离开页面时清除本机显示。');
+    if (transfer case final input?) {
+      yield Text(
+        input.destination == 'pool' ? '自有设备 · 仅本次' : '测试积分市场 · 请在上方下单面板核对',
+      );
+      yield SelectableText(input.prompt, key: const ValueKey('compute-exact'));
+      yield const Text('取消预览会停止后续授权，无法撤回已上传的内容。已提交任务请在原设备或个人账户查看。');
+      yield OutlinedButton(
+        key: const ValueKey('compute-withdraw'),
+        onPressed: busy ? null : () => cancelTransfer(input),
+        child: const Text('撤回选段，返回工具结果'),
+      );
+      if (input.destination == 'pool') {
+        yield OwnedPool(
+          key: ValueKey(input.transferId),
+          handle: handle,
+          extensionInput: input,
+        );
+      }
+      return;
+    }
+    final raw = r.text.trim().isNotEmpty ? r.text : r.structured ?? '';
+    if (raw.trim().isNotEmpty &&
+        r.media == null &&
+        r.bytes.isEmpty &&
+        selected?.tool.assetType == null) {
+      yield ExtensionSelection(
+        key: ValueKey(r.id),
+        source: raw,
+        busy: busy,
+        preview: previewCompute,
+      );
+    }
     if (r.text.isNotEmpty) {
       yield SelectableText(r.text, key: const ValueKey('mcp-answer'));
     }

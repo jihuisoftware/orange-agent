@@ -407,6 +407,8 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
           child: ExtensionsPanel(
             key: ValueKey(widget.host.handle),
             gateway: ChatGateway(widget.host.handle),
+            otherIdentity: () => accountPanel.currentState?.visibleIdentity,
+            orderInUse: () => accountPanel.currentState?.orderInUse ?? false,
           ),
         ),
       ),

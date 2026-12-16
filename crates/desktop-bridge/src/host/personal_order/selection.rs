@@ -43,6 +43,7 @@ pub(super) fn placement(d: &OrderDraft) -> Result<TextPlacement> {
 fn binding(d: &OrderDraft) -> Result<String> {
     let data = serde_json::to_vec(&(
         "personal.market.selection.v1",
+        &d.extension_transfer,
         &d.user_id,
         &d.owner_id,
         &d.budget_id,
@@ -145,15 +146,21 @@ pub(crate) async fn discover(
     let access = Access::open(handle, reference).await?;
     let identity = (d.user_id.clone(), d.owner_id.clone());
     let generation = Uuid::new_v4();
-    access
+    let d = access
         .local(move |h| {
+            compute::check(
+                h,
+                d.extension_transfer.as_deref(),
+                Destination::Market,
+                &d.prompt,
+            )?;
             let state = &mut h.order_state;
             state.invalidate();
             if state.identity.as_ref() != Some(&identity) {
                 return Err(changed());
             }
             state.generation = Some(generation);
-            Ok(())
+            Ok(d)
         })
         .await?;
     let issued = Instant::now();
@@ -187,6 +194,12 @@ pub(crate) async fn discover(
     access
         .local(move |h| {
             h.order_state.check(generation)?;
+            compute::check(
+                h,
+                d.extension_transfer.as_deref(),
+                Destination::Market,
+                &d.prompt,
+            )?;
             if issued.elapsed() >= TTL {
                 return Err(stale());
             }
@@ -249,6 +262,7 @@ mod tests {
     }
     fn draft() -> OrderDraft {
         OrderDraft {
+            extension_transfer: None,
             user_id: "alice".into(),
             owner_id: "personal".into(),
             budget_id: "budget".into(),
@@ -304,7 +318,7 @@ mod tests {
     }
     #[test]
     fn stale_list_changed_prompt_owner_model_and_budgets_are_fenced() {
-        for n in 0..10 {
+        for n in 0..11 {
             let mut s = state();
             let mut d = draft();
             match n {
@@ -317,6 +331,7 @@ mod tests {
                 6 => d.model_sha256 = "c".repeat(64),
                 7 => d.ceiling = "401".into(),
                 8 => d.output_limit = 16,
+                9 => d.extension_transfer = Some("another-source".into()),
                 _ => d.selection_id = Some("unknown".into()),
             }
             assert!(consume(&mut s, &d).is_err());

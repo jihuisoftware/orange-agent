@@ -330,12 +330,14 @@ Future<OwnedReview> reviewPoolTask({
   required String observation,
   required String text,
   required int outputLimit,
+  String? extensionTransfer,
 }) => RustLib.instance.api.crateApiOwnedNodeReviewPoolTask(
   handle: handle,
   peer: peer,
   observation: observation,
   text: text,
   outputLimit: outputLimit,
+  extensionTransfer: extensionTransfer,
 );
 
 Future<OwnedTask> confirmPoolTask({

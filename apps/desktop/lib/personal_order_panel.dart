@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
+import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
 import 'delivery_review_panel.dart';
 import 'order_offers.dart';
 import 'src/rust/api/account.dart'
@@ -23,9 +24,13 @@ class PersonalOrderPanel extends StatefulWidget {
     super.key,
     required this.handle,
     this.otherIdentity,
+    this.extensionOnly = false,
+    this.extensionInput,
   });
   final String handle;
   final VisibleIdentity? otherIdentity;
+  final bool extensionOnly;
+  final ExtensionComputeInput? extensionInput;
   @override
   State<PersonalOrderPanel> createState() => PersonalOrderPanelState();
 }
@@ -91,6 +96,22 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   Timer? _expiry, _countdown, _refresh;
   int _seconds = 0;
   String get _ref => _login!.pairingHandle;
+  bool get hasSession => _busy || _login != null;
+  String? get extensionProblem {
+    if (!widget.extensionOnly || !_expanded || !_linked) {
+      return '请先在本页顶部完成市场下单授权，再调用工具。切换到浏览器会清除当前工具结果。';
+    }
+    if (_busy || _sending) return '正在更新订单，请稍后重试。';
+    if (_mode != _Mode.order || _page == null) return '请先返回下单页面。';
+    if (_models.isEmpty) return '暂时没有可用模型，请断开授权后重新登录。';
+    if (!_compatible()) return accountConflict;
+    if (_draft != null || _quote != null || _prompt.text.isNotEmpty) {
+      return '请先撤回上一次选段。';
+    }
+    return null;
+  }
+
+  bool get acceptsExtension => extensionProblem == null;
   PersonalIdentity? get visibleIdentity => _selected != null
       ? (userId: _selected!.userId, ownerId: _selected!.ownerId)
       : _page == null
@@ -120,6 +141,18 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _reset(oldHandle: oldWidget.handle);
       _endpoint = null;
       if (_expanded) _discover();
+    } else if (widget.extensionOnly &&
+        oldWidget.extensionInput != widget.extensionInput) {
+      final selected = widget.extensionInput;
+      if (selected == null) {
+        _prompt.clear();
+        if (_draft != null || _quote != null) {
+          _reset(message: '工具选段已撤回，已清除本机报价。已上传的内容无法撤回。');
+        }
+      } else if (acceptsExtension && selected.destination == 'market') {
+        _prompt.text = selected.prompt;
+        _notice = '已载入本次选段，尚未上传。请核对账户、设备和费用上限。';
+      }
     } else if (_mode == _Mode.stream &&
         _selected != null &&
         !canDisplayPersonalRead(
@@ -340,6 +373,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   String _error(Object e) => switch (e is BridgeError ? e.code : '') {
+    'MCP_TRANSFER_CHANGED' => '工具选段已失效或已使用。请回到工具结果重新选择，已上传的内容无法撤回。',
     'ORDER_TRIAL_EXPIRED' => '邀请、可用时段或积分额度已变化。请核对原任务和最新共享额度。',
     'ORDER_OFFER_CHANGED' => '原报价已失效、费率改变或设备不可用。本次未上传，请重新选择。',
     'ORDER_NO_CAPACITY' => '所选地区没有符合上限的可用设备。请检查地区、额度和输出长度。',
@@ -970,6 +1004,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
 
   Future<void> _preview() async {
     if (_busy || _draft != null) return;
+    if (widget.extensionOnly &&
+        (widget.extensionInput?.destination != 'market' ||
+            _prompt.text != widget.extensionInput?.prompt)) {
+      return;
+    }
     if (!_compatible()) {
       setState(() => _reset(message: accountConflict));
       return;
@@ -1005,6 +1044,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _receipt = null;
       _notice = null;
       _draft = OrderDraft(
+        extensionTransfer: widget.extensionInput?.transferId,
         userId: _page!.userId,
         ownerId: _page!.ownerId,
         budgetId: _budget!.id,
@@ -1082,6 +1122,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         handle: widget.handle,
         pairingHandle: _ref,
         draft: OrderDraft(
+          extensionTransfer: draft.extensionTransfer,
           selectionId: chosen.selectionId,
           userId: draft.userId,
           ownerId: draft.ownerId,
@@ -1143,15 +1184,22 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         setState(() => _reset(message: '下单授权已失效。'));
         return;
       }
-      _edit(_error(e));
+      await _edit(
+        _error(e),
+        e is! BridgeError || e.code != 'ORDER_OFFER_CHANGED',
+      );
     }
     if (_current(epoch)) _poll();
   }
 
-  Future<void> _edit([String? notice]) async {
+  Future<void> _edit([String? notice, bool uncertainUpload = false]) async {
     final epoch = ++_epoch;
     _countdown?.cancel();
     final discard = _draft != null || _quote != null;
+    if (widget.extensionOnly && (_quote != null || uncertainUpload)) {
+      _prompt.clear();
+      notice ??= '已放弃报价。再次询价请重新预览选段。';
+    }
     setState(() {
       _busy = discard;
       _quote = null;
@@ -1221,6 +1269,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
                 'ORDER_REJECTED',
                 'ORDER_EXPIRED',
                 'ORDER_FUNDING_CHANGED',
+                'MCP_TRANSFER_CHANGED',
                 'ORDER_PAUSED',
                 'ORDER_BUDGET',
                 'ORDER_BALANCE',
@@ -1433,6 +1482,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     TextField(
       key: const ValueKey('order-prompt'),
       controller: _prompt,
+      readOnly: widget.extensionOnly,
       enabled: !_busy,
       minLines: 3,
       maxLines: 8,
@@ -1514,7 +1564,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             onPressed: _busy || _seconds <= 0 ? null : _submit,
             child: const Text('确认冻结并提交'),
           ),
-        if (q != null)
+        if (q != null && !widget.extensionOnly)
           TextButton(
             key: const ValueKey('order-reselect'),
             onPressed: _busy
@@ -1535,7 +1585,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         OutlinedButton(
           key: const ValueKey('order-edit'),
           onPressed: _busy ? null : () => _edit(),
-          child: const Text('返回修改'),
+          child: Text(widget.extensionOnly ? '放弃本次预览' : '返回修改'),
         ),
       ],
     ),
@@ -1609,7 +1659,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   Widget build(BuildContext context) => Card(
     child: ExpansionTile(
       controller: _expand,
-      title: Focus(focusNode: _focus, child: const Text('个人远程文本任务')),
+      title: Focus(
+        focusNode: _focus,
+        child: Text(widget.extensionOnly ? '测试积分市场 · 先登录再选段' : '个人远程文本任务'),
+      ),
       leading: const Icon(Icons.cloud_outlined),
       onExpansionChanged: (expanded) {
         setState(() {
@@ -1758,7 +1811,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
               ),
             ),
             if (_sharing case final info?) _sharingDetails(info),
-            _compose(p),
+            if (widget.extensionOnly && _prompt.text.isEmpty) ...[
+              if (!_busy)
+                Text(
+                  _models.isEmpty
+                      ? '暂时没有可用模型，请断开授权后重新登录。'
+                      : '下单授权已就绪。在本页调用工具，再选择需要发送的文字。',
+                ),
+            ] else
+              _compose(p),
           ],
         ],
       ],

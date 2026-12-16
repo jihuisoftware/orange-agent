@@ -12,6 +12,28 @@ import 'personal_media.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`
 
+Future<ExtensionComputeInput> previewExtensionCompute({
+  required String handle,
+  required String outputId,
+  required String destination,
+  required String task,
+  required String excerpt,
+}) => RustLib.instance.api.crateApiExtensionsPreviewExtensionCompute(
+  handle: handle,
+  outputId: outputId,
+  destination: destination,
+  task: task,
+  excerpt: excerpt,
+);
+
+Future<void> discardExtensionCompute({
+  required String handle,
+  required String transferId,
+}) => RustLib.instance.api.crateApiExtensionsDiscardExtensionCompute(
+  handle: handle,
+  transferId: transferId,
+);
+
 /// Only performs initialization and tool discovery on the selected local service.
 Future<List<ExtensionTool>> discoverExtensions({
   required String handle,
@@ -192,6 +214,42 @@ class ExtensionAnswer {
           structured == other.structured &&
           media == other.media &&
           bytes == other.bytes;
+}
+
+/// An ephemeral, destination-specific preview. It authorizes no network call.
+class ExtensionComputeInput {
+  final String transferId;
+  final String outputId;
+  final String destination;
+  final String prompt;
+  final String expiresUnix;
+
+  const ExtensionComputeInput({
+    required this.transferId,
+    required this.outputId,
+    required this.destination,
+    required this.prompt,
+    required this.expiresUnix,
+  });
+
+  @override
+  int get hashCode =>
+      transferId.hashCode ^
+      outputId.hashCode ^
+      destination.hashCode ^
+      prompt.hashCode ^
+      expiresUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ExtensionComputeInput &&
+          runtimeType == other.runtimeType &&
+          transferId == other.transferId &&
+          outputId == other.outputId &&
+          destination == other.destination &&
+          prompt == other.prompt &&
+          expiresUnix == other.expiresUnix;
 }
 
 class ExtensionEvent {

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use uuid::Uuid;
 mod codec;
+pub(crate) mod compute;
 pub(crate) mod pairing;
 mod transport;
 use codec::{Entry, label, strict_json};
@@ -56,6 +57,8 @@ struct Output {
     revision: String,
     issued: Instant,
     text: String,
+    exportable: bool,
+    transfer: Option<compute::Transfer>,
 }
 impl Registry {
     fn revoke(&mut self, pin: &str) {
@@ -457,6 +460,10 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
                 revision: plugin.revision,
                 issued: Instant::now(),
                 text,
+                exportable: plugin.tool.asset_type.is_none()
+                    && answer.media.is_none()
+                    && answer.bytes.is_empty(),
+                transfer: None,
             });
         }
         result

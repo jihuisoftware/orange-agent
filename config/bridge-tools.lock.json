@@ -529,6 +529,7 @@
         "ExtensionPlugin",
         "ExtensionReview",
         "ExtensionAnswer",
+        "ExtensionComputeInput",
         "ExtensionEvent"
       ],
       "functions": [
@@ -542,6 +543,8 @@
         "changeExtension",
         "reviewExtensionCall",
         "confirmExtensionCall",
+        "previewExtensionCompute",
+        "discardExtensionCompute",
         "discardExtensionCall",
         "extensionHistory",
         "draftExtensionInput",

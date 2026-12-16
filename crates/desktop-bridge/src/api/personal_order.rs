@@ -45,6 +45,7 @@ pub struct OrderOffer {
     pub minimum_hold: String,
 }
 pub struct OrderDraft {
+    pub extension_transfer: Option<String>,
     pub selection_id: Option<String>,
     pub user_id: String,
     pub owner_id: String,

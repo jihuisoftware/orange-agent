@@ -386,6 +386,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ExtensionAnswer dco_decode_extension_answer(dynamic raw);
 
   @protected
+  ExtensionComputeInput dco_decode_extension_compute_input(dynamic raw);
+
+  @protected
   ExtensionEvent dco_decode_extension_event(dynamic raw);
 
   @protected
@@ -1655,6 +1658,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ExtensionAnswer sse_decode_extension_answer(SseDeserializer deserializer);
+
+  @protected
+  ExtensionComputeInput sse_decode_extension_compute_input(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ExtensionEvent sse_decode_extension_event(SseDeserializer deserializer);
@@ -3259,6 +3267,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_extension_answer(
     ExtensionAnswer self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_extension_compute_input(
+    ExtensionComputeInput self,
     SseSerializer serializer,
   );
 

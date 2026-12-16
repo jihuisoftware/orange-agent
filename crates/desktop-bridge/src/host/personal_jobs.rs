@@ -745,6 +745,15 @@ pub(super) async fn supply_access(
     .await
 }
 
+// The local pairing reference is freshly generated for every login, even
+// when the user signs back in to the same account and endpoint.
+pub(super) fn active_order_reference(host: &super::Host) -> Option<&str> {
+    host.order_login
+        .as_ref()
+        .filter(|pair| pair.purpose == Purpose::Order && pair.active)
+        .map(|pair| pair.reference.as_str())
+}
+
 pub(super) fn order_session(
     host: &super::Host,
     reference: &str,

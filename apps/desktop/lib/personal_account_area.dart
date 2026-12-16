@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'personal_account_panel.dart';
+import 'personal_identity.dart';
 import 'personal_job_panel.dart';
 
 import 'personal_supply_panel.dart';
@@ -33,6 +34,15 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
   void showActivity() => _activity.currentState?.showActivity();
   void showCheckout() => _checkout.currentState?.showCheckout();
   void showOrder() => _orders.currentState?.showOrder();
+  bool get orderInUse => _orders.currentState?.hasSession ?? false;
+  PersonalIdentity? get visibleIdentity =>
+      _orders.currentState?.visibleIdentity ??
+      _media.currentState?.visibleIdentity ??
+      _activity.currentState?.visibleIdentity ??
+      _funds.currentState?.visibleIdentity ??
+      _checkout.currentState?.visibleIdentity ??
+      _jobs.currentState?.visibleIdentity ??
+      _supply.currentState?.visibleIdentity;
   WorkerDrain get drain =>
       _supply.currentState?.drain ?? WorkerDrain.unverified;
   void showSupply() => _supply.currentState?.showSupply();

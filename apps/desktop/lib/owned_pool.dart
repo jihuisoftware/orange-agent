@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
+import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
 
 String poolBackend(OwnedDevice d) =>
     d.backend == 'nvidia-llama.cpp' ? 'NVIDIA GPU' : 'CPU';
@@ -32,6 +33,7 @@ const _statuses = {
   'cancel_pending': '取消待核对',
 };
 String _problem(Object e) => switch (e) {
+  BridgeError(code: 'MCP_TRANSFER_CHANGED') => '工具选段或授权已失效，请重新预览。',
   BridgeError(code: 'POOL_CHANGED') => '设备状态或本机选择已变化。请重新检查，旧批准不能复用。',
   BridgeError(code: 'POOL_LIMIT') => '最多加入 8 台设备。请先移出其他设备。',
   BridgeError(code: 'POOL_PREFLIGHT') => '发送前无法核实所选设备。问题未发送，也没有改用其他设备。',
@@ -72,8 +74,9 @@ List<PoolMember> rankPool(
 }
 
 class OwnedPool extends StatefulWidget {
-  const OwnedPool({super.key, required this.handle});
+  const OwnedPool({super.key, required this.handle, this.extensionInput});
   final String handle;
+  final ExtensionComputeInput? extensionInput;
   @override
   State<OwnedPool> createState() => _PoolState();
 }
@@ -100,6 +103,9 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (widget.extensionInput?.destination == 'pool') {
+      prompt.text = widget.extensionInput!.prompt;
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(run((n) => load(n)));
   }
@@ -326,6 +332,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     final m = candidates.singleWhere((m) => m.device.peer == chosen);
     final d = m.device;
     final r = await reviewPoolTask(
+      extensionTransfer: widget.extensionInput?.transferId,
       handle: handle,
       peer: d.peer,
       observation: checks[d.peer]!.observation,
@@ -646,6 +653,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
           TextField(
             key: const ValueKey('pool-text'),
             controller: prompt,
+            readOnly: widget.extensionInput != null,
             enabled: !locked,
             minLines: 2,
             maxLines: 7,
@@ -698,43 +706,48 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => Dialog(
-    insetPadding: const EdgeInsets.all(14),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 680, maxHeight: 790),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 10, 8, 6),
-            child: Row(
+  Widget build(BuildContext context) => widget.extensionInput != null
+      ? Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: hidden ? [] : content(),
+        )
+      : Dialog(
+          insetPadding: const EdgeInsets.all(14),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680, maxHeight: 790),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Expanded(
-                  child: Text(
-                    '我的算力池',
-                    style: Theme.of(context).textTheme.titleLarge,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 8, 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '我的算力池',
+                          style: Theme.of(context).textTheme.titleLarge,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '关闭设备池',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
                   ),
                 ),
-                IconButton(
-                  tooltip: '关闭设备池',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close),
+                Flexible(
+                  child: SingleChildScrollView(
+                    controller: scroller,
+                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 22),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: hidden ? [] : content(),
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
-          Flexible(
-            child: SingleChildScrollView(
-              controller: scroller,
-              padding: const EdgeInsets.fromLTRB(18, 4, 18, 22),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: hidden ? [] : content(),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
+        );
 }

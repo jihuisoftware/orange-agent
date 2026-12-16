@@ -41,6 +41,29 @@ pub struct ExtensionAnswer {
     pub media: Option<AttachmentPreview>,
     pub bytes: Vec<u8>,
 }
+/// An ephemeral, destination-specific preview. It authorizes no network call.
+pub struct ExtensionComputeInput {
+    pub transfer_id: String,
+    pub output_id: String,
+    pub destination: String,
+    pub prompt: String,
+    pub expires_unix: String,
+}
+pub async fn preview_extension_compute(
+    handle: String,
+    output_id: String,
+    destination: String,
+    task: String,
+    excerpt: String,
+) -> Result<ExtensionComputeInput, BridgeError> {
+    ext::compute::preview(handle, output_id, destination, task, excerpt).await
+}
+pub async fn discard_extension_compute(
+    handle: String,
+    transfer_id: String,
+) -> Result<(), BridgeError> {
+    ext::compute::discard(handle, transfer_id).await
+}
 pub struct ExtensionEvent {
     pub id: String,
     pub pin: String,

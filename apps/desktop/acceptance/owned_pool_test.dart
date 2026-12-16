@@ -13,6 +13,12 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:orange_desktop/owned_node_panel.dart';
 import 'package:orange_desktop/owned_pool.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/extensions_panel.dart';
+import 'package:orange_desktop/src/rust/api/extensions.dart';
+
+import 'extension_flow.dart';
+
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/owned_node.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
@@ -214,12 +220,66 @@ void main() {
           MaterialApp(
             builder: (ctx, child) => RepaintBoundary(key: shot, child: child!),
             home: Scaffold(
-              body: SingleChildScrollView(child: OwnedNodePanel(handle: h)),
+              body: SingleChildScrollView(
+                child: extensionPort == null
+                    ? OwnedNodePanel(handle: h)
+                    : ExtensionsPanel(gateway: ChatGateway(h)),
+              ),
             ),
           ),
         );
-        await tap(find.text('自有设备推理'));
-        await tap(find.text('我的算力池'));
+        if (extensionPort == null) {
+          await tap(find.text('自有设备推理'));
+          await tap(find.text('我的算力池'));
+        } else {
+          await selectToolText(
+            t,
+            code,
+            'Repeat the exact verification token from the data. Return only the token.',
+            'pool',
+          );
+          final first = t
+              .widget<OwnedPool>(find.byType(OwnedPool))
+              .extensionInput!;
+          expect(first.prompt, isNot(contains(privateMarker)));
+          await t.runAsync(() async {
+            final o = await probe(b);
+            Future<OwnedReview> use(String value) => reviewPoolTask(
+              handle: h,
+              peer: b,
+              observation: o.observation,
+              text: value,
+              outputLimit: 64,
+              extensionTransfer: first.transferId,
+            );
+            await expectLater(use('modified'), denied);
+            final ticket = await use(first.prompt);
+            final tool = (await listExtensions(handle: h)).single;
+            await changeExtension(
+              handle: h,
+              pin: tool.tool.pin,
+              revision: tool.revision,
+              action: 'disable',
+            );
+            await expectLater(send(ticket), denied);
+            await expectLater(send(ticket), denied);
+            expect(await jobs(), isEmpty);
+            final disabled = (await listExtensions(handle: h)).single;
+            await changeExtension(
+              handle: h,
+              pin: disabled.tool.pin,
+              revision: disabled.revision,
+              action: 'remove',
+            );
+          });
+          await tap(find.text('返回工具列表'));
+          await selectToolText(
+            t,
+            code,
+            'Repeat the exact verification token from the data. Return only the token.',
+            'pool',
+          );
+        }
         await tap(find.text('检查设备状态'));
         await wait(key('choose-$b'));
         expect(find.textContaining('已暂停'), findsOneWidget);
@@ -245,19 +305,56 @@ void main() {
           await t.pump(const Duration(milliseconds: 350));
         }
 
-        await t.enterText(
-          key('pool-text'),
-          'Repeat this exact verification token without commentary: $code',
-        );
+        if (extensionPort == null) {
+          await t.enterText(
+            key('pool-text'),
+            'Repeat this exact verification token without commentary: $code',
+          );
+        } else {
+          expect(t.widget<TextField>(key('pool-text')).readOnly, isTrue);
+        }
         await t.pump();
         await tap(find.text('预览单次分配'));
         await wait(key('pool-preview'));
+        if (extensionPort != null) {
+          expect(
+            t.widget<SelectableText>(key('pool-preview')).data,
+            t.widget<SelectableText>(key('compute-exact')).data,
+          );
+        }
         expect((await t.runAsync(jobs))!, isEmpty);
         await tap(find.text('仅批准这台设备'));
         await wait(find.text('同步原设备'));
         final submitted = (await t.runAsync(jobs))!.single;
         expect(submitted.peer, b);
         expect(submitted.phase, anyOf('running', 'completed'));
+        if (extensionPort != null) {
+          final used = t
+              .widget<OwnedPool>(find.byType(OwnedPool))
+              .extensionInput!;
+          await t.runAsync(() async {
+            await expectLater(
+              reviewPoolTask(
+                handle: h,
+                peer: b,
+                observation: 'stale',
+                text: used.prompt,
+                outputLimit: 64,
+                extensionTransfer: used.transferId,
+              ),
+              throwsA(
+                isA<host.BridgeError>().having(
+                  (e) => e.code,
+                  'transfer',
+                  'MCP_TRANSFER_CHANGED',
+                ),
+              ),
+            );
+          });
+          debugPrint(
+            'POOL_EXTENSION selected=true revokedBeforeSend=true replayDenied=true',
+          );
+        }
         await t.pumpWidget(const SizedBox());
         debugPrint('POOL_SEND confirmed=true unchosen=paused target=B tasks=1');
       },

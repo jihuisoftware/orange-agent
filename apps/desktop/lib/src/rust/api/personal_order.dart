@@ -326,6 +326,7 @@ class OrderContext {
 }
 
 class OrderDraft {
+  final String? extensionTransfer;
   final String? selectionId;
   final String userId;
   final String ownerId;
@@ -339,6 +340,7 @@ class OrderDraft {
   final bool consentToUpload;
 
   const OrderDraft({
+    this.extensionTransfer,
     this.selectionId,
     required this.userId,
     required this.ownerId,
@@ -354,6 +356,7 @@ class OrderDraft {
 
   @override
   int get hashCode =>
+      extensionTransfer.hashCode ^
       selectionId.hashCode ^
       userId.hashCode ^
       ownerId.hashCode ^
@@ -371,6 +374,7 @@ class OrderDraft {
       identical(this, other) ||
       other is OrderDraft &&
           runtimeType == other.runtimeType &&
+          extensionTransfer == other.extensionTransfer &&
           selectionId == other.selectionId &&
           userId == other.userId &&
           ownerId == other.ownerId &&

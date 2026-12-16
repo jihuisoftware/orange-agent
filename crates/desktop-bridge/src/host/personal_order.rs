@@ -3,6 +3,7 @@
 #[path = "personal_order_assess.rs"]
 mod assess;
 mod selection;
+use super::extensions::compute::{self, Destination};
 use super::{Host, account, failure, personal_jobs};
 use crate::{
     actor,
@@ -54,6 +55,7 @@ pub(super) struct State {
     offers: Option<selection::Batch>,
 }
 struct Pending {
+    extension_transfer: Option<String>,
     confirmation: String,
     review: Review,
     started: Instant,
@@ -92,9 +94,6 @@ impl Access {
             f(host)
         })
         .await
-    }
-    async fn check(&self, generation: Uuid) -> Result<()> {
-        self.local(move |h| h.order_state.check(generation)).await
     }
     async fn read<T: DeserializeOwned>(&self, route: &str, pairs: &[(&str, &str)]) -> Result<T> {
         let mut url = endpoint(route)?;
@@ -463,6 +462,12 @@ pub(crate) async fn prepare(
     let access = Access::open(handle, reference).await?;
     let (ticket, price, issued, d) = access
         .local(move |h| {
+            compute::check(
+                h,
+                d.extension_transfer.as_deref(),
+                Destination::Market,
+                &d.prompt,
+            )?;
             let (ticket, price, issued) = selection::consume(&mut h.order_state, &d)?;
             Ok((ticket, price, issued, d))
         })
@@ -486,7 +491,16 @@ pub(crate) async fn prepare(
     if bytes.len() > max_request_bytes as usize {
         return Err(failure("ORDER_INPUT_INVALID"));
     }
-    access.check(ticket).await?;
+    selection::recheck(&price, &rows, issued)?;
+    let transfer = d.extension_transfer;
+    let request = access
+        .local(move |h| {
+            h.order_state.check(ticket)?;
+            compute::consume(h, transfer.as_deref(), Destination::Market, &request.prompt)?;
+            Ok((request, transfer))
+        })
+        .await?;
+    let (request, extension_transfer) = request;
     selection::recheck(&price, &rows, issued)?;
     let started = Instant::now();
     let review: Review = access
@@ -497,6 +511,7 @@ pub(crate) async fn prepare(
     access
         .local(move |h| {
             h.order_state.check(ticket)?;
+            compute::check_quote(h, extension_transfer.as_deref())?;
             let terms = &review.terms;
             let q = &terms.quote;
             let hold = review
@@ -531,6 +546,7 @@ pub(crate) async fn prepare(
                 remaining_seconds,
             };
             h.order_state.quote = Some(Pending {
+                extension_transfer,
                 confirmation,
                 review,
                 started,
@@ -687,6 +703,9 @@ pub(crate) async fn submit(
     let (scope, approval) = access
         .local(move |h| {
             let scope = h.order_state.scope(&service)?;
+            if let Some(q) = &h.order_state.quote {
+                compute::check_quote(h, q.extension_transfer.as_deref())?;
+            }
             let approval = authorize(&mut h.order_state, &confirmation, consent)?;
             // Commit a minimal bookmark before dispatch. Neither approval nor text
             // is stored, so restart has no means of silently repeating the POST.
@@ -805,6 +824,7 @@ mod tests {
             generation: Some(Uuid::new_v4()),
             offers: None,
             quote: Some(Pending {
+                extension_transfer: None,
                 confirmation: "one-use".into(),
                 review,
                 started: Instant::now(),

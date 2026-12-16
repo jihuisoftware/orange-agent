@@ -7,6 +7,12 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/personal_order_panel.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/extensions_panel.dart';
+import 'package:orange_desktop/src/rust/api/extensions.dart';
+
+import 'extension_flow.dart';
+
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
@@ -16,6 +22,7 @@ void main() {
   final market = Platform.environment['ORANGE_MARKET_TEST'] == '1';
   final compare = Platform.environment['ORANGE_COMPARE'];
   final streaming = Platform.environment['ORANGE_STREAM_TEXT'] == '1';
+  final fromTool = extensionPort != null;
   final tmp = Directory(Platform.environment['ORANGE_ORDER_WORK']!);
   late host.HostView session;
   setUpAll(() async {
@@ -167,6 +174,11 @@ void main() {
           return;
         }
         await tap('完成下单配对');
+        if (fromTool) {
+          await waitFor(find.text('下单授权已就绪。在本页调用工具，再选择需要发送的文字。'));
+          await t.pumpAndSettle();
+          return;
+        }
         await waitFor(key('order-prompt'));
         await waitFor(find.textContaining('qwen-05b'));
         await t.pumpAndSettle();
@@ -176,13 +188,35 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
-              child: PersonalOrderPanel(handle: session.handle),
+              child: fromTool
+                  ? ExtensionsPanel(gateway: ChatGateway(session.handle))
+                  : PersonalOrderPanel(handle: session.handle),
             ),
           ),
         ),
       );
-      await tap('个人远程文本任务');
+      await tap(fromTool ? '测试积分市场 · 先登录再选段' : '个人远程文本任务');
       await signedIn();
+      Future<String> choose({bool again = false}) async {
+        final excerpt = cancelling
+            ? List.generate(150, (i) => i + 1).join(', ')
+            : 'orange orchard';
+        final task = cancelling
+            ? 'Continue this sequence to 10000. Write one number per line. Do not skip numbers or summarize. Start directly with 151.'
+            : streaming
+            ? 'Write a short story of about 250 words about an orange tree in a garden. Include the place below. Give only the story.'
+            : 'Say a short greeting.';
+        await selectToolText(t, excerpt, task, 'market', installed: again);
+        await waitFor(key('order-prompt'));
+        final field = t.widget<TextField>(key('order-prompt'));
+        expect(field.readOnly, isTrue);
+        final exact = t.widget<SelectableText>(key('compute-exact')).data!;
+        expect(field.controller!.text, exact);
+        expect(exact, isNot(contains(privateMarker)));
+        return exact;
+      }
+
+      final exact = fromTool ? await choose() : null;
       if (market) {
         await tap('查看共享邀请与额度');
         await waitFor(find.textContaining('本机开发市场'));
@@ -192,16 +226,18 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('美国').last);
       await t.pumpAndSettle();
-      await t.enterText(
-        key('order-prompt'),
-        streaming
-            ? 'Write a short story of about 200 words about an orange tree in a garden. Give only the story.'
-            : cancelling
-            ? 'Continue the following sequence all the way to 10000, number by number. '
-                  'Use one number per line. Do not skip numbers or summarize. Start directly with 151.\n'
-                  '${List.generate(150, (i) => i + 1).join("\n")}\n'
-            : 'Say a short greeting.',
-      );
+      if (!fromTool) {
+        await t.enterText(
+          key('order-prompt'),
+          streaming
+              ? 'Write a short story of about 200 words about an orange tree in a garden. Give only the story.'
+              : cancelling
+              ? 'Continue the following sequence all the way to 10000, number by number. '
+                    'Use one number per line. Do not skip numbers or summarize. Start directly with 151.\n'
+                    '${List.generate(150, (i) => i + 1).join("\n")}\n'
+              : 'Say a short greeting.',
+        );
+      }
       await t.enterText(
         key('order-limit'),
         (cancelling || streaming) ? '512' : '32',
@@ -212,6 +248,9 @@ void main() {
       );
       await tap('核对上传内容');
       await waitFor(key('order-upload'));
+      if (fromTool) {
+        expect(t.widget<SelectableText>(key('order-exact-input')).data, exact);
+      }
       expect(key('order-submit'), findsNothing);
       Future<void> selectOffer(String id) async {
         final button = key('order-offer-$id');
@@ -254,7 +293,28 @@ void main() {
         expect(find.text('价格版本 ${choices['secondary']}'), findsOneWidget);
         File('${tmp.path}/first-quote').createSync();
         await file('quote-not-held');
-        await tap('放弃报价，重新选机');
+        if (fromTool) {
+          String currentId() => t
+              .widget<PersonalOrderPanel>(find.byType(PersonalOrderPanel))
+              .extensionInput!
+              .transferId;
+          final id = currentId();
+          await t.runAsync(
+            () =>
+                discardExtensionCompute(handle: session.handle, transferId: id),
+          );
+          await tap('确认冻结并提交');
+          await waitFor(find.textContaining('工具选段已失效', findRichText: true));
+          expect(find.text('服务端订单回执'), findsNothing);
+          File('${tmp.path}/extension-blocked').createSync();
+          await file('extension-empty');
+          await tap('撤回选段，返回工具结果');
+          expect(await choose(again: true), exact);
+          expect(currentId(), isNot(id));
+          await tap('核对上传内容');
+        } else {
+          await tap('放弃报价，重新选机');
+        }
         await waitFor(key('order-upload'));
         expect(key('order-submit'), findsNothing);
         expect(t.widget<FilledButton>(key('order-upload')).onPressed, isNull);
@@ -278,6 +338,12 @@ void main() {
       );
       await tap('确认冻结并提交');
       await waitFor(find.text('服务端订单回执'));
+      if (fromTool) {
+        await tap('断开配对');
+        await waitFor(find.textContaining('服务确认撤销'));
+        expect(key('compute-exact'), findsNothing);
+        expect(find.text('服务端订单回执'), findsOneWidget);
+      }
       File('${tmp.path}/submitted').createSync();
       if (streaming) {
         await waitFor(
@@ -426,10 +492,14 @@ void main() {
       await file('session-ended');
       expect(find.text('服务端订单回执'), findsNothing);
       await signedIn();
-      expect(
-        t.widget<TextField>(key('order-prompt')).controller!.text,
-        isEmpty,
-      );
+      if (fromTool) {
+        expect(key('order-prompt'), findsNothing);
+      } else {
+        expect(
+          t.widget<TextField>(key('order-prompt')).controller!.text,
+          isEmpty,
+        );
+      }
       await tap('只读查询');
       await waitFor(find.text('服务端订单回执'));
       expect(find.textContaining('成功 · 已结算'), findsOneWidget);

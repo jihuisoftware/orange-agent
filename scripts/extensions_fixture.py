@@ -150,7 +150,7 @@ def fixtures(root,python):
 
 
 @contextmanager
-def paired_terminal(root,name,port=0):
+def paired_terminal(root,name,port=0,*,data_dir='client'):
     """Run the actual CLI in a private PTY. Pass the one-time code via a FIFO only."""
     import pty
     import select
@@ -198,7 +198,7 @@ def paired_terminal(root,name,port=0):
                 yield current
             assert proc.wait(timeout=8)==0
             dbs=0
-            for item in (root/'client').rglob('*'):
+            for item in (root/data_dir).rglob('*'):
                 if item.is_file() and not item.is_symlink():
                     content=item.read_bytes()
                     assert code not in content and code.split(b'.')[-1] not in content and b'paired-only-marker' not in content

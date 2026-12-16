@@ -1,6 +1,7 @@
 #!/usr/bin/env python3.12
 """Real paired devices and fresh desktop processes. Supply only a disposable test pairing."""
 import argparse
+from contextlib import nullcontext
 from contextlib import contextmanager
 import json
 import os
@@ -71,6 +72,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--node',type=Path,required=True)
     p.add_argument('--runtime',type=Path,required=True)
+    p.add_argument('--extension',action='store_true')
     p.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     p.add_argument('--pair',type=Path,help='Disposable GPU node pairing; revoked when this test completes')
     p.add_argument('--device')
@@ -85,7 +87,10 @@ def main():
     cfg=dict(bind='127.0.0.1:0',allow_private_lan=False,executable=str(folder/'build/bin/llama-server'),
              executable_sha256=build['executable_sha256'],model=str(folder/(MODEL+'.gguf')))
     env,tools=tool_environment()
-    with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-pool-test-') as tmp:
+    from extensions_fixture import serve,companion
+    with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-pool-test-') as tmp, (serve(companion['Handler']) if args.extension else nullcontext()) as port:
+        env.pop('OA_COMPUTE_PORT',None)
+        if port:env['OA_COMPUTE_PORT']=str(port)
         root=Path(tmp)
         first=root/'a'
         env.update(ORANGE_POOL_DIR=tmp,ORANGE_POOL_LOCAL_NODE=str(args.node),ORANGE_POOL_BRIDGE=str(args.bridge.resolve(strict=True)))
@@ -97,6 +102,7 @@ def main():
                 print(run.stdout[-4500:],flush=True)
                 run.check_returncode()
             assert 'All tests passed!' in run.stdout
+            if args.extension and name=='send':assert 'POOL_EXTENSION selected=true revokedBeforeSend=true replayDenied=true' in run.stdout
             for line in run.stdout.splitlines():
                 if line.startswith('POOL_'):print(line,flush=True)
         def operator(*cmd):

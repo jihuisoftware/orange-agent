@@ -359,8 +359,17 @@ pub async fn review_pool_task(
     observation: String,
     text: String,
     output_limit: u32,
+    extension_transfer: Option<String>,
 ) -> Result<OwnedReview, BridgeError> {
-    node::pool::review(handle, peer, observation, text, output_limit).await
+    node::pool::review(
+        handle,
+        peer,
+        observation,
+        text,
+        output_limit,
+        extension_transfer,
+    )
+    .await
 }
 pub async fn confirm_pool_task(
     handle: String,

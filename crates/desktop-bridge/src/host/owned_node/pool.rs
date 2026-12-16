@@ -3,6 +3,7 @@
 use super::pool_wire::{Availability, Capacity, Dispatch, POOL_TTL, Ticket};
 use super::*;
 use crate::api::owned_node::{PoolMember, PoolObservation};
+use crate::host::extensions::compute::{self, Destination};
 use rusqlite::TransactionBehavior;
 use std::collections::HashMap;
 
@@ -21,6 +22,7 @@ struct Ready {
     seen: Instant,
 }
 struct Review {
+    extension_transfer: Option<String>,
     view: OwnedReview,
     ready: Ready,
     request: Dispatch,
@@ -225,9 +227,11 @@ pub(crate) async fn review(
     observation: String,
     text: String,
     limit: u32,
+    extension_transfer: Option<String>,
 ) -> Result<OwnedReview> {
     super::super::gateway::budget(limit)?;
     local(&handle, move |h| {
+        compute::check(h, extension_transfer.as_deref(), Destination::Pool, &text)?;
         h.device_pool.pending = None;
         h.device_pool.confirming = None;
         let ready = h
@@ -270,6 +274,7 @@ pub(crate) async fn review(
             approval: view.digest.clone(),
         };
         h.device_pool.pending = Some(Review {
+            extension_transfer,
             view: view.clone(),
             ready,
             request,
@@ -324,6 +329,12 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         if r.view.digest != proof || !r.request.valid() {
             return Err(stale());
         }
+        compute::check(
+            h,
+            r.extension_transfer.as_deref(),
+            Destination::Pool,
+            &r.request.question.text,
+        )?;
         let a = current(&r.ready, &db(h)?)?;
         h.device_pool.confirming = Some(id);
         Ok((r, a))
@@ -348,6 +359,12 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         }
         h.device_pool.confirming = None;
         super::super::resources::admit(&h.root, 2 * 1024 * 1024)?;
+        compute::consume(
+            h,
+            r.extension_transfer.as_deref(),
+            Destination::Pool,
+            &r.request.question.text,
+        )?;
         let a = record(&mut db(h)?, &r)?;
         Ok((a, r))
     })
