@@ -25,6 +25,93 @@ fn tokens(s: &str) -> impl Iterator<Item = &str> {
         .filter(|s| !s.is_empty())
 }
 
+// A small model sometimes copies a lossy cast unchanged. Only propose
+// saturation for an explicit upper-bound goal. Converting through u128
+// requires an unsigned input at compile time and evaluates it exactly once.
+// The normal body guard, frozen tests, replay and review still apply.
+pub(super) fn bounded_casts(body: &str, goal: &str) -> Vec<String> {
+    use syn::spanned::Spanned;
+    let request = goal.to_ascii_lowercase();
+    if !tokens(&request).any(|t| matches!(t, "cap" | "clamp" | "saturate" | "saturating"))
+        && !["饱和", "封顶", "上限", "截到最大"]
+            .iter()
+            .any(|s| goal.contains(s))
+    {
+        return vec![];
+    }
+    let Ok(block) = syn::parse_str::<syn::Block>(body) else {
+        return vec![];
+    };
+    struct Casts<'a> {
+        body: &'a str,
+        choices: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for Casts<'_> {
+        fn visit_expr_cast(&mut self, expr: &'ast syn::ExprCast) {
+            if self.choices.len() >= 6 {
+                return;
+            }
+            if expr.attrs.is_empty()
+                && let syn::Type::Path(ty) = &*expr.ty
+                && ty.qself.is_none()
+                && let Some(name) = ty.path.get_ident()
+                && matches!(
+                    name.to_string().as_str(),
+                    "i8" | "i16"
+                        | "i32"
+                        | "i64"
+                        | "i128"
+                        | "u8"
+                        | "u16"
+                        | "u32"
+                        | "u64"
+                        | "usize"
+                        | "isize"
+                )
+                && let Some(input) = self.body.get(expr.expr.span().byte_range())
+            {
+                let mut edited = self.body.to_owned();
+                edited.replace_range(
+                    expr.span().byte_range(),
+                    &format!("{name}::try_from(u128::from({input})).unwrap_or({name}::MAX)"),
+                );
+                self.choices.push(edited);
+            }
+            syn::visit::visit_expr_cast(self, expr);
+        }
+    }
+    let mut casts = Casts {
+        body,
+        choices: vec![],
+    };
+    casts.visit_block(&block);
+    casts.choices
+}
+
+#[test]
+fn upper_bound_candidates_require_intent_and_target_one_cast() {
+    let body = r#"{ /* 上限 */ let s="v as u16"; (read() as u16, n as i32) }"#;
+    assert!(bounded_casts(body, "recap the change").is_empty());
+    assert!(bounded_casts("{ x as f64 }", "cap at max").is_empty());
+    assert!(bounded_casts("{ x as UserCount }", "cap at max").is_empty());
+    let choices = bounded_casts(body, "转换时限制上限");
+    assert_eq!(choices.len(), 2);
+    assert_eq!(
+        choices[0],
+        body.replace(
+            "read() as u16",
+            "u16::try_from(u128::from(read())).unwrap_or(u16::MAX)"
+        )
+    );
+    assert_eq!(
+        choices[1],
+        body.replace(
+            "n as i32",
+            "i32::try_from(u128::from(n)).unwrap_or(i32::MAX)"
+        )
+    );
+}
+
 pub(super) fn replacements(body: &str, tests: &str, goal: &str) -> Vec<String> {
     let Ok(block) = syn::parse_str::<syn::Block>(body) else {
         return vec![];

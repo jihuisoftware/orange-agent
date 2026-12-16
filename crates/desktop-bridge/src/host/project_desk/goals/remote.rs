@@ -117,9 +117,39 @@ pub(crate) fn guard(
     Ok(())
 }
 
-// The VM's Cargo output can omit a package prefix. Never guess which package
-// owns a duplicated relative target. A count alone cannot establish equality.
-fn suite(log: &str, files: &[crate::api::owned_node::VirtualInput]) -> Option<String> {
+type Manifests = BTreeMap<String, String>;
+
+// Cargo prints "src/lib.rs" relative to each package. Resolve only library
+// targets with a known guest artifact shape, never by run order or case count.
+fn libraries(manifests: &Manifests) -> Option<BTreeMap<String, String>> {
+    let mut names = BTreeMap::new();
+    for (path, body) in manifests {
+        let prefix = path.strip_suffix("Cargo.toml")?;
+        let manifest = body.parse::<toml::Table>().ok()?;
+        let Some(package) = manifest.get("package") else {
+            continue;
+        };
+        let name = match manifest.get("lib").and_then(|lib| lib.get("name")) {
+            Some(value) => value.as_str()?.to_owned(),
+            None => package.get("name")?.as_str()?.replace('-', "_"),
+        };
+        if name.is_empty()
+            || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            || names.insert(name, format!("{prefix}src/lib.rs")).is_some()
+        {
+            return None;
+        }
+    }
+    Some(names)
+}
+
+fn suite(
+    log: &str,
+    files: &[crate::api::owned_node::VirtualInput],
+    manifests: &Manifests,
+) -> Option<String> {
+    let libraries = libraries(manifests)?;
+    let mut seen_targets = BTreeSet::new();
     let mut names = BTreeSet::new();
     let mut selected = None;
     for line in log.lines() {
@@ -128,18 +158,41 @@ fn suite(log: &str, files: &[crate::api::owned_node::VirtualInput]) -> Option<St
                 return None;
             }
             let (target, exe) = header.rsplit_once(" (")?;
-            if !exe.ends_with(')') {
-                return None;
-            }
+            let executable = exe.strip_suffix(')')?;
             let (kind, path) = target
                 .strip_prefix("unittests ")
                 .map_or(("", target), |p| ("unittests ", p));
             let path = path.strip_prefix("/project/").unwrap_or(path);
+            if kind.is_empty() && !(path.starts_with("tests/") || path.contains("/tests/")) {
+                return None;
+            }
+            let library = if !kind.is_empty() && !libraries.is_empty() {
+                let artifact = executable
+                    .strip_prefix("/work/")
+                    .unwrap_or(executable)
+                    .strip_prefix("out/x86_64-unknown-linux-musl/debug/deps/")?;
+                let (name, suffix) = artifact.rsplit_once('-')?;
+                if suffix.len() != 16
+                    || !suffix
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                {
+                    return None;
+                }
+                Some(libraries.get(name)?)
+            } else {
+                None
+            };
             let mut roots = files.iter().filter(|f| {
-                f.path == path || f.path.strip_suffix(path).is_some_and(|p| p.ends_with('/'))
+                library.is_none_or(|p| p == &f.path)
+                    && (f.path == path
+                        || f.path.strip_suffix(path).is_some_and(|p| p.ends_with('/')))
             });
             let file = roots.next()?;
-            if roots.next().is_some() || !file.path.ends_with(".rs") {
+            if roots.next().is_some()
+                || !file.path.ends_with(".rs")
+                || !seen_targets.insert(&file.path)
+            {
                 return None;
             }
             selected = Some(format!("{kind}{}", file.path));
@@ -155,7 +208,10 @@ fn suite(log: &str, files: &[crate::api::owned_node::VirtualInput]) -> Option<St
             return None;
         }
     }
-    if selected.is_some() || names.is_empty() {
+    if selected.is_some()
+        || names.is_empty()
+        || !libraries.values().all(|path| seen_targets.contains(path))
+    {
         return None;
     }
     hash(&names).ok()
@@ -163,13 +219,14 @@ fn suite(log: &str, files: &[crate::api::owned_node::VirtualInput]) -> Option<St
 fn verdict(
     r: &CargoReport,
     files: &[crate::api::owned_node::VirtualInput],
+    manifests: &Manifests,
     expected: &str,
     count: u32,
 ) -> &'static str {
     if r.verdict != "passed" || r.failed != 0 || r.ignored != 0 {
         return "failed";
     }
-    if r.passed == count && suite(&r.log, files).as_deref() == Some(expected) {
+    if r.passed == count && suite(&r.log, files, manifests).as_deref() == Some(expected) {
         "matched"
     } else {
         "mismatch"
@@ -182,6 +239,7 @@ pub(crate) fn record(
     s: &HostWorkspaceRef,
     access: &WorkspaceGrant,
     v: &VirtualProject,
+    manifests: &Manifests,
 ) -> Result<()> {
     let Some(id) = owner(conn, &v.id)? else {
         return Ok(());
@@ -215,6 +273,7 @@ pub(crate) fn record(
         let outcome = verdict(
             &r,
             &v.files,
+            manifests,
             g.suite.as_deref().ok_or_else(changed)?,
             g.verified,
         );
@@ -239,21 +298,82 @@ mod tests {
         }
     }
     #[test]
+    fn workspace_library_identity_requires_unique_manifest_and_executable() {
+        let files = vec![input("one/src/lib.rs"), input("two/src/lib.rs")];
+        let mut manifests = Manifests::from([
+            ("Cargo.toml".into(), "[workspace]".into()),
+            (
+                "one/Cargo.toml".into(),
+                "[package]\nname='first-lib'".into(),
+            ),
+            (
+                "two/Cargo.toml".into(),
+                "[package]\nname='second'\n[lib]\nname='renamed'".into(),
+            ),
+        ]);
+        let unit = |name: &str| {
+            format!(
+                " Running unittests src/lib.rs (out/x86_64-unknown-linux-musl/debug/deps/{name}-0123456789abcdef)\nrunning 1 test\ntest tests::same ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+            )
+        };
+        let log = unit("renamed") + &unit("first_lib");
+        let expected = hash(&vec![
+            "unittests one/src/lib.rs::tests::same",
+            "unittests two/src/lib.rs::tests::same",
+        ])
+        .expect("suite");
+        assert_eq!(suite(&log, &files, &manifests), Some(expected));
+        for bad in [
+            unit("renamed"),
+            log.replace("first_lib", "renamed"),
+            log.replace("renamed", "second"),
+            log.replace("0123456789abcdef", "0123456789abcdeg"),
+            log.replace("deps/", "deps/../"),
+            log.replace("unittests ", ""),
+            log.replace("src/lib.rs", "two/src/lib.rs"),
+        ] {
+            assert!(suite(&bad, &files, &manifests).is_none());
+        }
+        assert!(suite(&log, &files, &Manifests::new()).is_none());
+        manifests.insert(
+            "two/Cargo.toml".into(),
+            "[package]\nname='first_lib'".into(),
+        );
+        assert!(suite(&log, &files, &manifests).is_none());
+    }
+    #[test]
     fn identical_totals_do_not_identify_a_suite() {
         let log = "     Running unittests src/lib.rs (/work/out/demo)\nrunning 0 tests\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n     Running tests/a.rs (/work/out/a)\nrunning 1 test\ntest example ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n";
         let f = vec![input("src/lib.rs"), input("tests/a.rs")];
+        let no_metadata = Manifests::new();
         let expected = hash(&vec!["tests/a.rs::example"]).expect("suite");
         let report = CargoReport::from_guest(0, 0, log.into()).expect("report");
-        assert_eq!(verdict(&report, &f, &expected, 1), "matched");
-        assert_eq!(verdict(&report, &f, &expected, 2), "mismatch");
+        assert_eq!(verdict(&report, &f, &no_metadata, &expected, 1), "matched");
+        assert_eq!(verdict(&report, &f, &no_metadata, &expected, 2), "mismatch");
         let renamed =
             CargoReport::from_guest(0, 0, log.replace("example", "other")).expect("renamed");
-        assert_eq!(verdict(&renamed, &f, &expected, 1), "mismatch");
+        assert_eq!(
+            verdict(&renamed, &f, &no_metadata, &expected, 1),
+            "mismatch"
+        );
         let mut duplicates = f;
         duplicates.push(input("crates/nested/tests/a.rs"));
-        assert_eq!(verdict(&report, &duplicates, &expected, 1), "mismatch");
-        assert!(suite(&log.replace("tests/a.rs", "../tests/a.rs"), &duplicates).is_none());
+        assert_eq!(
+            verdict(&report, &duplicates, &no_metadata, &expected, 1),
+            "mismatch"
+        );
+        assert!(
+            suite(
+                &log.replace("tests/a.rs", "../tests/a.rs"),
+                &duplicates,
+                &no_metadata
+            )
+            .is_none()
+        );
         let failed = CargoReport::from_guest(101, -1, "compile error".into()).expect("compile");
-        assert_eq!(verdict(&failed, &duplicates, &expected, 1), "failed");
+        assert_eq!(
+            verdict(&failed, &duplicates, &no_metadata, &expected, 1),
+            "failed"
+        );
     }
 }

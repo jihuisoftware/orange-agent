@@ -169,14 +169,22 @@ impl Model {
             "Keep the same Dart signature. Use a single expression after => and finish with ;."
         };
         let goal = focus(goal, &target.symbol);
-        let prompt = format!(
-            "Task: {goal}\nTests:\n{}\n{}\nCurrent {lang} function in {}:\n{}\n{style}\nOutput only the complete fixed function {}.",
-            target.tests,
-            clip(feedback, 540),
-            target.path,
-            target.definition,
-            target.symbol
-        );
+        let prompt = if lang == "rust" && feedback.starts_with("Previous attempt:") {
+            format!(
+                "Rewrite this Rust function. The existing version failed.\n{}\n\nRequired change: {goal}\n{}\nReturn the changed function only. Do not repeat the original.",
+                target.definition,
+                clip(feedback, 420)
+            )
+        } else {
+            format!(
+                "Task: {goal}\nTests:\n{}\n{}\nCurrent {lang} function in {}:\n{}\n{style}\nOutput only the complete fixed function {}.",
+                target.tests,
+                clip(feedback, 540),
+                target.path,
+                target.definition,
+                target.symbol
+            )
+        };
         self.complete(system, prompt, 384).map(|(text, _)| text)
     }
     fn complete(
@@ -376,11 +384,17 @@ fn search_with(
                     .is_some_and(|v| seen.contains(&hashes(v))))
         {
             let body = &files[&t.path][t.body.clone()];
-            for alternate in literals::replacements(body, &t.tests, &trace.goal) {
+            let casts = literals::bounded_casts(body, &trace.goal);
+            let values = literals::replacements(body, &t.tests, &trace.goal);
+            for (strategy, alternate) in casts
+                .into_iter()
+                .map(|s| ("bounded_cast", s))
+                .chain(values.into_iter().map(|s| ("test_literal", s)))
+            {
                 if let Some(next) = t.replace(&files, &alternate, lang)
                     && !seen.contains(&hashes(&next))
                 {
-                    method = "test_literal";
+                    method = strategy;
                     raw = alternate;
                     candidate = Some(next);
                     break;
@@ -504,10 +518,15 @@ fn search_with(
             }
         }
         eprintln!("trial {} {} {}", trace.steps.len() + 1, key, step.state);
-        advice.insert(
-            key,
-            format!("Previous attempt: {}\n{}", clip(&raw, 158), next_hint),
-        );
+        let retry = if lang == "rust" && step.state == "rejected" {
+            format!(
+                "Previous attempt: no usable change. Implement the requested behavior.\n{}",
+                clip(&hints(&last), 240)
+            )
+        } else {
+            format!("Previous attempt: {}\n{}", clip(&raw, 158), next_hint)
+        };
+        advice.insert(key, retry);
         trace.steps.push(step);
     }
     Ok((initial.clone(), trace, None))

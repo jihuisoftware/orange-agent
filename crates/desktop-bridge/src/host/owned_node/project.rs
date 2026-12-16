@@ -206,7 +206,10 @@ async fn read(g: &WorkspaceGrant, path: &str, expected: Option<&str>) -> Result<
     }
     Ok(f.content.as_bytes().to_vec())
 }
-async fn check(g: &WorkspaceGrant, w: &Workspace) -> Result<()> {
+async fn check(
+    g: &WorkspaceGrant,
+    w: &Workspace,
+) -> Result<std::collections::BTreeMap<String, String>> {
     if w.cargo() {
         let files = cargo_inputs(g).await.map_err(|_| changed())?;
         if cargo_snapshot(&files).is_none()
@@ -219,12 +222,17 @@ async fn check(g: &WorkspaceGrant, w: &Workspace) -> Result<()> {
         {
             return Err(changed());
         }
-        return Ok(());
+        // Only local, hash-checked manifests can identify the library targets
+        // of an otherwise ambiguous guest transcript.
+        return Ok(files
+            .into_iter()
+            .filter(|(p, _)| p == "Cargo.toml" || p.ends_with("/Cargo.toml"))
+            .collect());
     }
     for f in w.items().skip(usize::from(w.vm_pin().is_none())) {
         read(g, &f.name, Some(&f.sha256)).await?;
     }
-    Ok(())
+    Ok(Default::default())
 }
 fn descriptions(w: &Workspace) -> Vec<VirtualInput> {
     w.items()
@@ -557,6 +565,7 @@ pub(crate) async fn act(
     .await?;
     let path = format!("/{id}");
     let mut view = entry.public();
+    let mut _manifests = std::collections::BTreeMap::new();
     if let Some((w, g)) = source {
         check(&g, &w).await?;
         let mut r = if let Action::Execute(proof) = &action {
@@ -636,7 +645,7 @@ pub(crate) async fn act(
                 }
             }
         }
-        check(&g, &w).await?;
+        _manifests = check(&g, &w).await?;
         let mut state = r.state;
         if !permitted(&entry.state, &state, commit) {
             return Err(changed());
@@ -700,7 +709,7 @@ pub(crate) async fn act(
         if let Some(s)=scope {
             let _live=grant(h,&s)?;
             #[cfg(target_os="macos")]
-            remote::record(&tx,&s,&_live,&view)?;
+            remote::record(&tx,&s,&_live,&view,&_manifests)?;
         }
         let removed=view.state=="deleted";
         if tx.execute("UPDATE virtual_projects SET state=?1,parts=?2,revision=revision+1,manifest=CASE WHEN ?3 THEN NULL ELSE manifest END

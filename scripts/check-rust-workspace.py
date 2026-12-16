@@ -75,13 +75,21 @@ def run(args,root,config):
     if args.goal:
         assert args.cargo and args.case in ('passed','mismatch','test_failed')
         project=root/'domain'
-        shutil.copytree(ROOT/'examples/project-create/rust',project)
+        if args.utilities_source:
+            from cargo_source_case import TASK, REVISION, materialize
+            materialize(args.utilities_source, project)
+            env['ORANGE_UTILITIES_TASK']=TASK
+            print('UTILITIES_SOURCE',REVISION,flush=True)
+        else:
+            env.pop('ORANGE_UTILITIES_TASK',None)
+            shutil.copytree(ROOT/'examples/project-create/rust',project)
         if args.case!='passed':
             # Keep the total unchanged. A different test name or a Linux-only
             # failure must both prevent accepting the explicitly remote goal.
             linux_name='other_case' if args.case=='mismatch' else 'same_case'
             result='true' if args.case=='mismatch' else 'false'
-            (project/'tests/platform.rs').write_text(
+            tests=project/('utils/elapsed/tests' if args.utilities_source else 'tests')
+            (tests/'platform.rs').write_text(
               '#[cfg(not(target_os="linux"))] #[test] fn same_case(){assert!(true);}\n'
               f'#[cfg(target_os="linux")] #[test] fn {linux_name}(){{{{assert!({result});}}}}\n')
         (project/'.env').write_text('excluded file')
@@ -98,7 +106,13 @@ def run(args,root,config):
         env.pop('ORANGE_CRATE_DIR',None)
         subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded',
                         'acceptance/goal_cargo_test.dart'],cwd=APP,env=dict(env,ORANGE_RUN_STAGE='prepare'),check=True,timeout=460)
-        assert (project/'src/labels.rs').is_file()
+        if args.utilities_source:
+            after=snapshot()
+            assert before.keys()==after.keys() and [str(p) for p in after if after[p]!=before[p]]==['utils/elapsed/src/lib.rs']
+            from cargo_source_case import independent
+            independent(project,root,env,runner=args.runner.resolve(strict=True))
+        else:
+            assert (project/'src/labels.rs').is_file()
     elif args.cargo:
         restore=cargo_example(args,root,env,tools)
         pin=config['cargo_vm_sha256']
@@ -182,6 +196,7 @@ if __name__=='__main__':
     parser.add_argument('--case',choices=['passed','mismatch','compile_error','test_failed','incomplete'],required=True)
     parser.add_argument('--cargo',action='store_true')
     parser.add_argument('--goal',action='store_true')
+    parser.add_argument('--utilities-source',type=Path,help='Local Codex Git checkout containing the pinned utilities')
     parser.add_argument('--runtime',type=Path)
     parser.add_argument('--runner',type=Path)
     parser.add_argument('--host',required=True)
@@ -190,4 +205,7 @@ if __name__=='__main__':
     parser.add_argument('--package',type=Path,required=True)
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-vm-ui-') as folder:
-        run(parser.parse_args(),Path(folder),json.loads((ROOT/'config/owned-workspace.lock.json').read_bytes()))
+        args=parser.parse_args()
+        if args.utilities_source and not (args.goal and args.cargo):
+            parser.error('Use the pinned workspace only with --goal --cargo')
+        run(args,Path(folder),json.loads((ROOT/'config/owned-workspace.lock.json').read_bytes()))

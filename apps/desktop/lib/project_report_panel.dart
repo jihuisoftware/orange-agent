@@ -491,6 +491,7 @@ class CodingReview extends StatelessWidget {
   String method(String method) => switch (method) {
     'rustc' => '编译器建议',
     'test_literal' => '测试常量搜索',
+    'bounded_cast' => '整数转换上限检查',
     'operator' => '运算符纠错',
     'create' => '本机模型生成新函数',
     _ => '本机模型',

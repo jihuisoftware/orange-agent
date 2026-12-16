@@ -21,6 +21,7 @@ void main() {
   final stage = env['ORANGE_RUN_STAGE']!,
       expected = env['ORANGE_TEST_VERDICT']!;
   final root = '$base/domain';
+  final sourceCase = env['ORANGE_UTILITIES_TASK'] != null;
   final record = File('$base/goal-ticket');
   late String handle, secret;
   late WorkspaceView w;
@@ -62,9 +63,9 @@ void main() {
       checked: checked,
       budget: 6,
       objective: op == 'create'
-          ? 'normalize must trim surrounding whitespace and lowercase the input. word_count counts words with split_whitespace().'
+          ? env['ORANGE_UTILITIES_TASK'] ?? 'normalize must trim surrounding whitespace and lowercase the input. word_count counts words with split_whitespace().'
           : '',
-      declarations: op == 'create'
+      declarations: op == 'create' && !sourceCase
           ? 'src/labels.rs | pub fn normalize(s: &str) -> String;'
           : '',
     ),
@@ -89,18 +90,20 @@ void main() {
       requestId: 'edit-$stage',
       selectedDirectory: root,
     );
-    final create = await authorizeCreationAccess(
-      handle: handle,
-      workspaceId: w.workspaceId,
-      requestId: 'add-$stage',
-      selectedDirectory: root,
-    );
+    final create = sourceCase
+        ? null
+        : await authorizeCreationAccess(
+            handle: handle,
+            workspaceId: w.workspaceId,
+            requestId: 'add-$stage',
+            selectedDirectory: root,
+          );
     return action(
       op,
       revision: revision,
       reviewed: fingerprint,
       edit: edit.sessionToken,
-      add: create.sessionToken,
+      add: create?.sessionToken,
     );
   }
 
@@ -115,8 +118,12 @@ void main() {
     approval: r.approval!,
   );
   Future<void> drift(Future<Object?> Function() invoke) async {
-    final file = File('$root/tests/behavior.rs'),
-        old = fileBytes('$root/tests/behavior.rs');
+    final file = File(
+          sourceCase
+              ? '$root/utils/elapsed/tests/limits.rs'
+              : '$root/tests/behavior.rs',
+        ),
+        old = fileBytes(file.path);
     file.writeAsBytesSync([...old, 10]);
     try {
       await denied(invoke());
@@ -200,10 +207,26 @@ void main() {
   if (stage == 'prepare') {
     test('verify locally with no paired device', () async {
       final baseline = await action('check');
+      if (sourceCase) {
+        expect(baseline.failed, 1);
+        expect(baseline.passed, 13);
+        expect(baseline.diagnostics, contains('duration_must_not_wrap'));
+      }
       final g = (await manage('create', checked: baseline.fingerprint))!;
       final candidate = await action('generate', revision: g.revision);
       expect(candidate.phase, 'proposed');
-      expect(candidate.coding!.created.single.path, 'src/labels.rs');
+      if (sourceCase) {
+        expect(candidate.coding!.created, isEmpty);
+        expect(candidate.coding!.steps.last.path, 'utils/elapsed/src/lib.rs');
+        expect(candidate.coding!.steps.last.symbol, 'format_duration');
+        expect(candidate.coding!.steps.last.state, 'verified');
+        expect(candidate.recheckedPassed, 14);
+        debugPrint(
+          'UTILITIES_PROPOSAL method=${candidate.coding!.steps.last.method} trials=${candidate.attempts}',
+        );
+      } else {
+        expect(candidate.coding!.created.single.path, 'src/labels.rs');
+      }
       final sent = await write(
         'apply',
         (await goal()).revision,
@@ -214,7 +237,10 @@ void main() {
       final current = await goal();
       expect(current.stage, 'verified');
       expect(current.remote, isNull);
-      expect(current.verifiedPassed, expected == 'passed' ? 3 : 4);
+      expect(
+        current.verifiedPassed,
+        (sourceCase ? 14 : 3) + (expected == 'passed' ? 0 : 1),
+      );
       expect(tested.passed, current.verifiedPassed);
       record.writeAsStringSync(
         jsonEncode({
@@ -294,7 +320,12 @@ void main() {
       await tap(find.text('预览生成 30 秒后').last);
       await tap(find.text('核对清单并预览'));
       await wait(find.text('仅批准上传副本'));
-      expect(find.textContaining('src/labels.rs ·'), findsOneWidget);
+      expect(
+        find.textContaining(
+          sourceCase ? 'utils/elapsed/src/lib.rs ·' : 'src/labels.rs ·',
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('.env'), findsNothing);
       expect(find.textContaining(env['ORANGE_RUST_PIN']!), findsOneWidget);
       expect(find.text('批准运行 Cargo 测试'), findsNothing);
@@ -355,6 +386,24 @@ void main() {
         final result = await read(id);
         expect(result.state, 'completed');
         expect(result.resultSha256, env['ORANGE_EXPECTED_REPORT']);
+        if (sourceCase) {
+          final headers = result.testLog!
+              .split('\n')
+              .where((s) => s.trimLeft().startsWith('Running '))
+              .toList();
+          expect(headers.length, expected == 'passed' ? 3 : 4);
+          debugPrint('UTILITIES_TARGETS ${jsonEncode(headers)}');
+          expect(
+            result.testLog,
+            contains('test duration_must_not_wrap ... ok'),
+          );
+          expect(
+            result.testLog,
+            contains(
+              'test tests::unicode_dotted_i_istanbul_highlighting ... ok',
+            ),
+          );
+        }
         expect(
           result.testVerdict,
           expected == 'test_failed' ? 'test_failed' : 'passed',
