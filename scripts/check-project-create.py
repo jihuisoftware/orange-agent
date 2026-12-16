@@ -79,7 +79,7 @@ def scenario(program,base,case,runtime,bridge,interactive):
     first=invoke('code' if case=='auto' else 'create',stdin=req,menu=interactive)
     proposal=json.loads(report.read_bytes())
     assert first.stderr.count('negative control failures=')==(2 if case=='multi' else 1)
-    assert proposal['version']==4 and proposal['phase']=='proposed' and proposal['files']==old==snapshot()
+    assert proposal['version']==(5 if lang=='dart' else 4) and proposal['phase']=='proposed' and proposal['files']==old==snapshot()
     assert not target.exists() and proposal['verified']['failed']==0
     assert proposal['verified']['passed']==(3 if lang=='rust' else 2)
     assert proposal['diff'].count('diff --git ')==(1 if case=='auto' else 3 if case=='multi' else 2)
@@ -135,7 +135,10 @@ void main(){ for (int i=0;i<32;i++){assert(normalize('  OrAnGe $i ')=='orange $i
     restored=json.loads(report.read_bytes())
     assert restored['phase']=='reverted' and restored['receipt'] is None and old==snapshot()==restored['files']
     assert restored['verified']['failed']==proposal['baseline']['failed']
-    if lang=='rust':assert restored['verified']['diagnostics']==proposal['baseline']['diagnostics']
+    assert restored['verified']['diagnostics']==proposal['baseline']['diagnostics']
+    if lang=='dart':
+        assert proposal['baseline']['passed']==proposal['baseline']['failed']==0
+        assert 'uri_does_not_exist' in proposal['baseline']['diagnostics']
     assert not target.exists() and 'no active change' in invoke('status').stdout
     invoke('rollback',undo,code=2)
     assert old==snapshot()

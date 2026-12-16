@@ -9,6 +9,7 @@ use std::{
 };
 mod compile;
 pub(crate) mod create;
+mod dart;
 mod literals;
 pub(crate) mod targets;
 const MODEL: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
@@ -235,6 +236,9 @@ fn hints(out: &Outcome) -> String {
 }
 
 type Solution = (Files, Coding, Option<Outcome>);
+pub(crate) fn infer_dart(files: &Files, issues: &[runner::compiler::Issue]) -> create::Request {
+    dart::inferred(files, issues)
+}
 pub fn solve(
     root: &Path,
     initial: &Files,
@@ -257,18 +261,31 @@ pub fn solve(
     if targets::plan(initial, lang, &trace.goal, baseline)?.is_empty() {
         return Err("no supported production functions".into());
     }
+    let inventory = targets::all(initial, lang, &trace.goal, baseline)?;
+    if lang == "dart" && !issues.is_empty() && !compile::addressable(&issues, &inventory) {
+        return Err(
+            "Dart errors outside supported production bodies; no model or write approval".into(),
+        );
+    }
     let mut model = Model::start(root)?;
     let start = Instant::now();
     let generate = |goal: &str, target: &targets::Target, feedback: &str| {
         if read_tree(root, lang)? != *initial {
             return Err("project changed during planning".into());
         }
-        model.ask(lang, goal, target, feedback)
+        let scoped;
+        let task = if lang == "dart" && baseline.passed + baseline.failed == 0 {
+            scoped = create::scope_goal(goal, &target.symbol, &inventory);
+            &scoped
+        } else {
+            goal
+        };
+        model.ask(lang, task, target, feedback)
     };
     let answer = if issues.is_empty() {
         search_with(initial, lang, baseline, trace, start, generate)
     } else {
-        compile::repair(initial, baseline, issues, trace, start, generate)
+        compile::repair(initial, lang, baseline, issues, trace, start, generate)
     };
     model.runtime.block_on(model.engine.shutdown())?;
     answer
@@ -329,7 +346,10 @@ fn search_with(
         }
 
         if lang == "dart"
-            && trace.steps.iter().any(|s| s.method == "create")
+            && trace
+                .steps
+                .iter()
+                .any(|s| s.method == "create" || s.state == "compiled")
             && let Some(previous) = &candidate
             && seen.contains(&hashes(previous))
         {
@@ -368,11 +388,7 @@ fn search_with(
                     "The previous answer was already tried. Use a different implementation.".into();
             } else {
                 match runner::verify(&candidate, lang) {
-                    Err(err)
-                        if err
-                            .to_string()
-                            .starts_with("cargo compilation or execution failed") =>
-                    {
+                    Err(err) if err.is::<runner::compiler::Failure>() => {
                         step.state = "compile_failed".into();
                         next_hint = clip(&err.to_string(), 330);
                     }

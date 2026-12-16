@@ -24,14 +24,18 @@ struct Record {
 impl Record {
     fn id(&self, root: &Path, undo: bool) -> Result<String> {
         let meta = root.metadata()?;
-        if self.report.version == 4 {
+        if matches!(self.report.version, 4 | 5) {
             let parents = self
                 .created
                 .iter()
                 .map(|(k, v)| (k, v.parent))
                 .collect::<BTreeMap<_, _>>();
             return Ok(digest(serde_json::to_vec(&(
-                "orange-project-v4",
+                if self.report.version == 5 {
+                    "orange-project-v5"
+                } else {
+                    "orange-project-v4"
+                },
                 meta.dev(),
                 meta.ino(),
                 undo,
@@ -421,10 +425,21 @@ impl State {
         if read_tree(root, lang)? != *target {
             return Err("post-write version changed; inspect status".into());
         }
+        let mut legacy_blocked = false;
         let verified = if undo && r.report.compilation_blocked() {
             let (out, issues) = runner::compiler::inspect(target, lang)?;
             if issues.is_empty() || out.diagnostics != r.report.baseline.diagnostics {
                 return Err("restored bytes but original compiler diagnostics changed; keep rollback journal".into());
+            }
+            out
+        } else if undo && lang == "dart" && matches!(r.report.version, 1 | 2 | 4) {
+            // The old runner counted non-compiling scripts as failed tests.
+            // Preserve its real baseline, label the restored state separately.
+            let (out, issues) = runner::compiler::inspect(target, lang)?;
+            if issues.is_empty() {
+                coding::verify_suite(&r.report, &out)?;
+            } else {
+                legacy_blocked = true;
             }
             out
         } else {
@@ -441,7 +456,14 @@ impl State {
         report.verified = Some(verified);
         if undo {
             report.phase = "reverted".into();
+            if legacy_blocked {
+                report.version = 5;
+            }
+
             report.receipt = None;
+            if !report.valid() {
+                return Err("cannot confirm rollback report; journal retained".into());
+            }
             fs::remove_file(&self.path)?;
             File::open(self.path.parent().ok_or("state directory")?)?.sync_all()?;
         } else {
@@ -464,7 +486,7 @@ impl State {
 mod tests;
 
 fn addition(r: &Report, path: &str, text: &str) -> bool {
-    r.version == 4
+    matches!(r.version, 4 | 5)
         && !r.files.contains_key(path)
         && r.coding.as_ref().is_some_and(|c| {
             c.created.get(path) == Some(&digest(text))

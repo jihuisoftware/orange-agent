@@ -128,10 +128,12 @@ pub fn module_path<'a>(path: &'a str, lang: &str) -> Option<(&'a str, &'a str)> 
 impl Report {
     pub fn compilation_blocked(&self) -> bool {
         self.version == 3
-            || (self.version == 4 && self.baseline.passed == 0 && self.baseline.failed == 0)
+            || (matches!(self.version, 4 | 5)
+                && self.baseline.passed == 0
+                && self.baseline.failed == 0)
     }
     fn additions_valid(&self, c: &Coding) -> bool {
-        if self.version != 4 {
+        if self.version != 4 && (self.version != 5 || c.created.is_empty()) {
             return c.created.is_empty();
         }
         if !(1..=4).contains(&c.created.len())
@@ -149,6 +151,7 @@ impl Report {
             return false;
         }
         if !self.compilation_blocked()
+            && self.version != 5
             && self
                 .verified
                 .as_ref()
@@ -221,6 +224,56 @@ impl Report {
         self.baseline.passed.saturating_add(self.baseline.failed)
     }
 
+    // A v5 report is bound to the complete Dart entrypoint inventory.
+    // The first successful compile establishes the only allowed suite.
+    fn dart_trace(&self, c: &Coding) -> bool {
+        if self.version != 5 {
+            return true;
+        }
+        let entries = self
+            .files
+            .keys()
+            .filter(|p| p.starts_with("test/") && p.ends_with("_test.dart"))
+            .collect::<Vec<_>>();
+        if !(1..=8).contains(&entries.len()) {
+            return false;
+        }
+        let total = entries.len() as u32;
+        let historical = self.phase == "reverted" && !self.compilation_blocked();
+        if historical && self.required_passes() != total {
+            return false;
+        }
+        let mut runnable = historical;
+        for (index, t) in c.steps.iter().enumerate() {
+            if !t.path.starts_with("lib/")
+                || t.path.ends_with("_test.dart")
+                || t.method == "test_literal"
+                || t.passed.is_some_and(|n| n > total)
+            {
+                return false;
+            }
+            match t.state.as_str() {
+                "generated" if historical && t.method == "create" => (),
+                "compiled" if !runnable && t.passed.is_some_and(|n| n < total) => runnable = true,
+                "verified"
+                    if index + 1 == c.steps.len()
+                        && t.passed == Some(total)
+                        && self.phase != "unresolved" =>
+                {
+                    runnable = true
+                }
+                "compile_progress" | "generated" if !runnable && t.passed.is_none() => (),
+                "improved" | "unchanged" | "regression" | "partial"
+                    if runnable && t.passed.is_some() => {}
+                "rejected" | "duplicate" | "compile_failed" if t.passed.is_none() => (),
+                _ => return false,
+            }
+        }
+        if !runnable {
+            return self.phase == "unresolved" && c.suite_sha256.is_empty();
+        }
+        serde_json::to_vec(&entries).is_ok_and(|v| digest(v) == c.suite_sha256)
+    }
     pub fn valid(&self) -> bool {
         let hash = |s: &str| {
             s.len() == 64
@@ -234,38 +287,84 @@ impl Report {
                 && r.diagnostics.len() <= 6000
                 && (r.cases.is_empty() || r.cases.len() == (r.passed + r.failed) as usize)
         };
+        let old_dart_rollback =
+            self.version == 5 && self.phase == "reverted" && !self.compilation_blocked();
+        if self.version == 5
+            && (!self.files.contains_key("pubspec.yaml")
+                || !self
+                    .files
+                    .keys()
+                    .any(|p| p.starts_with("test/") && p.ends_with("_test.dart"))
+                || self.language != "dart"
+                || (!old_dart_rollback && !self.compilation_blocked()))
+        {
+            return false;
+        }
         let blocked = |o: &Outcome| {
-            self.compilation_blocked()
-                && self.language == "rust"
+            let diagnostic = if self.version == 5 {
+                o.diagnostics
+                    .strip_prefix("dart analysis or compilation failed\n")
+                    .is_some_and(|rest| {
+                        !rest.is_empty()
+                            && rest.lines().all(|line| {
+                                let mut fields = line.splitn(4, ':');
+                                let Some(path) = fields.next() else {
+                                    return false;
+                                };
+                                if !self.files.contains_key(path) || !path.ends_with(".dart") {
+                                    return false;
+                                }
+                                let Some(row) = fields.next() else {
+                                    return false;
+                                };
+                                let Some((column, code)) =
+                                    fields.next().and_then(|v| v.split_once(' '))
+                                else {
+                                    return false;
+                                };
+                                row.parse::<u32>().is_ok_and(|i| i > 0)
+                                    && column.parse::<u32>().is_ok_and(|i| i > 0)
+                                    && !code.trim().is_empty()
+                                    && safe_text(line)
+                            })
+                    })
+            } else {
+                self.language == "rust"
+                    && o.diagnostics
+                        .starts_with("cargo compilation or execution failed\n")
+            };
+            diagnostic
                 && o.passed == 0
                 && o.failed == 0
                 && o.cases.is_empty()
-                && o.diagnostics
-                    .starts_with("cargo compilation or execution failed\n")
                 && o.diagnostics.len() <= 6000
         };
         let schema = match (self.version, &self.coding) {
             (1, None) => true,
-            (3, None) => self.phase == "checked" && self.attempts == 0,
-            (2..=4, Some(c)) => {
+            (5, None) if old_dart_rollback => true,
+            (3 | 5, None) => self.phase == "checked" && self.attempts == 0,
+            (2..=5, Some(c)) => {
                 self.additions_valid(c)
+                    && self.dart_trace(c)
                     && !c.goal.trim().is_empty()
                     && c.goal.len() <= 800
                     && safe_text(&c.goal)
                     && hash(&c.model_sha256)
                     && (hash(&c.suite_sha256)
-                        || (self.version == 3
+                        || (matches!(self.version, 3 | 5)
                             && self.phase == "unresolved"
                             && c.suite_sha256.is_empty()))
                     && c.steps.len() == self.attempts as usize
                     && c.steps.len() <= 12
                     && c.steps.iter().all(|t| {
                         (matches!(t.method.as_str(), "model" | "test_literal")
-                            || (self.version == 4
+                            || (matches!(self.version, 4 | 5)
                                 && self.language == "dart"
                                 && t.method == "operator")
-                            || (self.compilation_blocked() && t.method == "rustc")
-                            || (self.version == 4
+                            || (self.language == "rust"
+                                && self.compilation_blocked()
+                                && t.method == "rustc")
+                            || (matches!(self.version, 4 | 5)
                                 && t.method == "create"
                                 && c.created.contains_key(&t.path)))
                             && (self.files.contains_key(&t.path) || c.created.contains_key(&t.path))
@@ -274,7 +373,7 @@ impl Report {
                             && !t.symbol.is_empty()
                             && t.symbol.len() <= 128
                             && safe_text(&t.symbol)
-                            && ((self.version == 4
+                            && ((matches!(self.version, 4 | 5)
                                 && t.method == "create"
                                 && t.state == "generated")
                                 || (self.compilation_blocked()
@@ -319,6 +418,9 @@ impl Report {
                 result(&self.baseline)
             }
             && self.verified.as_ref().is_none_or(|v| {
+                if old_dart_rollback {
+                    return self.baseline.failed > 0 && blocked(v);
+                }
                 if self.compilation_blocked() && self.phase == "reverted" {
                     return blocked(v) && v.diagnostics == self.baseline.diagnostics;
                 }

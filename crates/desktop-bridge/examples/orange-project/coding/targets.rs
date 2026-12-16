@@ -138,7 +138,20 @@ fn rust_body(text: &str, symbol: &str) -> Option<String> {
     (!guard.blocked && !parsed.stmts.is_empty()).then_some(code)
 }
 fn dart_body(text: &str, symbol: &str) -> Option<String> {
-    let expr = if let Some((sig, expr)) = text.split_once("=>") {
+    let expr = if let Some((sig, block)) = text.split_once('{') {
+        if dart_name(sig)? != symbol {
+            return None;
+        }
+        let value = block
+            .trim_end()
+            .strip_suffix('}')?
+            .trim()
+            .strip_prefix("return")?;
+        if !value.starts_with(char::is_whitespace) {
+            return None;
+        }
+        value.trim().strip_suffix(';')?
+    } else if let Some((sig, expr)) = text.split_once("=>") {
         if dart_name(sig)? != symbol {
             return None;
         }
@@ -324,27 +337,7 @@ pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec
             }
         }
     } else {
-        if text.contains("/*") || text.contains("\"\"\"") || text.contains("'''") {
-            return;
-        }
-        let mut base = 0;
-        for row in text.split_inclusive('\n') {
-            let code = row.trim_end();
-            if !code.starts_with(char::is_whitespace)
-                && !code.starts_with('/')
-                && code.ends_with(';')
-                && let Some((signature, _)) = code.split_once("=>")
-                && let Some(symbol) = dart_name(signature)
-            {
-                add(
-                    symbol.into(),
-                    base,
-                    base + signature.len() + 2..base + code.len() - 1,
-                    base + code.len(),
-                );
-            }
-            base += row.len();
-        }
+        super::dart::index(text, &mut add);
     }
 }
 fn mentions(line: &str, name: &str) -> bool {

@@ -227,10 +227,7 @@ fn search(
             attempts += 1;
             let outcome = match runner::verify(&candidate, lang) {
                 Ok(v) => v,
-                Err(e)
-                    if e.to_string()
-                        .starts_with("cargo compilation or execution failed") =>
-                {
+                Err(e) if e.is::<runner::compiler::Failure>() => {
                     continue;
                 }
                 Err(e) => return Err(e),
@@ -313,8 +310,9 @@ fn execute() -> Result<bool> {
             let initial = read_tree(&root, lang)?;
             let (baseline, issues) = runner::compiler::inspect(&initial, lang)?;
             let blocked = !issues.is_empty();
+            let blocked_version = if lang == "dart" { 5 } else { 3 };
             let mut report = Report {
-                version: if blocked { 3 } else { 1 },
+                version: if blocked { blocked_version } else { 1 },
                 coding: None,
                 phase: "checked".into(),
                 language: lang.into(),
@@ -334,6 +332,9 @@ fn execute() -> Result<bool> {
                 if request.is_empty() && lang == "rust" && blocked {
                     request = coding::create::inferred(&initial, &issues);
                 }
+                if request.is_empty() && lang == "dart" && blocked {
+                    request = coding::infer_dart(&initial, &issues);
+                }
                 if !request.is_empty() {
                     let (candidate, trace, out) = coding::create::solve(
                         &root,
@@ -343,7 +344,7 @@ fn execute() -> Result<bool> {
                         goal,
                         request,
                     )?;
-                    report.version = 4;
+                    report.version = if blocked && lang == "dart" { 5 } else { 4 };
                     report.attempts = trace.steps.len() as u32;
                     report.coding = Some(trace);
                     report.verified = Some(out);
@@ -351,7 +352,7 @@ fn execute() -> Result<bool> {
                 } else {
                     let (candidate, trace, verified) =
                         coding::solve(&root, &initial, lang, &report.baseline, goal, issues)?;
-                    report.version = if blocked { 3 } else { 2 };
+                    report.version = if blocked { blocked_version } else { 2 };
                     report.attempts = trace.steps.len() as u32;
                     report.coding = Some(trace);
                     if let Some(v) = verified {
@@ -381,7 +382,10 @@ fn execute() -> Result<bool> {
         }
         _ => return Err("invalid command or missing explicit digest".into()),
     };
-    if !report.valid() || hashes(&read_tree(&root, lang)?) != report.files {
+    if !report.valid() {
+        return Err("inconsistent report; no export".into());
+    }
+    if hashes(&read_tree(&root, lang)?) != report.files {
         return Err("project changed during verification; discard report".into());
     }
     println!(
@@ -401,7 +405,7 @@ fn execute() -> Result<bool> {
         println!("{}", report.diff);
     }
     if let Some(after) = &report.verified {
-        if report.compilation_blocked() && report.phase == "reverted" {
+        if report.phase == "reverted" && after.passed + after.failed == 0 {
             println!("rollback restored the original compilation error");
         } else {
             println!("recheck passed={} failed={}", after.passed, after.failed);

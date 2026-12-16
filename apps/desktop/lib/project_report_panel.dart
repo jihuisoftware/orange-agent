@@ -378,12 +378,18 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
                 'unresolved' => '尝试后仍有失败，未修改项目',
                 _ => '仅测试，未修改项目',
               }),
-              if (r.passed == 0 && r.failed == 0)
+              if (r.passed == 0 && r.failed == 0 && r.language == 'dart')
+                DartBuildReview(report: r)
+              else if (r.passed == 0 && r.failed == 0)
                 Text('原始项目编译失败，测试未运行。尝试 ${r.attempts} 次。')
               else
                 Text('原始测试通过 ${r.passed}，失败 ${r.failed}。尝试 ${r.attempts} 次。'),
               if (r.recheckedPassed == 0 && r.recheckedFailed == 0)
-                const Text('已恢复原始文件，编译器重新报告原错误。')
+                Text(
+                  r.language == 'dart'
+                      ? '已恢复原始文件。当前 Dart 预检未通过，未执行测试。'
+                      : '已恢复原始文件，编译器重新报告原错误。',
+                )
               else if (r.recheckedPassed != null)
                 Text('复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。'),
               const Text('结果由外部项目工具报告。摘要一致只代表文件匹配，不能证明报告来源。'),
@@ -576,6 +582,67 @@ class CreationReview extends StatelessWidget {
               );
             },
           ),
+      ],
+    );
+  }
+}
+
+/// Present only diagnostics that passed the native v5 report and workspace checks.
+class DartBuildReview extends StatelessWidget {
+  const DartBuildReview({required this.report, super.key});
+  final ProjectReportView report;
+  String detail(String code) => switch (code) {
+    'undefined_method' => '找不到方法',
+    'undefined_function' => '找不到函数',
+    'undefined_identifier' => '找不到标识符',
+    'return_of_invalid_type' => '返回类型不匹配',
+    'argument_type_not_assignable' => '参数类型不匹配',
+    'uri_does_not_exist' => '导入路径不存在',
+    'invalid_assignment' => '赋值类型不匹配',
+    'kernel_error' => '入口编译失败',
+    _ => 'Dart 预检错误',
+  };
+  @override
+  Widget build(BuildContext context) {
+    final entries = report.paths
+        .where((p) => p.startsWith('test/') && p.endsWith('_test.dart'))
+        .length;
+    final rows = const LineSplitter().convert(report.diagnostics).skip(1);
+    final pattern = RegExp(r'^([^:]+):([0-9]+):([0-9]+) ([a-z0-9_]+) ');
+    final steps = report.coding?.steps ?? const <ProjectTrialView>[];
+    final recovered = steps.where((s) => s.state == 'compiled').firstOrNull;
+    return Column(
+      key: const ValueKey('dart-preflight'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Dart 预检未通过，原始测试未运行',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        Text('共 $entries 个测试入口 · 尝试 ${report.attempts} 次'),
+        for (final row in rows)
+          if (pattern.firstMatch(row) case final m?)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${m[1]} · 第 ${m[2]} 行，第 ${m[3]} 列'),
+                  Text(
+                    '${detail(m[4]!)} · ${m[4]}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+        if (recovered?.passed case final count?)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Text(
+              '首次恢复编译后，$count 个入口通过，${entries - count} 个失败。已根据失败结果重新规划。',
+            ),
+          ),
+        const SizedBox(height: 8),
       ],
     );
   }

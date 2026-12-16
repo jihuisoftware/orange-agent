@@ -104,7 +104,7 @@
     "crates/desktop-bridge/src/host/personal_supply.rs": "029f2a6f6422ecbe6e8af2bc501e0d72f1ae82cee14e70006b963cbaa02de764",
     "crates/desktop-bridge/src/host/personal_wallet.rs": "27e9fff1b277970e0096f0a54bc6b4f2088d04d5e75016eacc48405112698a16",
     "crates/desktop-bridge/src/host/project_report.rs": "7a9d6004c7af96d49aa44df816f0e73f43388b92c58b437af99faa646d50e524",
-    "crates/desktop-bridge/src/host/project_schema.rs": "3d95071160779fd5ab2a1f83f323c65823bcfb74d1c477289cda5f200f198096",
+    "crates/desktop-bridge/src/host/project_schema.rs": "5b1e78ec7ef1ee02ef3c39f63e1b0e880f7f5d7fe4601dfdd0adc63fb91a54ef",
     "crates/desktop-bridge/src/host/recovery/writing.rs": "ab929700a36c94453738885c06a40fa6abc5fbd9bb8fabd9c2252bca46b3c3a0",
     "crates/desktop-bridge/src/host/recovery.rs": "edfa2e3c3f75d91052c3681797c5635cfdb540a1555bcc504790ca01dd9fd363",
     "crates/desktop-bridge/src/host/resources.rs": "b5c0717cf9bcba746cc5da4c7658d694be56d906a5f4890a9a2ccfb25172a624",

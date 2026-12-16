@@ -30,7 +30,7 @@ pub fn input() -> Result<(String, Request)> {
     Ok((goal.into(), request))
 }
 
-fn signature(sig: &str, lang: &str) -> Result<String> {
+pub(super) fn signature(sig: &str, lang: &str) -> Result<String> {
     let s = sig.strip_suffix(';').unwrap_or(sig).trim();
     if s.is_empty()
         || s.len() > 300
@@ -282,7 +282,7 @@ pub fn valid_file(path: &str, body: &str, lang: &str, trace: &Coding) -> bool {
 
 // A named requirement for a different function can make small models
 // implement that behavior twice. Preserve all unnamed constraints.
-fn scope_goal(goal: &str, symbol: &str, inventory: &[targets::Target]) -> String {
+pub(super) fn scope_goal(goal: &str, symbol: &str, inventory: &[targets::Target]) -> String {
     let mentions = |s: &str, needle: &str| {
         s.split(|c: char| !c.is_alphanumeric() && c != '_')
             .any(|v| v == needle)
@@ -378,7 +378,7 @@ pub fn solve(
             if !blocked {
                 return Err("new module failed to compile".into());
             }
-            return compile::repair(&files, baseline, issues, trace, start, &mut generate);
+            return compile::repair(&files, lang, baseline, issues, trace, start, &mut generate);
         }
         trace.suite_sha256 = suite(&out)?;
         if !blocked && (suite(baseline)? != trace.suite_sha256 || !improves(baseline, &out)) {

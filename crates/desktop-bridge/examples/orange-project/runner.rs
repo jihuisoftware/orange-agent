@@ -1,4 +1,5 @@
 pub(crate) mod compiler;
+mod dart;
 mod registry;
 use super::*;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -45,6 +46,7 @@ fn xcrun(args: &[&str]) -> Result<PathBuf> {
     Ok(PathBuf::from(String::from_utf8(out.stdout)?.trim()).canonicalize()?)
 }
 struct Run {
+    status: Option<i32>,
     ok: bool,
     log: String,
 }
@@ -114,6 +116,7 @@ fn run(work: &Path, tool: &Path, args: &[&str], rust: bool) -> Result<Run> {
         .replace(&*work.to_string_lossy(), "<project>")
         .replace(&*tools.to_string_lossy(), "<toolchain>");
     Ok(Run {
+        status: result.code(),
         ok: result.success(),
         log: text
             .chars()
@@ -197,7 +200,11 @@ fn rust_output(run: Run, files: &Files) -> Result<Run> {
     if run.ok && (!built || !targets.is_empty()) {
         return Err("unfinished Cargo suite".into());
     }
-    Ok(Run { log, ok: run.ok })
+    Ok(Run {
+        log,
+        status: run.status,
+        ok: run.ok,
+    })
 }
 fn rust_result(r: Run) -> Result<Outcome> {
     let mut passed = 0u32;
@@ -312,6 +319,7 @@ pub fn verify(files: &Files, language: &str) -> Result<Outcome> {
         )
         .into());
     }
+    dart::preflight(work, &dart, &entries, files)?;
     let mut result = Outcome {
         passed: 0,
         failed: 0,

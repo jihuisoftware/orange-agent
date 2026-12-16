@@ -12,10 +12,10 @@ pub(crate) struct Issue {
     pub suggestions: Vec<(Range<usize>, String)>,
 }
 #[derive(Debug)]
-pub(crate) struct Failure(pub Vec<Issue>);
+pub(crate) struct Failure(pub Vec<Issue>, pub(super) &'static str);
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        writeln!(f, "cargo compilation or execution failed")?;
+        writeln!(f, "{}", self.1)?;
         for issue in self.0.iter().take(6) {
             writeln!(f, "{}", issue.summary)?;
         }
@@ -33,7 +33,7 @@ impl Failure {
         }
     }
 }
-fn text(s: &str, limit: usize) -> String {
+pub(super) fn text(s: &str, limit: usize) -> String {
     s.chars()
         .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
         .take(limit)
@@ -138,7 +138,7 @@ pub(super) fn diagnose(work: &Path, cargo: &Path, files: &Files) -> Result<Optio
     if issues.len() > 64 {
         return Err("too many compiler errors; narrow the package first".into());
     }
-    Ok((!issues.is_empty()).then_some(Failure(issues)))
+    Ok((!issues.is_empty()).then_some(Failure(issues, "cargo compilation or execution failed")))
 }
 pub(crate) fn inspect(files: &Files, lang: &str) -> Result<(Outcome, Vec<Issue>)> {
     match verify(files, lang) {
