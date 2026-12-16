@@ -120,6 +120,20 @@ Future<ProjectGoalView> recordReviewConflict({
   resolution: resolution,
 );
 
+Future<ProjectGoalView> acknowledgeProjectIssue({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String session,
+  required String revision,
+  required String issue,
+}) => RustLib.instance.api.crateApiChecksAcknowledgeProjectIssue(
+  handle: handle,
+  scope: scope,
+  session: session,
+  revision: revision,
+  issue: issue,
+);
+
 class CaseResult {
   final int index;
   final String arguments;
@@ -429,6 +443,7 @@ class ProjectGoalCommand {
 }
 
 class ProjectGoalView {
+  final ProjectModelIssue? modelIssue;
   final ProjectReviewView? assessment;
   final GoalRemoteView? remote;
   final String revision;
@@ -446,6 +461,7 @@ class ProjectGoalView {
   final String? suite;
 
   const ProjectGoalView({
+    this.modelIssue,
     this.assessment,
     this.remote,
     required this.revision,
@@ -465,6 +481,7 @@ class ProjectGoalView {
 
   @override
   int get hashCode =>
+      modelIssue.hashCode ^
       assessment.hashCode ^
       remote.hashCode ^
       revision.hashCode ^
@@ -486,6 +503,7 @@ class ProjectGoalView {
       identical(this, other) ||
       other is ProjectGoalView &&
           runtimeType == other.runtimeType &&
+          modelIssue == other.modelIssue &&
           assessment == other.assessment &&
           remote == other.remote &&
           revision == other.revision &&
@@ -501,6 +519,50 @@ class ProjectGoalView {
           verifiedPassed == other.verifiedPassed &&
           snapshot == other.snapshot &&
           suite == other.suite;
+}
+
+/// Redacted diagnostic facts. Confirmation is not permission to run the model.
+class ProjectModelIssue {
+  final String id;
+  final String code;
+  final String cause;
+  final int? status;
+  final int checks;
+  final int calls;
+  final bool role;
+
+  const ProjectModelIssue({
+    required this.id,
+    required this.code,
+    required this.cause,
+    this.status,
+    required this.checks,
+    required this.calls,
+    required this.role,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      code.hashCode ^
+      cause.hashCode ^
+      status.hashCode ^
+      checks.hashCode ^
+      calls.hashCode ^
+      role.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectModelIssue &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          code == other.code &&
+          cause == other.cause &&
+          status == other.status &&
+          checks == other.checks &&
+          calls == other.calls &&
+          role == other.role;
 }
 
 /// Descriptive output only. A project file cannot approve or execute a command.

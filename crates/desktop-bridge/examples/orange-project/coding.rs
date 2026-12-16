@@ -7,6 +7,7 @@ use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
 };
+mod admission;
 mod compile;
 pub(crate) mod create;
 mod dart;
@@ -117,11 +118,12 @@ impl Model {
             }
             Ok(p.canonicalize()?)
         }
+        let artifact = |_: Box<dyn std::error::Error>| admission::artifact();
         let profile = CpuProfile {
             socket_directory: None,
-            executable: pin("ORANGE_LLAMA_SERVER", root)?,
+            executable: pin("ORANGE_LLAMA_SERVER", root).map_err(artifact)?,
             executable_sha256: BACKEND.into(),
-            model: pin("ORANGE_CODER_GGUF", root)?,
+            model: pin("ORANGE_CODER_GGUF", root).map_err(artifact)?,
             model_sha256: MODEL.into(),
             model_bytes: 491400064,
             model_version: ALIAS.into(),
@@ -135,12 +137,20 @@ impl Model {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let engine = runtime.block_on(ManagedCpuModel::launch(dir.path(), profile))?;
+        let engine = runtime
+            .block_on(ManagedCpuModel::launch(dir.path(), profile))
+            .map_err(admission::startup)?;
         Ok(Self {
             engine,
             runtime,
             _dir: dir,
         })
+    }
+    fn stop(&mut self) -> Result<()> {
+        self.runtime
+            .block_on(self.engine.shutdown())
+            .map_err(|_| admission::cleanup())?;
+        Ok(())
     }
     fn ask(
         &mut self,
@@ -185,15 +195,12 @@ impl Model {
             tools: vec![],
             max_output_tokens: limit,
         };
-        let (_keep, rx) = tokio::sync::watch::channel(false);
-        let client = self.engine.client()?;
-        super::desk::before_model()?;
-        let response = self.runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(60), client.generate(&request, rx)).await
-        })??;
-        if response.finish_reason != "stop" || !response.tool_calls.is_empty() {
-            return Ok((String::new(), None));
-        }
+        let client = self.engine.client().map_err(admission::startup)?;
+        let response = self.runtime.block_on(admission::generate(
+            client,
+            &request,
+            super::desk::before_model,
+        ))?;
         let usage = response
             .native_usage
             .and_then(|v| u32::try_from(v.output_tokens).ok())
@@ -213,7 +220,7 @@ pub(super) fn assess(
     }
     let mut model = Model::start(root)?;
     let answer = model.complete(system, prompt, 256);
-    model.runtime.block_on(model.engine.shutdown())?;
+    model.stop()?;
     let (text, usage) = answer?;
     if text.trim().is_empty() || text.len() > 1024 || !text.lines().all(safe_text) {
         return Err("invalid or incomplete review".into());
@@ -323,7 +330,7 @@ pub fn solve(
     } else {
         compile::repair(initial, lang, baseline, issues, trace, start, generate)
     };
-    model.runtime.block_on(model.engine.shutdown())?;
+    model.stop()?;
     answer
 }
 

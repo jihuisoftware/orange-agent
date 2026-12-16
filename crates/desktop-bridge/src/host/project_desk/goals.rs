@@ -3,8 +3,40 @@
 use super::*;
 pub(crate) mod assessment;
 pub(crate) mod remote;
+use crate::api::checks::ProjectModelIssue;
 use crate::api::checks::{ProjectGoalCommand as Command, ProjectGoalView as View};
-use project_wire::Binding;
+use project_wire::{Binding, ModelFault};
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+struct Incident {
+    id: String,
+    fault: ModelFault,
+    calls: u32,
+    role: bool,
+}
+impl Incident {
+    fn new(fault: ModelFault, calls: u32, role: bool) -> Self {
+        Self {
+            id: key(),
+            fault,
+            calls,
+            role,
+        }
+    }
+    fn view(&self) -> ProjectModelIssue {
+        ProjectModelIssue {
+            id: self.id.clone(),
+            code: self.fault.code().into(),
+            cause: format!("{:?}", self.fault.cause),
+            status: self.fault.status,
+            checks: self.fault.checks,
+            calls: self.calls,
+            role: self.role,
+        }
+    }
+}
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +94,8 @@ struct Goal {
     remote_id: Option<String>,
     #[serde(default)]
     assessment: Option<assessment::Panel>,
+    #[serde(default)]
+    model_issue: Option<Incident>,
 }
 fn key() -> String {
     Uuid::new_v4().to_string()
@@ -78,6 +112,7 @@ fn valid_digest(s: &str) -> bool {
 impl Goal {
     fn view(self, conn: &Connection, reviewed: Option<&Report>) -> Result<View> {
         Ok(View {
+            model_issue: self.model_issue.as_ref().map(Incident::view),
             assessment: assessment::view(conn, &self, reviewed)?,
             remote: remote::status(conn, &self)?,
             revision: self.revision,
@@ -98,6 +133,16 @@ impl Goal {
     fn validate(&self) -> Result<()> {
         if let Some(panel) = &self.assessment {
             panel.validate(self)?;
+        }
+        if (self.stage == "model_failed") != self.model_issue.as_ref().is_some_and(|i| !i.role)
+            || self.model_issue.as_ref().is_some_and(|i| {
+                !valid_id(&i.id)
+                    || !i.fault.valid()
+                    || i.calls > self.used
+                    || (i.role && (i.calls > 1 || self.assessment.is_none()))
+            })
+        {
+            return Err(changed());
         }
         if !valid_id(&self.id)
             || !valid_id(&self.revision)
@@ -130,6 +175,7 @@ impl Goal {
                     | "verified"
                     | "accepted"
                     | "failed"
+                    | "model_failed"
                     | "unresolved"
                     | "exhausted"
                     | "reverted"
@@ -254,6 +300,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
                 published: None,
                 remote_id: None,
                 assessment: None,
+                model_issue: None,
             };
             if goal.suite.is_some() == r.compilation_blocked() {
                 return Err(changed());
@@ -311,6 +358,49 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
         }
         goal.save(&conn, false)?;
         Ok(Some(goal.view(&conn, s.review.as_ref())?))
+    })
+    .await
+}
+
+pub(crate) async fn acknowledge(
+    handle: String,
+    scope: HostWorkspaceRef,
+    id: String,
+    revision: String,
+    issue: String,
+) -> Result<View> {
+    crate::actor::call(handle.clone(), move |registry, rt| {
+        let h = registry.current(&handle)?;
+        let access = grant(h, &scope)?;
+        let conn = db(&h.root)?;
+        let s = session(h, &id, &scope)?;
+        if s.wire.is_none() {
+            return Err(failure("DESK_BUSY"));
+        }
+        let mut goal = read(&conn, &scope, &access)?
+            .filter(|g| g.revision == revision && g.pending.is_none())
+            .ok_or_else(changed)?;
+        let incident = goal
+            .model_issue
+            .take()
+            .filter(|v| v.id == issue)
+            .ok_or_else(changed)?;
+        if let Some(r) = &s.review {
+            rt.block_on(project_report::validate_tree(&access, r))?;
+        }
+        if !incident.role {
+            if goal.stage != "model_failed" {
+                return Err(changed());
+            }
+            goal.stage = if goal.used >= goal.budget {
+                "exhausted"
+            } else {
+                "ready"
+            }
+            .into();
+        }
+        goal.save(&conn, false)?;
+        goal.view(&conn, s.review.as_ref())
     })
     .await
 }
@@ -406,11 +496,37 @@ impl Ticket {
             .is_ok()
     }
     pub(super) fn reserve(&self) -> Result<bool> {
-        if self.op != "generate" {
+        if self.op != "generate" || self.goal.pending.as_deref() != Some("generate") {
             return Err(changed());
         }
         self.conn.execute("UPDATE project_goals SET used=used+1 WHERE workspace=?1 AND revision=?2 AND used<?3",
             params![self.goal.workspace,self.goal.revision,self.goal.budget]).map(|n|n==1).map_err(storage)
+    }
+    pub(super) fn model_failure(&mut self, fault: ModelFault) -> Result<()> {
+        if self.op != "generate"
+            || self.goal.pending.as_deref() != Some("generate")
+            || !fault.valid()
+        {
+            return Err(changed());
+        }
+        let g = &mut self.goal;
+        let used: u32 = self
+            .conn
+            .query_row(
+                "SELECT used FROM project_goals WHERE workspace=?1 AND revision=?2",
+                params![g.workspace, g.revision],
+                |r| r.get(0),
+            )
+            .map_err(storage)?;
+        let calls = used.checked_sub(g.used).ok_or_else(changed)?;
+        if calls == 0 && !fault.before_submission() && fault.phase != project_wire::Phase::Cleanup {
+            return Err(changed());
+        }
+        g.used = used;
+        g.pending = None;
+        g.stage = "model_failed".into();
+        g.model_issue = Some(Incident::new(fault, calls, false));
+        g.save(&self.conn, false)
     }
     pub(super) fn fail(&mut self, code: &str) -> Result<()> {
         // A disconnected publication is never made ready for a second write.
@@ -470,6 +586,7 @@ impl Ticket {
                 ("rollback", "reverted") if current == g.original => {
                     g.stage = "reverted".into();
                     g.assessment = None;
+                    g.model_issue = None;
                 }
                 _ => return Err(changed()),
             }
@@ -507,6 +624,7 @@ mod tests {
             published: None,
             remote_id: None,
             assessment: None,
+            model_issue: None,
         };
         goal.save(&conn, true)?;
         Ok(Ticket {
@@ -544,6 +662,39 @@ mod tests {
         assert_eq!(used, 2);
         assert_eq!(restored.stage, "exhausted");
         assert!(restored.pending.is_none());
+        Ok(())
+    }
+    #[test]
+    fn fault_after_admission_keeps_budget_and_rejects_duplicate_completion() -> Result<()> {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().map_err(storage)?)
+            .map_err(storage)?;
+        let mut t = create(dir.path())?;
+        t.begin()?;
+        let problem = ModelFault {
+            phase: project_wire::Phase::Stream,
+            cause: project_wire::Cause::Unavailable,
+            status: Some(200),
+            checks: 1,
+        };
+        assert!(t.model_failure(problem).is_err());
+        assert!(t.reserve()?);
+        t.model_failure(problem)?;
+        assert!(t.reserve().is_err());
+        assert!(t.model_failure(problem).is_err());
+        let (used, body): (u32, String) = db(dir.path())?
+            .query_row("SELECT used,body FROM project_goals", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(storage)?;
+        let mut g: Goal = serde_json::from_str(&body).map_err(storage)?;
+        g.used = used;
+        g.validate()?;
+        assert_eq!(used, 1);
+        assert_eq!(g.stage, "model_failed");
+        assert_eq!(g.model_issue.as_ref().ok_or_else(changed)?.calls, 1);
+        assert!(!body.contains("http://") && !body.contains("prompt"));
+        g.model_issue = None;
+        assert!(g.validate().is_err());
         Ok(())
     }
     #[test]

@@ -402,7 +402,7 @@ pub fn solve(
         step.state = "verified".into();
         Ok((files, trace, Some(fresh)))
     })();
-    model.runtime.block_on(model.engine.shutdown())?;
+    model.stop()?;
     let (candidate, mut trace, verified) = result?;
     let verified = verified.ok_or("creation not verified; no approval")?;
     for name in req.keys() {

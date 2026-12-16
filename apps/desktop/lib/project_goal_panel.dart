@@ -28,6 +28,7 @@ class _ProjectGoalPlan extends StatelessWidget {
         ? '结果未确认'
         : switch (g.stage) {
             'ready' => '等待生成候选',
+            'model_failed' => '模型执行未完成',
             'review' => '等待逐文件批准',
             'verify' => '已写入，待独立验收',
             'verified' => '独立验收通过',
@@ -142,7 +143,33 @@ class _ProjectGoalPlan extends StatelessWidget {
                 ),
               ],
             ),
+            if (g.modelIssue case final issue?)
+              Card.outlined(
+                key: const ValueKey('goal-model-issue'),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        issue.role ? '审阅模型中断' : '编程模型中断',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      Text(_modelMessage(issue.code)),
+                      Text(
+                        '输入检查 ${issue.checks} 次 · 本次已用或保留 ${issue.calls} 次额度${issue.status == null ? "" : " · HTTP ${issue.status}"}',
+                      ),
+                      SelectableText(
+                        '${issue.code} · ${issue.cause} · ${issue.id}',
+                      ),
+                      const Text('确认只收起提示，不会增加额度、再次调用或写入源码。'),
+                      action('已核对，收起提示', 'issue_ack'),
+                    ],
+                  ),
+                ),
+              ),
             if (!deleting &&
+                g.modelIssue == null &&
                 !g.paused &&
                 g.pending == null &&
                 (g.stage == 'verified' ||
@@ -222,3 +249,15 @@ class _ProjectGoalPlan extends StatelessWidget {
     );
   }
 }
+
+String _modelMessage(String code) => switch (code) {
+  'DESK_MODEL_ARTIFACT' => '模型或运行程序未通过校验，请核对文件和版本后重新配对。',
+  'DESK_MODEL_START' => '本机模型未能启动，请检查可用内存、磁盘和其他正在运行的模型。',
+  'DESK_MODEL_CONTEXT' => '输入超过上下文容量，已在生成前停止。请缩小任务范围。',
+  'DESK_MODEL_INPUT' => '输入检查未通过，本次请求未进入生成。请核对模型服务和输入。',
+  'DESK_MODEL_SUBMISSION' => '未确认模型是否已接收请求，未自动重发。',
+  'DESK_MODEL_STREAM' => '回复中断，已丢弃不完整内容，未自动重发。',
+  'DESK_MODEL_COMPLETION' => '模型没有给出可验证的完整回复，未生成可批准的结果。',
+  'DESK_MODEL_CLEANUP' => '进程回收未确认，请检查工具状态后再继续。',
+  _ => '模型操作未完成，请检查本机工具。',
+};

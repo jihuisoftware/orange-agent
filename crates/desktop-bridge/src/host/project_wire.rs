@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LABEL: &[u8] = b"orange.project.desk/3";
+const LABEL: &[u8] = b"orange.project.desk/4";
 const MAX: usize = 512 * 1024;
 pub const LIFE: Duration = Duration::from_secs(1800);
 
@@ -73,7 +73,77 @@ pub enum Reply<T> {
     Model,
     Done(T, Option<String>),
     Error(String),
+    ModelFailure(ModelFault),
 }
+/// Never include prompts, paths, credentials, raw HTTP bodies, or backend logs.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Startup,
+    Input,
+    Submission,
+    Stream,
+    Completion,
+    Cleanup,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub enum Cause {
+    Artifact,
+    Busy,
+    Unavailable,
+    Timeout,
+    Rejected,
+    Context,
+    Protocol,
+    Incomplete,
+    Cancelled,
+    Unknown,
+}
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelFault {
+    pub phase: Phase,
+    pub cause: Cause,
+    pub status: Option<u16>,
+    pub checks: u8,
+}
+impl ModelFault {
+    pub fn valid(self) -> bool {
+        let count = match self.phase {
+            Phase::Startup | Phase::Cleanup => self.checks == 0 && self.status.is_none(),
+            _ => (1..=2).contains(&self.checks),
+        };
+        count && self.status.is_none_or(|v| (100..600).contains(&v))
+    }
+    pub fn before_submission(self) -> bool {
+        matches!(self.phase, Phase::Startup | Phase::Input)
+    }
+    pub fn code(self) -> &'static str {
+        match self.phase {
+            Phase::Startup if self.cause == Cause::Artifact => "DESK_MODEL_ARTIFACT",
+            Phase::Startup => "DESK_MODEL_START",
+            Phase::Input if self.cause == Cause::Context => "DESK_MODEL_CONTEXT",
+            Phase::Input => "DESK_MODEL_INPUT",
+            Phase::Submission => "DESK_MODEL_SUBMISSION",
+            Phase::Stream => "DESK_MODEL_STREAM",
+            Phase::Completion => "DESK_MODEL_COMPLETION",
+            Phase::Cleanup => "DESK_MODEL_CLEANUP",
+        }
+    }
+}
+impl std::fmt::Display for ModelFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} cause={:?} http={:?} checks={} before_submission={} automatic_generation_retry=false",
+            self.code(),
+            self.cause,
+            self.status,
+            self.checks,
+            self.before_submission()
+        )
+    }
+}
+impl std::error::Error for ModelFault {}
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidData.into()
 }

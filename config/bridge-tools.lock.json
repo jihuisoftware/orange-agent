@@ -599,7 +599,8 @@
         "GoalRemoteView",
         "ProjectGoalView",
         "ProjectReviewStep",
-        "ProjectReviewView"
+        "ProjectReviewView",
+        "ProjectModelIssue"
       ],
       "functions": [
         "checkWorkspaceCases",
@@ -612,7 +613,8 @@
         "closeProjectDesk",
         "projectGoal",
         "advanceProjectReview",
-        "recordReviewConflict"
+        "recordReviewConflict",
+        "acknowledgeProjectIssue"
       ]
     },
     "studio": {

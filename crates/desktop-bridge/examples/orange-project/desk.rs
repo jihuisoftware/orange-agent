@@ -292,7 +292,11 @@ fn run(root: &Path, lang: &str, coder: bool) -> Result<()> {
             Err(e) => {
                 last = None;
                 eprintln!("项目任务未完成，未自动重试。{e}");
-                Reply::Error(reason(&e.to_string()))
+                if let Some(fault) = e.downcast_ref::<wire::ModelFault>().filter(|v| v.valid()) {
+                    Reply::ModelFailure(*fault)
+                } else {
+                    Reply::Error(reason(&e.to_string()))
+                }
             }
         };
         ACTIVE.with_borrow_mut(|s| {

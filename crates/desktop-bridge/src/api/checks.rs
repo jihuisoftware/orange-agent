@@ -233,7 +233,18 @@ pub struct ProjectReviewView {
     pub token_limit: u32,
     pub steps: Vec<ProjectReviewStep>,
 }
+/// Redacted diagnostic facts. Confirmation is not permission to run the model.
+pub struct ProjectModelIssue {
+    pub id: String,
+    pub code: String,
+    pub cause: String,
+    pub status: Option<u16>,
+    pub checks: u8,
+    pub calls: u32,
+    pub role: bool,
+}
 pub struct ProjectGoalView {
+    pub model_issue: Option<ProjectModelIssue>,
     pub assessment: Option<ProjectReviewView>,
     pub remote: Option<GoalRemoteView>,
     pub revision: String,
@@ -316,6 +327,24 @@ pub async fn record_review_conflict(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (handle, scope, session, revision, confirmation, resolution);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
+pub async fn acknowledge_project_issue(
+    handle: String,
+    scope: HostWorkspaceRef,
+    session: String,
+    revision: String,
+    issue: String,
+) -> Result<ProjectGoalView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::goals::acknowledge(handle, scope, session, revision, issue).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, session, revision, issue);
         Err(crate::host::failure("DESK_UNAVAILABLE"))
     }
 }

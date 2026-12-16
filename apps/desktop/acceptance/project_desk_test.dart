@@ -48,12 +48,23 @@ void main() {
     requestId: id,
     selectedDirectory: root,
   );
-  Future<String> start(int index, {bool model = true}) async {
+  Future<String> start(
+    int index, {
+    bool model = true,
+    bool corrupt = false,
+  }) async {
+    final invalid = File('$base/bad.gguf');
+    if (corrupt) {
+      invalid.writeAsStringSync('GGUF-invalid-fixture');
+    }
     final process = await Process.start(
       '$base/tool/Orange-Project.command',
       [],
       workingDirectory: base,
-      environment: {'HOME': '$base/home'},
+      environment: {
+        'HOME': '$base/home',
+        if (corrupt) 'ORANGE_CODER_GGUF': invalid.path,
+      },
     );
     children.add(process);
     final key = Completer<String>();
@@ -671,6 +682,197 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 2)),
   );
+  test('preflight failure and recovery keep the goal budget and require new consent', () async {
+    root = '$base/tool/compile/dart';
+    w = await grant(root, 'recovery-source');
+    final ed = await edit('recovery-edit');
+    final before = snapshot();
+    var d = await pair(await start(9, corrupt: true));
+    Future<ProjectGoalView> load() async => (await manage(d, 'load'))!;
+    Future<ProjectGoalView> dismiss(ProjectGoalView g, String issue) =>
+        acknowledgeProjectIssue(
+          handle: handle,
+          scope: scope(w),
+          session: d.id,
+          revision: g.revision,
+          issue: issue,
+        );
+    final initial = await call(d, 'check');
+    final g = (await manage(
+      d,
+      'create',
+      checked: initial.fingerprint,
+      limit: 12,
+    ))!;
+    await denied(
+      call(d, 'generate', revision: g.revision),
+      'DESK_MODEL_ARTIFACT',
+    );
+    final stopped = await load();
+    expect(stopped.stage, 'model_failed');
+    expect(stopped.pending, isNull);
+    expect(stopped.used, 0);
+    expect(stopped.modelIssue!.calls, 0);
+    expect(stopped.modelIssue!.code, 'DESK_MODEL_ARTIFACT');
+    expect(stopped.modelIssue!.checks, 0);
+    expect(stopped.modelIssue!.role, isFalse);
+    expect(snapshot(), before);
+    await denied(call(d, 'generate', revision: stopped.revision));
+    await close(d);
+    d = await pair(await start(9));
+    final fresh = await load();
+    expect(fresh.modelIssue, stopped.modelIssue);
+    await denied(dismiss(fresh, 'stale'));
+    final ready = await dismiss(fresh, fresh.modelIssue!.id);
+    expect(ready.modelIssue, isNull);
+    expect(ready.used, 0);
+    expect(ready.stage, 'ready');
+    await denied(dismiss(fresh, fresh.modelIssue!.id));
+    expect(snapshot(), before);
+    final draft = await call(d, 'generate', revision: ready.revision);
+    expect(draft.phase, 'proposed');
+    final approval = await load();
+    final applied = await call(
+      d,
+      'apply',
+      revision: approval.revision,
+      hash: draft.fingerprint,
+      token: ed.sessionToken,
+    );
+    expect(applied.phase, 'applied');
+    await call(d, 'verify', revision: (await load()).revision);
+    final changed = snapshot();
+    await close(d);
+    d = await pair(await start(9, corrupt: true));
+    final report = await call(d, 'review', revision: (await load()).revision);
+    var plan = (await manage(
+      d,
+      'role_draft',
+      rev: (await load()).revision,
+      checked: report.fingerprint,
+    ))!;
+    plan = (await manage(
+      d,
+      'role_approve',
+      rev: plan.revision,
+      checked: plan.assessment!.confirmation,
+    ))!;
+    Future<ProjectGoalView> run(ProjectGoalView p) => advanceProjectReview(
+      handle: handle,
+      scope: scope(w),
+      session: d.id,
+      revision: p.revision,
+      confirmation: p.assessment!.confirmation,
+    );
+    await denied(run(plan), 'DESK_MODEL_ARTIFACT');
+    final paused = await load();
+    expect(paused.modelIssue!.role, isTrue);
+    expect(paused.modelIssue!.calls, 0);
+    expect(paused.used, plan.used);
+    expect(paused.assessment!.spent, 0);
+    expect(paused.assessment!.steps.first.attempts, 0);
+    await denied(run(paused));
+    expect(snapshot(), changed);
+    await close(d);
+    d = await pair(await start(9));
+    final loaded = await load();
+    final next = await dismiss(loaded, loaded.modelIssue!.id);
+    final review = await call(d, 'review', revision: next.revision);
+    final accepted = await run(await load());
+    expect(accepted.used, plan.used + 1);
+    expect(accepted.assessment!.steps.first.state, 'passed');
+    expect(snapshot(), changed);
+    final undo = await call(
+      d,
+      'rollback',
+      revision: accepted.revision,
+      token: ed.sessionToken,
+      hash: review.fingerprint,
+    );
+    expect(undo.phase, 'reverted');
+    expect(snapshot(), before);
+    await manage(d, 'delete', rev: (await load()).revision);
+    await close(d);
+    debugPrint(
+      'MODEL_RECOVERY corruptDenied=true preflightCalls=0 restored=true roleReservationReleased=true noReplay=true rollback=true',
+    );
+  }, timeout: const Timeout(Duration(minutes: 5)));
+  testWidgets('model incident survives re-pair without replaying the task', (
+    t,
+  ) async {
+    root = '$base/tool/compile/dart';
+    w = (await t.runAsync(() => grant(root, 'incident-view')))!;
+    final original = snapshot();
+    final secret = (await t.runAsync(() async {
+      final broken = await pair(await start(9, corrupt: true));
+      final checked = await call(broken, 'check');
+      final g = (await manage(broken, 'create', checked: checked.fingerprint))!;
+      await denied(
+        call(broken, 'generate', revision: g.revision),
+        'DESK_MODEL_ARTIFACT',
+      );
+      await close(broken);
+      return start(9);
+    }))!;
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(540, 880);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+    Finder by(String key) => find.byKey(ValueKey(key));
+    Future<void> wait(Finder f) async {
+      final end = DateTime.now().add(const Duration(seconds: 15));
+      while (f.evaluate().isEmpty) {
+        if (DateTime.now().isAfter(end)) {
+          fail('missing $f');
+        }
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await t.pump(const Duration(milliseconds: 80));
+      }
+    }
+
+    Future<void> tap(String key) async {
+      await wait(by(key));
+      await t.ensureVisible(by(key));
+      await t.pumpAndSettle();
+      await t.tap(by(key));
+      await t.pump();
+    }
+
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ProjectReportPanel(
+              gateway: ChatGateway(handle),
+              workspaces: [w],
+              initialWorkspace: w,
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.enterText(by('desk-key'), secret);
+    await tap('desk-pair');
+    await wait(by('goal-model-issue'));
+    expect(by('plan-generate'), findsNothing);
+    expect(find.textContaining('本次已用或保留 0 次额度'), findsOneWidget);
+    expect(find.textContaining('未通过校验'), findsOneWidget);
+    expect(find.textContaining('bad.gguf'), findsNothing);
+    await tap('plan-issue_ack');
+    await wait(by('plan-generate'));
+    expect(by('goal-model-issue'), findsNothing);
+    expect(find.textContaining('模型调用 0 / 6'), findsOneWidget);
+    await tap('plan-remove');
+    await tap('plan-delete');
+    await wait(by('desk-code'));
+    await t.pumpWidget(const SizedBox());
+    expect(snapshot(), original);
+    debugPrint(
+      'MODEL_ISSUE_UI restored=true explicitAck=true spent=0 pathsHidden=true unchanged=true',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
   if (env['OA_GOAL_PHASE'] case final phase?) {
     test('Project goal across process boundaries', () async {
       root = '$base/tool/create/rust';

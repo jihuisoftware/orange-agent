@@ -262,7 +262,7 @@ fn request(q: &ProjectDeskRequest, coder: bool) -> Result<Request> {
     })
 }
 type Completion = Result<(Report, Option<String>)>;
-fn exchange(w: &mut Wire, req: &Envelope, permit: &Access) -> Result<Completion> {
+fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Completion> {
     if !permit.valid() {
         return Err(lost());
     }
@@ -287,6 +287,17 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &Access) -> Result<Completion>
                     .transpose()?
                     .unwrap_or(true);
                 w.send(&accepted).map_err(|_| lost())?;
+            }
+            Reply::ModelFailure(fault) => {
+                if !fault.valid()
+                    || !matches!(req.request, Request::Code { .. } | Request::Create { .. })
+                {
+                    return Err(invalid());
+                }
+                if let Some(t) = &mut permit.ticket {
+                    t.model_failure(fault)?;
+                }
+                return Ok(Err(failure(fault.code())));
             }
             Reply::Done(r, suite) => return Ok(Ok((r, suite))),
             Reply::Error(code) => {
@@ -325,7 +336,7 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
     let scope = q.scope.clone();
     let id = q.session.clone();
     let h = handle.clone();
-    let (mut wire, req, permit) = crate::actor::call(handle.clone(), move |registry, rt| {
+    let (mut wire, req, mut permit) = crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&h)?;
         let read = grant(host, &q.scope)?;
         let s = session(host, &q.session, &q.scope)?;
@@ -375,7 +386,7 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
     })
     .await?;
     let (wire, result, mut permit) = worker(move || {
-        let result = exchange(&mut wire, &req, &permit);
+        let result = exchange(&mut wire, &req, &mut permit);
         (wire, result, permit)
     })
     .await?;
@@ -391,7 +402,9 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
         let (report, suite) = match result? {
             Ok(value) => value,
             Err(e) => {
-                if let Some(t) = &mut permit.ticket {
+                if let Some(t) = &mut permit.ticket
+                    && !e.code.starts_with("DESK_MODEL_")
+                {
                     t.fail(&e.code)?
                 }
                 return Err(e);

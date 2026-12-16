@@ -248,7 +248,7 @@ pub(super) fn control(
     action: &str,
     checked: &str,
 ) -> Result<()> {
-    if g.stage != "verified" || g.paused || g.pending.is_some() {
+    if g.stage != "verified" || g.paused || g.pending.is_some() || g.model_issue.is_some() {
         return Err(changed());
     }
     let seal = evidence(conn, g, r)?;
@@ -389,7 +389,13 @@ fn context(g: &Goal, r: &Report, index: usize) -> Result<String> {
     Ok(facts)
 }
 
+enum Answer {
+    Complete(String, Option<u32>),
+    Failed(ModelFault, bool),
+}
+
 struct Claim {
+    previous: Goal,
     conn: Connection,
     goal: Goal,
     work: dag::Work,
@@ -410,7 +416,7 @@ impl Claim {
                 .is_ok()
             && remote::accept(&self.conn, &self.goal).is_ok()
     }
-    fn exchange(&self, wire: &mut Wire) -> Result<(String, Option<u32>)> {
+    fn exchange(&self, wire: &mut Wire) -> Result<Answer> {
         if !self.live() {
             return Err(lost());
         }
@@ -429,6 +435,13 @@ impl Claim {
                     authorized = true;
                     wire.send(&true).map_err(|_| lost())?;
                 }
+                Reply::ModelFailure(fault)
+                    if fault.valid()
+                        && (fault.before_submission() != authorized
+                            || fault.phase == project_wire::Phase::Cleanup) =>
+                {
+                    return Ok(Answer::Failed(fault, authorized));
+                }
                 Reply::Assessment {
                     request,
                     slot,
@@ -443,7 +456,7 @@ impl Claim {
                     && output.len() <= 1024
                     && output.lines().all(safe_text) =>
                 {
-                    return Ok((output, usage));
+                    return Ok(Answer::Complete(output, usage));
                 }
                 _ => return Err(lost()),
             }
@@ -496,6 +509,31 @@ fn reserve(
     Ok((work, slot, envelope))
 }
 
+// An interrupted transport retains the claim. Only an authenticated
+// pre-submission rejection without a model grant can release it.
+fn record_failure(
+    conn: &mut Connection,
+    mut goal: Goal,
+    mut prior: Goal,
+    fault: ModelFault,
+    authorized: bool,
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(storage)?;
+    let release = !authorized && fault.before_submission();
+    if release {
+        if prior.id!=goal.id||prior.used+1!=goal.used||prior.workspace!=goal.workspace ||
+            tx.execute("UPDATE project_goals SET used=used-1 WHERE workspace=?1 AND revision=?2 AND used=?3",
+               params![goal.workspace,goal.revision,goal.used]).map_err(storage)?!=1{return Err(changed())}
+        prior.revision = goal.revision;
+        goal = prior;
+    }
+    goal.model_issue = Some(Incident::new(fault, u32::from(!release), true));
+    goal.save(&tx, false)?;
+    tx.commit().map_err(storage)
+}
+
 pub(crate) async fn advance(
     handle: String,
     scope: HostWorkspaceRef,
@@ -525,10 +563,15 @@ pub(crate) async fn advance(
             .ok_or_else(changed)?;
         let r = desk.review.as_ref().ok_or_else(stale)?;
         rt.block_on(project_report::validate_tree(&access, r))?;
+        if goal.model_issue.is_some() {
+            return Err(required());
+        }
+        let previous = goal.clone();
         let (work, slot, envelope) = reserve(&mut conn, &mut goal, &confirmation, r)?;
         Ok((
             desk.wire.take().ok_or_else(lost)?,
             Claim {
+                previous,
                 conn,
                 goal,
                 work,
@@ -556,7 +599,8 @@ pub(crate) async fn advance(
         let r = desk.review.as_ref().ok_or_else(stale)?;
         rt.block_on(project_report::validate_tree(&access, r))?;
         let Claim {
-            conn,
+            mut conn,
+            previous,
             mut goal,
             work,
             ..
@@ -567,9 +611,16 @@ pub(crate) async fn advance(
             .as_mut()
             .filter(|p| p.evidence == seal)
             .ok_or_else(stale)?;
-        let (text, usage) = answer?;
-        dag::finish(&mut p.mission, &work, &text, usage, runs::now()?)?;
-        goal.save(&conn, false)?;
+        match answer? {
+            Answer::Complete(text, usage) => {
+                dag::finish(&mut p.mission, &work, &text, usage, runs::now()?)?;
+                goal.save(&conn, false)?;
+            }
+            Answer::Failed(fault, authorized) => {
+                record_failure(&mut conn, goal, previous, fault, authorized)?;
+                return Err(failure(fault.code()));
+            }
+        }
         goal.view(&conn, Some(r))
     })
     .await
@@ -602,6 +653,7 @@ mod tests {
             published: Some(digest("files")),
             remote_id: None,
             assessment: None,
+            model_issue: None,
         }
     }
     #[test]

@@ -362,6 +362,21 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       }
       if (live(ticket)) monitor(ticket, r.fingerprint);
     } catch (e) {
+      if (live(ticket) &&
+          e is BridgeError &&
+          e.code.startsWith('DESK_MODEL_')) {
+        try {
+          final value = await command('load');
+          if (!live(ticket)) return;
+          if (value?.modelIssue != null) {
+            setState(() => plan = value);
+            monitor(ticket, r.fingerprint);
+            return;
+          }
+        } catch (_) {
+          if (!live(ticket)) return;
+        }
+      }
       if (live(ticket)) {
         setState(() {
           release(widget.handle);
@@ -410,7 +425,15 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       reviewed.clear();
     });
     try {
-      final saved = action == 'role_flag' || action == 'role_resolve'
+      final saved = action == 'issue_ack'
+          ? await acknowledgeProjectIssue(
+              handle: widget.handle,
+              scope: scope,
+              session: session!.id,
+              revision: plan!.revision,
+              issue: plan!.modelIssue!.id,
+            )
+          : action == 'role_flag' || action == 'role_resolve'
           ? await recordReviewConflict(
               handle: widget.handle,
               scope: scope,
@@ -423,7 +446,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       if (!live(ticket)) return;
       setState(() {
         plan = saved;
-        if (action != 'accept' && !action.startsWith('role_')) result = null;
+        if (action != 'accept' &&
+            action != 'issue_ack' &&
+            !action.startsWith('role_')) {
+          result = null;
+        }
         if (action == 'delete' || action == 'create') {
           goal.clear();
           declarations.clear();
@@ -558,22 +585,24 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         if (reason == 'DESK_DISCONNECTED' || reason.startsWith('WORKSPACE_')) {
           release(widget.handle);
         }
-        note = switch (reason) {
-          'PROJECT_GOAL_BUDGET' => '模型调用已达上限，未写入项目。',
-          'PROJECT_GOAL_PENDING' => '上次操作尚未确认，请先核对记录。',
-          'PROJECT_GOAL_CHANGED' => '目标或测试清单已变化，请核对项目记录。',
-          'DESK_GREEN' => '当前测试均通过。请先补充能验证新需求的失败测试。',
-          'DESK_EMPTY' => '当前目录没有待处理的提案或已写入记录。',
-          'DESK_NEED_EDIT' || 'DESK_NEED_CREATE' => '请在工作区重新授权对应的文件操作。',
-          'DESK_BUSY' => '此项目有任务运行中，请稍后核对记录。',
-          'DESK_INVALID' => '输入或审批已失效，请核对需求和最新提案。',
-          'DESK_RECOVERY' => '请先在项目工具中选择操作 3，处理上次写入记录。',
-          'PROJECT_CHANGED' => '项目或记录已变化，已停止。请重新核对。',
-          _ =>
-            write
-                ? '写入结果未确认。请先查看本机记录或工具操作 3，切勿重复提交。'
-                : '未能确认任务结果。请检查项目工具和目录权限，必要时重新配对。',
-        };
+        note = reason.startsWith('DESK_MODEL_')
+            ? (plan?.modelIssue == null ? _modelMessage(reason) : null)
+            : switch (reason) {
+                'PROJECT_GOAL_BUDGET' => '模型调用已达上限，未写入项目。',
+                'PROJECT_GOAL_PENDING' => '上次操作尚未确认，请先核对记录。',
+                'PROJECT_GOAL_CHANGED' => '目标或测试清单已变化，请核对项目记录。',
+                'DESK_GREEN' => '当前测试均通过。请先补充能验证新需求的失败测试。',
+                'DESK_EMPTY' => '当前目录没有待处理的提案或已写入记录。',
+                'DESK_NEED_EDIT' || 'DESK_NEED_CREATE' => '请在工作区重新授权对应的文件操作。',
+                'DESK_BUSY' => '此项目有任务运行中，请稍后核对记录。',
+                'DESK_INVALID' => '输入或审批已失效，请核对需求和最新提案。',
+                'DESK_RECOVERY' => '请先在项目工具中选择操作 3，处理上次写入记录。',
+                'PROJECT_CHANGED' => '项目或记录已变化，已停止。请重新核对。',
+                _ =>
+                  write
+                      ? '写入结果未确认。请先查看本机记录或工具操作 3，切勿重复提交。'
+                      : '未能确认任务结果。请检查项目工具和目录权限，必要时重新配对。',
+              };
       });
     } finally {
       if (live(ticket)) setState(() => busy = null);

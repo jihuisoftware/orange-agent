@@ -169,6 +169,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectGoalView dco_decode_box_autoadd_project_goal_view(dynamic raw);
 
   @protected
+  ProjectModelIssue dco_decode_box_autoadd_project_model_issue(dynamic raw);
+
+  @protected
   ProjectReviewView dco_decode_box_autoadd_project_review_view(dynamic raw);
 
   @protected
@@ -814,6 +817,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectGoalView? dco_decode_opt_box_autoadd_project_goal_view(dynamic raw);
 
   @protected
+  ProjectModelIssue? dco_decode_opt_box_autoadd_project_model_issue(
+    dynamic raw,
+  );
+
+  @protected
   ProjectReviewView? dco_decode_opt_box_autoadd_project_review_view(
     dynamic raw,
   );
@@ -936,6 +944,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectGoalView dco_decode_project_goal_view(dynamic raw);
+
+  @protected
+  ProjectModelIssue dco_decode_project_model_issue(dynamic raw);
 
   @protected
   ProjectReportView dco_decode_project_report_view(dynamic raw);
@@ -1350,6 +1361,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectGoalView sse_decode_box_autoadd_project_goal_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectModelIssue sse_decode_box_autoadd_project_model_issue(
     SseDeserializer deserializer,
   );
 
@@ -2177,6 +2193,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectModelIssue? sse_decode_opt_box_autoadd_project_model_issue(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectReviewView? sse_decode_opt_box_autoadd_project_review_view(
     SseDeserializer deserializer,
   );
@@ -2319,6 +2340,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectGoalView sse_decode_project_goal_view(SseDeserializer deserializer);
+
+  @protected
+  ProjectModelIssue sse_decode_project_model_issue(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ProjectReportView sse_decode_project_report_view(
@@ -2838,6 +2864,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_project_goal_view(
     ProjectGoalView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_model_issue(
+    ProjectModelIssue self,
     SseSerializer serializer,
   );
 
@@ -3937,6 +3969,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_project_model_issue(
+    ProjectModelIssue? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_project_review_view(
     ProjectReviewView? self,
     SseSerializer serializer,
@@ -4110,6 +4148,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_goal_view(
     ProjectGoalView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_model_issue(
+    ProjectModelIssue self,
     SseSerializer serializer,
   );
 
