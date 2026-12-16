@@ -28,6 +28,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   int budget = 6;
   bool deleting = false;
   bool remoteOpen = false;
+  bool autoRoles = false, pauseAfterRole = false;
   ModalRoute<node.OwnedDevice>? devicePicker;
   ProjectReportView? result;
   String? note, busy;
@@ -116,6 +117,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     final prev = session;
     session = null;
     remoteOpen = false;
+    autoRoles = pauseAfterRole = false;
     plan = null;
     deleting = false;
     budget = 6;
@@ -175,7 +177,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       objective: action == 'create' ? goal.text.trim() : '',
       declarations: action == 'create' ? declarations.text.trim() : '',
       budget: action == 'create' ? budget : 0,
-      checked: result?.fingerprint ?? '',
+      checked:
+          action.startsWith('role_') &&
+              !const {'role_draft', 'role_reset'}.contains(action)
+          ? (plan?.assessment?.confirmation ?? '')
+          : (result?.fingerprint ?? ''),
     ),
   );
 
@@ -309,8 +315,86 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> control(String action) async {
+  Future<void> roles(bool continuous) async {
+    final r = result;
+    if (r == null || r.phase != 'applied') return;
+    final ticket = ++epoch;
+    timer?.cancel();
+    expiry?.cancel();
+    autoRoles = continuous;
+    pauseAfterRole = false;
+    reviewed.clear();
+    try {
+      for (var i = 0; i < 3; i++) {
+        final g = plan!, a = g.assessment!;
+        if (!live(ticket) || a.state != 'active' || g.paused) break;
+        final next = a.steps
+            .where((v) => v.state == 'ready' || v.state == 'repair')
+            .firstOrNull;
+        if (next == null) break;
+        setState(() {
+          busy = '只读审阅 · ${roleTitle(next.slot)}';
+          note = null;
+        });
+        final current = await advanceProjectReview(
+          handle: widget.handle,
+          session: session!.id,
+          scope: scope,
+          revision: g.revision,
+          confirmation: a.confirmation,
+        );
+        if (!live(ticket)) return;
+        plan = current;
+        final board = current.assessment!;
+        if (pauseAfterRole && board.state == 'active') {
+          final paused = await command('pause');
+          if (!live(ticket)) return;
+          plan = paused;
+          result = null;
+          watchPlan(ticket);
+          return;
+        }
+        if (!continuous ||
+            board.state != 'active' ||
+            board.steps.any((s) => s.state == 'failed')) {
+          break;
+        }
+      }
+      if (live(ticket)) monitor(ticket, r.fingerprint);
+    } catch (e) {
+      if (live(ticket)) {
+        setState(() {
+          release(widget.handle);
+          note = e is BridgeError && e.code == 'PROJECT_GOAL_BUDGET'
+              ? '调用额度不足。未自动追加。'
+              : '执行状态未确认。重新配对后核对目标，未自动重试。';
+        });
+      }
+    } finally {
+      if (live(ticket)) {
+        setState(() {
+          busy = null;
+          autoRoles = pauseAfterRole = false;
+        });
+      }
+    }
+  }
+
+  Future<void> control(String action, {String? resolution}) async {
     if (busy != null || session == null || confirming) return;
+    if (action == 'role_draft' && result?.phase != 'applied') {
+      await run('review');
+      if (!mounted ||
+          session == null ||
+          result?.phase != 'applied' ||
+          busy != null) {
+        return;
+      }
+    }
+    if (action == 'role_step' || action == 'role_run') {
+      await roles(action == 'role_run');
+      return;
+    }
     if (action == 'create' &&
         (goal.text.trim().isEmpty ||
             utf8.encode(goal.text.trim()).length > 800)) {
@@ -326,11 +410,20 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       reviewed.clear();
     });
     try {
-      final saved = await command(action);
+      final saved = action == 'role_flag' || action == 'role_resolve'
+          ? await recordReviewConflict(
+              handle: widget.handle,
+              scope: scope,
+              session: session!.id,
+              revision: plan!.revision,
+              confirmation: plan!.assessment!.confirmation,
+              resolution: resolution,
+            )
+          : await command(action);
       if (!live(ticket)) return;
       setState(() {
         plan = saved;
-        if (action != 'accept') result = null;
+        if (action != 'accept' && !action.startsWith('role_')) result = null;
         if (action == 'delete' || action == 'create') {
           goal.clear();
           declarations.clear();
@@ -387,7 +480,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           if (fresh == null || fresh.revision != plan?.revision) {
             throw StateError('goal changed');
           }
-          if (fresh.remote != plan?.remote) setState(() => plan = fresh);
+          if (fresh.remote != plan?.remote ||
+              fresh.assessment?.state != plan?.assessment?.state) {
+            setState(() => plan = fresh);
+          }
         }
         if (live(ticket)) monitor(ticket, hash);
       } catch (_) {
@@ -686,6 +782,14 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         if (busy != null) ...[
           if (!remoteOpen) const LinearProgressIndicator(),
           Text(busy!),
+          if (autoRoles)
+            TextButton(
+              key: const ValueKey('roles-pause-after'),
+              onPressed: pauseAfterRole
+                  ? null
+                  : () => setState(() => pauseAfterRole = true),
+              child: Text(pauseAfterRole ? '将于当前步骤结束后暂停' : '当前步骤结束后暂停'),
+            ),
           TextButton(
             onPressed: () => setState(() {
               release(widget.handle);

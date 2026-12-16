@@ -7,6 +7,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/src/rust/api/collaboration.dart'
+    show listMissions;
 import 'package:orange_desktop/project_report_panel.dart';
 import 'package:orange_desktop/src/rust/api/checks.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
@@ -290,6 +292,53 @@ void main() {
         if (planned) {
           await wait(by('plan-accept'));
           expect(find.text('独立复测通过 3 项，测试清单一致。'), findsOneWidget);
+          await click(by('roles-options'));
+          await t.pumpAndSettle();
+          await click(by('roles-draft'));
+          await wait(by('roles-approve'));
+          expect(by('plan-accept'), findsNothing);
+          expect(by('roles-run'), findsNothing);
+          await click(by('roles-approve'));
+          await wait(by('roles-run'));
+          await click(by('roles-run'));
+          final pause = by('roles-pause-after');
+          await t.ensureVisible(pause);
+          await t.pump();
+          await t.tap(pause);
+          await t.pump();
+          await wait(by('plan-resume'));
+          await click(by('plan-resume'));
+          await wait(by('plan-review'));
+          await click(by('plan-review'));
+          await wait(by('roles-run'));
+          expect(by('roles-text-checks'), findsOneWidget);
+          expect(by('roles-text-critique'), findsNothing);
+          await click(by('roles-run'));
+          await wait(by('roles-ack'));
+          expect(by('plan-accept'), findsNothing);
+          await click(by('roles-flag'));
+          await wait(by('roles-attention'));
+          expect(
+            t.widget<OutlinedButton>(by('roles-resolve')).onPressed,
+            isNull,
+          );
+          expect(t.widget<OutlinedButton>(by('roles-ack')).onPressed, isNull);
+          await t.enterText(by('roles-note'), '人工核对空白输入和大小写测试');
+          await t.pump();
+          await click(by('roles-resolve'));
+          await wait(by('roles-resolution'));
+          expect(by('plan-accept'), findsNothing);
+          for (final key in ['checks', 'critique', 'handoff']) {
+            expect(by('roles-text-$key'), findsOneWidget);
+            expect(t.widget<OutlinedButton>(by('roles-ack')).onPressed, isNull);
+            await click(by('roles-seen-$key'));
+          }
+          await click(by('roles-ack'));
+          await wait(by('plan-accept'));
+          expect(find.text('多角色审阅 · 意见已核对'), findsOneWidget);
+          debugPrint(
+            'ROLE_UI conflictResolved=true explicitPlan=true stopBetweenSteps=true merged=2 verifiedSeparately=true',
+          );
           await click(by('plan-accept'));
           await wait(find.text('项目目标 · 目标已验收'));
           await click(by('plan-review'));
@@ -641,7 +690,7 @@ void main() {
             'create',
             task: task,
             checked: report.fingerprint,
-            limit: 6,
+            limit: env['OA_REVIEW_SETUP'] == '1' ? 12 : 6,
             decl: 'src/labels.rs | pub fn normalize(s: &str) -> String;',
           ))!;
           final draft = await call(
@@ -798,6 +847,243 @@ void main() {
         );
       } finally {
         await close(desk);
+      }
+    }, timeout: const Timeout(Duration(minutes: 4)));
+  }
+  if (env['OA_ROLE_PHASE'] case final phase?) {
+    test('Goal role checks with independent clients', () async {
+      root = '$base/tool/create/rust';
+      w = await grant(root, 'role-$phase');
+      final d = await pair(await start(7));
+      Future<ProjectGoalView> load() async => (await manage(d, 'load'))!;
+      Future<ProjectGoalView> control(
+        ProjectGoalView p,
+        String op, {
+        String? proof,
+      }) async => (await manage(
+        d,
+        op,
+        rev: p.revision,
+        checked: proof ?? p.assessment?.confirmation ?? '',
+      ))!;
+      Future<ProjectGoalView> step(ProjectGoalView p) => advanceProjectReview(
+        handle: handle,
+        scope: scope(w),
+        session: d.id,
+        revision: p.revision,
+        confirmation: p.assessment!.confirmation,
+      );
+      final state = File('$base/test-state.json');
+      final saved = jsonDecode(state.readAsStringSync());
+      final before = snapshot();
+      try {
+        var g = await load();
+        final used = saved['used'] as int;
+        final original = saved['before'];
+        final path = File('$root/tests/behavior.rs');
+        final tests = path.readAsBytesSync();
+        if (phase == 'start') {
+          expect(g.stage, 'verify');
+          expect(g.used, used);
+          await call(d, 'verify', revision: g.revision);
+          g = await load();
+        } else {
+          expect(g.assessment!.state, 'locked');
+          expect(g.assessment!.steps.every((r) => r.output == null), isTrue);
+          expect(g.assessment!.confirmation, isEmpty);
+          if (g.paused) {
+            g = await control(g, 'resume');
+          }
+        }
+        final review = await call(d, 'review', revision: g.revision);
+        g = await load();
+        if (phase == 'start') {
+          await denied(control(g, 'role_draft', proof: '00'));
+          g = await control(g, 'role_draft', proof: review.fingerprint);
+          expect(g.assessment!.state, 'draft');
+          expect(g.assessment!.steps.last.inputs, ['checks', 'critique']);
+          await denied(step(g));
+          await denied(control(g, 'role_approve', proof: 'bad'));
+          await denied(control(g, 'accept'), 'PROJECT_REVIEW_REQUIRED');
+          final active = await control(g, 'role_approve');
+          path.writeAsBytesSync([...tests, 10]);
+          try {
+            await denied(step(active), 'PROJECT_CHANGED');
+          } finally {
+            path.writeAsBytesSync(tests);
+          }
+          expect((await load()).used, used);
+          final results = await Future.wait<Object>([
+            for (int i = 0; i < 2; i++)
+              step(active).then<Object>((v) => v).catchError((Object e) => e),
+          ]);
+          expect(
+            results.whereType<BridgeError>(),
+            hasLength(1),
+            reason: results
+                .whereType<BridgeError>()
+                .map((e) => e.code)
+                .join(','),
+          );
+          g = results.whereType<ProjectGoalView>().single;
+          expect(g.used, used + 1);
+          expect(g.assessment!.steps.map((s) => s.state), [
+            'passed',
+            'ready',
+            'waiting',
+          ]);
+          expect(g.assessment!.steps.first.output, isNotEmpty);
+          await denied(step(active));
+          final paused = await control(g, 'pause');
+          await denied(step(paused));
+          expect(paused.paused, isTrue);
+          expect(await listMissions(handle: handle), isEmpty);
+          saved['seal'] = g.assessment!.evidence;
+          saved['first'] = g.assessment!.steps.first.output;
+          state.writeAsStringSync(jsonEncode(saved));
+          debugPrint(
+            'ROLE_START distinctClaims=1 staleDenied=true driftDenied=true paused=true private=true',
+          );
+        } else if (phase == 'interrupt' || phase == 'revoke') {
+          expect(g.assessment!.evidence, saved['seal']);
+          expect(g.assessment!.steps.first.output, saved['first']);
+          expect(g.used, used + 1);
+          final pending = denied(step(g));
+          final end = DateTime.now().add(const Duration(seconds: 5));
+          while ((await load()).used == used + 1) {
+            if (DateTime.now().isAfter(end)) {
+              fail('missing persistent role claim');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          if (phase == 'revoke') {
+            await revokeWorkspace(
+              handle: handle,
+              workspaceId: w.workspaceId,
+              expectedVersion: w.permissionVersion,
+            );
+          } else {
+            await close(d);
+          }
+          await pending.timeout(const Duration(seconds: 15));
+          await children.last.exitCode.timeout(const Duration(seconds: 18));
+          if (phase == 'revoke') {
+            await denied(load());
+            w = await grant(root, 'after-roles-revoked');
+            final next = await pair(await start(7, model: false));
+            try {
+              expect(await manage(next, 'load'), isNull);
+              await denied(call(next, 'review'));
+              expect(await listMissions(handle: handle), isEmpty);
+              expect(snapshot(), before);
+            } finally {
+              await close(next);
+            }
+            debugPrint(
+              'ROLE_REVOKED inFlight=true lateDenied=true regrantHidden=true sourceUnchanged=true',
+            );
+          } else {
+            debugPrint('ROLE_INTERRUPT afterClaim=true disconnected=true');
+          }
+        } else if (phase == 'finish') {
+          expect(g.assessment!.evidence, saved['seal']);
+          expect(g.used, used + 2);
+          expect(g.assessment!.state, 'uncertain');
+          expect(g.assessment!.steps.last.state, 'blocked');
+          await denied(step(g));
+          await denied(control(g, 'accept'));
+          await denied(control(g, 'role_retry', proof: 'invalid'));
+          expect((await load()).used, used + 2);
+          g = await control(g, 'role_retry');
+          g = await step(g);
+          expect(g.assessment!.steps.map((s) => s.state), [
+            'passed',
+            'passed',
+            'ready',
+          ]);
+          expect(g.assessment!.steps[1].attempts, 2);
+          g = await step(g);
+          final a = g.assessment!;
+          expect(a.steps.map((s) => s.slot), ['checks', 'critique', 'handoff']);
+          expect(a.state, 'review');
+          expect(
+            a.steps.every((s) => s.output?.trim().isNotEmpty == true),
+            isTrue,
+          );
+          expect(a.steps.last.output, contains('Check'));
+          expect(a.spent, greaterThanOrEqualTo(256));
+          expect(g.used, used + 4);
+          expect(g.used, lessThanOrEqualTo(g.budget));
+          await denied(control(g, 'accept'), 'PROJECT_REVIEW_REQUIRED');
+          await denied(control(g, 'role_ack', proof: 'invalid'));
+          path.writeAsBytesSync([...tests, 10]);
+          try {
+            await denied(load(), 'PROJECT_CHANGED');
+            await denied(control(g, 'role_ack'), 'PROJECT_CHANGED');
+          } finally {
+            path.writeAsBytesSync(tests);
+          }
+          Future<ProjectGoalView> dispute(ProjectGoalView x, [String? note]) =>
+              recordReviewConflict(
+                handle: handle,
+                scope: scope(w),
+                session: d.id,
+                revision: x.revision,
+                confirmation: x.assessment!.confirmation,
+                resolution: note,
+              );
+          await denied(dispute(g, 'unrequested'));
+          final flagged = await dispute(g);
+          expect(flagged.assessment!.attention, isTrue);
+          await denied(control(flagged, 'role_ack'), 'PROJECT_REVIEW_DISPUTED');
+          await denied(dispute(flagged, ' '));
+          await denied(dispute(g, 'stale'));
+          g = await dispute(flagged, 'Checked empty input and Unicode.');
+          expect(g.assessment!.attention, isFalse);
+          expect(
+            (await load()).assessment!.resolution,
+            'Checked empty input and Unicode.',
+          );
+          expect(g.used, used + 4);
+          await denied(control(g, 'role_ack', proof: a.confirmation));
+          g = await control(g, 'role_ack');
+          expect(g.stage, 'verified');
+          expect(g.assessment!.state, 'accepted');
+          g = await control(g, 'accept');
+          expect(g.stage, 'accepted');
+          expect(await listMissions(handle: handle), isEmpty);
+          expect(snapshot(), before);
+          final ed = await edit('review-edit');
+          final add = await authorizeCreationAccess(
+            handle: handle,
+            workspaceId: w.workspaceId,
+            requestId: 'review-add',
+            selectedDirectory: root,
+          );
+          await call(
+            d,
+            'rollback',
+            hash: review.fingerprint,
+            revision: g.revision,
+            token: ed.sessionToken,
+            add: add.sessionToken,
+          );
+          g = await load();
+          expect(g.assessment, isNull);
+          expect(snapshot(), original);
+          await manage(d, 'delete', rev: g.revision);
+          expect(await manage(d, 'load'), isNull);
+          debugPrint(
+            'ROLE_FINISH disputeBlocked=true replays=0 chargedAttempts=4 merged=true ackSeparate=true rollback=true deleted=true',
+          );
+        } else {
+          fail('unexpected phase');
+        }
+        if (phase != 'finish') {
+          expect(snapshot(), before);
+        }
+      } finally {
+        await close(d);
       }
     }, timeout: const Timeout(Duration(minutes: 4)));
   }

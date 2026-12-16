@@ -597,7 +597,9 @@
         "ProjectDeskRequest",
         "ProjectGoalCommand",
         "GoalRemoteView",
-        "ProjectGoalView"
+        "ProjectGoalView",
+        "ProjectReviewStep",
+        "ProjectReviewView"
       ],
       "functions": [
         "checkWorkspaceCases",
@@ -608,7 +610,9 @@
         "pairProjectDesk",
         "runProjectDesk",
         "closeProjectDesk",
-        "projectGoal"
+        "projectGoal",
+        "advanceProjectReview",
+        "recordReviewConflict"
       ]
     },
     "studio": {

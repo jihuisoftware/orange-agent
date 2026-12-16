@@ -302,7 +302,7 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &Access) -> Result<Completion>
                     _ => "DESK_TASK_FAILED",
                 })));
             }
-            Reply::Ready { .. } => return Err(invalid()),
+            Reply::Ready { .. } | Reply::Assessment { .. } => return Err(invalid()),
         }
     }
 }

@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LABEL: &[u8] = b"orange.project.desk/2";
+const LABEL: &[u8] = b"orange.project.desk/3";
 const MAX: usize = 512 * 1024;
 pub const LIFE: Duration = Duration::from_secs(1800);
 
@@ -33,17 +33,42 @@ pub struct Envelope {
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub enum Request {
+    Assess {
+        fingerprint: String,
+        request: String,
+        slot: String,
+        system: String,
+        prompt: String,
+    },
     Check,
-    Code { input: String },
-    Create { input: String },
+    Code {
+        input: String,
+    },
+    Create {
+        input: String,
+    },
     Review,
-    Apply { fingerprint: String },
-    Rollback { fingerprint: String },
+    Apply {
+        fingerprint: String,
+    },
+    Rollback {
+        fingerprint: String,
+    },
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Reply<T> {
-    Ready { language: String, coder: bool },
+    Ready {
+        language: String,
+        coder: bool,
+    },
+    Assessment {
+        request: String,
+        slot: String,
+        output: String,
+        usage: Option<u32>,
+        model: String,
+    },
     Guard,
     Model,
     Done(T, Option<String>),

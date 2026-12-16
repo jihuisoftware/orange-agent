@@ -1,6 +1,7 @@
 //! One active project goal per selected workspace. Store hashes, objective and
 //! counters only. Approval authority always comes from a fresh native review.
 use super::*;
+pub(crate) mod assessment;
 pub(crate) mod remote;
 use crate::api::checks::{ProjectGoalCommand as Command, ProjectGoalView as View};
 use project_wire::Binding;
@@ -59,6 +60,8 @@ struct Goal {
     published: Option<String>,
     #[serde(default)]
     remote_id: Option<String>,
+    #[serde(default)]
+    assessment: Option<assessment::Panel>,
 }
 fn key() -> String {
     Uuid::new_v4().to_string()
@@ -73,8 +76,9 @@ fn valid_digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 impl Goal {
-    fn view(self, conn: &Connection) -> Result<View> {
+    fn view(self, conn: &Connection, reviewed: Option<&Report>) -> Result<View> {
         Ok(View {
+            assessment: assessment::view(conn, &self, reviewed)?,
             remote: remote::status(conn, &self)?,
             revision: self.revision,
             objective: self.objective,
@@ -92,6 +96,9 @@ impl Goal {
         })
     }
     fn validate(&self) -> Result<()> {
+        if let Some(panel) = &self.assessment {
+            panel.validate(self)?;
+        }
         if !valid_id(&self.id)
             || !valid_id(&self.revision)
             || self.workspace.is_empty()
@@ -196,7 +203,14 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
         let s = session(host, &q.session, &q.scope)?;
         let current = read(&conn, &q.scope, &g)?;
         if q.action == "load" {
-            return current.map(|v| v.view(&conn)).transpose();
+            if current.as_ref().is_some_and(|v| v.assessment.is_some())
+                && let Some(r) = &s.review
+            {
+                rt.block_on(project_report::validate_tree(&g, r))?;
+            }
+            return current
+                .map(|v| v.view(&conn, s.review.as_ref()))
+                .transpose();
         }
         if s.wire.is_none() {
             return Err(failure("DESK_BUSY"));
@@ -239,6 +253,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
                 proposal: None,
                 published: None,
                 remote_id: None,
+                assessment: None,
             };
             if goal.suite.is_some() == r.compilation_blocked() {
                 return Err(changed());
@@ -246,12 +261,24 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
             resources::before_dispatch(&conn)?;
             goal.save(&conn, true)?;
             s.review = None;
-            return Ok(Some(goal.view(&conn)?));
+            return Ok(Some(goal.view(&conn, s.review.as_ref())?));
         }
         let mut goal = current
             .filter(|v| v.revision == q.revision)
             .ok_or_else(changed)?;
+        if goal.assessment.is_some()
+            && q.action != "delete"
+            && let Some(r) = &s.review
+        {
+            rt.block_on(project_report::validate_tree(&g, r))?;
+        }
         match q.action.as_str() {
+            "role_draft" | "role_approve" | "role_ack" | "role_retry" | "role_reset"
+            | "role_discard" => {
+                let r = s.review.as_ref().ok_or_else(changed)?;
+                rt.block_on(project_report::validate_tree(&g, r))?;
+                assessment::control(&conn, &mut goal, r, &q.action, &q.checked)?;
+            }
             "delete" => {
                 if conn
                     .execute(
@@ -277,12 +304,13 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
                 }
                 rt.block_on(project_report::validate_tree(&g, r))?;
                 remote::accept(&conn, &goal)?;
+                assessment::accept(&conn, &goal, r)?;
                 goal.stage = "accepted".into()
             }
             _ => return Err(changed()),
         }
         goal.save(&conn, false)?;
-        Ok(Some(goal.view(&conn)?))
+        Ok(Some(goal.view(&conn, s.review.as_ref())?))
     })
     .await
 }
@@ -439,7 +467,10 @@ impl Ticket {
                         g.stage = "verify".into()
                     }
                 }
-                ("rollback", "reverted") if current == g.original => g.stage = "reverted".into(),
+                ("rollback", "reverted") if current == g.original => {
+                    g.stage = "reverted".into();
+                    g.assessment = None;
+                }
                 _ => return Err(changed()),
             }
         }
@@ -475,6 +506,7 @@ mod tests {
             proposal: None,
             published: None,
             remote_id: None,
+            assessment: None,
         };
         goal.save(&conn, true)?;
         Ok(Ticket {

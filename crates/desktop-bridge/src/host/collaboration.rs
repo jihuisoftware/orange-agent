@@ -138,7 +138,7 @@ fn unmet(m: &Mission, i: usize, answer: &str) -> Option<&'static str> {
     }
 }
 
-fn validate(m: &Mission) -> Result<()> {
+pub(super) fn validate(m: &Mission) -> Result<()> {
     validate_plan(&m.plan)?;
     if m.progress.len() != m.plan.assignments.len()
         || digest(m)? != m.approval
@@ -255,7 +255,7 @@ fn refresh(m: &mut Mission) {
     }
 }
 
-fn draft(plan: MissionPlan, model_id: String, model_label: String) -> Result<Mission> {
+pub(super) fn draft(plan: MissionPlan, model_id: String, model_label: String) -> Result<Mission> {
     validate_plan(&plan)?;
     let mut m = Mission {
         id: key(),
@@ -413,7 +413,7 @@ pub(crate) async fn list(handle: String) -> Result<Vec<MissionSummary>> {
     })
     .await
 }
-fn authorize(m: &mut Mission, approval: &str, at: i64) -> Result<()> {
+pub(super) fn authorize(m: &mut Mission, approval: &str, at: i64) -> Result<()> {
     if m.state != "draft" || m.approval != approval {
         return Err(conflict());
     }
@@ -439,7 +439,7 @@ pub(crate) async fn approve(
     })
     .await
 }
-fn command(m: &mut Mission, action: &str, at: i64) -> Result<()> {
+pub(super) fn command(m: &mut Mission, action: &str, at: i64) -> Result<()> {
     match (m.state.as_str(), action) {
         ("active", "pause") => m.state = "paused".into(),
         ("paused", "resume") => m.state = if expired(m, at)? { "expired" } else { "active" }.into(),
@@ -489,7 +489,7 @@ fn room(m: &Mission, i: usize) -> bool {
         .sum();
     m.progress[i].attempts < 8 && m.spent + protected + m.plan.assignments[i].limit <= m.plan.budget
 }
-fn retry_step(m: &mut Mission, slot: &str, at: i64) -> Result<()> {
+pub(super) fn retry_step(m: &mut Mission, slot: &str, at: i64) -> Result<()> {
     if !matches!(
         m.state.as_str(),
         "failed" | "uncertain" | "active" | "paused"
@@ -539,12 +539,12 @@ pub(crate) async fn retry(
     })
     .await
 }
-struct Work {
-    index: usize,
-    request: String,
-    system: String,
-    prompt: String,
-    limit: u32,
+pub(super) struct Work {
+    pub(super) index: usize,
+    pub(super) request: String,
+    pub(super) system: String,
+    pub(super) prompt: String,
+    pub(super) limit: u32,
 }
 fn prompt(m: &Mission, i: usize) -> Result<String> {
     let a = &m.plan.assignments[i];
@@ -599,7 +599,7 @@ fn prompt(m: &Mission, i: usize) -> Result<String> {
     }
     Ok(message)
 }
-fn reserve(m: &mut Mission, automatic: bool, at: i64) -> Result<Option<Work>> {
+pub(super) fn reserve(m: &mut Mission, automatic: bool, at: i64) -> Result<Option<Work>> {
     if m.state != "active" || (automatic && !m.plan.automatic) {
         return Err(conflict());
     }
@@ -644,7 +644,13 @@ fn reserve(m: &mut Mission, automatic: bool, at: i64) -> Result<Option<Work>> {
     refresh(m);
     Ok(Some(work))
 }
-fn finish(m: &mut Mission, w: &Work, answer: &str, reported: Option<u32>, at: i64) -> Result<()> {
+pub(super) fn finish(
+    m: &mut Mission,
+    w: &Work,
+    answer: &str,
+    reported: Option<u32>,
+    at: i64,
+) -> Result<()> {
     let i = w.index;
     let t = m.progress.get(i).ok_or_else(conflict)?;
     if m.state != "uncertain"

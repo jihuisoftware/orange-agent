@@ -167,6 +167,14 @@ impl Model {
             target.definition,
             target.symbol
         );
+        self.complete(system, prompt, 384).map(|(text, _)| text)
+    }
+    fn complete(
+        &mut self,
+        system: String,
+        prompt: String,
+        limit: u32,
+    ) -> Result<(String, Option<u32>)> {
         let request = GenerateRequest {
             invocation_id: uuid::Uuid::new_v4().to_string(),
             model_version: ALIAS.into(),
@@ -175,7 +183,7 @@ impl Model {
                 Message::plain(Role::User, prompt),
             ],
             tools: vec![],
-            max_output_tokens: 384,
+            max_output_tokens: limit,
         };
         let (_keep, rx) = tokio::sync::watch::channel(false);
         let client = self.engine.client()?;
@@ -184,10 +192,33 @@ impl Model {
             tokio::time::timeout(Duration::from_secs(60), client.generate(&request, rx)).await
         })??;
         if response.finish_reason != "stop" || !response.tool_calls.is_empty() {
-            return Ok(String::new());
+            return Ok((String::new(), None));
         }
-        Ok(response.text)
+        let usage = response
+            .native_usage
+            .and_then(|v| u32::try_from(v.output_tokens).ok())
+            .filter(|n| *n > 0 && *n <= limit);
+        Ok((response.text, usage))
     }
+}
+
+pub(super) fn assess(
+    root: &Path,
+    system: String,
+    prompt: String,
+) -> Result<(String, Option<u32>, String)> {
+    if system.len() > 1100 || prompt.len() > 3600 || system.contains('\0') || prompt.contains('\0')
+    {
+        return Err("invalid review input".into());
+    }
+    let mut model = Model::start(root)?;
+    let answer = model.complete(system, prompt, 256);
+    model.runtime.block_on(model.engine.shutdown())?;
+    let (text, usage) = answer?;
+    if text.trim().is_empty() || text.len() > 1024 || !text.lines().all(safe_text) {
+        return Err("invalid or incomplete review".into());
+    }
+    Ok((text, usage, MODEL.into()))
 }
 // Keep global constraints, but tell small local models which of several
 // named requirements is currently being verified. Never change the recorded goal.

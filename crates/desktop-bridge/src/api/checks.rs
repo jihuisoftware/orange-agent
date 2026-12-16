@@ -215,7 +215,26 @@ pub struct GoalRemoteView {
     pub verdict: Option<String>,
     pub result_sha256: Option<String>,
 }
+pub struct ProjectReviewStep {
+    pub slot: String,
+    pub inputs: Vec<String>,
+    pub state: String,
+    pub attempts: u32,
+    pub output: Option<String>,
+    pub issue: Option<String>,
+}
+pub struct ProjectReviewView {
+    pub state: String,
+    pub evidence: String,
+    pub confirmation: String,
+    pub attention: bool,
+    pub resolution: Option<String>,
+    pub spent: u32,
+    pub token_limit: u32,
+    pub steps: Vec<ProjectReviewStep>,
+}
 pub struct ProjectGoalView {
+    pub assessment: Option<ProjectReviewView>,
     pub remote: Option<GoalRemoteView>,
     pub revision: String,
     pub objective: String,
@@ -243,6 +262,60 @@ pub async fn project_goal(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (handle, command);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
+/// Explicitly run at most one reserved role against the current reviewed report.
+pub async fn advance_project_review(
+    handle: String,
+    scope: HostWorkspaceRef,
+    session: String,
+    revision: String,
+    confirmation: String,
+) -> Result<ProjectGoalView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::goals::assessment::advance(
+            handle,
+            scope,
+            session,
+            revision,
+            confirmation,
+        )
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, session, revision, confirmation);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
+/// None flags a disagreement. A nonempty human resolution is a separate decision.
+pub async fn record_review_conflict(
+    handle: String,
+    scope: HostWorkspaceRef,
+    session: String,
+    revision: String,
+    confirmation: String,
+    resolution: Option<String>,
+) -> Result<ProjectGoalView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::goals::assessment::record(
+            handle,
+            scope,
+            session,
+            revision,
+            confirmation,
+            resolution,
+        )
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, session, revision, confirmation, resolution);
         Err(crate::host::failure("DESK_UNAVAILABLE"))
     }
 }

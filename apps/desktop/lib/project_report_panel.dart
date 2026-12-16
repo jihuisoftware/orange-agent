@@ -12,6 +12,7 @@ import 'virtual_project_dialog.dart';
 
 part 'project_desk.dart';
 part 'project_goal_panel.dart';
+part 'project_roles_panel.dart';
 
 /// Offline reports and live sessions have separate authority and views.
 class ProjectReportPanel extends StatefulWidget {

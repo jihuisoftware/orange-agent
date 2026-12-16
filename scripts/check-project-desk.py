@@ -25,10 +25,16 @@ def exercise(base,args):
        ORANGE_CARGO=str(tools['cargo'].resolve()),ORANGE_LLAMA_SERVER=str(model/'build/bin/llama-server'),
        ORANGE_CODER_GGUF=str(model/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
     command=[tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded','acceptance/project_desk_test.dart']
-    if args.restart:
-        for phase in ('plan','publish','verify'):
+    if args.restart or args.roles or args.revoke:
+        roles=args.roles or args.revoke
+        if roles:env['OA_REVIEW_SETUP']='1'
+        for phase in (('plan','publish') if roles else ('plan','publish','verify')):
             subprocess.run([*command,'--name','Project goal across process boundaries'],
                 cwd=ROOT/'apps/desktop',env=dict(env,OA_GOAL_PHASE=phase),timeout=430,check=True)
+        if roles:
+            for phase in (('start','revoke') if args.revoke else ('start','interrupt','finish')):
+                subprocess.run([*command,'--name','Goal role checks with independent clients'],
+                    cwd=ROOT/'apps/desktop',env=dict(env,OA_ROLE_PHASE=phase),timeout=430,check=True)
     else:
         if args.name:command+=['--name',args.name]
         subprocess.run(command,cwd=ROOT/'apps/desktop',env=env,timeout=730,check=True)
@@ -44,6 +50,8 @@ if __name__=='__main__':
     tests=parser.add_mutually_exclusive_group()
     tests.add_argument('--name')
     tests.add_argument('--restart',action='store_true')
+    tests.add_argument('--roles',action='store_true')
+    tests.add_argument('--revoke',action='store_true')
     args=parser.parse_args()
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='oa-desk-case-',dir='/private/tmp') as tmp:exercise(Path(tmp),args)

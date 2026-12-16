@@ -15,7 +15,8 @@ class _ProjectGoalPlan extends StatelessWidget {
   final ProjectGoalView plan;
   final VoidCallback? onRemote;
   final bool coder, hasReport, deleting;
-  final ValueChanged<String> control, step;
+  final _ReviewAction control;
+  final ValueChanged<String> step;
   final VoidCallback toggleDelete;
 
   @override
@@ -141,6 +142,17 @@ class _ProjectGoalPlan extends StatelessWidget {
                 ),
               ],
             ),
+            if (!deleting &&
+                !g.paused &&
+                g.pending == null &&
+                (g.stage == 'verified' ||
+                    (g.stage == 'accepted' && g.assessment != null)))
+              _ProjectRoles(
+                key: ValueKey(g.revision),
+                goal: g,
+                hasCoder: coder,
+                control: control,
+              ),
             if (deleting) ...[
               const Text(
                 '仅删除桌面目标记录。已上传的副本需在设备中另行删除。源码不会回滚，工具中的私有恢复记录仍会保留。删除后需用独立工具核对、回滚或清理该记录。',
@@ -182,6 +194,8 @@ class _ProjectGoalPlan extends StatelessWidget {
                       g.pending == null &&
                       g.stage == 'verified' &&
                       (remote == null || remote.verdict == 'matched') &&
+                      (g.assessment == null ||
+                          g.assessment?.state == "accepted") &&
                       hasReport)
                     action('确认验收目标', 'accept'),
                   if (g.paused)

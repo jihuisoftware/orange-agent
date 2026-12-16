@@ -88,6 +88,38 @@ Future<ProjectGoalView?> projectGoal({
   command: command,
 );
 
+/// Explicitly run at most one reserved role against the current reviewed report.
+Future<ProjectGoalView> advanceProjectReview({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String session,
+  required String revision,
+  required String confirmation,
+}) => RustLib.instance.api.crateApiChecksAdvanceProjectReview(
+  handle: handle,
+  scope: scope,
+  session: session,
+  revision: revision,
+  confirmation: confirmation,
+);
+
+/// None flags a disagreement. A nonempty human resolution is a separate decision.
+Future<ProjectGoalView> recordReviewConflict({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String session,
+  required String revision,
+  required String confirmation,
+  String? resolution,
+}) => RustLib.instance.api.crateApiChecksRecordReviewConflict(
+  handle: handle,
+  scope: scope,
+  session: session,
+  revision: revision,
+  confirmation: confirmation,
+  resolution: resolution,
+);
+
 class CaseResult {
   final int index;
   final String arguments;
@@ -397,6 +429,7 @@ class ProjectGoalCommand {
 }
 
 class ProjectGoalView {
+  final ProjectReviewView? assessment;
   final GoalRemoteView? remote;
   final String revision;
   final String objective;
@@ -413,6 +446,7 @@ class ProjectGoalView {
   final String? suite;
 
   const ProjectGoalView({
+    this.assessment,
     this.remote,
     required this.revision,
     required this.objective,
@@ -431,6 +465,7 @@ class ProjectGoalView {
 
   @override
   int get hashCode =>
+      assessment.hashCode ^
       remote.hashCode ^
       revision.hashCode ^
       objective.hashCode ^
@@ -451,6 +486,7 @@ class ProjectGoalView {
       identical(this, other) ||
       other is ProjectGoalView &&
           runtimeType == other.runtimeType &&
+          assessment == other.assessment &&
           remote == other.remote &&
           revision == other.revision &&
           objective == other.objective &&
@@ -529,6 +565,92 @@ class ProjectReportView {
           attempts == other.attempts &&
           diagnostics == other.diagnostics &&
           diff == other.diff;
+}
+
+class ProjectReviewStep {
+  final String slot;
+  final List<String> inputs;
+  final String state;
+  final int attempts;
+  final String? output;
+  final String? issue;
+
+  const ProjectReviewStep({
+    required this.slot,
+    required this.inputs,
+    required this.state,
+    required this.attempts,
+    this.output,
+    this.issue,
+  });
+
+  @override
+  int get hashCode =>
+      slot.hashCode ^
+      inputs.hashCode ^
+      state.hashCode ^
+      attempts.hashCode ^
+      output.hashCode ^
+      issue.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectReviewStep &&
+          runtimeType == other.runtimeType &&
+          slot == other.slot &&
+          inputs == other.inputs &&
+          state == other.state &&
+          attempts == other.attempts &&
+          output == other.output &&
+          issue == other.issue;
+}
+
+class ProjectReviewView {
+  final String state;
+  final String evidence;
+  final String confirmation;
+  final bool attention;
+  final String? resolution;
+  final int spent;
+  final int tokenLimit;
+  final List<ProjectReviewStep> steps;
+
+  const ProjectReviewView({
+    required this.state,
+    required this.evidence,
+    required this.confirmation,
+    required this.attention,
+    this.resolution,
+    required this.spent,
+    required this.tokenLimit,
+    required this.steps,
+  });
+
+  @override
+  int get hashCode =>
+      state.hashCode ^
+      evidence.hashCode ^
+      confirmation.hashCode ^
+      attention.hashCode ^
+      resolution.hashCode ^
+      spent.hashCode ^
+      tokenLimit.hashCode ^
+      steps.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectReviewView &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          evidence == other.evidence &&
+          confirmation == other.confirmation &&
+          attention == other.attention &&
+          resolution == other.resolution &&
+          spent == other.spent &&
+          tokenLimit == other.tokenLimit &&
+          steps == other.steps;
 }
 
 class ProjectTrialView {

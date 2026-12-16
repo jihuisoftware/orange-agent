@@ -93,6 +93,7 @@ fn operate(
     let state = changes::State::open(root)?;
     let last = previous.take();
     let report = match req {
+        Request::Assess { .. } => return Err("review must be read-only".into()),
         Request::Review => state.review(root)?,
         Request::Check => preview(root, lang, &state, "check", None, Default::default())?,
         Request::Code { input } if coder => preview(
@@ -219,6 +220,54 @@ pub(super) fn serve(root: &Path, lang: &str) -> Result<()> {
     ACTIVE.with_borrow_mut(|slot| *slot = None);
     result
 }
+fn respond(
+    root: &Path,
+    lang: &str,
+    req: Request,
+    last: &mut Option<(String, String)>,
+    coder: bool,
+) -> Result<Reply<Report>> {
+    let Request::Assess {
+        fingerprint,
+        request,
+        slot,
+        system,
+        prompt,
+    } = req
+    else {
+        return operate(root, lang, req, last, coder).and_then(completion);
+    };
+    if !coder
+        || owner().is_none()
+        || !matches!(slot.as_str(), "checks" | "critique" | "handoff")
+        || uuid::Uuid::parse_str(&request).is_err()
+    {
+        return Err("invalid project review".into());
+    }
+    guard()?;
+    let state = changes::State::open(root)?;
+    let validate = || -> Result<()> {
+        let r = state.review(root)?;
+        if r.phase != "applied"
+            || r.language != lang
+            || digest(serde_json::to_vec(&r)?) != fingerprint
+        {
+            return Err("stale change".into());
+        }
+        before_test(&read_tree(root, lang)?)
+    };
+    validate()?;
+    let (output, usage, model) = coding::assess(root, system, prompt)?;
+    guard()?;
+    validate()?;
+    Ok(Reply::Assessment {
+        request,
+        slot,
+        output,
+        usage,
+        model,
+    })
+}
 fn run(root: &Path, lang: &str, coder: bool) -> Result<()> {
     let mut last = None;
     loop {
@@ -238,15 +287,14 @@ fn run(root: &Path, lang: &str, coder: bool) -> Result<()> {
                 active.goal = request.goal;
             }
         });
-        let answer =
-            match operate(root, lang, request.request, &mut last, coder).and_then(completion) {
-                Ok(done) => done,
-                Err(e) => {
-                    last = None;
-                    eprintln!("项目任务未完成，未自动重试。{e}");
-                    Reply::Error(reason(&e.to_string()))
-                }
-            };
+        let answer = match respond(root, lang, request.request, &mut last, coder) {
+            Ok(done) => done,
+            Err(e) => {
+                last = None;
+                eprintln!("项目任务未完成，未自动重试。{e}");
+                Reply::Error(reason(&e.to_string()))
+            }
+        };
         ACTIVE.with_borrow_mut(|s| {
             s.as_mut()
                 .ok_or(std::io::ErrorKind::NotConnected)?
