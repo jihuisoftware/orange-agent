@@ -175,6 +175,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectReviewView dco_decode_box_autoadd_project_review_view(dynamic raw);
 
   @protected
+  ProjectScheduleCommand dco_decode_box_autoadd_project_schedule_command(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectScheduleView dco_decode_box_autoadd_project_schedule_view(dynamic raw);
+
+  @protected
   RemovalReview dco_decode_box_autoadd_removal_review(dynamic raw);
 
   @protected
@@ -827,6 +835,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectScheduleView? dco_decode_opt_box_autoadd_project_schedule_view(
+    dynamic raw,
+  );
+
+  @protected
   RemovalReview? dco_decode_opt_box_autoadd_removal_review(dynamic raw);
 
   @protected
@@ -956,6 +969,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectReviewView dco_decode_project_review_view(dynamic raw);
+
+  @protected
+  ProjectScheduleCommand dco_decode_project_schedule_command(dynamic raw);
+
+  @protected
+  ProjectScheduleView dco_decode_project_schedule_view(dynamic raw);
 
   @protected
   ProjectTrialView dco_decode_project_trial_view(dynamic raw);
@@ -1371,6 +1390,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectReviewView sse_decode_box_autoadd_project_review_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectScheduleCommand sse_decode_box_autoadd_project_schedule_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectScheduleView sse_decode_box_autoadd_project_schedule_view(
     SseDeserializer deserializer,
   );
 
@@ -2203,6 +2232,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectScheduleView? sse_decode_opt_box_autoadd_project_schedule_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RemovalReview? sse_decode_opt_box_autoadd_removal_review(
     SseDeserializer deserializer,
   );
@@ -2358,6 +2392,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectReviewView sse_decode_project_review_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectScheduleCommand sse_decode_project_schedule_command(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectScheduleView sse_decode_project_schedule_view(
     SseDeserializer deserializer,
   );
 
@@ -2876,6 +2920,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_project_review_view(
     ProjectReviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_schedule_command(
+    ProjectScheduleCommand self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_schedule_view(
+    ProjectScheduleView self,
     SseSerializer serializer,
   );
 
@@ -3981,6 +4037,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_project_schedule_view(
+    ProjectScheduleView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_removal_review(
     RemovalReview? self,
     SseSerializer serializer,
@@ -4172,6 +4234,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_review_view(
     ProjectReviewView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_schedule_command(
+    ProjectScheduleCommand self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_schedule_view(
+    ProjectScheduleView self,
     SseSerializer serializer,
   );
 

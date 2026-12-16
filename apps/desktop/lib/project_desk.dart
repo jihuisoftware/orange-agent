@@ -29,6 +29,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   bool deleting = false;
   bool remoteOpen = false;
   bool autoRoles = false, pauseAfterRole = false;
+  String? attemptedRevision;
   ModalRoute<node.OwnedDevice>? devicePicker;
   ProjectReportView? result;
   String? note, busy;
@@ -119,6 +120,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     remoteOpen = false;
     autoRoles = pauseAfterRole = false;
     plan = null;
+    attemptedRevision = null;
     deleting = false;
     budget = 6;
     result = null;
@@ -293,9 +295,92 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     }
   }
 
+  Duration wakeDelay(int normal) {
+    final schedule = plan?.schedule;
+    if (schedule?.state == 'due' &&
+        !confirming &&
+        !deleting &&
+        attemptedRevision != plan?.revision) {
+      return const Duration(milliseconds: 350);
+    }
+    if (schedule?.state == 'waiting') return const Duration(seconds: 2);
+    return Duration(seconds: normal);
+  }
+
+  bool advanceDue(int ticket) {
+    final g = plan, schedule = g?.schedule;
+    if (!live(ticket) ||
+        g == null ||
+        g.paused ||
+        g.pending != null ||
+        busy != null ||
+        confirming ||
+        deleting ||
+        remoteOpen ||
+        session == null ||
+        attemptedRevision == g.revision ||
+        schedule == null ||
+        schedule.state != 'due' ||
+        !const {'generate', 'verify', 'review'}.contains(schedule.next) ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        !TickerMode.valuesOf(context).enabled) {
+      return false;
+    }
+    attemptedRevision = g.revision;
+    unawaited(run('scheduled'));
+    return true;
+  }
+
+  Future<void> schedule(String action, int delay, bool review) async {
+    final g = plan;
+    if (g == null ||
+        busy != null ||
+        session == null ||
+        confirming ||
+        deleting) {
+      return;
+    }
+    final ticket = ++epoch;
+    timer?.cancel();
+    setState(() {
+      busy = '正在核对调度计划';
+      reviewed.clear();
+      note = null;
+    });
+    try {
+      final updated = await configureProjectSchedule(
+        handle: widget.handle,
+        command: ProjectScheduleCommand(
+          scope: scope,
+          session: session!.id,
+          revision: g.revision,
+          action: action,
+          delaySeconds: delay,
+          includeReview: review,
+          confirmation: g.schedule?.confirmation ?? '',
+        ),
+      );
+      if (!live(ticket)) return;
+      setState(() => plan = updated);
+      if (result case final r?) {
+        monitor(ticket, r.fingerprint);
+      } else {
+        watchPlan(ticket);
+      }
+    } catch (_) {
+      if (!live(ticket)) return;
+      setState(() {
+        release(widget.handle);
+        note = '计划未确认，已断开。重新配对核对进度后再继续。';
+      });
+    } finally {
+      if (live(ticket)) setState(() => busy = null);
+    }
+  }
+
   void watchPlan(int ticket) {
     timer?.cancel();
-    timer = Timer(const Duration(seconds: 5), () async {
+    timer = Timer(wakeDelay(5), () async {
       if (!live(ticket)) return;
       try {
         final current = await command('load');
@@ -306,7 +391,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             note = '目标已变化，请重新配对核对。';
           });
         } else {
-          if (current.remote != plan?.remote) setState(() => plan = current);
+          if (current.remote != plan?.remote ||
+              current.schedule != plan?.schedule) {
+            setState(() => plan = current);
+          }
+          if (advanceDue(ticket)) return;
           watchPlan(ticket);
         }
       } catch (_) {
@@ -496,7 +585,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   void monitor(int ticket, String hash) {
     timer?.cancel();
-    timer = Timer(const Duration(seconds: 4), () async {
+    timer = Timer(wakeDelay(4), () async {
       if (!live(ticket)) return;
       try {
         await issue('validate', hash: hash);
@@ -508,9 +597,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             throw StateError('goal changed');
           }
           if (fresh.remote != plan?.remote ||
+              fresh.schedule != plan?.schedule ||
               fresh.assessment?.state != plan?.assessment?.state) {
             setState(() => plan = fresh);
           }
+          if (advanceDue(ticket)) return;
         }
         if (live(ticket)) monitor(ticket, hash);
       } catch (_) {
@@ -527,6 +618,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   Future<void> run(String op) async {
     if (session == null || busy != null) return;
     final write = op == 'apply' || op == 'rollback';
+    final scheduled = op == 'scheduled' ? plan?.schedule : null;
     final r = result;
     if (write && (!confirming || r == null || !ready(r))) return;
     if ((op == 'code' || op == 'create') &&
@@ -539,7 +631,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     timer?.cancel();
     expiry?.cancel();
     setState(() {
-      busy = switch (op) {
+      busy = switch (scheduled?.next ?? op) {
         'check' => '正在隔离副本中编译和测试',
         'verify' => '正在独立复测并对照原测试清单',
         'review' => '正在核对本机记录与项目文件',
@@ -553,7 +645,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       confirming = false;
     });
     try {
-      final next = await issue(op, hash: write ? r!.fingerprint : '');
+      final next = await issue(
+        op,
+        hash: write ? r!.fingerprint : scheduled?.confirmation ?? '',
+      );
       if (!live(ticket)) return;
       final saved = plan == null ? null : await command('load');
       if (!live(ticket)) return;
@@ -561,7 +656,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         plan = saved;
         result = next;
       });
-      if (op == 'apply' && saved?.stage == 'verify') {
+      if (op == 'apply' &&
+          saved?.stage == 'verify' &&
+          saved?.schedule == null) {
         setState(() => busy = null);
         await run('verify');
         return;
@@ -589,6 +686,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             ? (plan?.modelIssue == null ? _modelMessage(reason) : null)
             : switch (reason) {
                 'PROJECT_GOAL_BUDGET' => '模型调用已达上限，未写入项目。',
+                'PROJECT_SCHEDULE_REQUIRED' ||
+                'PROJECT_SCHEDULE_NOT_DUE' => '当前步骤由调度计划控制，请先核对时间与授权。',
                 'PROJECT_GOAL_PENDING' => '上次操作尚未确认，请先核对记录。',
                 'PROJECT_GOAL_CHANGED' => '目标或测试清单已变化，请核对项目记录。',
                 'DESK_GREEN' => '当前测试均通过。请先补充能验证新需求的失败测试。',
@@ -837,6 +936,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               coder: link.coder,
               hasReport: result != null,
               control: control,
+              schedule: schedule,
               step: run,
               deleting: deleting,
               toggleDelete: () => setState(() {

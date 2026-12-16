@@ -596,6 +596,8 @@
         "ProjectDeskView",
         "ProjectDeskRequest",
         "ProjectGoalCommand",
+        "ProjectScheduleCommand",
+        "ProjectScheduleView",
         "GoalRemoteView",
         "ProjectGoalView",
         "ProjectReviewStep",
@@ -612,6 +614,7 @@
         "runProjectDesk",
         "closeProjectDesk",
         "projectGoal",
+        "configureProjectSchedule",
         "advanceProjectReview",
         "recordReviewConflict",
         "acknowledgeProjectIssue"

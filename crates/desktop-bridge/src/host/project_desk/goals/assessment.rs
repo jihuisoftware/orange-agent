@@ -11,7 +11,7 @@ use std::time::Duration;
 
 const CODER: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
 const LIMIT: u32 = 256;
-const SLOTS: u32 = 3;
+pub(super) const SLOTS: u32 = 3;
 fn exhausted() -> BridgeError {
     failure("PROJECT_GOAL_BUDGET")
 }
@@ -345,7 +345,7 @@ pub(crate) async fn record(
             return Err(stale());
         }
         g.save(&conn, false)?;
-        g.view(&conn, Some(r))
+        g.view(&conn, Some(r), &desk.id)
     })
     .await
 }
@@ -621,7 +621,7 @@ pub(crate) async fn advance(
                 return Err(failure(fault.code()));
             }
         }
-        goal.view(&conn, Some(r))
+        goal.view(&conn, Some(r), &desk.id)
     })
     .await
 }
@@ -631,6 +631,7 @@ mod tests {
     use super::*;
     fn verified(used: u32) -> Goal {
         Goal {
+            schedule: None,
             id: key(),
             revision: key(),
             workspace: key(),

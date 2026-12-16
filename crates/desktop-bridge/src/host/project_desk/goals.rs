@@ -3,6 +3,7 @@
 use super::*;
 pub(crate) mod assessment;
 pub(crate) mod remote;
+pub(crate) mod schedule;
 use crate::api::checks::ProjectModelIssue;
 use crate::api::checks::{ProjectGoalCommand as Command, ProjectGoalView as View};
 use project_wire::{Binding, ModelFault};
@@ -69,6 +70,8 @@ pub(crate) fn forget(root: &Path, id: &str) -> Result<()> {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 struct Goal {
+    #[serde(default)]
+    schedule: Option<schedule::Plan>,
     id: String,
     revision: String,
     workspace: String,
@@ -110,8 +113,9 @@ fn valid_digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
 }
 impl Goal {
-    fn view(self, conn: &Connection, reviewed: Option<&Report>) -> Result<View> {
+    fn view(self, conn: &Connection, reviewed: Option<&Report>, session_id: &str) -> Result<View> {
         Ok(View {
+            schedule: schedule::view(&self, session_id, runs::now()?)?,
             model_issue: self.model_issue.as_ref().map(Incident::view),
             assessment: assessment::view(conn, &self, reviewed)?,
             remote: remote::status(conn, &self)?,
@@ -131,6 +135,7 @@ impl Goal {
         })
     }
     fn validate(&self) -> Result<()> {
+        schedule::validate(self)?;
         if let Some(panel) = &self.assessment {
             panel.validate(self)?;
         }
@@ -255,7 +260,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
                 rt.block_on(project_report::validate_tree(&g, r))?;
             }
             return current
-                .map(|v| v.view(&conn, s.review.as_ref()))
+                .map(|v| v.view(&conn, s.review.as_ref(), &s.id))
                 .transpose();
         }
         if s.wire.is_none() {
@@ -278,6 +283,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
             }
             rt.block_on(project_report::validate_tree(&g, r))?;
             let mut goal = Goal {
+                schedule: None,
                 id: key(),
                 revision: String::new(),
                 workspace: q.scope.workspace_id,
@@ -308,7 +314,7 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
             resources::before_dispatch(&conn)?;
             goal.save(&conn, true)?;
             s.review = None;
-            return Ok(Some(goal.view(&conn, s.review.as_ref())?));
+            return Ok(Some(goal.view(&conn, s.review.as_ref(), &s.id)?));
         }
         let mut goal = current
             .filter(|v| v.revision == q.revision)
@@ -340,7 +346,10 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
                 s.review = None;
                 return Ok(None);
             }
-            "pause" if !goal.paused && goal.pending.is_none() => goal.paused = true,
+            "pause" if !goal.paused && goal.pending.is_none() => {
+                goal.paused = true;
+                schedule::detach(&mut goal);
+            }
             "resume" if goal.paused => goal.paused = false,
             "accept" if goal.stage == "verified" && !goal.paused && goal.pending.is_none() => {
                 let r = s.review.as_ref().ok_or_else(changed)?;
@@ -351,13 +360,14 @@ pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
                 }
                 rt.block_on(project_report::validate_tree(&g, r))?;
                 remote::accept(&conn, &goal)?;
+                schedule::accept(&goal)?;
                 assessment::accept(&conn, &goal, r)?;
                 goal.stage = "accepted".into()
             }
             _ => return Err(changed()),
         }
         goal.save(&conn, false)?;
-        Ok(Some(goal.view(&conn, s.review.as_ref())?))
+        Ok(Some(goal.view(&conn, s.review.as_ref(), &s.id)?))
     })
     .await
 }
@@ -400,7 +410,7 @@ pub(crate) async fn acknowledge(
             .into();
         }
         goal.save(&conn, false)?;
-        goal.view(&conn, s.review.as_ref())
+        goal.view(&conn, s.review.as_ref(), &s.id)
     })
     .await
 }
@@ -409,6 +419,7 @@ pub(super) struct Ticket {
     conn: Connection,
     goal: Goal,
     op: String,
+    scheduled: bool,
 }
 impl Ticket {
     pub(super) fn prepare(
@@ -418,7 +429,7 @@ impl Ticket {
         language: &str,
     ) -> Result<Option<Self>> {
         let conn = db(root)?;
-        let Some(goal) = read(&conn, &q.scope, g)? else {
+        let Some(mut goal) = read(&conn, &q.scope, g)? else {
             if q.goal_revision.is_some() {
                 return Err(changed());
             }
@@ -431,6 +442,12 @@ impl Ticket {
             || !q.declarations.is_empty()
         {
             return Err(changed());
+        }
+        let scheduled = q.operation == "scheduled";
+        if scheduled {
+            schedule::claim(&mut goal, q, runs::now()?)?;
+        } else if goal.schedule.is_some() && matches!(q.operation.as_str(), "generate" | "verify") {
+            return Err(failure("PROJECT_SCHEDULE_REQUIRED"));
         }
         let op = q.operation.clone();
         if goal.pending.is_some()
@@ -468,12 +485,19 @@ impl Ticket {
         if op != "review" {
             resources::before_dispatch(&conn)?
         }
-        Ok(Some(Self { conn, goal, op }))
+        Ok(Some(Self {
+            conn,
+            goal,
+            op,
+            scheduled,
+        }))
     }
     pub(super) fn begin(&mut self) -> Result<Binding> {
         let g = &mut self.goal;
         if self.op != "review" {
             g.pending = Some(self.op.clone());
+        }
+        if self.op != "review" || self.scheduled {
             g.save(&self.conn, false)?;
         }
         Ok(Binding {
@@ -500,7 +524,7 @@ impl Ticket {
             return Err(changed());
         }
         self.conn.execute("UPDATE project_goals SET used=used+1 WHERE workspace=?1 AND revision=?2 AND used<?3",
-            params![self.goal.workspace,self.goal.revision,self.goal.budget]).map(|n|n==1).map_err(storage)
+            params![self.goal.workspace,self.goal.revision,schedule::coding_limit(&self.goal)]).map(|n|n==1).map_err(storage)
     }
     pub(super) fn model_failure(&mut self, fault: ModelFault) -> Result<()> {
         if self.op != "generate"
@@ -592,6 +616,9 @@ impl Ticket {
             }
         }
         g.pending = None;
+        if self.scheduled && self.op == "review" {
+            assessment::control(&self.conn, g, r, "role_draft", &fingerprint(r)?)?;
+        }
         g.save(&self.conn, false)
     }
 }
@@ -599,9 +626,10 @@ impl Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn create(path: &Path) -> Result<Ticket> {
+    pub(super) fn create(path: &Path) -> Result<Ticket> {
         let conn = db(path)?;
         let mut goal = Goal {
+            schedule: None,
             id: key(),
             revision: String::new(),
             workspace: key(),
@@ -628,6 +656,7 @@ mod tests {
         };
         goal.save(&conn, true)?;
         Ok(Ticket {
+            scheduled: false,
             conn,
             goal,
             op: "generate".into(),
@@ -644,6 +673,7 @@ mod tests {
         assert!(stale.save(&conn, false).is_err());
         assert!(t.reserve()?);
         let second = Ticket {
+            scheduled: false,
             conn,
             goal: t.goal.clone(),
             op: "generate".into(),

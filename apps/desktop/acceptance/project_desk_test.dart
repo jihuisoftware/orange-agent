@@ -209,6 +209,7 @@ void main() {
           ? 'Goal UI advances from failed suite to verified change'
           : 'Flutter review and deliberate publish then rollback',
       (t) async {
+        final scheduled = planned && env['OA_SCHEDULE_UI'] == '1';
         root = '$base/tool/compile/dart';
         w = (await t.runAsync(() => grant(root, 'dart-three-$planned')))!;
         final editor = (await t.runAsync(() => edit('dart-editor-$planned')))!;
@@ -268,6 +269,12 @@ void main() {
           await wait(by('plan-options'));
           await click(by('plan-options'));
           await t.pumpAndSettle();
+          if (scheduled) {
+            await click(by('plan-limit'));
+            await t.pumpAndSettle();
+            await click(find.text('12 次').last);
+            await t.pumpAndSettle();
+          }
           await click(by('plan-create'));
           await wait(by('plan-generate'));
           await click(by('plan-pause'));
@@ -276,7 +283,21 @@ void main() {
           expect(by('plan-generate'), findsNothing);
           await click(by('plan-resume'));
           await wait(by('plan-generate'));
-          await click(by('plan-generate'));
+          if (scheduled) {
+            await click(by('schedule-options'));
+            await t.pumpAndSettle();
+            await click(by('schedule-review'));
+            await click(by('schedule-draft'));
+            await wait(by('schedule-enable'));
+            await t.pump(const Duration(seconds: 6));
+            expect(find.text('前台调度 · 等待确认'), findsOneWidget);
+            expect(find.textContaining('编程上限 9 次'), findsOneWidget);
+            expect(by('plan-generate'), findsNothing);
+            expect(snapshot(), before);
+            await click(by('schedule-enable'));
+          } else {
+            await click(by('plan-generate'));
+          }
         } else {
           await click(by('desk-code'));
         }
@@ -301,12 +322,17 @@ void main() {
         await click(by('desk-review'));
         await click(by('desk-confirm'));
         if (planned) {
-          await wait(by('plan-accept'));
-          expect(find.text('独立复测通过 3 项，测试清单一致。'), findsOneWidget);
-          await click(by('roles-options'));
-          await t.pumpAndSettle();
-          await click(by('roles-draft'));
+          if (scheduled) {
+            await wait(by('roles-approve'));
+            expect(find.text('前台调度 · 请核对审阅计划或意见'), findsOneWidget);
+          } else {
+            await wait(by('plan-accept'));
+            await click(by('roles-options'));
+            await t.pumpAndSettle();
+            await click(by('roles-draft'));
+          }
           await wait(by('roles-approve'));
+          expect(find.text('独立复测通过 3 项，测试清单一致。'), findsOneWidget);
           expect(by('plan-accept'), findsNothing);
           expect(by('roles-run'), findsNothing);
           await click(by('roles-approve'));
@@ -372,6 +398,11 @@ void main() {
           await wait(by('desk-code'));
           expect(by('plan-status'), findsNothing);
           await t.pumpWidget(const SizedBox());
+          if (scheduled) {
+            debugPrint(
+              'SCHEDULE_UI draftIdle=true automatic=true files=3 separateWrite=true verification=true roleGate=true restored=true',
+            );
+          }
           debugPrint(
             'GOAL_UI paused=true resumed=true written=3 freshSuite=3 accepted=true reverted=true deleted=true',
           );
@@ -873,6 +904,267 @@ void main() {
       'MODEL_ISSUE_UI restored=true explicitAck=true spent=0 pathsHidden=true unchanged=true',
     );
   }, timeout: const Timeout(Duration(minutes: 2)));
+  if (env['OA_SCHEDULE_PHASE'] case final phase?) {
+    test('Durable project schedule across paired processes', () async {
+      root = '$base/tool/application';
+      w = await grant(root, 'schedule-$phase');
+      final d = await pair(await start(10, model: phase != 'approve'));
+      final marker = File('$base/schedule.json');
+      const task =
+          'cap_minutes should cap the number of minutes at u16::MAX instead of wrapping. Keep smaller numbers unchanged.';
+      Future<ProjectGoalView> load() async => (await manage(d, 'load'))!;
+      Future<ProjectGoalView> configure(
+        ProjectGoalView g,
+        String action, {
+        int delay = 0,
+        String? proof,
+      }) => configureProjectSchedule(
+        handle: handle,
+        command: ProjectScheduleCommand(
+          scope: scope(w),
+          session: d.id,
+          revision: g.revision,
+          action: action,
+          delaySeconds: delay,
+          includeReview: true,
+          confirmation: proof ?? g.schedule?.confirmation ?? '',
+        ),
+      );
+      Future<ProjectReportView> advance(
+        ProjectGoalView g, {
+        String? token,
+        String? proof,
+      }) => call(
+        d,
+        'scheduled',
+        revision: g.revision,
+        token: token,
+        hash: proof ?? g.schedule!.confirmation,
+      );
+      Future<ProjectGoalView> change(ProjectGoalView g, String action) async =>
+          (await manage(
+            d,
+            action,
+            rev: g.revision,
+            checked: g.assessment?.confirmation ?? '',
+          ))!;
+      Future<ProjectGoalView> begin(int limit) async {
+        final baseline = await call(d, 'check');
+        expect(baseline.passed, 4);
+        expect(baseline.failed, 1);
+        return (await manage(
+          d,
+          'create',
+          task: task,
+          checked: baseline.fingerprint,
+          limit: limit,
+        ))!;
+      }
+
+      try {
+        if (phase == 'draft') {
+          final before = snapshot();
+          final startGoal = await begin(5);
+          final planned = await configure(startGoal, 'draft', delay: 300);
+          expect(planned.schedule!.codingLimit, 2);
+          await denied(advance(planned), 'PROJECT_SCHEDULE_NOT_DUE');
+          await denied(configure(planned, 'enable', proof: 'different'));
+          final armed = await configure(planned, 'enable');
+          expect(armed.schedule!.state, 'waiting');
+          await denied(advance(armed), 'PROJECT_SCHEDULE_NOT_DUE');
+          await denied(
+            call(d, 'generate', revision: armed.revision),
+            'PROJECT_SCHEDULE_REQUIRED',
+          );
+          final paused = await change(armed, 'pause');
+          expect(paused.schedule!.state, 'paused');
+          final resumed = await change(paused, 'resume');
+          expect(resumed.schedule!.state, 'draft');
+          await denied(
+            configure(resumed, 'enable', proof: armed.schedule!.confirmation),
+          );
+          final manual = await configure(resumed, 'cancel');
+          expect(manual.schedule, isNull);
+          final next = await configure(manual, 'draft', delay: 1);
+          final waiting = await configure(next, 'enable');
+          expect(waiting.used, 0);
+          expect(snapshot(), before);
+          marker.writeAsStringSync(
+            jsonEncode({
+              'before': before,
+              'proof': waiting.schedule!.confirmation,
+              'rev': waiting.revision,
+            }),
+          );
+          debugPrint(
+            'SCHEDULE_DRAFT earlyDenied=true paused=true manualBlocked=true cancelled=true used=0',
+          );
+          return;
+        }
+        final saved = jsonDecode(marker.readAsStringSync());
+        if (phase == 'interrupt') {
+          final draft = await configure(await begin(5), 'draft');
+          final enabled = await configure(draft, 'enable');
+          final waiting = denied(advance(enabled));
+          final deadline = DateTime.now().add(const Duration(seconds: 12));
+          while ((await load()).pending == null) {
+            if (DateTime.now().isAfter(deadline)) fail('no scheduled claim');
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          await close(d);
+          await waiting.timeout(const Duration(seconds: 20));
+          expect(snapshot(), saved['before']);
+          debugPrint('SCHEDULE_INTERRUPT claimed=true unchanged=true');
+          return;
+        }
+        if (phase == 'revoke') {
+          final pending = await load();
+          expect(pending.pending, 'generate');
+          expect(pending.schedule!.state, 'pending');
+          await denied(advance(pending), 'PROJECT_SCHEDULE_NOT_DUE');
+          await denied(configure(pending, 'enable'));
+          expect((await load()).used, pending.used);
+          await revokeWorkspace(
+            handle: handle,
+            workspaceId: w.workspaceId,
+            expectedVersion: w.permissionVersion,
+          );
+          await denied(advance(pending));
+          await denied(manage(d, 'load'));
+          w = await grant(root, 'replacement-schedule');
+          final next = await pair(await start(10, model: false));
+          expect(await manage(next, 'load'), isNull);
+          await close(next);
+          expect(snapshot(), saved['before']);
+          debugPrint(
+            'SCHEDULE_REVOKE noReplay=true revoked=true newGrantEmpty=true',
+          );
+          return;
+        }
+        var g = await load();
+        if (phase == 'generate') {
+          expect(g.revision, saved['rev']);
+          expect(g.schedule!.state, 'detached');
+          await denied(advance(g), 'PROJECT_SCHEDULE_NOT_DUE');
+          await denied(configure(g, 'enable', proof: saved['proof']));
+          g = await configure(g, 'enable');
+          expect(g.schedule!.next, 'generate');
+          await denied(
+            advance(g, token: (await edit('unrelated')).sessionToken),
+          );
+          await denied(advance(g, proof: 'tampered'));
+          final first = advance(g);
+          final second = denied(advance(g));
+          final proposed = await first;
+          await second;
+          expect(proposed.phase, 'proposed');
+          await denied(advance(g));
+          g = await load();
+          expect(g.schedule!.state, 'approval');
+          expect(g.used, 2);
+          await denied(advance(g), 'PROJECT_SCHEDULE_NOT_DUE');
+          await denied(
+            call(d, 'apply', revision: g.revision, hash: proposed.fingerprint),
+          );
+          expect(snapshot(), saved['before']);
+          debugPrint(
+            'SCHEDULE_GENERATE oneWinner=true oldPairDenied=true writeDenied=true calls=2 original=true',
+          );
+          return;
+        }
+        if (phase == 'approve') {
+          expect(g.stage, 'review');
+          final report = await call(d, 'review', revision: g.revision);
+          g = await load();
+          expect(report.phase, 'proposed');
+          expect(g.used, 2);
+          final editor = await edit('schedule-approve');
+          await denied(
+            call(
+              d,
+              'apply',
+              revision: g.revision,
+              hash: 'wrong',
+              token: editor.sessionToken,
+            ),
+          );
+          expect(snapshot(), saved['before']);
+          final written = await call(
+            d,
+            'apply',
+            revision: g.revision,
+            hash: report.fingerprint,
+            token: editor.sessionToken,
+          );
+          expect(written.phase, 'applied');
+          g = await load();
+          expect(g.schedule!.state, 'detached');
+          await denied(advance(g), 'PROJECT_SCHEDULE_NOT_DUE');
+          g = await configure(g, 'enable');
+          expect(g.schedule!.next, 'verify');
+          final fresh = await advance(g);
+          expect(fresh.passed, 5);
+          expect(fresh.failed, 0);
+          await denied(advance(g));
+          g = await load();
+          expect(g.schedule!.next, 'review');
+          await denied(change(g, 'accept'), 'PROJECT_REVIEW_REQUIRED');
+          expect((await advance(g)).phase, 'applied');
+          g = await load();
+          expect(g.assessment!.state, 'draft');
+          expect(g.schedule!.state, 'roles');
+          expect(g.used, 2);
+          expect(g.assessment!.steps.every((s) => s.output == null), isTrue);
+          debugPrint(
+            'SCHEDULE_APPROVE independent=true fresh=5 reviewedSeparately=true roleCalls=0',
+          );
+          return;
+        }
+        if (phase == 'finish') {
+          expect(g.assessment!.state, 'locked');
+          final report = await call(d, 'review', revision: g.revision);
+          g = await load();
+          expect(g.assessment!.state, 'draft');
+          g = await change(g, 'role_approve');
+          for (var i = 0; i < 3; i++) {
+            final fresh = await advanceProjectReview(
+              handle: handle,
+              scope: scope(w),
+              session: d.id,
+              revision: g.revision,
+              confirmation: g.assessment!.confirmation,
+            );
+            expect(fresh.used, g.used + 1);
+            g = fresh;
+          }
+          expect(g.assessment!.state, 'review');
+          expect(g.assessment!.steps.last.inputs, hasLength(2));
+          expect(g.used, g.budget);
+          await denied(change(g, 'accept'));
+          g = await change(g, 'role_ack');
+          g = await change(g, 'accept');
+          expect(g.stage, 'accepted');
+          final undo = await call(
+            d,
+            'rollback',
+            revision: g.revision,
+            hash: report.fingerprint,
+            token: (await edit('undo')).sessionToken,
+          );
+          expect(undo.phase, 'reverted');
+          expect(snapshot(), saved['before']);
+          await manage(d, 'delete', rev: (await load()).revision);
+          debugPrint(
+            'SCHEDULE_FINISH shared=5 coding=2 roles=3 merged=2 accepted=true restored=true',
+          );
+          return;
+        }
+        fail('Unexpected schedule stage');
+      } finally {
+        await close(d);
+      }
+    }, timeout: const Timeout(Duration(minutes: 4)));
+  }
   if (env['OA_GOAL_PHASE'] case final phase?) {
     test('Project goal across process boundaries', () async {
       root = '$base/tool/create/rust';

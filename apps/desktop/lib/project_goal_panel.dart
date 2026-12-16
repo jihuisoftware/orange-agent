@@ -8,6 +8,7 @@ class _ProjectGoalPlan extends StatelessWidget {
     required this.coder,
     required this.hasReport,
     required this.control,
+    required this.schedule,
     required this.step,
     required this.deleting,
     required this.toggleDelete,
@@ -16,6 +17,7 @@ class _ProjectGoalPlan extends StatelessWidget {
   final VoidCallback? onRemote;
   final bool coder, hasReport, deleting;
   final _ReviewAction control;
+  final _ScheduleAction schedule;
   final ValueChanged<String> step;
   final VoidCallback toggleDelete;
 
@@ -34,7 +36,7 @@ class _ProjectGoalPlan extends StatelessWidget {
             'verified' => '独立验收通过',
             'accepted' => '目标已验收',
             'failed' => '复测失败或用例发生变化',
-            'exhausted' => '已用完模型调用额度',
+            'exhausted' => '已用完可分配的编程额度',
             'unresolved' => '尚未得到通过的候选',
             'reverted' => '已恢复原始文件',
             _ => '等待核对',
@@ -52,6 +54,7 @@ class _ProjectGoalPlan extends StatelessWidget {
             }.contains(g.stage));
     final canVerify =
         !g.paused &&
+        g.schedule == null &&
         (g.pending == null || g.pending == 'verify') &&
         const {'verify', 'failed', 'verified'}.contains(g.stage);
     final remote = g.remote;
@@ -111,6 +114,10 @@ class _ProjectGoalPlan extends StatelessWidget {
             ),
             if (g.verifiedPassed > 0 && g.stage != 'reverted')
               Text('独立复测通过 ${g.verifiedPassed} 项，测试清单一致。'),
+            if (!deleting &&
+                (g.schedule != null ||
+                    (g.stage == 'ready' && !g.paused && g.pending == null)))
+              _ScheduleCard(goal: g, coder: coder, update: schedule),
             if (remote != null && g.stage != 'reverted') ...[
               Text(
                 'Linux 复测 · $remoteStatus',
@@ -213,6 +220,7 @@ class _ProjectGoalPlan extends StatelessWidget {
                   if (!g.paused &&
                       g.pending == null &&
                       g.stage == 'ready' &&
+                      g.schedule == null &&
                       coder)
                     action('推进到待批准', 'generate', task: true),
                   if (canReview) action('核对已保存的修改', 'review', task: true),
@@ -221,6 +229,8 @@ class _ProjectGoalPlan extends StatelessWidget {
                       g.pending == null &&
                       g.stage == 'verified' &&
                       (remote == null || remote.verdict == 'matched') &&
+                      (g.schedule?.includeReview != true ||
+                          g.assessment != null) &&
                       (g.assessment == null ||
                           g.assessment?.state == "accepted") &&
                       hasReport)

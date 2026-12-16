@@ -243,7 +243,28 @@ pub struct ProjectModelIssue {
     pub calls: u32,
     pub role: bool,
 }
+pub struct ProjectScheduleCommand {
+    pub scope: HostWorkspaceRef,
+    pub session: String,
+    pub revision: String,
+    pub action: String,
+    pub delay_seconds: u32,
+    pub include_review: bool,
+    pub confirmation: String,
+}
+
+pub struct ProjectScheduleView {
+    pub state: String,
+    pub next: Option<String>,
+    pub due_unix: String,
+    pub expires_unix: String,
+    pub include_review: bool,
+    pub coding_limit: u32,
+    pub confirmation: String,
+}
+
 pub struct ProjectGoalView {
+    pub schedule: Option<ProjectScheduleView>,
     pub model_issue: Option<ProjectModelIssue>,
     pub assessment: Option<ProjectReviewView>,
     pub remote: Option<GoalRemoteView>,
@@ -260,6 +281,23 @@ pub struct ProjectGoalView {
     pub verified_passed: u32,
     pub snapshot: String,
     pub suite: Option<String>,
+}
+
+/// Schedule only generation, isolated testing and preparation of a review draft.
+/// The session owner must approve file effects and review calls separately.
+pub async fn configure_project_schedule(
+    handle: String,
+    command: ProjectScheduleCommand,
+) -> Result<ProjectGoalView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::goals::schedule::configure(handle, command).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, command);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
 }
 
 pub async fn project_goal(

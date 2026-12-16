@@ -25,7 +25,12 @@ def exercise(base,args):
        ORANGE_CARGO=str(tools['cargo'].resolve()),ORANGE_LLAMA_SERVER=str(model/'build/bin/llama-server'),
        ORANGE_CODER_GGUF=str(model/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
     command=[tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded','acceptance/project_desk_test.dart']
-    if args.restart or args.roles or args.revoke:
+    if args.schedule:
+        assert args.package and (kit/'application/Cargo.toml').is_file()
+        for phase in ('draft','generate','approve','finish','interrupt','revoke'):
+            subprocess.run([*command,'--name','Durable project schedule across paired processes'],
+                cwd=ROOT/'apps/desktop',env=dict(env,OA_SCHEDULE_PHASE=phase),timeout=430,check=True)
+    elif args.restart or args.roles or args.revoke:
         roles=args.roles or args.revoke
         if roles:env['OA_REVIEW_SETUP']='1'
         for phase in (('plan','publish') if roles else ('plan','publish','verify')):
@@ -50,6 +55,7 @@ if __name__=='__main__':
     tests=parser.add_mutually_exclusive_group()
     tests.add_argument('--name')
     tests.add_argument('--restart',action='store_true')
+    tests.add_argument('--schedule',action='store_true',help='Real packaged Rust app schedule across separate paired clients')
     tests.add_argument('--roles',action='store_true')
     tests.add_argument('--revoke',action='store_true')
     args=parser.parse_args()

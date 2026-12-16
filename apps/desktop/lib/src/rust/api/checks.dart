@@ -80,6 +80,16 @@ Future<void> closeProjectDesk({
   session: session,
 );
 
+/// Schedule only generation, isolated testing and preparation of a review draft.
+/// The session owner must approve file effects and review calls separately.
+Future<ProjectGoalView> configureProjectSchedule({
+  required String handle,
+  required ProjectScheduleCommand command,
+}) => RustLib.instance.api.crateApiChecksConfigureProjectSchedule(
+  handle: handle,
+  command: command,
+);
+
 Future<ProjectGoalView?> projectGoal({
   required String handle,
   required ProjectGoalCommand command,
@@ -443,6 +453,7 @@ class ProjectGoalCommand {
 }
 
 class ProjectGoalView {
+  final ProjectScheduleView? schedule;
   final ProjectModelIssue? modelIssue;
   final ProjectReviewView? assessment;
   final GoalRemoteView? remote;
@@ -461,6 +472,7 @@ class ProjectGoalView {
   final String? suite;
 
   const ProjectGoalView({
+    this.schedule,
     this.modelIssue,
     this.assessment,
     this.remote,
@@ -481,6 +493,7 @@ class ProjectGoalView {
 
   @override
   int get hashCode =>
+      schedule.hashCode ^
       modelIssue.hashCode ^
       assessment.hashCode ^
       remote.hashCode ^
@@ -503,6 +516,7 @@ class ProjectGoalView {
       identical(this, other) ||
       other is ProjectGoalView &&
           runtimeType == other.runtimeType &&
+          schedule == other.schedule &&
           modelIssue == other.modelIssue &&
           assessment == other.assessment &&
           remote == other.remote &&
@@ -713,6 +727,92 @@ class ProjectReviewView {
           spent == other.spent &&
           tokenLimit == other.tokenLimit &&
           steps == other.steps;
+}
+
+class ProjectScheduleCommand {
+  final HostWorkspaceRef scope;
+  final String session;
+  final String revision;
+  final String action;
+  final int delaySeconds;
+  final bool includeReview;
+  final String confirmation;
+
+  const ProjectScheduleCommand({
+    required this.scope,
+    required this.session,
+    required this.revision,
+    required this.action,
+    required this.delaySeconds,
+    required this.includeReview,
+    required this.confirmation,
+  });
+
+  @override
+  int get hashCode =>
+      scope.hashCode ^
+      session.hashCode ^
+      revision.hashCode ^
+      action.hashCode ^
+      delaySeconds.hashCode ^
+      includeReview.hashCode ^
+      confirmation.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectScheduleCommand &&
+          runtimeType == other.runtimeType &&
+          scope == other.scope &&
+          session == other.session &&
+          revision == other.revision &&
+          action == other.action &&
+          delaySeconds == other.delaySeconds &&
+          includeReview == other.includeReview &&
+          confirmation == other.confirmation;
+}
+
+class ProjectScheduleView {
+  final String state;
+  final String? next;
+  final String dueUnix;
+  final String expiresUnix;
+  final bool includeReview;
+  final int codingLimit;
+  final String confirmation;
+
+  const ProjectScheduleView({
+    required this.state,
+    this.next,
+    required this.dueUnix,
+    required this.expiresUnix,
+    required this.includeReview,
+    required this.codingLimit,
+    required this.confirmation,
+  });
+
+  @override
+  int get hashCode =>
+      state.hashCode ^
+      next.hashCode ^
+      dueUnix.hashCode ^
+      expiresUnix.hashCode ^
+      includeReview.hashCode ^
+      codingLimit.hashCode ^
+      confirmation.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectScheduleView &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          next == other.next &&
+          dueUnix == other.dueUnix &&
+          expiresUnix == other.expiresUnix &&
+          includeReview == other.includeReview &&
+          codingLimit == other.codingLimit &&
+          confirmation == other.confirmation;
 }
 
 class ProjectTrialView {
