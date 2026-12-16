@@ -67,6 +67,9 @@ class _RunState extends State<OwnedRunDialog> with WidgetsBindingObserver {
   OwnedRunReview? review;
   OwnedRun? answer;
   Timer? expiry, visibility;
+  // A successful read advances the native receipt revision. Canceling the
+  // visibility timer cannot cancel a read that has already left the process.
+  final checks = <String, Future<bool>>{};
   bool current(int n) => mounted && n == epoch;
   int get tokens => drafts.fold(0, (sum, d) => sum + d.tokens);
   @override
@@ -96,24 +99,28 @@ class _RunState extends State<OwnedRunDialog> with WidgetsBindingObserver {
     answer = null;
   }
 
+  Future<bool> verifyAnswer(OwnedRun shown) async {
+    try {
+      final live = await syncOwnedRun(handle: handle, peer: peer, id: shown.id);
+      return live == shown;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void monitorAnswer(int ticket, String id) {
     visibility?.cancel();
     visibility = Timer(const Duration(seconds: 5), () async {
+      final shown = answer;
+      if (!current(ticket) || shown == null || shown.id != id) return;
+      final check = checks.putIfAbsent(id, () => verifyAnswer(shown));
+      final valid = await check;
+      if (identical(checks[id], check)) checks.remove(id);
       if (!current(ticket) || answer?.id != id) return;
-      try {
-        final live = await syncOwnedRun(handle: handle, peer: peer, id: id);
-        if (!current(ticket) || answer?.id != id) return;
-        if (live.result == answer?.result &&
-            live.state == 'completed' &&
-            live.fingerprint == answer?.fingerprint &&
-            live.expiresUnix == answer?.expiresUnix) {
-          monitorAnswer(ticket, id);
-          return;
-        }
-      } catch (_) {
-        // A disconnected or revoked source must not remain visible.
+      if (valid) {
+        monitorAnswer(ticket, id);
+        return;
       }
-      if (!current(ticket) || answer?.id != id) return;
       hideAnswer();
       note = '设备回答或访问权限已变化，已收起内容。';
       await load();
@@ -307,6 +314,17 @@ class _RunState extends State<OwnedRunDialog> with WidgetsBindingObserver {
       note = null;
       pendingDelete = null;
     });
+    final check = checks[row.id];
+    if (check != null) {
+      setState(() => note = '正在核对原任务，请稍候。');
+      final valid = await check;
+      if (!current(n)) return;
+      if (!valid) {
+        note = '未能复核原任务，本次操作已停止。请核对授权后重新同步。';
+        await load();
+        return;
+      }
+    }
     try {
       final result = await switch (action) {
         _Action.sync => syncOwnedRun(handle: handle, peer: peer, id: row.id),
