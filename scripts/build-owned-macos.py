@@ -32,8 +32,8 @@ def build(source, vendor, dest, toolchain, protoc):
         project.mkdir()
         with tempfile.TemporaryFile(dir=work) as data:
             subprocess.run(['git','archive',source,'Cargo.toml','Cargo.lock','rust-toolchain.toml',
-                            'contracts','crates','config','backends','services/worker','services/control-plane/Cargo.toml',
-                            'services/control-plane/src'],cwd=ROOT,stdout=data,check=True)
+                            'contracts','crates','config','backends','services/worker',
+                            'services/control-plane'],cwd=ROOT,stdout=data,check=True)
             data.seek(0)
             with tarfile.open(fileobj=data) as archive:
                 archive.extractall(project,filter='data')
@@ -42,7 +42,7 @@ def build(source, vendor, dest, toolchain, protoc):
         (cargo/'config.toml').write_text(
             '[source.crates-io]\nreplace-with="locked"\n[source.locked]\ndirectory='+json.dumps(str(vendor))+'\n')
         target=work/'target'
-        env=dict(HOME=str(work),PATH=f'{toolchain}:/opt/homebrew/bin:/usr/bin:/bin',
+        env=dict(HOME=str(work),TMPDIR=str(work),PATH=f'{toolchain}:/opt/homebrew/bin:/usr/bin:/bin',
                  CARGO_HOME=str(cargo),CARGO_NET_OFFLINE='true',CARGO_INCREMENTAL='0',
                  CARGO_TARGET_DIR=str(target),PROTOC=protoc,
                  SOURCE_DATE_EPOCH=output('git','show','-s','--format=%ct',source),

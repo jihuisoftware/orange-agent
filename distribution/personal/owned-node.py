@@ -28,11 +28,16 @@ def main():
     parser.add_argument('--model',type=Path)
     parser.add_argument('--port',type=int,default=43138)
     parser.add_argument('--pool',action='store_true',help='offer idle slots to explicitly paired personal devices')
+    parser.add_argument('--workspaces',action='store_true',help='allow separately approved private workspace summaries')
     parser.add_argument('--pair',action='store_true')
     parser.add_argument('--control',nargs='+')
     args=parser.parse_args()
     os.umask(0o077)
     proof=json.loads((ROOT/'manifest.json').read_bytes())
+    required={'bin/orange-personal-node','bin/llama-server','owned-node.py','Cargo.lock','README.md'}
+    if (proof.get('cpu_only') is not True or proof.get('model')!=MODEL or
+            proof.get('inference_guard')!='owner-socket-v1' or not required.issubset(proof['files'])):
+        parser.error('Incomplete private CPU node release')
     for name,sha in proof['files'].items():
         path=ROOT/name
         if path.resolve()!=path or ROOT not in path.parents:
@@ -48,7 +53,7 @@ def main():
     if len(os.fsencode(state/'engine/engine.sock'))>100:
         parser.error('Use a shorter private state directory')
     if args.control:
-        if args.model or args.pair or args.pool:
+        if args.model or args.pair or args.pool or args.workspaces:
             parser.error('Control mode cannot launch a model')
         os.execv(node,[str(node),'--control',str(state),*args.control])
     if not args.model or not 1024<=args.port<=65535:
@@ -71,7 +76,14 @@ def main():
             Path(tmp.name).unlink()
     if args.pair:
         print('一次性配对文件',state/'pair.json',flush=True)
-    os.execv(node,[str(node),str(path),str(state)]+(['--pair'] if args.pair else [])+(['--pool'] if args.pool else []))
+    command=[str(node),str(path),str(state)]
+    if args.pair:
+        command.append('--pair')
+    if args.pool:
+        command.append('--pool')
+    if args.workspaces:
+        command.append('--workspaces')
+    os.execv(node,command)
 
 
 if __name__=='__main__':
