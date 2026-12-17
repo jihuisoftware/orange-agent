@@ -166,14 +166,55 @@ async fn temporary_prefix_is_fenced_and_never_committed_by_the_preview() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     preview.sequence = 2;
     preview.text = "Hell".into();
-    raw.publish_text_preview(preview.clone())
+    // Reproduce contention on a running job, not only on a queued job.
+    let mut barrier = pool.begin().await.expect("job barrier");
+    sqlx::query("SELECT job_id FROM jobs WHERE job_id=$1 FOR UPDATE")
+        .bind(&c.f.job)
+        .fetch_one(&mut *barrier)
         .await
-        .expect("next prefix");
+        .expect("lock live job");
+    let (next, _) = tokio::join!(raw.publish_text_preview(preview.clone()), async {
+        tokio::time::sleep(Duration::from_millis(1180)).await;
+        barrier.rollback().await.expect("release live job");
+    });
+    assert_eq!(
+        next.expect("next prefix after job contention")
+            .into_inner()
+            .sequence,
+        2
+    );
+    println!("STREAM_JOB locked_ms=1180 next_sequence=2");
     let (code, second) = status(&c, &watch, &route, &gen2).await;
     assert_eq!(code, 200, "{second}");
     assert_eq!(second["temporary"]["text"], "Hell");
     assert_eq!(second["seq"], first["seq"]);
     assert_eq!(second["temporary"]["sequence"], "2");
+    let mut blocked = pool.begin().await.expect("persistent job barrier");
+    sqlx::query("SELECT job_id FROM jobs WHERE job_id=$1 FOR UPDATE")
+        .bind(&c.f.job)
+        .fetch_one(&mut *blocked)
+        .await
+        .expect("lock live job");
+    let mut third = preview.clone();
+    third.sequence = 3;
+    third.text = "Hello".into();
+    let error = tokio::time::timeout(Duration::from_secs(2), raw.publish_text_preview(third))
+        .await
+        .expect("publisher must finish within worker budget")
+        .expect_err("unavailable preview cannot publish");
+    assert!(matches!(
+        error.code(),
+        tonic::Code::DeadlineExceeded | tonic::Code::Unavailable
+    ));
+    blocked
+        .rollback()
+        .await
+        .expect("release persistent barrier");
+    let (code, retained) = status(&c, &watch, &route, &gen2).await;
+    assert_eq!(code, 200);
+    assert_eq!(retained["temporary"]["sequence"], "2");
+    assert_eq!(retained["temporary"]["text"], "Hell");
+    println!("STREAM_JOB sustained=denied previous_unchanged=true");
     assert_eq!(
         status(&c, &watch, &route.replace(&c.f.job, "other"), &gen2)
             .await

@@ -139,6 +139,11 @@ impl ArtifactStore {
             return Err(SessionError::Invalid);
         }
         let mut tx = self.inner.pool.begin().await?;
+        // A preview is disposable. Never hold the provider and session rows
+        // for a whole RPC while waiting behind a job update.
+        sqlx::query("SET LOCAL lock_timeout='60ms'")
+            .execute(&mut *tx)
+            .await?;
         sessions.authorize_in(&mut tx, s).await?;
         let row=sqlx::query("SELECT a.* FROM worker_execution_attempts a
             JOIN jobs j ON j.job_id=a.job_id

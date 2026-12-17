@@ -408,16 +408,36 @@ impl WorkerGateway for Gateway {
             .map_err(|_| Status::resource_exhausted("preview limit"))?;
         let peer = fingerprint(&request)?;
         let frame = request.into_inner();
-        let result = tokio::time::timeout(Duration::from_secs(1), async {
-            let session = self
-                .store
-                .input_peer(&peer, &frame.session_id)
-                .await
-                .map_err(status)?;
-            store
-                .publish_preview(&self.store, &session, frame)
-                .await
-                .map_err(status)
+        // The worker gives this frame two seconds. Keep the same concurrency
+        // permit and sequence. Only a rolled-back lock conflict before buffer
+        // publication is repeatable. Never resend output or renew a lease here.
+        let result = tokio::time::timeout(Duration::from_millis(1650), async {
+            let mut delays = [40, 80, 120, 160, 200, 240, 240].into_iter();
+            loop {
+                if *self.shutdown.borrow() {
+                    return Err(Status::unavailable("gateway stopping"));
+                }
+                let session = self
+                    .store
+                    .input_peer(&peer, &frame.session_id)
+                    .await
+                    .map_err(status)?;
+                match store
+                    .publish_preview(&self.store, &session, frame.clone())
+                    .await
+                {
+                    Err(SessionError::Database(ref e))
+                        if e.as_database_error().and_then(|db| db.code()).as_deref()
+                            == Some("55P03") =>
+                    {
+                        let Some(delay) = delays.next() else {
+                            return Err(Status::unavailable("preview lock busy"));
+                        };
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                    }
+                    result => return result.map_err(status),
+                }
+            }
         })
         .await
         .map_err(|_| Status::deadline_exceeded("preview deadline"))??;
