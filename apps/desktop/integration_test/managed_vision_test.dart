@@ -56,8 +56,11 @@ Future<void> readExcerpt(WidgetTester t, String handle, Uint8List bytes) async {
     await waitFor('extract');
     expect(key('extracted'), findsNothing);
     expect(key('question'), findsNothing);
+    final watch = Stopwatch()..start();
     await tap('extract');
     await waitFor('extracted');
+    watch.stop();
+    debugPrint('OCR_WINDOW elapsed_ms=${watch.elapsedMilliseconds}');
     final contents = t.widget<SelectableText>(key('extracted')).data!;
     expect(
       contents.toLowerCase().replaceAll(RegExp(r'\s+'), ' '),

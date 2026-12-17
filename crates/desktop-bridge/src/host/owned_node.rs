@@ -1,6 +1,7 @@
 //! Personal device only. Reviewing an offer or a prompt never opens a socket.
 //! Pairing payloads and questions live in memory only. Persist the local credential
 //! and operation identity before I/O so losing a reply never requires a new POST.
+mod identity;
 pub(crate) mod pool;
 mod pool_wire;
 pub(crate) mod project;
@@ -159,7 +160,7 @@ impl Access {
     }
 }
 async fn response<T: serde::de::DeserializeOwned>(req: RequestBuilder) -> Result<T> {
-    let mut r = req.send().await.map_err(unknown)?;
+    let r = req.send().await.map_err(unknown)?;
     match r.status().as_u16() {
         200 => (),
         403 => return Err(failure("OWNED_DENIED")),
@@ -167,8 +168,15 @@ async fn response<T: serde::de::DeserializeOwned>(req: RequestBuilder) -> Result
         409 => return Err(changed()),
         _ => return Err(unknown(())),
     }
+    response_body(r, unknown).await
+}
+
+async fn response_body<T: serde::de::DeserializeOwned>(
+    mut r: reqwest::Response,
+    on_read_error: fn(reqwest::Error) -> BridgeError,
+) -> Result<T> {
     let mut buf = Vec::new();
-    while let Some(chunk) = r.chunk().await.map_err(unknown)? {
+    while let Some(chunk) = r.chunk().await.map_err(on_read_error)? {
         if buf.len() + chunk.len() > 131072 {
             return Err(invalid());
         }
@@ -350,7 +358,7 @@ async fn ready(handle: &str, peer: String) -> Result<OwnedDevice> {
 pub(crate) async fn check(handle: String, peer: String) -> Result<OwnedDevice> {
     let id = peer.clone();
     let a = local(&handle, move |h| access(&db(h)?, &id)).await?;
-    let result: Device = match response(a.request(Method::GET, "device")?).await {
+    let result = match identity::inspect(&a).await {
         Ok(info) => info,
         Err(e) if e.code == "OWNED_DENIED" => {
             clear_access(&handle, peer).await?;
@@ -358,15 +366,7 @@ pub(crate) async fn check(handle: String, peer: String) -> Result<OwnedDevice> {
         }
         Err(e) => return Err(e),
     };
-    a.verify(&result)?;
-    if a.view.state == "revoking" {
-        return local(&handle,move|h|{
-            let db=db(h)?;
-            if db.execute("UPDATE owned_peers SET state='revoke_required' WHERE peer=? AND state='revoking'",[&peer]).map_err(storage)?!=1{return Err(changed())}
-            Ok(access(&db,&peer)?.view)
-        }).await;
-    }
-    ready(&handle, peer).await
+    local(&handle, move |h| identity::finish(&db(h)?, &a, &result)).await
 }
 pub(crate) async fn revoke(handle: String, peer: String) -> Result<()> {
     let id = peer.clone();

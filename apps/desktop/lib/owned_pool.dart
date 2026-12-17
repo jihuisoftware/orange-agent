@@ -472,6 +472,16 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     final usable = candidates.contains(m),
         selected = d.peer == chosen && usable;
     final colors = Theme.of(context).colorScheme;
+    final help = switch (o?.state) {
+      'unreachable' => '检查节点是否唤醒，核对本机网络和地址。不会自动改投其他设备。',
+      'unsupported' => '请在节点上核对版本，并确认已启用算力池。',
+      'invalid' => '请先在“自有设备推理”核对身份和模型配置。',
+      'quarantined' => '节点尚未确认资源已释放。请等待回收完成再检查。',
+      'closing' => '节点正在关闭，恢复运行后再检查。',
+      'paused' => '需要在原设备上恢复接单，再重新检查。',
+      'scheduled' => '请等待已批准的计划任务结束，再检查空闲情况。',
+      _ => null,
+    };
     final status = o == null
         ? '尚未检查'
         : o.state == 'idle'
@@ -512,6 +522,8 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
                   color: usable ? colors.primary : colors.onSurfaceVariant,
                 ),
               ),
+            if (m.included && help != null)
+              Text(help, style: Theme.of(context).textTheme.bodySmall),
             Wrap(
               spacing: 8,
               children: [

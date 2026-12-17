@@ -192,7 +192,12 @@ void main() {
         await t.pump();
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       }
-      if (mode == 'timeout') await t.pump(const Duration(seconds: 91));
+      if (mode == 'timeout') {
+        await t.pump(const Duration(seconds: 8));
+        await t.pump();
+        expect(find.textContaining('首次识别可能需要几十秒'), findsOneWidget);
+        await t.pump(const Duration(seconds: 83));
+      }
       if (['inactive', 'timeout', 'cancel'].contains(mode)) {
         expect(calls, ['recognize', 'cancel']);
       }

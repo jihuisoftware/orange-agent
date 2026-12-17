@@ -28,6 +28,22 @@ enum _TaskAction { read, cancel, delete }
 
 enum _ReviewSource { file, paste, question }
 
+String _identityProblem(Object e) => switch (e is BridgeError ? e.code : '') {
+  'OWNED_CHECK_TIMEOUT' => '设备核对超时。请确认设备已唤醒、网络可用，再手动核对。',
+  'OWNED_CHECK_CONNECT' =>
+    '未能建立可信连接。请检查节点是否运行、两端网络和地址端口是否仍然匹配。若节点换了证书，请先在原设备上核对指纹。',
+  'OWNED_CHECK_INTERRUPTED' => '读取设备信息时连接中断。请在网络恢复后重新核对。',
+  'OWNED_CHECK_BUSY' => '节点暂时无法响应。请稍后手动核对。',
+  'OWNED_CHECK_PROTOCOL' => '节点接口或响应格式不匹配。请核对个人节点版本与地址。',
+  'OWNED_CHECK_MODEL' => '节点的模型、推理后端或上下文规格与配对要求不一致。请在原设备上检查配置。',
+  'OWNED_CHECK_IDENTITY' => '设备身份与原配对不符。请停止发送，先在原设备上逐字核对指纹。',
+  'OWNED_CHECK_SERVICE' => '节点未正常响应。请在原设备上检查个人节点服务状态。',
+  'OWNED_DENIED' => '设备已拒绝本次访问，本机配对已失效。需要继续使用时，请在原设备上生成新的配对文件。',
+  'OWNED_STORAGE' => '本机无法核对配对记录。请检查存储空间和应用目录权限。',
+  'OWNED_INVALID' => '本机配对地址或证书无效。请检查原设备提供的配对资料。',
+  _ => '未能确认原配对状态。请重新选择设备并核对。',
+};
+
 class _OwnedNodePanelState extends State<OwnedNodePanel>
     with WidgetsBindingObserver {
   final offer = TextEditingController(), question = TextEditingController();
@@ -42,6 +58,16 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     },
   );
   String? message;
+  String? checkNote;
+  bool checked = false;
+  Timer? freshness;
+
+  void forgetCheck() {
+    freshness?.cancel();
+    checkNote = null;
+    checked = false;
+  }
+
   bool busy = false, expanded = false;
   late final watch = OwnedTaskWatch(
     read: (peer, id) => inspectOwnedTask(handle: handle, peer: peer, id: id),
@@ -141,6 +167,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
 
   void reset() {
     watch.stop();
+    forgetCheck();
     ++epoch;
     busy = false;
     expiry?.cancel();
@@ -185,6 +212,9 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
         : <OwnedTask>[];
     if (!live(ticket)) return;
     setState(() {
+      if (selected?.peer != device?.peer || device?.state != 'ready') {
+        question.clear();
+      }
       devices = all;
       selected = device;
       tasks = history;
@@ -196,6 +226,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     watch.stop();
     final ticket = ++epoch;
     setState(() {
+      forgetCheck();
       busy = true;
       message = null;
       display.clear();
@@ -204,13 +235,18 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
       await action(ticket);
     } catch (e) {
       if (live(ticket)) {
-        setState(() => message = describe(e));
+        setState(() {
+          forgetCheck();
+          message = describe(e);
+        });
         try {
           await load(ticket, selected?.peer);
         } catch (_) {
           if (live(ticket)) {
             setState(() {
               devices = [];
+              question.clear();
+              forgetCheck();
               tasks = [];
               selected = null;
               message = '无法读取本机记录，请重新打开面板。';
@@ -222,6 +258,48 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
       if (live(ticket)) setState(() => busy = false);
     }
   }
+
+  Future<void> checkDevice(OwnedDevice device) => run((ticket) async {
+    setState(() => checkNote = '正在核对所选设备的身份与配置…');
+    final clock = Stopwatch()..start();
+    OwnedDevice? verified;
+    String? issue;
+    try {
+      verified = await inspectOwnedDevice(handle: handle, peer: device.peer);
+    } catch (error) {
+      issue = _identityProblem(error);
+    }
+    clock.stop();
+    if (!live(ticket)) return;
+    await load(ticket, device.peer);
+    if (!live(ticket)) return;
+    final current = selected;
+    final matches =
+        verified != null &&
+        current != null &&
+        current.peer == device.peer &&
+        verified.peer == device.peer &&
+        current.device == device.device &&
+        verified.device == device.device &&
+        current.endpoint == device.endpoint &&
+        verified.endpoint == device.endpoint &&
+        current.backend == device.backend &&
+        verified.backend == device.backend &&
+        current.state == verified.state;
+    setState(() {
+      checked = matches && current.state == 'ready';
+      checkNote =
+          issue ??
+          (checked
+              ? '已核对设备身份。\n${backend(device.backend)} · 模型与上下文规格匹配 · 本次核对耗时 ${clock.elapsedMilliseconds} ms。空闲情况请到“我的算力池”单独检查。'
+              : matches && current.state == 'revoke_required'
+              ? '原设备仍保留配对。请再次点击“撤销配对”完成撤销，期间不可提交任务。'
+              : '设备信息已变化。请重新选择并核对。');
+    });
+    freshness = Timer(const Duration(minutes: 1), () {
+      if (live(ticket)) setState(forgetCheck);
+    });
+  });
 
   void deadline(String? unix, VoidCallback hide) {
     expiry?.cancel();
@@ -522,24 +600,26 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                           }),
                   ),
               ],
+              if (checkNote case final note?)
+                Semantics(
+                  liveRegion: true,
+                  child: ListTile(
+                    key: const ValueKey('owned-identity-report'),
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      checked ? Icons.verified_outlined : Icons.info_outline,
+                    ),
+                    title: Text(note),
+                    subtitle: const Text('仅核对所选设备，不发送问题或文件，不切换设备。'),
+                  ),
+                ),
               if (d != null && r == null) ...[
                 SelectableText('设备指纹 SHA-256\n${d.device}'),
                 Wrap(
                   spacing: 10,
                   children: [
                     TextButton(
-                      onPressed: busy
-                          ? null
-                          : () => run((ticket) async {
-                              await inspectOwnedDevice(
-                                handle: handle,
-                                peer: d.peer,
-                              );
-                              if (live(ticket)) await load(ticket, d.peer);
-                              if (live(ticket)) {
-                                setState(() => message = '已核对设备身份。');
-                              }
-                            }),
+                      onPressed: busy ? null : () => checkDevice(d),
                       child: const Text('联网核对设备'),
                     ),
                     if (d.state == 'ready')

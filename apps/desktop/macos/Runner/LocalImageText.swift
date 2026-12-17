@@ -89,7 +89,9 @@ final class LocalImageText {
     let selected = ["zh-Hans", "en-US", "zh-Hant"].filter(languages.contains)
     guard !selected.isEmpty else { throw Failure.unavailable }
     request.recognitionLanguages = selected
-    if #available(macOS 13.0, *) { request.automaticallyDetectsLanguage = true }
+    // Detecting the language again adds a costly second pass on a cold Mac.
+    // Keep accurate recognition with the explicit Chinese and English list.
+    if #available(macOS 13.0, *) { request.automaticallyDetectsLanguage = false }
     request.usesLanguageCorrection = true
     try check(recognizing: true)
     try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])

@@ -276,6 +276,11 @@ class _VisionDialogState extends State<VisionDialog>
     final snapshot = image!;
     final digest = info!.sha256;
     reading = request;
+    final slow = Timer(const Duration(seconds: 8), () {
+      if (live(n) && reading == request) {
+        setState(() => busy = '仍在本机提取文字，首次识别可能需要几十秒。可随时取消。');
+      }
+    });
     try {
       final result = await request.read(snapshot, digest);
       if (!live(n) ||
@@ -294,6 +299,7 @@ class _VisionDialogState extends State<VisionDialog>
         }
       });
     } finally {
+      slow.cancel();
       if (reading == request) reading = null;
     }
   });

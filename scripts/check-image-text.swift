@@ -40,7 +40,9 @@ import CryptoKit
     let bytes = try PersonalAttachment.visionSnapshot(fixture)
     let hash = digest(bytes)
     let job = LocalImageText(id: UUID().uuidString)
+    let start = DispatchTime.now().uptimeNanoseconds
     let lines = try job.recognize(bytes, expected: hash).lines
+    let elapsed = (DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     guard lines.joined(separator: " ").lowercased().contains("a powdery surface is closely explored"),
           try Data(contentsOf: fixture) == original else { throw ProbeFailure.mismatch }
     print("OCR_CROP exact=true sourceUnchanged=true")
@@ -69,6 +71,13 @@ import CryptoKit
       throw ProbeFailure.mismatch
     }
     print("OCR_CN printed=true digits=true")
+    if CommandLine.arguments.dropFirst(2).first == "--time" {
+      let then = DispatchTime.now().uptimeNanoseconds
+      let repeated = try LocalImageText(id: "repeat").recognize(bytes, expected: hash)
+      let warm = (DispatchTime.now().uptimeNanoseconds - then) / 1_000_000
+      guard repeated.lines == lines, elapsed < 90000, warm < 90000 else { throw ProbeFailure.mismatch }
+      print("OCR_TIME first_ms=\(elapsed) repeat_ms=\(warm) unchanged=true")
+    }
   }
 
   static func main() {
