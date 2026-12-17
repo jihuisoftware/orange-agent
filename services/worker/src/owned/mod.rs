@@ -16,11 +16,12 @@ pub mod wire;
 #[path = "../../../../contracts/personal-node/workspace_v3.rs"]
 pub mod workspace_wire;
 use orange_model_runtime::supervisor::CpuProfile;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+pub use server::inference_guard;
 pub use server::{control, serve, serve_with_options, serve_with_vm, serve_with_workspaces};
 use std::{path::PathBuf, time::Duration};
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub bind: std::net::SocketAddr,

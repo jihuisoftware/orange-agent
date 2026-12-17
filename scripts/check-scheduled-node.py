@@ -31,10 +31,17 @@ def digest(v):
 
 
 @contextmanager
-def running(exe,root,cfg,prior=None,workspaces=False,pool=False,vm=None,cargo=None):
+def running(exe,root,cfg,prior=None,workspaces=False,pool=False,vm=None,cargo=None,*,interruption_test=False):
     config=root/'config.json'
     config.write_bytes(wire(cfg))
     proc=subprocess.Popen([exe,config,root,*(['--pair'] if prior is None else []),*(['--workspaces'] if workspaces else []),*(['--pool'] if pool else []),*(['--rust-vm',*vm] if vm else []),*(['--cargo-vm',*cargo] if cargo else [])],cwd=root,env={'PATH':'/usr/bin:/bin'},stdout=subprocess.PIPE)
+    interrupted=False
+    def interrupt():
+        nonlocal interrupted
+        assert interruption_test and not interrupted and proc.poll() is None
+        proc.kill()
+        interrupted=True
+        assert proc.wait(timeout=12)==-signal.SIGKILL
     try:
         with selectors.DefaultSelector() as sel:
             sel.register(proc.stdout,selectors.EVENT_READ)
@@ -66,12 +73,15 @@ def running(exe,root,cfg,prior=None,workspaces=False,pool=False,vm=None,cargo=No
                     return json.loads(r.read())
             finally:
                 c.close()
-        yield offer,send
+        if interruption_test:
+            yield offer,send,proc.pid,interrupt
+        else:
+            yield offer,send
     finally:
         if proc.poll() is None:
             proc.send_signal(signal.SIGINT)
         try:
-            assert proc.wait(35)==0
+            assert proc.wait(35)==(-signal.SIGKILL if interrupted else 0)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()

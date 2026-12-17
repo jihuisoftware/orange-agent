@@ -19,6 +19,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let config = args.next().ok_or("expected config file")?;
+    if config == "--personal-inference" {
+        if args.next().is_some() {
+            return Err("unexpected inference arguments".into());
+        }
+        orange_worker::owned::inference_guard().await?;
+        return Ok(());
+    }
     let root = args.next().ok_or("expected private state directory")?;
     if config == "--control" {
         let command = args

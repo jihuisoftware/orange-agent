@@ -1,3 +1,4 @@
+mod guard;
 mod operator;
 mod pool;
 mod schedule;
@@ -10,6 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+pub use guard::inference_guard;
 pub use operator::control;
 use orange_model_runtime::{
     GenerateRequest, Message, Role,
@@ -76,7 +78,7 @@ struct Node {
     quarantined: bool,
     closing: bool,
     config: Config,
-    engine: PathBuf,
+    engine: guard::Engine,
     offer: PathBuf,
     endpoint: String,
     certificate: String,
@@ -207,7 +209,7 @@ async fn submit(
 async fn leased(
     resources: Arc<tokio::sync::Mutex<Slot>>,
     cfg: Config,
-    engine: PathBuf,
+    engine: guard::Engine,
     question: Question,
     rx: watch::Receiver<bool>,
     interrupt: watch::Sender<bool>,
@@ -216,7 +218,7 @@ async fn leased(
     let Ok((grant, baseline)) = slot.reserve(&question.id).await else {
         return (None, false);
     };
-    let mut work = Box::pin(infer(cfg, engine, question, rx, baseline));
+    let mut work = Box::pin(engine.run(cfg, question, rx, baseline));
     let mut heartbeat = tokio::time::interval(Duration::from_secs(4));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (answer, stopped) = loop {
@@ -508,7 +510,7 @@ pub async fn serve_with_vm(
         certificate: id.cert,
         offer: offer.clone(),
         config,
-        engine,
+        engine: guard::Engine::new(engine, lock.try_clone()?),
         active: None,
         workspace: None,
         workspace_enabled,
