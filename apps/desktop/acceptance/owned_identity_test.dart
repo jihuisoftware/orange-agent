@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -71,7 +72,7 @@ void main() {
       ),
     );
     await tap('自有设备推理');
-    if (stage == 'pair') {
+    if (stage == 'pair' || stage == 'answer') {
       expect(await devices(), isEmpty);
       await t.enterText(
         find.byType(TextField).first,
@@ -84,6 +85,113 @@ void main() {
       await tap(endpoint);
     }
     expect(find.byKey(const ValueKey('owned-identity-report')), findsNothing);
+    if (const {'answer', 'missed', 'hidden', 'erase'}.contains(stage)) {
+      final peer = (await devices())!.single.peer;
+      final handle = host.handle;
+      Future<List<OwnedTask>> rows() async =>
+          (await t.runAsync(() => listOwnedTasks(handle: handle, peer: peer)))!;
+      Future<void> submit(String question) async {
+        await t.enterText(find.byType(TextField).last, question);
+        await tap('预览发送内容');
+        await tap('仅批准本次发送');
+      }
+
+      final proof = File('$root/task');
+      if (stage == 'answer') {
+        final seed = Random.secure().nextInt(1 << 30);
+        final marker = 'ORANGE_$seed';
+        await submit(
+          'Repeat this exact verification token without commentary: $marker',
+        );
+        final deadline = DateTime.now().add(const Duration(seconds: 130));
+        while (find.textContaining(marker).evaluate().isEmpty) {
+          if (DateTime.now().isAfter(deadline)) {
+            fail('confirmed answer timeout');
+          }
+          await tap('查询原任务');
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 200)),
+          );
+        }
+        final row = (await rows()).single;
+        expect(row.phase, 'completed');
+        proof.writeAsStringSync(row.id, flush: true);
+        debugPrint('CHECK_ANSWER verified=true approvedOnce=true');
+      } else {
+        final original = proof.readAsStringSync();
+        Future<OwnedTask> item() async =>
+            (await rows()).singleWhere((r) => r.id == original);
+        if (stage == 'missed') {
+          expect((await item()).phase, 'completed');
+          await submit('disconnected submission fixture');
+          final missing = (await rows()).singleWhere(
+            (r) => r.phase == 'unconfirmed',
+          );
+          final denied = await t.runAsync(() async {
+            await expectLater(
+              forgetOwnedTask(handle: handle, peer: peer, id: missing.id),
+              throwsA(
+                isA<BridgeError>().having(
+                  (e) => e.code,
+                  'code',
+                  'OWNED_CHANGED',
+                ),
+              ),
+            );
+            return true;
+          });
+          expect(denied, isTrue);
+        }
+        expect(
+          (await rows()).where((v) => v.phase == 'unconfirmed'),
+          hasLength(1),
+        );
+        expect(find.textContaining('尚未收到回执'), findsOneWidget);
+        switch (stage) {
+          case 'missed':
+            await tap('删除回答');
+            await tap('确认');
+            expect((await item()).phase, 'delete_pending');
+            expect(find.text('再次请求删除'), findsOneWidget);
+            debugPrint(
+              'CHECK_MISSED sendUnconfirmed=true unconfirmedDeleteDenied=true deletePending=true',
+            );
+          case 'hidden':
+            final read = await t.runAsync(
+              () => inspectOwnedTask(handle: handle, peer: peer, id: original),
+            );
+            expect(read!.phase, 'delete_pending');
+            expect(read.result, isNull);
+            expect(read.expiresUnix, isNull);
+            final query = find.byKey(ValueKey('owned-query-$original'));
+            await t.ensureVisible(query);
+            await t.pumpAndSettle();
+            await t.tap(query);
+            await t.pump();
+            await settle();
+            expect(find.byKey(const ValueKey('device-answer')), findsNothing);
+            expect(find.textContaining('删除尚未确认'), findsOneWidget);
+            await tap('再次请求删除');
+            await tap('返回');
+            expect((await item()).phase, 'delete_pending');
+            debugPrint('CHECK_HIDDEN payloadBlocked=true declinedRetry=true');
+          case 'erase':
+            await tap('再次请求删除');
+            expect(find.textContaining('编号保留以防重复执行'), findsOneWidget);
+            await tap('确认');
+            expect((await item()).phase, 'deleted');
+            expect(find.byKey(ValueKey('owned-query-$original')), findsNothing);
+            await tap('撤销配对');
+            await tap('确认');
+            expect(find.text('已撤销设备配对。'), findsOneWidget);
+            debugPrint(
+              'CHECK_ERASE explicitlyApproved=true deleted=true revoked=true',
+            );
+        }
+      }
+      await t.pumpWidget(const SizedBox.shrink());
+      return;
+    }
     await tap('联网核对设备');
     expect(find.byKey(const ValueKey('owned-identity-report')), findsOneWidget);
     switch (stage) {

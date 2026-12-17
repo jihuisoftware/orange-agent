@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'owned_task_watch.dart';
+import 'owned_task_status.dart';
 import 'owned_answer_guard.dart';
 import 'owned_pool.dart';
 import 'owned_run_dialog.dart';
@@ -431,7 +432,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
 
   Future<void> act(OwnedTask row, _TaskAction action) async {
     if (action == _TaskAction.delete &&
-        !await confirm('删除设备上的回答？', '原编号保留以防重复执行。删除后无法恢复内容。')) {
+        !await confirm(taskDeleteTitle(row.phase), taskDeleteDetail(row.id))) {
       return;
     }
     await run((ticket) async {
@@ -487,22 +488,22 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     _ => '未识别的后端',
   };
 
-  String label(String state) => switch (state) {
-    'pairing' => '等待核对配对',
-    'ready' => '已配对',
-    'revoking' => '撤销结果待核对',
-    'revoke_required' => '仍需撤销',
-    'running' => '推理中',
-    'cancelling' => '等待停止',
-    'cancel_pending' => '取消结果待核对',
-    'delete_pending' => '删除结果待核对',
-    'completed' => '回答已就绪',
-    'failed' => '任务失败',
-    'deleted' => '回答已删除',
-    'expired' => '回答已过期',
-    'cancelled' => '已停止',
-    _ => '结果未知',
-  };
+  String label(String state) =>
+      taskStateLabel(state) ??
+      switch (state) {
+        'pairing' => '等待核对配对',
+        'ready' => '已配对',
+        'revoking' => '撤销结果待核对',
+        'revoke_required' => '仍需撤销',
+        'running' => '推理中',
+        'cancelling' => '等待停止',
+        'completed' => '回答已就绪',
+        'failed' => '任务失败',
+        'deleted' => '回答已删除',
+        'expired' => '回答已过期',
+        'cancelled' => '已停止',
+        _ => '状态待核对',
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -722,7 +723,15 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               if (r == null && tasks.isNotEmpty) ...[
                 const Divider(),
                 const Text('最近任务 · 选择自动查询后，仅重连原设备。收起面板或切到后台即停止。'),
-                for (final row in tasks)
+                for (final row in tasks) ...[
+                  if (taskGuidance(row.phase) case final String hint)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        hint,
+                        key: ValueKey('task-guidance-${row.id}'),
+                      ),
+                    ),
                   Wrap(
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
@@ -730,6 +739,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                       SelectableText('${label(row.phase)} · ${row.id}'),
                       if (row.phase != 'deleted')
                         TextButton(
+                          key: ValueKey('owned-query-${row.id}'),
                           onPressed: busy
                               ? null
                               : () => act(row, _TaskAction.read),
@@ -738,7 +748,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                       if ([
                         'running',
                         'cancelling',
-                        'unknown',
+                        'unconfirmed',
                         'cancel_pending',
                         'delete_pending',
                       ].contains(row.phase))
@@ -760,20 +770,16 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                               : () => act(row, _TaskAction.cancel),
                           child: const Text('取消推理'),
                         ),
-                      if ([
-                        'completed',
-                        'failed',
-                        'expired',
-                        'cancelled',
-                      ].contains(row.phase))
+                      if (taskDeleteLabel(row.phase) case final String title)
                         TextButton(
                           onPressed: busy
                               ? null
                               : () => act(row, _TaskAction.delete),
-                          child: const Text('删除回答'),
+                          child: Text(title),
                         ),
                     ],
                   ),
+                ],
               ],
             ],
           ],

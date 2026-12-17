@@ -307,7 +307,7 @@ fn record(c: &mut Connection, r: &Review) -> Result<Access> {
     let a = current(&r.ready, &tx)?;
     let v = &r.view;
     tx.execute(
-        "INSERT INTO owned_tasks(id,peer,approval,phase) VALUES(?,?,?,'unknown')",
+        "INSERT INTO owned_tasks(id,peer,approval,phase) VALUES(?,?,?,'unconfirmed')",
         params![v.review_id, v.peer, v.digest],
     )
     .map_err(storage)?;
@@ -386,11 +386,12 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
 pub(crate) async fn history(handle: String) -> Result<Vec<OwnedTask>> {
     local(&handle,|h|{
         let c=db(h)?;
-        let mut stmt=c.prepare("SELECT t.id,t.peer,t.approval,t.phase FROM owned_tasks t
+        let mut stmt=c.prepare("SELECT t.id,t.peer,t.approval,
+          CASE WHEN t.phase='unknown' AND t.revision=0 THEN 'unconfirmed' ELSE t.phase END FROM owned_tasks t
           JOIN owned_pool_jobs j ON t.id=j.id AND t.peer=j.peer
           JOIN owned_peers p ON t.peer=p.peer AND p.state='ready'
           JOIN owned_pool_members m ON m.peer=t.peer AND m.enabled=1
-          ORDER BY t.phase IN ('unknown','running','cancelling','cancel_pending','delete_pending') DESC,t.rowid DESC LIMIT 100").map_err(storage)?;
+          ORDER BY t.phase IN ('unconfirmed','running','cancelling','cancel_pending','delete_pending') DESC,t.rowid DESC LIMIT 100").map_err(storage)?;
         stmt.query_map([],|r|Ok(OwnedTask{id:r.get(0)?,peer:r.get(1)?,approval:r.get(2)?,phase:r.get(3)?,result:None,expires_unix:None}))
         .map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await

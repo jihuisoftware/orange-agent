@@ -5,6 +5,7 @@ mod identity;
 pub(crate) mod pool;
 mod pool_wire;
 pub(crate) mod project;
+mod receipts;
 mod run_wire;
 pub(crate) mod schedule;
 mod wire;
@@ -313,7 +314,7 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
             }
             Command::Submit(q)=>{
                 let n=db.execute("INSERT INTO owned_tasks(id,peer,approval,phase)
-                   SELECT ?1,peer,?2,'unknown' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND state='ready'",
+                   SELECT ?1,peer,?2,'unconfirmed' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND state='ready'",
                     params![q.id,v.digest,v.peer,v.device,v.endpoint,v.backend]).map_err(storage)?;
                 if n!=1{return Err(changed())}
             }
@@ -425,7 +426,8 @@ pub(crate) async fn tasks(handle: String, peer: String) -> Result<Vec<OwnedTask>
     local(&handle,move|h|{
         let db=db(h)?;
         if access(&db,&peer)?.view.state!="ready"{return Err(changed())}
-        let mut stmt=db.prepare("SELECT id,phase,approval FROM owned_tasks WHERE peer=? ORDER BY rowid DESC LIMIT 100").map_err(storage)?;
+        let mut stmt=db.prepare("SELECT id,CASE WHEN phase='unknown' AND revision=0 THEN 'unconfirmed' ELSE phase END,approval
+            FROM owned_tasks WHERE peer=? ORDER BY phase IN ('unconfirmed','running','cancelling','cancel_pending','delete_pending') DESC,rowid DESC LIMIT 100").map_err(storage)?;
         stmt.query_map([&peer],|r|Ok(OwnedTask{id:r.get(0)?,peer:peer.clone(),phase:r.get(1)?,approval:r.get(2)?,result:None,expires_unix:None}))
             .map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
@@ -452,25 +454,7 @@ pub(crate) async fn task(
         if a.view.state != "ready" {
             return Err(changed());
         }
-        let (proof, n): (String, i64) = db
-            .query_row(
-                "SELECT approval,revision FROM owned_tasks WHERE peer=? AND id=?",
-                params![peer, reference],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .map_err(|_| changed())?;
-        let n=match action{
-            Action::Read=>n,
-            Action::Cancel|Action::Delete=>{
-                let (state,eligible)=match action{
-                    Action::Cancel=>("cancel_pending","phase='running'"),
-                    _=>("delete_pending","phase IN ('completed','failed','cancelled','expired','unknown')")
-                };
-                let sql=format!("UPDATE owned_tasks SET phase=?1,revision=revision+1 WHERE id=?2 AND peer=?3 AND revision=?4 AND {eligible}");
-                if db.execute(&sql,params![state,reference,peer,n]).map_err(storage)?!=1{return Err(changed())}
-                n+1
-            }
-        };
+        let (proof, n) = receipts::begin(&db, &peer, &reference, action)?;
         Ok((a, proof, n))
     })
     .await?;
@@ -498,27 +482,8 @@ async fn save_receipt(
     revision: i64,
     r: Receipt,
 ) -> Result<OwnedTask> {
-    if r.device != device.device
-        || r.peer != device.peer
-        || id != r.id
-        || proof != r.approval
-        || (r.phase == Phase::Completed) != r.result.is_some()
-        || r.result
-            .as_ref()
-            .is_some_and(|t| t.trim().is_empty() || t.len() > 32768)
-    {
-        return Err(invalid());
-    }
-    local(handle,move|h|{
-        if r.result.is_some()&&r.expires<=now()?{return Err(changed())}
-        let phase=serde_json::to_value(r.phase).map_err(storage)?.as_str().ok_or_else(invalid)?.to_string();
-        let db=db(h)?;
-        let n=db.execute("UPDATE owned_tasks SET phase=?1,revision=revision+1 WHERE id=?2 AND peer=?3 AND approval=?4 AND revision=?5
-         AND (phase NOT IN ('deleted','cancelled','expired','failed') OR ?1=phase OR ?1='deleted')
-         AND (phase!='completed' OR ?1 IN ('completed','expired','deleted'))
-         AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?3 AND state='ready' AND device=?6 AND endpoint=?7 AND backend=?8)",
-            params![phase,id,r.peer,proof,revision,device.device,device.endpoint,device.backend]).map_err(storage)?;
-        if n!=1{return Err(changed())}
-        Ok(OwnedTask{id,peer:r.peer,approval:proof,phase,result:r.result,expires_unix:Some(r.expires.to_string())})
-    }).await
+    local(handle, move |h| {
+        receipts::commit(&db(h)?, &device, id, proof, revision, r)
+    })
+    .await
 }

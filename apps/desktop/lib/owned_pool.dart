@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'owned_answer_guard.dart';
+import 'owned_task_status.dart';
 
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
@@ -23,7 +24,6 @@ const _statuses = {
   'unreachable': '无法连接',
   'closing': '正在关闭',
   'quarantined': '等待资源回收',
-  'unknown': '结果待核对',
   'running': '推理中',
   'completed': '回答已就绪',
   'expired': '已过期',
@@ -31,8 +31,6 @@ const _statuses = {
   'cancelling': '等待停止',
   'cancelled': '已停止',
   'failed': '失败',
-  'delete_pending': '删除待核对',
-  'cancel_pending': '取消待核对',
 };
 String _problem(Object e) => switch (e) {
   BridgeError(code: 'MCP_TRANSFER_CHANGED') => '工具选段或授权已失效，请重新预览。',
@@ -382,7 +380,8 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
       }
       display.show(result, allowed: () => unchanged(member));
     }
-    note = _statuses[result.phase] ?? '请核对原设备记录。';
+    note =
+        taskStateLabel(result.phase) ?? _statuses[result.phase] ?? '请核对原设备记录。';
     startTop();
   }
 
@@ -416,8 +415,12 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
       final accepted = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(action == 'cancel' ? '停止此任务？' : '删除设备上的回答？'),
-          content: Text(task.id),
+          title: Text(
+            action == 'cancel' ? '停止此任务？' : taskDeleteTitle(task.phase),
+          ),
+          content: Text(
+            action == 'cancel' ? task.id : taskDeleteDetail(task.id),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -563,10 +566,12 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     children: [
       const Divider(),
       Text(
-        '${poolTitle(m)} · ${_statuses[t.phase] ?? "待核对"}',
+        '${poolTitle(m)} · ${taskStateLabel(t.phase) ?? _statuses[t.phase] ?? "待核对"}',
         style: Theme.of(context).textTheme.titleSmall,
       ),
       SelectableText('${m.device.endpoint}\n${t.id}'),
+      if (taskGuidance(t.phase) case final String hint)
+        Text(hint, key: ValueKey('task-guidance-${t.id}')),
       Wrap(
         spacing: 8,
         children: [
@@ -581,16 +586,10 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
               onPressed: locked ? null : () => act(t, 'cancel'),
               child: const Text('停止任务'),
             ),
-          if ([
-            'completed',
-            'expired',
-            'cancelled',
-            'failed',
-            'unknown',
-          ].contains(t.phase))
+          if (taskDeleteLabel(t.phase) case final String title)
             TextButton(
               onPressed: locked ? null : () => act(t, 'delete'),
-              child: const Text('删除回答'),
+              child: Text(title),
             ),
         ],
       ),

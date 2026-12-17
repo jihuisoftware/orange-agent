@@ -7,6 +7,7 @@ import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'chat_routes.dart';
 import 'owned_task_watch.dart';
+import 'owned_task_status.dart';
 import 'personal_navigation.dart';
 import 'src/rust/api/gateway.dart' show TextRoute;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -145,7 +146,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
           cancelling = false;
           notice = row.phase == 'cancelled'
               ? '设备已确认取消。'
-              : '未取得完整回答，请在自有设备页查询原任务。';
+              : taskGuidance(row.phase) ?? '未取得完整回答，请在自有设备页查询原任务。';
         });
       }
     },

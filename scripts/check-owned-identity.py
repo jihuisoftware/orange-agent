@@ -14,6 +14,7 @@ from environment import APP, ROOT, tool_environment
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--receipts',action='store_true',help='Run the separate lost acknowledgement scenario')
     for name in ('node', 'bridge', 'runtime'):
         parser.add_argument('--'+name, type=Path, required=True)
     args = parser.parse_args()
@@ -42,20 +43,42 @@ def main():
             return json.loads(subprocess.check_output([node,'--control',profile,*args],timeout=15))
 
         def phase(stage, expected):
+            harness='owned_identity_test.dart'
             result = subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics',
-                'test','--no-pub','--reporter','expanded','acceptance/owned_identity_test.dart'],
+                'test','--no-pub','--reporter','expanded','acceptance/'+harness],
                 cwd=APP,env=dict(env,OA_CHECK_ROOT=tmp,OA_CHECK_BRIDGE=str(bridge),
                                  OA_CHECK_PHASE=stage,OA_CHECK_ENDPOINT=hello['endpoint']),
                 capture_output=True,text=True,timeout=300)
             lines = [s for s in result.stdout.splitlines() if s.startswith('CHECK_')]
             if result.returncode:
                 for s in result.stdout.splitlines():
-                    if any(m in s for m in ('owned_identity_test.dart:', 'Expected:', 'Actual:', 'Error:')):
+                    if any(m in s for m in (harness+':', 'Expected:', 'Actual:', 'Error:', 'timeout', 'failed')):
                         print(s[:140], flush=True)
                 raise RuntimeError('check failed: '+stage)
             assert len(lines)==1 and lines[0].startswith(expected+' ')
             assert '+1: All tests passed!' in result.stdout
             print(lines[0], flush=True)
+
+        if args.receipts:
+            with pool['running'](node,profile,cfg) as hello:
+                phase('answer','CHECK_ANSWER')
+            phase('missed','CHECK_MISSED')
+            with pool['running'](node,profile,cfg,reopen=True) as resumed:
+                assert resumed['device']==hello['device'] and resumed['endpoint']==hello['endpoint']
+                phase('hidden','CHECK_HIDDEN')
+                with sqlite3.connect((profile/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    assert db.execute('SELECT state,answer IS NOT NULL FROM tasks').fetchall()==[('completed',1)]
+                phase('erase','CHECK_ERASE')
+                assert not operator('status')['peers']
+            with sqlite3.connect((profile/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                assert db.execute('SELECT state,answer FROM tasks').fetchall()==[('deleted',None)]
+            with sqlite3.connect((profile/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                assert db.execute('SELECT state FROM grants').fetchall()==[('released',)]
+            with sqlite3.connect((root/'client/personal-jobs.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                assert db.execute('SELECT count(*) FROM owned_tasks').fetchone()==(0,)
+                assert db.execute('SELECT state,secret FROM owned_peers').fetchall()==[('revoked','')]
+            print('CHECK_RECEIPTS clients=4 grants=1 remoteTasks=1 remainingAnswers=0 activePeers=0')
+            return
 
         with pool['running'](node,profile,cfg) as hello:
             phase('pair','CHECK_PAIRED')
