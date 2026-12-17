@@ -26,7 +26,7 @@ void main() {
     int reads = 0;
     final guard = OwnedAnswerGuard(
       read: (peer, id) async {
-        expect([peer, id], ['a', 'original']);
+        expectSync([peer, id], ['a', 'original']);
         reads++;
         return receipt();
       },
@@ -35,7 +35,11 @@ void main() {
     guard.show(receipt());
     for (var i = 0; i < 23; i++) {
       await t.pump(interval);
-      expect(guard.value, receipt());
+      expect(
+        guard.value,
+        receipt(),
+        reason: 'tick $i, reads $reads, hidden $hidden',
+      );
     }
     await t.pump(interval);
     expect(guard.value, isNull);
