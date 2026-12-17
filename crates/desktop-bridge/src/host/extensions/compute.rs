@@ -229,7 +229,7 @@ mod tests {
         let mut r = output();
         let (id, prompt) = r
             .issue(Destination::Pool, None, "say hello", "public \"sample\"")
-            .unwrap();
+            .expect("issue test preview");
         assert!(!prompt.contains("private"));
         assert!(prompt.ends_with(r#""public \"sample\"""#));
         assert!(
@@ -246,7 +246,7 @@ mod tests {
         );
         let (new_id, other) = r
             .issue(Destination::Market, Some(key()), "repeat", "🍊")
-            .unwrap();
+            .expect("issue test preview");
         assert_ne!(id, new_id);
         assert!(
             r.check(&id, Destination::Pool, Some(&prompt), Phase::Preview)
@@ -256,7 +256,7 @@ mod tests {
             r.check(&new_id, Destination::Market, None, Phase::Uploaded)
                 .is_err()
         );
-        r.transfer.as_mut().unwrap().phase = Phase::Uploaded;
+        r.transfer.as_mut().expect("access pending state").phase = Phase::Uploaded;
         assert!(
             r.check(&new_id, Destination::Market, Some(&other), Phase::Preview)
                 .is_err()
@@ -295,10 +295,16 @@ mod tests {
     fn market_selection_needs_the_same_live_pairing_but_pool_has_no_account_dependency() {
         let market = Destination::Market;
         assert!(binding(market, None).is_err());
-        let first = binding(market, Some("original")).unwrap();
-        assert_ne!(first, binding(market, Some("new")).unwrap());
+        let first = binding(market, Some("original")).expect("verify binding");
+        assert_ne!(first, binding(market, Some("new")).expect("verify binding"));
         assert_ne!(first.as_deref(), Some("original"));
-        assert_eq!(binding(Destination::Pool, Some("original")).unwrap(), None);
-        assert_eq!(binding(Destination::Pool, None).unwrap(), None);
+        assert_eq!(
+            binding(Destination::Pool, Some("original")).expect("verify binding"),
+            None
+        );
+        assert_eq!(
+            binding(Destination::Pool, None).expect("verify binding"),
+            None
+        );
     }
 }

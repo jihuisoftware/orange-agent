@@ -611,32 +611,6 @@ pub(crate) fn studio_preview(handle: &str, request: &str) -> Result<Option<Strin
     Ok(signals.visible_chat(request))
 }
 
-#[cfg(test)]
-mod live_chat_tests {
-    use super::*;
-    #[test]
-    fn only_current_uncancelled_ticket_can_read_a_preview() {
-        let (stop, _) = watch::channel(false);
-        let (tx, rx) = watch::channel(String::new());
-        let mut state = Signals {
-            chat: Some(("turn".into(), stop.clone())),
-            live_chat: Some(LiveChat {
-                request: "turn".into(),
-                receiver: rx,
-                grant: None,
-            }),
-            ..Default::default()
-        };
-        assert!(state.visible_chat("turn").is_none());
-        tx.send_replace("草稿".into());
-        assert!(state.visible_chat("other").is_none());
-        assert_eq!(state.visible_chat("turn").as_deref(), Some("草稿"));
-        stop.send_replace(true);
-        assert!(state.visible_chat("turn").is_none());
-        state.chat = None;
-        assert!(state.visible_chat("turn").is_none());
-    }
-}
 pub(crate) fn cancel_chat(handle: &str, request: &str) -> Result<(), BridgeError> {
     let registry = SESSION.lock().map_err(|_| failure("HOST_INTERNAL"))?;
     let session = registry
@@ -880,4 +854,31 @@ pub(crate) fn signal_release_selection(
         signals.stop_recovery_workspace(workspace);
     }
     Ok(workspace)
+}
+
+#[cfg(test)]
+mod live_chat_tests {
+    use super::*;
+    #[test]
+    fn only_current_uncancelled_ticket_can_read_a_preview() {
+        let (stop, _) = watch::channel(false);
+        let (tx, rx) = watch::channel(String::new());
+        let mut state = Signals {
+            chat: Some(("turn".into(), stop.clone())),
+            live_chat: Some(LiveChat {
+                request: "turn".into(),
+                receiver: rx,
+                grant: None,
+            }),
+            ..Default::default()
+        };
+        assert!(state.visible_chat("turn").is_none());
+        tx.send_replace("草稿".into());
+        assert!(state.visible_chat("other").is_none());
+        assert_eq!(state.visible_chat("turn").as_deref(), Some("草稿"));
+        stop.send_replace(true);
+        assert!(state.visible_chat("turn").is_none());
+        state.chat = None;
+        assert!(state.visible_chat("turn").is_none());
+    }
 }

@@ -374,7 +374,7 @@ fn blob_record(
         return Err(large());
     }
     let bytes = STANDARD
-        .decode(string(&blob, "content")?.replace(['\n', '\r'], ""))
+        .decode(string(blob, "content")?.replace(['\n', '\r'], ""))
         .map_err(|_| schema())?;
     if bytes.len() as u64 != size {
         return Err(schema());

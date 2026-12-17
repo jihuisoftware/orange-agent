@@ -188,49 +188,49 @@ mod tests {
     use super::*;
     use std::os::unix::{fs::symlink, net::UnixListener};
     fn root() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir_in("/private/tmp").unwrap();
-        let path = io::directory(&dir.path().join("ipc")).unwrap();
+        let dir = tempfile::tempdir_in("/private/tmp").expect("create private test directory");
+        let path = io::directory(&dir.path().join("ipc")).expect("open test directory");
         (dir, path)
     }
     #[test]
     fn only_a_released_recorded_and_unbound_socket_is_recovered() {
         let (_d, path) = root();
-        let mut slot = Lifetime::begin(&path).unwrap();
-        let sock = slot.path().unwrap();
+        let mut slot = Lifetime::begin(&path).expect("start test lifetime");
+        let sock = slot.path().expect("resolve test path");
         let other = path.join("1234567.sock");
-        let foreign = UnixListener::bind(&other).unwrap();
-        let listener = UnixListener::bind(&sock).unwrap();
-        assert!(slot.observe().unwrap());
+        let foreign = UnixListener::bind(&other).expect("bind local test listener");
+        let listener = UnixListener::bind(&sock).expect("bind local test listener");
+        assert!(slot.observe().expect("inspect test socket"));
         assert!(reserve(&path).is_err());
         drop(slot);
         assert!(reserve(&path).is_err());
         assert!(sock.exists());
         drop(listener);
-        drop(reserve(&path).unwrap());
+        drop(reserve(&path).expect("reserve extension call"));
         assert!(!sock.exists() && other.exists());
         drop(foreign);
     }
     #[test]
     fn a_replaced_path_or_record_is_never_retired() {
         let (_d, path) = root();
-        let mut slot = Lifetime::begin(&path).unwrap();
-        let sock = slot.path().unwrap();
-        let listener = UnixListener::bind(&sock).unwrap();
-        assert!(slot.observe().unwrap());
+        let mut slot = Lifetime::begin(&path).expect("start test lifetime");
+        let sock = slot.path().expect("resolve test path");
+        let listener = UnixListener::bind(&sock).expect("bind local test listener");
+        assert!(slot.observe().expect("inspect test socket"));
         drop(listener);
         drop(slot);
-        fs::rename(&sock, path.join("saved")).unwrap();
-        let replaced = UnixListener::bind(&sock).unwrap();
+        fs::rename(&sock, path.join("saved")).expect("move fixture");
+        let replaced = UnixListener::bind(&sock).expect("bind local test listener");
         drop(replaced);
         assert!(reserve(&path).is_err());
         assert!(sock.exists());
-        fs::remove_file(&sock).unwrap();
-        symlink(path.join("saved"), &sock).unwrap();
+        fs::remove_file(&sock).expect("remove test file");
+        symlink(path.join("saved"), &sock).expect("create test symlink");
         assert!(reserve(&path).is_err() && sock.is_symlink());
-        fs::remove_file(&sock).unwrap();
-        fs::write(&sock, b"keep").unwrap();
+        fs::remove_file(&sock).expect("remove test file");
+        fs::write(&sock, b"keep").expect("write test data");
         assert!(reserve(&path).is_err());
-        assert_eq!(fs::read(&sock).unwrap(), b"keep");
+        assert_eq!(fs::read(&sock).expect("read test data"), b"keep");
         io::write_json(
             &path.join(RECORD),
             &Record {
@@ -239,7 +239,7 @@ mod tests {
                 directory: (0, 0),
             },
         )
-        .unwrap();
+        .expect("save test state");
         assert!(reserve(&path).is_err());
     }
 }

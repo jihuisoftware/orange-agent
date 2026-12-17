@@ -33,7 +33,7 @@ fn review(action: &str) -> RepositoryReadReview {
         authenticated: true,
         max_requests: 0,
     };
-    r.max_requests = validate(&r).unwrap();
+    r.max_requests = validate(&r).expect("validate test request");
     r
 }
 
@@ -93,11 +93,15 @@ fn exact_scope_only_no_path_or_query_injection() {
 
 #[test]
 fn authenticated_and_anonymous_requests_cannot_change_modes() {
-    assert!(credential("github", false, None).unwrap().is_none());
+    assert!(
+        credential("github", false, None)
+            .expect("check credential format")
+            .is_none()
+    );
     assert!(
         credential("github", true, Some(SAMPLE.into()))
-            .unwrap()
-            .unwrap()
+            .expect("check credential format")
+            .expect("expected value present")
             .is_sensitive()
     );
     assert!(credential("github", true, None).is_err());
@@ -113,10 +117,12 @@ async fn permits_expire_and_revoked_requests_cannot_publish() {
         assert!(state.start("approval", "wrong").is_err());
         assert!(state.start("approval", "bound").is_err());
         state.replace(review(action));
-        state.pending.as_mut().unwrap().0 = Instant::now() - TTL;
+        state.pending.as_mut().expect("access pending state").0 = Instant::now() - TTL;
         assert!(state.start("approval", "bound").is_err());
         state.replace(review(action));
-        let (_, mut stop) = state.start("approval", "bound").unwrap();
+        let (_, mut stop) = state
+            .start("approval", "bound")
+            .expect("start reviewed read");
         assert!(state.start("approval", "bound").is_err());
         state.clear("approval");
         assert!(stop.changed().await.is_err());
@@ -128,7 +134,7 @@ async fn permits_expire_and_revoked_requests_cannot_publish() {
         assert!(state.consume("id", "modified").is_err());
         assert!(state.consume("id", "source").is_err());
         state.store("id".into(), "source");
-        state.consume("id", "source").unwrap();
+        state.consume("id", "source").expect("use approved excerpt");
         assert!(state.consume("id", "source").is_err());
     }
 }
@@ -143,10 +149,13 @@ fn serve_provider(
     replies: Vec<Reply>,
     delay: bool,
 ) -> (Session, std::thread::JoinHandle<()>) {
-    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
-    let fixture = Some(format!("http://{}", socket.local_addr().unwrap()));
+    let socket = TcpListener::bind("127.0.0.1:0").expect("bind local test listener");
+    let fixture = Some(format!(
+        "http://{}",
+        socket.local_addr().expect("get test address")
+    ));
     let server = std::thread::spawn(move || {
-        socket.set_nonblocking(true).unwrap();
+        socket.set_nonblocking(true).expect("set socket mode");
         for (path, status, body) in replies {
             let deadline = Instant::now() + Duration::from_secs(4);
             let mut stream = loop {
@@ -156,18 +165,18 @@ fn serve_provider(
                 assert!(Instant::now() < deadline, "request missing");
                 std::thread::sleep(Duration::from_millis(2));
             };
-            stream.set_nonblocking(false).unwrap();
+            stream.set_nonblocking(false).expect("set socket mode");
             stream
                 .set_read_timeout(Some(Duration::from_secs(3)))
-                .unwrap();
+                .expect("bound request read");
             let mut head = Vec::new();
             while !head.ends_with(b"\r\n\r\n") {
                 let mut b = [0];
-                stream.read_exact(&mut b).unwrap();
+                stream.read_exact(&mut b).expect("read test request");
                 head.push(b[0]);
                 assert!(head.len() < 4096);
             }
-            let request = String::from_utf8(head).unwrap();
+            let request = String::from_utf8(head).expect("decode request headers");
             if provider == "gitlab" {
                 assert!(request.starts_with(&format!("GET /api/v4/projects/{path} HTTP/1.1\r\n")));
                 assert!(request.contains(&format!("private-token: {LAB_SAMPLE}\r\n")));
@@ -203,7 +212,7 @@ fn serve_provider(
         .retry(reqwest::retry::never())
         .timeout(Duration::from_millis(if delay { 80 } else { 2500 }))
         .build()
-        .unwrap();
+        .expect("build test client");
     (
         Session {
             provider: provider.into(),
@@ -220,7 +229,7 @@ fn serve_provider(
                     .into(),
                 ),
             )
-            .unwrap(),
+            .expect("check credential format"),
             requests: 0,
             fixture,
         },
@@ -257,37 +266,40 @@ async fn real_http_verbs_and_failures_across_all_six_operations() {
                 vec![(path(action), status, "{}".into())],
                 code == "REPOSITORY_TIMEOUT",
             );
-            let err = execute(&mut session, &r).await.unwrap_err();
+            let err = execute(&mut session, &r)
+                .await
+                .expect_err("reject invalid repository request");
             assert_eq!(err.code, code, "{action}");
             assert_eq!(session.requests, 1);
-            server.join().unwrap();
+            server.join().expect("join test server");
         }
     }
 }
 
 #[tokio::test]
 async fn revoking_a_live_stream_prevents_the_second_repository_read() {
-    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
-    let origin = format!("http://{}", socket.local_addr().unwrap());
+    let socket = TcpListener::bind("127.0.0.1:0").expect("bind local test listener");
+    let origin = format!("http://{}", socket.local_addr().expect("get test address"));
     let (seen, confirmed) = tokio::sync::oneshot::channel();
     let (proceed, gate) = std::sync::mpsc::channel();
     let server = std::thread::spawn(move || {
-        let (mut stream, _) = socket.accept().unwrap();
+        let (mut stream, _) = socket.accept().expect("accept test client");
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
+            .expect("bound request read");
         let mut request = Vec::new();
         while !request.ends_with(b"\r\n\r\n") {
             let mut byte = [0];
-            stream.read_exact(&mut byte).unwrap();
+            stream.read_exact(&mut byte).expect("read test request");
             request.push(byte[0]);
             assert!(request.len() < 4096);
         }
         assert!(request.starts_with(b"GET /repos/demo/repo HTTP/1.1"));
         let body = r#"{"full_name":"demo/repo","private":true,"description":"temporary"}"#;
-        write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",body.len()).unwrap();
-        seen.send(()).unwrap();
-        gate.recv_timeout(Duration::from_secs(3)).unwrap();
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",body.len()).expect("apply test input");
+        seen.send(()).expect("send test signal");
+        gate.recv_timeout(Duration::from_secs(3))
+            .expect("wait for test signal");
         let _ = stream.write_all(body.as_bytes());
     });
     let mut p = review("list_repositories");
@@ -295,27 +307,36 @@ async fn revoking_a_live_stream_prevents_the_second_repository_read() {
     p.max_requests = 2;
     let mut state = Registry::default();
     state.replace(p);
-    let (p, stop) = state.start("approval", "bound").unwrap();
+    let (p, stop) = state
+        .start("approval", "bound")
+        .expect("start reviewed read");
     let mut session = Session {
         provider: "github".into(),
-        client: Client::builder().no_proxy().build().unwrap(),
-        authorization: credential("github", true, Some(SAMPLE.into())).unwrap(),
+        client: Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build test client"),
+        authorization: credential("github", true, Some(SAMPLE.into()))
+            .expect("check credential format"),
         requests: 0,
         fixture: Some(origin),
     };
     let cancel = async {
         tokio::time::timeout(Duration::from_secs(3), confirmed)
             .await
-            .unwrap()
-            .unwrap();
+            .expect("finish within timeout")
+            .expect("expected value present");
         state.clear("approval");
-        proceed.send(()).unwrap();
+        proceed.send(()).expect("send test signal");
     };
     let (answer, ()) = tokio::join!(guarded_read(stop, execute(&mut session, &p)), cancel);
-    assert_eq!(answer.unwrap_err().code, "REPOSITORY_STALE");
+    assert_eq!(
+        answer.expect_err("reject invalid repository request").code,
+        "REPOSITORY_STALE"
+    );
     assert_eq!(session.requests, 1);
     assert!(state.finish("approval").is_err());
-    server.join().unwrap();
+    server.join().expect("join test server");
 }
 
 #[tokio::test]
@@ -328,14 +349,16 @@ async fn issue_filter_scope_and_paging() {
         vec![(path(&r.action), 200, json!([pull, issue]).to_string())],
         false,
     );
-    let result = execute(&mut session, &r).await.unwrap();
+    let result = execute(&mut session, &r)
+        .await
+        .expect("read repository fixture");
     assert_eq!(result.records.len(), 1);
     assert_eq!(result.requests, 1);
     assert!(result.has_next);
-    server.join().unwrap();
+    server.join().expect("join test server");
     assert_eq!(
         issue_row("demo/repo", &pull, false, Some(12))
-            .unwrap_err()
+            .expect_err("reject invalid repository request")
             .code,
         "REPOSITORY_IS_PULL"
     );
@@ -379,10 +402,13 @@ async fn ordinary_text_requires_verified_tree_and_blob() {
         let (mut session, server) = make(mode, data);
         let res = execute(&mut session, &r).await;
         if expected == "ok" {
-            assert_eq!(res.unwrap().records[0].text, "hello\n")
+            assert_eq!(res.expect("read verified file").records[0].text, "hello\n")
         } else {
-            assert_eq!(res.unwrap_err().code, expected)
+            assert_eq!(
+                res.expect_err("reject invalid repository request").code,
+                expected
+            )
         }
-        server.join().unwrap();
+        server.join().expect("join test server");
     }
 }

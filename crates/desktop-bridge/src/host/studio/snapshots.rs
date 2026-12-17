@@ -347,75 +347,94 @@ pub(crate) async fn clean(handle: String, digest: String) -> Result<u32> {
 mod tests {
     use super::*;
     fn seed(c: &Connection) -> (String, String) {
-        let sid = insert(c, "personal", "example").unwrap();
+        let sid = insert(c, "personal", "example").expect("insert test record");
         c.execute(
             "INSERT INTO studio_turns_v1 VALUES(?,1,'unique private question','private text')",
             [&sid],
         )
-        .unwrap();
+        .expect("apply fixture change");
         c.execute(
             "UPDATE studio_sessions_v1 SET model='local',draft='never copied' WHERE id=?",
             [&sid],
         )
-        .unwrap();
-        let id = save(c, read(c, &sid).unwrap()).unwrap();
+        .expect("apply fixture change");
+        let id = save(c, read(c, &sid).expect("read snapshot")).expect("save snapshot");
         (sid, id)
     }
     #[test]
     fn reopened_backup_restores_after_loss_of_turn_only_once_without_draft() {
-        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        let c = connect(dir.path()).unwrap();
+        let dir = tempfile::tempdir_in(
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("resolve test directory"),
+        )
+        .expect("create private test directory");
+        let c = connect(dir.path()).expect("connect to test store");
         let (sid, id) = seed(&c);
-        assert!(save(&c, read(&c, &sid).unwrap()).is_err());
-        c.execute("DELETE FROM studio_turns_v1", []).unwrap();
+        assert!(save(&c, read(&c, &sid).expect("read snapshot")).is_err());
+        c.execute("DELETE FROM studio_turns_v1", [])
+            .expect("apply fixture change");
         drop(c);
-        let bytes = std::fs::read(dir.path().join(FILE)).unwrap();
+        let bytes = std::fs::read(dir.path().join(FILE)).expect("read snapshot");
         assert!(!bytes.windows(7).any(|w| w == b"private"));
-        let c = connect(dir.path()).unwrap();
-        let b = record(&c, &id).unwrap();
+        let c = connect(dir.path()).expect("connect to test store");
+        let b = record(&c, &id).expect("record test data");
         let rev = b.meta.revision.clone();
         let room = b.meta.session_revision.clone();
-        let new = branch(&c, b, &rev, &room).unwrap();
-        assert_eq!(read(&c, &new).unwrap().turns[0].answer, "private text");
-        assert!(read(&c, &new).unwrap().draft.is_empty());
-        assert!(read(&c, &sid).unwrap().turns.is_empty());
-        assert!(branch(&c, record(&c, &id).unwrap(), &rev, &room).is_err());
+        let new = branch(&c, b, &rev, &room).expect("create test branch");
+        assert_eq!(
+            read(&c, &new).expect("read snapshot").turns[0].answer,
+            "private text"
+        );
+        assert!(read(&c, &new).expect("read snapshot").draft.is_empty());
+        assert!(read(&c, &sid).expect("read snapshot").turns.is_empty());
+        assert!(branch(&c, record(&c, &id).expect("record test data"), &rev, &room).is_err());
     }
     #[test]
     fn original_deletion_invalidates_ciphertext_and_cleanup_checks_exact_selection() {
-        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        let c = connect(dir.path()).unwrap();
+        let dir = tempfile::tempdir_in(
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("resolve test directory"),
+        )
+        .expect("create private test directory");
+        let c = connect(dir.path()).expect("connect to test store");
         let (sid, id) = seed(&c);
         let (_, other) = seed(&c);
         drop(c);
-        let old = db(dir.path()).unwrap();
+        let old = db(dir.path()).expect("open test database");
         old.execute("DELETE FROM studio_sessions_v1 WHERE id=?", [sid])
-            .unwrap();
+            .expect("apply fixture change");
         drop(old);
-        let c = connect(dir.path()).unwrap();
+        let c = connect(dir.path()).expect("connect to test store");
         assert!(record(&c, &id).is_err());
-        let (n, _, digest) = orphans(&c).unwrap();
+        let (n, _, digest) = orphans(&c).expect("find orphaned snapshots");
         assert_eq!(n, 1);
         assert!(purge(&c, "unrelated").is_err());
-        assert_eq!(purge(&c, &digest).unwrap(), 1);
+        assert_eq!(purge(&c, &digest).expect("purge test data"), 1);
         assert!(purge(&c, &digest).is_err());
-        assert!(decode(&c, &record(&c, &other).unwrap()).is_ok());
+        assert!(decode(&c, &record(&c, &other).expect("record test data")).is_ok());
     }
     #[test]
     fn tampering_and_pending_source_cannot_create_a_branch() {
-        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        let c = connect(dir.path()).unwrap();
+        let dir = tempfile::tempdir_in(
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("resolve test directory"),
+        )
+        .expect("create private test directory");
+        let c = connect(dir.path()).expect("connect to test store");
         let (sid, id) = seed(&c);
-        let b = record(&c, &id).unwrap();
+        let b = record(&c, &id).expect("record test data");
         c.execute(
             "UPDATE studio_sessions_v1 SET pending='busy' WHERE id=?",
             [&sid],
         )
-        .unwrap();
+        .expect("apply fixture change");
         assert!(
             branch(
                 &c,
-                record(&c, &id).unwrap(),
+                record(&c, &id).expect("record test data"),
                 &b.meta.revision,
                 &b.meta.session_revision
             )
@@ -425,13 +444,13 @@ mod tests {
             "UPDATE studio_sessions_v1 SET pending=NULL WHERE id=?",
             [sid],
         )
-        .unwrap();
+        .expect("apply fixture change");
         c.execute("UPDATE vault.sealed_v1 SET body=zeroblob(length(body))", [])
-            .unwrap();
+            .expect("apply fixture change");
         assert!(
             branch(
                 &c,
-                record(&c, &id).unwrap(),
+                record(&c, &id).expect("record test data"),
                 &b.meta.revision,
                 &b.meta.session_revision
             )
@@ -440,45 +459,54 @@ mod tests {
         assert_eq!(
             c.query_row("SELECT count(*) FROM studio_sessions_v1", [], |r| r
                 .get::<_, i32>(0))
-                .unwrap(),
+                .expect("read stored state"),
             1
         );
     }
     #[test]
     fn sqlite_full_fault_rolls_back_both_key_and_payload() {
-        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
-        let mut c = connect(dir.path()).unwrap();
-        let sid = insert(&c, "personal", "room").unwrap();
+        let dir = tempfile::tempdir_in(
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("resolve test directory"),
+        )
+        .expect("create private test directory");
+        let mut c = connect(dir.path()).expect("connect to test store");
+        let sid = insert(&c, "personal", "room").expect("insert test record");
         c.execute(
             "INSERT INTO studio_turns_v1 VALUES(?,1,'question',?)",
             params![sid, "z".repeat(16000)],
         )
-        .unwrap();
+        .expect("apply fixture change");
         c.execute("UPDATE studio_sessions_v1 SET model='local'", [])
-            .unwrap();
+            .expect("apply fixture change");
         let pages: i64 = c
             .query_row("PRAGMA vault.page_count", [], |r| r.get(0))
-            .unwrap();
+            .expect("read stored state");
         let ceiling: i64 = c
             .query_row(&format!("PRAGMA vault.max_page_count={pages}"), [], |r| {
                 r.get(0)
             })
-            .unwrap();
+            .expect("read stored state");
         assert_eq!(ceiling, pages);
-        let tx = c.transaction().unwrap();
-        let error = save(&tx, read(&tx, &sid).unwrap()).unwrap_err();
+        let tx = c.transaction().expect("start transaction");
+        let error = save(&tx, read(&tx, &sid).expect("read snapshot"))
+            .expect_err("reject invalid snapshot");
         assert_eq!(error.code, "BACKUP_STORAGE");
         drop(tx);
         drop(c);
-        let c = connect(dir.path()).unwrap();
+        let c = connect(dir.path()).expect("connect to test store");
         for table in ["studio_backup_keys_v1", "vault.sealed_v1"] {
             assert_eq!(
                 c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r
                     .get::<_, u32>(0))
-                    .unwrap(),
+                    .expect("read stored state"),
                 0
             );
         }
-        assert_eq!(read(&c, &sid).unwrap().turns[0].answer.len(), 16000);
+        assert_eq!(
+            read(&c, &sid).expect("read snapshot").turns[0].answer.len(),
+            16000
+        );
     }
 }

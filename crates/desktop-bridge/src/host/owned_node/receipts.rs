@@ -119,15 +119,15 @@ pub(super) fn commit(
 mod tests {
     use super::*;
     fn fixture(state: &str, revision: i64) -> Connection {
-        let c = Connection::open_in_memory().unwrap();
+        let c = Connection::open_in_memory().expect("open test database");
         c.execute_batch("CREATE TABLE owned_tasks(id TEXT PRIMARY KEY,peer TEXT,approval TEXT,phase TEXT,revision INTEGER);
           CREATE TABLE owned_peers(peer TEXT PRIMARY KEY,state TEXT,device TEXT,endpoint TEXT,backend TEXT);
-          INSERT INTO owned_peers VALUES('peer','ready','node','endpoint','cpu-llama.cpp');").unwrap();
+          INSERT INTO owned_peers VALUES('peer','ready','node','endpoint','cpu-llama.cpp');").expect("initialize test schema");
         c.execute(
             "INSERT INTO owned_tasks VALUES('job','peer','grant',?,?)",
             params![state, revision],
         )
-        .unwrap();
+        .expect("apply fixture change");
         c
     }
     fn save(c: &Connection, revision: i64, phase: Phase) -> Result<OwnedTask> {
@@ -158,11 +158,19 @@ mod tests {
             for command in [Action::Cancel, Action::Delete] {
                 assert!(begin(&c, "peer", "job", command).is_err());
             }
-            let (_, rev) = begin(&c, "peer", "job", Action::Read).unwrap();
+            let (_, rev) = begin(&c, "peer", "job", Action::Read).expect("start operation");
             assert_eq!(rev, 0);
-            assert_eq!(save(&c, rev, Phase::Running).unwrap().phase, "running");
             assert_eq!(
-                save(&c, 1, Phase::Completed).unwrap().result.as_deref(),
+                save(&c, rev, Phase::Running)
+                    .expect("persist receipt")
+                    .phase,
+                "running"
+            );
+            assert_eq!(
+                save(&c, 1, Phase::Completed)
+                    .expect("persist receipt")
+                    .result
+                    .as_deref(),
                 Some("unpublished")
             );
         }
@@ -171,30 +179,43 @@ mod tests {
     #[test]
     fn confirmed_unknown_can_only_stay_unknown_or_be_deleted() {
         let c = fixture("running", 1);
-        let unknown = save(&c, 1, Phase::Unknown).unwrap();
+        let unknown = save(&c, 1, Phase::Unknown).expect("persist receipt");
         assert!(unknown.result.is_none());
         assert!(save(&c, 2, Phase::Completed).is_err());
         assert!(save(&c, 2, Phase::Running).is_err());
-        assert_eq!(save(&c, 2, Phase::Unknown).unwrap().phase, "unknown");
-        let (_, rev) = begin(&c, "peer", "job", Action::Delete).unwrap();
-        assert_eq!(save(&c, rev, Phase::Deleted).unwrap().phase, "deleted");
+        assert_eq!(
+            save(&c, 2, Phase::Unknown).expect("persist receipt").phase,
+            "unknown"
+        );
+        let (_, rev) = begin(&c, "peer", "job", Action::Delete).expect("start operation");
+        assert_eq!(
+            save(&c, rev, Phase::Deleted)
+                .expect("persist receipt")
+                .phase,
+            "deleted"
+        );
         assert!(save(&c, rev + 1, Phase::Completed).is_err());
     }
 
     #[test]
     fn late_completion_never_reopens_a_pending_delete() {
         let c = fixture("completed", 7);
-        let (_, before) = begin(&c, "peer", "job", Action::Read).unwrap();
-        let (_, del) = begin(&c, "peer", "job", Action::Delete).unwrap();
+        let (_, before) = begin(&c, "peer", "job", Action::Read).expect("start operation");
+        let (_, del) = begin(&c, "peer", "job", Action::Delete).expect("start operation");
         assert!(save(&c, before, Phase::Completed).is_err());
-        let (_, check) = begin(&c, "peer", "job", Action::Read).unwrap();
+        let (_, check) = begin(&c, "peer", "job", Action::Read).expect("start operation");
         assert_eq!(check, del);
-        let hidden = save(&c, check, Phase::Completed).unwrap();
+        let hidden = save(&c, check, Phase::Completed).expect("persist receipt");
         assert_eq!(hidden.phase, "delete_pending");
         assert!(hidden.result.is_none() && hidden.expires_unix.is_none());
-        let (_, retry) = begin(&c, "peer", "job", Action::Delete).unwrap();
+        let (_, retry) = begin(&c, "peer", "job", Action::Delete).expect("start operation");
         assert!(save(&c, check, Phase::Deleted).is_err());
-        assert_eq!(save(&c, retry, Phase::Deleted).unwrap().phase, "deleted");
+        assert_eq!(
+            save(&c, retry, Phase::Deleted)
+                .expect("persist receipt")
+                .phase,
+            "deleted"
+        );
         assert!(begin(&c, "peer", "job", Action::Delete).is_err());
     }
 
@@ -207,7 +228,7 @@ mod tests {
             "UPDATE owned_tasks SET phase='unexpected'",
         ] {
             let c = fixture("running", 1);
-            c.execute_batch(update).unwrap();
+            c.execute_batch(update).expect("initialize test schema");
             let before = c.total_changes();
             assert!(save(&c, 1, Phase::Completed).is_err());
             assert_eq!(before, c.total_changes());

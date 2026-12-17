@@ -201,15 +201,17 @@ class _RepositoryReaderState extends State<RepositoryReader>
           .toList();
       final object = action.startsWith('read_') ? target.text.trim() : '';
       final ref = file ? revision.text.trim() : '';
-      final checked = await reviewRepositoryRead(
+      final checked = await reviewRepositoryReadV2(
         handle: owner.handle,
-        provider: site.name,
-        repositories: scope,
-        action: action,
-        target: object,
-        revision: ref,
-        page: page,
-        authenticated: authenticated,
+        request: RepositoryReadRequest(
+          provider: site.name,
+          repositories: scope,
+          action: action,
+          target: object,
+          revision: ref,
+          page: page,
+          authenticated: authenticated,
+        ),
       );
       if (!live(n)) {
         await release(owner, n, checked.id, null);

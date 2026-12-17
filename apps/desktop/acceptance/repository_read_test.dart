@@ -52,15 +52,17 @@ void main() {
         int page = 1,
       }) async {
         final project = selectedProject ?? repo;
-        final review = await reviewRepositoryRead(
-          provider: provider!,
+        final review = await reviewRepositoryReadV2(
           handle: h.handle,
-          repositories: [project],
-          action: action,
-          target: target,
-          revision: revision,
-          page: page,
-          authenticated: false,
+          request: RepositoryReadRequest(
+            provider: provider!,
+            repositories: [project],
+            action: action,
+            target: target,
+            revision: revision,
+            page: page,
+            authenticated: false,
+          ),
         );
         expect(review.action, action);
         expect(review.provider, provider);

@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1412953607;
+  int get rustContentHash => -177877956;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1810,15 +1810,9 @@ abstract class RustLibApi extends BaseApi {
     String? extensionTransfer,
   });
 
-  Future<RepositoryReadReview> crateApiRepositoryReviewRepositoryRead({
+  Future<RepositoryReadReview> crateApiRepositoryReviewRepositoryReadV2({
     required String handle,
-    required String provider,
-    required List<String> repositories,
-    required String action,
-    required String target,
-    required String revision,
-    required int page,
-    required bool authenticated,
+    required RepositoryReadRequest request,
   });
 
   Future<VirtualProject> crateApiOwnedNodeReviewRustProject({
@@ -12908,28 +12902,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<RepositoryReadReview> crateApiRepositoryReviewRepositoryRead({
+  Future<RepositoryReadReview> crateApiRepositoryReviewRepositoryReadV2({
     required String handle,
-    required String provider,
-    required List<String> repositories,
-    required String action,
-    required String target,
-    required String revision,
-    required int page,
-    required bool authenticated,
+    required RepositoryReadRequest request,
   }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(handle, serializer);
-          sse_encode_String(provider, serializer);
-          sse_encode_list_String(repositories, serializer);
-          sse_encode_String(action, serializer);
-          sse_encode_String(target, serializer);
-          sse_encode_String(revision, serializer);
-          sse_encode_u_32(page, serializer);
-          sse_encode_bool(authenticated, serializer);
+          sse_encode_box_autoadd_repository_read_request(request, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -12941,35 +12923,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_repository_read_review,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiRepositoryReviewRepositoryReadConstMeta,
-        argValues: [
-          handle,
-          provider,
-          repositories,
-          action,
-          target,
-          revision,
-          page,
-          authenticated,
-        ],
+        constMeta: kCrateApiRepositoryReviewRepositoryReadV2ConstMeta,
+        argValues: [handle, request],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiRepositoryReviewRepositoryReadConstMeta =>
+  TaskConstMeta get kCrateApiRepositoryReviewRepositoryReadV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "review_repository_read",
-        argNames: [
-          "handle",
-          "provider",
-          "repositories",
-          "action",
-          "target",
-          "revision",
-          "page",
-          "authenticated",
-        ],
+        debugName: "review_repository_read_v2",
+        argNames: ["handle", "request"],
       );
 
   @override
@@ -16077,6 +16041,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RepositoryReadRequest dco_decode_box_autoadd_repository_read_request(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_repository_read_request(raw);
+  }
+
+  @protected
   ReviewTicket dco_decode_box_autoadd_review_ticket(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_review_ticket(raw);
@@ -19135,6 +19107,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RepositoryReadRequest dco_decode_repository_read_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return RepositoryReadRequest(
+      provider: dco_decode_String(arr[0]),
+      repositories: dco_decode_list_String(arr[1]),
+      action: dco_decode_String(arr[2]),
+      target: dco_decode_String(arr[3]),
+      revision: dco_decode_String(arr[4]),
+      page: dco_decode_u_32(arr[5]),
+      authenticated: dco_decode_bool(arr[6]),
+    );
+  }
+
+  @protected
   RepositoryReadResult dco_decode_repository_read_result(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -20661,6 +20650,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_repair_request(deserializer));
+  }
+
+  @protected
+  RepositoryReadRequest sse_decode_box_autoadd_repository_read_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_repository_read_request(deserializer));
   }
 
   @protected
@@ -24940,6 +24937,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RepositoryReadRequest sse_decode_repository_read_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_provider = sse_decode_String(deserializer);
+    var var_repositories = sse_decode_list_String(deserializer);
+    var var_action = sse_decode_String(deserializer);
+    var var_target = sse_decode_String(deserializer);
+    var var_revision = sse_decode_String(deserializer);
+    var var_page = sse_decode_u_32(deserializer);
+    var var_authenticated = sse_decode_bool(deserializer);
+    return RepositoryReadRequest(
+      provider: var_provider,
+      repositories: var_repositories,
+      action: var_action,
+      target: var_target,
+      revision: var_revision,
+      page: var_page,
+      authenticated: var_authenticated,
+    );
+  }
+
+  @protected
   RepositoryReadResult sse_decode_repository_read_result(
     SseDeserializer deserializer,
   ) {
@@ -26655,6 +26675,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_repair_request(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_repository_read_request(
+    RepositoryReadRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_repository_read_request(self, serializer);
   }
 
   @protected
@@ -29923,6 +29952,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.attempts, serializer);
     sse_encode_edit_preview_view(self.preview, serializer);
     sse_encode_check_report(self.candidate, serializer);
+  }
+
+  @protected
+  void sse_encode_repository_read_request(
+    RepositoryReadRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.provider, serializer);
+    sse_encode_list_String(self.repositories, serializer);
+    sse_encode_String(self.action, serializer);
+    sse_encode_String(self.target, serializer);
+    sse_encode_String(self.revision, serializer);
+    sse_encode_u_32(self.page, serializer);
+    sse_encode_bool(self.authenticated, serializer);
   }
 
   @protected

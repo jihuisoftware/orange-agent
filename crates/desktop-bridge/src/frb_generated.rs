@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1412953607;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -177877956;
 
 // Section: executor
 
@@ -11936,7 +11936,7 @@ fn wire__crate__api__owned_node__review_pool_task_impl(
         },
     )
 }
-fn wire__crate__api__repository__review_repository_read_impl(
+fn wire__crate__api__repository__review_repository_read_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -11944,7 +11944,7 @@ fn wire__crate__api__repository__review_repository_read_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "review_repository_read",
+            debug_name: "review_repository_read_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -11959,26 +11959,15 @@ fn wire__crate__api__repository__review_repository_read_impl(
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
             let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_provider = <String>::sse_decode(&mut deserializer);
-            let api_repositories = <Vec<String>>::sse_decode(&mut deserializer);
-            let api_action = <String>::sse_decode(&mut deserializer);
-            let api_target = <String>::sse_decode(&mut deserializer);
-            let api_revision = <String>::sse_decode(&mut deserializer);
-            let api_page = <u32>::sse_decode(&mut deserializer);
-            let api_authenticated = <bool>::sse_decode(&mut deserializer);
+            let api_request =
+                <crate::api::repository::RepositoryReadRequest>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::repository::review_repository_read(
+                        let output_ok = crate::api::repository::review_repository_read_v2(
                             api_handle,
-                            api_provider,
-                            api_repositories,
-                            api_action,
-                            api_target,
-                            api_revision,
-                            api_page,
-                            api_authenticated,
+                            api_request,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -19409,6 +19398,28 @@ impl SseDecode for crate::api::checks::RepairReview {
     }
 }
 
+impl SseDecode for crate::api::repository::RepositoryReadRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_provider = <String>::sse_decode(deserializer);
+        let mut var_repositories = <Vec<String>>::sse_decode(deserializer);
+        let mut var_action = <String>::sse_decode(deserializer);
+        let mut var_target = <String>::sse_decode(deserializer);
+        let mut var_revision = <String>::sse_decode(deserializer);
+        let mut var_page = <u32>::sse_decode(deserializer);
+        let mut var_authenticated = <bool>::sse_decode(deserializer);
+        return crate::api::repository::RepositoryReadRequest {
+            provider: var_provider,
+            repositories: var_repositories,
+            action: var_action,
+            target: var_target,
+            revision: var_revision,
+            page: var_page,
+            authenticated: var_authenticated,
+        };
+    }
+}
+
 impl SseDecode for crate::api::repository::RepositoryReadResult {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -21815,7 +21826,7 @@ fn pde_ffi_dispatcher_primary_impl(
         280 => {
             wire__crate__api__owned_node__review_pool_task_impl(port, ptr, rust_vec_len, data_len)
         }
-        281 => wire__crate__api__repository__review_repository_read_impl(
+        281 => wire__crate__api__repository__review_repository_read_v2_impl(
             port,
             ptr,
             rust_vec_len,
@@ -25748,6 +25759,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::RepairReview>
     for crate::api::checks::RepairReview
 {
     fn into_into_dart(self) -> crate::api::checks::RepairReview {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::repository::RepositoryReadRequest {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.provider.into_into_dart().into_dart(),
+            self.repositories.into_into_dart().into_dart(),
+            self.action.into_into_dart().into_dart(),
+            self.target.into_into_dart().into_dart(),
+            self.revision.into_into_dart().into_dart(),
+            self.page.into_into_dart().into_dart(),
+            self.authenticated.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::repository::RepositoryReadRequest
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::repository::RepositoryReadRequest>
+    for crate::api::repository::RepositoryReadRequest
+{
+    fn into_into_dart(self) -> crate::api::repository::RepositoryReadRequest {
         self
     }
 }
@@ -30217,6 +30254,19 @@ impl SseEncode for crate::api::checks::RepairReview {
         <u32>::sse_encode(self.attempts, serializer);
         <crate::api::host::EditPreviewView>::sse_encode(self.preview, serializer);
         <crate::api::checks::CheckReport>::sse_encode(self.candidate, serializer);
+    }
+}
+
+impl SseEncode for crate::api::repository::RepositoryReadRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.provider, serializer);
+        <Vec<String>>::sse_encode(self.repositories, serializer);
+        <String>::sse_encode(self.action, serializer);
+        <String>::sse_encode(self.target, serializer);
+        <String>::sse_encode(self.revision, serializer);
+        <u32>::sse_encode(self.page, serializer);
+        <bool>::sse_encode(self.authenticated, serializer);
     }
 }
 

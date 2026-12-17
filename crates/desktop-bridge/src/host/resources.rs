@@ -202,23 +202,39 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn inventory_excludes_user_files_and_never_follows_links() {
-        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let dir = tempfile::tempdir_in(
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("resolve test directory"),
+        )
+        .expect("create private test directory");
         let root = dir.path();
         let models = root.join("models");
-        fs::create_dir(&models).unwrap();
+        fs::create_dir(&models).expect("create test directory");
         let id = "e".repeat(64);
         for (ext, len) in [("gguf", 400), ("part", 300), ("resume", 12), ("import", 22)] {
-            fs::write(models.join(format!("{id}.{ext}")), vec![7; len]).unwrap();
+            fs::write(models.join(format!("{id}.{ext}")), vec![7; len]).expect("write test data");
         }
-        fs::write(models.join("user.gguf"), [1; 54]).unwrap();
-        let x = report(root).unwrap();
+        fs::write(models.join("user.gguf"), [1; 54]).expect("write test data");
+        let x = report(root).expect("read storage report");
         assert_eq!(x.models_bytes, "400");
         assert_eq!(x.staging_bytes, "334");
-        assert!(x.available_bytes.unwrap().parse::<u64>().unwrap() > 0);
+        assert!(
+            x.available_bytes
+                .expect("read available bytes")
+                .parse::<u64>()
+                .expect("expected value present")
+                > 0
+        );
         assert!(admit(root, u64::MAX).is_err());
         let alias = models.join(format!("{}.part", "a".repeat(64)));
-        std::os::unix::fs::symlink(models.join("user.gguf"), alias).unwrap();
+        std::os::unix::fs::symlink(models.join("user.gguf"), alias).expect("create test symlink");
         assert!(report(root).is_err());
-        assert_eq!(fs::read(models.join("user.gguf")).unwrap().len(), 54);
+        assert_eq!(
+            fs::read(models.join("user.gguf"))
+                .expect("read test data")
+                .len(),
+            54
+        );
     }
 }

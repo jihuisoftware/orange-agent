@@ -10,24 +10,12 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`, `fmt`, `fmt`
 
-Future<RepositoryReadReview> reviewRepositoryRead({
+Future<RepositoryReadReview> reviewRepositoryReadV2({
   required String handle,
-  required String provider,
-  required List<String> repositories,
-  required String action,
-  required String target,
-  required String revision,
-  required int page,
-  required bool authenticated,
-}) => RustLib.instance.api.crateApiRepositoryReviewRepositoryRead(
+  required RepositoryReadRequest request,
+}) => RustLib.instance.api.crateApiRepositoryReviewRepositoryReadV2(
   handle: handle,
-  provider: provider,
-  repositories: repositories,
-  action: action,
-  target: target,
-  revision: revision,
-  page: page,
-  authenticated: authenticated,
+  request: request,
 );
 
 Future<RepositoryReadResult> confirmRepositoryRead({
@@ -63,6 +51,50 @@ Future<String> summarizeRepositoryRead({
   requestId: requestId,
   modelId: modelId,
 );
+
+/// Scope selected for review. Permit identity and limits are issued by the host.
+class RepositoryReadRequest {
+  final String provider;
+  final List<String> repositories;
+  final String action;
+  final String target;
+  final String revision;
+  final int page;
+  final bool authenticated;
+
+  const RepositoryReadRequest({
+    required this.provider,
+    required this.repositories,
+    required this.action,
+    required this.target,
+    required this.revision,
+    required this.page,
+    required this.authenticated,
+  });
+
+  @override
+  int get hashCode =>
+      provider.hashCode ^
+      repositories.hashCode ^
+      action.hashCode ^
+      target.hashCode ^
+      revision.hashCode ^
+      page.hashCode ^
+      authenticated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RepositoryReadRequest &&
+          runtimeType == other.runtimeType &&
+          provider == other.provider &&
+          repositories == other.repositories &&
+          action == other.action &&
+          target == other.target &&
+          revision == other.revision &&
+          page == other.page &&
+          authenticated == other.authenticated;
+}
 
 class RepositoryReadResult {
   final String provider;

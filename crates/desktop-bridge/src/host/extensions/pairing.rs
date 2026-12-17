@@ -265,7 +265,7 @@ mod tests {
             B64.encode([1; 32]),
             B64.encode([2; 24])
         );
-        assert_eq!(parse(&good).unwrap().0, 43148);
+        assert_eq!(parse(&good).expect("parse test data").0, 43148);
         for broken in [
             good.replace("ot2", "ot1"),
             good.replace("43148", "443"),

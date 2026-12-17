@@ -23,7 +23,7 @@ fn permit(op: &str) -> RepositoryReadReview {
         "read_issue" | "read_merge_request" => p.target = "12".into(),
         _ => (),
     }
-    p.max_requests = validate(&p).unwrap();
+    p.max_requests = validate(&p).expect("validate test request");
     p
 }
 
@@ -39,8 +39,8 @@ fn provider_scope_actions_and_tokens_are_disjoint() {
     assert!(credential("gitlab", true, Some(format!("{LAB_SAMPLE}\n"))).is_err());
     assert!(
         credential("gitlab", true, Some(LAB_SAMPLE.into()))
-            .unwrap()
-            .unwrap()
+            .expect("check credential format")
+            .expect("expected value present")
             .is_sensitive()
     );
     for op in ACTIONS {
@@ -94,10 +94,12 @@ async fn all_actions_stop_on_denial_rate_limit_redirect_schema_change_or_timeout
                 vec![(PROJECT, status, "{}".into())],
                 expected == "REPOSITORY_TIMEOUT",
             );
-            let err = execute(&mut s, &p).await.unwrap_err();
+            let err = execute(&mut s, &p)
+                .await
+                .expect_err("reject invalid repository request");
             assert_eq!(err.code, expected);
             assert_eq!(s.requests, 1);
-            server.join().unwrap();
+            server.join().expect("join test server");
         }
     }
 }
@@ -106,10 +108,10 @@ async fn all_actions_stop_on_denial_rate_limit_redirect_schema_change_or_timeout
 async fn projects_and_iids_bind_to_one_namespace() {
     let mut p = permit("list_projects");
     let (mut s, server) = serve_provider("gitlab", vec![project()], false);
-    let result = execute(&mut s, &p).await.unwrap();
+    let result = execute(&mut s, &p).await.expect("read repository fixture");
     assert_eq!(result.records[0].state, "private");
     assert_eq!(result.provider, "gitlab");
-    server.join().unwrap();
+    server.join().expect("join test server");
     p = permit("read_issue");
     let item = json!({"iid":12,"id":345,"project_id":71,"title":"One","state":"opened","description":"body",
         "web_url":"https://gitlab.com/demo/sub/repo/-/work_items/12"});
@@ -131,20 +133,23 @@ async fn projects_and_iids_bind_to_one_namespace() {
             false,
         );
         assert_eq!(
-            execute(&mut s, &p).await.unwrap_err().code,
+            execute(&mut s, &p)
+                .await
+                .expect_err("reject invalid repository request")
+                .code,
             "REPOSITORY_SCHEMA"
         );
-        server.join().unwrap();
+        server.join().expect("join test server");
     }
     let (mut s, server) = serve_provider(
         "gitlab",
         vec![project(), ("71/issues/12", 200, item.to_string())],
         false,
     );
-    let r = execute(&mut s, &p).await.unwrap();
+    let r = execute(&mut s, &p).await.expect("read repository fixture");
     assert_eq!(r.records[0].number, 12);
     assert_eq!(r.records[0].text, "body");
-    server.join().unwrap();
+    server.join().expect("join test server");
 }
 
 #[tokio::test]
@@ -179,11 +184,11 @@ async fn pagination_uses_approved_page_and_ignores_external_link_target() {
             vec![project(), (route, 200, payload.to_string())],
             false,
         );
-        let result = execute(&mut s, &p).await.unwrap();
+        let result = execute(&mut s, &p).await.expect("read repository fixture");
         assert_eq!(result.records[0].number, 12);
         assert_eq!(result.has_next, !detail);
         assert_eq!(s.requests, 2);
-        server.join().unwrap();
+        server.join().expect("join test server");
     }
 }
 
@@ -225,12 +230,15 @@ async fn file_is_bound_to_sha256_blob_mode_and_commit() {
         );
         let result = execute(&mut s, &p).await;
         if mode == "100644" {
-            assert_eq!(result.unwrap().records[0].text, "hello\n")
+            assert_eq!(
+                result.expect("read verified file").records[0].text,
+                "hello\n"
+            )
         } else {
             assert!(result.is_err())
         }
         assert_eq!(s.requests, 4);
-        server.join().unwrap();
+        server.join().expect("join test server");
     }
 }
 
@@ -239,7 +247,7 @@ async fn switching_provider_revokes_pending_and_inflight_authority() {
     for op in ACTIONS {
         let mut s = Registry::default();
         s.replace(permit(op));
-        let (_, mut rx) = s.start("approval", "bound").unwrap();
+        let (_, mut rx) = s.start("approval", "bound").expect("start reviewed read");
         let mut next = review("list_repositories");
         next.id = "new".into();
         s.replace(next);

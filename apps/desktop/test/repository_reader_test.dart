@@ -50,26 +50,20 @@ class _Repository implements RustLibApi {
   }
 
   @override
-  Future<RepositoryReadReview> crateApiRepositoryReviewRepositoryRead({
+  Future<RepositoryReadReview> crateApiRepositoryReviewRepositoryReadV2({
     required String handle,
-    required String provider,
-    required List<String> repositories,
-    required String action,
-    required String target,
-    required String revision,
-    required int page,
-    required bool authenticated,
+    required RepositoryReadRequest request,
   }) async {
     final p = RepositoryReadReview(
-      provider: wrongReview ? 'github' : provider,
+      provider: wrongReview ? 'github' : request.provider,
       id: 'id-${previews.length}',
       digest: 'bound',
-      repositories: repositories,
-      action: action,
-      target: target,
-      revision: revision,
-      page: page,
-      authenticated: authenticated,
+      repositories: request.repositories,
+      action: request.action,
+      target: request.target,
+      revision: request.revision,
+      page: request.page,
+      authenticated: request.authenticated,
       maxRequests: 2,
     );
     previews.add(p);

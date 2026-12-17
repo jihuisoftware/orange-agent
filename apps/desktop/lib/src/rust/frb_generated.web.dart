@@ -193,6 +193,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepairRequest dco_decode_box_autoadd_repair_request(dynamic raw);
 
   @protected
+  RepositoryReadRequest dco_decode_box_autoadd_repository_read_request(
+    dynamic raw,
+  );
+
+  @protected
   ReviewTicket dco_decode_box_autoadd_review_ticket(dynamic raw);
 
   @protected
@@ -1037,6 +1042,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepairReview dco_decode_repair_review(dynamic raw);
 
   @protected
+  RepositoryReadRequest dco_decode_repository_read_request(dynamic raw);
+
+  @protected
   RepositoryReadResult dco_decode_repository_read_result(dynamic raw);
 
   @protected
@@ -1431,6 +1439,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RepairRequest sse_decode_box_autoadd_repair_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RepositoryReadRequest sse_decode_box_autoadd_repository_read_request(
     SseDeserializer deserializer,
   );
 
@@ -2499,6 +2512,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepairReview sse_decode_repair_review(SseDeserializer deserializer);
 
   @protected
+  RepositoryReadRequest sse_decode_repository_read_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RepositoryReadResult sse_decode_repository_read_result(
     SseDeserializer deserializer,
   );
@@ -2989,6 +3007,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_repair_request(
     RepairRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_repository_read_request(
+    RepositoryReadRequest self,
     SseSerializer serializer,
   );
 
@@ -4389,6 +4413,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_repair_review(RepairReview self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_repository_read_request(
+    RepositoryReadRequest self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_repository_read_result(

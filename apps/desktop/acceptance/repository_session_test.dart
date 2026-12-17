@@ -16,15 +16,17 @@ Matcher denied(String code) =>
     throwsA(isA<BridgeError>().having((e) => e.code, 'code', code));
 
 Future<RepositoryReadReview> review(String handle, String provider) =>
-    reviewRepositoryRead(
+    reviewRepositoryReadV2(
       handle: handle,
-      provider: provider,
-      repositories: const ['local/sample'],
-      action: provider == 'github' ? 'list_repositories' : 'list_projects',
-      target: '',
-      revision: '',
-      page: 1,
-      authenticated: true,
+      request: RepositoryReadRequest(
+        provider: provider,
+        repositories: const ['local/sample'],
+        action: provider == 'github' ? 'list_repositories' : 'list_projects',
+        target: '',
+        revision: '',
+        page: 1,
+        authenticated: true,
+      ),
     );
 
 Future<RepositoryReadResult> withoutToken(

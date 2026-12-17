@@ -391,30 +391,40 @@ mod tests {
     use std::{fs, os::unix::fs::symlink, path::PathBuf};
     const DATA: &[u8] = b"GGUF local-only miniature artifact";
     fn sample() -> (tempfile::TempDir, PathBuf, String) {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().canonicalize().unwrap().join("models");
-        ModelCache::new(&path, 65536).unwrap();
+        let tmp = tempfile::tempdir().expect("create temp directory");
+        let path = tmp
+            .path()
+            .canonicalize()
+            .expect("resolve test directory")
+            .join("models");
+        ModelCache::new(&path, 65536).expect("open model cache");
         let sha = hex::encode(Sha256::digest(DATA));
-        fs::write(path.join(format!("{sha}.gguf")), DATA).unwrap();
+        fs::write(path.join(format!("{sha}.gguf")), DATA).expect("write test data");
         (tmp, path, sha)
     }
     #[tokio::test]
     async fn real_cache_leases_block_approved_removal_then_allow_one_unlink() {
         let (_dir, path, sha) = sample();
-        let spec = ArtifactSpec::local_only(&sha, DATA.len() as u64, b"GGUF").unwrap();
-        let storage = ModelCache::new(&path, 65536).unwrap();
-        let preview = disk::guarded(&path, &sha, false, None).unwrap();
-        let reader = storage.ensure(&spec).await.unwrap();
+        let spec = ArtifactSpec::local_only(&sha, DATA.len() as u64, b"GGUF")
+            .expect("describe local artifact");
+        let storage = ModelCache::new(&path, 65536).expect("open model cache");
+        let preview =
+            disk::guarded(&path, &sha, false, None).expect("check model files against the preview");
+        let reader = storage.ensure(&spec).await.expect("open approved model");
         assert_eq!(
             disk::guarded(&path, &sha, false, Some(&preview))
-                .unwrap_err()
+                .expect_err("reject unapproved cache change")
                 .code,
             "MODEL_CACHE_BUSY"
         );
-        assert_eq!(fs::read(reader.path()).unwrap(), DATA);
+        assert_eq!(fs::read(reader.path()).expect("read test data"), DATA);
         drop(reader);
-        let result = disk::guarded(&path, &sha, false, Some(&preview)).unwrap();
-        assert_eq!(result.bytes().unwrap(), Some(DATA.len() as u64));
+        let result = disk::guarded(&path, &sha, false, Some(&preview))
+            .expect("check model files against the preview");
+        assert_eq!(
+            result.bytes().expect("measure file size"),
+            Some(DATA.len() as u64)
+        );
         assert!(disk::guarded(&path, &sha, false, Some(&preview)).is_err());
         assert!(storage.ensure(&spec).await.is_err());
     }
@@ -422,55 +432,68 @@ mod tests {
     fn temporary_files_are_independent_and_a_writer_or_subscriber_blocks_all_effects() {
         let (_dir, path, sha) = sample();
         let target = |suffix: &str| path.join(format!("{sha}.{suffix}"));
-        fs::write(path.join("preserve.me"), b"other").unwrap();
-        fs::write(target("part"), b"data").unwrap();
-        fs::write(target("resume"), b"c").unwrap();
-        fs::write(target("import"), b"xx").unwrap();
-        let preview = disk::guarded(&path, &sha, true, None).unwrap();
-        assert_eq!(preview.bytes().unwrap(), Some(7));
+        fs::write(path.join("preserve.me"), b"other").expect("write test data");
+        fs::write(target("part"), b"data").expect("write test data");
+        fs::write(target("resume"), b"c").expect("write test data");
+        fs::write(target("import"), b"xx").expect("write test data");
+        let preview =
+            disk::guarded(&path, &sha, true, None).expect("check model files against the preview");
+        assert_eq!(preview.bytes().expect("measure file size"), Some(7));
         for lock in [
             target("subscriptions"),
             path.join(".model-cache-lock"),
             target("import"),
         ] {
-            let guard = fs::File::open(lock).unwrap();
-            guard.try_lock_shared().unwrap();
+            let guard = fs::File::open(lock).expect("open fixture");
+            guard.try_lock_shared().expect("hold the active model lock");
             assert_eq!(
                 disk::guarded(&path, &sha, true, Some(&preview))
-                    .unwrap_err()
+                    .expect_err("reject unapproved cache change")
                     .code,
                 "MODEL_CACHE_BUSY"
             );
-            assert_eq!(disk::inspect(&path, &sha, true).unwrap(), preview);
+            assert_eq!(
+                disk::inspect(&path, &sha, true).expect("inspect cache"),
+                preview
+            );
         }
-        disk::guarded(&path, &sha, true, Some(&preview)).unwrap();
+        disk::guarded(&path, &sha, true, Some(&preview))
+            .expect("check model files against the preview");
         assert_eq!(
-            disk::inspect(&path, &sha, true).unwrap().bytes().unwrap(),
+            disk::inspect(&path, &sha, true)
+                .expect("inspect cache")
+                .bytes()
+                .expect("measure file size"),
             None
         );
-        assert_eq!(fs::read(target("gguf")).unwrap(), DATA);
-        assert_eq!(fs::read(path.join("preserve.me")).unwrap(), b"other");
+        assert_eq!(fs::read(target("gguf")).expect("read test data"), DATA);
+        assert_eq!(
+            fs::read(path.join("preserve.me")).expect("read test data"),
+            b"other"
+        );
     }
     #[test]
     fn after_review_same_size_substitutions_changes_and_links_are_rejected() {
         let (_dir, path, sha) = sample();
         let target = path.join(format!("{sha}.gguf"));
-        let snapshot = disk::guarded(&path, &sha, false, None).unwrap();
+        let snapshot =
+            disk::guarded(&path, &sha, false, None).expect("check model files against the preview");
         let original = path.join("original");
-        fs::rename(&target, &original).unwrap();
-        fs::write(&target, DATA).unwrap();
+        fs::rename(&target, &original).expect("move fixture");
+        fs::write(&target, DATA).expect("write test data");
         assert!(disk::guarded(&path, &sha, false, Some(&snapshot)).is_err());
-        let second = disk::guarded(&path, &sha, false, None).unwrap();
-        fs::write(&target, b"modified").unwrap();
+        let second =
+            disk::guarded(&path, &sha, false, None).expect("check model files against the preview");
+        fs::write(&target, b"modified").expect("write test data");
         assert!(disk::guarded(&path, &sha, false, Some(&second)).is_err());
-        assert_eq!(fs::read(&target).unwrap(), b"modified");
-        fs::remove_file(&target).unwrap();
-        symlink(&original, &target).unwrap();
+        assert_eq!(fs::read(&target).expect("read test data"), b"modified");
+        fs::remove_file(&target).expect("remove test file");
+        symlink(&original, &target).expect("create test symlink");
         assert!(disk::guarded(&path, &sha, false, Some(&snapshot)).is_err());
-        fs::remove_file(&target).unwrap();
-        fs::hard_link(&original, &target).unwrap();
+        fs::remove_file(&target).expect("remove test file");
+        fs::hard_link(&original, &target).expect("create test hard link");
         assert!(disk::guarded(&path, &sha, false, Some(&snapshot)).is_err());
         assert!(disk::guarded(&path, "../original", false, None).is_err());
-        assert_eq!(fs::read(original).unwrap(), DATA);
+        assert_eq!(fs::read(original).expect("read test data"), DATA);
     }
 }

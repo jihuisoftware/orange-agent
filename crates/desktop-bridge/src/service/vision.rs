@@ -266,7 +266,12 @@ mod tests {
     fn no_tools_truncation_foreign_models_or_unaccounted_output() {
         let good = json!({"model":ALIAS,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":" blue "}}],
             "usage":{"prompt_tokens":178,"completion_tokens":2,"total_tokens":180}});
-        assert_eq!(response(good.clone(), "hash".into()).unwrap().text, "blue");
+        assert_eq!(
+            response(good.clone(), "hash".into())
+                .expect("parse response")
+                .text,
+            "blue"
+        );
         for (pointer, value) in [
             ("/model", json!("other")),
             ("/choices/0/finish_reason", json!("length")),
@@ -275,7 +280,7 @@ mod tests {
             ("/choices/0/message/role", json!("tool")),
         ] {
             let mut bad = good.clone();
-            *bad.pointer_mut(pointer).unwrap() = value;
+            *bad.pointer_mut(pointer).expect("locate test field") = value;
             assert!(response(bad, "x".into()).is_err());
         }
         let mut bad = good;

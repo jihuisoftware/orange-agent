@@ -36,27 +36,22 @@ pub struct RepositoryReadResult {
     pub excerpt: String,
 }
 
-pub async fn review_repository_read(
+/// Scope selected for review. Permit identity and limits are issued by the host.
+pub struct RepositoryReadRequest {
+    pub provider: String,
+    pub repositories: Vec<String>,
+    pub action: String,
+    pub target: String,
+    pub revision: String,
+    pub page: u32,
+    pub authenticated: bool,
+}
+
+pub async fn review_repository_read_v2(
     handle: String,
-    provider: String,
-    repositories: Vec<String>,
-    action: String,
-    target: String,
-    revision: String,
-    page: u32,
-    authenticated: bool,
+    request: RepositoryReadRequest,
 ) -> Result<RepositoryReadReview, BridgeError> {
-    repository::review(
-        handle,
-        provider,
-        repositories,
-        action,
-        target,
-        revision,
-        page,
-        authenticated,
-    )
-    .await
+    repository::review(handle, request).await
 }
 
 pub async fn confirm_repository_read(

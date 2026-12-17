@@ -213,14 +213,17 @@ fn validate(r: &RepositoryReadReview) -> Result<u32> {
 
 pub(crate) async fn review(
     handle: String,
-    provider: String,
-    repositories: Vec<String>,
-    action: String,
-    target: String,
-    revision: String,
-    page: u32,
-    authenticated: bool,
+    request: RepositoryReadRequest,
 ) -> Result<RepositoryReadReview> {
+    let RepositoryReadRequest {
+        provider,
+        repositories,
+        action,
+        target,
+        revision,
+        page,
+        authenticated,
+    } = request;
     let mut p = RepositoryReadReview {
         provider,
         id: uuid::Uuid::new_v4().to_string(),

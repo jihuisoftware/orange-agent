@@ -88,19 +88,19 @@ mod tests {
     use super::*;
 
     fn setup(state: &str) -> (Connection, Access, Device) {
-        let db = Connection::open_in_memory().unwrap();
+        let db = Connection::open_in_memory().expect("open test database");
         db.execute_batch(
             "CREATE TABLE owned_peers(peer TEXT PRIMARY KEY,state TEXT,endpoint TEXT,
             device TEXT,backend TEXT,cert TEXT,secret TEXT);",
         )
-        .unwrap();
+        .expect("initialize test schema");
         db.execute(
             "INSERT INTO owned_peers VALUES('test',?,'https://127.0.0.1:1','device',
                     'cpu-llama.cpp','cert','secret')",
             [state],
         )
-        .unwrap();
-        let a = access(&db, "test").unwrap();
+        .expect("apply fixture change");
+        let a = access(&db, "test").expect("load paired device");
         let remote = Device {
             protocol: PROTOCOL.into(),
             device: a.view.device.clone(),
@@ -121,7 +121,12 @@ mod tests {
             ("revoke_required", "revoke_required"),
         ] {
             let (db, a, info) = setup(state);
-            assert_eq!(finish(&db, &a, &info).unwrap().state, next);
+            assert_eq!(
+                finish(&db, &a, &info)
+                    .expect("finish approved operation")
+                    .state,
+                next
+            );
         }
     }
 
@@ -138,9 +143,14 @@ mod tests {
         ] {
             let (db, a, info) = setup("pairing");
             db.execute_batch(&format!("UPDATE owned_peers SET {update}"))
-                .unwrap();
+                .expect("initialize test schema");
             let previous = db.total_changes();
-            assert_eq!(finish(&db, &a, &info).unwrap_err().code, "OWNED_CHANGED");
+            assert_eq!(
+                finish(&db, &a, &info)
+                    .expect_err("reject mismatched device reply")
+                    .code,
+                "OWNED_CHANGED"
+            );
             assert_eq!(db.total_changes(), previous);
         }
     }
@@ -156,15 +166,23 @@ mod tests {
             ("model_sha256", "OWNED_CHECK_MODEL"),
             ("context", "OWNED_CHECK_MODEL"),
         ] {
-            let mut wrong = serde_json::to_value(&info).unwrap();
+            let mut wrong = serde_json::to_value(&info).expect("encode test data");
             wrong[field] = if field == "context" {
                 serde_json::json!(1)
             } else {
                 serde_json::json!("unexpected")
             };
-            let err = finish(&db, &a, &serde_json::from_value(wrong).unwrap()).unwrap_err();
+            let err = finish(
+                &db,
+                &a,
+                &serde_json::from_value(wrong).expect("decode test data"),
+            )
+            .expect_err("reject mismatched device reply");
             assert_eq!(err.code, reason);
-            assert_eq!(access(&db, "test").unwrap().view.state, "pairing");
+            assert_eq!(
+                access(&db, "test").expect("load paired device").view.state,
+                "pairing"
+            );
         }
     }
 
@@ -172,9 +190,19 @@ mod tests {
     fn only_explicit_denial_can_retire_credentials() {
         for status in 100..600 {
             match status {
-                200 => check_status(status).unwrap(),
-                403 => assert_eq!(check_status(status).unwrap_err().code, "OWNED_DENIED"),
-                _ => assert_ne!(check_status(status).unwrap_err().code, "OWNED_DENIED"),
+                200 => check_status(status).expect("validate status"),
+                403 => assert_eq!(
+                    check_status(status)
+                        .expect_err("reject mismatched device reply")
+                        .code,
+                    "OWNED_DENIED"
+                ),
+                _ => assert_ne!(
+                    check_status(status)
+                        .expect_err("reject mismatched device reply")
+                        .code,
+                    "OWNED_DENIED"
+                ),
             }
         }
     }

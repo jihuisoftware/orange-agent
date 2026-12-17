@@ -361,7 +361,12 @@ mod tests {
         let p = g.schedule.as_mut().expect("plan");
         p.generated = true;
         p.tested = true;
-        assert_eq!(view(&g, "current", 200)?.unwrap().state, "select_device");
+        assert_eq!(
+            view(&g, "current", 200)?
+                .expect("load available goal view")
+                .state,
+            "select_device"
+        );
         assert!(remote::accept(&t.conn, &g).is_err());
         let id = key();
         let mut task = GoalRemoteView {
@@ -396,13 +401,13 @@ mod tests {
             assert_eq!(v.next.as_deref(), Some("sync"));
             assert!(
                 linked_view(&g, "other", 201, Some(&task))?
-                    .unwrap()
+                    .expect("load available goal view")
                     .next
                     .is_none()
             );
             assert!(
                 linked_view(&g, "current", 160 + WINDOW, Some(&task))?
-                    .unwrap()
+                    .expect("load available goal view")
                     .next
                     .is_none()
             );

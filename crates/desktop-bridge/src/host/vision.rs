@@ -302,13 +302,16 @@ mod tests {
     use super::*;
     #[test]
     fn review_binds_exact_input_assets_and_nonce() {
-        let d = digest("a", "img", "color").unwrap();
+        let d = digest("a", "img", "color").expect("hash the vision approval");
         for (nonce, img, text) in [
             ("b", "img", "color"),
             ("a", "old", "color"),
             ("a", "img", "color "),
         ] {
-            assert_ne!(d, digest(nonce, img, text).unwrap());
+            assert_ne!(
+                d,
+                digest(nonce, img, text).expect("hash the vision approval")
+            );
         }
         for q in [
             "",
@@ -320,7 +323,7 @@ mod tests {
         ] {
             assert!(digest("a", "img", q).is_err());
         }
-        let c = catalog().unwrap();
+        let c = catalog().expect("load approved models");
         for kind in ["model", "projector"] {
             for source in ["local", "huggingface", "modelscope"] {
                 assert!(c.spec(kind, source).is_ok());

@@ -564,63 +564,66 @@ mod tests {
     use super::*;
     #[test]
     fn private_grants_are_invisible_to_http_only_clients() {
-        let mut c = database(Connection::open_in_memory().unwrap()).unwrap();
-        c.execute("INSERT INTO extension_paired_v1 VALUES ('p',43148,'orange-tools-paired','2','name','{}','r1',1)",[]).unwrap();
+        let mut c = database(Connection::open_in_memory().expect("open test database"))
+            .expect("prepare extension database");
+        c.execute("INSERT INTO extension_paired_v1 VALUES ('p',43148,'orange-tools-paired','2','name','{}','r1',1)",[]).expect("apply fixture change");
         assert_eq!(
             c.query_row("SELECT count(*) FROM extension_plugins_v1", [], |r| r
                 .get::<_, i64>(0))
-                .unwrap(),
+                .expect("read stored state"),
             0
         );
-        reserve(&mut c, "once", "p", "r1").unwrap();
+        reserve(&mut c, "once", "p", "r1").expect("reserve extension call");
         c.execute("UPDATE extension_paired_v1 SET enabled=0,revision='r2'", [])
-            .unwrap();
+            .expect("apply fixture change");
         assert!(reserve(&mut c, "blocked", "p", "r1").is_err());
         assert!(finish(&c, "once", "p", "r1", "completed").is_err());
     }
     #[test]
     fn a_second_connection_fences_dispatch_and_result_even_after_reenable() {
         let root = std::env::temp_dir().join(key());
-        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&root).expect("create test directory");
         {
             let path = root.join("grants.sqlite");
-            let mut worker = database(Connection::open(&path).unwrap()).unwrap();
-            let ui = database(Connection::open(&path).unwrap()).unwrap();
+            let mut worker = database(Connection::open(&path).expect("open fixture"))
+                .expect("prepare extension database");
+            let ui = database(Connection::open(&path).expect("open fixture"))
+                .expect("prepare extension database");
             ui.execute(
                 "INSERT INTO extension_plugins_v1 VALUES ('p',43148,'test','1','name','{}','r1',1)",
                 [],
             )
-            .unwrap();
-            reserve(&mut worker, "sent", "p", "r1").unwrap();
+            .expect("apply fixture change");
+            reserve(&mut worker, "sent", "p", "r1").expect("reserve extension call");
             ui.execute(
                 "UPDATE extension_plugins_v1 SET enabled=0,revision='r2'",
                 [],
             )
-            .unwrap();
+            .expect("apply fixture change");
             assert!(reserve(&mut worker, "blocked", "p", "r1").is_err());
             ui.execute(
                 "UPDATE extension_plugins_v1 SET enabled=1,revision='r3'",
                 [],
             )
-            .unwrap();
+            .expect("apply fixture change");
             assert!(finish(&worker, "sent", "p", "r1", "completed").is_err());
             assert!(reserve(&mut worker, "stale", "p", "r1").is_err());
             assert_eq!(
                 ui.query_row("SELECT count(*) FROM extension_calls_v1", [], |r| r
                     .get::<_, i64>(0))
-                    .unwrap(),
+                    .expect("read stored state"),
                 1
             );
             assert_eq!(
                 ui.query_row("SELECT state FROM extension_calls_v1", [], |r| r
                     .get::<_, String>(0))
-                    .unwrap(),
+                    .expect("read stored state"),
                 "unknown"
             );
-            reserve(&mut worker, "approved", "p", "r3").unwrap();
-            finish(&worker, "approved", "p", "r3", "completed").unwrap();
+            reserve(&mut worker, "approved", "p", "r3").expect("reserve extension call");
+            finish(&worker, "approved", "p", "r3", "completed").expect("finish approved operation");
             assert!(finish(&worker, "approved", "p", "r3", "tool_error").is_err());
         }
-        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(root).expect("remove test directory");
     }
 }
