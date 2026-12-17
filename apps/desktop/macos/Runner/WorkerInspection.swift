@@ -47,7 +47,7 @@ enum WorkerInspection {
     return pid
   }
 
-  private static func sameFile(_ a: stat, _ b: stat) -> Bool {
+  fileprivate static func sameFile(_ a: stat, _ b: stat) -> Bool {
     a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_nlink == b.st_nlink &&
       a.st_size == b.st_size && a.st_mode == b.st_mode && a.st_uid == b.st_uid &&
       a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec &&
@@ -75,7 +75,7 @@ enum WorkerInspection {
     return true
   }
 
-  private static func openFile(_ path: String) -> Int32 {
+  fileprivate static func openFile(_ path: String) -> Int32 {
     Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY)
   }
 
@@ -139,5 +139,35 @@ enum WorkerInspection {
     }
     return ["state": "verified", "revision": String(pin.revision.prefix(12)), "process": observation]
     #endif
+  }
+}
+
+/// Snapshot only. Rust validates the offer and issues the short-lived review.
+/// No path or reusable file permission crosses the channel.
+enum OwnedPairFile {
+  static func read(_ url: URL) -> String? {
+    guard url.isFileURL, url.lastPathComponent == "pair.json" else { return nil }
+    let path = url.path
+    var initial = stat()
+    guard Darwin.lstat(path, &initial) == 0, initial.st_mode & S_IFMT == S_IFREG,
+          initial.st_uid == geteuid(), initial.st_nlink == 1,
+          [0o600, 0o400].contains(initial.st_mode & 0o7777),
+          (1...20000).contains(initial.st_size) else { return nil }
+    let fd = WorkerInspection.openFile(path)
+    guard fd >= 0 else { return nil }
+    defer { Darwin.close(fd) }
+    var actual = stat()
+    guard fstat(fd, &actual) == 0, WorkerInspection.sameFile(initial, actual),
+          let values = try? url.resourceValues(forKeys: [.volumeIsLocalKey, .isUbiquitousItemKey]),
+          values.volumeIsLocal == true, values.isUbiquitousItem != true else { return nil }
+    let count = Int(initial.st_size)
+    var buffer = [UInt8](repeating: 0, count: count)
+    guard Darwin.read(fd, &buffer, count) == count,
+          fstat(fd, &actual) == 0, WorkerInspection.sameFile(initial, actual) else { return nil }
+    let again = WorkerInspection.openFile(path)
+    guard again >= 0 else { return nil }
+    defer { Darwin.close(again) }
+    guard fstat(again, &actual) == 0, WorkerInspection.sameFile(initial, actual) else { return nil }
+    return String(bytes: buffer, encoding: .utf8)
   }
 }

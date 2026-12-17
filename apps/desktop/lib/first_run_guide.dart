@@ -279,7 +279,7 @@ class FirstRunGuideState extends State<FirstRunGuide> {
         ],
       ),
       _Path.owned => (
-        '在自己的设备上启动个人节点，生成一次性配对文件。核对地址、处理位置和设备指纹后才联网配对。每个问题都要单独确认，断开后仅查询原编号，不会自动改用第三方设备。',
+        '在自己的设备上启动个人节点，生成一次性配对文件。在 Mac 上选择仅本人可读的 pair.json。核对地址、处理位置和设备指纹后才联网配对。每个问题都要单独确认，断开后仅查询原编号，不会自动改用第三方设备。',
         [_action(GuideTarget.devices, '核对自己的设备', primary: true)],
       ),
       _Path.remote => (

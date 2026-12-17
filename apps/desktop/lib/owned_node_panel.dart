@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'owned_task_watch.dart';
 import 'owned_answer_guard.dart';
@@ -24,6 +25,8 @@ class OwnedNodePanel extends StatefulWidget {
 }
 
 enum _TaskAction { read, cancel, delete }
+
+enum _ReviewSource { file, paste, question }
 
 class _OwnedNodePanelState extends State<OwnedNodePanel>
     with WidgetsBindingObserver {
@@ -229,9 +232,27 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     });
   }
 
-  Future<void> preview({required bool pairing}) => run((ticket) async {
+  Future<void> preview(_ReviewSource source) => run((ticket) async {
+    final pairing = source != _ReviewSource.question;
+    String? snapshot;
+    if (source == _ReviewSource.file) {
+      try {
+        snapshot = await const MethodChannel('orange_agent/platform')
+            .invokeMethod<String>('chooseOwnedPair');
+      } catch (_) {
+        if (live(ticket)) {
+          setState(
+            () => message = '无法读取配对文件。请选择本机仅本人可读的 pair.json 原件，最多 20,000 字节。',
+          );
+        }
+        return;
+      }
+      if (snapshot == null || !live(ticket)) return;
+    }
+    final raw = snapshot ?? offer.text;
+    if (pairing) offer.clear();
     final request = pairing
-        ? await reviewOwnedPair(handle: handle, offerJson: offer.text)
+        ? await reviewOwnedPair(handle: handle, offerJson: raw)
         : await reviewOwnedText(
             handle: handle,
             peer: selected!.peer,
@@ -240,6 +261,10 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     if (!live(ticket)) {
       await discard(request.reviewId);
       return;
+    }
+    if (pairing && (request.question != null || request.outputLimit != null)) {
+      await discard(request.reviewId);
+      throw const FormatException('Unexpected text approval');
     }
     if (!pairing &&
         (request.device != selected?.device ||
@@ -444,6 +469,21 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               const Text('默认在本机工作。此处可单独把一条文本发到自己的设备，使用通用 0.5B 模型。无积分或交易。'),
               const SizedBox(height: 12),
               if (r == null) ...[
+                if (Theme.of(context).platform == TargetPlatform.macOS) ...[
+                  const Text('配对文件含一次性凭据，请勿分享。仅在本机核对，确认前不会联网。'),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('owned-pair-file'),
+                      onPressed: busy
+                          ? null
+                          : () => preview(_ReviewSource.file),
+                      icon: const Icon(Icons.file_open_outlined),
+                      label: const Text('选择 pair.json'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 TextField(
                   controller: offer,
                   enabled: !busy,
@@ -458,7 +498,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton(
-                    onPressed: busy ? null : () => preview(pairing: true),
+                    onPressed: busy ? null : () => preview(_ReviewSource.paste),
                     child: const Text('本机核对配对信息'),
                   ),
                 ),
@@ -552,7 +592,9 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                   Align(
                     alignment: Alignment.centerLeft,
                     child: FilledButton.tonal(
-                      onPressed: busy ? null : () => preview(pairing: false),
+                      onPressed: busy
+                          ? null
+                          : () => preview(_ReviewSource.question),
                       child: const Text('预览发送内容'),
                     ),
                   ),

@@ -160,6 +160,43 @@ class MainFlutterWindow: NSWindow {
         }
         return
       }
+      if call.method == "chooseOwnedPair" {
+        guard !self.pickerActive, !self.updateBusy, self.attachedSheet == nil else {
+          result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))
+          return
+        }
+        self.pickerActive = true
+        let panel = NSOpenPanel()
+        panel.resolvesAliases = false
+        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.canCreateDirectories = false
+        panel.allowedContentTypes = [.json]
+        panel.prompt = "在本机核对"
+        panel.message = "请选择保存在本机、仅自己可读的 pair.json。此步不会连接设备。"
+        panel.beginSheetModal(for: self) { response in
+          guard response == .OK, let url = panel.url else {
+            self.pickerActive = false
+            result(nil)
+            return
+          }
+          DispatchQueue.global(qos: .userInitiated).async {
+            let scoped = url.startAccessingSecurityScopedResource()
+            let offer = OwnedPairFile.read(url)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            DispatchQueue.main.async {
+              self.pickerActive = false
+              if let offer, NSApp.isActive {
+                result(offer)
+              } else {
+                result(FlutterError(code: "PAIR_FILE_UNAVAILABLE", message: nil, details: nil))
+              }
+            }
+          }
+        }
+        return
+      }
       if call.method == "inspectLocalWorker" || call.method == "inspectPersonalArchive" {
         let archive = call.method == "inspectPersonalArchive"
         guard !self.pickerActive, self.attachedSheet == nil else {
