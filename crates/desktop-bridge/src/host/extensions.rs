@@ -12,6 +12,9 @@ pub(crate) mod compute;
 pub(crate) mod pairing;
 mod transport;
 use codec::{Entry, label, strict_json};
+pub(super) fn unique_json(bytes: &[u8]) -> Option<Value> {
+    strict_json(bytes).ok()
+}
 type Result<T> = std::result::Result<T, BridgeError>;
 const TTL: u64 = 120;
 fn key() -> String {

@@ -523,6 +523,10 @@
         "cancelLocalChat"
       ]
     },
+    "github": {
+      "classes": ["GithubReadReview", "GithubReadResult", "GithubRecord"],
+      "functions": ["reviewGithubRead", "confirmGithubRead", "discardGithubRead", "summarizeGithubRead"]
+    },
     "extensions": {
       "classes": [
         "ExtensionTool",

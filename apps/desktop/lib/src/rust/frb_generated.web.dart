@@ -12,6 +12,7 @@ import 'api/checks.dart';
 import 'api/collaboration.dart';
 import 'api/extensions.dart';
 import 'api/gateway.dart';
+import 'api/github.dart';
 import 'api/goals.dart';
 import 'api/host.dart';
 import 'api/knowledge.dart';
@@ -407,6 +408,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest dco_decode_fork_run_request(dynamic raw);
 
   @protected
+  GithubReadResult dco_decode_github_read_result(dynamic raw);
+
+  @protected
+  GithubReadReview dco_decode_github_read_review(dynamic raw);
+
+  @protected
+  GithubRecord dco_decode_github_record(dynamic raw);
+
+  @protected
   GoalCheckpoint dco_decode_goal_checkpoint(dynamic raw);
 
   @protected
@@ -500,6 +510,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ExtensionTool> dco_decode_list_extension_tool(dynamic raw);
+
+  @protected
+  List<GithubRecord> dco_decode_list_github_record(dynamic raw);
 
   @protected
   List<GoalSummary> dco_decode_list_goal_summary(dynamic raw);
@@ -1683,6 +1696,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ForkRunRequest sse_decode_fork_run_request(SseDeserializer deserializer);
 
   @protected
+  GithubReadResult sse_decode_github_read_result(SseDeserializer deserializer);
+
+  @protected
+  GithubReadReview sse_decode_github_read_review(SseDeserializer deserializer);
+
+  @protected
+  GithubRecord sse_decode_github_record(SseDeserializer deserializer);
+
+  @protected
   GoalCheckpoint sse_decode_goal_checkpoint(SseDeserializer deserializer);
 
   @protected
@@ -1806,6 +1828,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ExtensionTool> sse_decode_list_extension_tool(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<GithubRecord> sse_decode_list_github_record(
     SseDeserializer deserializer,
   );
 
@@ -3310,6 +3337,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_github_read_result(
+    GithubReadResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_github_read_review(
+    GithubReadReview self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_github_record(GithubRecord self, SseSerializer serializer);
+
+  @protected
   void sse_encode_goal_checkpoint(
     GoalCheckpoint self,
     SseSerializer serializer,
@@ -3468,6 +3510,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_extension_tool(
     List<ExtensionTool> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_github_record(
+    List<GithubRecord> self,
     SseSerializer serializer,
   );
 

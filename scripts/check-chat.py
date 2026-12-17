@@ -94,7 +94,7 @@ def exercise(root, args, loopback=None):
                        env=env, cwd=APP, timeout=360, check=True)
 
 
-def local(root, args):
+def local(root, args, *, run_case=exercise):
     weights = args.runtime.resolve(strict=True)
     executable = args.model_host.resolve(strict=True)
     build = json.loads((weights/'build.json').read_text())
@@ -141,7 +141,7 @@ def local(root, args):
                 line=child.stdout.readline()
                 if not line or json.loads(line)['record']['phase']!='ready':
                     raise RuntimeError('Local test host failed to start. Use the test-profile orange-model-host binary.')
-            exercise(root, args)
+            run_case(root, args)
         finally:
             done.set()
             heartbeat.join(3)

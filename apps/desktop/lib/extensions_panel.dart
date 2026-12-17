@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
 import 'extension_selection.dart';
+import 'github_reader.dart';
 import 'personal_identity.dart';
 import 'personal_order_panel.dart';
 import 'owned_pool.dart';
@@ -837,6 +838,24 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                   ),
               ],
             ),
+            if (p == null &&
+                t == null &&
+                !busy &&
+                review == null &&
+                answer == null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('github-reader'),
+                  icon: const Icon(Icons.source_outlined),
+                  label: const Text('GitHub 仓库 · 只读'),
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => GithubReader(gateway: api),
+                  ),
+                ),
+              ),
             if (widget.orderInUse?.call() != true)
               PersonalOrderPanel(
                 key: market,
