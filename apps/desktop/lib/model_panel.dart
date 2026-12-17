@@ -4,8 +4,9 @@ import 'model_controller.dart';
 import 'weight_cache_dialog.dart';
 
 class ModelPanel extends StatelessWidget {
-  const ModelPanel({super.key, required this.controller});
+  const ModelPanel({super.key, required this.controller, this.onStudio});
   final ModelController controller;
+  final VoidCallback? onStudio;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
@@ -145,7 +146,14 @@ class ModelPanel extends StatelessWidget {
                       onPressed: controller.cancelImport,
                       child: const Text('取消导入'),
                     ),
-                  if (view != null)
+                  if (onStudio != null && controller.readyForStudio)
+                    FilledButton.icon(
+                      key: const ValueKey('model-open-studio'),
+                      onPressed: onStudio,
+                      icon: const Icon(Icons.chat_outlined),
+                      label: const Text('返回工作台提问'),
+                    )
+                  else if (view != null)
                     FilledButton(
                       onPressed: controller.canStart && view.phase != 'ready'
                           ? () async {

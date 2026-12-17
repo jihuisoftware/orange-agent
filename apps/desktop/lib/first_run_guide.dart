@@ -47,6 +47,7 @@ class LocalGuidePreference implements GuidePreference {
 
 enum GuideTarget {
   models,
+  studio,
   workspace,
   task,
   knowledge,
@@ -72,7 +73,7 @@ enum LocalModelState {
 }
 
 enum _Path {
-  local(Icons.laptop_mac_outlined, '在本机工作', '用本地模型处理文件，无需登录'),
+  local(Icons.laptop_mac_outlined, '在本机工作', '先聊一个问题，或授权处理文件。无需登录'),
   owned(Icons.devices_outlined, '使用自有设备', '配对另一台自己的电脑，无需积分'),
   remote(Icons.cloud_outlined, '使用远程算力', '新建个人文本任务，恢复作业并核对费用'),
   provider(Icons.dns_outlined, '提供本机算力', '查看设备状态、接单策略与收益');
@@ -242,15 +243,15 @@ class FirstRunGuideState extends State<FirstRunGuide> {
     final modelText = switch (model) {
       LocalModelState.external => '本次使用独立的本地模型服务。可在会话中连接已启动的服务。',
       LocalModelState.checking => '正在核对本地模型组件。你可以先写下任务。',
-      LocalModelState.missing =>
-        '尚未导入模型。无需登录或联网。选择“配置本地模型”，再点“导入模型文件”，选择已审核的 GGUF 文件。',
-      LocalModelState.installed => '模型文件已校验。点击“配置本地模型”，再点“启动本地模型”。无需联网或登录。',
-      LocalModelState.ready => '本地模型服务已就绪。在本地会话中连接后，可尝试读取工作区里的 TXT 文件。',
+      LocalModelState.missing => '尚未导入模型。有审核过的 GGUF 文件时，选择“配置本地模型” → “导入模型文件”，无需登录或联网。没有文件可确认后下载通用模型。校验完成后，点“启动本地模型” → “返回工作台提问”。',
+      LocalModelState.installed =>
+        '模型文件已校验。点击“配置本地模型” → “启动本地模型” → “返回工作台提问”。无需联网或登录。',
+      LocalModelState.ready => '本地模型服务已就绪。打开工作台，输入问题后点发送。纯文字对话无需授权工作区。',
       LocalModelState.unavailable => '本地模型状态尚未确认。请在模型面板核对，任务不会自动转到远端。',
     };
     final (text, buttons) = switch (selected) {
       _Path.local => (
-        '$modelText\n${workspace ? "本次已有可用的只读工作区。" : "需要读取文件时，请先选择工作区。"}工具读取仍需单独批准。本地推理不收取平台费用。选择工作区后，可在本地会话中展开本机工作自动化，进行代码审阅或文档整理。',
+        '$modelText\n${workspace ? "本次已有可用的只读工作区。" : "需要读取文件时，请先选择工作区。"}工具读取仍需单独批准。本地推理不收取平台费用。',
         [
           if (managed)
             _action(
@@ -259,9 +260,14 @@ class FirstRunGuideState extends State<FirstRunGuide> {
               primary: !localReady,
             ),
           _action(
+            GuideTarget.studio,
+            localReady ? '开始本机对话' : '打开工作台',
+            primary: localReady && !workspace,
+          ),
+          _action(
             GuideTarget.workspace,
             workspace ? '查看工作区' : '选择工作区',
-            primary: (!managed || localReady) && !workspace,
+            primary: !managed && !workspace,
           ),
           _action(
             GuideTarget.task,

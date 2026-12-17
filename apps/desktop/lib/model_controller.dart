@@ -102,6 +102,13 @@ class ModelController extends ChangeNotifier {
       !view!.installed &&
       {'idle', 'stopped'}.contains(view!.phase) &&
       !busy;
+  bool get readyForStudio =>
+      canStart &&
+      view!.phase == 'ready' &&
+      view!.instanceId?.isNotEmpty == true &&
+      view!.failure == null &&
+      !startUnconfirmed &&
+      error == null;
   bool get canStart =>
       _alive &&
       view?.installed == true &&

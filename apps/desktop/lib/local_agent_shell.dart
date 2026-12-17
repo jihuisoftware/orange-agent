@@ -185,6 +185,8 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     switch (target) {
       case GuideTarget.models:
         PersonalNavigation.jumpTo(context, PersonalSection.models);
+      case GuideTarget.studio:
+        PersonalNavigation.jumpTo(context, PersonalSection.studio);
       case GuideTarget.workspace:
         PersonalNavigation.jumpTo(context, PersonalSection.workspace);
       case GuideTarget.task:
@@ -235,7 +237,10 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     if (view == null || model.busy) return LocalModelState.checking;
     if (!view.installed) return LocalModelState.missing;
     return switch (view.phase) {
-      'ready' => LocalModelState.ready,
+      'ready' =>
+        model.readyForStudio
+            ? LocalModelState.ready
+            : LocalModelState.unavailable,
       'idle' || 'stopped' => LocalModelState.installed,
       'starting' || 'stopping' => LocalModelState.checking,
       _ => LocalModelState.unavailable,
@@ -271,7 +276,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
 
   Widget _guide(GlobalKey<FirstRunGuideState> key) {
     Widget guide() => FirstRunGuide(
-      openInitially: false,
+      openInitially: widget.guidePreference != null,
       key: key,
       preference: widget.guidePreference,
       model: _modelState,
@@ -374,7 +379,11 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
           PersonalSection.models,
           child: SectionTarget(
             PersonalSection.models,
-            child: ModelPanel(controller: models!),
+            child: ModelPanel(
+              controller: models!,
+              onStudio: () =>
+                  PersonalNavigation.jumpTo(context, PersonalSection.studio),
+            ),
           ),
         ),
       WorkbenchPage(

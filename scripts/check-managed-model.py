@@ -65,7 +65,11 @@ def main():
     parser.add_argument('--automation-ui',action='store_true',help='Validate local skills and then a real timer in isolated workspaces')
     parser.add_argument('--references-only',action='store_true',help='Validate two project sources using the actual macOS model service')
     parser.add_argument('--studio-switch',action='store_true',help='Verify isolated Studio sessions across both pinned local models')
+    parser.add_argument('--first-local',action='store_true',help='Fresh private profile, local GGUF picker fixture and first workbench reply')
     args=parser.parse_args()
+    if args.first_local and (not args.model or args.coder or any(
+            value is True for name,value in vars(args).items() if name != 'first_local')):
+        parser.error('First local task requires only the locked general 0.5B model')
     if args.studio_switch and (not args.model or not args.coder or any(
             value is True for name,value in vars(args).items() if name != 'studio_switch')):
         parser.error('Studio switching requires both local model files and no other test mode')
@@ -113,7 +117,17 @@ def main():
         subprocess.run([tools['flutter'],'--suppress-analytics','pub','get','--offline','--enforce-lockfile'],cwd=app,env=environment,check=True)
         command=[str(tools['flutter']),'--suppress-analytics','test','integration_test/managed_model_test.dart','-d','macos','--no-pub']
         if args.schedule_ui:command.append("--dart-define=ORANGE_LOCAL_SCHEDULE_UI=true")
-        if args.studio_switch:
+        if args.first_local:
+            from managed_window_execution import prepare,command as run_window
+            prepare(tools['flutter'],app,environment,original['runtime_commit'])
+            command[3]='integration_test/first_local_task_test.dart'
+            observed=run_window(command,app,environment,900)
+            if not all(marker in observed for marker in (
+                'FIRST_LOCAL import=true start=true reply=true workspaces=0',
+                'FIRST_REOPEN dismissed=true turns=1 autoStart=false',
+                'All tests passed!')):
+                raise RuntimeError('Incomplete first local task acceptance')
+        elif args.studio_switch:
             from managed_window_execution import prepare,command as run_window
             prepare(tools['flutter'],app,environment,original['runtime_commit'])
             command[3]='integration_test/studio_switch_test.dart'
@@ -203,7 +217,9 @@ def main():
                 raise RuntimeError('Actual UI search/deletion acceptance did not run to completion')
         else:
             subprocess.run(command,cwd=app,env=environment,check=True,timeout=900)
-    if args.studio_switch:
+    if args.first_local:
+        print("PASS native first local task and fresh host reopen, general 0.5B, file selector fixture")
+    elif args.studio_switch:
         print("PASS native Studio switching between general and Coder 0.5B, scoped history, approval and revocation")
     elif args.references_only:
         print("PASS private managed 0.5B reference integration and stale input refusal")

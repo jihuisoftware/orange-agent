@@ -41,6 +41,42 @@ class ExitApi implements RustLibApi {
 }
 
 void main() {
+  test('studio requires an installed, confirmed, healthy instance', () {
+    final model = ModelController('host', beforeStop: () {});
+    addTearDown(model.dispose);
+    ModelServiceView status({
+      String? instance,
+      String? failure,
+      bool installed = true,
+    }) => ModelServiceView(
+      phase: 'ready',
+      modelName: 'local',
+      modelBytes: '4',
+      installed: installed,
+      instanceId: instance,
+      failure: failure,
+    );
+    for (final invalid in [
+      status(),
+      status(instance: ''),
+      status(instance: 'old', installed: false),
+      status(instance: 'old', failure: 'MODEL_CONTROL_HEARTBEAT_LOST'),
+    ]) {
+      model.view = invalid;
+      expect(model.readyForStudio, isFalse);
+    }
+    model.view = status(instance: 'live');
+    expect(model.readyForStudio, isTrue);
+    model.startUnconfirmed = true;
+    expect(model.readyForStudio, isFalse);
+    model.startUnconfirmed = false;
+    model.error = 'unavailable';
+    expect(model.readyForStudio, isFalse);
+    model.error = null;
+    model.stopping = true;
+    expect(model.readyForStudio, isFalse);
+  });
+
   test('separates disk pressure, filesystem quota, cache policy and a missing model', () {
     expect(describeModelFailureCode('MODEL_DISK_FULL'), contains('磁盘已满'));
     expect(

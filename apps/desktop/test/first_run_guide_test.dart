@@ -193,14 +193,27 @@ void main() {
       expect(paths, [GuideTarget.workspace]);
     },
   );
-  testWidgets('a narrow desktop with large text can reach all eleven actions', (
+  testWidgets('ready model offers a chat without any workspace', (
+    tester,
+  ) async {
+    final store = Preferences();
+    await tester.pumpWidget(guide(store: store, model: LocalModelState.ready));
+    await tester.pumpAndSettle();
+    await tap(tester, 'guide-path-local');
+    expect(find.textContaining('纯文字对话无需授权工作区'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, '开始本机对话'), findsOneWidget);
+    await tap(tester, 'guide-studio');
+    expect(paths, [GuideTarget.studio]);
+    expect(store.saves, 1);
+  });
+  testWidgets('a narrow desktop with large text can reach all actions', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(350, 450));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(guide(scale: 1.75));
     const destinations = {
-      'local': ['models', 'workspace', 'task', 'knowledge', 'media'],
+      'local': ['models', 'studio', 'workspace', 'task', 'knowledge', 'media'],
       'owned': ['devices'],
       'remote': ['orders', 'jobs', 'wallet', 'activity', 'checkout', 'budgets'],
       'provider': ['earnings', 'supply'],
