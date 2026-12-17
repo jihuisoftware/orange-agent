@@ -7,12 +7,31 @@ import 'package:flutter/material.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
 
-class OwnedRunDialog extends StatefulWidget {
+class OwnedRunDialog extends StatelessWidget {
   const OwnedRunDialog({super.key, required this.handle, required this.device});
   final String handle;
   final OwnedDevice device;
   @override
-  State<OwnedRunDialog> createState() => _RunState();
+  Widget build(BuildContext context) => _RunSession(
+    key: ValueKey((handle, device)),
+    handle: handle,
+    device: device,
+  );
+}
+
+// Dispose pending approvals, visible answers and in-flight checks together.
+class _RunSession extends StatefulWidget {
+  const _RunSession({
+    required super.key,
+    required this.handle,
+    required this.device,
+  });
+
+  final String handle;
+  final OwnedDevice device;
+
+  @override
+  State<_RunSession> createState() => _RunState();
 }
 
 class _Draft {
@@ -41,6 +60,7 @@ String _time(String value) {
 
 String _label(String state) => switch (state) {
   'queued' => '排队中',
+  'not_admitted' => '设备未接收',
   'running' => '正在执行',
   'cancelling' => '正在取消',
   'completed' => '已完成',
@@ -54,7 +74,7 @@ String _label(String state) => switch (state) {
   _ => '提交待核对',
 };
 
-class _RunState extends State<OwnedRunDialog> with WidgetsBindingObserver {
+class _RunState extends State<_RunSession> with WidgetsBindingObserver {
   late final String handle = widget.handle;
   String get peer => widget.device.peer;
   List<OwnedRun> rows = [];
@@ -291,9 +311,11 @@ class _RunState extends State<OwnedRunDialog> with WidgetsBindingObserver {
       note = '节点已接收。可以关闭桌面，稍后同步原任务。';
     } catch (e) {
       if (!current(n)) return;
-      note = e is BridgeError && e.code == 'OWNED_NOT_FOUND'
-          ? '节点可能尚不支持计划任务。不会改发单次问题。'
-          : '接收结果未确认，请同步原编号，不会自动重发。';
+      note = switch (e is BridgeError ? e.code : '') {
+        'OWNED_RUN_NOT_ADMITTED' => '计划未入队。请检查设备是否暂停、队列是否已满或设备是否需要恢复。',
+        'OWNED_NOT_FOUND' => '节点可能尚不支持计划任务。不会改发单次问题。',
+        _ => '接收结果未确认，请同步原编号，不会自动重发。',
+      };
     }
     await load();
   }
@@ -490,7 +512,9 @@ class _RunState extends State<OwnedRunDialog> with WidgetsBindingObserver {
       if (row.nextUnix != null && row.state == 'queued') {
         yield Text('最早执行 ${_time(row.nextUnix!)}');
       }
-      if (row.state != 'deleted') {
+      if (row.state == 'not_admitted') {
+        yield const Text('本次计划未入队。设备恢复接收后，请新建并重新批准。');
+      } else if (row.state != 'deleted') {
         yield Wrap(
           spacing: 6,
           children: [

@@ -16,7 +16,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final env = Platform.environment;
   final root = env['ORANGE_RUN_ROOT']!;
-  final create = env['ORANGE_RUN_STAGE'] == 'create';
+  final stage = env['ORANGE_RUN_STAGE'];
+  final capacity = stage == 'capacity' || stage == 'capacity-resume';
+  final create = stage == 'create' || stage == 'capacity';
   final state = File('$root/expect.json');
   late String handle;
   late OwnedDevice device;
@@ -43,7 +45,7 @@ void main() {
         reviewId: r.reviewId,
         digest: r.digest,
       );
-    } else {
+    } else if (!capacity) {
       marker = jsonDecode(state.readAsStringSync())['marker'];
     }
     device = (await listOwnedDevices(handle: handle)).single;
@@ -99,8 +101,24 @@ void main() {
       },
     );
   }
+  if (stage == 'capacity') {
+    test('fill this peer’s four pending slots', () async {
+      for (var i = 0; i < 4; i++) {
+        final r = await preview();
+        final row = await submitOwnedRun(
+          handle: handle,
+          id: r.id,
+          approvals: r.approvals,
+        );
+        expect(row.state, 'queued');
+      }
+      expect(await history(), hasLength(4));
+    });
+  }
   testWidgets(
-    create
+    capacity
+        ? 'full queue resolves the fifth submission across restart'
+        : create
         ? 'approve two steps, submit exactly once and exit'
         : 'restart without a prompt, retrieve by original id and erase',
     (t) async {
@@ -146,6 +164,36 @@ void main() {
       await tap(find.text('自有设备推理'));
       await tap(find.text(endpoint));
       await tap(find.text('设备计划任务'));
+      if (capacity) {
+        if (create) {
+          await tap(find.text('新建计划'));
+          await t.enterText(key('prompt-0'), 'This must never be scheduled.');
+          await tap(find.text('预览计划'));
+          await tap(key('approve-0'));
+          await tap(key('submit'));
+          expect(find.textContaining('队列是否已满'), findsOneWidget);
+        }
+        final rows = (await t.runAsync(history))!;
+        expect(rows, hasLength(5));
+        expect(rows.where((r) => r.state == 'queued'), hasLength(4));
+        final denied = rows.singleWhere((r) => r.state == 'not_admitted');
+        expect(denied.completed, 0);
+        expect(denied.nextUnix, isNull);
+        expect(denied.result, isNull);
+        expect(find.textContaining('接收结果未确认'), findsNothing);
+        await t.scrollUntilVisible(
+          find.textContaining('设备未接收'),
+          150,
+          scrollable: find
+              .descendant(
+                of: find.byType(Dialog),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        expect(find.textContaining('重新批准'), findsOneWidget);
+        return;
+      }
       if (create) {
         await tap(find.text('新建计划'));
         await tap(find.text('批准后尽快').first);
@@ -222,7 +270,30 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );
-  if (!create) {
+  if (stage == 'capacity-resume') {
+    test('final refusal cannot be queried, replayed or cancelled', () async {
+      final row = (await history()).singleWhere(
+        (r) => r.state == 'not_admitted',
+      );
+      final changed = throwsA(
+        isA<host.BridgeError>().having((e) => e.code, 'code', 'OWNED_CHANGED'),
+      );
+      await expectLater(
+        syncOwnedRun(handle: handle, peer: device.peer, id: row.id),
+        changed,
+      );
+      await expectLater(
+        cancelOwnedRun(handle: handle, peer: device.peer, id: row.id),
+        changed,
+      );
+      await expectLater(
+        submitOwnedRun(handle: handle, id: row.id, approvals: []),
+        changed,
+      );
+      await revokeOwnedDevice(handle: handle, peer: device.peer);
+      expect(await listOwnedDevices(handle: handle), isEmpty);
+    });
+  } else if (!create) {
     test(
       'cancel a queued request and revoke credentials and local history',
       () async {

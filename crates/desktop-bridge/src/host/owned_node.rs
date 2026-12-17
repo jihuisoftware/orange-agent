@@ -162,6 +162,9 @@ impl Access {
 }
 async fn response<T: serde::de::DeserializeOwned>(req: RequestBuilder) -> Result<T> {
     let r = req.send().await.map_err(unknown)?;
+    decode_response(r).await
+}
+async fn decode_response<T: serde::de::DeserializeOwned>(r: reqwest::Response) -> Result<T> {
     match r.status().as_u16() {
         200 => (),
         403 => return Err(failure("OWNED_DENIED")),

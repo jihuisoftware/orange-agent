@@ -57,6 +57,7 @@ def main():
     if not __debug__:
         raise RuntimeError('assertions required')
     p=argparse.ArgumentParser()
+    p.add_argument('--capacity',action='store_true',help='Check a full personal queue on a disposable local node')
     p.add_argument('--workspace',action='store_true',help='Verify resumable workspace transfer and execution')
     p.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     mode=p.add_mutually_exclusive_group(required=True)
@@ -68,6 +69,8 @@ def main():
     args=p.parse_args()
     if args.node and not args.runtime:
         p.error('local node requires the pinned test runtime')
+    if args.capacity and (not args.node or args.workspace):
+        p.error('capacity needs a local node without workspace mode')
     os.umask(0o077)
     env,tools=tool_environment()
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-run-ui-') as folder:
@@ -80,6 +83,18 @@ def main():
                 subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
                     '--no-pub','--reporter','expanded','acceptance/virtual_project_test.dart' if args.workspace else 'acceptance/owned_runs_test.dart'],
                     env=env,cwd=APP,timeout=360,check=True)
+            if args.capacity:
+                test('capacity')
+                with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    assert db.execute('SELECT state,completed FROM scheduled_runs').fetchall()==[('queued',0)]*4
+                test('capacity-resume')
+                with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    assert db.execute('SELECT state,plan,answer FROM scheduled_runs').fetchall()==[('deleted',None,None)]*4
+                    assert db.execute('SELECT count(*) FROM peers WHERE revoked=0').fetchone()==(0,)
+                with sqlite3.connect((root/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    assert db.execute('SELECT count(*) FROM grants').fetchone()==(0,)
+                print('PASS capacity: queued=4 rejected=1 desktopProcesses=2 grants=0 revoked=true')
+                return
             test('create')
             (root/'pair.json').unlink(missing_ok=True)
             if args.workspace:

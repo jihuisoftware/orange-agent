@@ -131,8 +131,59 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
         Ok((a, Submit { plan, approvals }, proof))
     })
     .await?;
-    let r = response(endpoint(&a, Method::POST, "")?.json(&req)).await?;
+    let reply = endpoint(&a, Method::POST, "")?
+        .json(&req)
+        .send()
+        .await
+        .map_err(super::unknown)?;
+    if reply.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+        // The pinned node emits this exact response before enqueue. A generic
+        // 503, truncated body or transport failure cannot resolve an intent.
+        verify_refusal(reply).await?;
+        local(&handle, move |h| {
+            record_refusal(&db(h)?, &a.view, &req.plan.id, &proof)
+        })
+        .await?;
+        return Err(super::failure("OWNED_RUN_NOT_ADMITTED"));
+    }
+    let r = super::decode_response(reply).await?;
     accept(&handle, a.view, req.plan.id, proof, 0, r).await
+}
+
+async fn verify_refusal(mut reply: reqwest::Response) -> Result<()> {
+    let mut remaining: &[u8] = b"NOT_AVAILABLE";
+    if reply.status() != reqwest::StatusCode::SERVICE_UNAVAILABLE
+        || reply.content_length() != Some(remaining.len() as u64)
+    {
+        return Err(super::unknown(()));
+    }
+    while let Some(chunk) = reply.chunk().await.map_err(super::unknown)? {
+        remaining = remaining
+            .strip_prefix(chunk.as_ref())
+            .ok_or_else(|| super::unknown(()))?;
+    }
+    if !remaining.is_empty() {
+        return Err(super::unknown(()));
+    }
+    Ok(())
+}
+
+fn record_refusal(
+    db: &rusqlite::Connection,
+    device: &OwnedDevice,
+    id: &str,
+    proof: &str,
+) -> Result<()> {
+    let count = db.execute(
+        "UPDATE owned_runs SET state='not_admitted',next_at=NULL,revision=revision+1
+        WHERE id=?1 AND peer=?2 AND fingerprint=?3 AND revision=0 AND state='unconfirmed' AND completed=0
+        AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?2 AND device=?4 AND state='ready')",
+        params![id, device.peer, proof, device.device],
+    ).map_err(storage)?;
+    if count != 1 {
+        return Err(changed());
+    }
+    Ok(())
 }
 pub(crate) async fn list(handle: String, peer: String) -> Result<Vec<OwnedRun>> {
     local(&handle,move|h|{
@@ -164,7 +215,7 @@ pub(crate) async fn act(
         let (fp,revision,state):(String,i64,String)=db.query_row("SELECT fingerprint,revision,state FROM owned_runs WHERE peer=? AND id=?",
             params![peer,reference],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(storage)?;
         let next=match action{
-            Action::Read=>return Ok((a,fp,revision)),
+            Action::Read if state!="not_admitted"=>return Ok((a,fp,revision)),
             Action::Delete if matches!(state.as_str(),"completed"|"cancelled"|"unknown"|"expired"|"failed"|"delete_pending")=>"delete_pending",
             Action::Cancel if matches!(state.as_str(),"running"|"queued"|"unconfirmed"|"cancel_pending")=>"cancel_pending",
             _=>return Err(changed()),
@@ -239,7 +290,94 @@ fn transition(old: &str, new: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::transition;
+    use super::{OwnedDevice, record_refusal, transition, verify_refusal};
+    use std::io::{Read, Write};
+
+    #[tokio::test]
+    async fn ambiguous_responses_cannot_be_interpreted_as_refusals() {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .expect("build loopback client");
+        for (status, length, body, explicit) in [
+            (503, 13, "NOT_AVAILABLE", true),
+            (500, 13, "NOT_AVAILABLE", false),
+            (503, 13, "NOT_AVAILABLe", false),
+            (503, 13, "NOT_AVAIL", false),
+            (503, 0, "", false),
+            (503, 14, "NOT_AVAILABLE ", false),
+        ] {
+            let listener =
+                std::net::TcpListener::bind("127.0.0.1:0").expect("bind response fixture");
+            let address = listener.local_addr().expect("read fixture address");
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().expect("accept test request");
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                    .expect("bound read time");
+                let mut request = [0; 2048];
+                let mut n = 0;
+                while !request[..n].ends_with(b"\r\n\r\n") {
+                    let size = stream.read(&mut request[n..]).expect("read HTTP headers");
+                    assert!(size > 0);
+                    n += size;
+                }
+                write!(stream, "HTTP/1.1 {status} Error\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}").expect("send response fixture");
+            });
+            let reply = client
+                .post(format!("http://{address}/v2/runs"))
+                .send()
+                .await
+                .expect("read response headers");
+            let result = verify_refusal(reply).await;
+            server.join().expect("join response fixture");
+            if explicit {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(
+                    result.expect_err("ambiguous response").code,
+                    "OWNED_UNCONFIRMED"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn refusal_cannot_overwrite_a_newer_receipt_or_revocation() {
+        let db = rusqlite::Connection::open_in_memory().expect("open test database");
+        db.execute_batch("CREATE TABLE owned_runs(id TEXT,peer TEXT,fingerprint TEXT,state TEXT,revision INTEGER,completed INTEGER,next_at INTEGER);
+            CREATE TABLE owned_peers(peer TEXT,device TEXT,state TEXT);
+            INSERT INTO owned_peers VALUES('peer','node','ready');
+            INSERT INTO owned_runs VALUES('id','peer','proof','unconfirmed',0,0,321);").expect("seed pending receipt");
+        let device = OwnedDevice {
+            peer: "peer".into(),
+            device: "node".into(),
+            endpoint: "local".into(),
+            state: "ready".into(),
+            backend: "cpu-llama.cpp".into(),
+        };
+        assert!(record_refusal(&db, &device, "id", "wrong").is_err());
+        for change in [
+            "UPDATE owned_peers SET state='revoked'",
+            "UPDATE owned_peers SET device='other'",
+            "UPDATE owned_runs SET state='queued'",
+            "UPDATE owned_runs SET revision=1",
+            "UPDATE owned_runs SET completed=1",
+        ] {
+            db.execute_batch("SAVEPOINT before_change")
+                .expect("start change");
+            db.execute(change, []).expect("alter receipt");
+            assert!(record_refusal(&db, &device, "id", "proof").is_err());
+            db.execute_batch("ROLLBACK TO before_change; RELEASE before_change;")
+                .expect("restore receipt");
+        }
+        record_refusal(&db, &device, "id", "proof").expect("persist refusal");
+        assert!(record_refusal(&db, &device, "id", "proof").is_err());
+        assert_eq!(db.query_row("SELECT count(*) FROM owned_runs WHERE state='not_admitted' AND revision=1 AND next_at IS NULL", [], |r|r.get::<_,i64>(0)).expect("read refusal"),1);
+        assert!(!transition("not_admitted", "completed"));
+    }
+
     #[test]
     fn terminal_and_deletion_fences() {
         for old in [

@@ -16,6 +16,7 @@ class _Runs implements RustLibApi {
     state: 'ready',
   );
   final monitor = Completer<OwnedRun>();
+  final listHandles = <String>[];
   int reads = 0, deletes = 0;
   final expires = (DateTime.now().millisecondsSinceEpoch ~/ 1000 + 600)
       .toString();
@@ -40,7 +41,10 @@ class _Runs implements RustLibApi {
   Future<List<OwnedRun>> crateApiOwnedNodeListOwnedRuns({
     required String handle,
     required String peer,
-  }) async => [row()];
+  }) async {
+    listHandles.add(handle);
+    return handle == 'local' ? [row()] : [];
+  }
 
   @override
   Future<OwnedRun> crateApiOwnedNodeSyncOwnedRun({
@@ -158,6 +162,36 @@ void main() {
       expect(answer, findsNothing);
     },
   );
+
+  for (final waitingDelete in [false, true]) {
+    testWidgets(
+      'host switch clears old task and delayed actions ($waitingDelete)',
+      (t) async {
+        final runs = await checking(t);
+        if (waitingDelete) {
+          await tap(t, '删除设备回答');
+          await tap(t, '确认删除设备回答');
+        }
+        await t.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: OwnedRunDialog(handle: 'replacement', device: _Runs.device),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(answer, findsNothing);
+        expect(runs.listHandles, ['local', 'replacement']);
+        expect(find.text('这台设备还没有计划任务。'), findsOneWidget);
+        runs.monitor.complete(runs.row(answer: 'private result'));
+        await t.pumpAndSettle();
+        expect(answer, findsNothing);
+        expect(find.text('同步结果'), findsNothing);
+        expect(runs.deletes, 0);
+        expect(runs.reads, 2);
+      },
+    );
+  }
 
   for (final reason in ['background', 'revoked']) {
     testWidgets('waiting delete is abandoned after $reason', (t) async {
