@@ -14,6 +14,8 @@ pub enum CpuRecovery {
     LeaseHeld,
     ProcessPresent,
     SocketActive,
+    StartupIncomplete,
+    SocketUnverified,
     ReadyToRecover,
     Recovered,
 }
@@ -32,15 +34,15 @@ impl Identity {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Evidence {
+pub(super) struct Evidence {
     version: u8,
     instance: String,
     pid: u32,
     directory: Identity,
     lease: Identity,
-    socket: Identity,
+    socket: Option<Identity>,
     key: Identity,
     key_digest: String,
     backend: String,
@@ -99,28 +101,90 @@ pub(super) fn lease(root: &Path, read_only: bool) -> Result<File> {
     Ok(read)
 }
 
-pub(super) fn record(model: &ManagedCpuModel, key: &str) -> Result<()> {
+// Bind the real child, lease and key before the first health probe. The
+// backend can still be loading and may not have created a socket yet.
+pub(super) fn begin(model: &ManagedCpuModel, key: &str) -> Result<Evidence> {
     let root = &model.root;
-    let (dev, ino) = model
-        .socket
-        .identity
-        .ok_or(ProcessError::RecoveryRequired)?;
     let evidence = Evidence {
-        version: 1,
+        version: 2,
         instance: model.record.instance_id.clone(),
         pid: model.record.pid.ok_or(ProcessError::Startup)?,
         directory: Identity::of(&root.symlink_metadata()?),
         lease: Identity::of(&model.lease.as_ref().ok_or(ProcessError::Busy)?.metadata()?),
-        socket: Identity(dev, ino),
+        socket: None,
         key: Identity::of(&open(&root.join("api.key"))?.metadata()?),
         key_digest: hex::encode(Sha256::digest(key.as_bytes())),
         backend: model.record.executable_sha256.clone(),
         model: model.record.model_sha256.clone(),
     };
+    require(meta(&root.join(MARKER))?.is_none() && check_key(&root.join("api.key"), &evidence)?)?;
+    persist(root, &evidence)?;
+    Ok(evidence)
+}
+
+pub(super) fn bind_socket(model: &mut ManagedCpuModel) -> Result<()> {
+    let e = model
+        .evidence
+        .as_mut()
+        .ok_or(ProcessError::RecoveryRequired)?;
+    let root = &model.root;
+    let (dev, ino) = model
+        .socket
+        .identity
+        .ok_or(ProcessError::RecoveryRequired)?;
+    let observed = Identity(dev, ino);
+    require(
+        model.record.instance_id == e.instance
+            && model.record.pid == Some(e.pid)
+            && Identity::of(&root.symlink_metadata()?) == e.directory
+            && Identity::of(&open(&root.join("engine.lease"))?.metadata()?) == e.lease
+            && check_key(&root.join("api.key"), e)?
+            && check_socket(&model.socket.path, observed)?,
+    )?;
+    let saved: Evidence = serde_json::from_slice(&bytes(&root.join(MARKER), 4096)?)
+        .map_err(|_| ProcessError::RecoveryRequired)?;
+    require(saved == *e)?;
+    if let Some(bound) = e.socket {
+        return require(observed == bound);
+    }
+    let bound = Evidence {
+        socket: Some(observed),
+        ..e.clone()
+    };
+    persist(root, &bound)?;
+    *e = bound;
+    Ok(())
+}
+
+// Even a normally reaped child does not authorize unlinking replacements.
+pub(super) fn finish(root: &Path, e: &Evidence) -> Result<()> {
+    let marker: Evidence = serde_json::from_slice(&bytes(&root.join(MARKER), 4096)?)
+        .map_err(|_| ProcessError::RecoveryRequired)?;
+    let key = root.join("api.key");
+    let socket = root.join("engine.sock");
+    require(
+        marker == *e
+            && Identity::of(&root.symlink_metadata()?) == e.directory
+            && Identity::of(&open(&root.join("engine.lease"))?.metadata()?) == e.lease
+            && check_key(&key, e)?,
+    )?;
+    if let Some(binding) = e.socket {
+        if check_socket(&socket, binding)? {
+            fs::remove_file(&socket)?;
+        }
+    } else {
+        require(meta(&socket)?.is_none())?;
+    }
+    require(check_key(&key, e)?)?;
+    fs::remove_file(key)?;
+    Ok(())
+}
+
+fn persist(root: &Path, evidence: &Evidence) -> Result<()> {
     let tmp = root.join("owner.new");
     write_private(
         &tmp,
-        &serde_json::to_vec(&evidence).map_err(|_| ProcessError::Invalid)?,
+        &serde_json::to_vec(evidence).map_err(|_| ProcessError::Invalid)?,
     )?;
     fs::rename(tmp, root.join(MARKER))?;
     File::open(root)?.sync_all()?;
@@ -217,11 +281,14 @@ async fn inspect(root: &Path, profile: &CpuProfile, apply: bool) -> Result<CpuRe
         Err(_) => return Err(ProcessError::RecoveryRequired),
     }
     if meta(&process)?.is_none() {
-        require(meta(&key)?.is_none() && meta(&socket)?.is_none() && meta(&stamp)?.is_none())?;
+        if meta(&key)?.is_some() || meta(&socket)?.is_some() || meta(&stamp)?.is_some() {
+            return Ok(StartupIncomplete);
+        }
         return Ok(Clean);
     }
-    let mut saved: ProcessRecord = serde_json::from_slice(&bytes(&process, 16384)?)
-        .map_err(|_| ProcessError::RecoveryRequired)?;
+    let prior = bytes(&process, 16384)?;
+    let mut saved: ProcessRecord =
+        serde_json::from_slice(&prior).map_err(|_| ProcessError::RecoveryRequired)?;
     require(
         saved.cpu_only
             && valid_id(&saved.instance_id)
@@ -230,7 +297,10 @@ async fn inspect(root: &Path, profile: &CpuProfile, apply: bool) -> Result<CpuRe
             && saved.executable_sha256 == profile.executable_sha256,
     )?;
     if saved.phase == "stopped" && meta(&stamp)?.is_none() {
-        require(meta(&socket)?.is_none() && meta(&key)?.is_none())?;
+        require(meta(&socket)?.is_none())?;
+        if meta(&key)?.is_some() {
+            return Ok(StartupIncomplete);
+        }
         return Ok(Clean);
     }
     require(
@@ -240,10 +310,13 @@ async fn inspect(root: &Path, profile: &CpuProfile, apply: bool) -> Result<CpuRe
                 "ready" | "starting" | "draining" | "unknown" | "stopped"
             ),
     )?;
-    let e: Evidence = serde_json::from_slice(&bytes(&stamp, 4096)?)
-        .map_err(|_| ProcessError::RecoveryRequired)?;
+    if saved.phase == "starting" && (saved.pid.is_none() || meta(&stamp)?.is_none()) {
+        return Ok(StartupIncomplete);
+    }
+    let proof = bytes(&stamp, 4096)?;
+    let e: Evidence = serde_json::from_slice(&proof).map_err(|_| ProcessError::RecoveryRequired)?;
     require(
-        e.version == 1
+        e.version == 2
             && e.instance == saved.instance_id
             && Some(e.pid) == saved.pid
             && e.backend == saved.executable_sha256
@@ -252,11 +325,24 @@ async fn inspect(root: &Path, profile: &CpuProfile, apply: bool) -> Result<CpuRe
             && e.lease == Identity::of(&held.metadata()?)
             && valid_digest(&e.key_digest),
     )?;
+    // A missing socket identity is valid only while starting or finishing
+    // an interrupted launch. It never authorizes deleting a path.
+    if e.socket.is_none() {
+        require(matches!(
+            saved.phase.as_str(),
+            "starting" | "draining" | "stopped"
+        ))?;
+        if meta(&socket)?.is_some() {
+            return Ok(SocketUnverified);
+        }
+    }
     if !gone(e.pid)? {
         return Ok(ProcessPresent);
     }
     check_key(&key, &e)?;
-    if check_socket(&socket, e.socket)? {
+    if let Some(binding) = e.socket
+        && check_socket(&socket, binding)?
+    {
         match tokio::time::timeout(
             Duration::from_secs(1),
             tokio::net::UnixStream::connect(&socket),
@@ -273,10 +359,17 @@ async fn inspect(root: &Path, profile: &CpuProfile, apply: bool) -> Result<CpuRe
     require(
         Identity::of(&root.symlink_metadata()?) == e.directory
             && Identity::of(&open(&lock)?.metadata()?) == e.lease
-            && gone(e.pid)?,
+            && gone(e.pid)?
+            && bytes(&process, 16384)? == prior
+            && bytes(&stamp, 4096)? == proof,
     )?;
-    if check_socket(&socket, e.socket)? {
-        fs::remove_file(&socket)?;
+    check_key(&key, &e)?;
+    if let Some(binding) = e.socket {
+        if check_socket(&socket, binding)? {
+            fs::remove_file(&socket)?;
+        }
+    } else if meta(&socket)?.is_some() {
+        return Ok(SocketUnverified);
     }
     if check_key(&key, &e)? {
         fs::remove_file(&key)?;
@@ -327,12 +420,14 @@ mod tests {
             let key = b"a".repeat(64);
             write_private(&path.join("api.key"), &key).unwrap();
             let evidence = Evidence {
-                version: 1,
+                version: 2,
                 instance: "current-instance".into(),
                 pid,
                 directory: Identity::of(&path.metadata().unwrap()),
                 lease: Identity::of(&lease.metadata().unwrap()),
-                socket: Identity::of(&path.join("engine.sock").symlink_metadata().unwrap()),
+                socket: Some(Identity::of(
+                    &path.join("engine.sock").symlink_metadata().unwrap(),
+                )),
                 key: Identity::of(&path.join("api.key").metadata().unwrap()),
                 key_digest: hex::encode(Sha256::digest(&key)),
                 backend: BACKEND.into(),
@@ -371,6 +466,103 @@ mod tests {
                 assert!(self.path.join(name).exists(), "{name}");
             }
         }
+
+        fn starting(&self, pid: Option<u32>) {
+            let mut saved: ProcessRecord =
+                serde_json::from_slice(&bytes(&self.path.join("process.json"), 16384).unwrap())
+                    .unwrap();
+            saved.phase = "starting".into();
+            saved.pid = pid;
+            save_record(&self.path, &saved).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn absent_child_identity_never_permits_removal() {
+        let mut f = Fixture::new();
+        f.listener.take();
+        f.starting(None);
+        for apply in [false, true] {
+            assert_eq!(
+                inspect(&f.path, &f.profile, apply).await.unwrap(),
+                CpuRecovery::StartupIncomplete
+            );
+            f.intact();
+        }
+        f.starting(Some(f.evidence.pid));
+        fs::remove_file(f.path.join(MARKER)).unwrap();
+        assert_eq!(
+            recover_personal_cpu(&f.path, &f.profile).await.unwrap(),
+            CpuRecovery::StartupIncomplete
+        );
+        assert!(f.path.join("api.key").exists() && f.path.join("engine.sock").exists());
+    }
+
+    #[tokio::test]
+    async fn socket_without_observation_stays_isolated_after_child_exit() {
+        let mut f = Fixture::new();
+        f.listener.take();
+        f.evidence.socket = None;
+        f.write();
+        assert!(recover_personal_cpu(&f.path, &f.profile).await.is_err());
+        f.starting(Some(f.evidence.pid));
+        for apply in [false, true] {
+            assert_eq!(
+                inspect(&f.path, &f.profile, apply).await.unwrap(),
+                CpuRecovery::SocketUnverified
+            );
+            f.intact();
+        }
+    }
+
+    #[tokio::test]
+    async fn known_child_exit_before_binding_can_clear_only_the_matching_key() {
+        let mut f = Fixture::new();
+        f.listener.take();
+        fs::remove_file(f.path.join("engine.sock")).unwrap();
+        f.evidence.socket = None;
+        f.write();
+        f.starting(Some(f.evidence.pid));
+        assert_eq!(
+            inspect_personal_cpu(&f.path, &f.profile).await.unwrap(),
+            CpuRecovery::ReadyToRecover
+        );
+        assert!(f.path.join("api.key").exists());
+        assert_eq!(
+            recover_personal_cpu(&f.path, &f.profile).await.unwrap(),
+            CpuRecovery::Recovered
+        );
+        assert_eq!(
+            inspect_personal_cpu(&f.path, &f.profile).await.unwrap(),
+            CpuRecovery::Clean
+        );
+    }
+
+    #[tokio::test]
+    async fn pre_spawn_key_is_never_treated_as_an_empty_directory() {
+        let f = Fixture::new();
+        for name in [MARKER, "process.json", "engine.sock"] {
+            fs::remove_file(f.path.join(name)).unwrap();
+        }
+        assert_eq!(
+            recover_personal_cpu(&f.path, &f.profile).await.unwrap(),
+            CpuRecovery::StartupIncomplete
+        );
+        assert!(f.path.join("api.key").exists());
+    }
+
+    #[test]
+    fn ordinary_exit_does_not_delete_a_replaced_key_or_mismatched_receipt() {
+        let mut f = Fixture::new();
+        f.listener.take();
+        let prior = f.evidence.clone();
+        f.evidence.instance = "other".into();
+        f.write();
+        assert!(finish(&f.path, &prior).is_err());
+        f.intact();
+        write_private(&f.path.join("api.key"), &[b'z'; 64]).unwrap();
+        assert!(finish(&f.path, &f.evidence).is_err());
+        f.intact();
     }
 
     #[tokio::test]

@@ -48,13 +48,13 @@ def record(root):
     return json.loads(path.read_bytes()) if path.is_file() else {}
 
 
-def wait_until(observe,seconds):
+def wait_until(observe,seconds,interval=.025):
     until=time.monotonic()+seconds
     while time.monotonic()<until:
         value=observe()
         if value:
             return value
-        time.sleep(.025)
+        time.sleep(interval)
     raise TimeoutError('missing lifecycle evidence')
 
 
@@ -65,20 +65,30 @@ def health(exe,root):
     return result['recovery']
 
 
-def interrupt_live(root,node,interrupt,scheduled,dual):
+def interrupt_live(root,node,interrupt,scheduled,dual,startup=False):
+    phase='starting' if startup else 'ready'
+    stamp=root/'engine/owner.json'
     def running_model():
         r=record(root)
-        if r.get('phase')!='ready':
+        if r.get('phase')!=phase or not r.get('pid'):
             return None
         if scheduled and rows(root/'node.sqlite','SELECT state,completed FROM scheduled_runs')!=[('running',1)]:
             return None
+        if startup:
+            if not stamp.is_file():
+                return None
+            evidence=json.loads(stamp.read_bytes())
+            if not evidence['socket'] or evidence['instance']!=r['instance_id']:
+                return None
+            assert evidence['pid']==r['pid'] and evidence['version']==2
         return r
-    before=wait_until(running_model,130)
+    before=wait_until(running_model,130,.002 if startup else .025)
     model=before['pid']
     guard=parent(model)
     assert guard and guard!=node and parent(guard)==node
     assert before['cpu_only'] and before['model_sha256']==MODEL
-    time.sleep(.18)
+    if not startup:
+        time.sleep(.18)
     assert record(root)==before and not free(root/'engine/engine.lease')
     assert (root/'engine/engine.sock').is_socket()
     assert rows(root/'broker.sqlite',"SELECT count(*) FROM grants WHERE state='running'")==[(1,)]
@@ -88,14 +98,15 @@ def interrupt_live(root,node,interrupt,scheduled,dual):
     interrupt(include_guard=dual)
     def joined():
         end=record(root)
-        return (end.get('phase')==('ready' if dual else 'stopped') and end['instance_id']==before['instance_id']
+        return (end.get('phase')==(phase if dual else 'stopped') and end['instance_id']==before['instance_id']
                 and end['pid']==model and parent(model) is None and parent(guard) is None
                 and free(root/'engine/engine.lease') and free(root/'node.lock'))
     wait_until(joined,20)
     ms=int((time.monotonic()-start)*1000)
     if dual:
+        assert record(root)==before
         assert (root/'engine/owner.json').is_file() and (root/'engine/api.key').is_file()
-        print('DUAL_LOSS','scheduled' if scheduled else 'direct','exit_ms='+str(ms),
+        print('STARTUP_LOSS' if startup else 'DUAL_LOSS','scheduled' if scheduled else 'direct','exit_ms='+str(ms),
               'engineGone=true staleReceipt=true leaseFree=true',flush=True)
         return ms
     assert not (root/'engine/api.key').exists() and not (root/'engine/engine.sock').exists()
@@ -108,6 +119,49 @@ def question(offer,peer,text,limit):
     q=dict(id=str(uuid.uuid4()),device=offer['device'],peer=peer,purpose='answer-text-on-own-device',
            model_sha256=MODEL,text=text,max_tokens=limit,expires=int(time.time())+110)
     return dict(question=q,approval=digest(wire([offer['protocol'],q])))
+
+
+def unobserved_socket(exe,cfg,root):
+    # Interrupt immediately on the PID receipt. The real backend can bind
+    # independently while the original guard can no longer observe it.
+    engine=root/'engine'
+    with running(exe,root,cfg,interruption_test=True) as (offer,send,node,interrupt):
+        assert health(exe,root)=='node_locked'
+        peer,key=pair(offer,send)
+        accepted=send('POST','/v1/tasks',key,question(offer,peer,LONG,512))
+        assert accepted['phase']=='running'
+        def launched():
+            observed=record(root)
+            return observed if observed.get('pid') else None
+        # Resolve and verify the guard before the timing-sensitive part.
+        # While the node is stopped the validated child cannot be reaped.
+        prior=evidence=None
+        def observe_before_exit():
+            nonlocal prior,evidence
+            prior=wait_until(launched,90,.001)
+            assert prior['phase']=='starting'
+            evidence=json.loads((engine/'owner.json').read_bytes())
+            assert evidence['instance']==prior['instance_id'] and evidence['socket'] is None
+            assert not free(engine/'engine.lease')
+        wait_until(lambda:subprocess.run(['/usr/bin/pgrep','-P',str(node)],
+                   stdout=subprocess.DEVNULL,timeout=5).returncode==0,5,.002)
+        interrupt(include_guard=True,before_guard_exit=observe_before_exit)
+    wait_until(lambda:parent(prior['pid']) is None and free(engine/'engine.lease') and free(root/'node.lock'),20)
+    assert record(root)==prior and json.loads((engine/'owner.json').read_bytes())==evidence
+    sock=engine/'engine.sock'
+    assert sock.is_socket()
+    inode=sock.stat().st_ino
+    assert health(exe,root)=='socket_unverified'
+    (root/'config.json').write_bytes(wire(cfg))
+    denied=subprocess.run([exe,root/'config.json',root],cwd=root,env={'PATH':'/usr/bin:/bin'},
+                          capture_output=True,timeout=15)
+    assert denied.returncode and not denied.stdout and b'Busy' in denied.stderr
+    assert health(exe,root)=='socket_unverified'
+    assert sock.is_socket() and sock.stat().st_ino==inode and record(root)==prior
+    assert rows(root/'broker.sqlite','SELECT count(*) FROM grants')==[(1,)]
+    assert rows(root/'broker.sqlite',"SELECT count(*) FROM slots WHERE state='idle'")==[(0,)]
+    assert rows(root/'node.sqlite','SELECT state,answer FROM tasks')==[('unknown',None)]
+    print('PREBIND engineGone=true unobservedSocket=true preserved=true reuseDenied=true jobs=1',flush=True)
 
 
 def schedule(offer,peer):
@@ -123,7 +177,7 @@ def schedule(offer,peer):
     return dict(plan=plan,approvals=[digest(wire([fixture['PROTOCOL'],fp,i])) for i in (1,2)])
 
 
-def exercise(exe,cfg,root,scheduled,dual):
+def exercise(exe,cfg,root,scheduled,dual,startup=False):
     base='/v2/runs' if scheduled else '/v1/tasks'
     field='state' if scheduled else 'phase'
     count=2 if scheduled else 1
@@ -134,12 +188,37 @@ def exercise(exe,cfg,root,scheduled,dual):
         accepted=send('POST',base,key,data)
         assert accepted[field]==('queued' if scheduled else 'running')
         path=base+'/'+accepted['id']
-        elapsed=interrupt_live(root,pid,interrupt,scheduled,dual)
+        elapsed=interrupt_live(root,pid,interrupt,scheduled,dual,startup)
     # A held lease must prevent admission, even with a stopped receipt.
     (root/'config.json').write_bytes(wire(cfg))
     if dual:
         assert health(exe,root)=='ready_to_recover'
-        assert record(root)['phase']=='ready'
+        phase='starting' if startup else 'ready'
+        assert record(root)['phase']==phase
+        if startup:
+            stamp=root/'engine/owner.json'
+            saved=stamp.read_bytes()
+            unbound=dict(json.loads(saved),socket=None)
+            socket=root/'engine/engine.sock'
+            assert socket.is_socket()
+            inode=socket.stat().st_ino
+            # Negative fixtures only. Restore the original evidence exactly.
+            for modified,reason in [(None,'startup_incomplete'),(wire(unbound),'socket_unverified')]:
+                if modified is None:
+                    stamp.rename(root/'held-marker')
+                else:
+                    stamp.write_bytes(modified)
+                assert health(exe,root)==reason
+                blocked=subprocess.run([exe,root/'config.json',root],cwd=root,env={'PATH':'/usr/bin:/bin'},
+                                       capture_output=True,timeout=15)
+                assert blocked.returncode!=0 and not blocked.stdout and b'Busy' in blocked.stderr
+                assert socket.is_socket() and socket.stat().st_ino==inode and record(root)['phase']==phase
+                if modified is None:
+                    (root/'held-marker').rename(stamp)
+                else:
+                    stamp.write_bytes(saved)
+            assert health(exe,root)=='ready_to_recover'
+            print('STARTUP_FENCE incompleteDenied=true unverifiedSocketDenied=true preserved=true',flush=True)
         key_file=root/'engine/api.key'
         old_key=key_file.read_bytes()
         key_file.write_bytes(b'x'*64)
@@ -147,7 +226,7 @@ def exercise(exe,cfg,root,scheduled,dual):
         blocked=subprocess.run([exe,root/'config.json',root],cwd=root,env={'PATH':'/usr/bin:/bin'},
                                capture_output=True,timeout=15)
         assert blocked.returncode!=0 and not blocked.stdout and b'Busy' in blocked.stderr
-        assert record(root)['phase']=='ready' and key_file.read_bytes()==b'x'*64
+        assert record(root)['phase']==phase and key_file.read_bytes()==b'x'*64
         key_file.write_bytes(old_key)
         assert health(exe,root)=='ready_to_recover'
     with (root/'engine/engine.lease').open('rb') as lease:
@@ -215,7 +294,11 @@ if __name__=='__main__':
     parser.add_argument('--binary',required=True,type=Path)
     parser.add_argument('--runtime',required=True,type=Path)
     parser.add_argument('--dual',action='store_true',help='also interrupt the disposable guard child (macOS CPU)')
+    parser.add_argument('--startup',action='store_true',help='require an observed socket before model readiness')
+    parser.add_argument('--prebind',action='store_true',help='interrupt before socket observation and require quarantine')
     args=parser.parse_args()
+    if args.startup and not args.dual:parser.error('--startup requires --dual')
+    if args.prebind and (not args.dual or args.startup):parser.error('--prebind requires --dual only')
     runtime=args.runtime.resolve(strict=True)
     exe=args.binary.resolve(strict=True)
     lock=json.loads((Path(__file__).resolve().parents[1]/'config/local-model.lock.json').read_bytes())['model']
@@ -231,13 +314,20 @@ if __name__=='__main__':
     weight=runtime/(MODEL+'.gguf')
     elapsed=[]
     with weight_slot(weight,lock):
+        if args.prebind:
+            with tempfile.TemporaryDirectory(prefix='oa-cut-',dir='/private/tmp') as folder:
+                cfg=dict(bind='127.0.0.1:0',allow_private_lan=False,executable=str(backend),
+                         executable_sha256=build['executable_sha256'],model=str(weight))
+                unobserved_socket(exe,cfg,Path(folder))
+            raise SystemExit(0)
         for scheduled in (False,True):
             with tempfile.TemporaryDirectory(prefix='oa-cut-',dir='/private/tmp') as folder:
                 cfg=dict(bind='127.0.0.1:0',allow_private_lan=False,executable=str(backend),
                          executable_sha256=build['executable_sha256'],model=str(weight))
-                elapsed.append(exercise(exe,cfg,Path(folder),scheduled,args.dual))
+                elapsed.append(exercise(exe,cfg,Path(folder),scheduled,args.dual,args.startup))
     print(json.dumps(dict(node=digest(exe.read_bytes()),model=MODEL,backend=build['executable_sha256'],
-        **({'dual_exit_ms':elapsed,'stale_receipts_reconciled':2} if args.dual else {'cleanup_ms':elapsed}),
+        **({'startup_exit_ms':elapsed,'stale_receipts_reconciled':2,'incomplete_denials':4}
+           if args.startup else {'dual_exit_ms':elapsed,'stale_receipts_reconciled':2} if args.dual else {'cleanup_ms':elapsed}),
         loopback=True,interrupted=2,completed_before_interrupt=[0,1],
         duplicate_posts=4,auto_replays=0,new_approvals_completed=2,released_grants=5,
         post_restart_revocations=2,remaining_answers=0,integrity='ok')))

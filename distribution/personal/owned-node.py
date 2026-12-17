@@ -39,7 +39,7 @@ def main():
     proof=json.loads((ROOT/'manifest.json').read_bytes())
     required={'bin/orange-personal-node','bin/llama-server','owned-node.py','Cargo.lock','README.md'}
     if (proof.get('cpu_only') is not True or proof.get('model')!=MODEL or
-            proof.get('inference_guard')!='owner-pipe-v2' or not required.issubset(proof['files'])):
+            proof.get('inference_guard')!='owner-pipe-v3' or not required.issubset(proof['files'])):
         parser.error('Incomplete private CPU node release')
     for name,sha in proof['files'].items():
         path=ROOT/name
@@ -78,6 +78,8 @@ def main():
             'lease_held':'模型执行锁仍被占用。请等待进程退出，不要删除锁文件。',
             'process_present':'原进程编号仍被占用。无法确认退出，请勿依据旧编号终止进程。',
             'socket_active':'无法确认本机模型套接字已关闭。请保留现场并稍后复查。',
+            'startup_incomplete':'模型启动记录不完整，无法确认进程身份。已阻止复用，请保留原状态目录。',
+            'socket_unverified':'启动中断前未能核对套接字身份。节点不会删除该文件或复用资源，请保留原状态目录。',
             'ready_to_recover':'退出证据已匹配。请用原启动命令重启并核对原任务，未确认的任务不会重跑。',
             'unconfirmed':'证据不完整或配置不符。请保留原状态目录，核对节点包和目录权限。',
         }

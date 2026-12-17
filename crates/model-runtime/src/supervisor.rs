@@ -82,7 +82,7 @@ pub struct ManagedCpuModel {
     socket: PrivateEndpoint,
     record: ProcessRecord,
     lease: Option<Arc<File>>,
-    owner_pipe: bool,
+    evidence: Option<owner::Evidence>,
     client: Option<LlamaClient>,
     stopped: bool,
 }
@@ -323,11 +323,16 @@ impl ManagedCpuModel {
             socket,
             record,
             lease: Some(lease),
-            owner_pipe,
+            evidence: None,
             client: None,
             stopped: false,
         };
         managed.record.pid = managed.child.id();
+        managed.evidence = if owner_pipe {
+            Some(owner::begin(&managed, &key)?)
+        } else {
+            None
+        };
         save_record(&managed.root, &managed.record)?;
         let ready = tokio::select! {
             _=cancellation.changed()=>None,
@@ -336,7 +341,15 @@ impl ManagedCpuModel {
                 if managed.child.try_wait()?.is_some() {
                     return Err(ProcessError::Startup);
                 }
+                let first = managed.socket.identity.is_none();
                 managed.socket.observe()?;
+                if owner_pipe && first && managed.socket.identity.is_some() {
+                    owner::bind_socket(&mut managed)?;
+                }
+                if owner_pipe && managed.socket.identity.is_none() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
+                }
                 if let Ok(client) = LlamaClient::private_socket(
                     &managed.socket.path,
                     key.clone(),
@@ -358,7 +371,7 @@ impl ManagedCpuModel {
             Some(Ok(Ok(client))) => {
                 if owner_pipe {
                     managed.socket.observe()?;
-                    owner::record(&managed, &key)?;
+                    owner::bind_socket(&mut managed)?;
                 }
                 managed.client = Some(client);
                 managed.record.phase = "ready".into();
@@ -413,7 +426,7 @@ impl ManagedCpuModel {
         self.record.phase = "draining".into();
         save_record(&self.root, &self.record)?;
         self.client.take();
-        if self.owner_pipe {
+        if self.evidence.is_some() {
             drop(self.child.stdin.take());
         }
         if let Some(status) = self.child.try_wait()? {
@@ -441,12 +454,16 @@ impl ManagedCpuModel {
         self.finish(status)
     }
     fn finish(&mut self, status: ExitStatus) -> Result<(), ProcessError> {
-        self.socket.remove_owned()?;
-        fs::remove_file(self.root.join("api.key"))?;
+        if let Some(evidence) = &self.evidence {
+            owner::finish(&self.root, evidence)?;
+        } else {
+            self.socket.remove_owned()?;
+            fs::remove_file(self.root.join("api.key"))?;
+        }
         self.record.phase = "stopped".into();
         self.record.exit_code = status.code();
         save_record(&self.root, &self.record)?;
-        if self.owner_pipe {
+        if self.evidence.is_some() {
             owner::remove_marker(&self.root)?;
         }
         self.stopped = true;

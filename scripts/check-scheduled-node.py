@@ -36,7 +36,7 @@ def running(exe,root,cfg,prior=None,workspaces=False,pool=False,vm=None,cargo=No
     config.write_bytes(wire(cfg))
     proc=subprocess.Popen([exe,config,root,*(['--pair'] if prior is None else []),*(['--workspaces'] if workspaces else []),*(['--pool'] if pool else []),*(['--rust-vm',*vm] if vm else []),*(['--cargo-vm',*cargo] if cargo else [])],cwd=root,env={'PATH':'/usr/bin:/bin'},stdout=subprocess.PIPE)
     interrupted=False
-    def interrupt(*,include_guard=False):
+    def interrupt(*,include_guard=False,before_guard_exit=None):
         nonlocal interrupted
         assert interruption_test and not interrupted and proc.poll() is None
         if include_guard:
@@ -50,6 +50,8 @@ def running(exe,root,cfg,prior=None,workspaces=False,pool=False,vm=None,cargo=No
                 info=subprocess.check_output(['/bin/ps','-ww','-p',child,'-o','ppid=,command='],text=True,timeout=5)
                 ppid,cmd=info.strip().split(None,1)
                 assert int(ppid)==proc.pid and cmd==str(exe)+' --personal-inference'
+                if before_guard_exit is not None:
+                    before_guard_exit()
                 assert proc.poll() is None
                 os.kill(int(child),signal.SIGKILL)
             except BaseException:
