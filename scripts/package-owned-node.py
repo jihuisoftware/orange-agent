@@ -31,7 +31,7 @@ def main():
     args=p.parse_args()
     if not __debug__ or (platform.system(),platform.machine())!=('Darwin','arm64'):
         raise RuntimeError('macOS ARM64 with assertions required')
-    pin='89d0af9c917d80fa65599ee83d8b506297d2238e'
+    pin='84da71f8e47341c7a3551fc71ea6888b4137bf96'
     revision=git('rev-parse','HEAD').decode().strip()
     git('merge-base','--is-ancestor',pin,revision)
     changes=set(git('diff','--name-only',pin,revision).decode().splitlines())
@@ -57,7 +57,7 @@ def main():
     for key,path in [('orange-personal-node',args.node),('llama-server',args.standalone_backend)]:
         if path.is_symlink() or not path.is_file():
             raise ValueError(key)
-        if key=='orange-personal-node' and sha(path.read_bytes())!='46190aa2f41badb95d61c5f50023cc65cd3f46f61a3d6a69913fc71de4244b5a':raise ValueError('Unreviewed personal pool binary')
+        if key=='orange-personal-node' and sha(path.read_bytes())!='f6b86cd3b92ce1d4e62e07de849d23e183e2951b47d7829f2c352a7b903af30b':raise ValueError('Unreviewed personal pool binary')
         assert subprocess.check_output(['xcrun','lipo','-archs',path],text=True).split()==['arm64']
         subprocess.run(['codesign','--verify','--strict',path],check=True)
         files['bin/'+key]=path.read_bytes()
@@ -75,7 +75,7 @@ def main():
     locked,missing=notices(files,args.vendor.resolve(strict=True),files['Cargo.lock'],blob)
     if missing or not locked:raise ValueError('Incomplete Rust notices')
     spec=dict(node_source=pin,packaging=revision,model=source['model']['sha256'],cpu_only=True,
-              inference_guard='owner-pipe-v2',build=receipt,
+              inference_guard='owner-pipe-v3',build=receipt,
               files={n:sha(b) for n,b in sorted(files.items())})
     files['manifest.json']=(json.dumps(spec,indent=2,sort_keys=True)+'\n').encode()
     args.output.mkdir(parents=True,mode=0o700,exist_ok=True)
