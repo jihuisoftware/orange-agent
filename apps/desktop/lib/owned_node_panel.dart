@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'owned_task_watch.dart';
+import 'owned_answer_guard.dart';
 import 'owned_pool.dart';
 import 'owned_run_dialog.dart';
 import 'virtual_project_dialog.dart';
@@ -31,7 +32,12 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
   List<OwnedTask> tasks = [];
   OwnedDevice? selected;
   OwnedReview? review;
-  OwnedTask? answer;
+  late final display = OwnedAnswerGuard(
+    read: (peer, id) => inspectOwnedTask(handle: handle, peer: peer, id: id),
+    onHidden: (reason) {
+      if (mounted && expanded) setState(() => message = reason);
+    },
+  );
   String? message;
   bool busy = false, expanded = false;
   late final watch = OwnedTaskWatch(
@@ -51,17 +57,20 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
             else
               row,
         ];
-        if (item.phase == 'completed') {
-          answer = item;
-          deadline(item.expiresUnix, () => answer = null);
-        }
         message = watchStatus(item);
+        if (item.phase == 'completed') {
+          try {
+            display.show(item);
+          } on FormatException {
+            message = OwnedAnswerGuard.changed;
+          }
+        }
       });
     },
     onError: (error, delay) {
       if (!mounted || !expanded) return;
       setState(() {
-        answer = null;
+        display.clear();
         message = delay == null
             ? describe(error)
             : '连接中断，${delay.inSeconds} 秒后重连。只查询原任务，不重发问题。';
@@ -85,7 +94,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
       return;
     }
     setState(() {
-      answer = null;
+      display.clear();
       expiry?.cancel();
       if (watch.id == row.id) {
         watch.stop();
@@ -140,7 +149,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     devices = [];
     selected = null;
     review = null;
-    answer = null;
+    display.clear();
     message = null;
   }
 
@@ -186,7 +195,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     setState(() {
       busy = true;
       message = null;
-      answer = null;
+      display.clear();
     });
     try {
       await action(ticket);
@@ -323,6 +332,8 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
       return;
     }
     await run((ticket) async {
+      if (!await display.settle(row)) throw const FormatException();
+      if (!live(ticket) || selected?.peer != row.peer) return;
       final r = await switch (action) {
         _TaskAction.read => inspectOwnedTask(
           handle: handle,
@@ -350,10 +361,16 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
       if (live(ticket)) {
         setState(() {
           if (action == _TaskAction.read && r.phase == 'completed') {
-            answer = r;
-            deadline(r.expiresUnix, () {
-              answer = null;
-            });
+            if (!tasks.any(
+              (item) =>
+                  item.id == r.id &&
+                  item.peer == r.peer &&
+                  item.approval == r.approval &&
+                  item.phase == 'completed',
+            )) {
+              throw const FormatException();
+            }
+            display.show(r);
           }
           message = label(r.phase);
         });
@@ -569,8 +586,17 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               ],
               if (busy) const LinearProgressIndicator(),
               if (message != null) Text(message!),
-              if (answer?.result != null)
-                SelectableText('${answer!.id}\n${answer!.result}'),
+              if (display.value case final answer?) ...[
+                const Text(OwnedAnswerGuard.notice),
+                SelectableText(
+                  '${answer.id}\n${answer.result}',
+                  key: const ValueKey('device-answer'),
+                ),
+                TextButton(
+                  onPressed: () => setState(display.clear),
+                  child: const Text('收起回答'),
+                ),
+              ],
               if (r == null && tasks.isNotEmpty) ...[
                 const Divider(),
                 const Text('最近任务 · 选择自动查询后，仅重连原设备。收起面板或切到后台即停止。'),

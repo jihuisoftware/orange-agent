@@ -128,6 +128,12 @@ def main():
                 phase('return')
                 assert count(first)==1
                 assert not operator('status')['peers']
+                with sqlite3.connect((first/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    assert db.execute("SELECT state,answer FROM tasks").fetchall()==[('deleted',None)]
+                with sqlite3.connect((first/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    assert db.execute("SELECT state,mode FROM grants").fetchall()==[('released','local')]
+                    assert db.execute("SELECT state FROM slots").fetchall()==[('idle',)]
+                print('POOL_CPU released=1 slotsIdle=1 retainedAnswers=0')
                 if not args.pair:
                     assert count(root/'b')==1
             with sqlite3.connect(root/'client/personal-jobs.sqlite') as db:

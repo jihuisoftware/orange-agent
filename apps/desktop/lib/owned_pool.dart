@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'owned_answer_guard.dart';
+
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
 import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
@@ -89,13 +91,17 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
   Map<String, PoolObservation> checks = {};
   List<OwnedTask> jobs = [];
   OwnedReview? review;
-  OwnedTask? answer;
+  late final display = OwnedAnswerGuard(
+    read: (peer, id) => inspectOwnedTask(handle: handle, peer: peer, id: id),
+    onHidden: (reason) {
+      if (mounted && !hidden) setState(() => note = reason);
+    },
+  );
   String? chosen, note;
   String preferred = '';
   bool busy = false, hidden = false;
   int epoch = 0, limit = 128;
   Timer? deadline;
-  Timer? answerExpiry;
   int get now => DateTime.now().millisecondsSinceEpoch ~/ 1000;
   bool live(int n) => mounted && !hidden && epoch == n;
   bool get locked => busy || review != null;
@@ -113,7 +119,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
   void reset() {
     epoch++;
     deadline?.cancel();
-    answerExpiry?.cancel();
+    display.clear();
     if (review case final r?) {
       unawaited(abandon(r));
     }
@@ -122,7 +128,6 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     jobs = [];
     checks = {};
     chosen = null;
-    answer = null;
     note = null;
     busy = false;
     prompt.clear();
@@ -185,7 +190,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     setState(() {
       busy = true;
       note = null;
-      answer = null;
+      display.clear();
     });
     try {
       await work(n);
@@ -355,22 +360,34 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     review = r;
     startTop();
   });
-  void show(OwnedTask result) {
+  PoolMember memberFor(String peer) => members.singleWhere(
+    (m) => m.included && m.device.peer == peer && m.device.state == 'ready',
+  );
+  Future<bool> unchanged(PoolMember member) async {
+    final current = await ownedPoolMembers(handle: handle);
+    return current.contains(member);
+  }
+
+  void show(OwnedTask result, PoolMember member) {
     if (result.result != null) {
-      answer = result;
-      answerExpiry?.cancel();
-      final seconds = (int.parse(result.expiresUnix!) - now).clamp(0, 120);
-      answerExpiry = Timer(Duration(seconds: seconds), () {
-        if (mounted && answer?.id == result.id) {
-          setState(() => answer = null);
-        }
-      });
+      if (memberFor(result.peer) != member ||
+          !jobs.any(
+            (j) =>
+                j.peer == result.peer &&
+                j.id == result.id &&
+                j.approval == result.approval &&
+                j.phase == 'completed',
+          )) {
+        throw const FormatException();
+      }
+      display.show(result, allowed: () => unchanged(member));
     }
     note = _statuses[result.phase] ?? '请核对原设备记录。';
     startTop();
   }
 
   Future<void> submit(OwnedReview r) => run((n) async {
+    final member = memberFor(r.peer);
     final ack = await confirmPoolTask(
       handle: handle,
       reviewId: r.reviewId,
@@ -390,7 +407,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     prompt.clear();
     await load(n);
     if (live(n)) {
-      show(ack);
+      show(ack, member);
     }
   });
   Future<void> act(OwnedTask task, String action) async {
@@ -418,6 +435,11 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
       }
     }
     await run((i) async {
+      final member = memberFor(task.peer);
+      if (!await display.settle(task) || !live(i) || !await unchanged(member)) {
+        throw const FormatException();
+      }
+      if (!live(i)) return;
       final result = await switch (action) {
         'cancel' => cancelOwnedTask(
           handle: handle,
@@ -441,7 +463,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
           !jobs.any((j) => j.id == result.id && j.peer == task.peer)) {
         throw const FormatException();
       }
-      show(result);
+      show(result, member);
     });
   }
 
@@ -574,13 +596,14 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Text(note!, key: const ValueKey('pool-message')),
         ),
-      if (answer case final a?) ...[
-        Text('原设备返回 · 最多展示两分钟', style: theme.titleMedium),
+      if (display.value case final a?) ...[
+        Text('原设备返回', style: theme.titleMedium),
+        const Text(OwnedAnswerGuard.notice),
         SelectableText(a.result!, key: const ValueKey('pool-answer')),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton(
-            onPressed: () => setState(() => answer = null),
+            onPressed: () => setState(display.clear),
             child: const Text('收起回答'),
           ),
         ),

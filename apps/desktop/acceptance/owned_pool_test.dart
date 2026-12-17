@@ -13,6 +13,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:orange_desktop/owned_node_panel.dart';
 import 'package:orange_desktop/owned_pool.dart';
+import 'package:orange_desktop/owned_answer_guard.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/extensions_panel.dart';
 import 'package:orange_desktop/src/rust/api/extensions.dart';
@@ -76,6 +77,54 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 180));
     }
     fail('Timed out waiting for original node');
+  }
+
+  Future<void> waitFor(WidgetTester t, Finder f) async {
+    final until = DateTime.now().add(const Duration(seconds: 20));
+    while (f.evaluate().isEmpty ||
+        find.byType(LinearProgressIndicator).evaluate().isNotEmpty) {
+      if (DateTime.now().isAfter(until)) fail('Missing device control $f');
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await t.pump(const Duration(milliseconds: 40));
+    }
+  }
+
+  Future<void> click(WidgetTester t, Finder f) async {
+    await waitFor(t, f);
+    await t.ensureVisible(f);
+    await t.pumpAndSettle();
+    await t.tap(f);
+    await t.pump();
+  }
+
+  Future<void> showDevice(
+    WidgetTester t,
+    OwnedDevice device,
+    String expected,
+  ) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: OwnedNodePanel(handle: h)),
+        ),
+      ),
+    );
+    await click(t, find.text('自有设备推理'));
+    await click(t, find.text(device.endpoint));
+    await click(t, find.text('查询原任务'));
+    final f = find.byKey(const ValueKey('device-answer'));
+    await waitFor(t, f);
+    expect(t.widget<SelectableText>(f).data, contains(expected));
+  }
+
+  Future<void> verifyHidden(WidgetTester t, String key) async {
+    await t.pump(const Duration(seconds: 5));
+    await waitFor(t, find.text(OwnedAnswerGuard.changed));
+    expect(find.byKey(ValueKey(key)), findsNothing);
+    await t.pumpWidget(const SizedBox());
+    await t.pumpAndSettle();
   }
 
   setUpAll(() async {
@@ -360,58 +409,98 @@ void main() {
       },
     );
   } else if (stage == 'offline') {
-    test('resume an original answer while the other machine is offline', () async {
-      final rows = await probeOwnedPool(handle: h);
-      expect(rows.singleWhere((r) => r.peer == a).state, 'unreachable');
-      final task = (await jobs()).single;
-      expect(task.peer, b);
-      expect(task.result, isNull);
-      await expectLater(
-        inspectOwnedTask(handle: h, peer: a, id: task.id),
-        denied,
+    testWidgets('resume an original answer while the other machine is offline', (
+      t,
+    ) async {
+      late OwnedTask task, result;
+      late PoolMember second;
+      await t.runAsync(() async {
+        final rows = await probeOwnedPool(handle: h);
+        expect(rows.singleWhere((r) => r.peer == a).state, 'unreachable');
+        task = (await jobs()).single;
+        expect(task.peer, b);
+        expect(task.result, isNull);
+        await expectLater(
+          inspectOwnedTask(handle: h, peer: a, id: task.id),
+          denied,
+        );
+        result = await answer(task, code);
+        second = (await members()).singleWhere((m) => m.device.peer == b);
+      });
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: OwnedPool(handle: h)),
+        ),
       );
-      final result = await answer(task, code);
-      final second = (await members()).singleWhere((m) => m.device.peer == b);
-      await include(second, false, second.label);
-      expect(await jobs(), isEmpty);
-      await include(
-        (await members()).singleWhere((m) => m.device.peer == b),
-        true,
-        'Second',
-      );
-      expect((await jobs()).single.id, task.id);
-      expect(
-        (await forgetOwnedTask(handle: h, peer: b, id: result.id)).phase,
-        'deleted',
-      );
-      expect(
-        (await inspectOwnedTask(handle: h, peer: b, id: result.id)).result,
-        isNull,
-      );
+      await click(t, find.byKey(ValueKey('sync-${task.id}')));
+      final field = find.byKey(const ValueKey('pool-answer'));
+      await waitFor(t, field);
+      expect(t.widget<SelectableText>(field).data, contains(code));
+      await t.runAsync(() async {
+        await include(second, false, second.label);
+        expect(await jobs(), isEmpty);
+        await include(
+          (await members()).singleWhere((m) => m.device.peer == b),
+          true,
+          'Second',
+        );
+        expect((await jobs()).single.id, task.id);
+      });
+      await verifyHidden(t, 'pool-answer');
+      await showDevice(t, second.device, code);
+      await t.runAsync(() async {
+        expect(
+          (await forgetOwnedTask(handle: h, peer: b, id: result.id)).phase,
+          'deleted',
+        );
+        expect(
+          (await inspectOwnedTask(handle: h, peer: b, id: result.id)).result,
+          isNull,
+        );
+      });
+      await verifyHidden(t, 'device-answer');
+      debugPrint('POOL_VISIBILITY rejoinedHidden=true deletedHidden=true');
       debugPrint(
         'POOL_RESUME recovered=B backend=${second.device.backend} offline=A wrongPeerDenied=true reissued=0 deleted=true',
       );
     });
   } else {
-    test(
+    testWidgets(
       'a second explicit choice uses A and removes both temporary credentials',
-      () async {
-        expect(stage, 'return');
-        final rows = await probeOwnedPool(handle: h);
-        expect(rows.where((r) => r.state == 'idle'), hasLength(2));
-        final fresh = 'ORANGE_${Random.secure().nextInt(90000) + 10000}';
-        final r = await review(
-          rows.singleWhere((r) => r.peer == a),
-          'Repeat this exact verification token without commentary: $fresh',
+      (t) async {
+        late String fresh;
+        late OwnedDevice local;
+        await t.runAsync(() async {
+          expect(stage, 'return');
+          final rows = await probeOwnedPool(handle: h);
+          expect(rows.where((r) => r.state == 'idle'), hasLength(2));
+          fresh = 'ORANGE_${Random.secure().nextInt(90000) + 10000}';
+          final r = await review(
+            rows.singleWhere((r) => r.peer == a),
+            'Repeat this exact verification token without commentary: $fresh',
+          );
+          final result = await send(r);
+          await expectLater(send(r), denied);
+          await answer(result, fresh);
+          expect(await jobs(), hasLength(2));
+          await revokeOwnedDevice(handle: h, peer: b);
+          local = (await members()).single.device;
+          expect(local.peer, a);
+        });
+        await showDevice(t, local, fresh);
+        final op = await t.runAsync(
+          () => Process.run(Platform.environment['ORANGE_POOL_LOCAL_NODE']!, [
+            '--control',
+            '$dir/a',
+            'revoke',
+            a,
+          ]),
         );
-        final result = await send(r);
-        await expectLater(send(r), denied);
-        await answer(result, fresh);
-        expect(await jobs(), hasLength(2));
-        await forgetOwnedTask(handle: h, peer: a, id: result.id);
-        await revokeOwnedDevice(handle: h, peer: b);
-        await revokeOwnedDevice(handle: h, peer: a);
-        expect(await members(), isEmpty);
+        expect(op!.exitCode, 0);
+        expect(jsonDecode(op.stdout)['revoked'], a);
+        await verifyHidden(t, 'device-answer');
+        expect(await t.runAsync(members), isEmpty);
+        debugPrint('POOL_OWNER revokedWhileVisible=true removed=true');
         debugPrint(
           'POOL_RETURN bothIdle=true destination=A freshConsent=true replayDenied=true revoked=2',
         );
