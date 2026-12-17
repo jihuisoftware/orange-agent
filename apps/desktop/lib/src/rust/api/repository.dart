@@ -10,16 +10,18 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`, `fmt`, `fmt`
 
-Future<GithubReadReview> reviewGithubRead({
+Future<RepositoryReadReview> reviewRepositoryRead({
   required String handle,
+  required String provider,
   required List<String> repositories,
   required String action,
   required String target,
   required String revision,
   required int page,
   required bool authenticated,
-}) => RustLib.instance.api.crateApiGithubReviewGithubRead(
+}) => RustLib.instance.api.crateApiRepositoryReviewRepositoryRead(
   handle: handle,
+  provider: provider,
   repositories: repositories,
   action: action,
   target: target,
@@ -28,31 +30,33 @@ Future<GithubReadReview> reviewGithubRead({
   authenticated: authenticated,
 );
 
-Future<GithubReadResult> confirmGithubRead({
+Future<RepositoryReadResult> confirmRepositoryRead({
   required String handle,
   required String id,
   required String digest,
   String? credential,
-}) => RustLib.instance.api.crateApiGithubConfirmGithubRead(
+}) => RustLib.instance.api.crateApiRepositoryConfirmRepositoryRead(
   handle: handle,
   id: id,
   digest: digest,
   credential: credential,
 );
 
-Future<void> discardGithubRead({required String handle, required String id}) =>
-    RustLib.instance.api.crateApiGithubDiscardGithubRead(
-      handle: handle,
-      id: id,
-    );
+Future<void> discardRepositoryRead({
+  required String handle,
+  required String id,
+}) => RustLib.instance.api.crateApiRepositoryDiscardRepositoryRead(
+  handle: handle,
+  id: id,
+);
 
-Future<String> summarizeGithubRead({
+Future<String> summarizeRepositoryRead({
   required String handle,
   required String id,
   required String excerpt,
   required String requestId,
   required String modelId,
-}) => RustLib.instance.api.crateApiGithubSummarizeGithubRead(
+}) => RustLib.instance.api.crateApiRepositorySummarizeRepositoryRead(
   handle: handle,
   id: id,
   excerpt: excerpt,
@@ -60,14 +64,16 @@ Future<String> summarizeGithubRead({
   modelId: modelId,
 );
 
-class GithubReadResult {
+class RepositoryReadResult {
+  final String provider;
   final String id;
-  final List<GithubRecord> records;
+  final List<RepositoryRecord> records;
   final bool hasNext;
   final int requests;
   final String excerpt;
 
-  const GithubReadResult({
+  const RepositoryReadResult({
+    required this.provider,
     required this.id,
     required this.records,
     required this.hasNext,
@@ -77,6 +83,7 @@ class GithubReadResult {
 
   @override
   int get hashCode =>
+      provider.hashCode ^
       id.hashCode ^
       records.hashCode ^
       hasNext.hashCode ^
@@ -86,8 +93,9 @@ class GithubReadResult {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is GithubReadResult &&
+      other is RepositoryReadResult &&
           runtimeType == other.runtimeType &&
+          provider == other.provider &&
           id == other.id &&
           records == other.records &&
           hasNext == other.hasNext &&
@@ -95,7 +103,8 @@ class GithubReadResult {
           excerpt == other.excerpt;
 }
 
-class GithubReadReview {
+class RepositoryReadReview {
+  final String provider;
   final String id;
   final String digest;
   final List<String> repositories;
@@ -106,7 +115,8 @@ class GithubReadReview {
   final bool authenticated;
   final int maxRequests;
 
-  const GithubReadReview({
+  const RepositoryReadReview({
+    required this.provider,
     required this.id,
     required this.digest,
     required this.repositories,
@@ -120,6 +130,7 @@ class GithubReadReview {
 
   @override
   int get hashCode =>
+      provider.hashCode ^
       id.hashCode ^
       digest.hashCode ^
       repositories.hashCode ^
@@ -133,8 +144,9 @@ class GithubReadReview {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is GithubReadReview &&
+      other is RepositoryReadReview &&
           runtimeType == other.runtimeType &&
+          provider == other.provider &&
           id == other.id &&
           digest == other.digest &&
           repositories == other.repositories &&
@@ -146,7 +158,7 @@ class GithubReadReview {
           maxRequests == other.maxRequests;
 }
 
-class GithubRecord {
+class RepositoryRecord {
   final String repository;
   final String title;
   final int number;
@@ -154,7 +166,7 @@ class GithubRecord {
   final String text;
   final bool truncated;
 
-  const GithubRecord({
+  const RepositoryRecord({
     required this.repository,
     required this.title,
     required this.number,
@@ -175,7 +187,7 @@ class GithubRecord {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is GithubRecord &&
+      other is RepositoryRecord &&
           runtimeType == other.runtimeType &&
           repository == other.repository &&
           title == other.title &&

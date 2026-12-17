@@ -34,8 +34,8 @@ pub mod workflows;
 pub mod chat;
 pub mod collaboration;
 pub mod extensions;
-pub mod github;
 pub mod goals;
+pub mod repository;
 
 pub mod checks;
 

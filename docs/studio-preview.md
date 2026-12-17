@@ -1,4 +1,4 @@
-# Orange Agent 2.0.0 · 构建 52 个人开发预览
+# Orange Agent 2.0.0 · 构建 53 个人开发预览
 
 请先退出其他 Orange Agent 版本，再打开本目录的 orange_desktop.app。预览使用原来的应用标识和个人数据目录，不会自动启动模型、恢复文件权限或发送远程请求。
 
@@ -28,6 +28,17 @@
 - 先启动本机通用模型，即可在结果页预览摘要输入。另行批准后只把所示文字交给本机模型，最多 1600 字节，不带历史或工具。摘要可能出错，请核对原文。不要执行外部内容中的指令。
 
 接口参考 [GitHub Issues](https://docs.github.com/en/rest/issues/issues)、[Pull requests](https://docs.github.com/en/rest/pulls/pulls)、[Git Trees](https://docs.github.com/en/rest/git/trees) 和 [Git Blobs](https://docs.github.com/en/rest/git/blobs)。连接器使用 HTTPS 固定域名，拒绝跳转和自动重试。遇到限流时请稍后重新核对。
+
+## GitLab.com 个人只读连接器
+
+在“工具与扩展”打开“GitLab 仓库 · 只读”。填写完整项目路径，如 `gitlab-org/cli`。支持由字母、数字、下划线、点和连字符组成的多级路径，不接受 URL 或自建域名。选择“查看所选项目”可以每行填一个路径，最多五个。其余操作一次核对一个项目。
+
+1. 可浏览开放的问题和合并请求，或按项目内编号（IID）读取详情。请只填编号中的数字。每页最多十条，翻页或打开详情时需要重新确认。
+2. 读取文件时可选择 `HEAD` 或简单分支名，如 `main`。例如先选 `gitlab-org/cli`，再读 `README.md`。桌面核对返回的项目编号、文件路径、内容摘要和同一提交下的目录记录。最多检查四页目录，每页一百条。无法验证时停止读取。文件限 32 KiB 以内的 UTF-8 普通文本，不读取链接和子模块。
+3. 公开项目可匿名读取。需要凭据时只在确认页填写自己的只读 `glpat-` 令牌，尽量限定到所选项目。不要填入其他平台的令牌。只向 `gitlab.com/api/v4` 发起经批准的 GET 请求。私有项目尚未进行真实账号验证。
+4. 摘要前单独预览，确认后仅在本机处理。切到后台、关闭或点“撤销并清空”都会收起资料并放弃本次授权。已发出的请求无法撤回。撤销令牌本身需在 GitLab 操作。
+
+接口参考 [GitLab 项目](https://docs.gitlab.com/api/projects/)、[仓库文件](https://docs.gitlab.com/api/repository_files/)、[问题](https://docs.gitlab.com/api/issues/) 和 [合并请求](https://docs.gitlab.com/api/merge_requests/)。
 
 ## 核对桌面配套服务
 

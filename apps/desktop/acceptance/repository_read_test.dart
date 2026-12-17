@@ -5,21 +5,23 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
-import 'package:orange_desktop/src/rust/api/github.dart';
+import 'package:orange_desktop/src/rust/api/repository.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('one approved operation per public GitHub resource', () async {
-    expect(Platform.environment['ORANGE_GITHUB_PUBLIC_TEST'], 'yes');
+  final provider = Platform.environment['ORANGE_REPOSITORY_PUBLIC_TEST'];
+  final lab = provider == 'gitlab';
+  test('one approved operation per public repository resource', () async {
+    expect(provider, anyOf('github', 'gitlab'));
     await RustLib.init(
       externalLibrary: ExternalLibrary.open(
-        Platform.environment['ORANGE_GITHUB_BRIDGE']!,
+        Platform.environment['ORANGE_REPOSITORY_BRIDGE']!,
       ),
     );
-    final local = Platform.environment['ORANGE_GITHUB_PROFILE'];
+    final local = Platform.environment['ORANGE_REPOSITORY_PROFILE'];
     if (local != null) {
       expect(local, matches(RegExp(r'^/private/tmp/oa-gh-[a-z0-9_]+/client$')));
     }
@@ -40,16 +42,18 @@ void main() {
           selectedDirectory: '$local/service',
         );
       }
-      const repo = 'octocat/Hello-World';
-      const issues = 'rust-lang/rust';
-      Future<GithubReadResult> read(
+      final repo = lab ? 'gitlab-org/cli' : 'octocat/Hello-World';
+      final issues = lab ? repo : 'rust-lang/rust';
+      Future<RepositoryReadResult> read(
         String action, {
-        String project = repo,
+        String? selectedProject,
         String target = '',
         String revision = '',
         int page = 1,
       }) async {
-        final review = await reviewGithubRead(
+        final project = selectedProject ?? repo;
+        final review = await reviewRepositoryRead(
+          provider: provider!,
           handle: h.handle,
           repositories: [project],
           action: action,
@@ -59,9 +63,10 @@ void main() {
           authenticated: false,
         );
         expect(review.action, action);
+        expect(review.provider, provider);
         expect(review.authenticated, isFalse);
         expect(review.repositories, [project]);
-        Future<GithubReadResult> confirm() => confirmGithubRead(
+        Future<RepositoryReadResult> confirm() => confirmRepositoryRead(
           handle: h.handle,
           id: review.id,
           digest: review.digest,
@@ -69,6 +74,7 @@ void main() {
         try {
           final result = await confirm();
           expect(result.id, review.id);
+          expect(result.provider, provider);
           expect(result.requests, inInclusiveRange(1, review.maxRequests));
           expect(
             result.records.every((row) => row.repository == project),
@@ -77,13 +83,17 @@ void main() {
           await expectLater(
             confirm(),
             throwsA(
-              isA<BridgeError>().having((e) => e.code, 'code', 'GITHUB_STALE'),
+              isA<BridgeError>().having(
+                (e) => e.code,
+                'code',
+                'REPOSITORY_STALE',
+              ),
             ),
           );
           if (action == 'read_file' && local != null) {
             final gateway = ChatGateway(h.handle);
             final request = await gateway.prepareLocal();
-            final summary = await summarizeGithubRead(
+            final summary = await summarizeRepositoryRead(
               handle: h.handle,
               id: result.id,
               excerpt: result.excerpt,
@@ -91,9 +101,14 @@ void main() {
               modelId: connection.modelId,
             );
             expect(summary.trim().isNotEmpty, isTrue);
-            expect(summary.toLowerCase(), contains('hello'));
+            expect(
+              summary.toLowerCase(),
+              lab
+                  ? anyOf(contains('gitlab'), contains('glab'))
+                  : contains('hello'),
+            );
             await expectLater(
-              summarizeGithubRead(
+              summarizeRepositoryRead(
                 handle: h.handle,
                 id: result.id,
                 excerpt: result.excerpt,
@@ -104,7 +119,7 @@ void main() {
                 isA<BridgeError>().having(
                   (e) => e.code,
                   'code',
-                  'GITHUB_STALE',
+                  'REPOSITORY_STALE',
                 ),
               ),
             );
@@ -112,7 +127,7 @@ void main() {
               'PUBLIC_SUMMARY local=true grounded=true replayDenied=true',
             );
           }
-          await discardGithubRead(handle: h.handle, id: review.id);
+          await discardRepositoryRead(handle: h.handle, id: review.id);
           debugPrint(
             'PUBLIC_READ $action requests=${result.requests} replayDenied=true',
           );
@@ -122,28 +137,37 @@ void main() {
         }
       }
 
-      final selected = await read('list_repositories');
+      final selected = await read(lab ? 'list_projects' : 'list_repositories');
       expect(selected.records.single.state, 'public');
       final file = await read(
         'read_file',
-        target: 'README',
-        revision: 'master',
+        target: lab ? 'README.md' : 'README',
+        revision: lab ? 'HEAD' : 'master',
       );
-      expect(file.records.single.text.trim(), contains('Hello World'));
-      for (final kind in ['issue', 'pull_request']) {
+      expect(
+        file.records.single.text.trim(),
+        contains(lab ? 'GitLab' : 'Hello World'),
+      );
+      for (final kind in ['issue', lab ? 'merge_request' : 'pull_request']) {
         final action = 'list_${kind}s';
-        var page = await read(action, project: issues);
+        var page = await read(action, selectedProject: issues);
         if (kind == 'issue' && page.hasNext) {
-          final next = await read(action, project: issues, page: 2);
+          final next = await read(action, selectedProject: issues, page: 2);
           if (page.records.isEmpty) page = next;
         }
         expect(page.records.isNotEmpty, isTrue);
         final n = page.records.first.number;
-        final detail = await read('read_$kind', project: issues, target: '$n');
+        final detail = await read(
+          'read_$kind',
+          selectedProject: issues,
+          target: '$n',
+        );
         expect(detail.records.single.number, n);
         expect(detail.records.single.title.isNotEmpty, isTrue);
       }
-      debugPrint('PUBLIC_GITHUB actions=6 accounts=0 writes=0');
+      debugPrint(
+        'PUBLIC_${provider!.toUpperCase()} actions=6 accounts=0 writes=0',
+      );
     } finally {
       if (active != null) await closeHost(handle: active);
       RustLib.dispose();

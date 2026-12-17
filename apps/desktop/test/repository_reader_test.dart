@@ -3,23 +3,26 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
-import 'package:orange_desktop/github_reader.dart';
-import 'package:orange_desktop/src/rust/api/github.dart';
+import 'package:orange_desktop/repository_reader.dart';
+import 'package:orange_desktop/src/rust/api/repository.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
-class _Github implements RustLibApi {
-  final previews = <GithubReadReview>[];
+class _Repository implements RustLibApi {
+  final previews = <RepositoryReadReview>[];
   final discarded = <String>[];
+  final discardedHosts = <String>[];
   final reads = <String>[];
   final unexpected = <Symbol>[];
   Completer<void>? fetching;
   Completer<void>? preparing;
   String? error;
   bool wrong = false;
+  bool wrongProvider = false, wrongReview = false;
   @override
-  Future<GithubReadReview> crateApiGithubReviewGithubRead({
+  Future<RepositoryReadReview> crateApiRepositoryReviewRepositoryRead({
     required String handle,
+    required String provider,
     required List<String> repositories,
     required String action,
     required String target,
@@ -27,7 +30,8 @@ class _Github implements RustLibApi {
     required int page,
     required bool authenticated,
   }) async {
-    final p = GithubReadReview(
+    final p = RepositoryReadReview(
+      provider: wrongReview ? 'github' : provider,
       id: 'id-${previews.length}',
       digest: 'bound',
       repositories: repositories,
@@ -44,7 +48,7 @@ class _Github implements RustLibApi {
   }
 
   @override
-  Future<GithubReadResult> crateApiGithubConfirmGithubRead({
+  Future<RepositoryReadResult> crateApiRepositoryConfirmRepositoryRead({
     required String handle,
     required String id,
     required String digest,
@@ -59,16 +63,19 @@ class _Github implements RustLibApi {
     if (error != null) {
       throw BridgeError(code: error!, correlationId: 'secret-id');
     }
-    return GithubReadResult(
+    return RepositoryReadResult(
+      provider: wrongProvider ? 'github' : p.provider,
       id: id,
       requests: 1,
-      hasNext: p.action == 'list_issues',
+      hasNext: p.action == 'list_issues' || p.action == 'list_merge_requests',
       excerpt: 'untrusted text',
       records: [
-        GithubRecord(
+        RepositoryRecord(
           repository: wrong ? 'wrong/repo' : p.repositories.first,
           title: 'external item',
-          number: p.action == 'list_issues' ? 5 : 0,
+          number: ['list_issues', 'list_merge_requests'].contains(p.action)
+              ? 5
+              : 0,
           state: 'public',
           text: 'untrusted text',
           truncated: false,
@@ -78,11 +85,12 @@ class _Github implements RustLibApi {
   }
 
   @override
-  Future<void> crateApiGithubDiscardGithubRead({
+  Future<void> crateApiRepositoryDiscardRepositoryRead({
     required String handle,
     required String id,
   }) async {
     discarded.add(id);
+    discardedHosts.add(handle);
   }
 
   @override
@@ -93,7 +101,7 @@ class _Github implements RustLibApi {
 }
 
 void main() {
-  Finder key(String name) => find.byKey(ValueKey('github-$name'));
+  Finder key(String name) => find.byKey(ValueKey('repository-$name'));
   Future<void> tap(WidgetTester t, Finder control) async {
     await t.ensureVisible(control);
     await t.pump();
@@ -102,14 +110,22 @@ void main() {
     await t.pump(const Duration(milliseconds: 100));
   }
 
-  Future<_Github> boot(WidgetTester t) async {
-    final api = _Github();
+  Future<_Repository> boot(
+    WidgetTester t, {
+    RepositorySite site = RepositorySite.github,
+  }) async {
+    final api = _Repository();
     RustLib.initMock(api: api);
     addTearDown(RustLib.dispose);
     addTearDown(() => expect(api.unexpected, isEmpty));
     await t.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(body: GithubReader(gateway: ChatGateway('owner'))),
+      MaterialApp(
+        home: Scaffold(
+          body: RepositoryReader(
+            gateway: const ChatGateway('owner'),
+            site: site,
+          ),
+        ),
       ),
     );
     await t.pumpAndSettle();
@@ -117,6 +133,114 @@ void main() {
     return api;
   }
 
+  testWidgets('GitLab namespace, merge request and IID each require consent', (
+    t,
+  ) async {
+    final api = await boot(t, site: RepositorySite.gitlab);
+    await t.enterText(key('repos'), 'one/sub/project');
+    await tap(t, key('review'));
+    expect(api.reads, isEmpty);
+    expect(find.textContaining('向 gitlab.com'), findsOneWidget);
+    expect(find.textContaining('api.github.com'), findsNothing);
+    expect(api.previews.single.provider, 'gitlab');
+    expect(api.previews.single.action, 'list_projects');
+    await tap(t, key('confirm'));
+    await tap(t, find.text('浏览开放的合并请求'));
+    await tap(t, key('review'));
+    expect(api.previews.last.action, 'list_merge_requests');
+    expect(api.previews.last.repositories, ['one/sub/project']);
+    await tap(t, key('confirm'));
+    await tap(t, find.text('下一页'));
+    await tap(t, key('review'));
+    expect(api.previews.last.page, 2);
+    await tap(t, key('confirm'));
+    await tap(t, find.text('核对详情范围'));
+    await tap(t, key('review'));
+    expect(api.previews.last.action, 'read_merge_request');
+    expect(api.previews.last.target, '5');
+    expect(api.previews.last.page, 1);
+    expect(api.reads, hasLength(3));
+    await tap(t, key('discard'));
+  });
+  for (final late in [false, true]) {
+    testWidgets(
+      'switching providers clears credentials and in-flight results: $late',
+      (t) async {
+        final api = await boot(t, site: RepositorySite.gitlab);
+        await tap(t, find.byType(SwitchListTile));
+        await tap(t, key('review'));
+        await t.enterText(key('token'), 'credential-fixture');
+        if (late) {
+          api.fetching = Completer();
+          await tap(t, key('confirm'));
+        }
+        await t.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: RepositoryReader(
+                gateway: ChatGateway('owner'),
+                site: RepositorySite.github,
+              ),
+            ),
+          ),
+        );
+        api.fetching?.complete();
+        await t.pumpAndSettle();
+        expect(find.textContaining('credential-fixture'), findsNothing);
+        expect(find.textContaining('untrusted text'), findsNothing);
+        expect(key('token'), findsNothing);
+        expect(t.widget<TextField>(key('repos')).controller!.text, isEmpty);
+        expect(api.discarded, ['id-0']);
+        await t.enterText(key('repos'), 'another/repo');
+        await tap(t, key('review'));
+        expect(api.previews.last.provider, 'github');
+        expect(api.previews.last.authenticated, isFalse);
+        expect(api.previews.last.action, 'list_repositories');
+        await tap(t, key('discard'));
+      },
+    );
+  }
+  testWidgets('same provider on a different host cannot inherit a result', (
+    t,
+  ) async {
+    final api = await boot(t, site: RepositorySite.gitlab);
+    await tap(t, key('review'));
+    await tap(t, key('confirm'));
+    expect(find.text('untrusted text'), findsOneWidget);
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: RepositoryReader(
+            gateway: ChatGateway('replacement'),
+            site: RepositorySite.gitlab,
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(api.discardedHosts, ['owner']);
+    expect(find.textContaining('untrusted text'), findsNothing);
+    expect(key('show-excerpt'), findsNothing);
+  });
+  for (final review in [true, false]) {
+    testWidgets(
+      'mismatched provider cannot approve or expose results: $review',
+      (t) async {
+        final api = await boot(t, site: RepositorySite.gitlab);
+        api.wrongReview = review;
+        api.wrongProvider = !review;
+        await tap(t, key('review'));
+        if (!review) await tap(t, key('confirm'));
+        await t.pumpAndSettle();
+        expect(api.discarded, ['id-0']);
+        expect(api.reads, hasLength(review ? 0 : 1));
+        expect(key('confirm'), findsNothing);
+        expect(key('show-excerpt'), findsNothing);
+        expect(find.text('untrusted text'), findsNothing);
+        expect(key('note'), findsOneWidget);
+      },
+    );
+  }
   testWidgets('new action, page and object each need an independent review', (
     t,
   ) async {
@@ -192,10 +316,10 @@ void main() {
   }
   for (final mode in [
     'wrong',
-    'GITHUB_RATE',
-    'GITHUB_TIMEOUT',
-    'GITHUB_DENIED',
-    'GITHUB_REDIRECT',
+    'REPOSITORY_RATE',
+    'REPOSITORY_TIMEOUT',
+    'REPOSITORY_DENIED',
+    'REPOSITORY_REDIRECT',
   ]) {
     testWidgets('fail closed without auto retry: $mode', (t) async {
       final api = await boot(t);

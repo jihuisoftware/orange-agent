@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:orange_desktop/chat_gateway.dart';
-import 'package:orange_desktop/github_reader.dart';
+import 'package:orange_desktop/repository_reader.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
@@ -20,14 +20,16 @@ class _Local extends ChatGateway {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final provider = Platform.environment['ORANGE_REPOSITORY_PUBLIC_TEST'];
+  final lab = provider == 'gitlab';
   late _Local gateway;
   setUpAll(() async {
-    expect(Platform.environment['ORANGE_GITHUB_PUBLIC_TEST'], 'yes');
-    final profile = Platform.environment['ORANGE_GITHUB_PROFILE']!;
+    expect(provider, anyOf('github', 'gitlab'));
+    final profile = Platform.environment['ORANGE_REPOSITORY_PROFILE']!;
     expect(profile, matches(RegExp(r'^/private/tmp/oa-gh-[a-z0-9_]+/client$')));
     await RustLib.init(
       externalLibrary: ExternalLibrary.open(
-        Platform.environment['ORANGE_GITHUB_BRIDGE']!,
+        Platform.environment['ORANGE_REPOSITORY_BRIDGE']!,
       ),
     );
     final h = await initializeHost(applicationDataDirectory: profile);
@@ -48,7 +50,7 @@ void main() {
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.resetPhysicalSize);
       addTearDown(t.view.resetDevicePixelRatio);
-      Finder key(String name) => find.byKey(ValueKey('github-$name'));
+      Finder key(String name) => find.byKey(ValueKey('repository-$name'));
       Future<void> tap(Finder control) async {
         await t.ensureVisible(control);
         await t.pumpAndSettle();
@@ -56,7 +58,7 @@ void main() {
         await t.pump();
         final end = DateTime.now().add(const Duration(seconds: 90));
         while (find.byType(LinearProgressIndicator).evaluate().isNotEmpty) {
-          if (DateTime.now().isAfter(end)) fail('GitHub UI timeout');
+          if (DateTime.now().isAfter(end)) fail('repository UI timeout');
           await t.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 50)),
           );
@@ -70,31 +72,46 @@ void main() {
 
       await t.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: GithubReader(gateway: gateway)),
+          home: Scaffold(
+            body: RepositoryReader(
+              gateway: gateway,
+              site: lab ? RepositorySite.gitlab : RepositorySite.github,
+            ),
+          ),
         ),
       );
-      await t.enterText(key('repos'), 'octocat/Hello-World');
+      await t.enterText(
+        key('repos'),
+        lab ? 'gitlab-org/cli' : 'octocat/Hello-World',
+      );
       await tap(key('review'));
       expect(key('confirm'), findsOneWidget);
       expect(key('token'), findsNothing);
       await tap(key('confirm'));
       await tap(find.text('读取文本文件'));
-      await t.enterText(key('target'), 'README');
+      await t.enterText(key('target'), lab ? 'README.md' : 'README');
       await tap(key('review'));
       expect(find.text('版本 HEAD'), findsOneWidget);
       expect(key('show-excerpt'), findsNothing);
       await tap(key('confirm'));
-      expect(find.textContaining('Hello World'), findsOneWidget);
+      expect(
+        t.widget<SelectableText>(key('file-text')).data!,
+        contains(lab ? 'GitLab' : 'Hello World'),
+      );
       expect(key('summarize'), findsNothing);
       await tap(key('show-excerpt'));
       await tap(key('summarize'));
       expect(find.textContaining('本机摘要 · 请对照原文核实'), findsOneWidget);
       expect(
         t.widget<SelectableText>(key('summary')).data!.toLowerCase(),
-        contains('hello'),
+        lab ? anyOf(contains('gitlab'), contains('glab')) : contains('hello'),
       );
       await tap(key('discard'));
-      expect(find.textContaining('Hello'), findsNothing);
+      expect(key('file-text'), findsNothing);
+      expect(
+        find.textContaining(lab ? 'gitlab-org/cli' : 'Hello'),
+        findsNothing,
+      );
       expect(key('summary'), findsNothing);
       expect(key('show-excerpt'), findsNothing);
       expect(t.widget<TextField>(key('repos')).controller!.text, isEmpty);

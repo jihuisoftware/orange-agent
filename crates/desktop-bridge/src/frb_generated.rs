@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2041787269;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1412953607;
 
 // Section: executor
 
@@ -3490,51 +3490,6 @@ fn wire__crate__api__extensions__confirm_extension_call_impl(
         },
     )
 }
-fn wire__crate__api__github__confirm_github_read_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "confirm_github_read",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_id = <String>::sse_decode(&mut deserializer);
-            let api_digest = <String>::sse_decode(&mut deserializer);
-            let api_credential = <Option<String>>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| async move {
-                transform_result_sse::<_, crate::api::host::BridgeError>(
-                    (move || async move {
-                        let output_ok = crate::api::github::confirm_github_read(
-                            api_handle,
-                            api_id,
-                            api_digest,
-                            api_credential,
-                        )
-                        .await?;
-                        std::result::Result::Ok(output_ok)
-                    })()
-                    .await,
-                )
-            }
-        },
-    )
-}
 fn wire__crate__api__personal_jobs__confirm_job_login_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3830,6 +3785,51 @@ fn wire__crate__api__owned_node__confirm_pool_task_impl(
                             api_handle,
                             api_review_id,
                             api_digest,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__repository__confirm_repository_read_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "confirm_repository_read",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            let api_digest = <String>::sse_decode(&mut deserializer);
+            let api_credential = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::repository::confirm_repository_read(
+                            api_handle,
+                            api_id,
+                            api_digest,
+                            api_credential,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -4766,44 +4766,6 @@ fn wire__crate__api__extensions__discard_extension_compute_impl(
         },
     )
 }
-fn wire__crate__api__github__discard_github_read_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "discard_github_read",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_id = <String>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| async move {
-                transform_result_sse::<_, crate::api::host::BridgeError>(
-                    (move || async move {
-                        let output_ok =
-                            crate::api::github::discard_github_read(api_handle, api_id).await?;
-                        std::result::Result::Ok(output_ok)
-                    })()
-                    .await,
-                )
-            }
-        },
-    )
-}
 fn wire__crate__api__gateway__discard_loopback_chat_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4986,6 +4948,45 @@ fn wire__crate__api__owned_node__discard_pool_task_impl(
                     (move || async move {
                         let output_ok =
                             crate::api::owned_node::discard_pool_task(api_handle, api_review_id)
+                                .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__repository__discard_repository_read_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "discard_repository_read",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_id = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok =
+                            crate::api::repository::discard_repository_read(api_handle, api_id)
                                 .await?;
                         std::result::Result::Ok(output_ok)
                     })()
@@ -11627,57 +11628,6 @@ fn wire__crate__api__extensions__review_extension_call_impl(
         },
     )
 }
-fn wire__crate__api__github__review_github_read_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "review_github_read",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_repositories = <Vec<String>>::sse_decode(&mut deserializer);
-            let api_action = <String>::sse_decode(&mut deserializer);
-            let api_target = <String>::sse_decode(&mut deserializer);
-            let api_revision = <String>::sse_decode(&mut deserializer);
-            let api_page = <u32>::sse_decode(&mut deserializer);
-            let api_authenticated = <bool>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| async move {
-                transform_result_sse::<_, crate::api::host::BridgeError>(
-                    (move || async move {
-                        let output_ok = crate::api::github::review_github_read(
-                            api_handle,
-                            api_repositories,
-                            api_action,
-                            api_target,
-                            api_revision,
-                            api_page,
-                            api_authenticated,
-                        )
-                        .await?;
-                        std::result::Result::Ok(output_ok)
-                    })()
-                    .await,
-                )
-            }
-        },
-    )
-}
 fn wire__crate__api__owned_node__review_goal_cargo_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -11976,6 +11926,59 @@ fn wire__crate__api__owned_node__review_pool_task_impl(
                             api_text,
                             api_output_limit,
                             api_extension_transfer,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__repository__review_repository_read_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "review_repository_read",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_provider = <String>::sse_decode(&mut deserializer);
+            let api_repositories = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_action = <String>::sse_decode(&mut deserializer);
+            let api_target = <String>::sse_decode(&mut deserializer);
+            let api_revision = <String>::sse_decode(&mut deserializer);
+            let api_page = <u32>::sse_decode(&mut deserializer);
+            let api_authenticated = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::repository::review_repository_read(
+                            api_handle,
+                            api_provider,
+                            api_repositories,
+                            api_action,
+                            api_target,
+                            api_revision,
+                            api_page,
+                            api_authenticated,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -13764,7 +13767,7 @@ fn wire__crate__api__extensions__summarize_extension_output_impl(
         },
     )
 }
-fn wire__crate__api__github__summarize_github_read_impl(
+fn wire__crate__api__repository__summarize_repository_read_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -13772,7 +13775,7 @@ fn wire__crate__api__github__summarize_github_read_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "summarize_github_read",
+            debug_name: "summarize_repository_read",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -13795,7 +13798,7 @@ fn wire__crate__api__github__summarize_github_read_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::github::summarize_github_read(
+                        let output_ok = crate::api::repository::summarize_repository_read(
                             api_handle,
                             api_id,
                             api_excerpt,
@@ -16102,70 +16105,6 @@ impl SseDecode for crate::api::host::ForkRunRequest {
     }
 }
 
-impl SseDecode for crate::api::github::GithubReadResult {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_id = <String>::sse_decode(deserializer);
-        let mut var_records = <Vec<crate::api::github::GithubRecord>>::sse_decode(deserializer);
-        let mut var_hasNext = <bool>::sse_decode(deserializer);
-        let mut var_requests = <u32>::sse_decode(deserializer);
-        let mut var_excerpt = <String>::sse_decode(deserializer);
-        return crate::api::github::GithubReadResult {
-            id: var_id,
-            records: var_records,
-            has_next: var_hasNext,
-            requests: var_requests,
-            excerpt: var_excerpt,
-        };
-    }
-}
-
-impl SseDecode for crate::api::github::GithubReadReview {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_id = <String>::sse_decode(deserializer);
-        let mut var_digest = <String>::sse_decode(deserializer);
-        let mut var_repositories = <Vec<String>>::sse_decode(deserializer);
-        let mut var_action = <String>::sse_decode(deserializer);
-        let mut var_target = <String>::sse_decode(deserializer);
-        let mut var_revision = <String>::sse_decode(deserializer);
-        let mut var_page = <u32>::sse_decode(deserializer);
-        let mut var_authenticated = <bool>::sse_decode(deserializer);
-        let mut var_maxRequests = <u32>::sse_decode(deserializer);
-        return crate::api::github::GithubReadReview {
-            id: var_id,
-            digest: var_digest,
-            repositories: var_repositories,
-            action: var_action,
-            target: var_target,
-            revision: var_revision,
-            page: var_page,
-            authenticated: var_authenticated,
-            max_requests: var_maxRequests,
-        };
-    }
-}
-
-impl SseDecode for crate::api::github::GithubRecord {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_repository = <String>::sse_decode(deserializer);
-        let mut var_title = <String>::sse_decode(deserializer);
-        let mut var_number = <u32>::sse_decode(deserializer);
-        let mut var_state = <String>::sse_decode(deserializer);
-        let mut var_text = <String>::sse_decode(deserializer);
-        let mut var_truncated = <bool>::sse_decode(deserializer);
-        return crate::api::github::GithubRecord {
-            repository: var_repository,
-            title: var_title,
-            number: var_number,
-            state: var_state,
-            text: var_text,
-            truncated: var_truncated,
-        };
-    }
-}
-
 impl SseDecode for crate::api::goals::GoalCheckpoint {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -16622,18 +16561,6 @@ impl SseDecode for Vec<crate::api::extensions::ExtensionTool> {
     }
 }
 
-impl SseDecode for Vec<crate::api::github::GithubRecord> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<crate::api::github::GithubRecord>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
 impl SseDecode for Vec<crate::api::goals::GoalSummary> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -17035,6 +16962,20 @@ impl SseDecode for Vec<crate::api::account::RemoteProviderIncome> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::account::RemoteProviderIncome>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::repository::RepositoryRecord> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::repository::RepositoryRecord>::sse_decode(
                 deserializer,
             ));
         }
@@ -19468,6 +19409,75 @@ impl SseDecode for crate::api::checks::RepairReview {
     }
 }
 
+impl SseDecode for crate::api::repository::RepositoryReadResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_provider = <String>::sse_decode(deserializer);
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_records =
+            <Vec<crate::api::repository::RepositoryRecord>>::sse_decode(deserializer);
+        let mut var_hasNext = <bool>::sse_decode(deserializer);
+        let mut var_requests = <u32>::sse_decode(deserializer);
+        let mut var_excerpt = <String>::sse_decode(deserializer);
+        return crate::api::repository::RepositoryReadResult {
+            provider: var_provider,
+            id: var_id,
+            records: var_records,
+            has_next: var_hasNext,
+            requests: var_requests,
+            excerpt: var_excerpt,
+        };
+    }
+}
+
+impl SseDecode for crate::api::repository::RepositoryReadReview {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_provider = <String>::sse_decode(deserializer);
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_digest = <String>::sse_decode(deserializer);
+        let mut var_repositories = <Vec<String>>::sse_decode(deserializer);
+        let mut var_action = <String>::sse_decode(deserializer);
+        let mut var_target = <String>::sse_decode(deserializer);
+        let mut var_revision = <String>::sse_decode(deserializer);
+        let mut var_page = <u32>::sse_decode(deserializer);
+        let mut var_authenticated = <bool>::sse_decode(deserializer);
+        let mut var_maxRequests = <u32>::sse_decode(deserializer);
+        return crate::api::repository::RepositoryReadReview {
+            provider: var_provider,
+            id: var_id,
+            digest: var_digest,
+            repositories: var_repositories,
+            action: var_action,
+            target: var_target,
+            revision: var_revision,
+            page: var_page,
+            authenticated: var_authenticated,
+            max_requests: var_maxRequests,
+        };
+    }
+}
+
+impl SseDecode for crate::api::repository::RepositoryRecord {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_repository = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_number = <u32>::sse_decode(deserializer);
+        let mut var_state = <String>::sse_decode(deserializer);
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_truncated = <bool>::sse_decode(deserializer);
+        return crate::api::repository::RepositoryRecord {
+            repository: var_repository,
+            title: var_title,
+            number: var_number,
+            state: var_state,
+            text: var_text,
+            truncated: var_truncated,
+        };
+    }
+}
+
 impl SseDecode for crate::api::host::RetentionAccessView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -21020,40 +21030,45 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        81 => wire__crate__api__github__confirm_github_read_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__personal_jobs__confirm_job_login_impl(
+        81 => wire__crate__api__personal_jobs__confirm_job_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        83 => {
+        82 => {
             wire__crate__api__local_txt__confirm_local_txt_impl(port, ptr, rust_vec_len, data_len)
         }
-        84 => {
+        83 => {
             wire__crate__api__gateway__confirm_loopback_chat_impl(port, ptr, rust_vec_len, data_len)
         }
-        85 => wire__crate__api__personal_media__confirm_media_login_impl(
+        84 => wire__crate__api__personal_media__confirm_media_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        86 => wire__crate__api__personal_order__confirm_order_login_impl(
+        85 => wire__crate__api__personal_order__confirm_order_login_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        87 => wire__crate__api__owned_node__confirm_owned_action_impl(
+        86 => wire__crate__api__owned_node__confirm_owned_action_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        88 => {
+        87 => {
             wire__crate__api__owned_node__confirm_pool_task_impl(port, ptr, rust_vec_len, data_len)
         }
+        88 => wire__crate__api__repository__confirm_repository_read_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         89 => wire__crate__api__personal_result__confirm_result_login_impl(
             port,
             ptr,
@@ -21149,26 +21164,29 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         111 => {
-            wire__crate__api__github__discard_github_read_impl(port, ptr, rust_vec_len, data_len)
-        }
-        112 => {
             wire__crate__api__gateway__discard_loopback_chat_impl(port, ptr, rust_vec_len, data_len)
         }
-        113 => {
+        112 => {
             wire__crate__api__host__discard_model_staging_impl(port, ptr, rust_vec_len, data_len)
         }
-        114 => wire__crate__api__owned_node__discard_owned_review_impl(
+        113 => wire__crate__api__owned_node__discard_owned_review_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        115 => {
+        114 => {
             wire__crate__api__owned_node__discard_owned_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        116 => {
+        115 => {
             wire__crate__api__owned_node__discard_pool_task_impl(port, ptr, rust_vec_len, data_len)
         }
+        116 => wire__crate__api__repository__discard_repository_read_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         117 => wire__crate__api__personal_order__discard_text_quote_impl(
             port,
             ptr,
@@ -21778,26 +21796,31 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        274 => wire__crate__api__github__review_github_read_impl(port, ptr, rust_vec_len, data_len),
-        275 => {
+        274 => {
             wire__crate__api__owned_node__review_goal_cargo_impl(port, ptr, rust_vec_len, data_len)
         }
-        276 => wire__crate__api__host__review_local_package_impl(port, ptr, rust_vec_len, data_len),
-        277 => {
+        275 => wire__crate__api__host__review_local_package_impl(port, ptr, rust_vec_len, data_len),
+        276 => {
             wire__crate__api__gateway__review_loopback_chat_impl(port, ptr, rust_vec_len, data_len)
         }
-        278 => {
+        277 => {
             wire__crate__api__owned_node__review_owned_pair_impl(port, ptr, rust_vec_len, data_len)
         }
-        279 => {
+        278 => {
             wire__crate__api__owned_node__review_owned_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        280 => {
+        279 => {
             wire__crate__api__owned_node__review_owned_text_impl(port, ptr, rust_vec_len, data_len)
         }
-        281 => {
+        280 => {
             wire__crate__api__owned_node__review_pool_task_impl(port, ptr, rust_vec_len, data_len)
         }
+        281 => wire__crate__api__repository__review_repository_read_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         282 => wire__crate__api__owned_node__review_rust_project_impl(
             port,
             ptr,
@@ -21910,9 +21933,12 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        322 => {
-            wire__crate__api__github__summarize_github_read_impl(port, ptr, rust_vec_len, data_len)
-        }
+        322 => wire__crate__api__repository__summarize_repository_read_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         323 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
         324 => wire__crate__api__host__suspend_creation_selection_impl(
             port,
@@ -23432,83 +23458,6 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::host::ForkRunRequest>
     for crate::api::host::ForkRunRequest
 {
     fn into_into_dart(self) -> crate::api::host::ForkRunRequest {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::github::GithubReadResult {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.id.into_into_dart().into_dart(),
-            self.records.into_into_dart().into_dart(),
-            self.has_next.into_into_dart().into_dart(),
-            self.requests.into_into_dart().into_dart(),
-            self.excerpt.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::api::github::GithubReadResult
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::github::GithubReadResult>
-    for crate::api::github::GithubReadResult
-{
-    fn into_into_dart(self) -> crate::api::github::GithubReadResult {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::github::GithubReadReview {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.id.into_into_dart().into_dart(),
-            self.digest.into_into_dart().into_dart(),
-            self.repositories.into_into_dart().into_dart(),
-            self.action.into_into_dart().into_dart(),
-            self.target.into_into_dart().into_dart(),
-            self.revision.into_into_dart().into_dart(),
-            self.page.into_into_dart().into_dart(),
-            self.authenticated.into_into_dart().into_dart(),
-            self.max_requests.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::api::github::GithubReadReview
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::github::GithubReadReview>
-    for crate::api::github::GithubReadReview
-{
-    fn into_into_dart(self) -> crate::api::github::GithubReadReview {
-        self
-    }
-}
-// Codec=Dco (DartCObject based), see doc to use other codecs
-impl flutter_rust_bridge::IntoDart for crate::api::github::GithubRecord {
-    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.repository.into_into_dart().into_dart(),
-            self.title.into_into_dart().into_dart(),
-            self.number.into_into_dart().into_dart(),
-            self.state.into_into_dart().into_dart(),
-            self.text.into_into_dart().into_dart(),
-            self.truncated.into_into_dart().into_dart(),
-        ]
-        .into_dart()
-    }
-}
-impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
-    for crate::api::github::GithubRecord
-{
-}
-impl flutter_rust_bridge::IntoIntoDart<crate::api::github::GithubRecord>
-    for crate::api::github::GithubRecord
-{
-    fn into_into_dart(self) -> crate::api::github::GithubRecord {
         self
     }
 }
@@ -25803,6 +25752,85 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::RepairReview>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::repository::RepositoryReadResult {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.provider.into_into_dart().into_dart(),
+            self.id.into_into_dart().into_dart(),
+            self.records.into_into_dart().into_dart(),
+            self.has_next.into_into_dart().into_dart(),
+            self.requests.into_into_dart().into_dart(),
+            self.excerpt.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::repository::RepositoryReadResult
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::repository::RepositoryReadResult>
+    for crate::api::repository::RepositoryReadResult
+{
+    fn into_into_dart(self) -> crate::api::repository::RepositoryReadResult {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::repository::RepositoryReadReview {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.provider.into_into_dart().into_dart(),
+            self.id.into_into_dart().into_dart(),
+            self.digest.into_into_dart().into_dart(),
+            self.repositories.into_into_dart().into_dart(),
+            self.action.into_into_dart().into_dart(),
+            self.target.into_into_dart().into_dart(),
+            self.revision.into_into_dart().into_dart(),
+            self.page.into_into_dart().into_dart(),
+            self.authenticated.into_into_dart().into_dart(),
+            self.max_requests.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::repository::RepositoryReadReview
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::repository::RepositoryReadReview>
+    for crate::api::repository::RepositoryReadReview
+{
+    fn into_into_dart(self) -> crate::api::repository::RepositoryReadReview {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::repository::RepositoryRecord {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.repository.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.number.into_into_dart().into_dart(),
+            self.state.into_into_dart().into_dart(),
+            self.text.into_into_dart().into_dart(),
+            self.truncated.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::repository::RepositoryRecord
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::repository::RepositoryRecord>
+    for crate::api::repository::RepositoryRecord
+{
+    fn into_into_dart(self) -> crate::api::repository::RepositoryRecord {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::host::RetentionAccessView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -28005,44 +28033,6 @@ impl SseEncode for crate::api::host::ForkRunRequest {
     }
 }
 
-impl SseEncode for crate::api::github::GithubReadResult {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.id, serializer);
-        <Vec<crate::api::github::GithubRecord>>::sse_encode(self.records, serializer);
-        <bool>::sse_encode(self.has_next, serializer);
-        <u32>::sse_encode(self.requests, serializer);
-        <String>::sse_encode(self.excerpt, serializer);
-    }
-}
-
-impl SseEncode for crate::api::github::GithubReadReview {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.id, serializer);
-        <String>::sse_encode(self.digest, serializer);
-        <Vec<String>>::sse_encode(self.repositories, serializer);
-        <String>::sse_encode(self.action, serializer);
-        <String>::sse_encode(self.target, serializer);
-        <String>::sse_encode(self.revision, serializer);
-        <u32>::sse_encode(self.page, serializer);
-        <bool>::sse_encode(self.authenticated, serializer);
-        <u32>::sse_encode(self.max_requests, serializer);
-    }
-}
-
-impl SseEncode for crate::api::github::GithubRecord {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.repository, serializer);
-        <String>::sse_encode(self.title, serializer);
-        <u32>::sse_encode(self.number, serializer);
-        <String>::sse_encode(self.state, serializer);
-        <String>::sse_encode(self.text, serializer);
-        <bool>::sse_encode(self.truncated, serializer);
-    }
-}
-
 impl SseEncode for crate::api::goals::GoalCheckpoint {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -28359,16 +28349,6 @@ impl SseEncode for Vec<crate::api::extensions::ExtensionTool> {
     }
 }
 
-impl SseEncode for Vec<crate::api::github::GithubRecord> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <crate::api::github::GithubRecord>::sse_encode(item, serializer);
-        }
-    }
-}
-
 impl SseEncode for Vec<crate::api::goals::GoalSummary> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -28665,6 +28645,16 @@ impl SseEncode for Vec<crate::api::account::RemoteProviderIncome> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::account::RemoteProviderIncome>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::repository::RepositoryRecord> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::repository::RepositoryRecord>::sse_encode(item, serializer);
         }
     }
 }
@@ -30227,6 +30217,46 @@ impl SseEncode for crate::api::checks::RepairReview {
         <u32>::sse_encode(self.attempts, serializer);
         <crate::api::host::EditPreviewView>::sse_encode(self.preview, serializer);
         <crate::api::checks::CheckReport>::sse_encode(self.candidate, serializer);
+    }
+}
+
+impl SseEncode for crate::api::repository::RepositoryReadResult {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.provider, serializer);
+        <String>::sse_encode(self.id, serializer);
+        <Vec<crate::api::repository::RepositoryRecord>>::sse_encode(self.records, serializer);
+        <bool>::sse_encode(self.has_next, serializer);
+        <u32>::sse_encode(self.requests, serializer);
+        <String>::sse_encode(self.excerpt, serializer);
+    }
+}
+
+impl SseEncode for crate::api::repository::RepositoryReadReview {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.provider, serializer);
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.digest, serializer);
+        <Vec<String>>::sse_encode(self.repositories, serializer);
+        <String>::sse_encode(self.action, serializer);
+        <String>::sse_encode(self.target, serializer);
+        <String>::sse_encode(self.revision, serializer);
+        <u32>::sse_encode(self.page, serializer);
+        <bool>::sse_encode(self.authenticated, serializer);
+        <u32>::sse_encode(self.max_requests, serializer);
+    }
+}
+
+impl SseEncode for crate::api::repository::RepositoryRecord {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.repository, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <u32>::sse_encode(self.number, serializer);
+        <String>::sse_encode(self.state, serializer);
+        <String>::sse_encode(self.text, serializer);
+        <bool>::sse_encode(self.truncated, serializer);
     }
 }
 

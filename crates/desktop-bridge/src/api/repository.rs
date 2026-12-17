@@ -1,9 +1,10 @@
 //! Personal repository reads. No URL, filesystem location or write command.
 use super::host::BridgeError;
-use crate::host::github;
+use crate::host::repository;
 
 #[derive(Clone, Debug, serde::Serialize)]
-pub struct GithubReadReview {
+pub struct RepositoryReadReview {
+    pub provider: String,
     pub id: String,
     pub digest: String,
     pub repositories: Vec<String>,
@@ -16,7 +17,7 @@ pub struct GithubReadReview {
 }
 
 #[derive(Debug)]
-pub struct GithubRecord {
+pub struct RepositoryRecord {
     pub repository: String,
     pub title: String,
     pub number: u32,
@@ -26,25 +27,28 @@ pub struct GithubRecord {
 }
 
 #[derive(Debug)]
-pub struct GithubReadResult {
+pub struct RepositoryReadResult {
+    pub provider: String,
     pub id: String,
-    pub records: Vec<GithubRecord>,
+    pub records: Vec<RepositoryRecord>,
     pub has_next: bool,
     pub requests: u32,
     pub excerpt: String,
 }
 
-pub async fn review_github_read(
+pub async fn review_repository_read(
     handle: String,
+    provider: String,
     repositories: Vec<String>,
     action: String,
     target: String,
     revision: String,
     page: u32,
     authenticated: bool,
-) -> Result<GithubReadReview, BridgeError> {
-    github::review(
+) -> Result<RepositoryReadReview, BridgeError> {
+    repository::review(
         handle,
+        provider,
         repositories,
         action,
         target,
@@ -55,25 +59,25 @@ pub async fn review_github_read(
     .await
 }
 
-pub async fn confirm_github_read(
+pub async fn confirm_repository_read(
     handle: String,
     id: String,
     digest: String,
     credential: Option<String>,
-) -> Result<GithubReadResult, BridgeError> {
-    github::confirm(handle, id, digest, credential).await
+) -> Result<RepositoryReadResult, BridgeError> {
+    repository::confirm(handle, id, digest, credential).await
 }
 
-pub async fn discard_github_read(handle: String, id: String) -> Result<(), BridgeError> {
-    github::discard(handle, id).await
+pub async fn discard_repository_read(handle: String, id: String) -> Result<(), BridgeError> {
+    repository::discard(handle, id).await
 }
 
-pub async fn summarize_github_read(
+pub async fn summarize_repository_read(
     handle: String,
     id: String,
     excerpt: String,
     request_id: String,
     model_id: String,
 ) -> Result<String, BridgeError> {
-    github::summarize(handle, id, excerpt, request_id, model_id).await
+    repository::summarize(handle, id, excerpt, request_id, model_id).await
 }

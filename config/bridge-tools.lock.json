@@ -523,9 +523,9 @@
         "cancelLocalChat"
       ]
     },
-    "github": {
-      "classes": ["GithubReadReview", "GithubReadResult", "GithubRecord"],
-      "functions": ["reviewGithubRead", "confirmGithubRead", "discardGithubRead", "summarizeGithubRead"]
+    "repository": {
+      "classes": ["RepositoryReadReview", "RepositoryReadResult", "RepositoryRecord"],
+      "functions": ["reviewRepositoryRead", "confirmRepositoryRead", "discardRepositoryRead", "summarizeRepositoryRead"]
     },
     "extensions": {
       "classes": [

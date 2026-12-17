@@ -156,7 +156,7 @@ struct Host {
     vision: Option<vision::Pending>,
     weight_removal: Option<weights::Pending>,
     extensions: extensions::Registry,
-    github: github::Registry,
+    repository: repository::Registry,
     owned_review: Option<owned_node::Pending>,
     device_pool: owned_node::pool::Registry,
     virtual_review: Option<owned_node::project::Pending>,
@@ -291,7 +291,7 @@ impl HostRegistry {
             vision: None,
             weight_removal: None,
             extensions: extensions::Registry::default(),
-            github: github::Registry::default(),
+            repository: repository::Registry::default(),
             owned_review: None,
             device_pool: Default::default(),
             owned_plan: None,
@@ -1061,8 +1061,8 @@ mod tests {
 pub(crate) mod chat;
 pub(crate) mod collaboration;
 pub(crate) mod extensions;
-pub(crate) mod github;
 pub(crate) mod goals;
+pub(crate) mod repository;
 
 pub(crate) mod checks;
 #[cfg(target_os = "macos")]

@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 
 const SAMPLE: &str = "github_pat_only_a_local_fixture_0123456789";
+const LAB_SAMPLE: &str = "glpat-local_only_fixture_0123456789";
+mod gitlab_cases;
 const ALL: [&str; 6] = [
     "list_repositories",
     "read_file",
@@ -13,8 +15,9 @@ const ALL: [&str; 6] = [
     "read_pull_request",
 ];
 
-fn review(action: &str) -> GithubReadReview {
-    let mut r = GithubReadReview {
+fn review(action: &str) -> RepositoryReadReview {
+    let mut r = RepositoryReadReview {
+        provider: "github".into(),
         id: "approval".into(),
         digest: "bound".into(),
         repositories: vec!["demo/repo".into()],
@@ -90,16 +93,16 @@ fn exact_scope_only_no_path_or_query_injection() {
 
 #[test]
 fn authenticated_and_anonymous_requests_cannot_change_modes() {
-    assert!(credential(false, None).unwrap().is_none());
+    assert!(credential("github", false, None).unwrap().is_none());
     assert!(
-        credential(true, Some(SAMPLE.into()))
+        credential("github", true, Some(SAMPLE.into()))
             .unwrap()
             .unwrap()
             .is_sensitive()
     );
-    assert!(credential(true, None).is_err());
-    assert!(credential(false, Some(SAMPLE.into())).is_err());
-    assert!(credential(true, Some(format!("{SAMPLE}\n"))).is_err());
+    assert!(credential("github", true, None).is_err());
+    assert!(credential("github", false, Some(SAMPLE.into())).is_err());
+    assert!(credential("github", true, Some(format!("{SAMPLE}\n"))).is_err());
 }
 
 #[tokio::test]
@@ -132,6 +135,14 @@ async fn permits_expire_and_revoked_requests_cannot_publish() {
 
 type Reply = (&'static str, u16, String);
 fn serve(replies: Vec<Reply>, delay: bool) -> (Session, std::thread::JoinHandle<()>) {
+    serve_provider("github", replies, delay)
+}
+
+fn serve_provider(
+    provider: &'static str,
+    replies: Vec<Reply>,
+    delay: bool,
+) -> (Session, std::thread::JoinHandle<()>) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let fixture = Some(format!("http://{}", socket.local_addr().unwrap()));
     let server = std::thread::spawn(move || {
@@ -157,13 +168,25 @@ fn serve(replies: Vec<Reply>, delay: bool) -> (Session, std::thread::JoinHandle<
                 assert!(head.len() < 4096);
             }
             let request = String::from_utf8(head).unwrap();
-            assert!(request.starts_with(&format!("GET /repos/demo/repo{path} HTTP/1.1\r\n")));
-            assert!(request.contains(&format!("Bearer {SAMPLE}\r\n")));
-            assert!(
-                request
-                    .to_ascii_lowercase()
-                    .contains("x-github-api-version: 2026-03-10")
-            );
+            if provider == "gitlab" {
+                assert!(request.starts_with(&format!("GET /api/v4/projects/{path} HTTP/1.1\r\n")));
+                assert!(request.contains(&format!("private-token: {LAB_SAMPLE}\r\n")));
+                assert!(!request.to_ascii_lowercase().contains("authorization:"));
+                assert!(
+                    !request
+                        .to_ascii_lowercase()
+                        .contains("x-github-api-version")
+                );
+            } else {
+                assert!(request.starts_with(&format!("GET /repos/demo/repo{path} HTTP/1.1\r\n")));
+                assert!(!request.to_ascii_lowercase().contains("private-token:"));
+                assert!(request.contains(&format!("Bearer {SAMPLE}\r\n")));
+                assert!(
+                    request
+                        .to_ascii_lowercase()
+                        .contains("x-github-api-version: 2026-03-10")
+                );
+            }
             if delay {
                 std::thread::sleep(Duration::from_millis(160));
             }
@@ -183,8 +206,21 @@ fn serve(replies: Vec<Reply>, delay: bool) -> (Session, std::thread::JoinHandle<
         .unwrap();
     (
         Session {
+            provider: provider.into(),
             client,
-            authorization: credential(true, Some(SAMPLE.into())).unwrap(),
+            authorization: credential(
+                provider,
+                true,
+                Some(
+                    if provider == "gitlab" {
+                        LAB_SAMPLE
+                    } else {
+                        SAMPLE
+                    }
+                    .into(),
+                ),
+            )
+            .unwrap(),
             requests: 0,
             fixture,
         },
@@ -209,17 +245,17 @@ async fn real_http_verbs_and_failures_across_all_six_operations() {
     for action in ALL {
         let r = review(action);
         for (status, code) in [
-            (401, "GITHUB_DENIED"),
-            (403, "GITHUB_DENIED"),
-            (404, "GITHUB_MISSING"),
-            (429, "GITHUB_RATE"),
-            (302, "GITHUB_REDIRECT"),
-            (200, "GITHUB_SCHEMA"),
-            (200, "GITHUB_TIMEOUT"),
+            (401, "REPOSITORY_DENIED"),
+            (403, "REPOSITORY_DENIED"),
+            (404, "REPOSITORY_MISSING"),
+            (429, "REPOSITORY_RATE"),
+            (302, "REPOSITORY_REDIRECT"),
+            (200, "REPOSITORY_SCHEMA"),
+            (200, "REPOSITORY_TIMEOUT"),
         ] {
             let (mut session, server) = serve(
                 vec![(path(action), status, "{}".into())],
-                code == "GITHUB_TIMEOUT",
+                code == "REPOSITORY_TIMEOUT",
             );
             let err = execute(&mut session, &r).await.unwrap_err();
             assert_eq!(err.code, code, "{action}");
@@ -261,8 +297,9 @@ async fn revoking_a_live_stream_prevents_the_second_repository_read() {
     state.replace(p);
     let (p, stop) = state.start("approval", "bound").unwrap();
     let mut session = Session {
+        provider: "github".into(),
         client: Client::builder().no_proxy().build().unwrap(),
-        authorization: credential(true, Some(SAMPLE.into())).unwrap(),
+        authorization: credential("github", true, Some(SAMPLE.into())).unwrap(),
         requests: 0,
         fixture: Some(origin),
     };
@@ -275,7 +312,7 @@ async fn revoking_a_live_stream_prevents_the_second_repository_read() {
         proceed.send(()).unwrap();
     };
     let (answer, ()) = tokio::join!(guarded_read(stop, execute(&mut session, &p)), cancel);
-    assert_eq!(answer.unwrap_err().code, "GITHUB_STALE");
+    assert_eq!(answer.unwrap_err().code, "REPOSITORY_STALE");
     assert_eq!(session.requests, 1);
     assert!(state.finish("approval").is_err());
     server.join().unwrap();
@@ -300,7 +337,7 @@ async fn issue_filter_scope_and_paging() {
         issue_row("demo/repo", &pull, false, Some(12))
             .unwrap_err()
             .code,
-        "GITHUB_IS_PULL"
+        "REPOSITORY_IS_PULL"
     );
     issue["url"] = json!("https://api.github.com/repos/other/repo/issues/12");
     assert!(issue_row("demo/repo", &issue, false, Some(12)).is_err());
@@ -334,9 +371,9 @@ async fn ordinary_text_requires_verified_tree_and_blob() {
         serve(responses, false)
     };
     for (mode, data, expected) in [
-        ("120000", "", "GITHUB_FILE"),
-        ("160000", "", "GITHUB_FILE"),
-        ("100644", "wrong\n", "GITHUB_SCHEMA"),
+        ("120000", "", "REPOSITORY_FILE"),
+        ("160000", "", "REPOSITORY_FILE"),
+        ("100644", "wrong\n", "REPOSITORY_SCHEMA"),
         ("100644", "hello\n", "ok"),
     ] {
         let (mut session, server) = make(mode, data);

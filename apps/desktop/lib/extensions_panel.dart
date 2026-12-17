@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
 import 'extension_selection.dart';
-import 'github_reader.dart';
+import 'repository_reader.dart';
 import 'personal_identity.dart';
 import 'personal_order_panel.dart';
 import 'owned_pool.dart';
@@ -843,18 +843,23 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                 !busy &&
                 review == null &&
                 answer == null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('github-reader'),
-                  icon: const Icon(Icons.source_outlined),
-                  label: const Text('GitHub 仓库 · 只读'),
-                  onPressed: () => showDialog<void>(
-                    context: context,
-                    barrierDismissible: false,
-                    builder: (_) => GithubReader(gateway: api),
-                  ),
-                ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  for (final site in RepositorySite.values)
+                    OutlinedButton.icon(
+                      key: ValueKey('${site.name}-reader'),
+                      icon: const Icon(Icons.source_outlined),
+                      label: Text('${site.label} 仓库 · 只读'),
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        barrierDismissible: false,
+                        builder: (_) =>
+                            RepositoryReader(gateway: api, site: site),
+                      ),
+                    ),
+                ],
               ),
             if (widget.orderInUse?.call() != true)
               PersonalOrderPanel(
