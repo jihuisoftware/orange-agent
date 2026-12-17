@@ -17,8 +17,8 @@ pub mod wire;
 pub mod workspace_wire;
 use orange_model_runtime::supervisor::CpuProfile;
 use serde::{Deserialize, Serialize};
-pub use server::inference_guard;
 pub use server::{control, serve, serve_with_options, serve_with_vm, serve_with_workspaces};
+pub use server::{inference_guard, inspect_recovery};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Deserialize, Serialize, Clone)]

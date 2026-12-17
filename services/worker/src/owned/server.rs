@@ -263,7 +263,7 @@ async fn infer(
         Some(gpu) => {
             ManagedCpuModel::launch_personal_nvidia(&root, profile, rx.clone(), &gpu.uuid).await
         }
-        None => ManagedCpuModel::launch_with_cancel(&root, profile, rx.clone()).await,
+        None => ManagedCpuModel::launch_personal_cpu(&root, profile, rx.clone()).await,
     };
     let mut engine = match launched {
         Ok(engine) => engine,
@@ -433,6 +433,47 @@ pub async fn serve_with_options(
     .await
 }
 
+/// Offline only. Do not open a database, issue a pairing or start a model.
+pub async fn inspect_recovery(root: &Path, config: &Config) -> Result<serde_json::Value> {
+    if !root.is_absolute()
+        || root.canonicalize()? != root
+        || !root.is_dir()
+        || root.metadata()?.mode() & 0o077 != 0
+        || root.metadata()?.uid() != rustix::process::geteuid().as_raw()
+        || config.nvidia.is_some()
+    {
+        return Err(Error::Config);
+    }
+    let owner = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root.join("node.lock"))?;
+    let meta = owner.metadata()?;
+    if !meta.is_file()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.nlink() != 1
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(Error::Config);
+    }
+    match owner.try_lock() {
+        Ok(()) => (),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            return Ok(serde_json::json!({"recovery":"node_locked"}));
+        }
+        Err(_) => return Err(Error::Busy),
+    }
+    let status = orange_model_runtime::supervisor::inspect_personal_cpu(
+        &root.join("engine"),
+        &config.profile(),
+    )
+    .await;
+    Ok(match status {
+        Ok(state) => serde_json::json!({"recovery":state}),
+        Err(_) => serde_json::json!({"recovery":"unconfirmed"}),
+    })
+}
+
 pub async fn serve_with_vm(
     root: &Path,
     config: Config,
@@ -491,6 +532,20 @@ pub async fn serve_with_vm(
         use std::os::unix::fs::DirBuilderExt;
         fs::DirBuilder::new().mode(0o700).create(&engine)?;
     }
+    let mut recovered = false;
+    if config.nvidia.is_none() && cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        use orange_model_runtime::supervisor::{CpuRecovery, recover_personal_cpu};
+        match recover_personal_cpu(&engine, &config.profile()).await {
+            Ok(CpuRecovery::Clean) => (),
+            Ok(CpuRecovery::Recovered) => recovered = true,
+            _ => {
+                eprintln!(
+                    "CPU engine recovery unconfirmed. Use --check-recovery before restarting."
+                );
+                return Err(Error::Busy);
+            }
+        }
+    }
     let slot = Arc::new(tokio::sync::Mutex::new(
         Slot::open(root, &engine, &config)
             .await
@@ -526,7 +581,7 @@ pub async fn serve_with_vm(
     let ops = operator::start(root, state.clone(), shutdown)?;
     println!(
         "{}",
-        serde_json::json!({"endpoint":endpoint,"device":device,"pairing":pairing,"protocol":PROTOCOL})
+        serde_json::json!({"endpoint":endpoint,"device":device,"pairing":pairing,"protocol":PROTOCOL,"engine_recovered":recovered})
     );
     let scheduler = tokio::spawn(schedule::scheduler(state.clone()));
     let stop = state.clone();

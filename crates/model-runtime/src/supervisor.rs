@@ -17,6 +17,8 @@ use std::{
     time::Duration,
 };
 use tokio::process::{Child, Command};
+mod owner;
+pub use owner::{CpuRecovery, inspect_personal_cpu, recover_personal_cpu};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProcessError {
@@ -80,6 +82,7 @@ pub struct ManagedCpuModel {
     socket: PrivateEndpoint,
     record: ProcessRecord,
     lease: Option<Arc<File>>,
+    owner_pipe: bool,
     client: Option<LlamaClient>,
     stopped: bool,
 }
@@ -113,7 +116,27 @@ impl ManagedCpuModel {
         instance_id: Option<String>,
         threads: u16,
     ) -> Result<Self, ProcessError> {
-        Self::launch_selected(root, profile, cancellation, instance_id, threads, None).await
+        Self::launch_selected(
+            root,
+            profile,
+            cancellation,
+            instance_id,
+            threads,
+            None,
+            false,
+        )
+        .await
+    }
+
+    /// Only the pinned standalone personal CPU backend is qualified for
+    /// parent-pipe monitoring. Other deployments retain the original lease.
+    pub async fn launch_personal_cpu(
+        root: &Path,
+        profile: CpuProfile,
+        cancellation: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<Self, ProcessError> {
+        let guarded = owner::supported(&profile);
+        Self::launch_selected(root, profile, cancellation, None, 2, None, guarded).await
     }
 
     /// A separate entry point for a single physical GPU selected by the
@@ -131,7 +154,7 @@ impl ManagedCpuModel {
         {
             return Err(ProcessError::Invalid);
         }
-        Self::launch_selected(root, profile, cancellation, None, 2, Some(gpu_uuid)).await
+        Self::launch_selected(root, profile, cancellation, None, 2, Some(gpu_uuid), false).await
     }
     async fn launch_selected(
         root: &Path,
@@ -140,6 +163,7 @@ impl ManagedCpuModel {
         instance_id: Option<String>,
         threads: u16,
         gpu: Option<&str>,
+        owner_pipe: bool,
     ) -> Result<Self, ProcessError> {
         if !(1..=16).contains(&threads) {
             return Err(ProcessError::Invalid);
@@ -169,7 +193,7 @@ impl ManagedCpuModel {
         }
         let root = root.canonicalize()?;
         let socket = PrivateEndpoint::open(&root, profile.socket_directory.as_deref())?;
-        let lease = Arc::new(private_file(&root.join("engine.lease"), false)?);
+        let lease = Arc::new(owner::lease(&root, owner_pipe)?);
         lease.try_lock().map_err(|_| ProcessError::Busy)?;
         let prior = root.join("process.json");
         if fs::symlink_metadata(&prior).is_ok() {
@@ -235,6 +259,20 @@ impl ManagedCpuModel {
         save_record(&root, &record)?;
         let mut command = Command::new(&profile.executable);
         command.env_clear();
+        if owner_pipe {
+            // The pinned server uses the presence of ROUTER_PORT to monitor
+            // stdin. The inference endpoint remains a private Unix socket.
+            command
+                .env("LLAMA_SERVER_ROUTER_PORT", "0")
+                .env("LLAMA_SERVER_CHILD_ROLE", "instance")
+                .stdin(Stdio::piped())
+                // The lease is read-only. No model logs can be written to it.
+                .stderr(Stdio::from(lease.try_clone()?));
+        } else {
+            command
+                .stdin(Stdio::from(lease.try_clone()?))
+                .stderr(Stdio::null());
+        }
         if let Some(id) = gpu {
             command.env("CUDA_VISIBLE_DEVICES", id);
         }
@@ -266,11 +304,7 @@ impl ManagedCpuModel {
                 "--no-context-shift",
             ])
             .current_dir(&root)
-            // The backend retains stdin; this inherited lease prevents another
-            // instance after parent death. It is not a parent-crash cleanup claim.
-            .stdin(Stdio::from(lease.try_clone()?))
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn();
         let child = match child {
@@ -289,6 +323,7 @@ impl ManagedCpuModel {
             socket,
             record,
             lease: Some(lease),
+            owner_pipe,
             client: None,
             stopped: false,
         };
@@ -321,6 +356,10 @@ impl ManagedCpuModel {
         }
         match ready {
             Some(Ok(Ok(client))) => {
+                if owner_pipe {
+                    managed.socket.observe()?;
+                    owner::record(&managed, &key)?;
+                }
                 managed.client = Some(client);
                 managed.record.phase = "ready".into();
                 save_record(&managed.root, &managed.record)?;
@@ -374,6 +413,9 @@ impl ManagedCpuModel {
         self.record.phase = "draining".into();
         save_record(&self.root, &self.record)?;
         self.client.take();
+        if self.owner_pipe {
+            drop(self.child.stdin.take());
+        }
         if let Some(status) = self.child.try_wait()? {
             return self.finish(status);
         }
@@ -404,6 +446,9 @@ impl ManagedCpuModel {
         self.record.phase = "stopped".into();
         self.record.exit_code = status.code();
         save_record(&self.root, &self.record)?;
+        if self.owner_pipe {
+            owner::remove_marker(&self.root)?;
+        }
         self.stopped = true;
         self.lease.take();
         Ok(())

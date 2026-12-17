@@ -27,6 +27,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let root = args.next().ok_or("expected private state directory")?;
+    if config == "--check-recovery" {
+        let path = args.next().ok_or("expected profile")?;
+        if args.next().is_some() {
+            return Err("unexpected diagnostic argument".into());
+        }
+        let cfg = serde_json::from_reader(std::fs::File::open(path)?)?;
+        let report =
+            orange_worker::owned::inspect_recovery(std::path::Path::new(&root), &cfg).await?;
+        println!("{report}");
+        return Ok(());
+    }
     if config == "--control" {
         let command = args
             .map(|v| v.into_string().map_err(|_| "invalid command"))
