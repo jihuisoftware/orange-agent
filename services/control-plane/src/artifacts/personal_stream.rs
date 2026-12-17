@@ -38,7 +38,7 @@ async fn observe(
     axum::extract::RawQuery(query): axum::extract::RawQuery,
     method: axum::http::Method,
 ) -> Result<Response, Error> {
-    let mut guard = text_stream_access(&api.identity, &headers).await?;
+    let guard = text_stream_access(&api.identity, &headers).await?;
     if method != axum::http::Method::GET
         || query.is_some()
         || !result_id(&invocation)
@@ -47,6 +47,27 @@ async fn observe(
         return Err(ArtifactError::Invalid.into());
     }
     let connection_generation = generation(&headers)?;
+    // Provider heartbeats can race the final NOWAIT check. Drop every lock
+    // before retrying and re-authorize the entire read, including its input.
+    // Never retry a job lock timeout, a write, or a failed authentication.
+    if let Some(response) = snapshot(&api, guard, &invocation, &job, &connection_generation).await?
+    {
+        return Ok(response);
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+    let guard = text_stream_access(&api.identity, &headers).await?;
+    snapshot(&api, guard, &invocation, &job, &connection_generation)
+        .await?
+        .ok_or_else(|| ArtifactError::Unavailable.into())
+}
+
+async fn snapshot(
+    api: &Api,
+    mut guard: crate::auth::users::UserSessionGuard,
+    invocation: &str,
+    job: &str,
+    connection_generation: &str,
+) -> Result<Option<Response>, Error> {
     let user = guard.view().user_id.clone();
     let owner = guard.view().personal_owner_id.clone();
     let tx = guard.transaction();
@@ -57,7 +78,7 @@ async fn observe(
     let row=sqlx::query("SELECT j.* FROM jobs j JOIN personal_text_approvals p
         ON p.job_id=j.job_id AND p.quote_id=j.quote_id WHERE j.owner_id=$1 AND j.submitting_user_id=$2
         AND j.invocation_id=$3 AND j.job_id=$4 FOR SHARE OF j")
-        .bind(&owner).bind(&user).bind(&invocation).bind(&job)
+        .bind(&owner).bind(&user).bind(invocation).bind(job)
         .fetch_optional(&mut **tx).await.map_err(ArtifactError::Database)?.ok_or(ArtifactError::NotFound)?;
     let view = crate::store::job_view(&row).map_err(|_| ArtifactError::Integrity)?;
     let revision: i64 = row
@@ -67,7 +88,7 @@ async fn observe(
         "SELECT stream_id,next_seq-1 FROM event_streams
         WHERE entity_kind='job' AND entity_id=$1 AND owner_id=$2 FOR SHARE",
     )
-    .bind(&job)
+    .bind(job)
     .bind(&owner)
     .fetch_one(&mut **tx)
     .await
@@ -76,7 +97,7 @@ async fn observe(
         "SELECT attempt_id,attempt_number,state,session_id FROM worker_execution_attempts
          WHERE job_id=$1 ORDER BY attempt_number DESC LIMIT 1 FOR SHARE",
     )
-    .bind(&job)
+    .bind(job)
     .fetch_optional(&mut **tx)
     .await
     .map_err(ArtifactError::Database)?;
@@ -86,7 +107,7 @@ async fn observe(
         if state == "started" && view.execution_state == "running" {
             // Never trust a buffered value as authority. Recheck current source
             // and provider binding after any wait for the job lock.
-            inputs::check_input_in(tx, &job)
+            inputs::check_input_in(tx, job)
                 .await?
                 .ok_or(ArtifactError::Forbidden)?;
             let live=sqlx::query("SELECT 1 FROM worker_execution_attempts a
@@ -100,7 +121,17 @@ async fn observe(
                 AND LEAST(s.expires_at,a.lease_expires_at,c.expires_at,p.job_deadline)>clock_timestamp()
                 AND worker_control_path_allowed(s.node_id,s.session_id,s.certificate_sha256)
                 FOR SHARE OF s,n,c,u,o NOWAIT")
-                .bind(&id).bind(&job).fetch_optional(&mut **tx).await.map_err(ArtifactError::Database)?;
+                .bind(&id).bind(job).fetch_optional(&mut **tx).await;
+            let live = match live {
+                Ok(row) => row,
+                Err(e)
+                    if e.as_database_error().and_then(|db| db.code()).as_deref()
+                        == Some("55P03") =>
+                {
+                    return Ok(None);
+                }
+                Err(e) => return Err(ArtifactError::Database(e).into()),
+            };
             if live.is_some() {
                 temporary = api.store.inner.previews.get(&id, &session);
             }
@@ -114,7 +145,7 @@ async fn observe(
     let value = Observation {
         user_id: user,
         owner_id: owner,
-        connection_generation,
+        connection_generation: connection_generation.to_owned(),
         stream_id,
         seq: seq.to_string(),
         job_version: revision.to_string(),
@@ -127,5 +158,5 @@ async fn observe(
     }
     let response = private(Json(value).into_response());
     guard.finish().await?;
-    Ok(response)
+    Ok(Some(response))
 }

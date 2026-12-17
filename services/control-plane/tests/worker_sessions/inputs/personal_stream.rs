@@ -131,6 +131,32 @@ async fn temporary_prefix_is_fenced_and_never_committed_by_the_preview() {
     assert_eq!(first["temporary"]["text"], "Hel");
     assert_eq!(first["temporary"]["sequence"], "1");
     assert_eq!(first["stream_id"], queued["stream_id"]);
+    // A busy provider is not authority to disclose a cached prefix. Release
+    // the row between reads, then hold it through both attempts.
+    let mut provider = pool.begin().await.expect("provider barrier");
+    sqlx::query("SELECT session_id FROM worker_sessions WHERE session_id=$1 FOR UPDATE")
+        .bind(&h.session_id)
+        .fetch_one(&mut *provider)
+        .await
+        .expect("worker row");
+    let (probe, _) = tokio::join!(status(&c, &watch, &route, &gen1), async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        provider.rollback().await.expect("release barrier");
+    });
+    assert_eq!(probe.0, 200);
+    assert_eq!(probe.1["temporary"]["text"], "Hel");
+    let mut provider = pool.begin().await.expect("persistent barrier");
+    sqlx::query("SELECT session_id FROM worker_sessions WHERE session_id=$1 FOR UPDATE")
+        .bind(&h.session_id)
+        .fetch_one(&mut *provider)
+        .await
+        .expect("worker row");
+    let busy = tokio::time::timeout(Duration::from_secs(2), status(&c, &watch, &route, &gen1))
+        .await
+        .expect("bounded provider check");
+    assert_eq!(busy.0, 503);
+    provider.rollback().await.expect("unlock provider");
+    println!("STREAM_PROVIDER temporary=read persistent=denied");
     assert_eq!(fetch(&c, &watch, &committed, false).await.0, 404);
     let facts:(i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM job_response_commits WHERE job_id=$1),(SELECT count(*) FROM job_settlements WHERE job_id=$1)").bind(&c.f.job).fetch_one(&pool).await.expect("facts");
     assert_eq!(facts, (0, 0));
