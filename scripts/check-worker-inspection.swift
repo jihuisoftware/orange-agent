@@ -15,6 +15,12 @@ struct CheckWorkerInspection {
     guard args.count == 4 else { exit(2) }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
     let pin = try JSONDecoder().decode(WorkerInspection.Pin.self, from: data)
+    if args[3] == "--archive" {
+      let url = URL(fileURLWithPath: args[2])
+      let report = WorkerInspection.inspectArchive(url, pin: pin)
+      FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: report))
+      return
+    }
     let pid = WorkerInspection.parsePID(args[3])
     if !args[3].isEmpty && pid == nil { exit(3) }
     let url = URL(fileURLWithPath: args[2])

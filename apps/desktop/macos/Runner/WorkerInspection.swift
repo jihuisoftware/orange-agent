@@ -15,6 +15,10 @@ enum WorkerInspection {
     let sha256: String
     let cdhash: String
 
+    var archiveName: String {
+      "orange-personal-macos-arm64-\(archive_sha256.prefix(16)).tar.gz"
+    }
+
     var valid: Bool {
       func hex(_ s: String, _ count: Int) -> Bool {
         s.utf8.count == count && s.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
@@ -76,11 +80,19 @@ enum WorkerInspection {
   }
 
   static func inspect(_ url: URL, pin: Pin, pid: pid_t?) -> [String: String] {
+    verify(url, pin: pin, pid: pid, archive: false)
+  }
+
+  static func inspectArchive(_ url: URL, pin: Pin) -> [String: String] {
+    verify(url, pin: pin, pid: nil, archive: true)
+  }
+
+  private static func verify(_ url: URL, pin: Pin, pid: pid_t?, archive: Bool) -> [String: String] {
     #if !arch(arm64)
     return ["state": "unsupported"]
     #else
     guard pin.valid else { return ["state": "invalidPin"] }
-    guard url.isFileURL, url.lastPathComponent == "orange-worker",
+    guard url.isFileURL, url.lastPathComponent == (archive ? pin.archiveName : "orange-worker"),
           url.path.hasPrefix("/"), !url.path.utf8.contains(0) else { return ["state": "wrongFile"] }
     let path = url.path
     var initial = stat()
@@ -88,8 +100,12 @@ enum WorkerInspection {
     guard initial.st_mode & S_IFMT == S_IFREG, initial.st_nlink == 1,
           initial.st_uid == geteuid() || initial.st_uid == 0,
           initial.st_mode & 0o7022 == 0 else { return ["state": "unsafe"] }
-    guard initial.st_mode & 0o100 != 0 else { return ["state": "notExecutable"] }
-    guard initial.st_size == pin.bytes else { return ["state": "mismatch"] }
+    if archive {
+      guard (1...268435456).contains(initial.st_size) else { return ["state": "mismatch"] }
+    } else {
+      guard initial.st_mode & 0o100 != 0 else { return ["state": "notExecutable"] }
+      guard initial.st_size == pin.bytes else { return ["state": "mismatch"] }
+    }
 
     let fd = openFile(path)
     guard fd >= 0 else { return ["state": "unavailable"] }
@@ -97,7 +113,7 @@ enum WorkerInspection {
     var opened = stat()
     guard fstat(fd, &opened) == 0, sameFile(initial, opened) else { return ["state": "changed"] }
     var hash = SHA256()
-    var remaining = pin.bytes
+    var remaining = Int(initial.st_size)
     var buffer = [UInt8](repeating: 0, count: 65536)
     while remaining > 0 {
       let count = buffer.withUnsafeMutableBytes {
@@ -109,7 +125,7 @@ enum WorkerInspection {
       remaining -= count
     }
     let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
-    guard digest == pin.sha256 else { return ["state": "mismatch"] }
+    guard digest == (archive ? pin.archive_sha256 : pin.sha256) else { return ["state": "mismatch"] }
     let observation = pid.map { matches($0, pin, opened) ? "matched" : "unknown" } ?? "notRequested"
 
     var final = stat()
@@ -118,6 +134,9 @@ enum WorkerInspection {
     defer { Darwin.close(again) }
     guard fstat(fd, &final) == 0, sameFile(opened, final),
           fstat(again, &final) == 0, sameFile(opened, final) else { return ["state": "changed"] }
+    if archive {
+      return ["state": "archiveVerified", "revision": String(pin.revision.prefix(12)), "digest": digest]
+    }
     return ["state": "verified", "revision": String(pin.revision.prefix(12)), "process": observation]
     #endif
   }

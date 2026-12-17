@@ -24,6 +24,7 @@ void main() {
   const channel = MethodChannel('orange_agent/platform');
   final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
   final button = find.byKey(const ValueKey('inspect-local-worker'));
+  final archive = find.byKey(const ValueKey('inspect-personal-archive'));
   final field = find.byKey(const ValueKey('local-worker-pid'));
   final passed = find.textContaining('所选文件与 Worker 开发版');
   const valid = {
@@ -33,12 +34,18 @@ void main() {
   };
   late Future<Object?> Function(String value) respond;
   final sent = <String>[];
+  final packages = <Object?>[];
   setUp(() {
     sent.clear();
+    packages.clear();
     respond = (_) async => valid;
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'inspectPersonalArchive') {
+        packages.add(call.arguments);
+        return respond(call.arguments as String);
+      }
       expect(call.method, 'inspectLocalWorker');
       sent.add(call.arguments as String);
       return respond(sent.last);
@@ -70,6 +77,65 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('archive never sends a PID or grants executable approval', (
+    tester,
+  ) async {
+    await load(tester);
+    await tap(tester, find.text('同时核验进程'));
+    await tester.enterText(field, '234');
+    final reply = {
+      'state': 'archiveVerified',
+      'revision': '123abc123abc',
+      'digest': 'a' * 64,
+    };
+    respond = (_) async => reply;
+    await tap(tester, archive);
+    expect(packages, ['']);
+    expect(sent, isEmpty);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(find.textContaining('服务包与桌面版本匹配'), findsOneWidget);
+    expect(passed, findsNothing);
+    await tap(tester, find.text('取消进程核验'));
+    await tap(tester, button);
+    expect(passed, findsNothing);
+    expect(find.textContaining('服务包与桌面版本匹配'), findsNothing);
+  }, variant: mac);
+
+  testWidgets(
+    'archive refuses worker reports, bad metadata and stale completions',
+    (tester) async {
+      await load(tester);
+      final reply = {
+        'state': 'archiveVerified',
+        'revision': '123abc123abc',
+        'digest': 'a' * 64,
+      };
+      for (final bad in [
+        valid,
+        {'state': 'mismatch'},
+        {...reply, 'digest': 'a' * 63},
+        {...reply, 'revision': 'unexpected'},
+        {...reply, 'path': 'private-name'},
+      ]) {
+        respond = (_) async => bad;
+        await tap(tester, archive);
+        expect(find.textContaining('服务包与桌面版本匹配'), findsNothing);
+        expect(find.textContaining('private-name'), findsNothing);
+      }
+      final late = Completer<Object?>();
+      respond = (_) => late.future;
+      await tap(tester, archive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      late.complete(reply);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('服务包与桌面版本匹配'), findsNothing);
+      expect(sent, isEmpty);
+    },
+    variant: mac,
+  );
 
   testWidgets(
     'works offline without user authority, resets on host replacement and collapse',

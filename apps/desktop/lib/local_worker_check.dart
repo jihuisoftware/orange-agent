@@ -86,10 +86,38 @@ class _LocalWorkerCheckState extends State<LocalWorkerCheck>
     return '所选文件与 Worker 开发版 $revision 一致。$info\n仅反映核验时的情况，设备登记与接单状态请另行查询。';
   }
 
-  Future<void> _inspect() async {
+  String _archiveResult(Object? response) {
+    if (response == null) return '已取消选择，未核验服务包。';
+    if (response is! Map) return _unknown;
+    if (response.length == 1) {
+      return switch (response['state']) {
+        'wrongFile' => '请选择文件窗口中指定的个人服务包，保留原文件名。',
+        'mismatch' => '服务包摘要不匹配，请勿解压或运行。',
+        'unsafe' => '请直接选择本人持有、权限安全的服务包原文件。',
+        'invalidPin' ||
+        'unavailable' ||
+        'changed' ||
+        'unsupported' => _errors[response['state']]!,
+        _ => _unknown,
+      };
+    }
+    final revision = response['revision'], digest = response['digest'];
+    if (response.length != 3 ||
+        response['state'] != 'archiveVerified' ||
+        revision is! String ||
+        !RegExp(r'^[a-f0-9]{12}$').hasMatch(revision) ||
+        digest is! String ||
+        !RegExp(r'^[a-f0-9]{64}$').hasMatch(digest)) {
+      return _unknown;
+    }
+    return '服务包与桌面版本匹配（$revision）。\nSHA-256  $digest\n未解压或启动程序。解压后请另行核验 Worker。';
+  }
+
+  Future<void> _inspect({bool archive = false}) async {
     if (_busy) return;
-    final input = _includeProcess ? _pid.text : '';
-    if (_includeProcess &&
+    final process = _includeProcess && !archive;
+    final input = process ? _pid.text : '';
+    if (process &&
         (!RegExp(r'^[1-9][0-9]{0,9}$').hasMatch(input) ||
             int.parse(input) < 2 ||
             int.parse(input) > 2147483647)) {
@@ -106,10 +134,12 @@ class _LocalWorkerCheckState extends State<LocalWorkerCheck>
     String result;
     try {
       final reply = await _channel.invokeMethod<Object?>(
-        'inspectLocalWorker',
+        archive ? 'inspectPersonalArchive' : 'inspectLocalWorker',
         input,
       );
-      result = _describe(reply, input.isNotEmpty);
+      result = archive
+          ? _archiveResult(reply)
+          : _describe(reply, input.isNotEmpty);
     } on MissingPluginException {
       result = _errors['unsupported']!;
     } on PlatformException catch (error) {
@@ -136,11 +166,19 @@ class _LocalWorkerCheckState extends State<LocalWorkerCheck>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('本机 Worker', style: Theme.of(context).textTheme.titleMedium),
-        const Text('选择个人服务包中的 bin/orange-worker，离线核对程序文件。不会启动程序、读取配置或接单。'),
+        const Text(
+          '下载后可先离线核验个人服务包。解压后选择 bin/orange-worker 核对程序。不会读取配置、启动程序或接单。',
+        ),
         Wrap(
           spacing: 12,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            OutlinedButton.icon(
+              key: const ValueKey('inspect-personal-archive'),
+              onPressed: _busy ? null : () => _inspect(archive: true),
+              icon: const Icon(Icons.inventory_2_outlined),
+              label: const Text('核验服务包'),
+            ),
             OutlinedButton.icon(
               key: const ValueKey('inspect-local-worker'),
               onPressed: _busy ? null : _inspect,

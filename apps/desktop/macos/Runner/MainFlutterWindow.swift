@@ -160,13 +160,14 @@ class MainFlutterWindow: NSWindow {
         }
         return
       }
-      if call.method == "inspectLocalWorker" {
+      if call.method == "inspectLocalWorker" || call.method == "inspectPersonalArchive" {
+        let archive = call.method == "inspectPersonalArchive"
         guard !self.pickerActive, self.attachedSheet == nil else {
           result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))
           return
         }
         guard let input = call.arguments as? String,
-              input.isEmpty || WorkerInspection.parsePID(input) != nil else {
+              input.isEmpty || (!archive && WorkerInspection.parsePID(input) != nil) else {
           result(FlutterError(code: "INVALID_WORKER_PID", message: nil, details: nil))
           return
         }
@@ -181,8 +182,10 @@ class MainFlutterWindow: NSWindow {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
-        panel.prompt = "核验程序"
-        panel.message = "请选择个人服务包中的 bin/orange-worker。仅检查文件，不读取配置或启动进程。"
+        panel.prompt = archive ? "核验服务包" : "核验程序"
+        panel.message = archive
+          ? "请选择 \(pin.archiveName)。只核对文件名和完整摘要，不解压或执行。"
+          : "请选择个人服务包中的 bin/orange-worker。仅检查文件，不读取配置或启动进程。"
         self.pickerActive = true
         panel.beginSheetModal(for: self) { response in
           guard response == .OK, let url = panel.url else {
@@ -192,7 +195,8 @@ class MainFlutterWindow: NSWindow {
           }
           DispatchQueue.global(qos: .userInitiated).async {
             let scoped = url.startAccessingSecurityScopedResource()
-            let report = WorkerInspection.inspect(url, pin: pin, pid: pid)
+            let report = archive ? WorkerInspection.inspectArchive(url, pin: pin)
+              : WorkerInspection.inspect(url, pin: pin, pid: pid)
             if scoped { url.stopAccessingSecurityScopedResource() }
             DispatchQueue.main.async {
               self.pickerActive = false

@@ -106,6 +106,26 @@ def main():
             return json.loads(subprocess.check_output([inspector, marker, path, str(pid)], timeout=10))
 
         assert inspect(worker) == expected
+        archive=work/('orange-personal-macos-arm64-'+pin['archive_sha256'][:16]+'.tar.gz')
+        shutil.copyfile(opts.archive,archive)
+        archive.chmod(0o600)
+        assert inspect(archive,'--archive')==dict(state='archiveVerified',digest=pin['archive_sha256'],
+                                                  revision=pin['revision'][:12])
+        assert inspect(worker,'--archive')==dict(state='wrongFile')
+        assert inspect(archive)==dict(state='wrongFile')
+        with archive.open('r+b') as f:
+            f.seek(-8,2)
+            n=f.read(1)[0]
+            f.seek(-8,2)
+            f.write(bytes([n^1]))
+        assert inspect(archive,'--archive')==dict(state='mismatch')
+        archive.unlink()
+        archive.symlink_to(opts.archive.resolve())
+        assert inspect(archive,'--archive')==dict(state='unsafe')
+        archive.unlink()
+        archive.touch()
+        assert inspect(archive,'--archive')==dict(state='mismatch')
+        print('PASS service archive pin, wrong file, same-size tamper, symlink and empty file rejection',flush=True)
         fake = work / "bad.json"
         fake.write_text(json.dumps(dict(pin, cdhash="0" * 39)))
         assert inspect(worker, marker=fake) == {"state": "invalidPin"}
