@@ -16,9 +16,39 @@ class _Repository implements RustLibApi {
   final unexpected = <Symbol>[];
   Completer<void>? fetching;
   Completer<void>? preparing;
+  Completer<String>? localTask;
+  final localPreparations = <String>[];
+  final cancellations = <(String, String)>[];
   String? error;
   bool wrong = false;
   bool wrongProvider = false, wrongReview = false;
+  @override
+  Future<ModelConnectionView> crateApiHostCurrentModelConnection({
+    required String handle,
+  }) async {
+    expect(handle, 'owner');
+    return const ModelConnectionView(
+      modelId: 'local',
+      displayName: 'local',
+      contextTokens: 2048,
+      verification: 'verified',
+    );
+  }
+
+  @override
+  Future<String> crateApiChatPrepareLocalChat({required String handle}) {
+    localPreparations.add(handle);
+    return localTask!.future;
+  }
+
+  @override
+  Future<void> crateApiChatCancelLocalChat({
+    required String handle,
+    required String requestId,
+  }) async {
+    cancellations.add((handle, requestId));
+  }
+
   @override
   Future<RepositoryReadReview> crateApiRepositoryReviewRepositoryRead({
     required String handle,
@@ -200,13 +230,7 @@ void main() {
       },
     );
   }
-  testWidgets('same provider on a different host cannot inherit a result', (
-    t,
-  ) async {
-    final api = await boot(t, site: RepositorySite.gitlab);
-    await tap(t, key('review'));
-    await tap(t, key('confirm'));
-    expect(find.text('untrusted text'), findsOneWidget);
+  Future<void> replaceHost(WidgetTester t) async {
     await t.pumpWidget(
       const MaterialApp(
         home: Scaffold(
@@ -218,6 +242,55 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+  }
+
+  testWidgets('late review is discarded on its original host', (t) async {
+    final api = await boot(t, site: RepositorySite.gitlab);
+    api.preparing = Completer<void>();
+    await tap(t, key('review'));
+    expect(api.previews, hasLength(1));
+    await replaceHost(t);
+    await t.enterText(key('repos'), 'other/project');
+    final old = api.preparing!;
+    api.preparing = null;
+    await tap(t, key('review'));
+    old.complete();
+    await t.pumpAndSettle();
+    expect(api.discardedHosts, ['owner']);
+    expect(api.discarded, ['id-0']);
+    await tap(t, key('confirm'));
+    expect(api.reads, ['id-1']);
+    await tap(t, key('discard'));
+    expect(api.discardedHosts, ['owner', 'replacement']);
+  });
+
+  testWidgets('late summary preparation cancels only on its original host', (
+    t,
+  ) async {
+    final api = await boot(t, site: RepositorySite.gitlab);
+    api.localTask = Completer<String>();
+    await tap(t, key('review'));
+    await tap(t, key('confirm'));
+    await tap(t, key('show-excerpt'));
+    await tap(t, key('summarize'));
+    expect(api.localPreparations, ['owner']);
+    await replaceHost(t);
+    api.localTask!.complete('old-request');
+    await t.pumpAndSettle();
+    expect(api.discardedHosts, ['owner']);
+    expect(api.cancellations, [('owner', 'old-request')]);
+    expect(find.textContaining('untrusted text'), findsNothing);
+    expect(key('summary'), findsNothing);
+  });
+
+  testWidgets('same provider on a different host cannot inherit a result', (
+    t,
+  ) async {
+    final api = await boot(t, site: RepositorySite.gitlab);
+    await tap(t, key('review'));
+    await tap(t, key('confirm'));
+    expect(find.text('untrusted text'), findsOneWidget);
+    await replaceHost(t);
     expect(api.discardedHosts, ['owner']);
     expect(find.textContaining('untrusted text'), findsNothing);
     expect(key('show-excerpt'), findsNothing);

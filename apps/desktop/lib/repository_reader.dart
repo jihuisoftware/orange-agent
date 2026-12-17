@@ -106,14 +106,19 @@ class _RepositoryReaderState extends State<RepositoryReader>
     gateway = widget.gateway;
   }
 
-  Future<void> release(String id, String? chat) async {
+  Future<void> release(
+    ChatGateway owner,
+    int n,
+    String id,
+    String? chat,
+  ) async {
     try {
       await Future.wait([
-        discardRepositoryRead(handle: handle, id: id),
-        if (chat != null) gateway.cancelLocal(chat),
+        discardRepositoryRead(handle: owner.handle, id: id),
+        if (chat != null) owner.cancelLocal(chat),
       ]);
     } catch (_) {
-      if (mounted && preview == null) {
+      if (live(n) && handle == owner.handle && preview == null) {
         setState(() => notice = '已收起内容，未能确认后台任务是否结束。');
       }
     }
@@ -123,7 +128,7 @@ class _RepositoryReaderState extends State<RepositoryReader>
     generation++;
     expiry?.cancel();
     final id = preview?.id;
-    if (id != null) unawaited(release(id, request));
+    if (id != null) unawaited(release(gateway, generation, id, request));
     credential.clear();
     preview = null;
     result = null;
@@ -181,6 +186,8 @@ class _RepositoryReaderState extends State<RepositoryReader>
 
   Future<void> review() async {
     if (busy != null || preview != null) return;
+    // A host switch invalidates the UI, but the old host still owns the permit.
+    final owner = gateway;
     final n = ++generation;
     setState(() {
       busy = '正在本机核对读取范围…';
@@ -195,7 +202,7 @@ class _RepositoryReaderState extends State<RepositoryReader>
       final object = action.startsWith('read_') ? target.text.trim() : '';
       final ref = file ? revision.text.trim() : '';
       final checked = await reviewRepositoryRead(
-        handle: handle,
+        handle: owner.handle,
         provider: site.name,
         repositories: scope,
         action: action,
@@ -205,7 +212,7 @@ class _RepositoryReaderState extends State<RepositoryReader>
         authenticated: authenticated,
       );
       if (!live(n)) {
-        await release(checked.id, null);
+        await release(owner, n, checked.id, null);
         return;
       }
       if (checked.provider != site.name ||
@@ -215,7 +222,7 @@ class _RepositoryReaderState extends State<RepositoryReader>
           checked.page != page ||
           checked.authenticated != authenticated ||
           !listEquals(checked.repositories, scope)) {
-        await release(checked.id, null);
+        await release(owner, n, checked.id, null);
         throw const FormatException();
       }
       setState(() => preview = checked);
@@ -266,30 +273,31 @@ class _RepositoryReaderState extends State<RepositoryReader>
       }
     } finally {
       if (live(n)) setState(() => busy = null);
-      if (mounted) start();
+      if (live(n)) start();
     }
   }
 
   Future<void> summarize() async {
     final data = result;
     if (data == null || busy != null || !showExcerpt || attempted) return;
+    final owner = gateway;
     final n = generation;
     setState(() {
       busy = '正在用本机模型整理选段…';
       notice = null;
     });
     try {
-      final model = await gateway.localModel();
+      final model = await owner.localModel();
       if (!live(n)) return;
-      final task = await gateway.prepareLocal();
+      final task = await owner.prepareLocal();
       if (!live(n)) {
-        await gateway.cancelLocal(task);
+        await owner.cancelLocal(task);
         return;
       }
       request = task;
       attempted = true;
       final answer = await summarizeRepositoryRead(
-        handle: handle,
+        handle: owner.handle,
         id: data.id,
         excerpt: data.excerpt,
         requestId: task,
