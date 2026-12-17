@@ -31,6 +31,7 @@
 		A93B772011CC3D011A500A22 /* DesktopExitMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A21 /* DesktopExitMenu.swift */; };
 		A93B772011CC3D011A500A32 /* PersonalLoginURL.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */; };
 		70D00AF45169E1AFB7936A02 /* PersonalAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70D00AF45169E1AFB7936A01 /* PersonalAttachment.swift */; };
+		70D00AF45169E1AFB7936B02 /* LocalImageText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70D00AF45169E1AFB7936B01 /* LocalImageText.swift */; };
 		A93B772011CC3D011A500A42 /* WorkerInspection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A41 /* WorkerInspection.swift */; };
 		A93B772011CC3D011A500A52 /* DesktopUpdate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A93B772011CC3D011A500A51 /* DesktopUpdate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
@@ -81,6 +82,7 @@
 		A93B772011CC3D011A500A21 /* DesktopExitMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopExitMenu.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalLoginURL.swift; sourceTree = "<group>"; };
 		70D00AF45169E1AFB7936A01 /* PersonalAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalAttachment.swift; sourceTree = "<group>"; };
+		70D00AF45169E1AFB7936B01 /* LocalImageText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalImageText.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500A41 /* WorkerInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkerInspection.swift; sourceTree = "<group>"; };
 		A93B772011CC3D011A500A51 /* DesktopUpdate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesktopUpdate.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
@@ -184,6 +186,7 @@
 				A93B772011CC3D011A500A21 /* DesktopExitMenu.swift */,
 				A93B772011CC3D011A500A31 /* PersonalLoginURL.swift */,
 				70D00AF45169E1AFB7936A01 /* PersonalAttachment.swift */,
+				70D00AF45169E1AFB7936B01 /* LocalImageText.swift */,
 				A93B772011CC3D011A500A41 /* WorkerInspection.swift */,
 				A93B772011CC3D011A500A51 /* DesktopUpdate.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -401,6 +404,7 @@
 				A93B772011CC3D011A500A22 /* DesktopExitMenu.swift in Sources */,
 				A93B772011CC3D011A500A32 /* PersonalLoginURL.swift in Sources */,
 				70D00AF45169E1AFB7936A02 /* PersonalAttachment.swift in Sources */,
+				70D00AF45169E1AFB7936B02 /* LocalImageText.swift in Sources */,
 				A93B772011CC3D011A500A42 /* WorkerInspection.swift in Sources */,
 				A93B772011CC3D011A500A52 /* DesktopUpdate.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,

@@ -15,6 +15,63 @@ import 'package:orange_desktop/src/rust/api/resources.dart';
 import 'owned_model_fixture.dart';
 import 'reopen_host.dart';
 
+Future<void> readExcerpt(WidgetTester t, String handle, Uint8List bytes) async {
+  const platform = MethodChannel('orange_agent/platform');
+  final messenger = t.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(platform, (call) async {
+    if (call.method != 'selectVisionSnapshot') {
+      throw StateError('unexpected file access');
+    }
+    return {'extension': 'png', 'content': bytes};
+  });
+  Finder key(String name) => find.byKey(ValueKey('vision-$name'));
+  Future<void> waitFor(String name) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 100));
+    while (key(name).evaluate().isEmpty) {
+      if (key('note').evaluate().isNotEmpty) {
+        fail(t.widget<Text>(key('note')).data ?? 'OCR failed');
+      }
+      if (DateTime.now().isAfter(deadline)) fail('missing text step $name');
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await t.ensureVisible(key(name));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> tap(String name) async {
+    await waitFor(name);
+    await t.tap(key(name));
+    await t.pump();
+  }
+
+  try {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VisionDialog(handle: handle)),
+      ),
+    );
+    await waitFor('import-model');
+    await tap('text-mode');
+    await tap('pick');
+    await waitFor('extract');
+    expect(key('extracted'), findsNothing);
+    expect(key('question'), findsNothing);
+    await tap('extract');
+    await waitFor('extracted');
+    final contents = t.widget<SelectableText>(key('extracted')).data!;
+    expect(
+      contents.toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+      contains('a powdery surface is closely explored'),
+    );
+    await tap('clear');
+    expect(key('extracted'), findsNothing);
+    expect(key('extract'), findsNothing);
+  } finally {
+    messenger.setMockMethodCallHandler(platform, null);
+    await t.pumpWidget(const SizedBox());
+  }
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async => RustLib.init());
@@ -44,6 +101,16 @@ void main() {
           '$dir/Frameworks/App.framework/Resources/flutter_assets/assets/vision';
       final assets = await visionAssets(handle: h);
       expect(assets.map((v) => v.state), ['absent', 'absent']);
+      // Only the file dialog is substituted. The channel to macOS Vision is live.
+      await readExcerpt(t, h, File('$path/excerpt.png').readAsBytesSync());
+      expect((await visionAssets(handle: h)).map((v) => v.state), [
+        'absent',
+        'absent',
+      ]);
+      expect(ipc.listSync().where((e) => e.path.endsWith('.sock')), isEmpty);
+      debugPrint(
+        'OCR_UI picker=fixture native=true excerptExact=true assets=0 cleared=true',
+      );
       for (final a in assets) {
         final op = 'fixture-${a.kind}';
         try {
@@ -309,6 +376,8 @@ void main() {
           'men walk on moon',
           'What is the name of this newspaper',
           'title printed in large letters',
+          'a powdery surface',
+          'is closely explored',
         ]) {
           expect(raw.toLowerCase().contains(marker.toLowerCase()), isFalse);
         }

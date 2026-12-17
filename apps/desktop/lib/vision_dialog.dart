@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'model_controller.dart' show describeModelError;
+import 'local_image_text.dart';
 import 'personal_media_panel.dart' show mediaPreview;
 import 'src/rust/api/host.dart' as host;
 import 'src/rust/api/personal_media.dart';
@@ -63,6 +64,9 @@ class _VisionDialogState extends State<VisionDialog>
   AttachmentPreview? info;
   VisionPreview? review;
   VisionReply? answer;
+  bool textMode = false;
+  ImageTextRequest? reading;
+  ImageText? extracted;
   String? notice, operation, busy;
   bool importing = false;
   Timer? expiry;
@@ -99,6 +103,9 @@ class _VisionDialogState extends State<VisionDialog>
   void clear() {
     epoch++;
     expiry?.cancel();
+    if (reading case final request?) unawaited(request.cancel());
+    reading = null;
+    extracted = null;
     if (review case final r?) unawaited(revoke(r.ticket));
     if (operation case final op?) {
       unawaited(
@@ -130,9 +137,9 @@ class _VisionDialogState extends State<VisionDialog>
     if (state != AppLifecycleState.resumed) {
       setState(() {
         clear();
-        notice = '已清空临时图片和问答。';
+        notice = '已清空临时图片和结果。';
       });
-    } else if (assets == null || !ready) {
+    } else if (!textMode && !ready) {
       unawaited(reload());
     }
   }
@@ -264,6 +271,33 @@ class _VisionDialogState extends State<VisionDialog>
     });
   }
 
+  Future<void> extract() => perform('正在本机提取图片文字…', (n) async {
+    final request = ImageTextRequest();
+    final snapshot = image!;
+    final digest = info!.sha256;
+    reading = request;
+    try {
+      final result = await request.read(snapshot, digest);
+      if (!live(n) ||
+          !identical(image, snapshot) ||
+          digest != info?.sha256 ||
+          !textMode) {
+        return;
+      }
+      setState(() => extracted = result);
+      expiry = Timer(const Duration(minutes: 5), () {
+        if (live(n)) {
+          setState(() {
+            clear();
+            notice = '已清空临时图片和文字。';
+          });
+        }
+      });
+    } finally {
+      if (reading == request) reading = null;
+    }
+  });
+
   Future<void> prepare() => perform('正在核对本次输入…', (n) async {
     final current = await reviewVision(
       handle: handle,
@@ -383,13 +417,15 @@ class _VisionDialogState extends State<VisionDialog>
   Widget build(BuildContext context) {
     final length = utf8.encode(prompt.text).length;
     final reply = answer;
+    final text = extracted;
+    final mac = Theme.of(context).platform == TargetPlatform.macOS;
     return AlertDialog(
       scrollable: true,
-      title: const Row(
+      title: Row(
         children: [
-          Icon(Icons.image_outlined),
-          SizedBox(width: 10),
-          Expanded(child: Text('本机图片问答')),
+          const Icon(Icons.image_outlined),
+          const SizedBox(width: 10),
+          Expanded(child: Text(textMode ? '本机文字提取' : '本机图片问答')),
         ],
       ),
       content: SizedBox(
@@ -398,21 +434,52 @@ class _VisionDialogState extends State<VisionDialog>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              'SmolVLM 0.5B · 仅本次 · 不写入会话',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
+            if (mac &&
+                review == null &&
+                reply == null &&
+                text == null &&
+                (ready || image == null)) ...[
+              SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(value: false, label: Text('图片问答')),
+                  ButtonSegment(
+                    value: true,
+                    label: Text('提取文字', key: ValueKey('vision-text-mode')),
+                  ),
+                ],
+                selected: {textMode},
+                onSelectionChanged: busy != null
+                    ? null
+                    : (selection) {
+                        setState(() {
+                          textMode = selection.single;
+                          notice = null;
+                        });
+                        if (!textMode && assets == null) unawaited(reload());
+                      },
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (textMode)
+              const Text('使用 macOS 本机文字识别，无需下载视觉模型。仅处理本次快照，不发送问题、不写入会话。')
+            else
+              Text(
+                'SmolVLM 0.5B · 仅本次 · 不写入会话',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
             const SizedBox(height: 8),
-            if (!ready) ...[
+            if (!textMode && !ready) ...[
               const Text('首次使用需准备两个文件，合计约 520 MiB。可分别下载或从本机导入。'),
               for (final a in assets ?? <VisionAsset>[]) assetCard(a),
               if (busy == null)
                 TextButton(onPressed: reload, child: const Text('重新检查')),
             ] else ...[
               if (image == null) ...[
-                const Text(
-                  '请先停止正在运行的文字模型。图片只交给本机视觉模型，不引用历史或工具。建议用英文提问，小字和细节可能识别有误。',
-                ),
+                if (!textMode)
+                  const Text(
+                    '请先停止正在运行的文字模型。图片只交给本机视觉模型，不引用历史或工具。建议用英文提问，小字和细节可能识别有误。',
+                  ),
                 const SizedBox(height: 14),
                 OutlinedButton.icon(
                   key: const ValueKey('vision-pick'),
@@ -433,10 +500,36 @@ class _VisionDialogState extends State<VisionDialog>
                       key: const ValueKey('vision-clear'),
                       onPressed: () => setState(clear),
                       icon: const Icon(Icons.delete_outline),
-                      label: const Text('移除图片和问答'),
+                      label: Text(textMode ? '移除图片和文字' : '移除图片和问答'),
                     ),
                   ),
-                if (review == null && reply == null) ...[
+                if (textMode) ...[
+                  if (text == null) ...[
+                    const Text('请核对上方快照。适合清晰的中英文印刷文字，手写字或多栏排版可能识别有误。'),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      key: const ValueKey('vision-extract'),
+                      onPressed: busy == null ? extract : null,
+                      icon: const Icon(Icons.text_snippet_outlined),
+                      label: const Text('仅批准本次提取'),
+                    ),
+                  ] else ...[
+                    Text(
+                      text.count == 0
+                          ? '未识别到文字，请尝试更清晰的图片。'
+                          : '识别到 ${text.count} 行，请对照原图核对。',
+                    ),
+                    if (text.uncertain > 0)
+                      Text('其中 ${text.uncertain} 行置信度较低。'),
+                    const Text('五分钟后清空。手动复制的内容会留在剪贴板。'),
+                    const SizedBox(height: 10),
+                    if (text.text.isNotEmpty)
+                      SelectableText(
+                        text.text,
+                        key: const ValueKey('vision-extracted'),
+                      ),
+                  ],
+                ] else if (review == null && reply == null) ...[
                   TextField(
                     key: const ValueKey('vision-question'),
                     controller: prompt,

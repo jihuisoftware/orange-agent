@@ -1283,7 +1283,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                 if (!c.sending)
                   IconButton(
                     key: const ValueKey('studio-vision'),
-                    tooltip: '本机图片问答',
+                    tooltip: '本机图片问答与文字提取',
                     icon: const Icon(Icons.image_outlined, size: 19),
                     onPressed: c.busy
                         ? null

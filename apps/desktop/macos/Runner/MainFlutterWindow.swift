@@ -6,6 +6,9 @@ import UniformTypeIdentifiers
 class MainFlutterWindow: NSWindow {
   private var platformChannel: FlutterMethodChannel?
   private var modelActivityChannel: FlutterMethodChannel?
+  private var imageTextChannel: FlutterMethodChannel?
+  private var imageTextJob: LocalImageText?
+  private var imageTextCancelled = false
   private var selections: [String: (URL, Bool, String)] = [:]
   private let attachments = PersonalAttachmentPicker()
   private var pickerActive = false
@@ -29,6 +32,59 @@ class MainFlutterWindow: NSWindow {
     FileHandle.standardOutput.write(data)
     dlclose(library)
     exit(0)
+  }
+
+  private func readText(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let args = call.arguments as? [String: Any], let id = args["id"] as? String,
+          UUID(uuidString: id) != nil else {
+      result(FlutterError(code: "OCR_IMAGE", message: nil, details: nil))
+      return
+    }
+    if call.method == "cancel" {
+      let matches = imageTextJob?.id == id
+      if matches {
+        imageTextCancelled = true
+        imageTextJob?.cancel()
+      }
+      result(matches)
+      return
+    }
+    guard call.method == "recognize" else { result(FlutterMethodNotImplemented); return }
+    guard imageTextJob == nil else {
+      result(FlutterError(code: "OCR_BUSY", message: nil, details: nil))
+      return
+    }
+    guard args.count == 3, let hash = args["sha256"] as? String, hash.utf8.count == 64,
+          let content = args["content"] as? FlutterStandardTypedData,
+          content.type == .uInt8, content.data.count <= 655360 else {
+      result(FlutterError(code: "OCR_IMAGE", message: nil, details: nil))
+      return
+    }
+    let job = LocalImageText(id: id)
+    imageTextJob = job
+    imageTextCancelled = false
+    let data = content.data
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let reply = Result { try job.recognize(data, expected: hash) }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.imageTextJob === job else {
+          result(FlutterError(code: "OCR_CANCELLED", message: nil, details: nil))
+          return
+        }
+        self.imageTextJob = nil
+        if self.imageTextCancelled {
+          result(FlutterError(code: "OCR_CANCELLED", message: nil, details: nil))
+          return
+        }
+        switch reply {
+        case .success(let text):
+          result(["id": id, "sha256": hash, "lines": text.lines, "uncertain": text.uncertain])
+        case .failure(let error):
+          let cause = (error as? LocalImageText.Failure) ?? .unavailable
+          result(FlutterError(code: cause.rawValue, message: nil, details: nil))
+        }
+      }
+    }
   }
 
   override func awakeFromNib() {
@@ -56,6 +112,16 @@ class MainFlutterWindow: NSWindow {
     }
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+
+    imageTextChannel = FlutterMethodChannel(
+      name: "orange_agent/image_text", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    imageTextChannel?.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(FlutterError(code: "OCR_CANCELLED", message: nil, details: nil))
+        return
+      }
+      self.readText(call, result: result)
+    }
 
     modelActivityChannel = FlutterMethodChannel(name: "orange_agent/model_activity", binaryMessenger: flutterViewController.engine.binaryMessenger)
     modelActivityChannel?.setMethodCallHandler { [weak self] call, result in
@@ -433,6 +499,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   deinit {
+    imageTextJob?.cancel()
     for activity in modelActivities.values { ProcessInfo.processInfo.endActivity(activity) }
     for (_, (url, scoped, _)) in selections where scoped { url.stopAccessingSecurityScopedResource() }
   }
