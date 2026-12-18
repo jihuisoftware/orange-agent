@@ -71,6 +71,12 @@ pub struct ModelCacheView {
     pub import_staging_bytes: Option<String>,
     pub read_lease_observed: Option<bool>,
 }
+pub async fn inspect_local_model_file(
+    handle: String,
+    file: String,
+) -> Result<ModelCacheView, BridgeError> {
+    crate::host::inspect_local_model_file(handle, Some(file)).await
+}
 pub async fn inspect_model_cache(handle: String) -> Result<ModelCacheView, BridgeError> {
     crate::host::inspect_model_cache(handle).await
 }

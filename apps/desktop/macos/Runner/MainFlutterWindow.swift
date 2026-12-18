@@ -367,6 +367,38 @@ class MainFlutterWindow: NSWindow {
         }
         return
       }
+      if call.method == "inspectProjectTools" {
+        guard !self.pickerActive, self.attachedSheet == nil else {
+          result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))
+          return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = false
+        panel.prompt = "核对工具包"
+        panel.message = "选择应用映像中复制出的 Orange-Project 文件夹。只校验启动器、工具、离线依赖与默认代码模型，不执行程序，不保存目录权限。"
+        self.pickerActive = true
+        panel.beginSheetModal(for: self) { response in
+          guard response == .OK, let url = panel.url else {
+            self.pickerActive = false
+            result(nil)
+            return
+          }
+          DispatchQueue.global(qos: .userInitiated).async {
+            let scoped = url.startAccessingSecurityScopedResource()
+            let report = ProjectToolInspection.inspect(url)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            DispatchQueue.main.async {
+              self.pickerActive = false
+              result(report)
+            }
+          }
+        }
+        return
+      }
       if call.method == "modelServiceEnvironment" {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         result([

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'model_controller.dart';
+import 'local_setup.dart';
 import 'weight_cache_dialog.dart';
 
 class ModelPanel extends StatelessWidget {
@@ -177,6 +178,14 @@ class ModelPanel extends StatelessWidget {
                       child: const Text('核对模型状态'),
                     ),
                 ],
+              ),
+              LocalSetup(
+                handle: controller.handle,
+                enabled:
+                    view != null &&
+                    !controller.busy &&
+                    !controller.inspectingCache,
+                selected: view?.modelName,
               ),
               if (view != null)
                 Wrap(

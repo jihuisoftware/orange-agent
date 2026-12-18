@@ -195,9 +195,23 @@ pub(crate) async fn inspect_model_service(handle: String) -> Result<ModelService
     crate::actor::model_service(&handle)?.view()
 }
 pub(crate) async fn inspect_model_cache(handle: String) -> Result<ModelCacheView, BridgeError> {
+    inspect_local_model_file(handle, None).await
+}
+
+/// Read only one of the two bundle-pinned weights. Never select or install it.
+pub(crate) async fn inspect_local_model_file(
+    handle: String,
+    file: Option<String>,
+) -> Result<ModelCacheView, BridgeError> {
     let client = crate::actor::model_service(&handle)?;
-    let settings = client.selected()?;
-    let state = ModelCache::observe(&settings.cache, &settings.bundle.spec()?)
+    let settings = client.settings();
+    let current = client.selected()?.bundle;
+    let selected = current.model_sha.clone();
+    let bundle = match file {
+        Some(file) => settings.bundle.for_file(&file)?,
+        None => current,
+    };
+    let state = ModelCache::observe(&settings.cache, &bundle.spec()?)
         .await
         .map_err(cache_error)?;
     // Hashing may have outlived the initiating host handle.
@@ -205,7 +219,7 @@ pub(crate) async fn inspect_model_cache(handle: String) -> Result<ModelCacheView
         .selected()?
         .bundle
         .model_sha
-        != settings.bundle.model_sha
+        != selected
     {
         return Err(failure("MODEL_SERVICE_CHANGED"));
     }

@@ -47,7 +47,7 @@ enum WorkerInspection {
     return pid
   }
 
-  fileprivate static func sameFile(_ a: stat, _ b: stat) -> Bool {
+  static func sameFile(_ a: stat, _ b: stat) -> Bool {
     a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_nlink == b.st_nlink &&
       a.st_size == b.st_size && a.st_mode == b.st_mode && a.st_uid == b.st_uid &&
       a.st_ctimespec.tv_sec == b.st_ctimespec.tv_sec && a.st_ctimespec.tv_nsec == b.st_ctimespec.tv_nsec &&
@@ -75,7 +75,7 @@ enum WorkerInspection {
     return true
   }
 
-  fileprivate static func openFile(_ path: String) -> Int32 {
+  static func openFile(_ path: String) -> Int32 {
     Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK | O_NOCTTY)
   }
 

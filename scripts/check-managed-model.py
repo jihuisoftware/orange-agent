@@ -133,6 +133,8 @@ def main():
             command[3]='integration_test/studio_switch_test.dart'
             observed=run_window(command,app,environment,900)
             if not all(marker in observed for marker in (
+                'SETUP_MODELS installed=false unchanged=true started=false',
+                'SETUP_MODELS installed=true unchanged=true started=false',
                 'STUDIO_SWITCH original=true fresh=true isolated=true toolsDenied=true',
                 'STUDIO_TICKET replayDenied=true journalUnchanged=true',
                 'STUDIO_SOURCES firstEditBound=true draftBound=true referencesDenied=true',

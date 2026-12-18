@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/model_controller.dart';
+import 'package:orange_desktop/model_panel.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
@@ -70,6 +71,53 @@ void main() {
           expect(service.error, isNull);
         }
 
+        Future<void> inventory({required bool installed}) async {
+          final before = await inspectModelService(handle: h);
+          expect(before.phase, installed ? 'stopped' : 'idle');
+          if (!installed) expect(before.instanceId, isNull);
+          await t.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: ModelPanel(controller: service),
+                ),
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          Future<void> tap(String key) async {
+            final target = find.byKey(ValueKey(key));
+            await t.ensureVisible(target);
+            await t.pumpAndSettle();
+            await t.tap(target);
+            await t.pumpAndSettle();
+          }
+
+          await tap('setup-options');
+          await tap('setup-models');
+          final watch = Stopwatch()..start();
+          while (find.text('正在校验文件…').evaluate().isNotEmpty) {
+            if (watch.elapsed.inSeconds > 45) fail('Cache inventory timed out');
+            await t.pump(const Duration(milliseconds: 100));
+          }
+          for (final file in [
+            ModelController.generalFile,
+            ModelController.coderFile,
+          ]) {
+            final row = t.widget<Text>(
+              find.byKey(ValueKey('setup-status-$file')),
+            );
+            expect(row.data, installed ? equals('桌面缓存已校验') : contains('缺少文件'));
+          }
+          expect(await inspectModelService(handle: h), before);
+          await t.pumpWidget(const MaterialApp(home: Scaffold()));
+          await t.pump();
+          debugPrint(
+            'SETUP_MODELS installed=$installed unchanged=true started=false',
+          );
+        }
+
+        await inventory(installed: false);
         final general = await start(ModelController.generalFile, 'test-model');
         final ws = await authorizeWorkspace(
           handle: h,
@@ -324,6 +372,7 @@ void main() {
         );
         await t.pumpWidget(const MaterialApp(home: Scaffold()));
         await stop();
+        await inventory(installed: true);
         final restored = await start(ModelController.generalFile, null);
         expect(restored.modelId, general.modelId);
         for (final protected in [edit, saved]) {

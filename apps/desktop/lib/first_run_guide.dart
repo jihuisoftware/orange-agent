@@ -251,7 +251,7 @@ class FirstRunGuideState extends State<FirstRunGuide> {
     };
     final (text, buttons) = switch (selected) {
       _Path.local => (
-        '$modelText\n${workspace ? "本次已有可用的只读工作区。" : "需要读取文件时，请先选择工作区。"}工具读取仍需单独批准。本地推理不收取平台费用。',
+        '$modelText\n${workspace ? "本次已有可用的只读工作区。" : "需要读取文件时，请先选择工作区。"}工具读取仍需单独批准。本地推理不收取平台费用。${managed ? "\n可在模型页展开“本机准备检查”，分别核对通用模型、代码模型和 Orange-Project。" : ""}',
         [
           if (managed)
             _action(

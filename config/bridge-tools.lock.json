@@ -99,6 +99,7 @@
     "inspectExportRetirement",
     "inspectForkFamily",
     "inspectHost",
+    "inspectLocalModelFile",
     "inspectModelCache",
     "inspectModelService",
     "inspectRecovery",

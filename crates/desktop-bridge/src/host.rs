@@ -81,7 +81,7 @@ pub(crate) use creation::{
     authorize_creation_access, list_creation_access, revoke_creation_access,
     suspend_creation_selection,
 };
-pub(crate) use managed::{discard_model_staging, inspect_model_cache};
+pub(crate) use managed::{discard_model_staging, inspect_local_model_file, inspect_model_cache};
 pub(crate) mod kernel;
 mod llama_memory;
 mod runs;
