@@ -79,10 +79,14 @@ void main() {
     fail('Timed out waiting for original node');
   }
 
+  // A GPU capacity gauge stays on screen after discovery has finished.
+  Finder loading() => find.byWidgetPredicate(
+    (widget) => widget is LinearProgressIndicator && widget.value == null,
+  );
+
   Future<void> waitFor(WidgetTester t, Finder f) async {
     final until = DateTime.now().add(const Duration(seconds: 20));
-    while (f.evaluate().isEmpty ||
-        find.byType(LinearProgressIndicator).evaluate().isNotEmpty) {
+    while (f.evaluate().isEmpty || loading().evaluate().isNotEmpty) {
       if (DateTime.now().isAfter(until)) fail('Missing device control $f');
       await t.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 40)),
@@ -218,7 +222,7 @@ void main() {
         addTearDown(t.view.resetPhysicalSize);
         Future<void> wait(Finder f) async {
           final end = DateTime.now().add(const Duration(seconds: 25));
-          final spinner = find.byType(LinearProgressIndicator);
+          final spinner = loading();
           final dialog = find.byType(OwnedPool);
           while (f.evaluate().isEmpty ||
               (dialog.evaluate().isEmpty
@@ -331,6 +335,20 @@ void main() {
         }
         await tap(find.text('检查设备状态'));
         await wait(key('choose-$b'));
+        final target = (await t.runAsync(members))!
+            .singleWhere((m) => m.device.peer == b);
+        if (target.device.backend == 'nvidia-llama.cpp') {
+          final gauge = find.byWidgetPredicate(
+            (w) => w is LinearProgressIndicator && w.semanticsLabel == '可用显存',
+          );
+          expect(gauge, findsOneWidget);
+          expect(
+            t.widget<LinearProgressIndicator>(gauge).value,
+            inInclusiveRange(0.0, 1.0),
+          );
+          expect(find.textContaining('启动要求'), findsOneWidget);
+          debugPrint('POOL_MEMORY available=true gauge=true');
+        }
         expect(find.textContaining('已暂停'), findsOneWidget);
         expect(key('choose-$a'), findsNothing);
         await tap(key('choose-$b'));

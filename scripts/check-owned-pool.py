@@ -99,6 +99,9 @@ def main():
               '--reporter','expanded','acceptance/owned_pool_test.dart'],cwd=APP,env=dict(env,ORANGE_POOL_STAGE=name),
               text=True,timeout=300,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
             if run.returncode:
+                # Preserve the first assertion as well as the final failure summary.
+                if len(run.stdout)>4500:
+                    print(run.stdout[:1800],flush=True)
                 print(run.stdout[-4500:],flush=True)
                 run.check_returncode()
             assert 'All tests passed!' in run.stdout
