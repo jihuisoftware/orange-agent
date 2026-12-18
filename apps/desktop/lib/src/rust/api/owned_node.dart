@@ -13,10 +13,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 Future<List<OwnedDevice>> listOwnedDevices({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListOwnedDevices(handle: handle);
 
-Future<OwnedReview> reviewOwnedPair({
+Future<OwnedReview> reviewOwnedModelPair({
   required String handle,
   required String offerJson,
-}) => RustLib.instance.api.crateApiOwnedNodeReviewOwnedPair(
+}) => RustLib.instance.api.crateApiOwnedNodeReviewOwnedModelPair(
   handle: handle,
   offerJson: offerJson,
 );
@@ -362,6 +362,7 @@ Future<List<OwnedTask>> listPoolTasks({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListPoolTasks(handle: handle);
 
 class OwnedDevice {
+  final String modelSha256;
   final String device;
   final String peer;
   final String endpoint;
@@ -369,6 +370,7 @@ class OwnedDevice {
   final String state;
 
   const OwnedDevice({
+    required this.modelSha256,
     required this.device,
     required this.peer,
     required this.endpoint,
@@ -378,6 +380,7 @@ class OwnedDevice {
 
   @override
   int get hashCode =>
+      modelSha256.hashCode ^
       device.hashCode ^
       peer.hashCode ^
       endpoint.hashCode ^
@@ -389,6 +392,7 @@ class OwnedDevice {
       identical(this, other) ||
       other is OwnedDevice &&
           runtimeType == other.runtimeType &&
+          modelSha256 == other.modelSha256 &&
           device == other.device &&
           peer == other.peer &&
           endpoint == other.endpoint &&

@@ -54,7 +54,7 @@ void main() {
       );
   Future<String> pair(String name) async {
     final data = File('$dir/$name.json').readAsStringSync();
-    final v = await reviewOwnedPair(handle: h, offerJson: data);
+    final v = await reviewOwnedModelPair(handle: h, offerJson: data);
     expect(v.device, jsonDecode(data)['device']);
     await confirmOwnedAction(handle: h, reviewId: v.reviewId, digest: v.digest);
     return v.peer;

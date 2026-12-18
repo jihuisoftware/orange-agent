@@ -9,10 +9,10 @@ WIRE = 'crates/desktop-bridge/src/host/owned_node/wire.rs'
 lock = json.loads((ROOT/'config/owned-node.lock.json').read_bytes())
 source = ROOT/WIRE
 expected = {
-    'producer': 'bcaeb99c4214fd2db9eb4e1045a701512226b71e',
+    'producer': '4a8943f5930c3fbb45909434b782bad19bb23f54',
     'source': 'contracts/personal-node/v1.rs',
     'snapshot': WIRE,
-    'sha256': '14c83015502cb07ab8863e80af313cd0f75586588eb19aae0c84665603aea2f8',
+    'sha256': '6dff173191aca43334f393c44c188d96ec9b9bde0d8379bd104c0b806a2e4f6b',
 }
 if (lock != expected or source.resolve() != source or
         hashlib.sha256(source.read_bytes()).hexdigest() != expected['sha256']):
@@ -21,10 +21,10 @@ print('PASS pinned personal-device request, CPU/GPU backend and approval contrac
 
 schedule = json.loads((ROOT/'config/owned-run.lock.json').read_bytes())
 expected = {
-    'producer': '625dbbece797db354edfa14ce533d0e4b23dcd82',
+    'producer': '4a8943f5930c3fbb45909434b782bad19bb23f54',
     'source': 'contracts/personal-node/run_v2.rs',
     'snapshot': 'crates/desktop-bridge/src/host/owned_node/run_wire.rs',
-    'sha256': 'a8ff073cc55c08c2c2aae6cdae754e84e36467de7606934a2c8b98a52ae47285',
+    'sha256': 'ae3b7d7f4a00f75bcd34e741f23b35e1198221771b97f0c6610236cea6b4edaa',
 }
 source = ROOT/expected['snapshot']
 if (schedule != expected or source.resolve() != source or

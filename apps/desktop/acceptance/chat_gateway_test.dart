@@ -61,7 +61,7 @@ void main() {
       final offer = jsonDecode(text);
       expect(offer['device'], env['ORANGE_CHAT_DEVICE']);
       expect(offer['endpoint'], env['ORANGE_CHAT_ENDPOINT']);
-      final r = await owned.reviewOwnedPair(handle: handle, offerJson: text);
+      final r = await owned.reviewOwnedModelPair(handle: handle, offerJson: text);
       expect(r.backend, 'nvidia-llama.cpp');
       peer = r.peer;
       await owned.confirmOwnedAction(

@@ -64,7 +64,7 @@ pub(super) fn finish(db: &Connection, a: &Access, remote: &Device) -> Result<Own
         .execute(
             "UPDATE owned_peers SET state=?1
          WHERE peer=?2 AND state=?3 AND endpoint=?4 AND device=?5
-           AND backend=?6 AND cert=?7 AND secret=?8",
+           AND backend=?6 AND cert=?7 AND secret=?8 AND model_sha256=?9",
             params![
                 next,
                 a.view.peer,
@@ -73,7 +73,8 @@ pub(super) fn finish(db: &Connection, a: &Access, remote: &Device) -> Result<Own
                 a.view.device,
                 a.view.backend,
                 a.cert,
-                a.key
+                a.key,
+                a.view.model_sha256
             ],
         )
         .map_err(storage)?;
@@ -87,17 +88,40 @@ pub(super) fn finish(db: &Connection, a: &Access, remote: &Device) -> Result<Own
 mod tests {
     use super::*;
 
+    #[test]
+    fn paired_gpu_ignores_a_different_allowlisted_model() {
+        let (db, _, mut remote) = setup("pairing");
+        db.execute(
+            "UPDATE owned_peers SET backend='nvidia-llama.cpp',model_sha256=?1",
+            [QWEN3_14B],
+        )
+        .expect("set expected");
+        let access = access(&db, "test").expect("access");
+        remote.backend = "nvidia-llama.cpp".into();
+        remote.model_sha256 = QWEN35_9B.into();
+        assert_eq!(
+            finish(&db, &access, &remote).expect_err("wrong model").code,
+            "OWNED_CHECK_MODEL"
+        );
+        remote.model_sha256 = QWEN3_14B.into();
+        assert_eq!(
+            finish(&db, &access, &remote)
+                .expect("same device and model")
+                .model_sha256,
+            QWEN3_14B
+        );
+    }
     fn setup(state: &str) -> (Connection, Access, Device) {
         let db = Connection::open_in_memory().expect("open test database");
         db.execute_batch(
             "CREATE TABLE owned_peers(peer TEXT PRIMARY KEY,state TEXT,endpoint TEXT,
-            device TEXT,backend TEXT,cert TEXT,secret TEXT);",
+            device TEXT,backend TEXT,cert TEXT,secret TEXT,model_sha256 TEXT);",
         )
         .expect("initialize test schema");
         db.execute(
             "INSERT INTO owned_peers VALUES('test',?,'https://127.0.0.1:1','device',
-                    'cpu-llama.cpp','cert','secret')",
-            [state],
+                    'cpu-llama.cpp','cert','secret',?)",
+            [state, MODEL],
         )
         .expect("apply fixture change");
         let a = access(&db, "test").expect("load paired device");
@@ -139,6 +163,7 @@ mod tests {
             "cert='different'",
             "device='new'",
             "backend='nvidia-llama.cpp'",
+            "model_sha256='other'",
             "endpoint='https://127.0.0.1:2'",
         ] {
             let (db, a, info) = setup("pairing");

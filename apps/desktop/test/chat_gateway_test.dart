@@ -11,6 +11,7 @@ import 'package:orange_desktop/src/rust/api/gateway.dart';
 import 'package:orange_desktop/src/rust/api/owned_node.dart';
 
 const device = OwnedDevice(
+  modelSha256: 'model',
   device: 'fingerprint',
   peer: 'one',
   endpoint: 'https://192.168.1.2:43138',

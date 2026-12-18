@@ -36,7 +36,7 @@ void main() {
     if (create) {
       marker = (10000 + Random.secure().nextInt(90000)).toString();
       final offer = File('$root/pair.json').readAsStringSync();
-      final r = await reviewOwnedPair(handle: handle, offerJson: offer);
+      final r = await reviewOwnedModelPair(handle: handle, offerJson: offer);
       expect(r.device, env['ORANGE_RUN_DEVICE']);
       expect(r.endpoint, endpoint);
       expect(r.backend, env['ORANGE_RUN_BACKEND']);

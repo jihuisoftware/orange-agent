@@ -83,7 +83,7 @@ pub(super) fn commit(
            AND (phase!='unknown' OR revision=0 OR ?1 IN ('unknown','deleted'))
            AND (phase!='cancelling' OR ?1 IN ('cancelling','cancelled','unknown','deleted'))
            AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?3 AND state='ready'
-             AND device=?6 AND endpoint=?7 AND backend=?8)
+             AND device=?6 AND endpoint=?7 AND backend=?8 AND model_sha256=?9)
          RETURNING phase",
             params![
                 name,
@@ -93,7 +93,8 @@ pub(super) fn commit(
                 revision,
                 device.device,
                 device.endpoint,
-                device.backend
+                device.backend,
+                device.model_sha256
             ],
             |row| row.get(0),
         )
@@ -121,8 +122,8 @@ mod tests {
     fn fixture(state: &str, revision: i64) -> Connection {
         let c = Connection::open_in_memory().expect("open test database");
         c.execute_batch("CREATE TABLE owned_tasks(id TEXT PRIMARY KEY,peer TEXT,approval TEXT,phase TEXT,revision INTEGER);
-          CREATE TABLE owned_peers(peer TEXT PRIMARY KEY,state TEXT,device TEXT,endpoint TEXT,backend TEXT);
-          INSERT INTO owned_peers VALUES('peer','ready','node','endpoint','cpu-llama.cpp');").expect("initialize test schema");
+          CREATE TABLE owned_peers(peer TEXT PRIMARY KEY,state TEXT,device TEXT,endpoint TEXT,backend TEXT,model_sha256 TEXT);
+          INSERT INTO owned_peers VALUES('peer','ready','node','endpoint','cpu-llama.cpp','model');").expect("initialize test schema");
         c.execute(
             "INSERT INTO owned_tasks VALUES('job','peer','grant',?,?)",
             params![state, revision],
@@ -137,6 +138,7 @@ mod tests {
             endpoint: "endpoint".into(),
             state: "ready".into(),
             backend: cpu_backend(),
+            model_sha256: "model".into(),
         };
         let result = (phase == Phase::Completed).then(|| "unpublished".to_string());
         let r = Receipt {

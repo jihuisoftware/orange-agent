@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'owned_model.dart';
+
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'chat_routes.dart';
@@ -390,6 +392,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
             next.device != device.device ||
             next.peer != device.peer ||
             next.backend != device.backend ||
+            next.modelSha256 != device.modelSha256 ||
             next.endpoint != device.endpoint ||
             !ChatGateway.validUntil(next.expiresUnix)) {
           throw const FormatException('设备或预览内容已变化，请重新核对。');
@@ -553,7 +556,7 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                   ChoiceChip(
                     key: ValueKey('chat-peer-${d.peer}'),
                     label: Text(
-                      '${d.endpoint} · ${d.backend == "nvidia-llama.cpp" ? "GPU" : "CPU"}',
+                      '${d.endpoint} · ${ownedModelLabel(d.modelSha256)} · ${d.backend == "nvidia-llama.cpp" ? "GPU" : "CPU"}',
                     ),
                     selected: device?.peer == d.peer,
                     onSelected: locked
@@ -682,7 +685,9 @@ class _ChatPanelState extends State<ChatPanel> with WidgetsBindingObserver {
                 child: Text(submitted ? '取消远程任务' : '停止等待'),
               ),
             ] else if (r != null) ...[
-              Text('将发送到 ${r.endpoint} · ${r.backend}'),
+              Text(
+                '将发送到 ${r.endpoint} · ${r.backend} · ${ownedModelLabel(r.modelSha256)}',
+              ),
               Text('最多 ${r.outputLimit} tokens · 模型 ${r.modelSha256}'),
               SelectableText('设备指纹 ${r.device}'),
               Text('引用 ${input!.history.length} 轮。批准后核对所引用的设备回答，并查询本次结果。'),

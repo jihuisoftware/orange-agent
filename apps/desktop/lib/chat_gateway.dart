@@ -248,6 +248,7 @@ class ChatGateway {
           r.device != device.device ||
           r.endpoint != device.endpoint ||
           r.backend != device.backend ||
+          r.modelSha256 != device.modelSha256 ||
           r.question != input.wire ||
           !validUntil(r.expiresUnix)) {
         throw const FormatException('授权已变化，请重新核对。');

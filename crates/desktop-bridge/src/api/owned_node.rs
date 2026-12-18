@@ -4,6 +4,7 @@ use crate::host::owned_node as node;
 
 #[derive(Clone, Debug)]
 pub struct OwnedDevice {
+    pub model_sha256: String,
     pub device: String,
     pub peer: String,
     pub endpoint: String,
@@ -35,7 +36,7 @@ pub struct OwnedTask {
 pub async fn list_owned_devices(handle: String) -> Result<Vec<OwnedDevice>, BridgeError> {
     node::devices(handle).await
 }
-pub async fn review_owned_pair(
+pub async fn review_owned_model_pair(
     handle: String,
     offer_json: String,
 ) -> Result<OwnedReview, BridgeError> {

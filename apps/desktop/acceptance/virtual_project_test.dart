@@ -39,7 +39,7 @@ void main() {
     )).handle;
     if (create) {
       final offer = File('$root/pair.json').readAsStringSync();
-      final r = await reviewOwnedPair(handle: handle, offerJson: offer);
+      final r = await reviewOwnedModelPair(handle: handle, offerJson: offer);
       expect(r.device, env['ORANGE_RUN_DEVICE']);
       expect(r.endpoint, env['ORANGE_RUN_ENDPOINT']);
       expect(r.backend, env['ORANGE_RUN_BACKEND']);

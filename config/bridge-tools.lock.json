@@ -462,7 +462,7 @@
       ],
       "functions": [
         "listOwnedDevices",
-        "reviewOwnedPair",
+        "reviewOwnedModelPair",
         "reviewOwnedText",
         "confirmOwnedAction",
         "discardOwnedReview",

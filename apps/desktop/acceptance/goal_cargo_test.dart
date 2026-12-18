@@ -202,7 +202,7 @@ void main() {
     handle = (await initializeHost(applicationDataDirectory: '$base/client'))
         .handle;
     if (stage == 'create') {
-      final r = await reviewOwnedPair(
+      final r = await reviewOwnedModelPair(
         handle: handle,
         offerJson: File('$base/pair.json').readAsStringSync(),
       );

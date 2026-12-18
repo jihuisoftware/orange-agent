@@ -20,7 +20,7 @@ class _Reviews implements RustLibApi {
     required String handle,
   }) async => [];
   @override
-  Future<OwnedReview> crateApiOwnedNodeReviewOwnedPair({
+  Future<OwnedReview> crateApiOwnedNodeReviewOwnedModelPair({
     required String handle,
     required String offerJson,
   }) async {

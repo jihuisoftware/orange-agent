@@ -10,6 +10,8 @@ void main() {
     String state = 'ready',
   }) => PoolMember(
     device: OwnedDevice(
+      modelSha256:
+          '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
       device: peer,
       peer: peer,
       state: state,

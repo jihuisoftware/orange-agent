@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -177877956;
+  int get rustContentHash => -708632736;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1782,7 +1782,7 @@ abstract class RustLibApi extends BaseApi {
     required int outputLimit,
   });
 
-  Future<OwnedReview> crateApiOwnedNodeReviewOwnedPair({
+  Future<OwnedReview> crateApiOwnedNodeReviewOwnedModelPair({
     required String handle,
     required String offerJson,
   });
@@ -12732,7 +12732,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<OwnedReview> crateApiOwnedNodeReviewOwnedPair({
+  Future<OwnedReview> crateApiOwnedNodeReviewOwnedModelPair({
     required String handle,
     required String offerJson,
   }) {
@@ -12753,16 +12753,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_owned_review,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiOwnedNodeReviewOwnedPairConstMeta,
+        constMeta: kCrateApiOwnedNodeReviewOwnedModelPairConstMeta,
         argValues: [handle, offerJson],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiOwnedNodeReviewOwnedPairConstMeta =>
+  TaskConstMeta get kCrateApiOwnedNodeReviewOwnedModelPairConstMeta =>
       const TaskConstMeta(
-        debugName: "review_owned_pair",
+        debugName: "review_owned_model_pair",
         argNames: ["handle", "offerJson"],
       );
 
@@ -18452,14 +18452,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OwnedDevice dco_decode_owned_device(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return OwnedDevice(
-      device: dco_decode_String(arr[0]),
-      peer: dco_decode_String(arr[1]),
-      endpoint: dco_decode_String(arr[2]),
-      backend: dco_decode_String(arr[3]),
-      state: dco_decode_String(arr[4]),
+      modelSha256: dco_decode_String(arr[0]),
+      device: dco_decode_String(arr[1]),
+      peer: dco_decode_String(arr[2]),
+      endpoint: dco_decode_String(arr[3]),
+      backend: dco_decode_String(arr[4]),
+      state: dco_decode_String(arr[5]),
     );
   }
 
@@ -24102,12 +24103,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   OwnedDevice sse_decode_owned_device(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_modelSha256 = sse_decode_String(deserializer);
     var var_device = sse_decode_String(deserializer);
     var var_peer = sse_decode_String(deserializer);
     var var_endpoint = sse_decode_String(deserializer);
     var var_backend = sse_decode_String(deserializer);
     var var_state = sse_decode_String(deserializer);
     return OwnedDevice(
+      modelSha256: var_modelSha256,
       device: var_device,
       peer: var_peer,
       endpoint: var_endpoint,
@@ -29414,6 +29417,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_owned_device(OwnedDevice self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.modelSha256, serializer);
     sse_encode_String(self.device, serializer);
     sse_encode_String(self.peer, serializer);
     sse_encode_String(self.endpoint, serializer);

@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'owned_model.dart';
+
 import 'owned_answer_guard.dart';
 import 'owned_task_status.dart';
 
@@ -350,6 +352,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
         r.device != d.device ||
         r.peer != d.peer ||
         r.backend != d.backend ||
+        r.modelSha256 != d.modelSha256 ||
         r.question != prompt.text ||
         r.outputLimit != limit) {
       await abandon(r);
@@ -516,7 +519,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
               ],
             ),
             Text(
-              '${poolBackend(d)} · ${d.endpoint} · ${d.device.substring(0, 12)}…',
+              '${poolBackend(d)} · ${ownedModelLabel(d.modelSha256)} · ${d.endpoint} · ${d.device.substring(0, 12)}…',
             ),
             if (m.included)
               Text(
@@ -622,7 +625,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
       if (r != null) ...[
         Text('核对单次授权', style: theme.titleMedium),
         SelectableText(
-          '${r.endpoint} · ${r.backend}\n设备指纹\n${r.device}\n模型 SHA-256\n${r.modelSha256}',
+          '${r.endpoint} · ${r.backend} · ${ownedModelLabel(r.modelSha256)}\n设备指纹\n${r.device}\n模型 SHA-256\n${r.modelSha256}',
         ),
         const SizedBox(height: 10),
         Text('只发送以下问题 · 最多 ${r.outputLimit} tokens', style: theme.titleSmall),
@@ -647,7 +650,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
           style: theme.titleMedium,
         ),
         const Text(
-          '仅用于自己的通用 0.5B 文本节点，不使用积分。节点须开启 --pool。手动检查只查询已加入的设备，不发送问题。',
+          '仅用于自己的文本节点，模型随设备配对固定，不使用积分。节点须开启 --pool。手动检查只查询已加入的设备，不发送问题。',
         ),
         const SizedBox(height: 10),
         Wrap(

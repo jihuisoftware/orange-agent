@@ -1,6 +1,6 @@
 //! Reviewed, finite, text-only plans. The node owns invocation IDs and dispatch.
 //! A step can see only its own text and, if authorized, the previous step's answer.
-use super::wire::{MODEL, digest, hex64, supported_backend, uuid4};
+use super::wire::{digest, hex64, supported_model, uuid4};
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL: &str = "orange-owned-run-v2";
@@ -36,8 +36,7 @@ impl Plan {
             && uuid4(&self.peer)
             && hex64(&self.device)
             && self.purpose == PURPOSE
-            && self.model_sha256 == MODEL
-            && supported_backend(&self.backend)
+            && supported_model(&self.backend, &self.model_sha256)
             && self.approve_by > 0
             && self.start_at > 0
             && self.deadline > self.start_at

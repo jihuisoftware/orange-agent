@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -177877956;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -708632736;
 
 // Section: executor
 
@@ -11759,7 +11759,7 @@ fn wire__crate__api__gateway__review_loopback_chat_impl(
         },
     )
 }
-fn wire__crate__api__owned_node__review_owned_pair_impl(
+fn wire__crate__api__owned_node__review_owned_model_pair_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -11767,7 +11767,7 @@ fn wire__crate__api__owned_node__review_owned_pair_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "review_owned_pair",
+            debug_name: "review_owned_model_pair",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -11787,9 +11787,11 @@ fn wire__crate__api__owned_node__review_owned_pair_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok =
-                            crate::api::owned_node::review_owned_pair(api_handle, api_offer_json)
-                                .await?;
+                        let output_ok = crate::api::owned_node::review_owned_model_pair(
+                            api_handle,
+                            api_offer_json,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -18563,12 +18565,14 @@ impl SseDecode for crate::api::personal_order::OrderReference {
 impl SseDecode for crate::api::owned_node::OwnedDevice {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_modelSha256 = <String>::sse_decode(deserializer);
         let mut var_device = <String>::sse_decode(deserializer);
         let mut var_peer = <String>::sse_decode(deserializer);
         let mut var_endpoint = <String>::sse_decode(deserializer);
         let mut var_backend = <String>::sse_decode(deserializer);
         let mut var_state = <String>::sse_decode(deserializer);
         return crate::api::owned_node::OwnedDevice {
+            model_sha256: var_modelSha256,
             device: var_device,
             peer: var_peer,
             endpoint: var_endpoint,
@@ -21814,9 +21818,12 @@ fn pde_ffi_dispatcher_primary_impl(
         276 => {
             wire__crate__api__gateway__review_loopback_chat_impl(port, ptr, rust_vec_len, data_len)
         }
-        277 => {
-            wire__crate__api__owned_node__review_owned_pair_impl(port, ptr, rust_vec_len, data_len)
-        }
+        277 => wire__crate__api__owned_node__review_owned_model_pair_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         278 => {
             wire__crate__api__owned_node__review_owned_run_impl(port, ptr, rust_vec_len, data_len)
         }
@@ -24748,6 +24755,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_order::OrderReferenc
 impl flutter_rust_bridge::IntoDart for crate::api::owned_node::OwnedDevice {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.model_sha256.into_into_dart().into_dart(),
             self.device.into_into_dart().into_dart(),
             self.peer.into_into_dart().into_dart(),
             self.endpoint.into_into_dart().into_dart(),
@@ -29764,6 +29772,7 @@ impl SseEncode for crate::api::personal_order::OrderReference {
 impl SseEncode for crate::api::owned_node::OwnedDevice {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.model_sha256, serializer);
         <String>::sse_encode(self.device, serializer);
         <String>::sse_encode(self.peer, serializer);
         <String>::sse_encode(self.endpoint, serializer);

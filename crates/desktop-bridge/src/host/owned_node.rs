@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
-pub(super) use wire::MODEL as OWNED_MODEL;
+
 use wire::*;
 type Result<T> = std::result::Result<T, BridgeError>;
 
@@ -87,6 +87,17 @@ fn db(host: &Host) -> Result<Connection> {
     if !backend {
         db.execute_batch("ALTER TABLE owned_peers ADD COLUMN backend TEXT NOT NULL DEFAULT 'cpu-llama.cpp' CHECK(backend IN ('cpu-llama.cpp','nvidia-llama.cpp'))").map_err(storage)?;
     }
+    if !db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_peers') WHERE name='model_sha256')",[],|r|r.get::<_,bool>(0)).map_err(storage)? {
+        db.execute_batch(&format!("ALTER TABLE owned_peers ADD COLUMN model_sha256 TEXT NOT NULL DEFAULT '{MODEL}'")).map_err(storage)?;
+    }
+    // Pairing a different model requires a new peer, never an in-place edit.
+    db.execute_batch(
+        "CREATE TRIGGER IF NOT EXISTS immutable_owned_profile
+        BEFORE UPDATE OF model_sha256,backend ON owned_peers
+        WHEN NEW.model_sha256!=OLD.model_sha256 OR NEW.backend!=OLD.backend
+        BEGIN SELECT RAISE(ABORT, 'immutable device profile'); END;",
+    )
+    .map_err(storage)?;
     Ok(db)
 }
 async fn local<T: Send + 'static>(
@@ -103,11 +114,12 @@ fn public(row: &rusqlite::Row<'_>) -> rusqlite::Result<OwnedDevice> {
         endpoint: row.get(2)?,
         state: row.get(3)?,
         backend: row.get(4)?,
+        model_sha256: row.get(5)?,
     })
 }
 fn access(db: &Connection, peer: &str) -> Result<Access> {
-    db.query_row("SELECT peer,device,endpoint,state,backend,cert,secret FROM owned_peers WHERE peer=? AND state!='revoked'",[peer],
-        |r|Ok(Access{view:public(r)?,cert:r.get(5)?,key:r.get(6)?})).optional().map_err(storage)?.ok_or_else(changed)
+    db.query_row("SELECT peer,device,endpoint,state,backend,model_sha256,cert,secret FROM owned_peers WHERE peer=? AND state!='revoked'",[peer],
+        |r|Ok(Access{view:public(r)?,cert:r.get(6)?,key:r.get(7)?})).optional().map_err(storage)?.ok_or_else(changed)
 }
 fn transport(endpoint: &str, cert: &str, device: &str) -> Result<Client> {
     let addr: SocketAddrV4 = endpoint
@@ -150,9 +162,9 @@ impl Access {
         if info.peer != self.view.peer
             || info.device != self.view.device
             || info.protocol != PROTOCOL
-            || info.model_sha256 != MODEL
+            || info.model_sha256 != self.view.model_sha256
             || info.backend != self.view.backend
-            || !supported_backend(&info.backend)
+            || !supported_model(&info.backend, &info.model_sha256)
             || info.context != 4096
         {
             return Err(changed());
@@ -191,7 +203,7 @@ async fn response_body<T: serde::de::DeserializeOwned>(
 pub(crate) async fn devices(handle: String) -> Result<Vec<OwnedDevice>> {
     local(&handle,|h|{
         let db=db(h)?;
-        let mut stmt=db.prepare("SELECT peer,device,endpoint,state,backend FROM owned_peers WHERE state!='revoked' ORDER BY rowid DESC").map_err(storage)?;
+        let mut stmt=db.prepare("SELECT peer,device,endpoint,state,backend,model_sha256 FROM owned_peers WHERE state!='revoked' ORDER BY rowid DESC").map_err(storage)?;
         stmt.query_map([],public).map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
 }
@@ -205,6 +217,7 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
         let t = now()?;
         if offer.protocol != PROTOCOL
             || !supported_backend(&offer.backend)
+            || !supported_model(&offer.backend, &offer.model_sha256)
             || !hex64(&offer.code)
             || offer.expires <= t
             || offer.expires > t + 600
@@ -223,7 +236,7 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
             endpoint: offer.endpoint.clone(),
             backend: offer.backend.clone(),
             peer,
-            model_sha256: MODEL.into(),
+            model_sha256: offer.model_sha256.clone(),
             expires_unix: offer.expires.min(t + TTL).to_string(),
             question: None,
             output_limit: None,
@@ -259,7 +272,7 @@ pub(crate) async fn review_limited(
             peer,
             purpose: PURPOSE.into(),
             backend: a.view.backend,
-            model_sha256: MODEL.into(),
+            model_sha256: a.view.model_sha256,
             text,
             max_tokens: limit,
             expires: now()? + TTL,
@@ -274,7 +287,7 @@ pub(crate) async fn review_limited(
             peer: q.peer.clone(),
             endpoint: a.view.endpoint,
             backend: q.backend.clone(),
-            model_sha256: MODEL.into(),
+            model_sha256: q.model_sha256.clone(),
             expires_unix: q.expires.to_string(),
             question: Some(q.text.clone()),
             output_limit: Some(q.max_tokens),
@@ -311,14 +324,14 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         match &pending.action{
             Command::Pair(offer)=>{
                 let key=format!("{}{}",Uuid::new_v4().simple(),Uuid::new_v4().simple());
-                let n=db.execute("INSERT OR IGNORE INTO owned_peers(peer,device,endpoint,cert,secret,state,backend) VALUES(?,?,?,?,?,'pairing',?)",
-                    params![v.peer,v.device,v.endpoint,offer.cert_hex,key,v.backend]).map_err(storage)?;
+                let n=db.execute("INSERT OR IGNORE INTO owned_peers(peer,device,endpoint,cert,secret,state,backend,model_sha256) VALUES(?,?,?,?,?,'pairing',?,?)",
+                    params![v.peer,v.device,v.endpoint,offer.cert_hex,key,v.backend,v.model_sha256]).map_err(storage)?;
                 if n!=1{return Err(changed())}
             }
             Command::Submit(q)=>{
                 let n=db.execute("INSERT INTO owned_tasks(id,peer,approval,phase)
-                   SELECT ?1,peer,?2,'unconfirmed' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND state='ready'",
-                    params![q.id,v.digest,v.peer,v.device,v.endpoint,v.backend]).map_err(storage)?;
+                   SELECT ?1,peer,?2,'unconfirmed' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND model_sha256=?7 AND state='ready'",
+                    params![q.id,v.digest,v.peer,v.device,v.endpoint,v.backend,q.model_sha256]).map_err(storage)?;
                 if n!=1{return Err(changed())}
             }
         }
@@ -330,14 +343,14 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
                 device: offer.device,
                 peer: a.view.peer.clone(),
                 code: offer.code,
+                model_sha256: offer.model_sha256,
                 verifier: digest(&a.key),
             };
             let req = transport(&a.view.endpoint, &a.cert, &a.view.device)?
                 .post(format!("{}/v1/pair", a.view.endpoint))
                 .json(&body);
             let device: Device = response(req).await?;
-            a.verify(&device)?;
-            ready(&handle, a.view.peer).await?;
+            local(&handle, move |h| identity::finish(&db(h)?, &a, &device)).await?;
         }
         Command::Submit(q) => {
             let id = q.id.clone();
@@ -351,13 +364,6 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         }
     }
     Ok(())
-}
-async fn ready(handle: &str, peer: String) -> Result<OwnedDevice> {
-    local(handle,move|h|{
-        let db=db(h)?;
-        if db.execute("UPDATE owned_peers SET state='ready' WHERE peer=? AND state IN ('pairing','ready')",[&peer]).map_err(storage)?!=1{return Err(changed())}
-        Ok(access(&db,&peer)?.view)
-    }).await
 }
 pub(crate) async fn check(handle: String, peer: String) -> Result<OwnedDevice> {
     let id = peer.clone();

@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'owned_model.dart';
+
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
 
@@ -250,6 +252,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
         return;
       }
       if (r.device != widget.device ||
+          r.modelSha256 != widget.device.modelSha256 ||
           !listEquals(r.steps, steps) ||
           r.approvals.length != steps.length ||
           r.approvals.toSet().length != steps.length) {
@@ -444,7 +447,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
                 children: [
                   Text(
-                    '${widget.device.endpoint} · ${widget.device.backend}',
+                    '${widget.device.endpoint} · ${widget.device.backend} · ${ownedModelLabel(widget.device.modelSha256)}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   if (note != null)
@@ -677,7 +680,9 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     yield Text(
       '最早执行 ${_time(r.startUnix)}\n截止 ${_time(r.deadlineUnix)}\n批准有效至 ${_time(r.approveByUnix)}',
     );
-    yield Text('设备指纹 ${r.device.device}\n模型摘要 ${r.modelSha256}');
+    yield Text(
+      '设备指纹 ${r.device.device}\n模型 ${ownedModelLabel(r.modelSha256)}\n模型摘要 ${r.modelSha256}',
+    );
     yield const Text(
       '节点在本机 SQLite 暂存计划和必要的前序回答，未额外加密。任务结束后清除计划，最终回答最多保留 24 小时。超时或检查不通过会停止后续步骤。',
     );

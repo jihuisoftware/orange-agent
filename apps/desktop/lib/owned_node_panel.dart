@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import 'owned_model.dart';
+
 import 'package:flutter/services.dart';
 
 import 'owned_task_watch.dart';
@@ -286,6 +289,8 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
         verified.endpoint == device.endpoint &&
         current.backend == device.backend &&
         verified.backend == device.backend &&
+        current.modelSha256 == device.modelSha256 &&
+        verified.modelSha256 == device.modelSha256 &&
         current.state == verified.state;
     setState(() {
       checked = matches && current.state == 'ready';
@@ -331,7 +336,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     final raw = snapshot ?? offer.text;
     if (pairing) offer.clear();
     final request = pairing
-        ? await reviewOwnedPair(handle: handle, offerJson: raw)
+        ? await reviewOwnedModelPair(handle: handle, offerJson: raw)
         : await reviewOwnedText(
             handle: handle,
             peer: selected!.peer,
@@ -348,6 +353,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     if (!pairing &&
         (request.device != selected?.device ||
             request.backend != selected?.backend ||
+            request.modelSha256 != selected?.modelSha256 ||
             request.question != question.text ||
             request.peer != selected?.peer)) {
       await discard(request.reviewId);
@@ -545,7 +551,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                   label: const Text('我的算力池'),
                 ),
               ),
-              const Text('默认在本机工作。此处可单独把一条文本发到自己的设备，使用通用 0.5B 模型。无积分或交易。'),
+              const Text('默认在本机工作。此处可单独把一条文本发到自己的设备，发送前请核对设备和模型。无积分或交易。'),
               const SizedBox(height: 12),
               if (r == null) ...[
                 if (Theme.of(context).platform == TargetPlatform.macOS) ...[
@@ -590,7 +596,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                     leading: const Icon(Icons.computer),
                     title: Text(item.endpoint),
                     subtitle: Text(
-                      '${label(item.state)} · ${backend(item.backend)} · ${item.device.substring(0, 12)}…',
+                      '${label(item.state)} · ${backend(item.backend)} · ${ownedModelLabel(item.modelSha256)} · ${item.device.substring(0, 12)}…',
                     ),
                     onTap: locked
                         ? null
@@ -683,7 +689,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               ],
               if (r != null) ...[
                 SelectableText(
-                  '接收设备  ${r.endpoint}\n处理位置  ${backend(r.backend)}\n设备指纹  ${r.device}\n模型摘要  ${r.modelSha256}',
+                  '接收设备  ${r.endpoint}\n处理位置  ${backend(r.backend)}\n模型  ${ownedModelLabel(r.modelSha256)}\n设备指纹  ${r.device}\n模型摘要  ${r.modelSha256}',
                 ),
                 if (r.question == null)
                   const Text('请与设备上显示的指纹逐字核对。确认后建立连接并将私有访问凭据保存在本机。本次不发送问题。')

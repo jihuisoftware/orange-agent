@@ -11,6 +11,8 @@ class _Receipts implements RustLibApi {
   String phase = 'unconfirmed';
   final events = <String>[];
   final peer = OwnedDevice(
+    modelSha256:
+        '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db',
     peer: 'peer',
     device: 'a' * 64,
     endpoint: 'https://127.0.0.1:4444',

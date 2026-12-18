@@ -2,8 +2,8 @@
 //! fingerprint and progress survive on this device. Never retry a submission.
 use super::run_wire::{PURPOSE, Plan, Receipt, State, Step, Submit, WINDOW};
 use super::{
-    Access, Action, MODEL, Method, Result, TTL, Uuid, access, changed, db, invalid, local, now,
-    response, storage, transport, uuid4,
+    Access, Action, Method, Result, TTL, Uuid, access, changed, db, invalid, local, now, response,
+    storage, transport, uuid4,
 };
 use crate::api::owned_node::{OwnedDevice, OwnedRun, OwnedRunReview, OwnedRunStep};
 use rusqlite::params;
@@ -37,7 +37,7 @@ pub(crate) async fn review(
             peer,
             device: device.device.clone(),
             backend: device.backend.clone(),
-            model_sha256: MODEL.into(),
+            model_sha256: device.model_sha256.clone(),
             purpose: PURPOSE.into(),
             approve_by: t + TTL,
             start_at,
@@ -60,7 +60,7 @@ pub(crate) async fn review(
             id: plan.id.clone(),
             device: device.clone(),
             steps,
-            model_sha256: MODEL.into(),
+            model_sha256: plan.model_sha256.clone(),
             start_unix: plan.start_at.to_string(),
             deadline_unix: plan.deadline.to_string(),
             approve_by_unix: plan.approve_by.to_string(),
@@ -111,6 +111,7 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
             || a.view.device != plan.device
             || a.view.endpoint != pending.endpoint
             || a.view.backend != plan.backend
+            || a.view.model_sha256 != plan.model_sha256
         {
             return Err(changed());
         }
@@ -177,8 +178,8 @@ fn record_refusal(
     let count = db.execute(
         "UPDATE owned_runs SET state='not_admitted',next_at=NULL,revision=revision+1
         WHERE id=?1 AND peer=?2 AND fingerprint=?3 AND revision=0 AND state='unconfirmed' AND completed=0
-        AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?2 AND device=?4 AND state='ready')",
-        params![id, device.peer, proof, device.device],
+        AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?2 AND device=?4 AND model_sha256=?5 AND state='ready')",
+        params![id, device.peer, proof, device.device, device.model_sha256],
     ).map_err(storage)?;
     if count != 1 {
         return Err(changed());
@@ -268,8 +269,8 @@ async fn accept(
         if !transition(&old,&state){return Err(changed());}
         if db.execute("UPDATE owned_runs SET state=?1,completed=?2,next_at=?3,expires=?4,revision=revision+1
             WHERE id=?5 AND peer=?6 AND fingerprint=?7 AND revision=?8 AND deadline=?9 AND total=?10 AND completed<=?2
-            AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?6 AND device=?11 AND state='ready')",
-            params![state,r.completed,r.next_at,r.expires,id,r.peer,proof,revision,r.deadline,r.total,device.device]).map_err(storage)?!=1{return Err(changed());}
+            AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?6 AND device=?11 AND model_sha256=?12 AND state='ready')",
+            params![state,r.completed,r.next_at,r.expires,id,r.peer,proof,revision,r.deadline,r.total,device.device,device.model_sha256]).map_err(storage)?!=1{return Err(changed());}
         Ok(OwnedRun{id,peer:r.peer,fingerprint:proof,state,total:r.total,completed:r.completed,deadline_unix:r.deadline.to_string(),
             next_unix:r.next_at.map(|v|v.to_string()),expires_unix:Some(r.expires.to_string()),
             result:if old=="delete_pending" || old=="cancel_pending"{None}else{r.result}})
@@ -347,8 +348,8 @@ mod tests {
     fn refusal_cannot_overwrite_a_newer_receipt_or_revocation() {
         let db = rusqlite::Connection::open_in_memory().expect("open test database");
         db.execute_batch("CREATE TABLE owned_runs(id TEXT,peer TEXT,fingerprint TEXT,state TEXT,revision INTEGER,completed INTEGER,next_at INTEGER);
-            CREATE TABLE owned_peers(peer TEXT,device TEXT,state TEXT);
-            INSERT INTO owned_peers VALUES('peer','node','ready');
+            CREATE TABLE owned_peers(peer TEXT,device TEXT,state TEXT,model_sha256 TEXT);
+            INSERT INTO owned_peers VALUES('peer','node','ready','model');
             INSERT INTO owned_runs VALUES('id','peer','proof','unconfirmed',0,0,321);").expect("seed pending receipt");
         let device = OwnedDevice {
             peer: "peer".into(),
@@ -356,11 +357,13 @@ mod tests {
             endpoint: "local".into(),
             state: "ready".into(),
             backend: "cpu-llama.cpp".into(),
+            model_sha256: "model".into(),
         };
         assert!(record_refusal(&db, &device, "id", "wrong").is_err());
         for change in [
             "UPDATE owned_peers SET state='revoked'",
             "UPDATE owned_peers SET device='other'",
+            "UPDATE owned_peers SET model_sha256='other'",
             "UPDATE owned_runs SET state='queued'",
             "UPDATE owned_runs SET revision=1",
             "UPDATE owned_runs SET completed=1",

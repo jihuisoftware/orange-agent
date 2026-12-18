@@ -36,11 +36,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut bad = hello.clone();
     bad["endpoint"] = "https://unreviewed.invalid:443".into();
     assert!(
-        review_owned_pair(handle.clone(), bad.to_string())
+        review_owned_model_pair(handle.clone(), bad.to_string())
             .await
             .is_err()
     );
-    let proposal = review_owned_pair(handle.clone(), offer.clone()).await?;
+    let proposal = review_owned_model_pair(handle.clone(), offer.clone()).await?;
     assert_eq!(proposal.device, hello["device"]);
     assert!(proposal.question.is_none());
     discard_owned_review(handle.clone(), proposal.review_id.clone()).await?;
@@ -50,7 +50,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .is_err()
     );
     assert!(list_owned_devices(handle.clone()).await?.is_empty());
-    let proposal = review_owned_pair(handle.clone(), offer).await?;
+    let proposal = review_owned_model_pair(handle.clone(), offer).await?;
     let peer = proposal.peer.clone();
     confirm_owned_action(handle.clone(), proposal.review_id, proposal.digest).await?;
     let info = inspect_owned_device(handle.clone(), peer.clone()).await?;

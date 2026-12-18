@@ -124,7 +124,7 @@ pub(crate) async fn routes(handle: String) -> Result<Vec<TextRoute>> {
             id: String::new(),
             location: "paired".into(),
             protocol: "orange-owned-text-v1".into(),
-            model: owned_node::OWNED_MODEL.into(),
+            model: peer.model_sha256,
             backend: peer.backend,
             endpoint: peer.endpoint,
             identity: peer.device,

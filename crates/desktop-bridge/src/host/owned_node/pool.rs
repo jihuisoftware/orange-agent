@@ -45,7 +45,7 @@ impl Registry {
 fn inventory(c: &Connection) -> Result<Vec<PoolMember>> {
     let mut q = c
         .prepare(
-            "SELECT p.peer,p.device,p.endpoint,p.state,p.backend,
+            "SELECT p.peer,p.device,p.endpoint,p.state,p.backend,p.model_sha256,
        coalesce(m.enabled,0),coalesce(m.label,''),coalesce(m.revision,'')
        FROM owned_peers p LEFT JOIN owned_pool_members m ON m.peer=p.peer
        WHERE p.state='ready' ORDER BY coalesce(m.enabled,0) DESC,p.rowid DESC",
@@ -54,9 +54,9 @@ fn inventory(c: &Connection) -> Result<Vec<PoolMember>> {
     q.query_map([], |r| {
         Ok(PoolMember {
             device: public(r)?,
-            included: r.get(5)?,
-            label: r.get(6)?,
-            revision: r.get(7)?,
+            included: r.get(6)?,
+            label: r.get(7)?,
+            revision: r.get(8)?,
         })
     })
     .map_err(storage)?
@@ -108,7 +108,7 @@ pub(crate) async fn configure(
 
 fn matching(c: &Connection, d: &OwnedDevice, rev: &str) -> Result<Access> {
     let a = access(c, &d.peer)?;
-    if a.view.state!="ready" || a.view.device!=d.device || a.view.backend!=d.backend || a.view.endpoint!=d.endpoint ||
+    if a.view.state!="ready" || a.view.device!=d.device || a.view.backend!=d.backend || a.view.model_sha256!=d.model_sha256 || a.view.endpoint!=d.endpoint ||
       !c.query_row("SELECT EXISTS(SELECT 1 FROM owned_pool_members WHERE peer=? AND revision=? AND enabled=1)",
          params![d.peer,rev],|r|r.get::<_,bool>(0)).map_err(storage)?{return Err(stale());}
     Ok(a)
@@ -248,7 +248,7 @@ pub(crate) async fn review(
             peer,
             purpose: PURPOSE.into(),
             backend: d.backend.clone(),
-            model_sha256: MODEL.into(),
+            model_sha256: d.model_sha256.clone(),
             text,
             max_tokens: limit,
             expires: ready.ticket.expires,
