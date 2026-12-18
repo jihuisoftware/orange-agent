@@ -5,6 +5,23 @@ use sha2::{Digest, Sha256};
 
 pub const PROTOCOL: &str = "orange-owned-text-v1";
 pub const MODEL: &str = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db";
+pub const QWEN3_14B: &str = "a8cc1361f3145dc01f6d77c6c82c9116b9ffe3c97b34716fe20418455876c40e";
+pub const QWEN35_9B: &str = "02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d";
+
+// Legacy offers and pair requests could only refer to the original 0.5B.
+fn default_model() -> String {
+    MODEL.to_owned()
+}
+fn is_default_model(value: &str) -> bool {
+    value == MODEL
+}
+pub fn supported_model(backend: &str, sha: &str) -> bool {
+    match backend {
+        "cpu-llama.cpp" => sha == MODEL,
+        "nvidia-llama.cpp" => matches!(sha, MODEL | QWEN3_14B | QWEN35_9B),
+        _ => false,
+    }
+}
 pub const PURPOSE: &str = "answer-text-on-own-device";
 pub const TTL: i64 = 120;
 
@@ -42,6 +59,8 @@ pub struct Offer {
     pub cert_hex: String,
     #[serde(default = "cpu_backend", skip_serializing_if = "is_cpu")]
     pub backend: String,
+    #[serde(default = "default_model", skip_serializing_if = "is_default_model")]
+    pub model_sha256: String,
     pub code: String,
     pub expires: i64,
 }
@@ -49,6 +68,8 @@ pub struct Offer {
 #[serde(deny_unknown_fields)]
 pub struct Pair {
     pub device: String,
+    #[serde(default = "default_model", skip_serializing_if = "is_default_model")]
+    pub model_sha256: String,
     pub code: String,
     pub peer: String,
     pub verifier: String,
@@ -83,8 +104,7 @@ impl Question {
             && uuid4(&self.peer)
             && hex64(&self.device)
             && self.purpose == PURPOSE
-            && supported_backend(&self.backend)
-            && self.model_sha256 == MODEL
+            && supported_model(&self.backend, &self.model_sha256)
             && !self.text.trim().is_empty()
             && self.text.len() <= 3000
             && !self.text.contains('\0')
