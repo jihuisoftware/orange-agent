@@ -141,7 +141,7 @@ fn valid_release(s: &str) -> bool { number(s) }
 '''
 
 
-def add_facade(project):
+def add_facade(project, *, bindings=False):
     """Add a consumer layer only in the disposable crate copy."""
     src = project/'src'
     with (src/'lib.rs').open('a') as lib:
@@ -153,6 +153,16 @@ use self::date_field::check as read_day;
 pub fn calendar(s: &str) -> bool { read_day(s) }
 pub fn release(s: &str) -> bool { version_field::check(s) }
 ''')
+    if bindings:
+        # Keep parser code and tests constant. Only the forwarding code in
+        # the consumer changes, with a distinct local alias on each route.
+        path = src/'metadata.rs'
+        text = path.read_text()
+        assert text.count('{ read_day(s) }') == text.count('{ version_field::check(s) }') == 1
+        path.write_text(text.replace('{ read_day(s) }',
+            '{ let raw = s; let value = raw; let accepted = read_day(value); accepted }')
+            .replace('{ version_field::check(s) }',
+            '{ let input = s; return version_field::check(input); }'))
     (src/'metadata').mkdir()
     for name, typ in [('date','Date'), ('version','Version')]:
         (src/'metadata'/(name+'_field.rs')).write_text(
@@ -217,9 +227,10 @@ def review(exe, project, bridge, env, tools, goal, after):
 
 def run(args, folder):
     project = folder/'inputs'
-    setup(args.crate,project,INDIRECT if args.indirect else ONE_SIDE if args.directional else CHECKS)
-    if args.indirect:
-        add_facade(project)
+    indirect = args.indirect or args.bindings
+    setup(args.crate,project,INDIRECT if indirect else ONE_SIDE if args.directional else CHECKS)
+    if indirect:
+        add_facade(project, bindings=args.bindings)
     goal = DIRECTIONAL if args.directional else GOAL
     runtime = args.runtime.resolve(strict=True)
     exe = args.binary.resolve(strict=True)
@@ -294,7 +305,7 @@ def run(args, folder):
     print(json.dumps(dict(crate='version_check',version=VERSION,archive=DIGEST,revision=REVISION,
                           binary=hashlib.sha256(exe.read_bytes()).hexdigest(),model=proposal['coding']['model_sha256'],
                           sources=sorted(f for f in before if f.startswith('src/')),tests=14,
-                          directional=args.directional,indirect=args.indirect,held_out=282 if args.directional else 159,
+                          directional=args.directional,indirect=indirect,**({'bindings':True} if args.bindings else {}),held_out=282 if args.directional else 159,
                           independent_passed=result['baseline']['passed'], static_archive_included=False,
                           bridge=hashlib.sha256(args.bridge.read_bytes()).hexdigest() if args.bridge else None,
                           steps=trace,modified=sorted(changes),premature_writes=0,wrong_receipt_denied=True,
@@ -307,6 +318,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--directional',action='store_true')
+    mode.add_argument('--bindings', action='store_true', help='Indirect case with named input and result bindings')
     mode.add_argument('--indirect',action='store_true',help='Route through test helpers and nested consumer modules')
     parser.add_argument('--bridge',type=Path,help='Also require identical proposals through the packaged desktop bridge')
     parser.add_argument('--crate',type=Path,required=True)
