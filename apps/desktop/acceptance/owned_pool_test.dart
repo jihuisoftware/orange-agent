@@ -291,12 +291,18 @@ void main() {
             'Repeat the exact verification token from the data. Return only the token.',
             'pool',
           );
+          await wait(find.byType(OwnedPool));
           final first = t
               .widget<OwnedPool>(find.byType(OwnedPool))
               .extensionInput!;
           expect(first.prompt, isNot(contains(privateMarker)));
           await t.runAsync(() async {
             final o = await probe(b);
+            debugPrint(
+              'POOL_PROBE state=${o.state} hasTicket=${o.expiresUnix != null}',
+            );
+            expect(o.state, 'idle');
+            expect(o.expiresUnix, isNotNull);
             Future<OwnedReview> use(String value) => reviewPoolTask(
               handle: h,
               peer: b,
@@ -306,7 +312,13 @@ void main() {
               extensionTransfer: first.transferId,
             );
             await expectLater(use('modified'), denied);
-            final ticket = await use(first.prompt);
+            final OwnedReview ticket;
+            try {
+              ticket = await use(first.prompt);
+            } on host.BridgeError catch (error) {
+              debugPrint('POOL_REVIEW refused=${error.code}');
+              rethrow;
+            }
             final tool = (await listExtensions(handle: h)).single;
             await changeExtension(
               handle: h,
