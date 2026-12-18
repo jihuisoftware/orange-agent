@@ -42,7 +42,7 @@ impl Registry {
         self.confirming = None;
     }
 }
-fn inventory(c: &Connection) -> Result<Vec<PoolMember>> {
+pub(super) fn inventory(c: &Connection) -> Result<Vec<PoolMember>> {
     let mut q = c
         .prepare(
             "SELECT p.peer,p.device,p.endpoint,p.state,p.backend,p.model_sha256,

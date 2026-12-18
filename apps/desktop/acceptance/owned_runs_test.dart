@@ -8,6 +8,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/owned_node_panel.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/studio_activity.dart';
+import 'package:orange_desktop/studio_controller.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/owned_node.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
@@ -154,16 +157,55 @@ void main() {
       }
 
       Finder key(String k) => find.byKey(ValueKey('run-$k'));
-      await t.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(child: OwnedNodePanel(handle: handle)),
+      if (!create && !capacity) {
+        final studio = StudioController(ChatGateway(handle));
+        addTearDown(studio.dispose);
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 238,
+                child: StudioActivity(
+                  studio: studio,
+                  agent: null,
+                  ready: false,
+                  close: () {},
+                ),
+              ),
+            ),
           ),
-        ),
-      );
-      await tap(find.text('自有设备推理'));
-      await tap(find.text(endpoint));
-      await tap(find.text('设备计划任务'));
+        );
+        await idle();
+        final expected = jsonDecode(state.readAsStringSync());
+        final id = expected['id'] as String;
+        expect(find.byKey(ValueKey('plan-$id')), findsOneWidget);
+        expect(find.textContaining(marker), findsNothing);
+        expect(find.text('设备日报'), findsOneWidget);
+        await tap(find.byKey(const ValueKey('device-plans-all')));
+        await tap(find.byKey(const ValueKey('plan-filter-active')));
+        await t.enterText(find.byKey(const ValueKey('plan-search')), '日报');
+        await t.pump(const Duration(milliseconds: 250));
+        await idle();
+        await tap(find.byKey(ValueKey('plan-$id')));
+        expect(find.text('设备计划详情'), findsOneWidget);
+        expect(find.text('设备日报'), findsOneWidget);
+        expect(find.text('新建计划'), findsNothing);
+        expect(find.text(id), findsOneWidget);
+        debugPrint('PLAN_CENTER local=true active=true search=true exact=true');
+      } else {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: OwnedNodePanel(handle: handle),
+              ),
+            ),
+          ),
+        );
+        await tap(find.text('自有设备推理'));
+        await tap(find.text(endpoint));
+        await tap(find.text('设备计划任务'));
+      }
       if (capacity) {
         if (create) {
           await tap(find.text('新建计划'));
@@ -236,6 +278,11 @@ void main() {
         expect(resumed.waiting?.controlRevision, 2);
         expect(resumed.deadlineUnix, r.deadlineUnix);
         expect(resumed.fingerprint, r.fingerprint);
+        await tap(find.byTooltip('设置本机名称'));
+        await t.enterText(find.byKey(ValueKey('name-${r.id}')), '设备日报');
+        await tap(find.text('保存名称'));
+        expect((await t.runAsync(history))!.single.localName, '设备日报');
+        debugPrint('PLAN_NAME local=true fingerprintPreserved=true');
         debugPrint(
           'HOLD paused=true resumed=true original=true deadlinePreserved=true',
         );
@@ -268,6 +315,7 @@ void main() {
         expect(status.id, r.id);
         expect(status.state, 'completed');
         expect(status.waiting, isNull);
+        expect(status.localName, '设备日报');
         expect(status.result, isNull);
         expect(key('result'), findsNothing);
         expect(find.textContaining(marker), findsNothing);
@@ -294,10 +342,18 @@ void main() {
         await tap(find.text('删除设备回答'));
         await tap(find.text('确认删除设备回答'));
         expect(key('result'), findsNothing);
-        expect((await t.runAsync(history))!.single.state, 'deleted');
+        final deleted = (await t.runAsync(history))!.single;
+        expect(deleted.state, 'deleted');
+        expect(deleted.localName, isNull);
         debugPrint('RESULT_SYNC original=true linked=true deleted=true');
       }
       await tap(find.byTooltip('关闭计划任务'));
+      if (!create && !capacity) {
+        await wait(() => find.text('没有符合条件的计划。').evaluate().isNotEmpty);
+        await tap(find.byTooltip('关闭设备计划'));
+        await wait(() => find.text('暂无计划记录').evaluate().isNotEmpty);
+        debugPrint('PLAN_REMOVED list=true sidebar=true');
+      }
       await t.pumpWidget(const SizedBox());
     },
     timeout: const Timeout(Duration(minutes: 3)),
@@ -348,6 +404,24 @@ void main() {
         expect(cancelled.state, 'cancelled');
         await revokeOwnedDevice(handle: handle, peer: device.peer);
         expect(await listOwnedDevices(handle: handle), isEmpty);
+        final local = await listDevicePlans(
+          handle: handle,
+          category: 'all',
+          search: '',
+          page: 0,
+        );
+        expect(local.devices, isEmpty);
+        expect(local.runs, isEmpty);
+        await expectLater(
+          openDevicePlan(
+            handle: handle,
+            peer: device.peer,
+            device: device.device,
+            id: row.id,
+            fingerprint: row.fingerprint,
+          ),
+          throwsA(isA<host.BridgeError>()),
+        );
         await expectLater(history(), throwsA(isA<host.BridgeError>()));
         await expectLater(
           syncOwnedRun(handle: handle, peer: device.peer, id: row.id),

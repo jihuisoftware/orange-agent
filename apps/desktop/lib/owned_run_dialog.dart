@@ -10,12 +10,19 @@ import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
 
 class OwnedRunDialog extends StatelessWidget {
-  const OwnedRunDialog({super.key, required this.handle, required this.device});
+  const OwnedRunDialog({
+    super.key,
+    required this.handle,
+    required this.device,
+    this.target,
+  });
   final String handle;
   final OwnedDevice device;
+  final ({String id, String fingerprint})? target;
   @override
   Widget build(BuildContext context) => _RunSession(
-    key: ValueKey((handle, device)),
+    key: ValueKey((handle, device, target)),
+    target: target,
     handle: handle,
     device: device,
   );
@@ -27,10 +34,12 @@ class _RunSession extends StatefulWidget {
     required super.key,
     required this.handle,
     required this.device,
+    required this.target,
   });
 
   final String handle;
   final OwnedDevice device;
+  final ({String id, String fingerprint})? target;
 
   @override
   State<_RunSession> createState() => _RunState();
@@ -60,7 +69,7 @@ String _time(String value) {
       .first;
 }
 
-String _label(String state) => switch (state) {
+String planStateLabel(String state) => switch (state) {
   'queued' => '排队中',
   'not_admitted' => '设备未接收',
   'running' => '正在执行',
@@ -170,7 +179,7 @@ class _RunTimingState extends State<_RunTiming> {
                       ? '已到本机预计截止时间，请以节点回执为准'
                       : waiting != null
                       ? waitLabel(waiting)
-                      : _label(row.state),
+                      : planStateLabel(row.state),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
               ),
@@ -242,13 +251,16 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
   OwnedRunReview? review;
   OwnedRun? answer;
   Timer? poll;
-  String? following;
+  String? following, naming;
+  String draftName = "";
   Future<void>? reading;
 
   void stopFollowing() {
     poll?.cancel();
     poll = null;
     following = null;
+    naming = null;
+    draftName = "";
     pendingHold = null;
   }
 
@@ -292,7 +304,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
           stopFollowing();
           note = update.state == 'completed'
               ? '计划已完成。点击“同步结果”取回答案。'
-              : '任务状态 · ${_label(update.state)}';
+              : '任务状态 · ${planStateLabel(update.state)}';
           return;
         }
         note = '正在跟踪原任务 · 只查询进度，不取回答案。';
@@ -425,7 +437,26 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       pendingDelete = null;
     });
     try {
-      final list = await listOwnedRuns(handle: handle, peer: peer);
+      final target = widget.target;
+      final List<OwnedRun> list;
+      if (target == null) {
+        list = await listOwnedRuns(handle: handle, peer: peer);
+      } else {
+        final row = await openDevicePlan(
+          handle: handle,
+          peer: peer,
+          device: widget.device.device,
+          id: target.id,
+          fingerprint: target.fingerprint,
+        );
+        if (row.peer != peer ||
+            row.id != target.id ||
+            row.fingerprint != target.fingerprint ||
+            row.result != null) {
+          throw const FormatException();
+        }
+        list = [row];
+      }
       if (!current(n)) return;
       setState(() {
         rows = list;
@@ -435,7 +466,9 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       if (current(n)) {
         setState(() {
           hide();
-          note = '无法读取本机记录，请核对设备授权。';
+          note = widget.target == null
+              ? '无法读取本机记录，请核对设备授权。'
+              : '本机找不到原计划，或配对已撤销。请关闭并刷新任务进度。';
         });
       }
     }
@@ -554,6 +587,44 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     await load();
   }
 
+  void editName(OwnedRun row) {
+    if (busy) return;
+    setState(() {
+      epoch++;
+      hideAnswer();
+      stopFollowing();
+      pendingDelete = null;
+      note = null;
+      naming = row.id;
+      draftName = row.localName ?? '';
+    });
+  }
+
+  Future<void> saveName(OwnedRun row) async {
+    if (busy || naming != row.id) return;
+    final ticket = ++epoch;
+    final name = draftName.trim();
+    setState(() => busy = true);
+    try {
+      await nameDevicePlan(
+        handle: handle,
+        peer: peer,
+        id: row.id,
+        fingerprint: row.fingerprint,
+        previous: row.localName,
+        name: name,
+      );
+      if (!current(ticket)) return;
+      note = name.isEmpty ? '已清除本机名称。' : '已保存本机名称。';
+    } catch (e) {
+      if (!current(ticket)) return;
+      note = e is BridgeError && e.code == 'OWNED_INVALID'
+          ? '名称过长或包含不可显示的字符。'
+          : '名称未保存，请核对最新的计划记录。';
+    }
+    await load();
+  }
+
   Future<void> act(OwnedRun row, _Action action) async {
     if (busy) return;
     final control = action == _Action.pause || action == _Action.resume;
@@ -628,6 +699,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       }
       setState(() {
         final meta = OwnedRun(
+          localName: result.localName,
           waiting: result.waiting,
           id: result.id,
           peer: result.peer,
@@ -656,7 +728,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
         note = switch (action) {
           _Action.pause => '已暂停此计划，原截止时间不变。',
           _Action.resume => '已恢复原计划，不会重复执行已完成的步骤。',
-          _ => '已同步 · ${_label(result.state)}',
+          _ => '已同步 · ${planStateLabel(result.state)}',
         };
       });
     } catch (e) {
@@ -691,7 +763,9 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
                           ? '逐步批准'
                           : editing
                           ? '新建计划'
-                          : '设备计划任务',
+                          : widget.target == null
+                          ? '设备计划任务'
+                          : '设备计划详情',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
@@ -739,18 +813,19 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     yield Wrap(
       spacing: 8,
       children: [
-        FilledButton.icon(
-          onPressed: busy
-              ? null
-              : () => setState(() {
-                  clear();
-                  editing = true;
-                  start = 0;
-                  window = 3600;
-                }),
-          icon: const Icon(Icons.add),
-          label: const Text('新建计划'),
-        ),
+        if (widget.target == null)
+          FilledButton.icon(
+            onPressed: busy
+                ? null
+                : () => setState(() {
+                    clear();
+                    editing = true;
+                    start = 0;
+                    window = 3600;
+                  }),
+            icon: const Icon(Icons.add),
+            label: const Text('新建计划'),
+          ),
         TextButton(onPressed: busy ? null : load, child: const Text('重读本机记录')),
       ],
     );
@@ -764,10 +839,66 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
         ),
       );
     }
-    if (rows.isEmpty && !busy) yield const Text('这台设备还没有计划任务。');
+    if (rows.isEmpty && !busy && widget.target == null) {
+      yield const Text('这台设备还没有计划任务。');
+    }
     for (final row in rows) {
       yield const Divider();
-      yield Text('${_label(row.state)} · ${row.completed}/${row.total} 步');
+      if (naming == row.id) {
+        yield TextFormField(
+          key: ValueKey('name-${row.id}'),
+          initialValue: draftName,
+          autofocus: true,
+          enabled: !busy,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: const InputDecoration(
+            labelText: '本机名称',
+            hintText: '例如，周报整理',
+            helperText: '只保存在本机，留空可清除。',
+            border: OutlineInputBorder(),
+          ),
+          maxLength: 48,
+          onChanged: (text) => draftName = text,
+          onFieldSubmitted: (_) => saveName(row),
+        );
+        yield Wrap(
+          spacing: 8,
+          children: [
+            FilledButton(
+              onPressed: busy ? null : () => saveName(row),
+              child: const Text('保存名称'),
+            ),
+            TextButton(
+              onPressed: busy ? null : () => setState(stopFollowing),
+              child: const Text('放弃修改'),
+            ),
+          ],
+        );
+        continue;
+      }
+      yield Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (row.localName case final name?)
+                  Text(name, style: Theme.of(context).textTheme.titleSmall),
+                Text(
+                  '${planStateLabel(row.state)} · ${row.completed}/${row.total} 步',
+                ),
+              ],
+            ),
+          ),
+          if (row.state != 'deleted' && row.state != 'delete_pending')
+            IconButton(
+              tooltip: '设置本机名称',
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              onPressed: busy ? null : () => editName(row),
+            ),
+        ],
+      );
       yield SelectableText(
         row.id,
         style: Theme.of(context).textTheme.bodySmall,

@@ -927,6 +927,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OwnedDevice dco_decode_owned_device(dynamic raw);
 
   @protected
+  OwnedPlanPage dco_decode_owned_plan_page(dynamic raw);
+
+  @protected
   OwnedReview dco_decode_owned_review(dynamic raw);
 
   @protected
@@ -2372,6 +2375,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedDevice sse_decode_owned_device(SseDeserializer deserializer);
+
+  @protected
+  OwnedPlanPage sse_decode_owned_plan_page(SseDeserializer deserializer);
 
   @protected
   OwnedReview sse_decode_owned_review(SseDeserializer deserializer);
@@ -4241,6 +4247,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_owned_device(OwnedDevice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_owned_plan_page(OwnedPlanPage self, SseSerializer serializer);
 
   @protected
   void sse_encode_owned_review(OwnedReview self, SseSerializer serializer);

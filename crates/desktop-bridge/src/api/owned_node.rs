@@ -123,6 +123,7 @@ pub struct OwnedRunWait {
 }
 #[derive(Clone, Debug)]
 pub struct OwnedRun {
+    pub local_name: Option<String>,
     pub waiting: Option<OwnedRunWait>,
     pub id: String,
     pub peer: String,
@@ -136,6 +137,49 @@ pub struct OwnedRun {
     pub result: Option<String>,
 }
 
+/// Metadata only, from ready pairings in the current host profile.
+#[derive(Clone, Debug)]
+pub struct OwnedPlanPage {
+    pub devices: Vec<PoolMember>,
+    pub runs: Vec<OwnedRun>,
+    pub active: u32,
+    pub attention: u32,
+    pub finished: u32,
+    pub page: u32,
+    pub page_size: u32,
+}
+
+pub async fn list_device_plans(
+    handle: String,
+    peer: Option<String>,
+    category: String,
+    search: String,
+    page: u32,
+) -> Result<OwnedPlanPage, BridgeError> {
+    node::hub::plans(handle, peer, category, search, page).await
+}
+
+pub async fn open_device_plan(
+    handle: String,
+    peer: String,
+    device: String,
+    id: String,
+    fingerprint: String,
+) -> Result<OwnedRun, BridgeError> {
+    node::hub::selected(handle, peer, device, id, fingerprint).await
+}
+
+/// Private label only. Not part of the node protocol or an execution grant.
+pub async fn name_device_plan(
+    handle: String,
+    peer: String,
+    id: String,
+    fingerprint: String,
+    previous: Option<String>,
+    name: String,
+) -> Result<(), BridgeError> {
+    node::hub::name(handle, peer, id, fingerprint, previous, name).await
+}
 pub async fn review_owned_run(
     handle: String,
     peer: String,

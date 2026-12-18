@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'agent_controller.dart';
+import 'device_plan_center.dart';
 import 'personal_navigation.dart';
 import 'run_phase.dart';
 import 'src/rust/api/goals.dart';
@@ -110,6 +111,8 @@ class _StudioActivityState extends State<StudioActivity> {
                 );
               },
             ),
+          const Divider(height: 28),
+          DevicePlanCenter(key: ValueKey(c.handle), handle: c.handle),
           const Divider(height: 28),
           Text('个人文本目标', style: theme.textTheme.labelLarge),
           const SizedBox(height: 4),

@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<OwnedDevice>> listOwnedDevices({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListOwnedDevices(handle: handle);
@@ -101,6 +101,51 @@ Future<OwnedTask> forgetOwnedTask({
   handle: handle,
   peer: peer,
   id: id,
+);
+
+Future<OwnedPlanPage> listDevicePlans({
+  required String handle,
+  String? peer,
+  required String category,
+  required String search,
+  required int page,
+}) => RustLib.instance.api.crateApiOwnedNodeListDevicePlans(
+  handle: handle,
+  peer: peer,
+  category: category,
+  search: search,
+  page: page,
+);
+
+Future<OwnedRun> openDevicePlan({
+  required String handle,
+  required String peer,
+  required String device,
+  required String id,
+  required String fingerprint,
+}) => RustLib.instance.api.crateApiOwnedNodeOpenDevicePlan(
+  handle: handle,
+  peer: peer,
+  device: device,
+  id: id,
+  fingerprint: fingerprint,
+);
+
+/// Private label only. Not part of the node protocol or an execution grant.
+Future<void> nameDevicePlan({
+  required String handle,
+  required String peer,
+  required String id,
+  required String fingerprint,
+  String? previous,
+  required String name,
+}) => RustLib.instance.api.crateApiOwnedNodeNameDevicePlan(
+  handle: handle,
+  peer: peer,
+  id: id,
+  fingerprint: fingerprint,
+  previous: previous,
+  name: name,
 );
 
 Future<OwnedRunReview> reviewOwnedRun({
@@ -437,6 +482,50 @@ class OwnedDevice {
           state == other.state;
 }
 
+/// Metadata only, from ready pairings in the current host profile.
+class OwnedPlanPage {
+  final List<PoolMember> devices;
+  final List<OwnedRun> runs;
+  final int active;
+  final int attention;
+  final int finished;
+  final int page;
+  final int pageSize;
+
+  const OwnedPlanPage({
+    required this.devices,
+    required this.runs,
+    required this.active,
+    required this.attention,
+    required this.finished,
+    required this.page,
+    required this.pageSize,
+  });
+
+  @override
+  int get hashCode =>
+      devices.hashCode ^
+      runs.hashCode ^
+      active.hashCode ^
+      attention.hashCode ^
+      finished.hashCode ^
+      page.hashCode ^
+      pageSize.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnedPlanPage &&
+          runtimeType == other.runtimeType &&
+          devices == other.devices &&
+          runs == other.runs &&
+          active == other.active &&
+          attention == other.attention &&
+          finished == other.finished &&
+          page == other.page &&
+          pageSize == other.pageSize;
+}
+
 class OwnedReview {
   final String reviewId;
   final String digest;
@@ -493,6 +582,7 @@ class OwnedReview {
 }
 
 class OwnedRun {
+  final String? localName;
   final OwnedRunWait? waiting;
   final String id;
   final String peer;
@@ -506,6 +596,7 @@ class OwnedRun {
   final String? result;
 
   const OwnedRun({
+    this.localName,
     this.waiting,
     required this.id,
     required this.peer,
@@ -521,6 +612,7 @@ class OwnedRun {
 
   @override
   int get hashCode =>
+      localName.hashCode ^
       waiting.hashCode ^
       id.hashCode ^
       peer.hashCode ^
@@ -538,6 +630,7 @@ class OwnedRun {
       identical(this, other) ||
       other is OwnedRun &&
           runtimeType == other.runtimeType &&
+          localName == other.localName &&
           waiting == other.waiting &&
           id == other.id &&
           peer == other.peer &&
