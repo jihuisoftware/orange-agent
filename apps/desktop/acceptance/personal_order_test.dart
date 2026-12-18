@@ -477,10 +477,13 @@ void main() {
         await waitFor(find.textContaining('正在取消，等待执行设备完成清理'));
         expect(key('order-cancel-confirm'), findsNothing);
         expect(find.text('取消已确认，未扣费。'), findsNothing);
+        expect(key('order-unused-hold'), findsNothing);
         File('${tmp.path}/cancel-pending').createSync();
         await file('released');
         await t.pump(const Duration(seconds: 4));
         await waitFor(find.text('取消已确认，未扣费。'));
+        final uncharged = '原冻结额中未计费 ${reviewed["max"]} 开发微积分。';
+        expect(t.widget<Text>(key('order-unused-hold')).data, uncharged);
         expect(find.textContaining('已取消 · 已结算'), findsOneWidget);
         await tap('退出取消流程并断开授权');
         await file('session-ended');
@@ -488,6 +491,10 @@ void main() {
         await tap('只读查询');
         await waitFor(find.textContaining('已取消 · 已结算'));
         expect(find.textContaining('实际费用 0'), findsOneWidget);
+        expect(t.widget<Text>(key('order-unused-hold')).data, uncharged);
+        debugPrint(
+          'CANCEL_HOLD pendingHidden=true matchedOriginal=true reopened=true',
+        );
         expect(key('order-cancel-review'), findsNothing);
         expect(key('order-view-answer'), findsNothing);
         await tap('断开下单授权');

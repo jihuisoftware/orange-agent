@@ -36,6 +36,7 @@ pub(super) struct State {
     key: Option<TextResultKey>,
     generation: Option<Uuid>,
     last: Option<(i64, String)>,
+    terminal: Option<String>,
     action: Option<(String, String, Instant)>,
     sent: bool,
 }
@@ -114,7 +115,11 @@ impl State {
             || job.invocation_id != key.invocation_id
             || job.root_budget_id != budget
             || !result_id(budget)
-            || job.reserved.0.units() > maximum
+            || job.reserved.0.units() != maximum
+            || self
+                .terminal
+                .as_ref()
+                .is_some_and(|state| state != &job.execution_state)
             || job
                 .charge
                 .is_some_and(|amount| amount.0.units() > job.reserved.0.units())
@@ -141,6 +146,9 @@ impl State {
             return Err(invalid());
         }
         self.last = Some((version, digest));
+        if !active {
+            self.terminal = Some(job.execution_state.clone());
+        }
         if !self.sent && matches!(job.execution_state.as_str(), "queued" | "running") {
             self.action = Some((
                 Uuid::new_v4().to_string(),
@@ -368,6 +376,13 @@ mod tests {
             .expect("actual charge");
         assert_eq!(result.receipt.charge.as_deref(), Some("121"));
         assert!(result.confirmation.is_none());
+        let t = state.start(&key()).expect("same order");
+        assert!(
+            state
+                .accept(t, snapshot("6", "running"), "root", 260)
+                .is_err()
+        );
+        assert!(state.action.is_none());
     }
 
     #[test]
@@ -381,6 +396,7 @@ mod tests {
             "invocation_id",
             "charge",
             "reserved",
+            "smaller_hold",
         ] {
             let mut bad = snapshot("1", "queued");
             match field {
@@ -391,6 +407,9 @@ mod tests {
                 "invocation_id" => bad.job.invocation_id = "other".into(),
                 "charge" => {
                     bad.job.charge = Some(serde_json::from_value(json!("1")).expect("amount"))
+                }
+                "smaller_hold" => {
+                    bad.job.reserved = serde_json::from_value(json!("259")).expect("amount")
                 }
                 _ => bad.job.reserved = serde_json::from_value(json!("261")).expect("amount"),
             }

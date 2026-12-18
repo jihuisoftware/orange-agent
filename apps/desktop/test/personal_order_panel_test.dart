@@ -122,9 +122,12 @@ class Orders implements RustLibApi {
   int cancelLogins = 0, cancelReads = 0, cancelPosts = 0, cancelEnded = 0;
   String? cancelFailure;
   String phase = 'queued';
+  bool awaitingSettlement = false;
+  String cancelledCharge = '0';
   Completer<CancellationReview>? delayed;
   CancellationReview review() {
-    final terminal = phase == 'cancelled' || phase == 'succeeded';
+    final terminal =
+        !awaitingSettlement && (phase == 'cancelled' || phase == 'succeeded');
     return CancellationReview(
       receipt: OrderReceipt(
         invocationId: 'original',
@@ -132,8 +135,10 @@ class Orders implements RustLibApi {
         reserved: '260',
         execution: phase,
         settlement: terminal ? 'settled' : 'pending',
-        charge: phase == 'cancelled'
-            ? '0'
+        charge: !terminal
+            ? null
+            : phase == 'cancelled'
+            ? cancelledCharge
             : phase == 'succeeded'
             ? '122'
             : null,
@@ -987,10 +992,12 @@ void main() {
       expect(key('cancel-confirm'), findsNothing);
       expect(find.textContaining('等待执行设备完成清理'), findsOneWidget);
       expect(find.textContaining('取消已确认'), findsNothing);
+      expect(key('unused-hold'), findsNothing);
       api.phase = 'cancelled';
       await t.pump(const Duration(seconds: 3));
       await t.pump();
       expect(find.text('取消已确认，未扣费。'), findsOneWidget);
+      expect(find.textContaining('未计费 260'), findsOneWidget);
       expect(api.cancelReads, 2);
       expect(api.cancelPosts, 1);
       expect(api.submits, 0);
@@ -1036,12 +1043,45 @@ void main() {
       await t.pump();
       expect(find.textContaining('实际费用 122'), findsOneWidget);
       expect(find.textContaining('保留原回复'), findsOneWidget);
+      expect(find.textContaining('未计费 138'), findsOneWidget);
+      await tap(t, key('cancel-to-answer'));
+      await t.pumpAndSettle();
+      expect(find.text('登录并授权读取回复'), findsOneWidget);
+      expect(api.cancelEnded, 1);
       expect(api.cancelPosts, 1);
       expect(api.submits, 0);
       await finish(t);
     },
   );
 
+  testWidgets(
+    'cancellation timeout reads original until settlement without claiming partial delivery',
+    (t) async {
+      final api = await cancellation(t)
+        ..cancelFailure = 'CANCEL_UNCONFIRMED';
+      await tap(t, key('cancel-confirm'));
+      await t.pumpAndSettle();
+      expect(key('cancel-confirm'), findsNothing);
+      expect(key('unused-hold'), findsNothing);
+      api.phase = 'cancelled';
+      api.awaitingSettlement = true;
+      await t.pump(const Duration(seconds: 3));
+      await t.pump();
+      expect(find.textContaining('仍在等待结算'), findsOneWidget);
+      expect(key('unused-hold'), findsNothing);
+      api.awaitingSettlement = false;
+      api.cancelledCharge = '100';
+      await t.pump(const Duration(seconds: 3));
+      await t.pump();
+      expect(find.textContaining('无法证明是否已交付部分文本'), findsOneWidget);
+      expect(find.textContaining('未计费 160'), findsOneWidget);
+      expect(key('cancel-to-answer'), findsNothing);
+      expect(api.cancelPosts, 1);
+      expect(api.cancelReads, 3);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
   testWidgets('stale or revoked consent cannot be replayed', (t) async {
     final api = await cancellation(t)
       ..cancelFailure = 'CANCEL_STALE';
@@ -1069,6 +1109,7 @@ void main() {
       await t.tap(key('cancel-confirm'));
       await t.pump();
       expect(api.cancelPosts, 1);
+      expect(key('cancel-sending'), findsOneWidget);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await t.pump();
       api.phase = 'cancelled';

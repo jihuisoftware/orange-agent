@@ -8,6 +8,7 @@ import 'personal_identity.dart';
 import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
 import 'delivery_review_panel.dart';
 import 'order_offers.dart';
+import 'order_status.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -562,25 +563,65 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         _busy = false;
         _cancellation = null;
         _notice = switch (code) {
+          'CANCEL_REVIEW_EXPIRED' => '确认已过期，未发送取消请求。请重新授权并核对原订单。',
           'CANCEL_STALE' => '任务状态已变化。请查询最新状态，如仍需取消，请重新授权。',
           'CANCEL_RESPONSE_INVALID' => '无法验证作业状态，已清空回执。请只读查询原订单。',
           _ =>
             _cancelSent ? '取消结果尚未确认。请只读核对原任务，不会自动重发。' : '无法读取任务状态，请检查连接后重新查询。',
         };
       });
+      // A timeout can follow acceptance. One fresh GET is safe, never replay
+      // the POST. Manual refresh and disconnect both cancel this timer.
+      if (writing && code == 'CANCEL_UNCONFIRMED') {
+        _refresh = Timer(const Duration(seconds: 3), () {
+          if (_current(epoch)) unawaited(_checkCancellation());
+        });
+      }
     }
+  }
+
+  void _openDeliveredAnswer(CancellationReview review) {
+    final key = _selected;
+    if (key == null ||
+        !_linked ||
+        _busy ||
+        _mode != _Mode.cancellation ||
+        _cancellation != review ||
+        review.receipt.execution != 'succeeded' ||
+        review.receipt.jobId != key.jobId ||
+        review.receipt.invocationId != key.invocationId) {
+      return;
+    }
+    if (!canDisplayPersonalRead(
+      widget.otherIdentity,
+      key.userId,
+      key.ownerId,
+    )) {
+      setState(() => _reset(message: accountConflict));
+      return;
+    }
+    setState(() {
+      _reset();
+      _selected = key;
+      _mode = _Mode.answer;
+    });
   }
 
   Widget _cancelPanel() {
     final review = _cancellation;
     final receipt = review?.receipt;
     return _block('核对取消请求', [
+      if (_cancelInFlight)
+        const Text(
+          '正在请求取消。确认设备清理和结算前，冻结额仍待核对。',
+          key: ValueKey('order-cancel-sending'),
+        )
+      else if (_cancelSent && review == null)
+        SelectableText('原调用编号 ${_selected!.invocationId} · 结算待核对'),
       if (review != null && receipt != null) ...[
         SelectableText('调用编号 ${receipt.invocationId} · 状态版本 ${review.version}'),
-        _stateLine(receipt),
-        if (receipt.execution == 'cancelling')
-          const Text('正在取消，等待执行设备完成清理。冻结额尚未确认释放。')
-        else if (_canCancel(receipt) &&
+        OrderStatus(receipt),
+        if (_canCancel(receipt) &&
             !_cancelSent &&
             review.confirmation != null) ...[
           const Text('确认后将请求停止此作业。若回复已交付，仍按实际用量结算。'),
@@ -594,12 +635,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           ),
         ] else if (_canCancel(receipt) && _cancelSent)
           const Text('作业仍在进行。如需再次请求取消，请重新授权并核对状态。')
-        else if (receipt.execution == 'succeeded')
-          const Text('任务已完成，保留原回复和结算记录。')
-        else if (receipt.execution == 'cancelled' &&
-            receipt.settlement == 'settled' &&
-            receipt.charge == '0')
-          const Text('取消已确认，未扣费。'),
+        else if (receipt.execution == 'succeeded') ...[
+          const Text('任务已完成，保留原回复和结算记录。'),
+          OutlinedButton.icon(
+            key: const ValueKey('order-cancel-to-answer'),
+            icon: const Icon(Icons.article_outlined),
+            onPressed: _busy ? null : () => _openDeliveredAnswer(review),
+            label: const Text('断开取消授权，登录后查看原回复'),
+          ),
+        ],
       ],
       TextButton(
         key: const ValueKey('order-cancel-read'),
@@ -779,7 +823,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   Widget _streamPanel(TextResultKey key, LiveTextFrame frame) {
     final r = frame.receipt;
     return _block('实时进度', [
-      _stateLine(r),
+      OrderStatus(r),
       if (frame.attemptNumber != null)
         Text('第 ${frame.attemptNumber} 次执行 · 事件序号 ${frame.eventSeq}'),
       if (_attemptReset) const Text('已切换执行尝试，上一轮的临时内容已清除。'),
@@ -795,10 +839,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         SelectableText(prefix, key: const ValueKey('stream-temporary')),
       ] else if (_canCancel(r))
         const Text('等待实时内容。设备未提供预览时，完成后会显示已提交的回复。')
-      else if (r.execution == 'cancelling')
-        const Text('取消中，等待设备清理和结算。')
-      else
-        const Text('本次执行已结束，没有可显示的回复。'),
+      else if (r.execution != 'cancelling')
+        const Text('没有已提交的回复。临时预览不会作为交付。'),
       TextButton(
         key: const ValueKey('stream-reconnect'),
         onPressed: () {
@@ -1600,33 +1642,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       ],
     ),
   ], emphasis: true);
-  Widget _stateLine(OrderReceipt r) {
-    const states = {
-      'queued': '排队中',
-      'running': '推理中',
-      'cancelling': '取消中',
-      'cancelled': '已取消',
-      'failed': '失败',
-      'succeeded': '成功',
-    };
-    const settlements = {'pending': '未结算', 'settled': '已结算', 'reversed': '已冲正'};
-    return Text(
-      '${states[r.execution] ?? "未知状态"} · ${settlements[r.settlement] ?? "待核对"} · 预留 ${r.reserved} · 实际费用 ${r.charge ?? "待确认"}',
-    );
-  }
-
   Widget _result(OrderReceipt r) {
     return _block('服务端订单回执', [
       SelectableText('作业编号 ${r.jobId}\n调用编号 ${r.invocationId}'),
-      _stateLine(r),
-      if (r.settlement == 'settled' &&
-          r.charge != null &&
-          BigInt.parse(r.charge!) <= BigInt.parse(r.reserved))
-        Text(
-          '原冻结额中未计费 ${BigInt.parse(r.reserved) - BigInt.parse(r.charge!)} 开发微积分。',
-          key: const ValueKey('order-unused-hold'),
-        ),
-      if (r.execution == 'cancelling') const Text('等待执行设备清理和结算，状态会自动更新。'),
+      OrderStatus(r),
       if (_canCancel(r) && _draft == null) ...[
         const Text('查看实时进度将断开下单会话并清空草稿。预览仅供查看。'),
         OutlinedButton.icon(

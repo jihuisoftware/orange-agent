@@ -663,6 +663,10 @@ fn record(db: &Connection, scope: &str, invocation: &str, job: JobView) -> Resul
             "pending" | "settled" | "reversed"
         )
         || (job.settlement_state == "settled" && job.charge.is_none())
+        || (matches!(
+            job.execution_state.as_str(),
+            "queued" | "running" | "cancelling"
+        ) && (job.settlement_state != "pending" || job.charge.is_some()))
     {
         return Err(invalid());
     }
@@ -958,7 +962,14 @@ mod tests {
             assert!(record(&store, &scope, "original", bad).is_err());
         }
         let mut bad = job();
+        bad.execution_state = "cancelled".into();
+        bad.settlement_state = "settled".into();
         bad.charge = Some(money("261"));
+        assert!(record(&store, &scope, "original", bad).is_err());
+        let mut bad = job();
+        bad.execution_state = "cancelling".into();
+        bad.settlement_state = "settled".into();
+        bad.charge = Some(money("0"));
         assert!(record(&store, &scope, "original", bad).is_err());
         let mut bad = job();
         bad.root_budget_id = "new".into();

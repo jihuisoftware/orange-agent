@@ -84,7 +84,7 @@ impl State {
             || value.job.job_id != key.job_id
             || value.job.invocation_id != key.invocation_id
             || value.job.root_budget_id != budget
-            || value.job.reserved.0.units() > maximum
+            || value.job.reserved.0.units() != maximum
         {
             return Err(invalid());
         }
@@ -483,6 +483,11 @@ mod tests {
         let (_, t) = s.start(&key()).expect("next");
         assert!(
             s.accept(t, frame(g, 1, 2, 1, "x"), "budget", 299, None)
+                .is_err()
+        );
+        let (_, t) = s.start(&key()).expect("next");
+        assert!(
+            s.accept(t, frame(g, 1, 2, 1, "x"), "budget", 301, None)
                 .is_err()
         );
         let mut k = key();
