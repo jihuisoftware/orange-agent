@@ -99,30 +99,7 @@ class _ScheduleCardState extends State<_ScheduleCard> {
       );
     }
 
-    final status = switch (s.state) {
-      'draft' => '等待确认',
-      'detached' => '重新配对后需再次确认',
-      'paused' => '已暂停，恢复后需再次确认',
-      'waiting' => '等待启动时间',
-      'due' => switch (s.next) {
-        'generate' => '准备生成候选',
-        'verify' => '准备独立复测',
-        'review' => '准备审阅计划',
-        _ => '待核对',
-      },
-      'approval' => '等待逐文件批准',
-      'select_device' => '等待选择 Linux 设备',
-      'remote_approval' => '等待核对上传或单独批准执行',
-      'syncing' => '正在核对原 Linux 任务',
-      'remote_blocked' => '远端未通过或执行未确认，请核对原任务',
-      'remote_invalid' => '原设备或结果已失效',
-      'roles' => '请核对审阅计划或意见',
-      'acceptance' => '等待人工验收',
-      'pending' => '结果未确认，不会重放',
-      'expired' => '已过期，未启动的步骤已停止',
-      'finished' => '已结束',
-      _ => '已停止，请核对结果',
-    };
+    final status = scheduleLabel(s.state, s.next);
     final enable = s.state == 'draft' || s.state == 'detached';
     return Card.outlined(
       child: Padding(

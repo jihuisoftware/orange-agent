@@ -121,7 +121,7 @@ fn proof(g: &Goal, id: &str) -> Result<String> {
 fn state(
     g: &Goal,
     p: &Plan,
-    session: &str,
+    session: Option<&str>,
     now: i64,
     remote: Option<&GoalRemoteView>,
 ) -> Result<(&'static str, Option<&'static str>)> {
@@ -170,13 +170,25 @@ fn state(
     if p.owner.is_none() {
         return Ok(("draft", None));
     }
-    if p.owner.as_deref() != Some(owner(g, session)?.as_str()) {
+    if p.owner != session.map(|s| owner(g, s)).transpose()? {
         return Ok(("detached", None));
     }
     if now < p.due {
         return Ok(("waiting", None));
     }
     Ok((if next == "sync" { "syncing" } else { "due" }, Some(next)))
+}
+
+pub(super) fn activity(
+    g: &Goal,
+    session: Option<&str>,
+    now: i64,
+    remote: Option<&GoalRemoteView>,
+) -> Result<Option<(&'static str, i64)>> {
+    g.schedule
+        .as_ref()
+        .map(|p| state(g, p, session, now, remote).map(|(status, _)| (status, p.due)))
+        .transpose()
 }
 
 #[cfg(test)]
@@ -192,7 +204,7 @@ pub(super) fn linked_view(
     let Some(p) = &g.schedule else {
         return Ok(None);
     };
-    let (state, next) = state(g, p, session, now, remote)?;
+    let (state, next) = state(g, p, Some(session), now, remote)?;
     let base = proof(g, session)?;
     let confirmation = match remote {
         None => base,

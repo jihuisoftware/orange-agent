@@ -51,8 +51,7 @@ struct Entry {
     job: String,
     bookmark: JobBookmark,
 }
-pub(super) fn private_db(root: &Path, filename: &str) -> Result<Connection> {
-    let file = root.join(filename);
+fn check_db_files(root: &Path, filename: &str) -> Result<()> {
     for suffix in ["", "-wal", "-shm", "-journal"] {
         let path = root.join(format!("{filename}{suffix}"));
         if let Ok(m) = path.symlink_metadata() {
@@ -68,6 +67,26 @@ pub(super) fn private_db(root: &Path, filename: &str) -> Result<Connection> {
             }
         }
     }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn read_only(root: &Path) -> Result<Connection> {
+    let name = "personal-jobs.sqlite";
+    check_db_files(root, name)?;
+    let conn = Connection::open_with_flags(
+        root.join(name),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(storage)?;
+    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")
+        .map_err(storage)?;
+    Ok(conn)
+}
+
+pub(super) fn private_db(root: &Path, filename: &str) -> Result<Connection> {
+    check_db_files(root, filename)?;
+    let file = root.join(filename);
     let mut options = std::fs::OpenOptions::new();
     options.create_new(true).write(true);
     #[cfg(unix)]

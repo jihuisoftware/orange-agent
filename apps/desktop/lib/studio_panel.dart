@@ -534,6 +534,10 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
               size.maxWidth >= 930 &&
               MediaQuery.textScalerOf(context).scale(14) <= 19;
           Widget details() => StudioActivity(
+            workspace: scopes
+                .where((w) => w.workspaceId == c.project?.workspaceId)
+                .firstOrNull,
+            onProjectDesk: widget.onProjectDesk,
             toWorkspaceDraft: widget.toWorkspaceDraft,
             key: ValueKey((c.handle, c.projectId)),
             goalSession: widget.goalSession,

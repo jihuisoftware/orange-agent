@@ -725,6 +725,130 @@ void main() {
       slow.writeAsStringSync(old);
     }
   });
+  testWidgets('workbench reads a detached project goal without dispatch', (
+    t,
+  ) async {
+    root = '$base/tool/examples/rust';
+    w = (await t.runAsync(() => grant(root, 'activity-root')))!;
+    final before = snapshot();
+    final project = (await t.runAsync(() async {
+      final id = await createStudioProject(
+        handle: handle,
+        title: 'Activity example',
+        workspace: scope(w),
+      );
+      return (await studioProjects(handle: handle))
+          .singleWhere((p) => p.id == id);
+    }))!;
+    Future<ProjectActivityView?> inspect({String? revision}) =>
+        inspectProjectActivity(
+          handle: handle,
+          project: project.id,
+          revision: revision ?? project.revision,
+          scope: scope(w),
+        );
+    final expected = await t.runAsync(() async {
+      expect(await inspect(), isNull);
+      final d = await pair(await start(1));
+      final checked = await call(d, 'check');
+      expect(checked.failed, 2);
+      final g = (await manage(
+        d,
+        'create',
+        task: 'Private example objective',
+        checked: checked.fingerprint,
+        limit: 4,
+      ))!;
+      Future<ProjectGoalView> schedule(ProjectGoalView goal, String action) =>
+          configureProjectSchedule(
+            handle: handle,
+            command: ProjectScheduleCommand(
+              scope: scope(w),
+              session: d.id,
+              revision: goal.revision,
+              action: action,
+              delaySeconds: action == 'draft' ? 600 : 0,
+              includeReview: false,
+              requireLinux: false,
+              confirmation: goal.schedule?.confirmation ?? '',
+            ),
+          );
+      final armed = await schedule(await schedule(g, 'draft'), 'enable');
+      expect((await inspect())!.scheduleState, 'waiting');
+      await close(d);
+      final saved = (await inspect())!;
+      expect(saved.revision, armed.revision);
+      expect(saved.scheduleState, 'detached');
+      expect(saved.used, 0);
+      await denied(inspect(revision: 'obsolete'), 'PROJECT_GOAL_CHANGED');
+      return saved;
+    });
+    expect(expected, isNotNull);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1280, 960);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+    Finder by(String key) => find.byKey(ValueKey(key));
+    Future<void> wait(Finder f) async {
+      final end = DateTime.now().add(const Duration(seconds: 15));
+      while (f.evaluate().isEmpty ||
+          t
+              .widgetList<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator),
+              )
+              .any((bar) => bar.value == null)) {
+        if (DateTime.now().isAfter(end)) fail('Missing $f');
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await t.pump(const Duration(milliseconds: 70));
+      }
+    }
+
+    Future<void> tap(Finder f) async {
+      await wait(f);
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f.hitTestable());
+      await t.pump();
+    }
+
+    await t.pumpWidget(
+      OrangeDesktopApp(
+        connect: () async => profile,
+        guidePreference: const _NoGuide(),
+        modelServiceDirectory: () async => '$base/profile/service',
+      ),
+    );
+    await wait(by('studio-input'));
+    await tap(by('studio-projects'));
+    await tap(find.text('Activity example').last);
+    await tap(by('studio-activity'));
+    await wait(by('project-activity-stage'));
+    expect(find.text('等待生成候选'), findsOneWidget);
+    expect(find.text('模型调用 0 / 4 次'), findsOneWidget);
+    expect(find.textContaining('重新配对后需再次确认'), findsOneWidget);
+    expect(find.textContaining('Private example objective'), findsNothing);
+    await tap(by('activity-project-open'));
+    await wait(by('desk-key'));
+    expect(find.text(root), findsOneWidget);
+    expect(t.widget<TextField>(by('desk-key')).controller!.text, isEmpty);
+    await t.runAsync(() async {
+      expect(await inspect(), expected);
+      await revokeWorkspace(
+        handle: handle,
+        workspaceId: w.workspaceId,
+        expectedVersion: w.permissionVersion,
+      );
+      await denied(inspect());
+    });
+    await t.pumpWidget(const SizedBox());
+    expect(snapshot(), before);
+    debugPrint(
+      'PROJECT_ACTIVITY active=waiting closed=detached opened=manual calls=0 unchanged=true staleDenied=true revoked=true',
+    );
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   testWidgets(
     'real workbench opens paired project without carrying conversation content',
     (t) async {

@@ -161,6 +161,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OwnedRunWait dco_decode_box_autoadd_owned_run_wait(dynamic raw);
 
   @protected
+  ProjectActivityView dco_decode_box_autoadd_project_activity_view(dynamic raw);
+
+  @protected
   ProjectCodingView dco_decode_box_autoadd_project_coding_view(dynamic raw);
 
   @protected
@@ -835,6 +838,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OwnedRunWait? dco_decode_opt_box_autoadd_owned_run_wait(dynamic raw);
 
   @protected
+  ProjectActivityView? dco_decode_opt_box_autoadd_project_activity_view(
+    dynamic raw,
+  );
+
+  @protected
   ProjectCodingView? dco_decode_opt_box_autoadd_project_coding_view(
     dynamic raw,
   );
@@ -966,6 +974,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PoolObservation dco_decode_pool_observation(dynamic raw);
+
+  @protected
+  ProjectActivityView dco_decode_project_activity_view(dynamic raw);
 
   @protected
   ProjectCodingView dco_decode_project_coding_view(dynamic raw);
@@ -1401,6 +1412,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedRunWait sse_decode_box_autoadd_owned_run_wait(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectActivityView sse_decode_box_autoadd_project_activity_view(
     SseDeserializer deserializer,
   );
 
@@ -2273,6 +2289,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectActivityView? sse_decode_opt_box_autoadd_project_activity_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectCodingView? sse_decode_opt_box_autoadd_project_coding_view(
     SseDeserializer deserializer,
   );
@@ -2420,6 +2441,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PoolObservation sse_decode_pool_observation(SseDeserializer deserializer);
+
+  @protected
+  ProjectActivityView sse_decode_project_activity_view(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ProjectCodingView sse_decode_project_coding_view(
@@ -2975,6 +3001,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_owned_run_wait(
     OwnedRunWait self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_activity_view(
+    ProjectActivityView self,
     SseSerializer serializer,
   );
 
@@ -4128,6 +4160,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_project_activity_view(
+    ProjectActivityView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_project_coding_view(
     ProjectCodingView? self,
     SseSerializer serializer,
@@ -4301,6 +4339,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_pool_observation(
     PoolObservation self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_activity_view(
+    ProjectActivityView self,
     SseSerializer serializer,
   );
 

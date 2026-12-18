@@ -250,6 +250,78 @@ fn read(
     }
     Ok(Some(g))
 }
+// Inspect the last saved state, never a live tool report. Query the project
+// link and the versioned workspace goal in a single read-only snapshot.
+pub(crate) async fn activity(
+    handle: String,
+    project: String,
+    revision: String,
+    scope: HostWorkspaceRef,
+) -> Result<Option<crate::api::checks::ProjectActivityView>> {
+    crate::actor::call(handle.clone(), move |registry, _| {
+        let host = registry.current(&handle)?;
+        let access = grant(host, &scope)?;
+        let mut conn = personal_jobs::read_only(&host.root).map_err(storage)?;
+        let tx = conn.transaction().map_err(storage)?;
+        let linked: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM studio_projects_v1
+             WHERE id=? AND revision=? AND workspace=? AND version=?)",
+                params![
+                    project,
+                    revision,
+                    scope.workspace_id,
+                    scope.permission_version
+                ],
+                |r| r.get(0),
+            )
+            .map_err(storage)?;
+        if !linked {
+            return Err(changed());
+        }
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+             WHERE type='table' AND name='project_goals')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage)?;
+        if !exists {
+            return Ok(None);
+        }
+        let Some(g) = read(&tx, &scope, &access)? else {
+            return Ok(None);
+        };
+        let remote = remote::status(&tx, &g)?;
+        let session = host
+            .project_desk
+            .as_ref()
+            .filter(|s| s.workspace == scope.workspace_id && s.token == scope.session_token)
+            .map(|s| s.id.as_str());
+        let schedule = schedule::activity(&g, session, runs::now()?, remote.as_ref())?;
+        if access.is_revoked() {
+            return Err(changed());
+        }
+        Ok(Some(crate::api::checks::ProjectActivityView {
+            revision: g.revision,
+            stage: g.stage,
+            pending: g.pending,
+            paused: g.paused,
+            used: g.used,
+            budget: g.budget,
+            verified_passed: g.verified,
+            schedule_state: schedule.map(|(s, _)| s.to_string()),
+            due_unix: schedule.map(|(_, d)| d.to_string()),
+            linux_required: g.linux_required,
+            assessment: g.assessment.is_some(),
+            model_issue: g.model_issue.is_some(),
+            remote_state: remote.map(|r| r.state),
+        }))
+    })
+    .await
+}
+
 pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
     crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&handle)?;

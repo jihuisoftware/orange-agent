@@ -80,6 +80,18 @@ Future<void> closeProjectDesk({
   session: session,
 );
 
+Future<ProjectActivityView?> inspectProjectActivity({
+  required String handle,
+  required String project,
+  required String revision,
+  required HostWorkspaceRef scope,
+}) => RustLib.instance.api.crateApiChecksInspectProjectActivity(
+  handle: handle,
+  project: project,
+  revision: revision,
+  scope: scope,
+);
+
 /// Schedule only generation, isolated testing and preparation of a review draft.
 /// The session owner must approve file effects and review calls separately.
 Future<ProjectGoalView> configureProjectSchedule({
@@ -307,6 +319,74 @@ class GoalRemoteView {
           fingerprint == other.fingerprint &&
           verdict == other.verdict &&
           resultSha256 == other.resultSha256;
+}
+
+/// Metadata only. No objective, workspace contents, device IDs, or approval tokens.
+class ProjectActivityView {
+  final String revision;
+  final String stage;
+  final String? pending;
+  final bool paused;
+  final int used;
+  final int budget;
+  final int verifiedPassed;
+  final String? scheduleState;
+  final String? dueUnix;
+  final bool linuxRequired;
+  final bool assessment;
+  final String? remoteState;
+  final bool modelIssue;
+
+  const ProjectActivityView({
+    required this.revision,
+    required this.stage,
+    this.pending,
+    required this.paused,
+    required this.used,
+    required this.budget,
+    required this.verifiedPassed,
+    this.scheduleState,
+    this.dueUnix,
+    required this.linuxRequired,
+    required this.assessment,
+    this.remoteState,
+    required this.modelIssue,
+  });
+
+  @override
+  int get hashCode =>
+      revision.hashCode ^
+      stage.hashCode ^
+      pending.hashCode ^
+      paused.hashCode ^
+      used.hashCode ^
+      budget.hashCode ^
+      verifiedPassed.hashCode ^
+      scheduleState.hashCode ^
+      dueUnix.hashCode ^
+      linuxRequired.hashCode ^
+      assessment.hashCode ^
+      remoteState.hashCode ^
+      modelIssue.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectActivityView &&
+          runtimeType == other.runtimeType &&
+          revision == other.revision &&
+          stage == other.stage &&
+          pending == other.pending &&
+          paused == other.paused &&
+          used == other.used &&
+          budget == other.budget &&
+          verifiedPassed == other.verifiedPassed &&
+          scheduleState == other.scheduleState &&
+          dueUnix == other.dueUnix &&
+          linuxRequired == other.linuxRequired &&
+          assessment == other.assessment &&
+          remoteState == other.remoteState &&
+          modelIssue == other.modelIssue;
 }
 
 class ProjectCodingView {

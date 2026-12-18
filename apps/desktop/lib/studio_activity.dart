@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'agent_controller.dart';
 import 'device_plan_center.dart';
 import 'personal_navigation.dart';
+import 'project_activity.dart';
 import 'run_phase.dart';
 import 'src/rust/api/goals.dart';
 import 'src/rust/api/host.dart';
@@ -23,10 +24,14 @@ class StudioActivity extends StatefulWidget {
     this.coder = false,
     required this.close,
     this.goalSession,
+    this.workspace,
+    this.onProjectDesk,
     this.toWorkspaceDraft,
     this.missions,
   });
   final StudioController studio;
+  final WorkspaceView? workspace;
+  final ValueChanged<WorkspaceView>? onProjectDesk;
   final TextGoalSession? goalSession;
   final bool Function(String)? toWorkspaceDraft;
   final MissionDriver? missions;
@@ -51,6 +56,9 @@ class _StudioActivityState extends State<StudioActivity> {
     final colors = theme.colorScheme;
     final agent = widget.agent;
     final room = c.room;
+    final project = c.project;
+    final workspace = widget.workspace;
+    final section = PersonalNavigation.current(context);
     return ColoredBox(
       color: colors.surfaceContainerLow,
       child: ListView(
@@ -120,6 +128,32 @@ class _StudioActivityState extends State<StudioActivity> {
               },
             ),
           const Divider(height: 28),
+          if (project != null &&
+              project.workspaceId != null &&
+              !c.hidden &&
+              (section == null || section == PersonalSection.studio)) ...[
+            if (project.locked ||
+                workspace == null ||
+                workspace.workspaceId != project.workspaceId ||
+                !workspace.permissionActive ||
+                !workspace.sessionAccess ||
+                workspace.sessionToken == null)
+              const Text('编程目标已隐藏，请先恢复关联目录的访问权限。')
+            else
+              ProjectActivity(
+                key: ValueKey((
+                  c.handle,
+                  project.id,
+                  project.revision,
+                  workspace,
+                )),
+                handle: c.handle,
+                project: project,
+                workspace: workspace,
+                open: widget.onProjectDesk,
+              ),
+            const Divider(height: 28),
+          ],
           DevicePlanCenter(
             key: ValueKey(c.handle),
             handle: c.handle,

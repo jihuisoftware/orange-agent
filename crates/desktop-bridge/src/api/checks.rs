@@ -265,6 +265,40 @@ pub struct ProjectScheduleView {
     pub confirmation: String,
 }
 
+/// Metadata only. No objective, workspace contents, device IDs, or approval tokens.
+pub struct ProjectActivityView {
+    pub revision: String,
+    pub stage: String,
+    pub pending: Option<String>,
+    pub paused: bool,
+    pub used: u32,
+    pub budget: u32,
+    pub verified_passed: u32,
+    pub schedule_state: Option<String>,
+    pub due_unix: Option<String>,
+    pub linux_required: bool,
+    pub assessment: bool,
+    pub remote_state: Option<String>,
+    pub model_issue: bool,
+}
+
+pub async fn inspect_project_activity(
+    handle: String,
+    project: String,
+    revision: String,
+    scope: HostWorkspaceRef,
+) -> Result<Option<ProjectActivityView>, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::goals::activity(handle, project, revision, scope).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, project, revision, scope);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
 pub struct ProjectGoalView {
     pub linux_required: bool,
     pub schedule: Option<ProjectScheduleView>,

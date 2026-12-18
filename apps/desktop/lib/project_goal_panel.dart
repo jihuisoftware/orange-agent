@@ -24,23 +24,7 @@ class _ProjectGoalPlan extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final g = plan;
-    final status = g.paused
-        ? '已暂停'
-        : g.pending != null
-        ? '结果未确认'
-        : switch (g.stage) {
-            'ready' => '等待生成候选',
-            'model_failed' => '模型执行未完成',
-            'review' => '等待逐文件批准',
-            'verify' => '已写入，待独立验收',
-            'verified' => '独立验收通过',
-            'accepted' => '目标已验收',
-            'failed' => '复测失败或用例发生变化',
-            'exhausted' => '已用完可分配的编程额度',
-            'unresolved' => '尚未得到通过的候选',
-            'reverted' => '已恢复原始文件',
-            _ => '等待核对',
-          };
+    final status = projectStageLabel(g.stage, g.paused, g.pending);
     final canReview =
         !g.paused &&
         g.stage != 'reverted' &&
