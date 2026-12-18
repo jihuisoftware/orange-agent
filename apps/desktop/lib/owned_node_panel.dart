@@ -21,8 +21,10 @@ class OwnedNodePanel extends StatefulWidget {
     super.key,
     required this.handle,
     this.workspaces = const [],
+    this.toWorkspaceDraft,
   });
   final List<WorkspaceView> workspaces;
+  final bool Function(String)? toWorkspaceDraft;
   final String handle;
   @override
   State<OwnedNodePanel> createState() => _OwnedNodePanelState();
@@ -674,8 +676,11 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                             : () => showDialog<void>(
                                 context: context,
                                 barrierDismissible: false,
-                                builder: (_) =>
-                                    OwnedRunDialog(handle: handle, device: d),
+                                builder: (_) => OwnedRunDialog(
+                                  handle: handle,
+                                  device: d,
+                                  toWorkspaceDraft: widget.toWorkspaceDraft,
+                                ),
                               ),
                         icon: const Icon(Icons.schedule),
                         label: const Text('设备计划任务'),

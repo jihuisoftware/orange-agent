@@ -30,11 +30,13 @@ class StudioPanel extends StatefulWidget {
     this.onProjectDesk,
     this.agent,
     this.goalSession,
+    this.toWorkspaceDraft,
     this.missions,
   });
   final ChatGateway gateway;
   final AgentController? agent;
   final TextGoalSession? goalSession;
+  final bool Function(String)? toWorkspaceDraft;
   final MissionDriver? missions;
   final List<WorkspaceView> workspaces;
   final bool modelReady;
@@ -532,6 +534,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
               size.maxWidth >= 930 &&
               MediaQuery.textScalerOf(context).scale(14) <= 19;
           Widget details() => StudioActivity(
+            toWorkspaceDraft: widget.toWorkspaceDraft,
             key: ValueKey((c.handle, c.projectId)),
             goalSession: widget.goalSession,
             missions: widget.missions,

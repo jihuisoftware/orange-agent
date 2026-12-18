@@ -12,8 +12,10 @@ class GoalDevicePicker extends StatefulWidget {
     required this.handle,
     required this.id,
     required this.revision,
+    required this.toWorkspaceDraft,
   });
   final String handle, id, revision;
+  final bool Function(String)? toWorkspaceDraft;
   @override
   State<GoalDevicePicker> createState() => _PickerState();
 }
@@ -41,6 +43,7 @@ class _PickerState extends State<GoalDevicePicker> {
       final selected = device;
       if (data != null && selected != null) {
         return OwnedRunDialog(
+          toWorkspaceDraft: widget.toWorkspaceDraft,
           handle: widget.handle,
           device: selected,
           source: (id: widget.id, revision: widget.revision, steps: data.$1),

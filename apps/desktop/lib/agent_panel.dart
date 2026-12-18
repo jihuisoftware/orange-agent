@@ -379,7 +379,7 @@ class AgentPanelState extends State<AgentPanel> with WidgetsBindingObserver {
                   ),
               const SizedBox(height: 12),
               if (fromGoal)
-                const Text('已放入验收结果。请先补充操作要求，重新选择工作区和所需权限。切到后台时此草稿会清除。'),
+                const Text('已放入参考文本。请先补充操作要求，重新选择工作区和所需权限。切到后台时此草稿会清除。'),
               SectionTarget(
                 PersonalSection.task,
                 child: TextField(

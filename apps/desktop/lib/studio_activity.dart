@@ -23,10 +23,12 @@ class StudioActivity extends StatefulWidget {
     this.coder = false,
     required this.close,
     this.goalSession,
+    this.toWorkspaceDraft,
     this.missions,
   });
   final StudioController studio;
   final TextGoalSession? goalSession;
+  final bool Function(String)? toWorkspaceDraft;
   final MissionDriver? missions;
   final AgentController? agent;
   final bool ready;
@@ -118,7 +120,11 @@ class _StudioActivityState extends State<StudioActivity> {
               },
             ),
           const Divider(height: 28),
-          DevicePlanCenter(key: ValueKey(c.handle), handle: c.handle),
+          DevicePlanCenter(
+            key: ValueKey(c.handle),
+            handle: c.handle,
+            toWorkspaceDraft: widget.toWorkspaceDraft,
+          ),
           const Divider(height: 28),
           if (widget.missions != null &&
               widget.goalSession != null &&

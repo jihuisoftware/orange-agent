@@ -11,6 +11,8 @@ import 'package:orange_desktop/owned_node_panel.dart';
 import 'package:orange_desktop/goal_journal.dart';
 import 'package:orange_desktop/text_goal_panel.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/agent_controller.dart';
+import 'package:orange_desktop/agent_panel.dart';
 import 'package:orange_desktop/studio_activity.dart';
 import 'package:orange_desktop/studio_controller.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
@@ -126,10 +128,32 @@ void main() {
         return next;
       });
       expect(source, isNotNull);
+      final task = GlobalKey<AgentPanelState>();
+      final controller = AgentController(
+        NativeAgentCommands(handle),
+        serviceDirectory: () async => 'managed',
+      );
+      addTearDown(controller.dispose);
       await t.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: TextGoalPanel(gateway: ChatGateway(handle), journal: j),
+            body: Stack(
+              children: [
+                Offstage(
+                  child: AgentPanel(
+                    key: task,
+                    controller: controller,
+                    workspaces: const [],
+                  ),
+                ),
+                TextGoalPanel(
+                  gateway: ChatGateway(handle),
+                  journal: j,
+                  toWorkspaceDraft: (text) =>
+                      task.currentState!.stageReviewedText(text),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -172,10 +196,7 @@ void main() {
       }
       expect(find.textContaining('节点已接收'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
-      await tap(find.byTooltip('关闭计划任务'));
-      await t.pumpAndSettle();
-      expect(find.text('复制为设备计划'), findsOneWidget);
-      await t.runAsync(() async {
+      final answer = await t.runAsync(() async {
         final row = (await history()).single;
         for (var i = 0; i < 60; i++) {
           final status = await syncOwnedRun(
@@ -190,15 +211,49 @@ void main() {
             expect(original.proposal, source.proposal);
             expect(original.steps, isEmpty);
             expect(original.outputs, isEmpty);
-            await forgetOwnedRun(handle: handle, peer: device.peer, id: row.id);
-            await revokeOwnedDevice(handle: handle, peer: device.peer);
-            return;
+            return status;
           }
           expect(status.state, anyOf('queued', 'running', 'waiting'));
           await Future<void>.delayed(const Duration(milliseconds: 500));
         }
         fail('Device did not finish the copied goal');
       });
+      expect(answer, isNotNull);
+      expect(task.currentState!.prompt.text, isEmpty);
+      await tap(find.text('同步结果'));
+      await tap(find.byKey(const ValueKey('run-to-draft')));
+      for (var i = 0; i < 100 && task.currentState!.prompt.text.isEmpty; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await t.pump(const Duration(milliseconds: 30));
+      }
+      await t.pumpAndSettle();
+      expect(find.text('复制为设备计划'), findsOneWidget);
+      final state = task.currentState!;
+      expect(state.prompt.text, endsWith(jsonEncode(answer!.result)));
+      expect(state.selected, isNull);
+      expect(
+        state.allowCreation ||
+            state.allowEditing ||
+            state.allowMemory ||
+            state.writeMemory,
+        isFalse,
+      );
+      expect(controller.runId, isNull);
+      expect(state.stageReviewedText('replacement'), isFalse);
+      await t.runAsync(() async {
+        await forgetOwnedRun(handle: handle, peer: device.peer, id: answer.id);
+        await revokeOwnedDevice(handle: handle, peer: device.peer);
+      });
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      expect(state.prompt.text, isEmpty);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await t.pump();
+      debugPrint(
+        'DEVICE_DRAFT answerVerified=true permissionReset=true executed=false backgroundCleared=true',
+      );
     });
     return;
   }

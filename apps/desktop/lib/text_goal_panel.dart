@@ -88,8 +88,12 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
     }
     final route = DialogRoute<void>(
       context: context,
-      builder: (_) =>
-          GoalDevicePicker(handle: handle, id: id, revision: revision),
+      builder: (_) => GoalDevicePicker(
+        handle: handle,
+        id: id,
+        revision: revision,
+        toWorkspaceDraft: widget.panel.toWorkspaceDraft,
+      ),
     );
     transfer = route;
     await Navigator.of(context).push(route);

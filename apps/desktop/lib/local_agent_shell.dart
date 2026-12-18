@@ -251,8 +251,17 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
     };
   }
 
+  bool stageReference(String text) {
+    if (!mounted || taskPanel.currentState?.stageReviewedText(text) != true) {
+      return false;
+    }
+    PersonalNavigation.jumpTo(context, PersonalSection.task);
+    return true;
+  }
+
   Widget _studio() {
     Widget home() => StudioPanel(
+      toWorkspaceDraft: stageReference,
       goalSession: goalSession,
       missions: missions,
       agent: controller,
@@ -345,13 +354,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
           child: TextGoalPanel(
             session: goalSession,
             missions: missions,
-            toWorkspaceDraft: (text) {
-              if (taskPanel.currentState?.stageReviewedText(text) != true) {
-                return false;
-              }
-              PersonalNavigation.jumpTo(context, PersonalSection.task);
-              return true;
-            },
+            toWorkspaceDraft: stageReference,
             journal: GoalJournal(widget.host.handle),
             key: ValueKey(widget.host.handle),
             gateway: ChatGateway(widget.host.handle),
@@ -435,6 +438,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
           child: KeyedSubtree(
             key: deviceEntry,
             child: OwnedNodePanel(
+              toWorkspaceDraft: stageReference,
               workspaces: workspaces,
               key: ValueKey(widget.host.handle),
               handle: widget.host.handle,

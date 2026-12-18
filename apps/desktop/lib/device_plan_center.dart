@@ -9,11 +9,19 @@ import 'src/rust/api/owned_node.dart';
 /// A snapshot from the active host's local database only. Device traffic
 /// requires a separate explicit action inside the selected plan.
 class DevicePlanCenter extends StatefulWidget {
-  const DevicePlanCenter({super.key, required this.handle}) : expanded = false;
-  const DevicePlanCenter._all({required this.handle}) : expanded = true;
+  const DevicePlanCenter({
+    super.key,
+    required this.handle,
+    this.toWorkspaceDraft,
+  }) : expanded = false;
+  const DevicePlanCenter._all({
+    required this.handle,
+    required this.toWorkspaceDraft,
+  }) : expanded = true;
 
   final String handle;
   final bool expanded;
+  final bool Function(String)? toWorkspaceDraft;
   @override
   State<DevicePlanCenter> createState() => _CenterState();
 }
@@ -178,6 +186,7 @@ class _CenterState extends State<DevicePlanCenter> with WidgetsBindingObserver {
     unawaited(
       show(
         OwnedRunDialog(
+          toWorkspaceDraft: widget.toWorkspaceDraft,
           handle: widget.handle,
           device: m.device,
           target: (id: row.id, fingerprint: row.fingerprint),
@@ -246,7 +255,12 @@ class _CenterState extends State<DevicePlanCenter> with WidgetsBindingObserver {
           ],
           TextButton(
             key: const ValueKey('device-plans-all'),
-            onPressed: () => show(DevicePlanCenter._all(handle: widget.handle)),
+            onPressed: () => show(
+              DevicePlanCenter._all(
+                handle: widget.handle,
+                toWorkspaceDraft: widget.toWorkspaceDraft,
+              ),
+            ),
             child: Text('全部设备计划（${count(d, "all")}）'),
           ),
         ],

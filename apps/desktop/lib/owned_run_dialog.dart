@@ -22,15 +22,18 @@ class OwnedRunDialog extends StatelessWidget {
     required this.device,
     this.target,
     this.source,
+    this.toWorkspaceDraft,
   }) : assert(target == null || source == null);
   final String handle;
   final OwnedDevice device;
   final DeviceGoalDraft? source;
+  final bool Function(String)? toWorkspaceDraft;
   final ({String id, String fingerprint})? target;
   @override
   Widget build(BuildContext context) => _RunSession(
     key: ValueKey((handle, device, target, source)),
     source: source,
+    toWorkspaceDraft: toWorkspaceDraft,
     target: target,
     handle: handle,
     device: device,
@@ -45,11 +48,13 @@ class _RunSession extends StatefulWidget {
     required this.device,
     required this.target,
     required this.source,
+    required this.toWorkspaceDraft,
   });
 
   final String handle;
   final OwnedDevice device;
   final DeviceGoalDraft? source;
+  final bool Function(String)? toWorkspaceDraft;
   final ({String id, String fingerprint})? target;
 
   @override
@@ -395,6 +400,48 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     } catch (_) {
       return false;
     }
+  }
+
+  Future<void> copyAnswer(OwnedRun shown) async {
+    final stage = widget.toWorkspaceDraft;
+    if (stage == null || busy || answer != shown || shown.result == null) {
+      return;
+    }
+    final n = ++epoch;
+    hideAnswer();
+    setState(() {
+      busy = true;
+      note = '正在向设备核对回答和访问权限…';
+    });
+
+    // Await any older read first. Always perform a fresh authorized read
+    // after the explicit copy action, even if the monitor just succeeded.
+    final prior = checks[shown.id];
+    final priorValid = prior == null || await prior;
+    if (!current(n)) return;
+    final valid = priorValid && await verifyAnswer(shown);
+    if (!mounted || n != epoch) return;
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      setState(() {
+        busy = false;
+        note = '已离开确认页，没有复制。';
+      });
+      return;
+    }
+    final expiryUnix = int.tryParse(shown.expiresUnix ?? '') ?? 0;
+    if (!valid || expiryUnix * 1000 <= DateTime.now().millisecondsSinceEpoch) {
+      note = '无法核对原回答或授权，未复制。请重新同步。';
+      await load();
+      return;
+    }
+    if (stage(shown.result!)) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      busy = false;
+      note = '任务页已有草稿或正在执行，未覆盖。请处理后重新同步。';
+    });
   }
 
   void monitorAnswer(int ticket, String id) {
@@ -867,6 +914,17 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     );
     if (answer case final a?) {
       yield SelectableText(a.result!, key: const ValueKey('run-result'));
+      if (widget.toWorkspaceDraft != null) {
+        yield const Text(
+          '复制时会重新向设备核对授权。只放入空白任务草稿作为参考，不启动任务、不继承工作区权限。复制后是独立文本，切到后台会清除草稿。',
+        );
+        yield OutlinedButton.icon(
+          key: const ValueKey('run-to-draft'),
+          icon: const Icon(Icons.note_add_outlined),
+          onPressed: busy ? null : () => copyAnswer(a),
+          label: const Text('复制为本机任务草稿'),
+        );
+      }
       yield Align(
         alignment: Alignment.centerLeft,
         child: TextButton(
