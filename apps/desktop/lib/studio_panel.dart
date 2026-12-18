@@ -9,6 +9,7 @@ import 'studio_activity.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
 import 'personal_navigation.dart';
+import 'project_progress.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_controller.dart';
@@ -28,6 +29,7 @@ class StudioPanel extends StatefulWidget {
     this.coder = false,
     this.onTask,
     this.onProjectDesk,
+    this.onProjectDraft,
     this.agent,
     this.goalSession,
     this.toWorkspaceDraft,
@@ -44,6 +46,7 @@ class StudioPanel extends StatefulWidget {
   final bool coder;
   final bool Function(WorkspaceView)? onTask;
   final ValueChanged<WorkspaceView>? onProjectDesk;
+  final ValueChanged<ProjectDraft>? onProjectDraft;
   @override
   State<StudioPanel> createState() => _StudioPanelState();
 }
@@ -538,6 +541,25 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                 .where((w) => w.workspaceId == c.project?.workspaceId)
                 .firstOrNull,
             onProjectDesk: widget.onProjectDesk,
+            projectInput: c.busy || c.hidden || c.room?.head.archived == true
+                ? ''
+                : draft.text,
+            onProjectDraft: widget.onProjectDraft == null
+                ? null
+                : (request) {
+                    if (!mounted ||
+                        c.busy ||
+                        c.hidden ||
+                        request.handle != c.handle ||
+                        c.projectId != request.project ||
+                        c.project?.revision != request.revision ||
+                        c.project?.locked != false ||
+                        !scopes.contains(request.workspace) ||
+                        request.text != draft.text) {
+                      return;
+                    }
+                    widget.onProjectDraft!(request);
+                  },
             toWorkspaceDraft: widget.toWorkspaceDraft,
             key: ValueKey((c.handle, c.projectId)),
             goalSession: widget.goalSession,

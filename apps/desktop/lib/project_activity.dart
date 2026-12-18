@@ -15,11 +15,15 @@ class ProjectActivity extends StatefulWidget {
     required this.project,
     required this.workspace,
     required this.open,
+    required this.input,
+    required this.copy,
   });
   final String handle;
   final StudioProject project;
   final WorkspaceView workspace;
   final ValueChanged<WorkspaceView>? open;
+  final String input;
+  final ValueChanged<ProjectDraft>? copy;
   @override
   State<ProjectActivity> createState() => _ProjectActivityState();
 }
@@ -60,7 +64,7 @@ class _ProjectActivityState extends State<ProjectActivity>
     }
   }
 
-  Future<void> read({bool open = false}) async {
+  Future<void> read({bool open = false, String? copy}) async {
     if (hidden || busy) return;
     final ticket = ++epoch;
     final old = snapshot;
@@ -85,9 +89,22 @@ class _ProjectActivityState extends State<ProjectActivity>
       setState(() {
         snapshot = row;
         busy = false;
-        if (open && old != row) issue = '进度已更新，请重新核对。';
+        if ((open || copy != null) && old != row) issue = '进度已更新，请重新核对。';
       });
       if (open && old == row) widget.open?.call(w);
+      if (copy != null &&
+          old == null &&
+          row == null &&
+          copy == widget.input &&
+          validProjectInput(copy)) {
+        widget.copy?.call((
+          handle: widget.handle,
+          project: widget.project.id,
+          revision: widget.project.revision,
+          workspace: w,
+          text: copy,
+        ));
+      }
     } catch (_) {
       if (mounted && ticket == epoch) {
         setState(() {
@@ -168,6 +185,30 @@ class _ProjectActivityState extends State<ProjectActivity>
           Text('本机记录 · 未检查文件或远端', style: Theme.of(context).textTheme.bodySmall),
         ] else if (!busy && issue == null)
           const Text('暂无已保存的编程目标。请在关联目录中手动配对项目工具。'),
+        if (!busy &&
+            issue == null &&
+            g == null &&
+            widget.copy != null &&
+            widget.input.trim().isNotEmpty)
+          ExpansionTile(
+            key: ValueKey(('activity-requirement', widget.input.hashCode)),
+            tilePadding: EdgeInsets.zero,
+            title: const Text('核对编程需求'),
+            children: [
+              if (!validProjectInput(widget.input))
+                const Text('请输入单行需求，最多 800 字节。不会截断或自动合并。')
+              else ...[
+                SelectableText(widget.input),
+                Text('目标目录 · ${widget.workspace.displayPath}'),
+                const Text('只复制当前输入，不带历史、附件或写入授权。保留原文，配对后仍需手动开始。'),
+                FilledButton(
+                  key: const ValueKey('activity-stage-requirement'),
+                  onPressed: () => read(copy: widget.input),
+                  child: const Text('复制到编程草稿'),
+                ),
+              ],
+            ],
+          ),
         if (widget.open != null && (issue == null || g != null))
           TextButton.icon(
             key: const ValueKey('activity-project-open'),

@@ -24,12 +24,14 @@ class ProjectReportPanel extends StatefulWidget {
     this.editings = const [],
     this.creations = const [],
     this.initialWorkspace,
+    this.takeDraft,
     super.key,
   });
   final ChatGateway gateway;
   final List<EditingAccessView> editings;
   final List<CreationAccessView> creations;
   final WorkspaceView? initialWorkspace;
+  final ProjectDraft? Function()? takeDraft;
   final List<WorkspaceView> workspaces;
   @override
   State<ProjectReportPanel> createState() => _ProjectReportPanelState();
@@ -338,6 +340,7 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
                 key: ValueKey(('desk', selected!.workspaceId)),
                 handle: widget.gateway.handle,
                 workspace: selected!,
+                takeDraft: widget.takeDraft,
                 editings: widget.editings,
                 creations: widget.creations,
                 onExit: () => setState(() => desk = false),

@@ -1,3 +1,21 @@
+import 'dart:convert';
+
+import 'src/rust/api/host.dart';
+
+/// One explicit copy. No session history, attachment, tool or approval data.
+typedef ProjectDraft = ({
+  String handle,
+  String project,
+  String revision,
+  WorkspaceView workspace,
+  String text,
+});
+
+bool validProjectInput(String text) =>
+    text.trim().isNotEmpty &&
+    utf8.encode(text).length <= 800 &&
+    !RegExp(r'[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]').hasMatch(text);
+
 /// Shared by the workbench snapshot and the paired project desk.
 String projectStageLabel(String stage, bool paused, String? pending) => paused
     ? '已暂停'

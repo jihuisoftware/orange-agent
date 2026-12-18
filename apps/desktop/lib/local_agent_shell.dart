@@ -28,6 +28,7 @@ import 'personal_diagnostics.dart';
 import 'personal_update_panel.dart';
 import 'worker_drain.dart';
 import 'personal_navigation.dart';
+import 'project_progress.dart';
 import 'memory_controller.dart';
 import 'knowledge_panel.dart';
 import 'memory_panel.dart';
@@ -58,7 +59,8 @@ class LocalAgentShell extends StatefulWidget {
   State<LocalAgentShell> createState() => _LocalAgentShellState();
 }
 
-class _LocalAgentShellState extends State<LocalAgentShell> {
+class _LocalAgentShellState extends State<LocalAgentShell>
+    with WidgetsBindingObserver {
   late final AgentController controller;
   late final RecoveryController recovery;
   late final RetentionController retention;
@@ -84,11 +86,20 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   final knowledgePanel = GlobalKey<KnowledgePanelState>();
   List<WorkspaceView> workspaces = [];
   WorkspaceView? deskWorkspace;
+  ProjectDraft? pendingProjectDraft;
+
+  ProjectDraft? takeProjectDraft() {
+    final next = pendingProjectDraft;
+    pendingProjectDraft = null;
+    return next;
+  }
+
   List<CreationAccessView> creations = [];
   List<EditingAccessView> editings = [];
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     goalSession = TextGoalSession(widget.host.handle);
     missions = MissionDriver(widget.host.handle)..start();
     if (widget.manageService) {
@@ -119,7 +130,14 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) pendingProjectDraft = null;
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    pendingProjectDraft = null;
     goalSession.dispose();
     missions.dispose();
     models?.removeListener(recordModelState);
@@ -268,7 +286,21 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
       key: ValueKey(widget.host.handle),
       gateway: ChatGateway(widget.host.handle),
       workspaces: workspaces,
+      onProjectDraft: (request) {
+        if (!mounted ||
+            request.handle != widget.host.handle ||
+            !workspaces.contains(request.workspace)) {
+          return;
+        }
+        pendingProjectDraft = request;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          pendingProjectDraft = null;
+        });
+        setState(() => deskWorkspace = request.workspace);
+        PersonalNavigation.jumpTo(context, PersonalSection.projects);
+      },
       onProjectDesk: (w) {
+        pendingProjectDraft = null;
         setState(() => deskWorkspace = w);
         PersonalNavigation.jumpTo(context, PersonalSection.projects);
       },
@@ -328,6 +360,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
           child: ProjectReportPanel(
             key: ValueKey((widget.host.handle, deskWorkspace?.workspaceId)),
             initialWorkspace: deskWorkspace,
+            takeDraft: takeProjectDraft,
             editings: editings,
             creations: creations,
             gateway: ChatGateway(widget.host.handle),

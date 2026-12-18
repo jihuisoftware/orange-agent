@@ -8,12 +8,14 @@ class ProjectDeskPanel extends StatefulWidget {
     required this.editings,
     required this.creations,
     required this.onExit,
+    this.takeDraft,
   });
   final String handle;
   final WorkspaceView workspace;
   final List<EditingAccessView> editings;
   final List<CreationAccessView> creations;
   final VoidCallback onExit;
+  final ProjectDraft? Function()? takeDraft;
   @override
   State<ProjectDeskPanel> createState() => _DeskState();
 }
@@ -24,6 +26,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       declarations = TextEditingController();
   final reviewed = <String>{};
   ProjectDeskView? session;
+  ProjectDraft? staged;
   ProjectGoalView? plan;
   int budget = 6;
   bool deleting = false;
@@ -66,6 +69,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final request = widget.takeDraft?.call();
+    if (request != null &&
+        request.workspace == workspace &&
+        request.handle == widget.handle &&
+        validProjectInput(request.text)) {
+      staged = request;
+    }
   }
 
   @override
@@ -118,6 +128,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     expiry?.cancel();
     final prev = session;
     session = null;
+    staged = null;
     remoteOpen = false;
     autoRoles = pauseAfterRole = false;
     plan = null;
@@ -157,6 +168,29 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       session = connection;
       final active = await command('load');
       if (!live(ticket)) return;
+      final request = staged;
+      staged = null;
+      if (request != null) {
+        if (active != null || !connection.coder || goal.text.isNotEmpty) {
+          note = active != null ? '已有编程目标，未覆盖。' : '未填入需求，请检查编程模型和已有输入。';
+        } else {
+          final existing = await inspectProjectActivity(
+            handle: handle,
+            project: request.project,
+            revision: request.revision,
+            scope: scope,
+          );
+          if (!live(ticket)) return;
+          if (existing == null) {
+            goal.text = request.text;
+            note = '已填入编程需求。请先核对原始测试，尚未启动生成。';
+          } else {
+            release(handle);
+            setState(() => note = '编程目标已变化，请重新连接。');
+            return;
+          }
+        }
+      }
       setState(() => plan = active);
       if (active != null) watchPlan(ticket);
     } catch (_) {
@@ -954,6 +988,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             '打开 Orange-Project.command，选择同一目录和操作 10。粘贴两分钟内有效的配对码。请只运行可信项目。',
           ),
           const SizedBox(height: 12),
+          if (staged != null) ...[
+            const Text('已暂存单行需求。配对时请启用编程模型。切到后台或离开本页会清除暂存。'),
+            TextButton(
+              onPressed: () => setState(() => staged = null),
+              child: const Text('丢弃暂存需求'),
+            ),
+          ],
           TextField(
             key: const ValueKey('desk-key'),
             controller: code,

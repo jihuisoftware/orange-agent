@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'agent_controller.dart';
 import 'device_plan_center.dart';
 import 'personal_navigation.dart';
+import 'project_progress.dart';
 import 'project_activity.dart';
 import 'run_phase.dart';
 import 'src/rust/api/goals.dart';
@@ -26,12 +27,16 @@ class StudioActivity extends StatefulWidget {
     this.goalSession,
     this.workspace,
     this.onProjectDesk,
+    this.projectInput = "",
+    this.onProjectDraft,
     this.toWorkspaceDraft,
     this.missions,
   });
   final StudioController studio;
   final WorkspaceView? workspace;
   final ValueChanged<WorkspaceView>? onProjectDesk;
+  final String projectInput;
+  final ValueChanged<ProjectDraft>? onProjectDraft;
   final TextGoalSession? goalSession;
   final bool Function(String)? toWorkspaceDraft;
   final MissionDriver? missions;
@@ -59,7 +64,7 @@ class _StudioActivityState extends State<StudioActivity> {
     final project = c.project;
     final workspace = widget.workspace;
     final section = PersonalNavigation.current(context);
-    return ColoredBox(
+    return Material(
       color: colors.surfaceContainerLow,
       child: ListView(
         primary: false,
@@ -151,6 +156,8 @@ class _StudioActivityState extends State<StudioActivity> {
                 project: project,
                 workspace: workspace,
                 open: widget.onProjectDesk,
+                input: widget.projectInput,
+                copy: widget.onProjectDraft,
               ),
             const Divider(height: 28),
           ],
