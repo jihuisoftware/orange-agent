@@ -73,6 +73,16 @@ impl Plan {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SetHold {
+    pub fingerprint: String,
+    pub completed: u32,
+    pub control_revision: u32,
+    pub pause: bool,
+    pub expires: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Submit {
     pub plan: Plan,
     pub approvals: Vec<String>,
@@ -95,6 +105,7 @@ pub enum State {
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WaitReason {
+    Held,
     Scheduled,
     StepDelay,
     Paused,
@@ -111,6 +122,8 @@ pub enum WaitReason {
 #[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Wait {
+    // Even revisions can be paused, odd revisions can be resumed.
+    pub control_revision: u32,
     pub observed_at: i64,
     pub reason: WaitReason,
 }
@@ -132,11 +145,16 @@ impl Wait {
         {
             return false;
         }
+        if (self.control_revision % 2 == 1) != (self.reason == WaitReason::Held) {
+            return false;
+        }
         let future = next > self.observed_at;
         match self.reason {
             WaitReason::Scheduled => future && completed == 0,
             WaitReason::StepDelay => future && completed > 0,
-            WaitReason::Paused | WaitReason::Recovery | WaitReason::Closing => true,
+            WaitReason::Held | WaitReason::Paused | WaitReason::Recovery | WaitReason::Closing => {
+                true
+            }
             WaitReason::Busy | WaitReason::Behind | WaitReason::Dispatch => !future,
             WaitReason::GpuBusy | WaitReason::ProbeUnavailable => {
                 !future && backend == "nvidia-llama.cpp"
