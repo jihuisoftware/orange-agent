@@ -84,6 +84,9 @@ void main() {
       expect(find.textContaining('处理位置  CPU'), findsOneWidget);
       await click('确认联网配对');
       expect(find.text('配对成功。发送任务前请再次核对。'), findsOneWidget);
+      await click('检查可用性');
+      expect(find.textContaining('当前可用'), findsOneWidget);
+      expect(find.text('查询原任务'), findsNothing);
       await t.enterText(find.byType(TextField).last, 'not authorized');
       await click('预览发送内容');
       await click('放弃');

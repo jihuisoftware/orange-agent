@@ -55,6 +55,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     confirm_owned_action(handle.clone(), proposal.review_id, proposal.digest).await?;
     let info = inspect_owned_device(handle.clone(), peer.clone()).await?;
     assert_eq!(info.state, "ready");
+    let availability = inspect_owned_readiness(handle.clone(), peer.clone()).await?;
+    assert_eq!(availability.state, "idle");
+    assert_eq!(availability.peer, peer);
+    assert!(availability.expires_unix.is_none());
+    let pool = std::env::args().nth(2).as_deref() == Some("--gpu-pool");
+    if pool {
+        assert_eq!(info.backend, "nvidia-llama.cpp");
+        assert_eq!(availability.minimum_mib, Some(2048));
+        assert!(
+            availability
+                .free_mib
+                .is_some_and(|free| free >= 2048 && Some(free) <= availability.total_mib)
+        );
+    }
     let denied = review_owned_text(handle.clone(), peer.clone(), "never send".into()).await?;
     assert!(
         confirm_owned_action(handle.clone(), denied.review_id, "0".repeat(64))
@@ -71,15 +85,58 @@ async fn main() -> Result<(), Box<dyn Error>> {
         &uuid::Uuid::new_v4().simple().to_string()[..12]
     );
     let question = format!("Repeat this exact verification token without commentary: {marker}");
-    let reviewed = review_owned_text(handle.clone(), peer.clone(), question.clone()).await?;
+    let reviewed = if pool {
+        let member = owned_pool_members(handle.clone())
+            .await?
+            .pop()
+            .ok_or("member")?;
+        assert_eq!(member.device.peer, peer);
+        configure_pool_member(
+            handle.clone(),
+            peer.clone(),
+            member.revision,
+            true,
+            "test".into(),
+        )
+        .await?;
+        let item = probe_owned_pool(handle.clone())
+            .await?
+            .pop()
+            .ok_or("capacity")?;
+        assert_eq!(item.peer, peer);
+        assert_eq!(item.state, "idle");
+        assert_eq!(item.minimum_mib, availability.minimum_mib);
+        assert!(item.expires_unix.is_some());
+        review_pool_task(
+            handle.clone(),
+            peer.clone(),
+            item.observation,
+            question.clone(),
+            256,
+            None,
+        )
+        .await?
+    } else {
+        review_owned_text(handle.clone(), peer.clone(), question.clone()).await?
+    };
+    assert_eq!(reviewed.model_sha256, info.model_sha256);
     assert_eq!(reviewed.question.as_ref(), Some(&question));
     let id = reviewed.review_id;
-    confirm_owned_action(handle.clone(), id.clone(), reviewed.digest.clone()).await?;
-    assert!(
-        confirm_owned_action(handle.clone(), id.clone(), reviewed.digest.clone())
-            .await
-            .is_err()
-    );
+    if pool {
+        confirm_pool_task(handle.clone(), id.clone(), reviewed.digest.clone()).await?;
+        assert!(
+            confirm_pool_task(handle.clone(), id.clone(), reviewed.digest.clone())
+                .await
+                .is_err()
+        );
+    } else {
+        confirm_owned_action(handle.clone(), id.clone(), reviewed.digest.clone()).await?;
+        assert!(
+            confirm_owned_action(handle.clone(), id.clone(), reviewed.digest.clone())
+                .await
+                .is_err()
+        );
+    }
     close_host(handle)?;
     let handle = open(state).await?;
     let peers = list_owned_devices(handle.clone()).await?;
@@ -127,7 +184,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     close_host(handle)?;
     println!(
         "{}",
-        serde_json::json!({"passed":true,"reopened":true,"verified_text":true,"one_use":true,"revoked":true,"untrusted_endpoint_rejected":true})
+        serde_json::json!({"gpu_pool":pool,"free_mib":availability.free_mib,"minimum_mib":availability.minimum_mib,"total_mib":availability.total_mib,"model":info.model_sha256,"passed":true,"reopened":true,"verified_text":true,"one_use":true,"revoked":true,"untrusted_endpoint_rejected":true})
     );
     Ok(())
 }

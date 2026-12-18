@@ -321,6 +321,15 @@ Future<void> configurePoolMember({
   label: label,
 );
 
+/// Single peer, no pool ticket and no prompt. Requires a fresh user action.
+Future<PoolObservation> inspectOwnedReadiness({
+  required String handle,
+  required String peer,
+}) => RustLib.instance.api.crateApiOwnedNodeInspectOwnedReadiness(
+  handle: handle,
+  peer: peer,
+);
+
 Future<List<PoolObservation>> probeOwnedPool({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeProbeOwnedPool(handle: handle);
 
@@ -664,6 +673,9 @@ class PoolMember {
 }
 
 class PoolObservation {
+  final int? freeMib;
+  final int? totalMib;
+  final int? minimumMib;
   final String peer;
   final String revision;
   final String state;
@@ -672,6 +684,9 @@ class PoolObservation {
   final String? expiresUnix;
 
   const PoolObservation({
+    this.freeMib,
+    this.totalMib,
+    this.minimumMib,
     required this.peer,
     required this.revision,
     required this.state,
@@ -682,6 +697,9 @@ class PoolObservation {
 
   @override
   int get hashCode =>
+      freeMib.hashCode ^
+      totalMib.hashCode ^
+      minimumMib.hashCode ^
       peer.hashCode ^
       revision.hashCode ^
       state.hashCode ^
@@ -694,6 +712,9 @@ class PoolObservation {
       identical(this, other) ||
       other is PoolObservation &&
           runtimeType == other.runtimeType &&
+          freeMib == other.freeMib &&
+          totalMib == other.totalMib &&
+          minimumMib == other.minimumMib &&
           peer == other.peer &&
           revision == other.revision &&
           state == other.state &&

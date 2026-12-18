@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-
-import 'owned_model.dart';
-
 import 'package:flutter/services.dart';
+
+import 'node_availability.dart';
+import 'owned_model.dart';
 
 import 'owned_task_watch.dart';
 import 'owned_task_status.dart';
@@ -63,12 +63,14 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
   );
   String? message;
   String? checkNote;
+  PoolObservation? readiness;
   bool checked = false;
   Timer? freshness;
 
   void forgetCheck() {
     freshness?.cancel();
     checkNote = null;
+    readiness = null;
     checked = false;
   }
 
@@ -263,6 +265,34 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     }
   }
 
+  Future<void> checkReadiness(OwnedDevice device) => run((ticket) async {
+    setState(() => checkNote = '正在检查所选设备的可用性…');
+    final info = await inspectOwnedReadiness(handle: handle, peer: device.peer);
+    if (!live(ticket)) return;
+    await load(ticket, device.peer);
+    if (!live(ticket)) return;
+    if (selected != device ||
+        info.peer != device.peer ||
+        info.expiresUnix != null) {
+      setState(() => checkNote = '设备已变化，请重新选择。');
+      return;
+    }
+    final help = availabilityHelp(info.state);
+    setState(() {
+      checked = info.state == 'idle';
+      readiness = info;
+      checkNote = [
+        '${ownedModelLabel(device.modelSha256)} · ${availabilityText(info)}',
+        ?help,
+        if (info.state == 'unsupported') '请使用支持可用性检查的个人节点。',
+        if (checked) '检查结果只反映当前状态，未预留资源。',
+      ].join('\n');
+    });
+    freshness = Timer(const Duration(seconds: 30), () {
+      if (live(ticket)) setState(forgetCheck);
+    });
+  });
+
   Future<void> checkDevice(OwnedDevice device) => run((ticket) async {
     setState(() => checkNote = '正在核对所选设备的身份与配置…');
     final clock = Stopwatch()..start();
@@ -297,7 +327,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
       checkNote =
           issue ??
           (checked
-              ? '已核对设备身份。\n${backend(device.backend)} · 模型与上下文规格匹配 · 本次核对耗时 ${clock.elapsedMilliseconds} ms。空闲情况请到“我的算力池”单独检查。'
+              ? '已核对设备身份。\n${backend(device.backend)} · 模型与上下文规格匹配 · 本次核对耗时 ${clock.elapsedMilliseconds} ms。可单独检查此设备的可用性。'
               : matches && current.state == 'revoke_required'
               ? '原设备仍保留配对。请再次点击“撤销配对”完成撤销，期间不可提交任务。'
               : '设备信息已变化。请重新选择并核对。');
@@ -620,6 +650,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                     subtitle: const Text('仅核对所选设备，不发送问题或文件，不切换设备。'),
                   ),
                 ),
+              if (readiness case final sample?) NodeMemory(reading: sample),
               if (d != null && r == null) ...[
                 SelectableText('设备指纹 SHA-256\n${d.device}'),
                 Wrap(
@@ -629,6 +660,13 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                       onPressed: busy ? null : () => checkDevice(d),
                       child: const Text('联网核对设备'),
                     ),
+                    if (d.state == 'ready')
+                      OutlinedButton.icon(
+                        key: const ValueKey('owned-check-readiness'),
+                        onPressed: busy ? null : () => checkReadiness(d),
+                        icon: const Icon(Icons.speed_outlined),
+                        label: const Text('检查可用性'),
+                      ),
                     if (d.state == 'ready')
                       OutlinedButton.icon(
                         onPressed: busy

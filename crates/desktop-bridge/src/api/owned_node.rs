@@ -332,6 +332,9 @@ pub struct PoolMember {
 
 #[derive(Clone, Debug)]
 pub struct PoolObservation {
+    pub free_mib: Option<u32>,
+    pub total_mib: Option<u32>,
+    pub minimum_mib: Option<u32>,
     pub peer: String,
     pub revision: String,
     pub state: String,
@@ -350,6 +353,13 @@ pub async fn configure_pool_member(
     label: String,
 ) -> Result<(), BridgeError> {
     node::pool::configure(handle, peer, revision, included, label).await
+}
+/// Single peer, no pool ticket and no prompt. Requires a fresh user action.
+pub async fn inspect_owned_readiness(
+    handle: String,
+    peer: String,
+) -> Result<PoolObservation, BridgeError> {
+    node::pool::readiness(handle, peer).await
 }
 pub async fn probe_owned_pool(handle: String) -> Result<Vec<PoolObservation>, BridgeError> {
     node::pool::probe(handle).await

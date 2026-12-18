@@ -114,13 +114,22 @@ fn matching(c: &Connection, d: &OwnedDevice, rev: &str) -> Result<Access> {
     Ok(a)
 }
 async fn capacity(a: &Access) -> Result<Capacity> {
+    query(a, true).await
+}
+async fn query(a: &Access, pool: bool) -> Result<Capacity> {
+    let route = if pool { "v4/pool" } else { "v1/readiness" };
     let req = transport(&a.view.endpoint, &a.cert, &a.view.device)?
-        .get(format!("{}/v4/pool", a.view.endpoint))
+        .get(format!("{}/{route}", a.view.endpoint))
         .bearer_auth(&a.key)
-        .timeout(Duration::from_secs(5));
+        .timeout(Duration::from_secs(8));
     let v: Capacity = response(req).await?;
     a.verify(&v.device)?;
-    if !v.valid(now()?) {
+    let valid = if pool {
+        v.valid(now()?)
+    } else {
+        v.valid_readiness()
+    };
+    if !valid {
         return Err(stale());
     }
     Ok(v)
@@ -130,6 +139,9 @@ fn label(v: &Result<Capacity>) -> &'static str {
         Ok(r) => match r.state {
             Availability::Idle => "idle",
             Availability::Busy => "busy",
+            Availability::MemoryLow => "memory_low",
+            Availability::GpuBusy => "gpu_busy",
+            Availability::ProbeUnavailable => "probe_unavailable",
             Availability::Scheduled => "scheduled",
             Availability::Paused => "paused",
             Availability::Quarantined => "quarantined",
@@ -143,6 +155,58 @@ fn label(v: &Result<Capacity>) -> &'static str {
         },
     }
 }
+fn observation(
+    peer: String,
+    revision: String,
+    latency_ms: u32,
+    result: &Result<Capacity>,
+) -> PoolObservation {
+    let reading = result.as_ref().ok();
+    let memory = reading.and_then(|v| v.memory.as_ref());
+    PoolObservation {
+        peer,
+        revision,
+        latency_ms,
+        state: label(result).into(),
+        observation: uid(),
+        expires_unix: reading
+            .and_then(|v| v.ticket.as_ref())
+            .map(|t| t.expires.to_string()),
+        free_mib: memory.map(|m| m.free_mib),
+        total_mib: memory.map(|m| m.total_mib),
+        minimum_mib: memory.map(|m| m.minimum_mib),
+    }
+}
+
+pub(crate) async fn readiness(handle: String, peer: String) -> Result<PoolObservation> {
+    let a = local(&handle, move |h| access(&db(h)?, &peer)).await?;
+    if a.view.state != "ready" {
+        return Err(changed());
+    }
+    let start = Instant::now();
+    let reading = query(&a, false).await;
+    let elapsed = start.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+    if reading.as_ref().is_err_and(|e| e.code == "OWNED_DENIED") {
+        clear_access(&handle, a.view.peer).await?;
+        return Err(failure("OWNED_DENIED"));
+    }
+    local(&handle, move |h| {
+        let current = access(&db(h)?, &a.view.peer)?;
+        if current.view.state != "ready"
+            || current.view.device != a.view.device
+            || current.view.model_sha256 != a.view.model_sha256
+            || current.view.backend != a.view.backend
+            || current.view.endpoint != a.view.endpoint
+            || current.cert != a.cert
+            || current.key != a.key
+        {
+            return Err(changed());
+        }
+        Ok(observation(a.view.peer, String::new(), elapsed, &reading))
+    })
+    .await
+}
+
 pub(crate) async fn probe(handle: String) -> Result<Vec<PoolObservation>> {
     let (generation, requests) = local(&handle, |h| {
         h.device_pool.reset();
@@ -184,16 +248,8 @@ pub(crate) async fn probe(handle: String) -> Result<Vec<PoolObservation>> {
         let mut offers = HashMap::new();
         for (device, revision, seen, latency_ms, result) in results {
             matching(&c, &device, &revision)?;
-            let state = label(&result);
+            let row = observation(device.peer.clone(), revision, latency_ms, &result);
             let ticket = result.ok().and_then(|v| v.ticket);
-            let row = PoolObservation {
-                peer: device.peer.clone(),
-                revision,
-                state: state.into(),
-                latency_ms,
-                observation: uid(),
-                expires_unix: ticket.as_ref().map(|t| t.expires.to_string()),
-            };
             if let Some(ticket) = ticket {
                 offers.insert(
                     device.peer.clone(),
@@ -350,6 +406,12 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         }
         Err(_) => return Err(failure("POOL_PREFLIGHT")),
     };
+    match fresh.state {
+        Availability::GpuBusy => return Err(failure("POOL_GPU_BUSY")),
+        Availability::MemoryLow => return Err(failure("POOL_MEMORY_LOW")),
+        Availability::ProbeUnavailable => return Err(failure("POOL_PROBE_UNAVAILABLE")),
+        _ => (),
+    }
     if fresh.ticket.as_ref() != Some(&r.ready.ticket) {
         return Err(stale());
     }

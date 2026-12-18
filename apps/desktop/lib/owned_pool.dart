@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import 'node_availability.dart';
 import 'owned_model.dart';
 
 import 'owned_answer_guard.dart';
@@ -38,6 +39,9 @@ String _problem(Object e) => switch (e) {
   BridgeError(code: 'MCP_TRANSFER_CHANGED') => '工具选段或授权已失效，请重新预览。',
   BridgeError(code: 'POOL_CHANGED') => '设备状态或本机选择已变化。请重新检查，旧批准不能复用。',
   BridgeError(code: 'POOL_LIMIT') => '最多加入 8 台设备。请先移出其他设备。',
+  BridgeError(code: 'POOL_GPU_BUSY') => '发送前显卡已被占用，未发送。请重新检查。',
+  BridgeError(code: 'POOL_MEMORY_LOW') => '发送前可用显存已不足，未发送。请重新选择设备。',
+  BridgeError(code: 'POOL_PROBE_UNAVAILABLE') => '发送前未能读取显卡状态，未发送。请检查节点。',
   BridgeError(code: 'POOL_PREFLIGHT') => '发送前无法核实所选设备。问题未发送，也没有改用其他设备。',
   BridgeError(code: 'OWNED_DENIED') => '设备拒绝访问，已移除原配对。请重新核对设备。',
   BridgeError(code: 'RESOURCE_DISK_LOW') => '本机空间不足，未提交推理。',
@@ -302,7 +306,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     chosen = null;
     note = candidates.isEmpty
         ? '没有空闲设备。可在原设备检查连接和启动选项。'
-        : '请选择接收问题的设备。检查耗时只反映连接速度，不代表推理速度。';
+        : '请选择接收问题的设备。显存为检查时的快照，发送前会重新核对。';
     deadline?.cancel();
     deadline = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted || hidden || checks.isEmpty) {
@@ -478,21 +482,14 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     final usable = candidates.contains(m),
         selected = d.peer == chosen && usable;
     final colors = Theme.of(context).colorScheme;
-    final help = switch (o?.state) {
-      'unreachable' => '检查节点是否唤醒，核对本机网络和地址。不会自动改投其他设备。',
-      'unsupported' => '请在节点上核对版本，并确认已启用算力池。',
-      'invalid' => '请先在“自有设备推理”核对身份和模型配置。',
-      'quarantined' => '节点尚未确认资源已释放。请等待回收完成再检查。',
-      'closing' => '节点正在关闭，恢复运行后再检查。',
-      'paused' => '需要在原设备上恢复接单，再重新检查。',
-      'scheduled' => '请等待已批准的计划任务结束，再检查空闲情况。',
-      _ => null,
-    };
+    final help = o?.state == 'unsupported'
+        ? '请在节点上核对版本，并确认已启用算力池。'
+        : availabilityHelp(o?.state ?? '');
     final status = o == null
         ? '尚未检查'
         : o.state == 'idle'
         ? (usable ? '空闲 · ${int.parse(o.expiresUnix!) - now} 秒' : '凭证过期')
-        : _statuses[o.state] ?? '不可用';
+        : availabilityText(o);
     return Card(
       color: selected ? colors.primaryContainer : colors.surfaceContainerLow,
       elevation: 0,
@@ -528,6 +525,8 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
                   color: usable ? colors.primary : colors.onSurfaceVariant,
                 ),
               ),
+            if (m.included && o != null && (o.state != 'idle' || usable))
+              NodeMemory(reading: o),
             if (m.included && help != null)
               Text(help, style: Theme.of(context).textTheme.bodySmall),
             Wrap(

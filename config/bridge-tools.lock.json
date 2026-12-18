@@ -493,6 +493,7 @@
         "listVirtualProjects",
         "ownedPoolMembers",
         "configurePoolMember",
+        "inspectOwnedReadiness",
         "probeOwnedPool",
         "reviewPoolTask",
         "confirmPoolTask",
