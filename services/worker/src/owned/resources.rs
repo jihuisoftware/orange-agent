@@ -161,14 +161,30 @@ pub(super) struct Permit {
 
 impl Permit {
     pub(super) async fn acquire(gpu: Option<&Nvidia>) -> super::Result<Self> {
+        Self::for_plan(gpu).await.map_err(|_| super::Error::Busy)
+    }
+    pub(super) async fn for_plan(
+        gpu: Option<&Nvidia>,
+    ) -> std::result::Result<Self, super::run_wire::WaitReason> {
+        use super::run_wire::WaitReason;
         let Some(board) = gpu else {
             return Ok(Self {
                 lease: None,
                 sample: None,
             });
         };
-        let lease = account_lease().map_err(|_| super::Error::Busy)?;
-        let sample = Self::check(board).await.map_err(|_| super::Error::Busy)?;
+        let lease = account_lease().map_err(|err| match err {
+            BrokerError::Occupied => WaitReason::GpuBusy,
+            _ => WaitReason::ProbeUnavailable,
+        })?;
+        let sample = Self::check(board).await.map_err(|cause| match cause {
+            (Availability::GpuBusy, _) => WaitReason::GpuBusy,
+            (Availability::MemoryLow, Some(m)) => WaitReason::MemoryLow {
+                free_mib: m.free_mib,
+                minimum_mib: m.minimum_mib,
+            },
+            _ => WaitReason::ProbeUnavailable,
+        })?;
         Ok(Self {
             lease: Some(lease),
             sample: Some(sample),

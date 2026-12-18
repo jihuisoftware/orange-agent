@@ -74,6 +74,7 @@ struct Active {
 struct Node {
     store: Store,
     tickets: pool::Tickets,
+    waiting: Option<schedule::Blocked>,
     pool_enabled: bool,
     active: Option<Active>,
     workspace: Option<Active>,
@@ -356,6 +357,8 @@ fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
             "/v2/runs/{id}",
             get(schedule::read).delete(schedule::forget),
         )
+        .route("/v2/runs/{id}/progress", get(schedule::progress))
+        .route("/v2/runs/{id}/hold", post(schedule::hold))
         .route("/v2/runs/{id}/cancel", post(schedule::cancel))
         .route("/v1/tasks/{id}", get(inspect).delete(forget))
         .route("/v1/tasks/{id}/cancel", post(cancel));
@@ -601,6 +604,7 @@ pub async fn serve_with_vm(
     let state = Shared(Arc::new(Mutex::new(Node {
         store,
         tickets: pool::Tickets::default(),
+        waiting: None,
         pool_enabled,
         slot,
         endpoint: endpoint.clone(),

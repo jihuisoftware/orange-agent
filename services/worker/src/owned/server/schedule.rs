@@ -1,8 +1,65 @@
 use super::super::{
-    run_wire::{Receipt as RunReceipt, Submit},
+    run_wire::{Receipt as RunReceipt, SetHold, State as RunState, Submit, Wait, WaitReason},
     store::Dispatch,
 };
 use super::*;
+
+pub(super) struct Blocked {
+    front: (String, u32),
+    reason: WaitReason,
+    stamp: std::time::Instant,
+}
+impl Node {
+    fn describe(&self, mut receipt: RunReceipt, at: i64) -> Result<Json<RunReceipt>> {
+        if receipt.state == RunState::Queued {
+            let next = receipt.next_at.ok_or(Error::Config)?;
+            let control_revision = self.store.control_revision(&receipt.id)?;
+            let reason = if control_revision % 2 == 1 {
+                WaitReason::Held
+            } else if self.closing {
+                WaitReason::Closing
+            } else if self.quarantined {
+                WaitReason::Recovery
+            } else if self.store.paused()? {
+                WaitReason::Paused
+            } else if next > at {
+                if receipt.completed == 0 {
+                    WaitReason::Scheduled
+                } else {
+                    WaitReason::StepDelay
+                }
+            } else if self.active.is_some() {
+                WaitReason::Busy
+            } else {
+                let key = (receipt.id.clone(), receipt.completed);
+                if self.store.front(at)?.as_ref() != Some(&key) {
+                    WaitReason::Behind
+                } else {
+                    self.waiting
+                        .as_ref()
+                        .filter(|b| b.front == key && b.stamp.elapsed() < Duration::from_secs(8))
+                        .map_or(WaitReason::Dispatch, |b| b.reason)
+                }
+            };
+            let wait = Wait {
+                control_revision,
+                observed_at: at,
+                reason,
+            };
+            if !wait.valid(
+                next,
+                receipt.deadline,
+                receipt.completed,
+                self.config.backend(),
+                self.config.model_id.digest(),
+            ) {
+                return Err(Error::Config);
+            }
+            receipt.waiting = Some(wait);
+        }
+        Ok(Json(receipt))
+    }
+}
 
 pub(super) async fn enqueue(
     State(shared): State<Shared>,
@@ -14,12 +71,11 @@ pub(super) async fn enqueue(
     if node.closing || node.quarantined {
         return Err(Error::Busy);
     }
-    Ok(Json(node.store.enqueue(
-        &peer,
-        &req,
-        node.config.backend(),
-        now()?,
-    )?))
+    let at = now()?;
+    node.describe(
+        node.store.enqueue(&peer, &req, node.config.backend(), at)?,
+        at,
+    )
 }
 pub(super) async fn read(
     State(shared): State<Shared>,
@@ -27,8 +83,39 @@ pub(super) async fn read(
     Route(id): Route<String>,
 ) -> Result<Json<RunReceipt>> {
     let node = shared.lock()?;
-    Ok(Json(node.store.run(&node.peer(&h)?, &id, now()?)?))
+    let at = now()?;
+    node.describe(node.store.run(&node.peer(&h)?, &id, at)?, at)
 }
+/// Explicit status-only GET. No answer or intermediate output leaves SQLite.
+pub(super) async fn progress(
+    State(shared): State<Shared>,
+    h: HeaderMap,
+    Route(id): Route<String>,
+) -> Result<Json<RunReceipt>> {
+    let node = shared.lock()?;
+    let at = now()?;
+    node.describe(node.store.snapshot(&node.peer(&h)?, &id, at, false)?, at)
+}
+pub(super) async fn hold(
+    State(shared): State<Shared>,
+    h: HeaderMap,
+    Route(id): Route<String>,
+    Json(cmd): Json<SetHold>,
+) -> Result<Json<RunReceipt>> {
+    let mut node = shared.lock()?;
+    let peer = node.peer(&h)?;
+    let at = now()?;
+    if node.closing {
+        return Err(Error::Busy);
+    }
+    let receipt = node.store.set_hold(&peer, &id, &cmd, at)?;
+    node.tickets.invalidate();
+    if node.waiting.as_ref().is_some_and(|b| b.front.0 == id) {
+        node.waiting = None;
+    }
+    node.describe(receipt, at)
+}
+
 pub(super) async fn cancel(
     State(shared): State<Shared>,
     h: HeaderMap,
@@ -57,29 +144,49 @@ pub(super) async fn forget(
 
 impl Shared {
     pub(super) async fn dispatch(&self) -> Result<()> {
-        let gpu = {
-            let node = self.lock()?;
+        let (gpu, front) = {
+            let mut node = self.lock()?;
             let at = now()?;
             if node.active.is_some() || node.closing || node.quarantined {
                 return Ok(());
             }
             node.store.expire_runs(at)?;
-            if node.store.paused()? || !node.store.scheduled_due(at)? {
+            if node.store.paused()? {
+                node.waiting = None;
                 return Ok(());
             }
-            node.config.nvidia.clone()
+            let Some(front) = node.store.front(at)? else {
+                node.waiting = None;
+                return Ok(());
+            };
+            (node.config.nvidia.clone(), front)
         };
         // No step has been claimed yet. Preserve the original deadline and
         // durable queued state while another process holds the GPU.
-        let Ok(permit) = Permit::acquire(gpu.as_ref()).await else {
-            return Ok(());
-        };
+        let attempt = Permit::for_plan(gpu.as_ref()).await;
 
         let mut node = self.lock()?;
         if node.active.is_some() || node.closing || node.quarantined {
             return Ok(());
         }
-        if let Some(d) = node.store.claim(node.config.backend(), now()?)? {
+        let at = now()?;
+        if node.store.paused()? || node.store.front(at)?.as_ref() != Some(&front) {
+            node.waiting = None;
+            return Ok(());
+        }
+        let permit = match attempt {
+            Ok(permit) => permit,
+            Err(reason) => {
+                node.waiting = Some(Blocked {
+                    front,
+                    reason,
+                    stamp: std::time::Instant::now(),
+                });
+                return Ok(());
+            }
+        };
+        node.waiting = None;
+        if let Some(d) = node.store.claim(node.config.backend(), at)? {
             let q = d.question.clone();
             self.launch(&mut node, q, Some(d), permit);
         }
@@ -96,6 +203,7 @@ impl Shared {
         let id = dispatch
             .as_ref()
             .map_or_else(|| q.id.clone(), |d| d.id.clone());
+        node.waiting = None;
         node.tickets.invalidate();
         node.active = Some(Active {
             peer: q.peer.clone(),

@@ -1,7 +1,7 @@
 //! Persistent text-only scheduling. A queued row is the sole permit to start;
 //! a running row surviving a crash is never eligible for dispatch again.
 use super::super::{
-    run_wire::{Plan, Receipt, State, Submit, WINDOW},
+    run_wire::{Plan, Receipt, SetHold, State, Submit, WINDOW},
     wire::{PURPOSE, Question, TTL},
 };
 use super::{Error, Result, Store};
@@ -21,6 +21,9 @@ pub(super) fn open(db: &Connection) -> Result<()> {
       CREATE INDEX IF NOT EXISTS run_due ON scheduled_runs(state,due);
       CREATE UNIQUE INDEX IF NOT EXISTS one_running ON scheduled_runs((1)) WHERE state IN ('running','cancelling');
       UPDATE scheduled_runs SET state='unknown',lease=NULL,plan=NULL,answer=NULL WHERE state IN ('running','cancelling');")?;
+    if !db.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('scheduled_runs') WHERE name='control_revision')",[],|r|r.get::<_,bool>(0))?{
+        db.execute_batch("ALTER TABLE scheduled_runs ADD COLUMN control_revision INTEGER NOT NULL DEFAULT 0 CHECK(control_revision BETWEEN 0 AND 4294967295)")?;
+    }
     Ok(())
 }
 
@@ -43,12 +46,28 @@ impl Store {
         )?;
         Ok(())
     }
+    pub fn front(&self, at: i64) -> Result<Option<(String, u32)>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT id,completed FROM scheduled_runs
+            WHERE state='queued' AND control_revision%2=0 AND due<=?1 AND deadline>?1
+            AND EXISTS(SELECT 1 FROM peers WHERE id=scheduled_runs.peer AND revoked=0)
+            ORDER BY due,rowid LIMIT 1",
+                [at],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
     pub fn run(&self, peer: &str, id: &str, at: i64) -> Result<Receipt> {
+        self.snapshot(peer, id, at, true)
+    }
+    pub fn snapshot(&self, peer: &str, id: &str, at: i64, reveal: bool) -> Result<Receipt> {
         self.expire_runs(at)?;
         let (fp,state,completed,total,due,deadline,expires,result)=self.db.query_row(
-            "SELECT fingerprint,state,completed,total,due,deadline,expires,CASE WHEN state='completed' THEN answer END
+            "SELECT fingerprint,state,completed,total,due,deadline,expires,CASE WHEN ?3 AND state='completed' THEN answer END
              FROM scheduled_runs WHERE peer=?1 AND id=?2 AND EXISTS(SELECT 1 FROM peers WHERE id=?1 AND revoked=0)",
-            params![peer,id],|r|Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))
+            params![peer,id,reveal],|r|Ok((r.get(0)?,r.get::<_,String>(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))
         ).optional()?.ok_or(Error::Missing)?;
         let state = match state.as_str() {
             "queued" => State::Queued,
@@ -63,6 +82,7 @@ impl Store {
             _ => return Err(Error::Config),
         };
         Ok(Receipt {
+            waiting: None,
             id: id.into(),
             peer: peer.into(),
             device: self.device.clone(),
@@ -115,6 +135,55 @@ impl Store {
         }
         self.run(peer, &p.id, at)
     }
+    pub fn control_revision(&self, id: &str) -> Result<u32> {
+        Ok(self.db.query_row(
+            "SELECT control_revision FROM scheduled_runs WHERE id=? AND state='queued'",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn set_hold(&self, peer: &str, id: &str, command: &SetHold, at: i64) -> Result<Receipt> {
+        let row = self.snapshot(peer, id, at, false)?;
+        if row.state != State::Queued
+            || row.fingerprint != command.fingerprint
+            || row.completed != command.completed
+            || command.expires <= at
+            || command.expires > at.saturating_add(TTL)
+            || command.pause != (command.control_revision % 2 == 0)
+        {
+            return Err(Error::Conflict);
+        }
+        let next = command
+            .control_revision
+            .checked_add(1)
+            .ok_or(Error::Conflict)?;
+        let actual = self.control_revision(id)?;
+        if actual == next {
+            return Ok(row);
+        }
+        if actual != command.control_revision
+            || self.db.execute(
+                "UPDATE scheduled_runs SET control_revision=?1
+             WHERE peer=?2 AND id=?3 AND fingerprint=?4 AND state='queued' AND completed=?5
+             AND control_revision=?6 AND deadline>?7 AND lease IS NULL
+             AND EXISTS(SELECT 1 FROM peers WHERE id=?2 AND revoked=0)",
+                params![
+                    next,
+                    peer,
+                    id,
+                    row.fingerprint,
+                    command.completed,
+                    actual,
+                    at
+                ],
+            )? != 1
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(row)
+    }
+
     pub fn cancel_run(&self, peer: &str, id: &str, at: i64) -> Result<Receipt> {
         self.run(peer, id, at)?;
         self.db.execute("UPDATE scheduled_runs SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancelling' END,
@@ -141,7 +210,7 @@ impl Store {
         }
         let tx = self.db.unchecked_transaction()?;
         let row=tx.query_row("SELECT id,peer,fingerprint,completed,plan,answer,deadline,total FROM scheduled_runs
-            WHERE state='queued' AND due<=? AND EXISTS(SELECT 1 FROM peers WHERE id=scheduled_runs.peer AND revoked=0)
+            WHERE state='queued' AND control_revision%2=0 AND due<=? AND EXISTS(SELECT 1 FROM peers WHERE id=scheduled_runs.peer AND revoked=0)
             AND NOT EXISTS(SELECT 1 FROM scheduled_runs WHERE state IN ('running','cancelling'))
             AND NOT EXISTS(SELECT 1 FROM tasks WHERE state IN ('running','cancelling')) ORDER BY due,rowid LIMIT 1",
             [at],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,u32>(3)?,
@@ -192,7 +261,7 @@ impl Store {
             tx.commit()?;
             return Ok(None);
         }
-        if tx.execute("UPDATE scheduled_runs SET state='running',lease=?,answer=NULL WHERE id=? AND state='queued' AND completed=?",
+        if tx.execute("UPDATE scheduled_runs SET state='running',lease=?,answer=NULL WHERE id=? AND state='queued' AND control_revision%2=0 AND completed=?",
             params![question.id,id,step])?!=1{return Err(Error::Conflict);}
         tx.commit()?;
         Ok(Some(Dispatch {
@@ -360,6 +429,59 @@ mod tests {
         assert_eq!(work.question.model_sha256, QWEN3_14B);
         assert!(s.claim(backend, 1400).expect("no replay").is_none());
     }
+    #[test]
+    fn held_plan_survives_reopen_without_blocking_other_work_or_extending_deadline() {
+        let (dir, store, old) = fixture();
+        let peer = old.question.peer;
+        let r = request(&peer, &store.device);
+        let id = &r.plan.id;
+        let mut other = request(&peer, &store.device);
+        other.plan.approve_by = 1450;
+        other.approvals = other.plan.approvals();
+        let mut hold = SetHold {
+            fingerprint: r.plan.fingerprint(),
+            completed: 0,
+            control_revision: 0,
+            pause: true,
+            expires: 1310,
+        };
+        store.enqueue(&peer, &r, CPU, 1200).expect("queued");
+        store.set_hold(&peer, id, &hold, 1201).expect("pause");
+        store.set_hold(&peer, id, &hold, 1202).expect("same intent");
+        drop(store);
+        let store =
+            Store::open(&dir.path().join("node.sqlite"), r.plan.device.clone()).expect("reopen");
+        assert_eq!(store.control_revision(id).expect("paused"), 1);
+        assert!(!store.scheduled_due(1401).expect("held"));
+        assert!(store.claim(CPU, 1401).expect("no dispatch").is_none());
+        store.enqueue(&peer, &other, CPU, 1401).expect("other");
+        assert_eq!(
+            store.front(1402).expect("head"),
+            Some((other.plan.id.clone(), 0))
+        );
+        let resume = SetHold {
+            fingerprint: r.plan.fingerprint(),
+            completed: 0,
+            control_revision: 1,
+            pause: false,
+            expires: 1515,
+        };
+        store.set_hold(&peer, id, &resume, 1403).expect("resume");
+        hold.expires = 1515;
+        assert!(store.set_hold(&peer, id, &hold, 1403).is_err());
+        assert_eq!(store.front(1403).expect("resumed"), Some((id.clone(), 0)));
+        hold.control_revision = 2;
+        store.set_hold(&peer, id, &hold, 1404).expect("pause again");
+        assert!(store.set_hold(&peer, id, &resume, 1405).is_err());
+        assert_eq!(
+            store
+                .run(&peer, id, r.plan.deadline)
+                .expect("original deadline")
+                .state,
+            State::Expired
+        );
+    }
+
     fn empty(s: &Store, id: &str) {
         assert!(s.db.query_row("SELECT plan IS NULL AND answer IS NULL AND lease IS NULL FROM scheduled_runs WHERE id=?",[id],|r|r.get::<_,bool>(0)).expect("empty"));
     }

@@ -194,7 +194,7 @@ impl Store {
         })
     }
     pub fn scheduled_due(&self, at: i64) -> Result<bool> {
-        Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM scheduled_runs WHERE state='queued' AND due<=?1 AND deadline>?1)",[at],|r|r.get(0))?)
+        Ok(self.front(at)?.is_some())
     }
     pub fn admit_pool(
         &self,
