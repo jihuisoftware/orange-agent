@@ -249,23 +249,96 @@ fn db(root: &Path) -> Result<Connection> {
     }
     Ok(db)
 }
-fn recent(db: &Connection, scope: &str) -> Result<Vec<OrderReference>> {
-    let mut query=db.prepare("SELECT invocation,job FROM personal_text_orders WHERE scope=?1 ORDER BY seq DESC LIMIT 32").map_err(storage)?;
-    let mut rows = query.query([scope]).map_err(storage)?;
-    let mut result = Vec::new();
-    while let Some(row) = rows.next().map_err(storage)? {
+const HISTORY_SIZE: u32 = 12;
+
+fn references(
+    db: &Connection,
+    scope: &str,
+    query: &str,
+    unconfirmed: bool,
+    before: Option<&str>,
+    size: u32,
+) -> Result<OrderHistoryPage> {
+    if (!query.is_empty() && !valid(query)) || before.is_some_and(|id| !valid(id)) {
+        return Err(invalid());
+    }
+    // Cursor is the invocation (not a global row number). Look it up under
+    // the same scope; a missing or foreign cursor cannot restart page one.
+    let mut statement = db
+        .prepare(
+            "SELECT invocation,job FROM personal_text_orders
+         WHERE scope=?1 AND (?2='' OR invocation=?2 OR job=?2)
+           AND (NOT ?3 OR job IS NULL)
+           AND (?4 IS NULL OR seq < (SELECT seq FROM personal_text_orders
+                                     WHERE scope=?1 AND invocation=?4))
+         ORDER BY seq DESC LIMIT ?5",
+        )
+        .map_err(storage)?;
+    let mut found = statement
+        .query(params![
+            scope,
+            query,
+            unconfirmed,
+            before,
+            i64::from(size) + 1
+        ])
+        .map_err(storage)?;
+    let mut rows = Vec::new();
+    while let Some(row) = found.next().map_err(storage)? {
         let invocation_id: String = row.get(0).map_err(storage)?;
         let job_id: Option<String> = row.get(1).map_err(storage)?;
-        if !valid(&invocation_id) || job_id.as_deref().is_some_and(|j| !valid(j)) {
+        if !valid(&invocation_id) || job_id.as_deref().is_some_and(|id| !valid(id)) {
             return Err(invalid());
         }
-        result.push(OrderReference {
+        rows.push(OrderReference {
             invocation_id,
             job_id,
         });
     }
-    Ok(result)
+    let next_before = if rows.len() > size as usize {
+        rows.pop();
+        rows.last().map(|r| r.invocation_id.clone())
+    } else {
+        None
+    };
+    Ok(OrderHistoryPage { rows, next_before })
 }
+
+fn recent(db: &Connection, scope: &str) -> Result<Vec<OrderReference>> {
+    Ok(references(db, scope, "", false, None, 32)?.rows)
+}
+
+pub(crate) async fn history(
+    handle: String,
+    reference: String,
+    query: String,
+    unconfirmed: bool,
+    before: Option<String>,
+) -> Result<OrderHistoryPage> {
+    let access = Access::open(handle, reference).await?;
+    // Never expose local bookmarks on a revoked or repurposed session.
+    let page: PersonalBudgetList = access.read("budgets", &[]).await?;
+    let service = access.service.clone();
+    access
+        .local(move |host| {
+            let state = &host.order_state;
+            if state.identity.as_ref() != Some(&(page.user_id, page.owner_id)) {
+                return Err(changed());
+            }
+            let scope = state.scope(&service)?;
+            let db = personal_jobs::read_only(&host.root).map_err(storage)?;
+            references(
+                &db,
+                &scope,
+                &query,
+                unconfirmed,
+                before.as_deref(),
+                HISTORY_SIZE,
+            )
+        })
+        .await
+}
+
 pub(crate) async fn context(
     handle: String,
     reference: String,
@@ -922,6 +995,43 @@ mod tests {
             );
             assert!(approved_route(&c, "other", "original").is_err());
         }
+    }
+    #[test]
+    fn history_pages_are_scoped_and_stable_across_newer_orders() {
+        let dir = tempfile::tempdir().expect("private");
+        let root = dir.path().canonicalize().expect("root");
+        let writable = db(&root).expect("open");
+        let insert = |scope: &str, n: u32| {
+            writable.execute("INSERT INTO personal_text_orders(scope,invocation,job,budget,maximum) VALUES(?1,?2,?3,'budget',260)",
+                params![scope,format!("call-{n}"),(n%2==0).then(||format!("job-{n}"))]).expect("seed");
+        };
+        for i in 1..=40 {
+            insert("alice", i);
+        }
+        insert("bob", 50);
+        let c = personal_jobs::read_only(&root).expect("read");
+        let browse = |q: &str, pending, cursor: Option<&str>| {
+            references(&c, "alice", q, pending, cursor, HISTORY_SIZE).expect("browse")
+        };
+        let first = browse("", false, None);
+        assert_eq!(first.rows.len(), 12);
+        assert_eq!(first.next_before.as_deref(), Some("call-29"));
+        insert("alice", 41);
+        let second = browse("", false, first.next_before.as_deref());
+        assert_eq!(second.rows[0].invocation_id, "call-28");
+        assert_eq!(browse("job-2", false, None).rows[0].invocation_id, "call-2");
+        assert_eq!(browse("call-1", true, None).rows.len(), 1);
+        assert!(
+            browse("", true, None)
+                .rows
+                .iter()
+                .all(|r| r.job_id.is_none())
+        );
+        assert!(browse("job-2", true, None).rows.is_empty());
+        assert!(browse("job-50", false, None).rows.is_empty());
+        assert!(browse("", false, Some("call-50")).rows.is_empty());
+        assert!(references(&c, "alice", "%", false, None, 12).is_err());
+        assert!(c.execute("DELETE FROM personal_text_orders", []).is_err());
     }
     #[test]
     fn crash_bookmark_cannot_reconstruct_a_post_or_accept_another_job() {

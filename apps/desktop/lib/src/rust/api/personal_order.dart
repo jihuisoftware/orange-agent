@@ -38,6 +38,22 @@ Future<void> disconnectOrderLogin({
   pairingHandle: pairingHandle,
 );
 
+/// Verify the active account and read only its local order references.
+/// The search value and cursor never leave the desktop.
+Future<OrderHistoryPage> browseOrderHistory({
+  required String handle,
+  required String pairingHandle,
+  required String query,
+  required bool unconfirmed,
+  String? before,
+}) => RustLib.instance.api.crateApiPersonalOrderBrowseOrderHistory(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  query: query,
+  unconfirmed: unconfirmed,
+  before: before,
+);
+
 Future<OrderContext> readOrderContext({
   required String handle,
   required String pairingHandle,
@@ -386,6 +402,24 @@ class OrderDraft {
           outputLimit == other.outputLimit &&
           ceiling == other.ceiling &&
           consentToUpload == other.consentToUpload;
+}
+
+class OrderHistoryPage {
+  final List<OrderReference> rows;
+  final String? nextBefore;
+
+  const OrderHistoryPage({required this.rows, this.nextBefore});
+
+  @override
+  int get hashCode => rows.hashCode ^ nextBefore.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OrderHistoryPage &&
+          runtimeType == other.runtimeType &&
+          rows == other.rows &&
+          nextBefore == other.nextBefore;
 }
 
 class OrderModel {

@@ -70,7 +70,6 @@ fn check_db_files(root: &Path, filename: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 pub(super) fn read_only(root: &Path) -> Result<Connection> {
     let name = "personal-jobs.sqlite";
     check_db_files(root, name)?;

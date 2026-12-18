@@ -16,6 +16,10 @@ pub struct OrderReference {
     pub invocation_id: String,
     pub job_id: Option<String>,
 }
+pub struct OrderHistoryPage {
+    pub rows: Vec<OrderReference>,
+    pub next_before: Option<String>,
+}
 #[derive(Clone)]
 pub struct OrderContext {
     pub user_id: String,
@@ -108,6 +112,18 @@ pub async fn disconnect_order_login(
 ) -> Result<(), BridgeError> {
     personal_jobs::disconnect(Purpose::Order, handle, pairing_handle).await
 }
+/// Verify the active account and read only its local order references.
+/// The search value and cursor never leave the desktop.
+pub async fn browse_order_history(
+    handle: String,
+    pairing_handle: String,
+    query: String,
+    unconfirmed: bool,
+    before: Option<String>,
+) -> Result<OrderHistoryPage, BridgeError> {
+    orders::history(handle, pairing_handle, query, unconfirmed, before).await
+}
+
 pub async fn read_order_context(
     handle: String,
     pairing_handle: String,

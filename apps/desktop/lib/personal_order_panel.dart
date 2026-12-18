@@ -9,6 +9,7 @@ import 'src/rust/api/extensions.dart' show ExtensionComputeInput;
 import 'delivery_review_panel.dart';
 import 'order_offers.dart';
 import 'order_status.dart';
+import 'order_history.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -1325,7 +1326,54 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     await _load(after: _after, message: message);
   }
 
-  Future<void> _recover(String invocation) async {
+  Future<OrderHistoryPage?> _browse(
+    String query,
+    bool unconfirmed,
+    String? before,
+  ) async {
+    if (_busy || !_linked || _draft != null || _mode != _Mode.order) {
+      return null;
+    }
+    if (!_compatible()) {
+      setState(() => _reset(message: accountConflict));
+      return null;
+    }
+    final n = ++_epoch;
+    _refresh?.cancel();
+    setState(() {
+      _busy = true;
+      _notice = null;
+    });
+    try {
+      final page = await browseOrderHistory(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        query: query,
+        unconfirmed: unconfirmed,
+        before: before,
+      );
+      if (!_current(n)) return null;
+      if (!_compatible()) {
+        setState(() => _reset(message: accountConflict));
+        return null;
+      }
+      return page;
+    } catch (e) {
+      if (_current(n)) {
+        setState(
+          () => _reset(message: _denied(e) ? '下单授权已失效。' : '无法重新确认个人订单，已清空会话。'),
+        );
+      }
+      return null;
+    } finally {
+      if (_current(n)) {
+        setState(() => _busy = false);
+        _poll();
+      }
+    }
+  }
+
+  Future<void> _recover(String invocation, {String? expectedJob}) async {
     if (_busy) return;
     final epoch = ++_epoch;
     setState(() {
@@ -1340,7 +1388,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         invocationId: invocation,
       );
       if (!_current(epoch)) return;
-      if (!_compatible() || job.invocationId != invocation) {
+      if (!_compatible() ||
+          job.invocationId != invocation ||
+          (expectedJob != null && job.jobId != expectedJob)) {
         setState(() => _reset(message: accountConflict));
         return;
       }
@@ -1663,7 +1713,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         ),
       ],
       TextButton(
-        onPressed: _busy ? null : () => _recover(r.invocationId),
+        onPressed: _busy
+            ? null
+            : () => _recover(r.invocationId, expectedJob: r.jobId),
         child: const Text('查询最新状态'),
       ),
       if (r.execution == 'succeeded' && _draft == null) ...[
@@ -1823,19 +1875,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           else if (!_sending) ...[
             if (p.recent.isNotEmpty)
               _block('本机最近的订单', [
-                for (final ref in p.recent)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(ref.jobId ?? '提交结果待核对'),
-                    subtitle: SelectableText(ref.invocationId),
-                    trailing: TextButton(
-                      key: ValueKey('order-read-${ref.invocationId}'),
-                      onPressed: _busy
-                          ? null
-                          : () => _recover(ref.invocationId),
-                      child: const Text('只读查询'),
-                    ),
-                  ),
+                OrderHistory(
+                  key: ObjectKey(_login),
+                  busy: _busy,
+                  recent: p.recent,
+                  receipt: _receipt,
+                  load: _browse,
+                  open: (ref) =>
+                      _recover(ref.invocationId, expectedJob: ref.jobId),
+                ),
               ]),
             Align(
               alignment: Alignment.centerLeft,

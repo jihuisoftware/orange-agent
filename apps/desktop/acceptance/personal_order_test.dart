@@ -520,6 +520,33 @@ void main() {
           isEmpty,
         );
       }
+      if (compare != null && market && !fromTool) {
+        await tap('查找本机全部订单');
+        await waitFor(find.text('只读查询'));
+        await t.enterText(
+          key('order-history-query'),
+          delivered['job'] as String,
+        );
+        await t.pump();
+        expect(find.text('只读查询'), findsNothing);
+        await tap('查找记录');
+        await waitFor(find.text('只读查询'));
+        expect(find.text('服务端订单回执'), findsNothing);
+        expect(
+          t.widget<TextField>(key('order-history-query')).controller!.text,
+          delivered['job'],
+        );
+        final match = find.ancestor(
+          of: find.text('只读查询'),
+          matching: find.byType(ListTile),
+        );
+        expect(match, findsOneWidget);
+        expect(
+          (t.widget<ListTile>(match).title! as Text).data,
+          delivered['job'],
+        );
+        debugPrint('ORDER_HISTORY jobMatched=true autoReceipt=false');
+      }
       await tap('只读查询');
       await waitFor(find.text('服务端订单回执'));
       expect(find.textContaining('成功 · 已结算'), findsOneWidget);

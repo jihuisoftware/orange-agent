@@ -919,6 +919,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OrderDraft dco_decode_order_draft(dynamic raw);
 
   @protected
+  OrderHistoryPage dco_decode_order_history_page(dynamic raw);
+
+  @protected
   OrderModel dco_decode_order_model(dynamic raw);
 
   @protected
@@ -2380,6 +2383,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OrderDraft sse_decode_order_draft(SseDeserializer deserializer);
+
+  @protected
+  OrderHistoryPage sse_decode_order_history_page(SseDeserializer deserializer);
 
   @protected
   OrderModel sse_decode_order_model(SseDeserializer deserializer);
@@ -4266,6 +4272,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_order_draft(OrderDraft self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_order_history_page(
+    OrderHistoryPage self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_order_model(OrderModel self, SseSerializer serializer);
