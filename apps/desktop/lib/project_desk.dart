@@ -840,11 +840,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 ? '原始编译错误已还原。'
                 : '复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。',
           ),
-        if (r.coding case final c?)
-          CodingReview(
-            report: c,
-            total: c.steps.lastOrNull?.passed ?? (r.passed + r.failed),
-          ),
+        if (r.coding != null) CodingReview(project: r),
         ExpansionTile(
           title: Text('原始诊断与检查范围 · ${r.paths.length} 个文件'),
           children: [

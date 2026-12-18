@@ -432,15 +432,7 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
               else if (r.recheckedPassed != null)
                 Text('复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。'),
               const Text('结果由外部项目工具报告。摘要一致只代表文件匹配，不能证明报告来源。'),
-              if (r.coding case final c?)
-                CodingReview(
-                  report: c,
-                  total: r.passed + r.failed > 0
-                      ? r.passed + r.failed
-                      : c.steps.lastOrNull?.state == 'verified'
-                      ? (c.steps.last.passed ?? 0)
-                      : 0,
-                ),
+              if (r.coding != null) CodingReview(project: r),
               ExpansionTile(
                 title: const Text('检查范围与报告摘要'),
                 children: [
@@ -486,9 +478,33 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
 }
 
 class CodingReview extends StatelessWidget {
-  const CodingReview({super.key, required this.report, required this.total});
+  CodingReview({super.key, required ProjectReportView project})
+    : report = project.coding!,
+      total = _suiteSize(project);
   final ProjectCodingView report;
   final int total;
+
+  // A trial counts passing tests only. Both live and imported reports use the
+  // original suite, or the verified final suite if compilation blocked it.
+  static int _suiteSize(ProjectReportView project) {
+    final baseline = project.passed + project.failed;
+    if (baseline > 0) return baseline;
+    final last = project.coding?.steps.lastOrNull;
+    if (last == null || last.state != 'verified') return 0;
+    return switch (project.phase) {
+      'proposed' || 'applied' || 'reverted' => last.passed ?? 0,
+      _ => 0,
+    };
+  }
+
+  String progress(ProjectTrialView step) {
+    final count = step.passed;
+    if (count == null) return '';
+    if (total == 0) return ' · 通过 $count 项';
+    if (count > total) return ' · 测试数量不一致，请重新检查';
+    return ' · $count/$total';
+  }
+
   String method(String method) => switch (method) {
     'rustc' => '编译器建议',
     'test_literal' => '测试常量搜索',
@@ -543,11 +559,7 @@ class CodingReview extends StatelessWidget {
                           style: theme.textTheme.bodyMedium,
                         ),
                         Text(
-                          '${describe(step.state)}${step.passed == null
-                              ? ""
-                              : total == 0
-                              ? " · 通过 ${step.passed} 项"
-                              : " · ${step.passed}/$total"}',
+                          '${describe(step.state)}${progress(step)}',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: step.state == 'regression'
                                 ? theme.colorScheme.error
