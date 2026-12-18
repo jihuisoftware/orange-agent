@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import stat
+import subprocess
+import fcntl
 import tempfile
 import uuid
 
@@ -88,13 +90,91 @@ def settings(model, ip, port, gpu):
     )
 
 
+def gpu_status(gpu):
+    """Read only the configured card; never start a runner for discovery."""
+
+    def query(field):
+        return subprocess.check_output(
+            [
+                "/usr/bin/nvidia-smi",
+                "--id=" + gpu,
+                "--query-" + field,
+                "--format=csv,noheader,nounits",
+            ],
+            stdin=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=4,
+            text=True,
+        ).strip()
+
+    free, total = map(int, query("gpu=memory.free,memory.total").split(","))
+    if not 0 <= free <= total or total == 0:
+        raise ValueError("显存信息异常")
+    busy = bool(query("compute-apps=pid"))
+    lock = Path("/run/user") / str(os.getuid()) / "orange-question.lock"
+    if not busy and lock.exists():
+        with os.fdopen(
+            os.open(lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+        ) as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                busy = True
+    return free, total, busy
+
+
+def profiles():
+    try:
+        gpu = json.loads((BASE / "config.json").read_bytes())["nvidia"]["uuid"]
+        settings("0.5b", "127.0.0.1", None, gpu)
+        free, total, busy = gpu_status(gpu)
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.SubprocessError,
+    ):
+        raise SystemExit("无法读取显卡状态。请检查个人节点配置和 NVIDIA 驱动。")
+    print(f"可用显存 {free} / {total} MiB")
+    for key, (name, _, minimum, port) in PROFILE.items():
+        file = Path(settings(key, "127.0.0.1", None, gpu)["model"])
+        try:
+            present = (
+                not file.is_symlink() and file.is_file() and os.access(file, os.R_OK)
+            )
+        except OSError:
+            present = False
+        if not present:
+            state = "缺少可读权重"
+        elif free < minimum:
+            state = f"显存还差 {minimum - free} MiB"
+        elif busy:
+            state = "显卡被占用"
+        else:
+            state = "显存满足要求"
+        print(f"{key:5}  {name:14}  最少 {minimum:5} MiB  端口 {port}  {state}")
+    print("仅检查可用显存和文件是否存在。启动时仍会校验完整文件，不会自动选择模型。")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Orange Agent 私有 GPU 节点")
     parser.add_argument(
         "action",
-        choices=["start", "status", "pause", "resume", "pair", "stop", "revoke"],
+        choices=[
+            "models",
+            "start",
+            "status",
+            "pause",
+            "resume",
+            "pair",
+            "stop",
+            "revoke",
+        ],
     )
-    parser.add_argument("--model", required=True, choices=PROFILE)
+    parser.add_argument("--model", choices=PROFILE)
+    parser.add_argument("--state-root",type=Path,default=STATE,help="独立的绝对私有状态目录")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int)
     parser.add_argument("--pair", action="store_true", help="生成一次性配对文件")
@@ -114,8 +194,17 @@ def main():
     os.umask(0o077)
     manifest = json.loads(NODE.with_name("release.json").read_bytes())
     verify(NODE, manifest["linux_node_sha256"])
-    private(STATE)
-    root = STATE / PROFILE[args.model][0]
+    if args.action == "models":
+        if args.model:
+            parser.error("models 不需要 --model")
+        profiles()
+        return
+    if args.model is None:
+        parser.error("请用 --model 明确选择模型")
+    if not args.state_root.is_absolute():
+        parser.error("需要绝对路径")
+    private(args.state_root)
+    root = args.state_root / PROFILE[args.model][0]
     private(root)
     if args.action != "start":
         command = [NODE, "--control", root, args.action]

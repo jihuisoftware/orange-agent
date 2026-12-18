@@ -56,18 +56,42 @@ pub(super) async fn forget(
 }
 
 impl Shared {
-    pub(super) fn dispatch(&self) -> Result<()> {
+    pub(super) async fn dispatch(&self) -> Result<()> {
+        let gpu = {
+            let node = self.lock()?;
+            let at = now()?;
+            if node.active.is_some() || node.closing || node.quarantined {
+                return Ok(());
+            }
+            node.store.expire_runs(at)?;
+            if node.store.paused()? || !node.store.scheduled_due(at)? {
+                return Ok(());
+            }
+            node.config.nvidia.clone()
+        };
+        // No step has been claimed yet. Preserve the original deadline and
+        // durable queued state while another process holds the GPU.
+        let Ok(permit) = Permit::acquire(gpu.as_ref()).await else {
+            return Ok(());
+        };
+
         let mut node = self.lock()?;
         if node.active.is_some() || node.closing || node.quarantined {
             return Ok(());
         }
         if let Some(d) = node.store.claim(node.config.backend(), now()?)? {
             let q = d.question.clone();
-            self.launch(&mut node, q, Some(d));
+            self.launch(&mut node, q, Some(d), permit);
         }
         Ok(())
     }
-    pub(super) fn launch(&self, node: &mut Node, q: Question, dispatch: Option<Dispatch>) {
+    pub(super) fn launch(
+        &self,
+        node: &mut Node,
+        q: Question,
+        dispatch: Option<Dispatch>,
+        permit: Permit,
+    ) {
         let (cancel, rx) = watch::channel(false);
         let id = dispatch
             .as_ref()
@@ -86,7 +110,7 @@ impl Shared {
             node.config.clone(),
         );
         tokio::spawn(async move {
-            let mut task = tokio::spawn(leased(slot, cfg, engine, q, rx, cancel.clone()));
+            let mut task = tokio::spawn(leased(slot, permit, cfg, engine, q, rx, cancel.clone()));
             let result = if let Some(d) = &dispatch {
                 // Deadline is also checked on commit. Always wait for slot cleanup.
                 let until = Duration::from_secs(
@@ -119,7 +143,7 @@ pub(super) async fn scheduler(shared: Shared) {
     loop {
         tick.tick().await;
         let enabled = shared.lock().is_ok_and(|n| n.workspace_enabled);
-        if shared.dispatch().is_err() || (enabled && shared.dispatch_workspace().is_err()) {
+        if shared.dispatch().await.is_err() || (enabled && shared.dispatch_workspace().is_err()) {
             if let Ok(mut node) = shared.lock() {
                 node.quarantined = true;
             }

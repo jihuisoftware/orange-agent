@@ -1,8 +1,11 @@
 //! A private device task is a reservation made by this machine's owner.
 //! Public-worker eligibility and cloud-start credentials never enter this API.
-use super::Config;
 #[cfg(test)]
 use super::wire::MODEL;
+use super::{
+    Config,
+    pool_wire::{Availability, VideoMemory},
+};
 use crate::broker::{
     AcquireRequest, AcquireResult, ApprovedProfile, Broker, BrokerConfig, BrokerError, Grant,
     Holder, ProbeChallenge, ProbeFuture, ProbeObservation, ResourceProbe, Supervisor, VerifiedPeer,
@@ -67,7 +70,7 @@ impl Nvidia {
         .map_err(|_| BrokerError::EvidenceRequired)?;
         read_processes(&rows)
     }
-    async fn available(&self) -> Result<u32> {
+    async fn memory(&self) -> Result<VideoMemory> {
         self.validate()?;
         let inventory = gpu_inventory::observe().await;
         if inventory.status != InventoryStatus::Observed {
@@ -78,7 +81,7 @@ impl Nvidia {
             .iter()
             .find(|r| r.uuid == self.uuid)
             .ok_or(BrokerError::EvidenceRequired)?;
-        let total = board
+        let total: u32 = board
             .total_mib
             .as_ref()
             .and_then(|v| v.parse().ok())
@@ -87,20 +90,25 @@ impl Nvidia {
             .free_mib
             .as_ref()
             .and_then(|v| v.parse::<u32>().ok())
-            .filter(|n| *n <= total)
+            .filter(|n| *n <= total && (1..=1048576).contains(&total))
+            .map(|free_mib| VideoMemory {
+                total_mib: total,
+                free_mib,
+                minimum_mib: self.min_free_mib,
+            })
             .ok_or(BrokerError::EvidenceRequired)
     }
     pub(super) async fn resident(&self, pid: Option<u32>, baseline: u32) -> Result<()> {
         let pid = pid.ok_or(BrokerError::EvidenceRequired)?;
         if self.processes().await? != [pid]
-            || self.available().await?.saturating_add(128) >= baseline
+            || self.memory().await?.free_mib.saturating_add(128) >= baseline
         {
             return Err(BrokerError::EvidenceRequired);
         }
         Ok(())
     }
     async fn idle(&self, baseline: Option<u32>) -> Result<u32> {
-        let available = self.available().await?;
+        let available = self.memory().await?.free_mib;
         if available < self.min_free_mib
             || baseline.is_some_and(|old| available.saturating_add(64) < old)
             || !self.processes().await?.is_empty()
@@ -130,8 +138,72 @@ fn gpu_lease(root: &Path) -> Result<File> {
     if !meta.is_file() || meta.uid() != uid || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
         return Err(BrokerError::StoragePolicy);
     }
-    file.try_lock().map_err(|_| BrokerError::Occupied)?;
+    file.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => BrokerError::Occupied,
+        _ => BrokerError::StoragePolicy,
+    })?;
     Ok(file)
+}
+
+fn account_lease() -> Result<File> {
+    gpu_lease(&PathBuf::from(format!(
+        "/run/user/{}",
+        rustix::process::geteuid().as_raw()
+    )))
+}
+
+/// Owned exclusively from the final hardware check until broker release.
+/// A capacity observation never holds this permit while waiting for approval.
+pub(super) struct Permit {
+    lease: Option<File>,
+    sample: Option<VideoMemory>,
+}
+
+impl Permit {
+    pub(super) async fn acquire(gpu: Option<&Nvidia>) -> super::Result<Self> {
+        let Some(board) = gpu else {
+            return Ok(Self {
+                lease: None,
+                sample: None,
+            });
+        };
+        let lease = account_lease().map_err(|_| super::Error::Busy)?;
+        let sample = Self::check(board).await.map_err(|_| super::Error::Busy)?;
+        Ok(Self {
+            lease: Some(lease),
+            sample: Some(sample),
+        })
+    }
+
+    async fn check(
+        board: &Nvidia,
+    ) -> std::result::Result<VideoMemory, (Availability, Option<VideoMemory>)> {
+        let unavailable = (Availability::ProbeUnavailable, None);
+        let (memory, processes) = tokio::join!(board.memory(), board.processes());
+        let sample = memory.map_err(|_| unavailable.clone())?;
+        if sample.free_mib < sample.minimum_mib {
+            return Err((Availability::MemoryLow, Some(sample)));
+        }
+        if !processes.map_err(|_| unavailable)?.is_empty() {
+            return Err((Availability::GpuBusy, Some(sample)));
+        }
+        Ok(sample)
+    }
+
+    pub(super) async fn observe(gpu: Option<&Nvidia>) -> (Availability, Option<VideoMemory>) {
+        let Some(board) = gpu else {
+            return (Availability::Idle, None);
+        };
+        // Read-only checks must not retain a lease across driver I/O.
+        match Self::check(board).await {
+            Ok(sample) => match account_lease() {
+                Ok(_) => (Availability::Idle, Some(sample)),
+                Err(BrokerError::Occupied) => (Availability::GpuBusy, Some(sample)),
+                Err(_) => (Availability::ProbeUnavailable, None),
+            },
+            Err(reason) => reason,
+        }
+    }
 }
 
 struct Probe {
@@ -289,18 +361,18 @@ impl Slot {
             gpu_lease: None,
         })
     }
-    pub async fn reserve(&mut self, id: &str) -> Result<(Grant, Option<u32>)> {
-        let gpu_lease = if self.probe.gpu.is_some() {
-            let path = PathBuf::from(format!("/run/user/{}", rustix::process::geteuid().as_raw()));
-            Some(gpu_lease(&path)?)
-        } else {
-            None
-        };
+    pub fn reserve(&mut self, id: &str, permit: Permit) -> Result<(Grant, Option<u32>)> {
+        let Permit {
+            lease: gpu_lease,
+            sample,
+        } = permit;
+        if self.probe.gpu.is_some() != gpu_lease.is_some()
+            || gpu_lease.is_some() != sample.is_some()
+        {
+            return Err(BrokerError::Invalid);
+        }
         self.probe.evidence()?;
-        self.probe.baseline = match &self.probe.gpu {
-            Some(board) => Some(board.idle(None).await?),
-            None => None,
-        };
+        self.probe.baseline = sample.map(|m| m.free_mib);
         let request = AcquireRequest {
             request_id: id.into(),
             device_id: self.probe.name().into(),

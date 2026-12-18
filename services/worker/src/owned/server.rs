@@ -3,7 +3,12 @@ mod operator;
 mod pool;
 mod schedule;
 mod workspace;
-use super::{Config, Error, Result, now, resources::Slot, store::Store, wire::*};
+use super::{
+    Config, Error, Result, now,
+    resources::{Permit, Slot},
+    store::Store,
+    wire::*,
+};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path as Route, State},
@@ -189,6 +194,31 @@ async fn submit(
     h: HeaderMap,
     Json(req): Json<Submission>,
 ) -> Result<Json<Receipt>> {
+    let gpu = {
+        let node = shared.lock()?;
+        let peer = node.peer(&h)?;
+        let q = &req.question;
+        if !node.config.accepts(q)
+            || !q.valid()
+            || q.device != node.store.device
+            || q.peer != peer
+            || q.approval() != req.approval
+        {
+            return Err(Error::Conflict);
+        }
+        // An existing receipt is independent of current hardware availability.
+        match node.store.read(&peer, &q.id, now()?) {
+            Ok(old) if old.approval == req.approval => return Ok(Json(old)),
+            Ok(_) => return Err(Error::Conflict),
+            Err(Error::Missing) => (),
+            Err(e) => return Err(e),
+        }
+        if node.closing || node.quarantined || node.active.is_some() || node.store.paused()? {
+            return Err(Error::Busy);
+        }
+        node.config.nvidia.clone()
+    };
+    let permit = Permit::acquire(gpu.as_ref()).await?;
     let mut node = shared.lock()?;
     let peer = node.peer(&h)?;
     if !node.config.accepts(&req.question) {
@@ -202,12 +232,13 @@ async fn submit(
     }
     let (view, new) = node.store.admit(&peer, &req, now()?)?;
     if new {
-        shared.launch(&mut node, req.question, None);
+        shared.launch(&mut node, req.question, None, permit);
     }
     Ok(Json(view))
 }
 async fn leased(
     resources: Arc<tokio::sync::Mutex<Slot>>,
+    permit: Permit,
     cfg: Config,
     engine: guard::Engine,
     question: Question,
@@ -215,7 +246,7 @@ async fn leased(
     interrupt: watch::Sender<bool>,
 ) -> (Option<String>, bool) {
     let mut slot = resources.lock().await;
-    let Ok((grant, baseline)) = slot.reserve(&question.id).await else {
+    let Ok((grant, baseline)) = slot.reserve(&question.id, permit) else {
         return (None, false);
     };
     let mut work = Box::pin(engine.run(cfg, question, rx, baseline));
@@ -318,6 +349,7 @@ fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
     let ordinary = Router::new()
         .route("/v1/pair", post(pair))
         .route("/v1/device", get(status).delete(revoke))
+        .route("/v1/readiness", get(pool::readiness))
         .route("/v1/tasks", post(submit))
         .route("/v2/runs", post(schedule::enqueue))
         .route(
