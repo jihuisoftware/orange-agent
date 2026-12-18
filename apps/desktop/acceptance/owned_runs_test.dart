@@ -221,6 +221,24 @@ void main() {
         expect(r.result, isNull);
         expect(r.total, 2);
         expect(r.state, 'queued');
+        expect(r.waiting?.reason, 'scheduled');
+        expect(find.textContaining('等待定时启动'), findsOneWidget);
+        await tap(find.text('暂停计划'));
+        await tap(find.text('确认暂停'));
+        final held = (await t.runAsync(history))!.single;
+        expect(held.waiting?.reason, 'held');
+        expect(held.deadlineUnix, r.deadlineUnix);
+        expect(held.id, r.id);
+        await tap(find.text('恢复计划'));
+        await tap(find.text('确认恢复'));
+        final resumed = (await t.runAsync(history))!.single;
+        expect(resumed.waiting?.reason, 'scheduled');
+        expect(resumed.waiting?.controlRevision, 2);
+        expect(resumed.deadlineUnix, r.deadlineUnix);
+        expect(resumed.fingerprint, r.fingerprint);
+        debugPrint(
+          'HOLD paused=true resumed=true original=true deadlinePreserved=true',
+        );
         expect(r.completed, 0);
         expect(
           int.parse(r.nextUnix!),
@@ -240,8 +258,22 @@ void main() {
         final r = (await t.runAsync(history))!.single;
         expect(r.id, expected['id']);
         expect(r.fingerprint, expected['fp']);
+        expect(r.waiting?.controlRevision, 2);
         expect(r.result, isNull);
+        expect(r.waiting?.reason, 'scheduled');
         expect(key('result'), findsNothing);
+        await tap(find.text('跟踪进度'));
+        await wait(() => find.textContaining('计划已完成。点击').evaluate().isNotEmpty);
+        final status = (await t.runAsync(history))!.single;
+        expect(status.id, r.id);
+        expect(status.state, 'completed');
+        expect(status.waiting, isNull);
+        expect(status.result, isNull);
+        expect(key('result'), findsNothing);
+        expect(find.textContaining(marker), findsNothing);
+        debugPrint(
+          'PROGRESS scheduled=true reopened=true noAnswer=true noReplay=true',
+        );
         await tap(find.text('同步结果'));
         final until = DateTime.now().add(const Duration(seconds: 120));
         while (key('result').evaluate().isEmpty) {

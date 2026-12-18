@@ -77,6 +77,17 @@ fn db(host: &Host) -> Result<Connection> {
             id TEXT PRIMARY KEY,peer TEXT NOT NULL,workspace TEXT NOT NULL,permission TEXT NOT NULL,
             proof TEXT NOT NULL,manifest TEXT,state TEXT NOT NULL,parts INTEGER NOT NULL DEFAULT 0,
             revision INTEGER NOT NULL DEFAULT 0);").map_err(storage)?;
+    if !db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_runs') WHERE name='waiting')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(storage)?
+    {
+        db.execute_batch("ALTER TABLE owned_runs ADD COLUMN waiting TEXT")
+            .map_err(storage)?;
+    }
     let backend: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_peers') WHERE name='backend')",

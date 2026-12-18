@@ -1,11 +1,13 @@
 //! Personal plan reviews are volatile. Only the durable operation identity,
 //! fingerprint and progress survive on this device. Never retry a submission.
-use super::run_wire::{PURPOSE, Plan, Receipt, State, Step, Submit, WINDOW};
+use super::run_wire::{
+    PURPOSE, Plan, Receipt, SetHold, State, Step, Submit, WINDOW, Wait, WaitReason,
+};
 use super::{
     Access, Action, Method, Result, TTL, Uuid, access, changed, db, invalid, local, now, response,
     storage, transport, uuid4,
 };
-use crate::api::owned_node::{OwnedDevice, OwnedRun, OwnedRunReview, OwnedRunStep};
+use crate::api::owned_node::{OwnedDevice, OwnedRun, OwnedRunReview, OwnedRunStep, OwnedRunWait};
 use rusqlite::params;
 use std::time::{Duration, Instant};
 
@@ -148,7 +150,7 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
         return Err(super::failure("OWNED_RUN_NOT_ADMITTED"));
     }
     let r = super::decode_response(reply).await?;
-    accept(&handle, a.view, req.plan.id, proof, 0, r).await
+    accept(&handle, a.view, req.plan.id, proof, 0, r, false).await
 }
 
 async fn verify_refusal(mut reply: reqwest::Response) -> Result<()> {
@@ -186,24 +188,136 @@ fn record_refusal(
     }
     Ok(())
 }
+fn wait_view(wait: Wait) -> OwnedRunWait {
+    let mut free = None;
+    let mut minimum = None;
+    let reason = match wait.reason {
+        WaitReason::Held => "held",
+        WaitReason::Scheduled => "scheduled",
+        WaitReason::StepDelay => "step_delay",
+        WaitReason::Paused => "paused",
+        WaitReason::Busy => "busy",
+        WaitReason::Behind => "behind",
+        WaitReason::Dispatch => "dispatch",
+        WaitReason::GpuBusy => "gpu_busy",
+        WaitReason::MemoryLow {
+            free_mib,
+            minimum_mib,
+        } => {
+            free = Some(free_mib);
+            minimum = Some(minimum_mib);
+            "memory_low"
+        }
+        WaitReason::ProbeUnavailable => "probe_unavailable",
+        WaitReason::Recovery => "recovery",
+        WaitReason::Closing => "closing",
+    };
+    OwnedRunWait {
+        control_revision: wait.control_revision,
+        reason: reason.into(),
+        observed_unix: wait.observed_at.to_string(),
+        free_mib: free,
+        minimum_mib: minimum,
+    }
+}
+
 pub(crate) async fn list(handle: String, peer: String) -> Result<Vec<OwnedRun>> {
     local(&handle,move|h|{
         let db=db(h)?;
-        if access(&db,&peer)?.view.state!="ready"{return Err(changed());}
-        let mut stmt=db.prepare("SELECT id,fingerprint,state,completed,total,deadline,next_at,expires FROM owned_runs WHERE peer=?
+        let device=access(&db,&peer)?.view; if device.state!="ready"{return Err(changed());}
+        let mut stmt=db.prepare("SELECT id,fingerprint,state,completed,total,deadline,next_at,expires,waiting FROM owned_runs WHERE peer=?
             ORDER BY state IN ('queued','running','cancelling','unconfirmed','cancel_pending','delete_pending') DESC,rowid DESC LIMIT 100").map_err(storage)?;
-        stmt.query_map([&peer],|r|Ok(OwnedRun{
-            id:r.get(0)?,peer:peer.clone(),fingerprint:r.get(1)?,state:r.get(2)?,completed:r.get(3)?,total:r.get(4)?,
-            deadline_unix:r.get::<_,i64>(5)?.to_string(),next_unix:r.get::<_,Option<i64>>(6)?.map(|n|n.to_string()),
-            expires_unix:r.get::<_,Option<i64>>(7)?.map(|n|n.to_string()),result:None,
-        })).map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
+        stmt.query_map([&peer],|r|{
+            let state:String=r.get(2)?;
+            let completed=r.get(3)?;
+            let deadline:i64=r.get(5)?;
+            let next:Option<i64>=r.get(6)?;
+            let waiting=r.get::<_,Option<String>>(8)?
+                .and_then(|raw|serde_json::from_str::<Wait>(&raw).ok())
+                .filter(|w|state=="queued" && next.is_some_and(|due|w.valid(due,deadline,completed,&device.backend,&device.model_sha256)))
+                .map(wait_view);
+            Ok(OwnedRun{
+                id:r.get(0)?,peer:peer.clone(),fingerprint:r.get(1)?,state,completed,total:r.get(4)?,
+                deadline_unix:deadline.to_string(),next_unix:next.map(|n|n.to_string()),waiting,
+                expires_unix:r.get::<_,Option<i64>>(7)?.map(|n|n.to_string()),result:None,
+            })
+        }).map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
+}
+pub(crate) async fn hold(
+    handle: String,
+    peer: String,
+    id: String,
+    completed: u32,
+    control_revision: u32,
+    pause: bool,
+) -> Result<OwnedRun> {
+    if !uuid4(&id) || pause != (control_revision % 2 == 0) {
+        return Err(invalid());
+    }
+    let expected = control_revision.checked_add(1).ok_or_else(invalid)?;
+    let reference = id.clone();
+    let (a,command,revision)=local(&handle,move|h|{
+        let db=db(h)?;
+        let a=access(&db,&peer)?;
+        if a.view.state!="ready"{return Err(changed())}
+        let (fp,revision,raw):(String,i64,Option<String>)=db.query_row(
+            "SELECT fingerprint,revision,waiting FROM owned_runs WHERE peer=? AND id=? AND state='queued' AND completed=?",
+            params![peer,reference,completed],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|changed())?;
+        let last=raw.and_then(|v|serde_json::from_str::<Wait>(&v).ok()).ok_or_else(changed)?;
+        if last.control_revision!=control_revision || (last.reason==WaitReason::Held)==pause {return Err(changed())}
+        let command=SetHold{fingerprint:fp,completed,control_revision,pause,expires:now()?+TTL};
+        // Lose the control capability before network I/O. An uncertain POST
+        // can be reconciled by GET but is never replayed here.
+        if db.execute("UPDATE owned_runs SET revision=revision+1,waiting=NULL WHERE id=? AND peer=? AND revision=? AND state='queued'",
+            params![reference,peer,revision]).map_err(storage)?!=1{return Err(changed())}
+        Ok((a,command,revision+1))
+    }).await?;
+    let reply: Receipt =
+        match response(endpoint(&a, Method::POST, &format!("/{id}/hold"))?.json(&command)).await {
+            Err(e) if e.code == "OWNED_DENIED" => {
+                super::clear_access(&handle, a.view.peer).await?;
+                return Err(e);
+            }
+            result => result?,
+        };
+    if reply.state != State::Queued
+        || reply.completed != completed
+        || reply.waiting.is_none_or(|w| {
+            w.control_revision != expected || (w.reason == WaitReason::Held) != pause
+        })
+    {
+        return Err(changed());
+    }
+    accept(
+        &handle,
+        a.view,
+        id,
+        command.fingerprint,
+        revision,
+        reply,
+        true,
+    )
+    .await
+}
+
+pub(crate) async fn progress(handle: String, peer: String, id: String) -> Result<OwnedRun> {
+    exchange(handle, peer, id, Action::Read, true).await
 }
 pub(crate) async fn act(
     handle: String,
     peer: String,
     id: String,
     action: Action,
+) -> Result<OwnedRun> {
+    exchange(handle, peer, id, action, false).await
+}
+async fn exchange(
+    handle: String,
+    peer: String,
+    id: String,
+    action: Action,
+    metadata_only: bool,
 ) -> Result<OwnedRun> {
     if !uuid4(&id) {
         return Err(invalid());
@@ -221,17 +335,24 @@ pub(crate) async fn act(
             Action::Cancel if matches!(state.as_str(),"running"|"queued"|"unconfirmed"|"cancel_pending")=>"cancel_pending",
             _=>return Err(changed()),
         };
-        if db.execute("UPDATE owned_runs SET revision=revision+1,state=? WHERE peer=? AND id=? AND revision=?",
+        if db.execute("UPDATE owned_runs SET revision=revision+1,waiting=NULL,state=? WHERE peer=? AND id=? AND revision=?",
           params![next,peer,reference,revision]).map_err(storage)?!=1{return Err(changed());}
         Ok((a,fp,revision+1))
     }).await?;
     let (method, suffix) = match action {
+        Action::Read if metadata_only => (Method::GET, format!("/{id}/progress")),
         Action::Read => (Method::GET, format!("/{id}")),
         Action::Delete => (Method::DELETE, format!("/{id}")),
         Action::Cancel => (Method::POST, format!("/{id}/cancel")),
     };
-    let receipt = response(endpoint(&a, method, &suffix)?).await?;
-    accept(&handle, a.view, id, fp, revision, receipt).await
+    let receipt = match response(endpoint(&a, method, &suffix)?).await {
+        Err(e) if e.code == "OWNED_DENIED" => {
+            super::clear_access(&handle, a.view.peer).await?;
+            return Err(e);
+        }
+        result => result?,
+    };
+    accept(&handle, a.view, id, fp, revision, receipt, metadata_only).await
 }
 async fn accept(
     handle: &str,
@@ -240,6 +361,7 @@ async fn accept(
     proof: String,
     revision: i64,
     r: Receipt,
+    metadata_only: bool,
 ) -> Result<OwnedRun> {
     if r.id != id
         || r.peer != device.peer
@@ -248,7 +370,21 @@ async fn accept(
         || r.completed > r.total
         || (r.state == State::Queued) != r.next_at.is_some()
         || r.next_at.is_some_and(|next| next >= r.deadline || next < 0)
-        || (r.state == State::Completed) != r.result.is_some()
+        || (r.state == State::Completed && !metadata_only) != r.result.is_some()
+        || r.waiting.is_some_and(|w| {
+            !r.next_at.is_some_and(|n| {
+                w.valid(
+                    n,
+                    r.deadline,
+                    r.completed,
+                    &device.backend,
+                    &device.model_sha256,
+                )
+            })
+        })
+        || (metadata_only && r.state == State::Queued && r.waiting.is_none())
+        || (r.state == State::Completed
+            && (r.completed != r.total || r.expires > r.deadline.saturating_add(WINDOW)))
         || r.result.as_ref().is_some_and(|text| {
             r.completed != r.total
                 || text.trim().is_empty()
@@ -262,16 +398,17 @@ async fn accept(
         return Err(invalid());
     }
     local(handle,move|h|{
-        if r.result.is_some() && r.expires<=now()?{return Err(changed());}
+        if r.state==State::Completed && r.expires<=now()?{return Err(changed());}
         let state=serde_json::to_value(r.state).map_err(storage)?.as_str().ok_or_else(invalid)?.to_owned();
         let db=db(h)?;
         let old:String=db.query_row("SELECT state FROM owned_runs WHERE id=? AND peer=? AND revision=?",params![id,r.peer,revision],|row|row.get(0)).map_err(|_|changed())?;
         if !transition(&old,&state){return Err(changed());}
-        if db.execute("UPDATE owned_runs SET state=?1,completed=?2,next_at=?3,expires=?4,revision=revision+1
+        let waiting=r.waiting.map(|w|serde_json::to_string(&w)).transpose().map_err(storage)?;
+        if db.execute("UPDATE owned_runs SET state=?1,completed=?2,next_at=?3,expires=?4,revision=revision+1,waiting=?13
             WHERE id=?5 AND peer=?6 AND fingerprint=?7 AND revision=?8 AND deadline=?9 AND total=?10 AND completed<=?2
             AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?6 AND device=?11 AND model_sha256=?12 AND state='ready')",
-            params![state,r.completed,r.next_at,r.expires,id,r.peer,proof,revision,r.deadline,r.total,device.device,device.model_sha256]).map_err(storage)?!=1{return Err(changed());}
-        Ok(OwnedRun{id,peer:r.peer,fingerprint:proof,state,total:r.total,completed:r.completed,deadline_unix:r.deadline.to_string(),
+            params![state,r.completed,r.next_at,r.expires,id,r.peer,proof,revision,r.deadline,r.total,device.device,device.model_sha256,waiting]).map_err(storage)?!=1{return Err(changed());}
+        Ok(OwnedRun{id,peer:r.peer,fingerprint:proof,state,waiting:r.waiting.map(wait_view),total:r.total,completed:r.completed,deadline_unix:r.deadline.to_string(),
             next_unix:r.next_at.map(|v|v.to_string()),expires_unix:Some(r.expires.to_string()),
             result:if old=="delete_pending" || old=="cancel_pending"{None}else{r.result}})
     }).await

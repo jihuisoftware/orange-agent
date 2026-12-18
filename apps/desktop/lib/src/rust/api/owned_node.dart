@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<OwnedDevice>> listOwnedDevices({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListOwnedDevices(handle: handle);
@@ -139,6 +139,34 @@ Future<List<OwnedRun>> listOwnedRuns({
 }) => RustLib.instance.api.crateApiOwnedNodeListOwnedRuns(
   handle: handle,
   peer: peer,
+);
+
+/// Read metadata for an already approved plan without fetching the final answer.
+Future<OwnedRun> inspectOwnedRunProgress({
+  required String handle,
+  required String peer,
+  required String id,
+}) => RustLib.instance.api.crateApiOwnedNodeInspectOwnedRunProgress(
+  handle: handle,
+  peer: peer,
+  id: id,
+);
+
+/// Pause or resume only the same reviewed step. Never extends the deadline.
+Future<OwnedRun> setOwnedRunPaused({
+  required String handle,
+  required String peer,
+  required String id,
+  required int completed,
+  required int controlRevision,
+  required bool pause,
+}) => RustLib.instance.api.crateApiOwnedNodeSetOwnedRunPaused(
+  handle: handle,
+  peer: peer,
+  id: id,
+  completed: completed,
+  controlRevision: controlRevision,
+  pause: pause,
 );
 
 Future<OwnedRun> syncOwnedRun({
@@ -465,6 +493,7 @@ class OwnedReview {
 }
 
 class OwnedRun {
+  final OwnedRunWait? waiting;
   final String id;
   final String peer;
   final String fingerprint;
@@ -477,6 +506,7 @@ class OwnedRun {
   final String? result;
 
   const OwnedRun({
+    this.waiting,
     required this.id,
     required this.peer,
     required this.fingerprint,
@@ -491,6 +521,7 @@ class OwnedRun {
 
   @override
   int get hashCode =>
+      waiting.hashCode ^
       id.hashCode ^
       peer.hashCode ^
       fingerprint.hashCode ^
@@ -507,6 +538,7 @@ class OwnedRun {
       identical(this, other) ||
       other is OwnedRun &&
           runtimeType == other.runtimeType &&
+          waiting == other.waiting &&
           id == other.id &&
           peer == other.peer &&
           fingerprint == other.fingerprint &&
@@ -603,6 +635,41 @@ class OwnedRunStep {
           requiredText == other.requiredText &&
           maxTokens == other.maxTokens &&
           delaySeconds == other.delaySeconds;
+}
+
+class OwnedRunWait {
+  final int controlRevision;
+  final String reason;
+  final String observedUnix;
+  final int? freeMib;
+  final int? minimumMib;
+
+  const OwnedRunWait({
+    required this.controlRevision,
+    required this.reason,
+    required this.observedUnix,
+    this.freeMib,
+    this.minimumMib,
+  });
+
+  @override
+  int get hashCode =>
+      controlRevision.hashCode ^
+      reason.hashCode ^
+      observedUnix.hashCode ^
+      freeMib.hashCode ^
+      minimumMib.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnedRunWait &&
+          runtimeType == other.runtimeType &&
+          controlRevision == other.controlRevision &&
+          reason == other.reason &&
+          observedUnix == other.observedUnix &&
+          freeMib == other.freeMib &&
+          minimumMib == other.minimumMib;
 }
 
 class OwnedTask {

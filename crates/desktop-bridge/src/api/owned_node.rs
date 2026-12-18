@@ -114,7 +114,16 @@ pub struct OwnedRunReview {
     pub approvals: Vec<String>,
 }
 #[derive(Clone, Debug)]
+pub struct OwnedRunWait {
+    pub control_revision: u32,
+    pub reason: String,
+    pub observed_unix: String,
+    pub free_mib: Option<u32>,
+    pub minimum_mib: Option<u32>,
+}
+#[derive(Clone, Debug)]
 pub struct OwnedRun {
+    pub waiting: Option<OwnedRunWait>,
     pub id: String,
     pub peer: String,
     pub fingerprint: String,
@@ -148,6 +157,25 @@ pub async fn submit_owned_run(
 }
 pub async fn list_owned_runs(handle: String, peer: String) -> Result<Vec<OwnedRun>, BridgeError> {
     node::schedule::list(handle, peer).await
+}
+/// Read metadata for an already approved plan without fetching the final answer.
+pub async fn inspect_owned_run_progress(
+    handle: String,
+    peer: String,
+    id: String,
+) -> Result<OwnedRun, BridgeError> {
+    node::schedule::progress(handle, peer, id).await
+}
+/// Pause or resume only the same reviewed step. Never extends the deadline.
+pub async fn set_owned_run_paused(
+    handle: String,
+    peer: String,
+    id: String,
+    completed: u32,
+    control_revision: u32,
+    pause: bool,
+) -> Result<OwnedRun, BridgeError> {
+    node::schedule::hold(handle, peer, id, completed, control_revision, pause).await
 }
 pub async fn sync_owned_run(
     handle: String,

@@ -21,10 +21,10 @@ print('PASS pinned personal-device request, CPU/GPU backend and approval contrac
 
 schedule = json.loads((ROOT/'config/owned-run.lock.json').read_bytes())
 expected = {
-    'producer': '4a8943f5930c3fbb45909434b782bad19bb23f54',
+    'producer': 'dce7b13c4faf0f4e1c4b278afa12007e7bb4f3bb',
     'source': 'contracts/personal-node/run_v2.rs',
     'snapshot': 'crates/desktop-bridge/src/host/owned_node/run_wire.rs',
-    'sha256': 'ae3b7d7f4a00f75bcd34e741f23b35e1198221771b97f0c6610236cea6b4edaa',
+    'sha256': 'a65dd18ce825e38d10ec2f03425b62f931677143334710b3b9c2c51cd74dfbe1',
 }
 source = ROOT/expected['snapshot']
 if (schedule != expected or source.resolve() != source or
