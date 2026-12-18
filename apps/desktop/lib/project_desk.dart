@@ -25,6 +25,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       goal = TextEditingController(),
       declarations = TextEditingController();
   final reviewed = <String>{};
+  final nextReview = GlobalKey();
+  final reviewButton = GlobalKey();
   ProjectDeskView? session;
   ProjectDraft? staged;
   ProjectGoalView? plan;
@@ -46,7 +48,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     permissionVersion: workspace.permissionVersion,
     sessionToken: workspace.sessionToken!,
   );
-  String? get edit => widget.editings
+  String? get edit => editingToken(widget);
+  String? editingToken(ProjectDeskPanel panel) => panel.editings
       .where(
         (p) =>
             p.permissionActive &&
@@ -55,7 +58,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       )
       .firstOrNull
       ?.sessionToken;
-  String? get create => widget.creations
+  String? get create => creationToken(widget);
+  String? creationToken(ProjectDeskPanel panel) => panel.creations
       .where(
         (p) =>
             p.permissionActive &&
@@ -83,9 +87,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     super.didUpdateWidget(old);
     if (old.workspace != workspace || old.handle != widget.handle) {
       release(old.handle);
-    } else if (confirming &&
-        (old.editings != widget.editings ||
-            old.creations != widget.creations)) {
+    } else if (editingToken(old) != edit || creationToken(old) != create) {
+      if (confirming) expiry?.cancel();
       confirming = false;
       reviewed.clear();
     }
@@ -183,7 +186,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           if (!live(ticket)) return;
           if (existing == null) {
             goal.text = request.text;
-            note = '已填入编程需求。请先核对原始测试，尚未启动生成。';
+            note = null;
           } else {
             release(handle);
             setState(() => note = '编程目标已变化，请重新连接。');
@@ -842,7 +845,123 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     });
   }
 
+  String? nextPath(ProjectReportView r) =>
+      sections(r)
+          .map(path)
+          .whereType<String>()
+          .where((file) => !reviewed.contains(file))
+          .firstOrNull;
+
+  void locate(GlobalKey target) {
+    final anchor = target.currentContext;
+    if (anchor == null) return;
+    Scrollable.ensureVisible(
+      anchor,
+      alignment: .2,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+    );
+  }
+
+  Widget guidance(ProjectDeskView link) {
+    final report = result;
+    final phase = report?.phase;
+    final writable = phase == 'proposed' || phase == 'applied';
+    final undo = phase == 'applied';
+    final next = writable ? nextPath(report!) : null;
+    final count = writable ? sections(report!).length : 0;
+    final missing =
+        edit == null ||
+        report?.coding?.created.isNotEmpty == true && create == null;
+    final theme = Theme.of(context);
+    final title = switch (phase) {
+      null => '先运行原始测试',
+      'checked' when report!.failed == 0 && report.passed > 0 => '现有测试全部通过',
+      'checked' when !link.coder => '已取得原始结果',
+      'checked' => '核对需求，生成候选修改',
+      'proposed' => '逐文件核对候选修改',
+      'applied' => '写入完成，已通过复测',
+      'reverted' => '已恢复原件',
+      _ => '查看诊断与未通过的测试',
+    };
+    final message = switch (phase) {
+      null =>
+        goal.text.isEmpty
+            ? '在隔离副本中确认当前测试结果，不会改动原件。'
+            : '编程需求已填入。运行测试后再决定是否生成修改。',
+      'checked' when report!.failed == 0 && report.passed > 0 =>
+        '先补充可复现问题的测试，再重新运行。',
+      'checked' when !link.coder => '修复需要启用编程模型并重新配对。',
+      'checked' => '可直接生成，也可先保存目标并设置模型调用上限。',
+      'proposed' || 'applied' when missing => '需要在工作区授权文件操作。重新配对后可核对上次修改。',
+      'proposed' when next != null => '写入前请展开每份差异并确认。原件尚未改动。',
+      'applied' when next != null => '如需回滚，请重新核对每份差异并单独批准。',
+      'proposed' ||
+      'applied' => ready(report!) ? '核对完成。请检查目录并确认本次操作。' : '差异不完整，请重新核对项目。',
+      'reverted' => '已重新测试原件，请核对恢复后的结果。',
+      _ => '未写入项目。请检查下方结果，再决定是否修改需求。',
+    };
+    String summary(int passed, int failed) =>
+        passed + failed == 0 ? '编译失败' : '通过 $passed / ${passed + failed}';
+    return Card.filled(
+      margin: const EdgeInsets.symmetric(vertical: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              key: const ValueKey('desk-next-step'),
+              style: theme.textTheme.titleMedium,
+            ),
+            if (report != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Wrap(
+                  spacing: 18,
+                  runSpacing: 4,
+                  children: [
+                    Text('原始测试 · ${summary(report.passed, report.failed)}'),
+                    if (report.recheckedPassed != null &&
+                        report.recheckedFailed != null)
+                      Text(
+                        '${phase == "reverted" ? "恢复后" : "复测"} · ${summary(report.recheckedPassed!, report.recheckedFailed!)}',
+                      ),
+                    if (writable)
+                      Text(
+                        '${undo ? "回滚" : "写入"}核对 · ${reviewed.length}/$count',
+                      ),
+                  ],
+                ),
+              ),
+            Text(message),
+            if (writable && (next != null || ready(report!)))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const ValueKey('desk-locate'),
+                  onPressed: () =>
+                      locate(next == null ? reviewButton : nextReview),
+                  icon: const Icon(Icons.arrow_downward, size: 18),
+                  label: Text(
+                    next != null
+                        ? '查看下一份差异 · $next'
+                        : undo
+                        ? '前往回滚确认'
+                        : '前往写入确认',
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget review(ProjectReportView r) {
+    final next = nextPath(r);
     final undo = r.phase == 'applied', writable = undo || r.phase == 'proposed';
     final files = r.coding?.created.map((c) => c.path).toSet() ?? <String>{};
     final theme = Theme.of(context);
@@ -889,7 +1008,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               final file = path(part);
               return ExpansionTile(
                 key: ValueKey('desk-file-$file'),
-                title: Text(file ?? '未识别的差异'),
+                title: Text(
+                  file ?? '未识别的差异',
+                  key: file != null && file == next ? nextReview : null,
+                ),
                 subtitle: Text(
                   files.contains(file)
                       ? (undo ? '回滚会移除此文件' : '新文件')
@@ -926,11 +1048,14 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               '请先在工作区授予文件编辑${files.isEmpty ? "" : "和创建"}权限。重新配对后可点击“核对上次修改”。',
             ),
           if (!confirming)
-            FilledButton(
-              key: const ValueKey('desk-review'),
-              onPressed: ready(r) ? confirm : null,
-              child: Text(
-                '${undo ? "核对回滚" : "核对写入"} · ${reviewed.length}/${sections(r).length}',
+            KeyedSubtree(
+              key: reviewButton,
+              child: FilledButton(
+                key: const ValueKey('desk-review'),
+                onPressed: ready(r) ? confirm : null,
+                child: Text(
+                  '${undo ? "核对回滚" : "核对写入"} · ${reviewed.length}/${sections(r).length}',
+                ),
               ),
             )
           else ...[
@@ -1067,6 +1192,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               }),
             ),
           if (!confirming && plan == null) ...[
+            if (note == null) guidance(link),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,

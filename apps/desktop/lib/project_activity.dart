@@ -184,7 +184,9 @@ class _ProjectActivityState extends State<ProjectActivity>
             ),
           Text('本机记录 · 未检查文件或远端', style: Theme.of(context).textTheme.bodySmall),
         ] else if (!busy && issue == null)
-          const Text('暂无已保存的编程目标。请在关联目录中手动配对项目工具。'),
+          const Text(
+            '暂无已保存的编程目标。先在 Orange-Project.command 选择同一目录和操作 10，启用编程并复制配对码，再回来填写需求。',
+          ),
         if (!busy &&
             issue == null &&
             g == null &&
@@ -200,7 +202,7 @@ class _ProjectActivityState extends State<ProjectActivity>
               else ...[
                 SelectableText(widget.input),
                 Text('目标目录 · ${widget.workspace.displayPath}'),
-                const Text('只复制当前输入，不带历史、附件或写入授权。保留原文，配对后仍需手动开始。'),
+                const Text('请先备好配对码，切到后台会清除暂存。只复制当前输入，不带历史、附件或写入授权。配对后仍需手动开始。'),
                 FilledButton(
                   key: const ValueKey('activity-stage-requirement'),
                   onPressed: () => read(copy: widget.input),

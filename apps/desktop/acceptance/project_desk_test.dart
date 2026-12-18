@@ -203,6 +203,51 @@ void main() {
       checked: checked,
     ),
   );
+  Finder by(String key) => find.byKey(ValueKey(key));
+  Future<(Future<void> Function(Finder), Future<void> Function(Finder))>
+  openLinkedProject(WidgetTester t, String title) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1280, 960);
+    addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+
+    Future<void> wait(Finder f) async {
+      final end = DateTime.now().add(const Duration(seconds: 15));
+      while (f.evaluate().isEmpty ||
+          t
+              .widgetList<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator),
+              )
+              .any((bar) => bar.value == null)) {
+        if (DateTime.now().isAfter(end)) fail('Missing $f');
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await t.pump(const Duration(milliseconds: 70));
+      }
+    }
+
+    Future<void> tap(Finder f) async {
+      await wait(f);
+      await t.ensureVisible(f);
+      await t.pumpAndSettle();
+      await t.tap(f.hitTestable());
+      await t.pump();
+    }
+
+    await t.pumpWidget(
+      OrangeDesktopApp(
+        connect: () async => profile,
+        guidePreference: const _NoGuide(),
+        modelServiceDirectory: () async => '$base/profile/service',
+      ),
+    );
+    await wait(by('studio-input'));
+    await tap(by('studio-projects'));
+    await tap(find.text(title).last);
+    return (tap, wait);
+  }
+
   final replan = env['OA_REPLAN_TASK'];
   final methods =
       replan != null && env['OA_REPLAN_LANGUAGE'] == 'method-inputs';
@@ -226,11 +271,12 @@ void main() {
         final secret = (await t.runAsync(
           () => start(replan == null ? 9 : 10),
         ))!;
-        t.view.devicePixelRatio = 1;
-        t.view.physicalSize = const Size(680, 1060);
-        addTearDown(t.view.resetPhysicalSize);
-        addTearDown(t.view.resetDevicePixelRatio);
-        Finder by(String key) => find.byKey(ValueKey(key));
+        if (!methods) {
+          t.view.devicePixelRatio = 1;
+          t.view.physicalSize = const Size(680, 1060);
+          addTearDown(t.view.resetPhysicalSize);
+          addTearDown(t.view.resetDevicePixelRatio);
+        }
         Future<void> click(Finder f) async {
           await t.ensureVisible(f);
           await t.pumpAndSettle();
@@ -253,25 +299,69 @@ void main() {
           }
         }
 
-        await t.pumpWidget(
-          MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: ProjectReportPanel(
-                  gateway: ChatGateway(handle),
-                  workspaces: [w],
-                  initialWorkspace: w,
-                  editings: [editor],
+        if (methods) {
+          const title = 'Linked parser library';
+          await t.runAsync(
+            () => createStudioProject(
+              handle: handle,
+              title: title,
+              workspace: scope(w),
+            ),
+          );
+          final (tap, loaded) = await openLinkedProject(t, title);
+          await loaded(by('studio-input'));
+          await t.enterText(by('studio-input'), replan);
+          await t.pump();
+          await tap(by('studio-activity'));
+          await tap(find.text('核对编程需求'));
+          await tap(by('activity-stage-requirement'));
+          await loaded(by('desk-key'));
+          expect(find.textContaining('已暂存单行需求'), findsOneWidget);
+          expect(t.widget<TextField>(by('desk-key')).controller!.text, isEmpty);
+        } else {
+          await t.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: ProjectReportPanel(
+                    gateway: ChatGateway(handle),
+                    workspaces: [w],
+                    initialWorkspace: w,
+                    editings: [editor],
+                  ),
                 ),
               ),
             ),
-          ),
-        );
+          );
+        }
         await t.enterText(by('desk-key'), secret);
         await click(by('desk-pair'));
         await wait(by('desk-code'));
         expect(find.text(secret), findsNothing);
-        await t.enterText(by('desk-goal'), replan ?? objective);
+        if (methods) {
+          expect(t.widget<TextField>(by('desk-goal')).controller!.text, replan);
+          expect(
+            t
+                .widget<TextField>(
+                  find.byKey(
+                    const ValueKey('studio-input'),
+                    skipOffstage: false,
+                  ),
+                )
+                .controller!
+                .text,
+            replan,
+          );
+          expect(by('desk-phase'), findsNothing);
+          expect(find.text('先运行原始测试'), findsOneWidget);
+          await click(by('desk-check'));
+          await wait(by('desk-phase'));
+          expect(find.text('核对需求，生成候选修改'), findsOneWidget);
+          expect(find.text('原始测试通过 12，失败 2。'), findsOneWidget);
+          expect(snapshot(), before);
+        } else {
+          await t.enterText(by('desk-goal'), replan ?? objective);
+        }
         if (planned) {
           await click(by('desk-check'));
           await wait(by('plan-options'));
@@ -374,10 +464,25 @@ void main() {
         Future<void> select() async {
           for (final f in files) {
             expect(t.widget<FilledButton>(by('desk-review')).onPressed, isNull);
+            if (methods) {
+              expect(find.text('查看下一份差异 · $f'), findsOneWidget);
+              await click(by('desk-locate'));
+              await t.pumpAndSettle();
+              expect(
+                by('desk-file-$f').hitTestable(at: Alignment.topCenter),
+                findsOneWidget,
+              );
+            }
             await click(by('desk-file-$f'));
             await t.pumpAndSettle();
             await click(by('desk-accept-$f'));
             await t.pumpAndSettle();
+          }
+          if (methods) {
+            await click(by('desk-locate'));
+            await t.pumpAndSettle();
+            expect(by('desk-review').hitTestable(), findsOneWidget);
+            expect(by('desk-confirm'), findsNothing);
           }
           await click(by('desk-review'));
         }
@@ -485,6 +590,9 @@ void main() {
         }
         await t.pumpWidget(const SizedBox());
         if (methods) {
+          debugPrint(
+            'STUDIO_REPAIR linked=true original=true baseline=true located=4 manualPair=true',
+          );
           debugPrint(
             'METHOD_REVIEW cases=12,13,14 files=2 cancelled=true applied=true rolledBack=true exported=false',
           );
@@ -725,51 +833,6 @@ void main() {
       slow.writeAsStringSync(old);
     }
   });
-  Finder by(String key) => find.byKey(ValueKey(key));
-  Future<(Future<void> Function(Finder), Future<void> Function(Finder))>
-  openLinkedProject(WidgetTester t, String title) async {
-    t.view.devicePixelRatio = 1;
-    t.view.physicalSize = const Size(1280, 960);
-    addTearDown(t.view.resetDevicePixelRatio);
-    addTearDown(t.view.resetPhysicalSize);
-
-    Future<void> wait(Finder f) async {
-      final end = DateTime.now().add(const Duration(seconds: 15));
-      while (f.evaluate().isEmpty ||
-          t
-              .widgetList<LinearProgressIndicator>(
-                find.byType(LinearProgressIndicator),
-              )
-              .any((bar) => bar.value == null)) {
-        if (DateTime.now().isAfter(end)) fail('Missing $f');
-        await t.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 40)),
-        );
-        await t.pump(const Duration(milliseconds: 70));
-      }
-    }
-
-    Future<void> tap(Finder f) async {
-      await wait(f);
-      await t.ensureVisible(f);
-      await t.pumpAndSettle();
-      await t.tap(f.hitTestable());
-      await t.pump();
-    }
-
-    await t.pumpWidget(
-      OrangeDesktopApp(
-        connect: () async => profile,
-        guidePreference: const _NoGuide(),
-        modelServiceDirectory: () async => '$base/profile/service',
-      ),
-    );
-    await wait(by('studio-input'));
-    await tap(by('studio-projects'));
-    await tap(find.text(title).last);
-    return (tap, wait);
-  }
-
   testWidgets('explicit studio input becomes an idle coding draft', (t) async {
     root = '$base/tool/examples/rust';
     w = (await t.runAsync(() => grant(root, 'input-root')))!;
