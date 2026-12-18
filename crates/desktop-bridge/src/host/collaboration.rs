@@ -299,10 +299,13 @@ fn db(root: &Path) -> Result<Connection> {
     Ok(c)
 }
 fn read(c: &Connection, id: &str) -> Result<Mission> {
+    read_at(c, id, None)
+}
+fn read_at(c: &Connection, id: &str, expected: Option<&str>) -> Result<Mission> {
     let (rev, body): (String, String) = c
         .query_row(
-            "SELECT revision,body FROM missions_v1 WHERE id=?",
-            [id],
+            "SELECT revision,body FROM missions_v1 WHERE id=?1 AND (?2 IS NULL OR revision=?2)",
+            params![id, expected],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
@@ -384,6 +387,68 @@ pub(crate) async fn create(handle: String, plan: MissionPlan) -> Result<Mission>
 pub(crate) async fn load(handle: String, id: String) -> Result<Mission> {
     local(handle, move |_, c| read(c, &id)).await
 }
+pub(crate) async fn selected(handle: String, id: String, revision: String) -> Result<Mission> {
+    local(handle, move |_, c| read_at(c, &id, Some(&revision))).await
+}
+
+// A summary does not include prompts, results, approval tokens or request IDs.
+// Preserve the scheduler's first-ready order even when branches join later.
+fn summary(m: Mission) -> MissionSummary {
+    let count = |state: &str| m.progress.iter().filter(|t| t.state == state).count() as u32;
+    let next = m
+        .progress
+        .iter()
+        .position(|t| matches!(t.state.as_str(), "ready" | "repair"));
+    let next_role = if matches!(m.state.as_str(), "draft" | "active" | "paused") {
+        next.map(|i| m.plan.assignments[i].role.clone())
+    } else {
+        None
+    };
+    let issue = match m.state.as_str() {
+        "uncertain" => Some("unconfirmed"),
+        "failed" => m
+            .progress
+            .iter()
+            .find(|p| p.state == "failed")
+            .and_then(|p| p.issue.as_deref()),
+        "active" | "paused" => next.and_then(|i| {
+            if !room(&m, i) {
+                Some("budget")
+            } else if m.progress[i].state == "repair" {
+                Some("repair")
+            } else {
+                None
+            }
+        }),
+        _ => None,
+    }
+    .filter(|s| {
+        matches!(
+            *s,
+            "missing" | "forbidden" | "quotation" | "budget" | "context" | "repair" | "unconfirmed"
+        )
+    })
+    .map(str::to_owned);
+    MissionSummary {
+        budget: m.plan.budget,
+        spent: m.spent,
+        ready: count("ready") + count("repair"),
+        waiting: count("waiting"),
+        blocked: count("blocked"),
+        next_role,
+        issue,
+        completed: count("passed"),
+        total: m.progress.len() as u32,
+        id: m.id,
+        revision: m.revision,
+        title: m.plan.objective.chars().take(50).collect(),
+        state: m.state,
+        automatic: m.plan.automatic,
+        start_unix: m.start_unix,
+        expires_unix: m.expires_unix,
+    }
+}
+
 pub(crate) async fn list(handle: String) -> Result<Vec<MissionSummary>> {
     local(handle, move |_, c| {
         let mut query = c
@@ -394,22 +459,7 @@ pub(crate) async fn list(handle: String) -> Result<Vec<MissionSummary>> {
             .map_err(storage)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(storage)?;
-        ids.iter()
-            .map(|id| {
-                let m = read(c, id)?;
-                Ok(MissionSummary {
-                    id: m.id,
-                    revision: m.revision,
-                    title: m.plan.objective.chars().take(50).collect(),
-                    state: m.state,
-                    completed: m.progress.iter().filter(|t| t.state == "passed").count() as u32,
-                    total: m.progress.len() as u32,
-                    automatic: m.plan.automatic,
-                    start_unix: m.start_unix,
-                    expires_unix: m.expires_unix,
-                })
-            })
-            .collect()
+        ids.iter().map(|id| read(c, id).map(summary)).collect()
     })
     .await
 }

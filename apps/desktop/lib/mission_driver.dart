@@ -18,14 +18,14 @@ String missionMessage(Object e) => switch (e) {
     '请核对目标、指令、检查条件和角色。至少需要两种角色，最后一步必须定稿并填写必含文字。',
   BridgeError(code: 'MISSION_EARLY') => '尚未到达开始时间。',
   BridgeError(code: 'MISSION_BUSY' || 'HOST_BUSY') => '本机执行槽正在使用，请稍后再试。',
-  BridgeError(code: 'CHAT_MODEL_CHANGED') => '模型与批准时不同。请切回原模型，再刷新目标。',
+  BridgeError(code: 'CHAT_MODEL_CHANGED') => '模型与批准时不同。请切回原模型，再核对目标。',
   BridgeError(
     code: 'MODEL_CAPABILITY_UNAVAILABLE' ||
         'MODEL_NOT_CONFIGURED' ||
         'TXT_MODEL_UNAVAILABLE' ||
         'MODEL_SERVICE_UNAVAILABLE',
   ) =>
-    '请先启动本机通用模型，再刷新目标。',
+    '请先启动本机通用模型，再核对原目标的调度状态。',
   _ => '无法核对本机记录。请刷新进度，不要重复提交。',
 };
 
@@ -42,7 +42,35 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
   int _generation = 0;
   String? running, _pause, error;
   String? _last;
-  final Map<String, String> _blocked = {};
+  final Map<String, ({String revision, String reason})> _blocked = {};
+  int _view = 0;
+  int _snapshot = 0;
+  int get snapshot => _snapshot;
+  String? blockedReason(String id, String revision) {
+    final entry = _blocked[id];
+    return entry?.revision == revision ? entry?.reason : null;
+  }
+
+  // A read must never alter a pending timer, unblock a failed attempt,
+  // or offer a step for dispatch. The scheduler owns its own snapshot.
+  Future<void> browse() async {
+    if (!foreground) return;
+    final n = ++_view;
+    try {
+      final current = await listMissions(handle: handle);
+      if (!foreground || n != _view) return;
+      rows = current;
+      _snapshot++;
+      notifyListeners();
+    } catch (_) {
+      if (!foreground || n != _view) return;
+      rows = const [];
+      _snapshot++;
+      notifyListeners();
+      rethrow;
+    }
+  }
+
   List<MissionSummary> rows = const [];
   Mission? _update;
   Mission? get update => _update;
@@ -64,8 +92,10 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     _foreground = state == AppLifecycleState.resumed;
     if (!_foreground) {
       _generation++;
+      _view++;
       _timer?.cancel();
       rows = const [];
+      _snapshot++;
       _update = null;
       error = null;
       notifyListeners();
@@ -92,15 +122,20 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     if (busy) return;
     _timer?.cancel();
     final n = ++_generation;
+    final view = ++_view;
     try {
       final all = await listMissions(handle: handle);
       if (!foreground || n != _generation) return;
-      rows = all;
+      if (view == _view) {
+        rows = all;
+        _snapshot++;
+      }
       _blocked.removeWhere(
-        (id, rev) => !rows.any((s) => s.id == id && s.revision == rev),
+        (id, item) =>
+            !all.any((s) => s.id == id && s.revision == item.revision),
       );
       if (_blocked.isEmpty) error = null;
-      _schedule();
+      _schedule(all);
     } catch (e) {
       if (!foreground || n != _generation) return;
       error = missionMessage(e);
@@ -108,16 +143,16 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void _schedule() {
+  void _schedule(List<MissionSummary> scheduled) {
     _timer?.cancel();
     if (!foreground || busy) return;
     final candidates =
-        rows
+        scheduled
             .where(
               (r) =>
                   r.state == 'active' &&
                   r.automatic &&
-                  _blocked[r.id] != r.revision,
+                  _blocked[r.id]?.revision != r.revision,
             )
             .toList()
           ..sort((a, b) {
@@ -137,7 +172,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
           .reduce((a, b) => a < b ? a : b);
       _timer = Timer(
         Duration(milliseconds: (start * 1000 - now).clamp(100, 60000)),
-        _schedule,
+        () => _schedule(scheduled),
       );
       return;
     }
@@ -170,6 +205,7 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     if (!foreground || busy) return;
     _timer?.cancel();
     _generation++;
+    _view++;
     running = id;
     _last = id;
     _waiting = true;
@@ -192,9 +228,9 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
       _announce(value);
       _blocked.remove(id);
     } catch (e) {
-      // Never feed an uncertain call to the timer again. A fresh user refresh
-      // can offer only an active row; Rust refuses an unconfirmed intent.
-      _blocked[id] = revision;
+      // Browsing never retries. Only an active, matching revision can be
+      // scheduled again. Rust rejects unresolved invocation intents.
+      _blocked[id] = (revision: revision, reason: missionMessage(e));
       if (foreground) error = missionMessage(e);
     } finally {
       _waiting = false;

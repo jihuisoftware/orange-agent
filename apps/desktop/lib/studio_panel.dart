@@ -7,6 +7,7 @@ import 'chat_gateway.dart';
 import 'agent_controller.dart';
 import 'studio_activity.dart';
 import 'text_goal_session.dart';
+import 'mission_driver.dart';
 import 'personal_navigation.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
@@ -29,10 +30,12 @@ class StudioPanel extends StatefulWidget {
     this.onProjectDesk,
     this.agent,
     this.goalSession,
+    this.missions,
   });
   final ChatGateway gateway;
   final AgentController? agent;
   final TextGoalSession? goalSession;
+  final MissionDriver? missions;
   final List<WorkspaceView> workspaces;
   final bool modelReady;
   final String? modelInstance;
@@ -531,6 +534,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
           Widget details() => StudioActivity(
             key: ValueKey((c.handle, c.projectId)),
             goalSession: widget.goalSession,
+            missions: widget.missions,
             studio: c,
             agent: widget.agent,
             ready: connection != null,

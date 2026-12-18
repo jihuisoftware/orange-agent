@@ -54,6 +54,13 @@ pub struct Mission {
 }
 #[derive(Debug, Clone)]
 pub struct MissionSummary {
+    pub budget: u32,
+    pub spent: u32,
+    pub ready: u32,
+    pub waiting: u32,
+    pub blocked: u32,
+    pub next_role: Option<String>,
+    pub issue: Option<String>,
     pub id: String,
     pub revision: String,
     pub title: String,
@@ -69,6 +76,14 @@ pub async fn create_mission(handle: String, plan: MissionPlan) -> Result<Mission
 }
 pub async fn list_missions(handle: String) -> Result<Vec<MissionSummary>, BridgeError> {
     engine::list(handle).await
+}
+/// Only opens the version selected in the workbench. Does not reserve work.
+pub async fn load_mission_revision(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<Mission, BridgeError> {
+    engine::selected(handle, id, revision).await
 }
 pub async fn load_mission(handle: String, id: String) -> Result<Mission, BridgeError> {
     engine::load(handle, id).await

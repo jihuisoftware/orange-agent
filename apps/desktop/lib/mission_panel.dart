@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'mission_driver.dart';
+import 'text_goal_session.dart';
+import 'src/rust/api/host.dart' show BridgeError;
 import 'mission_editor.dart';
 import 'src/rust/api/collaboration.dart';
 
@@ -23,7 +25,7 @@ String phaseLabel(String state) => switch (state) {
   'blocked' => '上游未通过',
   _ => '需要核对',
 };
-String _issue(String? code) => switch (code) {
+String missionIssue(String? code) => switch (code) {
   'missing' => '缺少必含文字',
   'forbidden' => '出现禁用文字',
   'quotation' => '没有完整保留指定的上游文本',
@@ -32,7 +34,7 @@ String _issue(String? code) => switch (code) {
   'unconfirmed' => '本次预留按上限计入。不会自动重试。',
   _ => '',
 };
-String _time(String s) =>
+String missionTime(String s) =>
     DateTime.fromMillisecondsSinceEpoch(int.parse(s) * 1000)
         .toString()
         .split('.')
@@ -43,6 +45,8 @@ class MissionPanel extends StatefulWidget {
     super.key,
     required this.driver,
     required this.close,
+    this.initial,
+    this.returnToStudio,
     this.objective = '',
     this.requiredText = '',
     this.instructions = const [],
@@ -50,6 +54,8 @@ class MissionPanel extends StatefulWidget {
   });
   final MissionDriver driver;
   final VoidCallback close;
+  final GoalLink? initial;
+  final VoidCallback? returnToStudio;
   final String objective, requiredText;
   final List<String> instructions;
   final bool Function(String)? toWorkspaceDraft;
@@ -66,13 +72,20 @@ class _PanelState extends State<MissionPanel> {
   bool working = false;
   String? note, confirmation;
   int epoch = 0;
+  late int observed;
   final top = GlobalKey();
 
   @override
   void initState() {
     super.initState();
+    observed = driver.snapshot;
     driver.addListener(changed);
-    unawaited(driver.refresh());
+    final link = widget.initial;
+    if (link == null) {
+      unawaited(browse());
+    } else {
+      unawaited(showRevision(link));
+    }
   }
 
   @override
@@ -99,7 +112,73 @@ class _PanelState extends State<MissionPanel> {
         note = null;
       }
     }
+    if (observed != driver.snapshot) {
+      observed = driver.snapshot;
+      final shown = selected;
+      if (shown != null &&
+          !editing &&
+          !working &&
+          driver.running != shown.id &&
+          !driver.rows.any(
+            (row) => row.id == shown.id && row.revision == shown.revision,
+          )) {
+        selected = null;
+        confirmation = null;
+        note = '协作记录已变化，请重新核对。';
+      }
+    }
     setState(() {});
+  }
+
+  Future<void> browse() async {
+    final n = epoch;
+    try {
+      await driver.browse();
+    } catch (e) {
+      if (current(n)) setState(() => note = missionMessage(e));
+    }
+  }
+
+  // Reading a summary is not approval, model activation, or a scheduler retry.
+  Future<void> showRevision(GoalLink link) async {
+    if (working || !driver.foreground) return;
+    final n = ++epoch;
+    final snapshot = driver.snapshot;
+    setState(() {
+      working = true;
+      confirmation = null;
+      note = null;
+      selected = null;
+    });
+    try {
+      final m = await loadMissionRevision(
+        handle: handle,
+        id: link.id,
+        revision: link.revision,
+      );
+      if (!current(n)) return;
+      if (m.id != link.id ||
+          m.revision != link.revision ||
+          (driver.snapshot != snapshot &&
+              !driver.rows.any(
+                (r) => r.id == m.id && r.revision == m.revision,
+              ))) {
+        throw const BridgeError(
+          code: 'MISSION_CHANGED',
+          correlationId: 'mission-open',
+        );
+      }
+      setState(() => selected = m);
+    } catch (e) {
+      if (!current(n)) return;
+      setState(() => note = missionMessage(e));
+      await browse();
+    } finally {
+      if (current(n)) {
+        setState(() => working = false);
+        scrollTop();
+      }
+    }
   }
 
   void scrollTop() {
@@ -122,14 +201,14 @@ class _PanelState extends State<MissionPanel> {
       confirmation = null;
       copy = null;
     });
-    unawaited(driver.refresh());
+    unawaited(browse());
     scrollTop();
   }
 
   Future<void> action(Future<Mission> Function() operation) async {
     if (working || !driver.foreground) return;
     final n = ++epoch;
-    final id = selected?.id;
+    var reschedule = false;
     setState(() {
       working = true;
       note = null;
@@ -138,6 +217,7 @@ class _PanelState extends State<MissionPanel> {
     try {
       final fresh = await operation();
       if (!current(n)) return;
+      reschedule = true;
       setState(() {
         selected = fresh;
         editing = false;
@@ -145,19 +225,18 @@ class _PanelState extends State<MissionPanel> {
       });
     } catch (e) {
       if (!current(n)) return;
-      setState(() => note = missionMessage(e));
-      if (id != null && !editing) {
-        try {
-          final latest = await loadMission(handle: handle, id: id);
-          if (current(n)) setState(() => selected = latest);
-        } catch (_) {
-          if (current(n)) setState(() => selected = null);
-        }
-      }
+      setState(() {
+        note = missionMessage(e);
+        if (!editing) selected = null;
+      });
     } finally {
       if (current(n)) {
         setState(() => working = false);
-        unawaited(driver.refresh());
+        if (reschedule) {
+          unawaited(driver.refresh());
+        } else {
+          unawaited(browse());
+        }
         scrollTop();
       }
     }
@@ -241,6 +320,13 @@ class _PanelState extends State<MissionPanel> {
                   '多 Agent 协作',
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
+                if (!editing && widget.returnToStudio != null)
+                  TextButton.icon(
+                    key: const ValueKey('mission-back-studio'),
+                    onPressed: working ? null : widget.returnToStudio,
+                    icon: const Icon(Icons.space_dashboard_outlined),
+                    label: const Text('返回工作台'),
+                  ),
                 if (!editing)
                   TextButton.icon(
                     onPressed: working
@@ -254,8 +340,13 @@ class _PanelState extends State<MissionPanel> {
               ],
             ),
             const SizedBox(height: 8),
-            if (note != null || driver.error != null)
-              Text(note ?? driver.error!),
+            if (note != null)
+              Text(note!)
+            else if (m != null &&
+                driver.blockedReason(m.id, m.revision) != null)
+              Text(driver.blockedReason(m.id, m.revision)!)
+            else if (m == null && driver.error != null)
+              Text(driver.error!),
             if (working || driver.busy) const LinearProgressIndicator(),
             if (editing)
               MissionEditor(
@@ -296,7 +387,7 @@ class _PanelState extends State<MissionPanel> {
           label: const Text('新建协作目标'),
         ),
         TextButton(
-          onPressed: driver.busy ? null : () => driver.refresh(retry: true),
+          onPressed: working ? null : browse,
           child: const Text('刷新目标'),
         ),
       ],
@@ -309,7 +400,7 @@ class _PanelState extends State<MissionPanel> {
         key: ValueKey('mission-row-${row.id}'),
         onTap: working
             ? null
-            : () => action(() => loadMission(handle: handle, id: row.id)),
+            : () => showRevision((id: row.id, revision: row.revision)),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(
@@ -336,7 +427,7 @@ class _PanelState extends State<MissionPanel> {
                       '${running ? "执行中" : phaseLabel(row.state)} · ${row.completed}/${row.total} 步 · ${row.automatic ? "自动" : "手动"}',
                     ),
                     if (row.state == 'active' && row.automatic)
-                      Text('最早开始 ${_time(row.startUnix)}'),
+                      Text('最早开始 ${missionTime(row.startUnix)}'),
                   ],
                 ),
               ),
@@ -355,6 +446,11 @@ class _PanelState extends State<MissionPanel> {
     final passed = m.progress.where((e) => e.state == 'passed').length;
     final due =
         DateTime.now().millisecondsSinceEpoch >= int.parse(m.startUnix) * 1000;
+    yield Text(
+      '目标编号 ${m.id}',
+      key: ValueKey('mission-detail-${m.id}'),
+      style: Theme.of(context).textTheme.bodySmall,
+    );
     yield Text(p.objective, style: Theme.of(context).textTheme.titleMedium);
     yield const SizedBox(height: 10);
     yield LinearProgressIndicator(value: passed / m.progress.length);
@@ -367,7 +463,9 @@ class _PanelState extends State<MissionPanel> {
         '批准后等待 ${p.delaySeconds} 秒，执行窗口 ${p.windowSeconds ~/ 3600} 小时。请核对下方每步的指令、依赖和检查规则。',
       );
     } else {
-      yield Text('开始 ${_time(m.startUnix)} · 截止 ${_time(m.expiresUnix)}');
+      yield Text(
+        '开始 ${missionTime(m.startUnix)} · 截止 ${missionTime(m.expiresUnix)}',
+      );
     }
     if (p.automatic) {
       yield const Text(
@@ -397,9 +495,23 @@ class _PanelState extends State<MissionPanel> {
             child: const Text('暂停目标'),
           ),
           TextButton(
-            onPressed: locked ? null : () => driver.refresh(retry: true),
-            child: const Text('刷新目标'),
+            onPressed: locked
+                ? null
+                : () => showRevision((id: m.id, revision: m.revision)),
+            child: const Text('核对目标版本'),
           ),
+          if (p.automatic &&
+              driver.blockedReason(m.id, m.revision) != null &&
+              due)
+            confirm(
+              'reschedule',
+              '重新调度此目标',
+              '将只尝试已批准的下一步，沿用原截止时间和预算。不会重试结果未确认的步骤。',
+              () {
+                setState(() => confirmation = null);
+                unawaited(driver.advance(m.id, m.revision, automatic: true));
+              },
+            ),
         ],
       );
     } else if (m.state == 'paused') {
@@ -425,7 +537,7 @@ class _PanelState extends State<MissionPanel> {
       if (a.quoteInput != null) yield Text('完整保留 ${a.quoteInput} 的原文');
       if (status.issue != null) {
         yield Text(
-          _issue(status.issue),
+          missionIssue(status.issue),
           style: TextStyle(color: Theme.of(context).colorScheme.error),
         );
       }

@@ -101,12 +101,14 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
 
   bool listing = false;
   bool collaborating = false;
+  GoalLink? missionLink;
   List<String> seed = const [];
   void collaboration({bool fromPlan = false}) {
     try {
       final steps = fromPlan ? TextGoal.parse(plan.text) : const <String>[];
       setState(() {
         hideList();
+        missionLink = null;
         seed = steps;
         collaborating = true;
       });
@@ -293,7 +295,14 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
       check.text = previous.$2;
     }
     final target = session?.take(widget.panel.gateway.handle);
-    if (target != null) unawaited(openGoal(target, studio: true));
+    if (target != null) {
+      if (!target.mission) {
+        unawaited(openGoal(target.link, studio: true));
+      } else if (widget.panel.missions?.handle == widget.panel.gateway.handle) {
+        missionLink = target.link;
+        collaborating = true;
+      }
+    }
   }
 
   @override
@@ -309,6 +318,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   void clear() {
     hideList();
     collaborating = false;
+    missionLink = null;
     opened = false;
     fromStudio = false;
     edited = false;
@@ -331,9 +341,25 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
       if (collaborating && widget.panel.missions != null) {
         return MissionPanel(
           driver: widget.panel.missions!,
-          close: () => setState(() => collaborating = false),
-          objective: seed.isEmpty ? task.text : goal.objective,
-          requiredText: seed.isEmpty ? check.text : goal.requiredText,
+          initial: missionLink,
+          close: () => setState(() {
+            collaborating = false;
+            missionLink = null;
+          }),
+          returnToStudio: missionLink == null
+              ? null
+              : () =>
+                    PersonalNavigation.jumpTo(context, PersonalSection.studio),
+          objective: missionLink != null
+              ? ''
+              : seed.isEmpty
+              ? task.text
+              : goal.objective,
+          requiredText: missionLink != null
+              ? ''
+              : seed.isEmpty
+              ? check.text
+              : goal.requiredText,
           instructions: seed,
           toWorkspaceDraft: widget.panel.toWorkspaceDraft,
         );

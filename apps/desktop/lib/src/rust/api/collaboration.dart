@@ -21,6 +21,17 @@ Future<Mission> createMission({
 Future<List<MissionSummary>> listMissions({required String handle}) =>
     RustLib.instance.api.crateApiCollaborationListMissions(handle: handle);
 
+/// Only opens the version selected in the workbench. Does not reserve work.
+Future<Mission> loadMissionRevision({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiCollaborationLoadMissionRevision(
+  handle: handle,
+  id: id,
+  revision: revision,
+);
+
 Future<Mission> loadMission({required String handle, required String id}) =>
     RustLib.instance.api.crateApiCollaborationLoadMission(
       handle: handle,
@@ -278,6 +289,13 @@ class MissionPlan {
 }
 
 class MissionSummary {
+  final int budget;
+  final int spent;
+  final int ready;
+  final int waiting;
+  final int blocked;
+  final String? nextRole;
+  final String? issue;
   final String id;
   final String revision;
   final String title;
@@ -289,6 +307,13 @@ class MissionSummary {
   final String expiresUnix;
 
   const MissionSummary({
+    required this.budget,
+    required this.spent,
+    required this.ready,
+    required this.waiting,
+    required this.blocked,
+    this.nextRole,
+    this.issue,
     required this.id,
     required this.revision,
     required this.title,
@@ -302,6 +327,13 @@ class MissionSummary {
 
   @override
   int get hashCode =>
+      budget.hashCode ^
+      spent.hashCode ^
+      ready.hashCode ^
+      waiting.hashCode ^
+      blocked.hashCode ^
+      nextRole.hashCode ^
+      issue.hashCode ^
       id.hashCode ^
       revision.hashCode ^
       title.hashCode ^
@@ -317,6 +349,13 @@ class MissionSummary {
       identical(this, other) ||
       other is MissionSummary &&
           runtimeType == other.runtimeType &&
+          budget == other.budget &&
+          spent == other.spent &&
+          ready == other.ready &&
+          waiting == other.waiting &&
+          blocked == other.blocked &&
+          nextRole == other.nextRole &&
+          issue == other.issue &&
           id == other.id &&
           revision == other.revision &&
           title == other.title &&

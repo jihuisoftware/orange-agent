@@ -1,8 +1,10 @@
 import 'package:flutter/widgets.dart';
 
 import 'src/rust/api/goals.dart' show GoalSummary;
+import 'src/rust/api/collaboration.dart' show MissionSummary;
 
 typedef GoalLink = ({String id, String revision});
+typedef GoalTarget = ({GoalLink link, bool mission});
 
 /// One foreground host only. No journal writes, model results or approvals.
 /// The goal panel is disposed on navigation, so text edits live here instead.
@@ -12,14 +14,22 @@ class TextGoalSession with WidgetsBindingObserver {
   }
   final String handle;
   bool _closed = false, _hidden = false;
-  GoalLink? _next;
+  GoalTarget? _next;
   (String, String)? _newDraft;
   final _edits = <String, ({String revision, String text})>{};
 
   bool matches(String owner) => !_closed && !_hidden && handle == owner;
-  bool select(String owner, GoalSummary summary) {
+  bool select(String owner, GoalSummary row) => _select(owner, (
+    link: (id: row.id, revision: row.revision),
+    mission: false,
+  ));
+  bool selectMission(String owner, MissionSummary row) => _select(owner, (
+    link: (id: row.id, revision: row.revision),
+    mission: true,
+  ));
+
+  bool _select(String owner, GoalTarget target) {
     if (!matches(owner)) return false;
-    final target = (id: summary.id, revision: summary.revision);
     _next = target;
     // Expire an unconsumed navigation request if the target was not mounted.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -28,7 +38,7 @@ class TextGoalSession with WidgetsBindingObserver {
     return true;
   }
 
-  GoalLink? take(String owner) {
+  GoalTarget? take(String owner) {
     if (!matches(owner)) return null;
     final target = _next;
     _next = null;
@@ -65,7 +75,7 @@ class TextGoalSession with WidgetsBindingObserver {
 
   void forget(String id) {
     _edits.remove(id);
-    if (_next?.id == id) _next = null;
+    if (_next?.mission == false && _next?.link.id == id) _next = null;
   }
 
   void reconcile(String owner, List<GoalSummary> current) {

@@ -575,6 +575,7 @@
         "createMission",
         "listMissions",
         "loadMission",
+        "loadMissionRevision",
         "approveMission",
         "advanceMission",
         "controlMission",

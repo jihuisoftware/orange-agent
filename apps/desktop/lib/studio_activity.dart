@@ -10,6 +10,8 @@ import 'src/rust/api/goals.dart';
 import 'src/rust/api/host.dart';
 import 'studio_controller.dart';
 import 'text_goal_session.dart';
+import 'mission_driver.dart';
+import 'mission_activity.dart';
 
 /// Read-only. A pending action can only be approved on the original task page.
 class StudioActivity extends StatefulWidget {
@@ -21,9 +23,11 @@ class StudioActivity extends StatefulWidget {
     this.coder = false,
     required this.close,
     this.goalSession,
+    this.missions,
   });
   final StudioController studio;
   final TextGoalSession? goalSession;
+  final MissionDriver? missions;
   final AgentController? agent;
   final bool ready;
   final bool coder;
@@ -116,6 +120,18 @@ class _StudioActivityState extends State<StudioActivity> {
           const Divider(height: 28),
           DevicePlanCenter(key: ValueKey(c.handle), handle: c.handle),
           const Divider(height: 28),
+          if (widget.missions != null &&
+              widget.goalSession != null &&
+              widget.missions!.handle == c.handle) ...[
+            MissionActivity(
+              key: ValueKey((widget.missions, widget.goalSession)),
+              driver: widget.missions!,
+              session: widget.goalSession!,
+              modelReady: widget.ready && !widget.coder,
+              open: () => go(PersonalSection.goal),
+            ),
+            const Divider(height: 28),
+          ],
           _TextGoals(
             key: ValueKey(c.handle),
             studio: c,
