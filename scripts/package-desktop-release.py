@@ -48,7 +48,7 @@ def build():
         subprocess.run([tools["flutter"],"--suppress-analytics",*args],cwd=APP,env=env,timeout=1200,check=True)
 
 
-def inspect(app):
+def inspect(app, *, lock_source=None):
     contents=app/"Contents";info=plistlib.loads((contents/"Info.plist").read_bytes())
     exe=contents/"MacOS"/info["CFBundleExecutable"]
     subprocess.run(["codesign","--verify","--deep","--strict",app],check=True)
@@ -60,7 +60,16 @@ def inspect(app):
     marker=json.loads((contents/"Resources/orange-model-embed.json").read_bytes())
     if marker.get("personal_api_origin")!=json.loads((ROOT/"config/personal-account-origin.json").read_bytes())["user_api_origin"]:
         raise ValueError("Desktop login origin was not bound at packaging")
-    worker_pin=json.loads((ROOT/"config/personal-worker.lock.json").read_bytes())
+    # During a rollback audit the current checkout may already target a
+    # different Worker. Always take the lock from trusted source, not the DMG.
+    lock="config/personal-worker.lock.json"
+    if lock_source is None:
+        raw=(ROOT/lock).read_bytes()
+    else:
+        if not re.fullmatch(r"[0-9a-f]{40}",lock_source):
+            raise ValueError("Full desktop commit required for Worker lock audit")
+        raw=subprocess.check_output(["git","show",f"{lock_source}:{lock}"],cwd=ROOT)
+    worker_pin=json.loads(raw)
     if marker.get("personal_worker")!=worker_pin:
         raise ValueError("Desktop Worker build pin differs from the selected release")
     if marker["configuration"]!="Release":raise ValueError("Release build required")
