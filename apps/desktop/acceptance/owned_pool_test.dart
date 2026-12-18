@@ -347,6 +347,12 @@ void main() {
             inInclusiveRange(0.0, 1.0),
           );
           expect(find.textContaining('启动要求'), findsOneWidget);
+          expect(
+            t.getSemantics(gauge).value,
+            (t.widget<LinearProgressIndicator>(gauge).value! * 100)
+                .round()
+                .toString(),
+          );
           debugPrint('POOL_MEMORY available=true gauge=true');
         }
         expect(find.textContaining('已暂停'), findsOneWidget);

@@ -63,7 +63,8 @@ class NodeMemory extends StatelessWidget {
             color: color,
             borderRadius: BorderRadius.circular(4),
             semanticsLabel: '可用显存',
-            semanticsValue: '$free MiB',
+            // Flutter exposes the ratio as a numeric 0–100 progress value.
+            // The adjacent text carries the full MiB reading.
           ),
           const SizedBox(height: 5),
           Text(

@@ -1,8 +1,43 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/node_availability.dart';
 import 'package:orange_desktop/owned_pool.dart';
 import 'package:orange_desktop/src/rust/api/owned_node.dart';
 
 void main() {
+  testWidgets(
+    'GPU capacity exposes a numeric percentage and preserves the MiB reading',
+    (t) async {
+      for (final free in [0, 16003, 16384]) {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: NodeMemory(
+                reading: PoolObservation(
+                  peer: 'gpu',
+                  revision: '1',
+                  state: free < 2048 ? 'memory_low' : 'idle',
+                  latencyMs: 3,
+                  observation: 'snapshot',
+                  freeMib: free,
+                  totalMib: 16384,
+                  minimumMib: 2048,
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        expect(find.text('可用显存 $free / 16384 MiB'), findsOneWidget);
+        final bar = find.byType(LinearProgressIndicator);
+        expect(
+          t.getSemantics(bar).value,
+          (free / 16384 * 100).round().toString(),
+        );
+        expect(t.takeException(), isNull);
+      }
+    },
+  );
   PoolMember member(
     String peer, {
     bool gpu = false,
