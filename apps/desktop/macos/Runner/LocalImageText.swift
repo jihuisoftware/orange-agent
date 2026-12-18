@@ -15,7 +15,9 @@ final class LocalImageText {
 
   struct Output {
     let lines: [String]
-    let uncertain: Int
+    // One top-left normalized rectangle and recognition confidence per line.
+    // Flutter can show the pixels from its existing snapshot without another read.
+    let regions: [[Double]]
   }
 
   let id: String
@@ -98,17 +100,21 @@ final class LocalImageText {
     try check()
     guard let found = request.results else { throw Failure.unavailable }
     var lines = [String]()
-    var uncertain = 0, bytes = 0
+    var regions = [[Double]]()
+    var bytes = 0
     for observation in found {
       guard let top = observation.topCandidates(1).first else { continue }
       let line = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
       if line.isEmpty { continue }
       bytes += line.utf8.count + (lines.isEmpty ? 0 : 1)
       guard bytes <= 32768, lines.count < 256 else { throw Failure.excessive }
-      if top.confidence < 0.75 { uncertain += 1 }
+      let box = observation.boundingBox.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+      guard !box.isNull, !box.isEmpty, top.confidence.isFinite else { throw Failure.unavailable }
+      regions.append([Double(box.minX), Double(1 - box.maxY), Double(box.maxX),
+                      Double(1 - box.minY), Double(top.confidence)])
       lines.append(line)
     }
     try check()
-    return Output(lines: lines, uncertain: uncertain)
+    return Output(lines: lines, regions: regions)
   }
 }

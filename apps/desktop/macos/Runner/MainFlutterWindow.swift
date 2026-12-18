@@ -78,7 +78,7 @@ class MainFlutterWindow: NSWindow {
         }
         switch reply {
         case .success(let text):
-          result(["id": id, "sha256": hash, "lines": text.lines, "uncertain": text.uncertain])
+          result(["id": id, "sha256": hash, "lines": text.lines, "regions": text.regions])
         case .failure(let error):
           let cause = (error as? LocalImageText.Failure) ?? .unavailable
           result(FlutterError(code: cause.rawValue, message: nil, details: nil))

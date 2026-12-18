@@ -38,6 +38,11 @@ def check(app,weights,live):
         subprocess.run(['swiftc','-module-cache-path',str(Path(tmp)/'swift'),app/'macos/Runner/PersonalAttachment.swift',
                         scripts/'check-vision-input.swift','-o',test],check=True,timeout=90)
         subprocess.run([test,page,excerpt,dest],check=True,timeout=20)
+        ocr=Path(tmp)/'ocr'
+        subprocess.run(['swiftc','-warnings-as-errors','-module-cache-path',str(Path(tmp)/'swift'),
+                        app/'macos/Runner/PersonalAttachment.swift',app/'macos/Runner/LocalImageText.swift',
+                        scripts/'check-image-text.swift','-o',ocr],check=True,timeout=90)
+        subprocess.run([ocr,'--bilingual',dest/'bilingual.png'],check=True,timeout=120)
 
     for key in ('model','projector'):
         spec=catalog[key]
@@ -64,6 +69,8 @@ def check(app,weights,live):
     out=command(args,app,env,600)
     if live and 'VISION_DOWNLOAD source=modelscope projectorVerified=true' not in out:raise RuntimeError('missing download evidence')
     if not all(x in out for x in ('VISION_NATIVE','VISION_UI','VISION_SAMPLE','VISION_BUSY','WEIGHT_NATIVE',
+            'VISION_COMPARE originalRetained=true ocrExact=true lines=true cleared=true',
+            'VISION_TEXT switched=true bilingual=true noModel=true cleared=true',
             'OCR_UI picker=fixture native=true excerptExact=true assets=0 cleared=true',
             'All tests passed!')):raise RuntimeError('native vision incomplete')
 

@@ -4,7 +4,71 @@ import 'dart:math';
 
 import 'package:flutter/services.dart';
 
-typedef ImageText = ({String text, int uncertain, int count});
+typedef ImageTextLine = ({String text, Rect bounds, bool uncertain});
+typedef LineMatch = ({int first, int last});
+
+class ImageText {
+  ImageText(Iterable<ImageTextLine> input) : lines = List.unmodifiable(input);
+
+  final List<ImageTextLine> lines;
+  int get count => lines.length;
+  int get uncertain => lines.where((line) => line.uncertain).length;
+  String get text => lines.map((line) => line.text).join('\n');
+
+  /// Only whole, consecutive lines count. Preserve case, punctuation, signs,
+  /// decimal points and word breaks. A match is not proof of correctness.
+  LineMatch? match(String answer) {
+    final spacing = RegExp(r'\s+');
+    String normalize(String value) => value.trim().replaceAll(spacing, ' ');
+    final target = normalize(answer);
+    if (target.isEmpty) return null;
+    final normalized = lines.map((line) => normalize(line.text)).toList();
+    for (var first = 0; first < count; first++) {
+      var offset = 0;
+      for (var i = first; i < count; i++) {
+        if (!target.startsWith(normalized[i], offset)) break;
+        offset += normalized[i].length;
+        if (offset == target.length) return (first: first, last: i);
+        if (target[offset] != ' ') break;
+        offset++;
+      }
+    }
+    return null;
+  }
+}
+
+ImageText _decode(Map<String, dynamic> reply) {
+  const invalid = FormatException('文字和位置无法核对，已收起结果。');
+  final lines = reply['lines'];
+  final regions = reply['regions'];
+  if (lines is! List ||
+      regions is! List ||
+      lines.length > 256 ||
+      lines.length != regions.length) {
+    throw invalid;
+  }
+  final result = <ImageTextLine>[];
+  var bytes = 0;
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    final region = regions[i];
+    if (line is! String ||
+        line.trim().isEmpty ||
+        line.contains(RegExp(r'[\x00\r\n\u2028\u2029]')) ||
+        region is! List ||
+        region.length != 5 ||
+        region.any((v) => v is! num || !v.isFinite || v < 0 || v > 1)) {
+      throw invalid;
+    }
+    bytes += utf8.encode(line).length + (i == 0 ? 0 : 1);
+    if (bytes > 32768) throw const FormatException('文字过多，请裁剪后分批提取。');
+    final v = region.cast<num>().map((n) => n.toDouble()).toList();
+    final bounds = Rect.fromLTRB(v[0], v[1], v[2], v[3]);
+    if (bounds.isEmpty) throw invalid;
+    result.add((text: line, bounds: bounds, uncertain: v[4] < .75));
+  }
+  return ImageText(result);
+}
 
 /// Only the already inspected snapshot goes to Vision, never a file path,
 /// question or session. A request belongs to a single visible preview.
@@ -52,23 +116,7 @@ class ImageTextRequest {
       if (reply == null || reply['id'] != _id || reply['sha256'] != digest) {
         throw const FormatException('无法核对提取结果，请重新选择图片。');
       }
-      final lines = reply['lines'];
-      final uncertain = reply['uncertain'];
-      if (lines is! List ||
-          lines.length > 256 ||
-          uncertain is! int ||
-          uncertain < 0 ||
-          uncertain > lines.length ||
-          lines.any(
-            (s) => s is! String || s.trim().isEmpty || s.contains('\x00'),
-          )) {
-        throw const FormatException('文字结果格式异常，已收起。');
-      }
-      final text = lines.join('\n');
-      if (utf8.encode(text).length > 32768) {
-        throw const FormatException('文字过多，请裁剪后分批提取。');
-      }
-      return (text: text, count: lines.length, uncertain: uncertain);
+      return _decode(reply);
     } on TimeoutException {
       unawaited(cancel());
       throw const FormatException('文字提取超时，已停止等待。');

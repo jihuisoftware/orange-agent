@@ -9,6 +9,7 @@ import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/vision.dart';
 
 import 'package:orange_desktop/vision_dialog.dart';
+import 'package:orange_desktop/image_text_panel.dart';
 import 'package:orange_desktop/weight_cache_dialog.dart';
 import 'package:orange_desktop/src/rust/api/resources.dart';
 
@@ -229,13 +230,16 @@ void main() {
       expect(ipc.listSync().where((e) => e.path.endsWith('.sock')), isEmpty);
       // Only the OS file chooser is replaced. The snapshot came from the production
       // native reader. The UI, FRB, cache, sandboxed backend and cleanup are real.
+      var selected = 'page';
+      var picks = 0;
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method != 'selectVisionSnapshot') {
           throw StateError('unexpected platform operation');
         }
-        return {'extension': 'png', 'content': color('page')};
+        picks++;
+        return {'extension': 'png', 'content': color(selected)};
       });
       try {
         await t.pumpWidget(
@@ -245,7 +249,7 @@ void main() {
         );
         Finder key(String name) => find.byKey(ValueKey('vision-$name'));
         Future<void> view(String name) async {
-          final limit = DateTime.now().add(const Duration(seconds: 55));
+          final limit = DateTime.now().add(const Duration(seconds: 100));
           while (key(name).evaluate().isEmpty) {
             if (key('note').evaluate().isNotEmpty) {
               fail(t.widget<Text>(key('note')).data ?? 'vision failure');
@@ -288,6 +292,92 @@ void main() {
         expect(key('question'), findsNothing);
         debugPrint(
           'VISION_UI picker=fixture previewInert=true headline=true cleared=true',
+        );
+
+        // Reproduce the small-print case through the user-facing dialog.
+        // Keep the model answer and the independently approved OCR separate.
+        selected = 'excerpt';
+        await tap('pick');
+        await view('question');
+        await t.enterText(
+          key('question'),
+          'What is the title printed in large letters at the top?',
+        );
+        await t.pump();
+        await tap('preview');
+        expect(key('extracted'), findsNothing);
+        await tap('send');
+        await view('answer');
+        final rawAnswer = t.widget<SelectableText>(key('answer')).data!;
+        expect(rawAnswer.trim(), isNotEmpty);
+        expect(key('extracted'), findsNothing);
+        expect(key('line-image'), findsNothing);
+        await tap('compare');
+        await view('line-image');
+        final recognized = t.widget<SelectableText>(key('extracted')).data!;
+        expect(
+          recognized.toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+          contains('a powdery surface is closely explored'),
+        );
+        final normalized = rawAnswer.trim().replaceAll(RegExp(r'\s+'), ' ');
+        final matches = recognized.split('\n');
+        final same = [
+          for (var i = 0; i < matches.length; i++)
+            for (var j = i; j < matches.length; j++)
+              matches
+                  .sublist(i, j + 1)
+                  .join(' ')
+                  .trim()
+                  .replaceAll(RegExp(r'\s+'), ' '),
+        ].contains(normalized);
+        expect(key(same ? 'overlap' : 'difference'), findsOneWidget);
+        expect(key(same ? 'difference' : 'overlap'), findsNothing);
+        expect(t.widget<SelectableText>(key('answer')).data, rawAnswer);
+        expect(key('compare'), findsNothing);
+        expect(picks, 2);
+        await tap('line-zoom');
+        expect(find.text('放大此行'), findsOneWidget);
+        await tap('clear');
+        expect(key('answer'), findsNothing);
+        expect(key('extracted'), findsNothing);
+        expect(key('line-image'), findsNothing);
+        debugPrint(
+          'VISION_COMPARE originalRetained=true ocrExact=true lines=true cleared=true fullLineMatch=$same',
+        );
+
+        // Switch away from an approved preview before any model invocation.
+        selected = 'bilingual';
+        await tap('pick');
+        await view('question');
+        await t.enterText(key('question'), '逐字读取两行和编号');
+        await t.pump();
+        await tap('preview');
+        await tap('use-text');
+        expect(key('send'), findsNothing);
+        expect(key('extracted'), findsNothing);
+        expect(find.text('逐字读取两行和编号'), findsNothing);
+        await tap('extract');
+        await view('line-image');
+        final panel = t.widget<ImageTextPanel>(find.byType(ImageTextPanel));
+        expect(
+          panel.result.text.replaceAll(RegExp(r'\s+'), ''),
+          '个人工作台62459Orange48217',
+        );
+        expect(panel.result.lines.first.bounds.bottom, lessThan(.5));
+        expect(panel.result.lines.last.bounds.top, greaterThan(.5));
+        expect(key('line-0'), findsOneWidget);
+        await tap('line-next');
+        expect(key('line-1'), findsOneWidget);
+        await tap('line-prev');
+        expect(key('line-0'), findsOneWidget);
+        expect(key('answer'), findsNothing);
+        expect(ipc.listSync().where((e) => e.path.endsWith('.sock')), isEmpty);
+        expect(picks, 3);
+        await tap('clear');
+        expect(key('extracted'), findsNothing);
+        expect(key('line-image'), findsNothing);
+        debugPrint(
+          'VISION_TEXT switched=true bilingual=true noModel=true cleared=true',
         );
       } finally {
         messenger.setMockMethodCallHandler(channel, null);
@@ -381,6 +471,9 @@ void main() {
           'title printed in large letters',
           'a powdery surface',
           'is closely explored',
+          '62459',
+          'Orange 48217',
+          '逐字读取两行和编号',
         ]) {
           expect(raw.toLowerCase().contains(marker.toLowerCase()), isFalse);
         }
@@ -388,6 +481,12 @@ void main() {
           raw.contains(String.fromCharCodes(color('page').take(128))),
           isFalse,
         );
+        for (final fixture in ['excerpt', 'bilingual']) {
+          expect(
+            raw.contains(String.fromCharCodes(color(fixture).take(128))),
+            isFalse,
+          );
+        }
       }
       debugPrint(
         'VISION_NATIVE correct=3 canceled=true sockets=0 promptPersisted=false',

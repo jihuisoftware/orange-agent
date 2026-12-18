@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'model_controller.dart' show describeModelError;
 import 'local_image_text.dart';
+import 'image_text_panel.dart';
 import 'personal_media_panel.dart' show mediaPreview;
 import 'src/rust/api/host.dart' as host;
 import 'src/rust/api/personal_media.dart';
@@ -47,14 +48,22 @@ String visionProblem(Object error) => switch (error) {
   _ => describeModelError(error),
 };
 
-class VisionDialog extends StatefulWidget {
+class VisionDialog extends StatelessWidget {
   const VisionDialog({super.key, required this.handle});
   final String handle;
   @override
-  State<VisionDialog> createState() => _VisionDialogState();
+  Widget build(BuildContext context) =>
+      _VisionSession(key: ValueKey(handle), handle: handle);
 }
 
-class _VisionDialogState extends State<VisionDialog>
+class _VisionSession extends StatefulWidget {
+  const _VisionSession({super.key, required this.handle});
+  final String handle;
+  @override
+  State<_VisionSession> createState() => _VisionDialogState();
+}
+
+class _VisionDialogState extends State<_VisionSession>
     with WidgetsBindingObserver {
   static const platform = MethodChannel('orange_agent/platform');
   late final String handle = widget.handle;
@@ -83,10 +92,11 @@ class _VisionDialogState extends State<VisionDialog>
   }
 
   Future<void> revoke(String id) async {
+    final n = epoch;
     try {
       await cancelVision(handle: handle, ticket: id);
     } on host.BridgeError catch (e) {
-      if (mounted && e.code != 'STALE_HOST_HANDLE') {
+      if (live(n) && e.code != 'STALE_HOST_HANDLE') {
         setState(() => notice = '已收起图片。无法确认后台计算是否已停止。');
       }
     }
@@ -101,7 +111,7 @@ class _VisionDialogState extends State<VisionDialog>
   }
 
   void clear() {
-    epoch++;
+    final n = ++epoch;
     expiry?.cancel();
     if (reading case final request?) unawaited(request.cancel());
     reading = null;
@@ -110,7 +120,7 @@ class _VisionDialogState extends State<VisionDialog>
     if (operation case final op?) {
       unawaited(
         endTransfer(op, importing).catchError((Object e) {
-          if (mounted) setState(() => notice = '无法确认模型传输已取消。请重新检查缓存。');
+          if (live(n)) setState(() => notice = '无法确认模型传输已取消。请重新检查缓存。');
         }),
       );
     }
@@ -166,6 +176,7 @@ class _VisionDialogState extends State<VisionDialog>
   });
 
   Future<void> transfer(VisionAsset asset, String source) async {
+    final n = epoch;
     final file = source == 'local';
     if (!file) {
       final ok = await showDialog<bool>(
@@ -187,7 +198,7 @@ class _VisionDialogState extends State<VisionDialog>
           ],
         ),
       );
-      if (!mounted || ok != true) return;
+      if (!live(n) || ok != true) return;
     }
     await perform(file ? '正在导入并校验…' : '正在下载并校验…', (n) async {
       String? selected;
@@ -272,9 +283,16 @@ class _VisionDialogState extends State<VisionDialog>
   }
 
   Future<void> extract() => perform('正在本机提取图片文字…', (n) async {
+    final reply = answer;
+    if (review != null || extracted != null || (!textMode && reply == null)) {
+      throw const FormatException('请重新核对图片。');
+    }
     final request = ImageTextRequest();
     final snapshot = image!;
     final digest = info!.sha256;
+    if (reply != null && reply.imageSha256 != digest) {
+      throw const FormatException('无法核验回答对应的图片。');
+    }
     reading = request;
     final slow = Timer(const Duration(seconds: 8), () {
       if (live(n) && reading == request) {
@@ -286,10 +304,13 @@ class _VisionDialogState extends State<VisionDialog>
       if (!live(n) ||
           !identical(image, snapshot) ||
           digest != info?.sha256 ||
-          !textMode) {
+          !identical(answer, reply) ||
+          (reply == null && !textMode)) {
         return;
       }
       setState(() => extracted = result);
+      // Never extend an answer's lifetime by checking the snapshot again.
+      if (reply != null) return;
       expiry = Timer(const Duration(minutes: 5), () {
         if (live(n)) {
           setState(() {
@@ -348,7 +369,7 @@ class _VisionDialogState extends State<VisionDialog>
         review = null;
       });
       expiry = Timer(const Duration(minutes: 5), () {
-        if (live(n)) {
+        if (mounted && identical(answer, result)) {
           setState(() {
             clear();
             notice = '已清空临时问答。';
@@ -520,20 +541,8 @@ class _VisionDialogState extends State<VisionDialog>
                       label: const Text('仅批准本次提取'),
                     ),
                   ] else ...[
-                    Text(
-                      text.count == 0
-                          ? '未识别到文字，请尝试更清晰的图片。'
-                          : '识别到 ${text.count} 行，请对照原图核对。',
-                    ),
-                    if (text.uncertain > 0)
-                      Text('其中 ${text.uncertain} 行置信度较低。'),
-                    const Text('五分钟后清空。手动复制的内容会留在剪贴板。'),
-                    const SizedBox(height: 10),
-                    if (text.text.isNotEmpty)
-                      SelectableText(
-                        text.text,
-                        key: const ValueKey('vision-extracted'),
-                      ),
+                    const Text('五分钟后清空图片和文字。'),
+                    ImageTextPanel(snapshot: image!, result: text),
                   ],
                 ] else if (review == null && reply == null) ...[
                   TextField(
@@ -569,6 +578,11 @@ class _VisionDialogState extends State<VisionDialog>
                   ),
                   const SizedBox(height: 12),
                   if (reply != null) ...[
+                    Text(
+                      'SmolVLM 模型回答 · 可能误读图中文字',
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: 4),
                     SelectableText(
                       reply.text,
                       key: const ValueKey('vision-answer'),
@@ -577,18 +591,58 @@ class _VisionDialogState extends State<VisionDialog>
                     Text(
                       '输入 ${reply.inputTokens} · 输出 ${reply.outputTokens} tokens · 五分钟后清空',
                     ),
-                    TextButton(
-                      onPressed: () {
-                        expiry?.cancel();
-                        setState(() {
-                          answer = null;
-                          prompt.clear();
-                        });
-                      },
-                      child: const Text('用此图重新提问'),
-                    ),
+                    if (mac && text == null && busy == null) ...[
+                      const SizedBox(height: 12),
+                      const Text('需要核对原文？macOS 只识别本次图片快照。识别结果不发送给模型，也不写入会话。'),
+                      OutlinedButton.icon(
+                        key: const ValueKey('vision-compare'),
+                        onPressed: extract,
+                        icon: const Icon(Icons.find_in_page_outlined),
+                        label: const Text('仅批准本次文字核对'),
+                      ),
+                    ],
+                    if (text != null)
+                      ImageTextPanel(
+                        snapshot: image!,
+                        result: text,
+                        answer: reply.text,
+                      ),
+                    if (busy == null)
+                      TextButton(
+                        key: const ValueKey('vision-ask-again'),
+                        onPressed: () {
+                          expiry?.cancel();
+                          setState(() {
+                            epoch++;
+                            answer = null;
+                            extracted = null;
+                            notice = null;
+                            prompt.clear();
+                          });
+                        },
+                        child: const Text('用此图重新提问'),
+                      ),
                   ] else if (busy == null) ...[
                     const Text('只使用上方图片快照和问题，批准在两分钟内有效。'),
+                    if (mac) ...[
+                      const SizedBox(height: 8),
+                      const Text('要逐字读取标题、数字或编号？建议改用本机文字识别。'),
+                      OutlinedButton(
+                        key: const ValueKey('vision-use-text'),
+                        onPressed: () {
+                          final id = review!.ticket;
+                          expiry?.cancel();
+                          setState(() {
+                            epoch++;
+                            review = null;
+                            prompt.clear();
+                            textMode = true;
+                          });
+                          unawaited(revoke(id));
+                        },
+                        child: const Text('改用文字提取'),
+                      ),
+                    ],
                     Wrap(
                       spacing: 8,
                       children: [
