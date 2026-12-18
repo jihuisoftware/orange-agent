@@ -65,6 +65,7 @@ void main() {
       );
       // Simulate an already-approved revision saved after the foreground
       // scheduler's empty scan. Reading it must never schedule a model call.
+      late Mission original;
       final chosen = (await t.runAsync(() async {
         await driver.refresh();
         final draft = await createMission(
@@ -87,7 +88,7 @@ void main() {
           revision: draft.revision,
           approval: draft.approval,
         );
-        await createMission(handle: handle, plan: m.plan);
+        original = await createMission(handle: handle, plan: m.plan);
         return m;
       }))!;
       Finder key(String name) => find.byKey(ValueKey(name));
@@ -117,11 +118,14 @@ void main() {
                   .any((w) => w.value == null),
           'button $target',
         );
+        FocusManager.instance.primaryFocus?.unfocus();
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 350));
         if (target.hitTestable().evaluate().isEmpty) {
           await t.ensureVisible(target);
+          await t.pump();
         }
-        await t.pump(const Duration(milliseconds: 250));
-        await t.tap(target);
+        await t.tap(target.hitTestable());
         await t.pump();
       }
 
@@ -250,6 +254,53 @@ void main() {
       expect(find.textContaining('已暂停，需要手动继续'), findsOneWidget);
       expect(find.textContaining('下一步 · 定稿'), findsOneWidget);
       expect(find.textContaining('未提交的个人草稿'), findsNothing);
+      await tap(key('activity-mission-${original.id}'));
+      await tap(key('mission-edit-existing'));
+      expect(t.widget<SwitchListTile>(key('mission-auto')).value, isTrue);
+      await t.enterText(key('mission-objective'), 'Edited workbench task');
+      await tap(key('mission-auto'));
+      expect(t.widget<SwitchListTile>(key('mission-auto')).value, isFalse);
+      await tap(find.text('保存修改并重新核对'));
+      await wait(
+        () => key('mission-draft-changes').evaluate().isNotEmpty,
+        'draft changes',
+      );
+      expect(find.textContaining('改为手动逐步执行'), findsOneWidget);
+      expect(find.text('修改已保存，尚未批准'), findsOneWidget);
+      final fresh = (await t.runAsync(
+        () => loadMission(handle: handle, id: original.id),
+      ))!;
+      expect(fresh.state, 'draft');
+      expect(fresh.plan.objective, 'Edited workbench task');
+      expect(fresh.id, original.id);
+      expect(fresh.modelId, original.modelId);
+      expect(fresh.revision, isNot(original.revision));
+      expect(fresh.approvalRevision, fresh.revision);
+      expect(fresh.approval, isNot(original.approval));
+      expect(fresh.spent, 0);
+      expect(fresh.plan.assignments.first.slot, 'writer');
+      expect(fresh.plan.assignments.last.inputs, ['writer']);
+      await tap(find.text('批准计划，手动逐步执行'));
+      await wait(
+        () => find.text('执行下一步').evaluate().isNotEmpty,
+        'approved manual',
+      );
+      expect(key('mission-edit-existing'), findsNothing);
+      final approved = (await t.runAsync(
+        () => loadMission(handle: handle, id: original.id),
+      ))!;
+      expect(approved.state, 'active');
+      expect(approved.plan.automatic, isFalse);
+      expect(approved.spent, 0);
+      expect(approved.progress.every((step) => step.attempts == 0), isTrue);
+      expect(
+        (await t.runAsync(() => listMissions(handle: handle)))!,
+        hasLength(2),
+      );
+      debugPrint(
+        'MISSION_EDIT idPreserved=true timingRestored=true proofRotated=true approved=true stepsRun=0',
+      );
+      await tap(key('mission-back-studio'));
       await tap(key('side-goal'));
       expect(
         t.widget<TextField>(key('goal-objective')).controller!.text,

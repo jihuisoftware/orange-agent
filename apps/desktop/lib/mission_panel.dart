@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'mission_driver.dart';
@@ -34,11 +35,66 @@ String missionIssue(String? code) => switch (code) {
   'unconfirmed' => '本次预留按上限计入。不会自动重试。',
   _ => '',
 };
+String _duration(int seconds) {
+  if (seconds == 0) return '0 秒';
+  if (seconds % 86400 == 0) return '${seconds ~/ 86400} 天';
+  if (seconds % 3600 == 0) return '${seconds ~/ 3600} 小时';
+  if (seconds % 60 == 0) return '${seconds ~/ 60} 分钟';
+  return '$seconds 秒';
+}
+
 String missionTime(String s) =>
     DateTime.fromMillisecondsSinceEpoch(int.parse(s) * 1000)
         .toString()
         .split('.')
         .first;
+
+/// Summarise fields to review without keeping the replaced instructions.
+List<String> draftChanges(MissionPlan before, MissionPlan after) {
+  final changes = <String>[];
+  if (before.objective != after.objective) changes.add('目标描述已修改');
+  if (before.budget != after.budget) {
+    changes.add('预算 ${before.budget} → ${after.budget} tokens');
+  }
+  if (before.automatic != after.automatic) {
+    changes.add(after.automatic ? '改为批准后自动执行' : '改为手动逐步执行');
+  }
+  if (before.delaySeconds != after.delaySeconds) {
+    changes.add('批准后等待 ${before.delaySeconds} → ${after.delaySeconds} 秒');
+  }
+  if (before.windowSeconds != after.windowSeconds) {
+    changes.add('执行窗口 ${before.windowSeconds} → ${after.windowSeconds} 秒');
+  }
+  final old = {for (final a in before.assignments) a.slot: a};
+  final originalOrder = before.assignments.map((a) => a.slot).toList();
+  final currentOrder = after.assignments.map((a) => a.slot).toList();
+  if (!listEquals(originalOrder, currentOrder)) {
+    changes.add('执行顺序 ${currentOrder.join(" → ")}');
+  }
+  for (final a in after.assignments) {
+    final prior = old.remove(a.slot);
+    if (prior == null) {
+      changes.add('新增 ${a.slot} · ${roles[a.role]}');
+      continue;
+    }
+    final fields = [
+      if (prior.role != a.role) '角色改为${roles[a.role]}',
+      if (prior.instruction != a.instruction) '指令',
+      if (!listEquals(prior.inputs, a.inputs)) '上游读取范围',
+      if (prior.quoteInput != a.quoteInput) '引用要求',
+      if (prior.requiredText != a.requiredText ||
+          prior.forbiddenText != a.forbiddenText)
+        '检查条件',
+      if (prior.limit != a.limit) '上限改为 ${a.limit} tokens',
+      if (prior.repairOnce != a.repairOnce) '自动纠正',
+    ];
+    if (fields.isNotEmpty) changes.add('${a.slot} · ${fields.join("、")}');
+  }
+  for (final name in old.keys) {
+    changes.add('移除 $name');
+  }
+  return changes.isEmpty ? ['内容相同，已更新草稿版本。'] : changes;
+}
 
 class MissionPanel extends StatefulWidget {
   const MissionPanel({
@@ -68,6 +124,8 @@ class _PanelState extends State<MissionPanel> {
   String get handle => driver.handle;
   Mission? selected;
   MissionPlan? copy;
+  Mission? revising;
+  List<String> changes = const [];
   late bool editing = widget.instructions.isNotEmpty;
   bool working = false;
   String? note, confirmation;
@@ -104,6 +162,8 @@ class _PanelState extends State<MissionPanel> {
       working = false;
       note = null;
       copy = null;
+      revising = null;
+      changes = const [];
       confirmation = null;
     } else if (driver.update case final m?) {
       if (m.id == selected?.id) {
@@ -114,6 +174,19 @@ class _PanelState extends State<MissionPanel> {
     }
     if (observed != driver.snapshot) {
       observed = driver.snapshot;
+      final draft = revising;
+      if (draft != null &&
+          !working &&
+          !driver.rows.any(
+            (row) =>
+                row.id == draft.id &&
+                row.revision == draft.revision &&
+                row.state == 'draft',
+          )) {
+        revising = null;
+        editing = false;
+        note = '原草稿已变更或删除，无法继续覆盖。';
+      }
       final shown = selected;
       if (shown != null &&
           !editing &&
@@ -144,6 +217,7 @@ class _PanelState extends State<MissionPanel> {
     if (working || !driver.foreground) return;
     final n = ++epoch;
     final snapshot = driver.snapshot;
+    changes = const [];
     setState(() {
       working = true;
       confirmation = null;
@@ -200,9 +274,71 @@ class _PanelState extends State<MissionPanel> {
       note = null;
       confirmation = null;
       copy = null;
+      revising = null;
+      changes = const [];
     });
     unawaited(browse());
     scrollTop();
+  }
+
+  void editDraft(Mission m) {
+    if (working || m.state != 'draft') return;
+    setState(() {
+      epoch++;
+      editing = true;
+      revising = m;
+      selected = null;
+      copy = null;
+      confirmation = null;
+      changes = const [];
+      note = null;
+    });
+    scrollTop();
+  }
+
+  void discardEdits() {
+    if (working) return;
+    final original = revising;
+    if (original == null) {
+      index();
+      return;
+    }
+    setState(() {
+      revising = null;
+      editing = false;
+    });
+    unawaited(showRevision((id: original.id, revision: original.revision)));
+  }
+
+  Future<void> saveDraft(MissionPlan plan) {
+    final original = revising;
+    if (original == null) {
+      return action(() => createMission(handle: handle, plan: plan));
+    }
+    return action(() async {
+      final fresh = await editMissionDraft(
+        handle: handle,
+        id: original.id,
+        revision: original.revision,
+        plan: plan,
+      );
+      if (fresh.id != original.id ||
+          fresh.revision == original.revision ||
+          fresh.state != 'draft' ||
+          fresh.modelId != original.modelId ||
+          fresh.approval == original.approval ||
+          fresh.approvalRevision != fresh.revision ||
+          fresh.spent != 0 ||
+          fresh.progress.any(
+            (s) => s.attempts != 0 || s.output != null || s.request != null,
+          )) {
+        throw const BridgeError(
+          code: 'MISSION_CHANGED',
+          correlationId: 'save-draft',
+        );
+      }
+      return fresh;
+    });
   }
 
   Future<void> action(Future<Mission> Function() operation) async {
@@ -217,8 +353,12 @@ class _PanelState extends State<MissionPanel> {
     try {
       final fresh = await operation();
       if (!current(n)) return;
-      reschedule = true;
+      reschedule = fresh.state != 'draft';
       setState(() {
+        changes = revising == null
+            ? const []
+            : draftChanges(revising!.plan, fresh.plan);
+        revising = null;
         selected = fresh;
         editing = false;
         copy = null;
@@ -227,6 +367,12 @@ class _PanelState extends State<MissionPanel> {
       if (!current(n)) return;
       setState(() {
         note = missionMessage(e);
+        if (e is BridgeError &&
+            e.code == 'MISSION_CHANGED' &&
+            revising != null) {
+          revising = null;
+          editing = false;
+        }
         if (!editing) selected = null;
       });
     } finally {
@@ -353,10 +499,11 @@ class _PanelState extends State<MissionPanel> {
                 objective: widget.objective,
                 requiredText: widget.requiredText,
                 instructions: widget.instructions,
-                source: copy,
-                cancel: index,
-                save: (plan) =>
-                    action(() => createMission(handle: handle, plan: plan)),
+                key: ValueKey(revising?.revision),
+                source: revising?.plan ?? copy,
+                editExisting: revising != null,
+                cancel: discardEdits,
+                save: saveDraft,
               )
             else if (m == null)
               ...listing()
@@ -453,6 +600,37 @@ class _PanelState extends State<MissionPanel> {
     );
     yield Text(p.objective, style: Theme.of(context).textTheme.titleMedium);
     yield const SizedBox(height: 10);
+    if (m.state == 'draft') {
+      yield Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          key: const ValueKey('mission-edit-existing'),
+          onPressed: working ? null : () => editDraft(m),
+          icon: const Icon(Icons.edit_outlined),
+          label: const Text('编辑这份草稿'),
+        ),
+      );
+      if (changes.isNotEmpty) {
+        yield Card(
+          key: const ValueKey('mission-draft-changes'),
+          color: Theme.of(context).colorScheme.secondaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '修改已保存，尚未批准',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                for (final line in changes) Text('• $line'),
+                const Text('请核对执行顺序、读取范围和预算。旧版批准已失效。'),
+              ],
+            ),
+          ),
+        );
+      }
+    }
     yield LinearProgressIndicator(value: passed / m.progress.length);
     yield Text(
       '${running ? "正在执行" : phaseLabel(m.state)} · $passed/${p.assignments.length} 步 · 已用或预留 ${m.spent}/${p.budget} 输出 tokens',
@@ -460,7 +638,7 @@ class _PanelState extends State<MissionPanel> {
     yield Text('${m.modelLabel} · ${p.automatic ? "自动执行" : "手动逐步执行"}');
     if (m.state == 'draft') {
       yield Text(
-        '批准后等待 ${p.delaySeconds} 秒，执行窗口 ${p.windowSeconds ~/ 3600} 小时。请核对下方每步的指令、依赖和检查规则。',
+        '批准后等待 ${_duration(p.delaySeconds)}，执行窗口 ${_duration(p.windowSeconds)}。请核对下方每步的指令、依赖和检查规则。',
       );
     } else {
       yield Text(
@@ -626,6 +804,7 @@ class _PanelState extends State<MissionPanel> {
               ? null
               : () => setState(() {
                   copy = p;
+                  revising = null;
                   editing = true;
                   note = null;
                   confirmation = null;

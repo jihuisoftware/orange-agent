@@ -290,3 +290,54 @@ fn required_evidence_is_checked_against_the_authorized_input() {
     step(&mut m, "ok 84376 matches");
     assert_eq!(m.progress[1].state, "passed");
 }
+
+#[test]
+fn in_place_edits_rotate_approval_and_never_replace_live_or_deleted_records() {
+    let dir = tempfile::tempdir().expect("profile");
+    let root = dir.path().canonicalize().expect("canonical profile path");
+    let mut c = db(&root).expect("db");
+    let original = new(plan());
+    insert(&c, &original).expect("insert");
+    let mut next = plan();
+    next.automatic = false;
+    next.delay_seconds = 0;
+    next.assignments[1].inputs.clear();
+    next.assignments[4].inputs.push("outline".into());
+    let edited = replace_draft(&mut c, &original.id, &original.revision, next).expect("save");
+    assert_eq!(edited.id, original.id);
+    assert_eq!(edited.model_id, original.model_id);
+    assert_eq!(edited.state, "draft");
+    assert_eq!(edited.spent, 0);
+    assert_eq!(edited.progress[1].state, "ready");
+    assert_ne!(edited.revision, original.revision);
+    assert_ne!(edited.approval, original.approval);
+    assert!(replace_draft(&mut c, &edited.id, &original.revision, plan()).is_err());
+    let mut invalid = plan();
+    invalid.budget = 1;
+    assert!(replace_draft(&mut c, &edited.id, &edited.revision, invalid).is_err());
+    let back = replace_draft(&mut c, &edited.id, &edited.revision, plan())
+        .expect("restore original content");
+    assert_ne!(back.approval, original.approval);
+    assert!(
+        change(&mut c, &back.id, &back.revision, |m| authorize(
+            m,
+            &original.approval,
+            100
+        ))
+        .is_err()
+    );
+    let live = change(&mut c, &back.id, &back.revision, |m| {
+        authorize(m, &back.approval, 100)
+    })
+    .expect("approval");
+    assert!(replace_draft(&mut c, &live.id, &live.revision, plan()).is_err());
+    let other = new(plan());
+    insert(&c, &other).expect("second draft");
+    c.execute("DELETE FROM missions_v1 WHERE id=?", [&other.id])
+        .expect("delete");
+    assert!(replace_draft(&mut c, &other.id, &other.revision, plan()).is_err());
+    assert_eq!(
+        read(&c, &live.id).expect("preserved").revision,
+        live.revision
+    );
+}

@@ -97,6 +97,15 @@ fn validate_plan(p: &MissionPlan) -> Result<()> {
     Ok(())
 }
 fn digest(m: &Mission) -> Result<String> {
+    if let Some(version) = &m.approval_revision {
+        return orange_protocol::request_digest(
+            "personal-agent-plan-v2",
+            &(&m.id, version, &m.plan, &m.model_id, &m.model_label),
+        )
+        .map_err(storage);
+    }
+    // Pre-edit records kept only the content proof. A draft save always
+    // binds a new version, including when reverting to the original text.
     orange_protocol::request_digest(
         "personal-agent-plan-v1",
         &(&m.id, &m.plan, &m.model_id, &m.model_label),
@@ -141,6 +150,9 @@ fn unmet(m: &Mission, i: usize, answer: &str) -> Option<&'static str> {
 pub(super) fn validate(m: &Mission) -> Result<()> {
     validate_plan(&m.plan)?;
     if m.progress.len() != m.plan.assignments.len()
+        || m.approval_revision.as_ref().is_some_and(|v| {
+            Uuid::parse_str(v).is_err() || (m.state == "draft" && *v != m.revision)
+        })
         || digest(m)? != m.approval
         || !m
             .model_id
@@ -255,34 +267,39 @@ fn refresh(m: &mut Mission) {
     }
 }
 
+fn initial_progress(plan: &MissionPlan) -> Vec<AgentProgress> {
+    plan.assignments
+        .iter()
+        .map(|a| AgentProgress {
+            state: if a.inputs.is_empty() {
+                "ready"
+            } else {
+                "waiting"
+            }
+            .into(),
+            attempts: 0,
+            spent: 0,
+            estimated: false,
+            request: None,
+            issue: None,
+            output: None,
+        })
+        .collect()
+}
+
 pub(super) fn draft(plan: MissionPlan, model_id: String, model_label: String) -> Result<Mission> {
     validate_plan(&plan)?;
+    let revision = key();
     let mut m = Mission {
         id: key(),
-        revision: key(),
+        approval_revision: Some(revision.clone()),
+        revision,
         model_id,
         model_label,
         state: "draft".into(),
         approval: String::new(),
         spent: 0,
-        progress: plan
-            .assignments
-            .iter()
-            .map(|a| AgentProgress {
-                state: if a.inputs.is_empty() {
-                    "ready"
-                } else {
-                    "waiting"
-                }
-                .into(),
-                attempts: 0,
-                spent: 0,
-                estimated: false,
-                request: None,
-                issue: None,
-                output: None,
-            })
-            .collect(),
+        progress: initial_progress(&plan),
         plan,
         start_unix: "0".into(),
         expires_unix: "0".into(),
@@ -340,6 +357,10 @@ fn change(
     }
     edit(&mut m)?;
     m.revision = key();
+    if m.state == "draft" {
+        m.approval_revision = Some(m.revision.clone());
+        m.approval = digest(&m)?;
+    }
     validate(&m)?;
     if tx
         .execute(
@@ -381,6 +402,36 @@ pub(crate) async fn create(handle: String, plan: MissionPlan) -> Result<Mission>
         let m = draft(plan, id, label)?;
         insert(c, &m)?;
         Ok(m)
+    })
+    .await
+}
+fn replace_draft(c: &mut Connection, id: &str, rev: &str, plan: MissionPlan) -> Result<Mission> {
+    change(c, id, rev, move |m| {
+        // Only the owning profile and exact stored revision can be edited.
+        // Preserve model identity and the record id. Never clear an intent.
+        if m.state != "draft"
+            || m.spent != 0
+            || m.progress
+                .iter()
+                .any(|p| p.attempts != 0 || p.request.is_some() || p.output.is_some())
+        {
+            return Err(conflict());
+        }
+        validate_plan(&plan)?;
+        m.progress = initial_progress(&plan);
+        m.plan = plan;
+        Ok(())
+    })
+}
+
+pub(crate) async fn edit_draft(
+    handle: String,
+    id: String,
+    revision: String,
+    plan: MissionPlan,
+) -> Result<Mission> {
+    local(handle, move |_, conn| {
+        replace_draft(conn, &id, &revision, plan)
     })
     .await
 }

@@ -18,6 +18,19 @@ Future<Mission> createMission({
   plan: plan,
 );
 
+/// Changes a saved, unapproved draft in place. This cannot start a step.
+Future<Mission> editMissionDraft({
+  required String handle,
+  required String id,
+  required String revision,
+  required MissionPlan plan,
+}) => RustLib.instance.api.crateApiCollaborationEditMissionDraft(
+  handle: handle,
+  id: id,
+  revision: revision,
+  plan: plan,
+);
+
 Future<List<MissionSummary>> listMissions({required String handle}) =>
     RustLib.instance.api.crateApiCollaborationListMissions(handle: handle);
 
@@ -197,6 +210,9 @@ class Mission {
   final String modelId;
   final String modelLabel;
   final String approval;
+
+  /// The draft version covered by this approval, unchanged during execution.
+  final String? approvalRevision;
   final String state;
   final String startUnix;
   final String expiresUnix;
@@ -210,6 +226,7 @@ class Mission {
     required this.modelId,
     required this.modelLabel,
     required this.approval,
+    this.approvalRevision,
     required this.state,
     required this.startUnix,
     required this.expiresUnix,
@@ -225,6 +242,7 @@ class Mission {
       modelId.hashCode ^
       modelLabel.hashCode ^
       approval.hashCode ^
+      approvalRevision.hashCode ^
       state.hashCode ^
       startUnix.hashCode ^
       expiresUnix.hashCode ^
@@ -242,6 +260,7 @@ class Mission {
           modelId == other.modelId &&
           modelLabel == other.modelLabel &&
           approval == other.approval &&
+          approvalRevision == other.approvalRevision &&
           state == other.state &&
           startUnix == other.startUnix &&
           expiresUnix == other.expiresUnix &&

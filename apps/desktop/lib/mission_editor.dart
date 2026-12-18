@@ -9,12 +9,14 @@ class _Task {
     this.role,
     this.instruction,
     this.parents, {
+    this.output,
     this.requiredText = '',
     this.forbidden = '',
     this.limit = 128,
     this.repair = false,
     this.quote,
   });
+  String? output;
   String role, instruction, requiredText, forbidden;
   final Set<int> parents;
   int limit;
@@ -31,10 +33,12 @@ class MissionEditor extends StatefulWidget {
     required this.cancel,
     this.instructions = const [],
     this.source,
+    this.editExisting = false,
   });
   final String objective, requiredText;
   final List<String> instructions;
   final MissionPlan? source;
+  final bool editExisting;
   final Future<void> Function(MissionPlan) save;
   final VoidCallback cancel;
   @override
@@ -62,6 +66,7 @@ class _Editor extends State<MissionEditor> {
               for (final ref in a.inputs)
                 p.assignments.indexWhere((t) => t.slot == ref),
             },
+            output: a.slot,
             requiredText: a.requiredText,
             forbidden: a.forbiddenText,
             limit: a.limit,
@@ -74,7 +79,12 @@ class _Editor extends State<MissionEditor> {
       }
       budget = p.budget;
       window = p.windowSeconds;
-      // Copied goals never inherit scheduled execution authority.
+      // Only editing the original unapproved draft restores its timing.
+      // Copies are independent manual plans, even if the source ran automatically.
+      if (widget.editExisting) {
+        auto = p.automatic;
+        delay = p.delaySeconds;
+      }
       return;
     }
     if (widget.instructions.isEmpty) {
@@ -108,7 +118,67 @@ class _Editor extends State<MissionEditor> {
     }
   }
 
-  String slot(int i) => 'step_${i + 1}';
+  String slot(int i) => steps[i].output ?? 'step_${i + 1}';
+
+  // Re-map dependencies by identity instead of reusing a numeric position.
+  // A move that would make an input point forward is refused.
+  void restructure(List<_Task> next) {
+    final order = {for (final (i, item) in next.indexed) item: i};
+    final names = {for (final (i, _) in steps.indexed) slot(i)};
+    for (final (i, task) in steps.indexed) {
+      final target = order[task];
+      if (target == null) continue;
+      for (final ref in task.parents) {
+        final source = order[steps[ref]];
+        if (source == null || source >= target) {
+          setState(() => error = '步骤 ${i + 1} 依赖 ${slot(ref)}，请先调整这条依赖。');
+          return;
+        }
+      }
+    }
+    setState(() {
+      for (final (i, task) in steps.indexed) {
+        if (!order.containsKey(task)) continue;
+        task.output ??= slot(i);
+        final refs = task.parents.map((j) => order[steps[j]]!).toList();
+        task.parents
+          ..clear()
+          ..addAll(refs);
+        if (task.quote case final j?) task.quote = order[steps[j]];
+      }
+      for (final (i, item) in next.indexed) {
+        if (item.output != null) continue;
+        var n = i + 1;
+        while (names.contains('step_$n')) {
+          n++;
+        }
+        item.output = 'step_$n';
+        names.add(item.output!);
+      }
+      steps
+        ..clear()
+        ..addAll(next);
+      error = null;
+    });
+  }
+
+  void move(int i, int offset) {
+    final next = steps.toList();
+    next.insert(i + offset, next.removeAt(i));
+    restructure(next);
+  }
+
+  String? dependencyIssue() {
+    final needed = {steps.length - 1};
+    for (var i = steps.length - 1; i >= 0; i--) {
+      if (!needed.contains(i)) {
+        return '步骤 ${i + 1} 的产出 ${slot(i)} 未接入定稿，请在后续步骤中选择它。';
+      }
+      needed.addAll(steps[i].parents);
+    }
+    return null;
+  }
+
   Future<void> save() async {
     if (saving) return;
     if (objective.trim().isEmpty ||
@@ -118,8 +188,13 @@ class _Editor extends State<MissionEditor> {
       setState(() => error = '请填写目标和每步指令，最后一步选择定稿，并填写必须包含的文字。');
       return;
     }
+    final problem = dependencyIssue();
+    if (problem != null) {
+      setState(() => error = problem);
+      return;
+    }
     final plan = MissionPlan(
-      objective: objective.trim(),
+      objective: widget.editExisting ? objective : objective.trim(),
       automatic: auto,
       budget: budget,
       delaySeconds: auto ? delay : 0,
@@ -129,9 +204,11 @@ class _Editor extends State<MissionEditor> {
           AgentAssignment(
             slot: slot(i),
             role: t.role,
-            instruction: t.instruction.trim(),
+            instruction: widget.editExisting
+                ? t.instruction
+                : t.instruction.trim(),
             quoteInput: t.quote == null ? null : slot(t.quote!),
-            inputs: (t.parents.toList()..sort()).map(slot).toList(),
+            inputs: t.parents.map(slot).toList(),
             requiredText: t.requiredText.trim(),
             forbiddenText: t.forbidden.trim(),
             limit: t.limit,
@@ -209,6 +286,38 @@ class _Editor extends State<MissionEditor> {
           style: Theme.of(context).textTheme.titleMedium,
         ),
         Wrap(
+          spacing: 6,
+          children: [
+            IconButton(
+              tooltip: '向上移动一步',
+              icon: const Icon(Icons.arrow_upward),
+              onPressed: i == 0 ? null : () => move(i, -1),
+            ),
+            IconButton(
+              tooltip: '向下移动一步',
+              icon: const Icon(Icons.arrow_downward),
+              onPressed: i == steps.length - 1 ? null : () => move(i, 1),
+            ),
+            TextButton.icon(
+              key: ValueKey('mission-insert-$i'),
+              icon: const Icon(Icons.add),
+              label: const Text('在此之前插入'),
+              onPressed: steps.length >= 10
+                  ? null
+                  : () => restructure(
+                      [...steps]..insert(i, _Task('writer', '', {})),
+                    ),
+            ),
+            TextButton(
+              key: ValueKey('mission-remove-$i'),
+              onPressed: steps.length <= 2
+                  ? null
+                  : () => restructure([...steps]..removeAt(i)),
+              child: const Text('移除这一步'),
+            ),
+          ],
+        ),
+        Wrap(
           spacing: 12,
           runSpacing: 8,
           children: [
@@ -234,7 +343,9 @@ class _Editor extends State<MissionEditor> {
               for (int j = 0; j < i; j++)
                 FilterChip(
                   key: ValueKey('mission-dep-$i-$j'),
-                  label: Text('${j + 1} · ${roles[steps[j].role]}'),
+                  label: Text(
+                    '${j + 1} · ${roles[steps[j].role]} · ${slot(j)}',
+                  ),
                   selected: t.parents.contains(j),
                   onSelected: !t.parents.contains(j) && t.parents.length >= 4
                       ? null
@@ -294,7 +405,10 @@ class _Editor extends State<MissionEditor> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('新建协作目标', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            widget.editExisting ? '编辑协作草稿' : '新建协作目标',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           const Text('每个角色单独调用本机模型，只读取目标和指定产出。所有分支需汇入最后一步。保存后还需单独批准。'),
           field(
             'objective',
@@ -312,16 +426,15 @@ class _Editor extends State<MissionEditor> {
                 label: const Text('添加一步'),
                 onPressed: steps.length >= 10
                     ? null
-                    : () => setState(
-                        () => steps.add(
-                          _Task('editor', '', {steps.length - 1}, limit: 256),
-                        ),
-                      ),
+                    : () => restructure([
+                        ...steps,
+                        _Task('editor', '', {steps.length - 1}, limit: 256),
+                      ]),
               ),
               TextButton(
                 onPressed: steps.length <= 2
                     ? null
-                    : () => setState(() => steps.removeLast()),
+                    : () => restructure([...steps]..removeLast()),
                 child: const Text('移除最后一步'),
               ),
             ],
@@ -333,10 +446,13 @@ class _Editor extends State<MissionEditor> {
             runSpacing: 6,
             children: [
               choice('budget', '总输出预算', budget, {
+                if (widget.source case final p?) p.budget: '${p.budget} tokens',
                 for (final n in [256, 512, 1024, 2048, 4096, 8192])
                   n: '$n tokens',
               }, (v) => budget = v),
               choice('window', '可执行时长', window, {
+                if (widget.source case final p?)
+                  p.windowSeconds: '${p.windowSeconds} 秒',
                 3600: '1 小时',
                 86400: '24 小时',
                 604800: '7 天',
@@ -354,6 +470,8 @@ class _Editor extends State<MissionEditor> {
           ),
           if (auto)
             choice('delay', '批准后等待', delay, {
+              if (widget.source case final p?)
+                p.delaySeconds: '${p.delaySeconds} 秒',
               0: '立即',
               10: '10 秒',
               60: '1 分钟',
@@ -371,7 +489,7 @@ class _Editor extends State<MissionEditor> {
             children: [
               FilledButton(
                 onPressed: reserved > budget || saving ? null : save,
-                child: const Text('保存并核对计划'),
+                child: Text(widget.editExisting ? '保存修改并重新核对' : '保存并核对计划'),
               ),
               TextButton(onPressed: widget.cancel, child: const Text('放弃编辑')),
             ],

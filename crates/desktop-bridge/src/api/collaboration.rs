@@ -46,6 +46,9 @@ pub struct Mission {
     pub model_id: String,
     pub model_label: String,
     pub approval: String,
+    /// The draft version covered by this approval, unchanged during execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_revision: Option<String>,
     pub state: String,
     pub start_unix: String,
     pub expires_unix: String,
@@ -73,6 +76,15 @@ pub struct MissionSummary {
 }
 pub async fn create_mission(handle: String, plan: MissionPlan) -> Result<Mission, BridgeError> {
     engine::create(handle, plan).await
+}
+/// Changes a saved, unapproved draft in place. This cannot start a step.
+pub async fn edit_mission_draft(
+    handle: String,
+    id: String,
+    revision: String,
+    plan: MissionPlan,
+) -> Result<Mission, BridgeError> {
+    engine::edit_draft(handle, id, revision, plan).await
 }
 pub async fn list_missions(handle: String) -> Result<Vec<MissionSummary>, BridgeError> {
     engine::list(handle).await
