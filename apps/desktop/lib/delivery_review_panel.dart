@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'delivery_bill.dart';
+import 'review_confirmation.dart';
 import 'src/rust/api/personal_order.dart';
 
 /// Only the current, authenticated buyer can request an assessment. No text
@@ -41,6 +43,22 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
   DeliveryAssessment? assessment;
   String category = 'charge';
   Timer? expiry;
+  final confirmation = ReviewConfirmation();
+  DeliveryBill? bill;
+
+  @override
+  void didUpdateWidget(DeliveryReviewPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.handle != oldWidget.handle ||
+        widget.pairing != oldWidget.pairing ||
+        widget.owner != oldWidget.owner ||
+        widget.user != oldWidget.user ||
+        widget.receipt != oldWidget.receipt ||
+        !widget.allowed()) {
+      clear();
+      category = 'charge';
+    }
+  }
 
   @override
   void initState() {
@@ -50,13 +68,15 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
 
   @override
   void dispose() {
-    expiry?.cancel();
+    clear();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   void clear() {
     ++epoch;
+    confirmation.dismiss();
+    bill = null;
     assessment = null;
     busy = false;
     error = null;
@@ -72,24 +92,24 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
   Future<void> choose(String action) async {
     final n = epoch, a = assessment;
     if (!live(n) || a == null || busy) return;
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(actions[action]!),
-        content: Text('仅处理当前测试订单 ${a.jobId} 的复核记录。不会重传文本、重跑模型或发起真实退款。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('返回'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('确认本次操作'),
-          ),
-        ],
-      ),
+    bool valid() =>
+        live(n) &&
+        !busy &&
+        identical(a, assessment) &&
+        expiry?.isActive == true &&
+        (action != 'accepted' ||
+            (a.verified && a.routeVerified != false && bill?.matches == true));
+    final yes = await confirmation.ask(
+      context,
+      title: actions[action]!,
+      summary:
+          '测试订单 ${a.jobId}\n实际结算 ${a.evidence.charge} 开发微积分\n'
+          '只提交本次复核决定。不会重传文本、重跑模型或发起退款。',
+      action: '确认本次操作',
+      buttonKey: 'delivery-review-confirm',
+      valid: valid,
     );
-    if (!live(n) || yes != true || !identical(a, assessment)) return;
+    if (!yes || !valid()) return;
     await request(
       DeliveryDecision(
         jobId: a.jobId,
@@ -117,7 +137,8 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
         decision: change,
       );
       if (!live(ticket)) return;
-      if (answer.userId != widget.user ||
+      if (answer.version != 1 ||
+          answer.userId != widget.user ||
           answer.ownerId != widget.owner ||
           answer.invocationId != r.invocationId ||
           answer.jobId != r.jobId ||
@@ -125,7 +146,9 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
           answer.evidence.charge != r.charge) {
         throw const FormatException('Assessment scope mismatch');
       }
+      final breakdown = DeliveryBill.order(answer.evidence);
       setState(() {
+        bill = breakdown;
         assessment = answer;
         expiry = Timer(const Duration(minutes: 2), () {
           if (mounted && ticket == epoch) setState(clear);
@@ -149,6 +172,11 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
     final a = assessment;
     final b = a?.evidence;
     final review = a?.review;
+    final costs = bill;
+    final verified =
+        a?.verified == true &&
+        a?.routeVerified != false &&
+        costs?.matches == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -159,20 +187,19 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
         ),
         if (busy) const LinearProgressIndicator(),
         if (error != null) Text(error!),
-        if (a != null && b != null) ...[
+        if (a != null && b != null && costs != null) ...[
           Text(switch (a.routeVerified) {
             true => '已与下单时批准的设备和费率核对。',
             false => '当前证据与原设备或费率不一致，请保留订单编号并发起复核。',
             null => '旧订单未保留设备与费率摘要，仅核对账单计算。',
           }),
-          Text(a.verified ? '服务端与本机计算一致' : '计量或分账未能核实，请发起费用复核。'),
+          Text(verified ? '服务端与本机计算一致' : '计量或分账未能核实，请发起费用复核。'),
           SelectableText(
             '设备 ${b.nodeId} · 价格版本 ${b.priceVersion}\n'
             '输入 ${b.inputUnits} token，每千个 ${b.inputPrice} 微积分\n'
-            '输出 ${b.outputUnits} token，每千个 ${b.outputPrice} 微积分\n'
-            '冻结上限 ${b.maximum} · 实际结算 ${b.charge}\n'
-            '供给方待入账 ${b.providerPending} · 平台费用 ${b.platformFee}',
+            '输出 ${b.outputUnits} token，每千个 ${b.outputPrice} 微积分',
           ),
+          DeliveryBillDetails(costs),
           Text(b.resultAvailable ? '原结果仍在保留期内。' : '原结果当前不可用。'),
           if (review == null) ...[
             const Text('申请复核只提交类别和订单标识。交付及质量异议需人工核实。'),
@@ -198,7 +225,7 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
               '复核编号 ${review.ticket} · ${categories[review.category]}',
             ),
             Text(switch (review.status) {
-              'verified' => '已核对原始用量和账本，请确认结果。',
+              'verified' => verified ? '已核对原始用量和账本，请确认结果。' : '本次核对不一致，暂不能接受结果。',
               'accepted' => '已接受核对结果。',
               'withdrawn' => '复核已撤回。',
               'resolved' => '双方已确认结案，原测试积分结算保持不变。',
@@ -207,7 +234,7 @@ class _DeliveryReviewPanelState extends State<DeliveryReviewPanel>
             Wrap(
               spacing: 12,
               children: [
-                if (review.status == 'verified' && a.verified)
+                if (review.status == 'verified' && verified)
                   FilledButton.tonal(
                     onPressed: () => choose('accepted'),
                     child: const Text('接受核对结果'),

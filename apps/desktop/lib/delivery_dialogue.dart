@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'delivery_bill.dart';
 import 'src/rust/api/personal_supply.dart';
 
 const deliveryPositions = {
@@ -35,13 +36,15 @@ class DeliveryDialogue extends StatelessWidget {
     final opened = DateTime.fromMillisecondsSinceEpoch(
       int.parse(e.opened) * 1000,
     ).toLocal().toString().split('.').first;
+    final bill = DeliveryBill.review(e);
+    final verified = e.verified && bill.matches;
     final actions = [
       if (supplier && e.state == 'awaiting_supplier') ...[
         'stand_by_delivery',
         'acknowledge_issue',
       ],
       if (!supplier && e.state == 'answered') ...[
-        if (e.verified) 'agree',
+        if (verified) 'agree',
         'contest',
       ],
     ];
@@ -60,8 +63,8 @@ class DeliveryDialogue extends StatelessWidget {
             SelectableText('复核编号 ${e.ticket}'),
             const Divider(),
             Text('结算 ${e.charge} 微积分，报价上限 ${e.maximum}'),
-            Text('原供给方待确认收益 ${e.providerPending}，平台费 ${e.platformFee}'),
-            if (!e.verified)
+            DeliveryBillDetails(bill),
+            if (!verified)
               Text(
                 '用量或账本不一致，不能确认结案。',
                 style: TextStyle(color: Theme.of(context).colorScheme.error),

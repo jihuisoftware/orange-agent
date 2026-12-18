@@ -129,6 +129,8 @@ void main() {
           .evidence;
       expect(first.party, role);
       expect(first.verified, isTrue);
+      expect(key('delivery-bill'), findsOneWidget);
+      expect(find.text('分账合计与实际结算一致。'), findsOneWidget);
       expect(first.state, supply ? 'awaiting_supplier' : 'answered');
       expect(first.supplierPosition, supply ? isNull : 'acknowledge_issue');
       final action = supply ? '确认存在问题' : '同意答复并结案';

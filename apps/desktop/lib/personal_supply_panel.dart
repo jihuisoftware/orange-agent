@@ -9,6 +9,7 @@ import 'personal_identity.dart';
 import 'worker_drain.dart';
 import 'supply_statement_view.dart';
 import 'delivery_dialogue.dart';
+import 'review_confirmation.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -39,6 +40,14 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   SupplyAuthorization _authority = SupplyAuthorization.read;
   bool get _review => _authority == SupplyAuthorization.review;
   DeliveryReviewPage? _reviews;
+  final _positionDialog = ReviewConfirmation();
+  DeliveryEvidence? _confirming;
+  Future<void>? _reviewRead;
+  void _dismissPosition() {
+    _positionDialog.dismiss();
+    _confirming = null;
+  }
+
   bool get _statement => _authority == SupplyAuthorization.statement;
   bool get _settings => _authority == SupplyAuthorization.settings;
   bool get _manage => _authority == SupplyAuthorization.manage;
@@ -113,6 +122,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
 
   void _clear({String? handle, bool waiting = false, String? notice}) {
     _generation++;
+    _dismissPosition();
     _refresh?.cancel();
     _proof.clear();
     _certificate.clear();
@@ -164,6 +174,14 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       _clear(handle: oldWidget.handle);
       _endpoint = null;
       if (_expanded) _discover();
+    } else if (_review &&
+        _reviews != null &&
+        !canDisplayPersonalRead(
+          widget.otherIdentity,
+          _reviews!.userId,
+          _reviews!.ownerId,
+        )) {
+      _clear(notice: accountConflict);
     }
   }
 
@@ -194,8 +212,13 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     _expiry = Timer(Duration(seconds: seconds), () {
       if (mounted) {
         setState(
-          () =>
-              _clear(notice: _statement ? '账单授权已超时，请重新登录。' : '设备授权已超时，请重新登录。'),
+          () => _clear(
+            notice: _review
+                ? '交付复核授权已过期，请重新登录。'
+                : _statement
+                ? '账单授权已超时，请重新登录。'
+                : '设备授权已超时，请重新登录。',
+          ),
         );
       }
     });
@@ -328,6 +351,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     setState(() {
       _busy = true;
       if (!poll) {
+        _dismissPosition();
         _reviews = null;
         _notice = message;
       }
@@ -360,6 +384,10 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         }
         _after = cursor;
         _bound = identity;
+        if (_confirming != null && !page.items.contains(_confirming)) {
+          _dismissPosition();
+          _notice = '复核依据已变化，请重新核对。';
+        }
         _reviews = page;
         _busy = false;
       });
@@ -373,6 +401,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           _clear(notice: '交付复核授权失效，请重新登录。');
           return;
         }
+        _dismissPosition();
         _reviews = null;
         _back.clear();
         _after = null;
@@ -386,7 +415,8 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     _refresh?.cancel();
     _refresh = Timer(const Duration(seconds: 8), () {
       if (_current(n)) {
-        unawaited(_reviewPage(poll: true));
+        // A modal does not suspend authorization or evidence checks.
+        _reviewRead = _reviewPage(poll: true);
       }
     });
   }
@@ -398,38 +428,38 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         _reviews?.items.contains(item) != true) {
       return;
     }
+    if (_confirming != null) return;
+    final login = _login;
+    _confirming = item;
+    bool valid() =>
+        mounted &&
+        _linked &&
+        _expanded &&
+        _review &&
+        login == _login &&
+        identical(_confirming, item) &&
+        _reviews?.items.contains(item) == true &&
+        canDisplayPersonalRead(
+          widget.otherIdentity,
+          _reviews!.userId,
+          _reviews!.ownerId,
+        );
+    final allowed = await _positionDialog.ask(
+      context,
+      title: '确认${deliveryPositions[position]}？',
+      summary:
+          '复核编号 ${item.ticket}\n原费用 ${item.charge} 测试微积分\n'
+          '此决定只能提交一次，无法修改。双方同意后结案，保留异议时继续待处理。不会自动退款或改动结算。',
+      action: '确认提交决定',
+      buttonKey: 'review-confirm',
+      valid: valid,
+    );
+    if (allowed && _busy) await _reviewRead;
+    final current = valid();
+    if (identical(_confirming, item)) _confirming = null;
+    if (!allowed || !current || _busy) return;
     final n = ++_generation;
     _refresh?.cancel();
-    final allowed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('确认${deliveryPositions[position]}？'),
-        content: SingleChildScrollView(
-          child: Text(
-            '复核编号 ${item.ticket}\n原费用 ${item.charge} 测试微积分\n'
-            '此决定只能提交一次，无法修改。双方同意后结案，保留异议时继续待处理。不会自动退款或改动结算。',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('返回'),
-          ),
-          FilledButton(
-            key: const ValueKey('review-confirm'),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确认提交决定'),
-          ),
-        ],
-      ),
-    );
-    if (!_current(n) || !_linked || !_review) {
-      return;
-    }
-    if (allowed != true) {
-      _armRefresh(n);
-      return;
-    }
     final page = _reviews!;
     if (!canDisplayPersonalRead(
       widget.otherIdentity,

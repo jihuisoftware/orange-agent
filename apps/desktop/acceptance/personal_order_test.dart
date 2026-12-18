@@ -578,6 +578,23 @@ void main() {
           find.textContaining('实际结算 ${delivered["charge"]}'),
           findsOneWidget,
         );
+        final breakdownCard = find.byKey(const ValueKey('delivery-bill'));
+        expect(breakdownCard, findsOneWidget);
+        expect(
+          find.descendant(
+            of: breakdownCard,
+            matching: find.text('分账合计与实际结算一致。'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: breakdownCard,
+            matching: find.text(difference.toString()),
+          ),
+          findsWidgets,
+        );
+        debugPrint('BILL_UI verified=true split=true uncharged=$difference');
         final quality = Platform.environment['ORANGE_QUALITY'] == '1';
         if (quality) {
           await tap('回答质量');

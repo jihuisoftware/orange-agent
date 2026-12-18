@@ -734,6 +734,43 @@ void main() {
   });
 
   testWidgets(
+    'review expires and background dismissal never authorize an action',
+    (t) async {
+      final api = await start(t, completed: true);
+      await tap(t, key('read-original'));
+      await t.pumpAndSettle();
+      Future<void> open() async {
+        await tap(t, find.text('核对计量与复核状态'));
+        await t.pumpAndSettle();
+        final bill = find.byKey(const ValueKey('delivery-bill'));
+        for (final value in ['40', '60', '160', '80', '20']) {
+          expect(
+            find.descendant(of: bill, matching: find.text(value)),
+            findsOneWidget,
+          );
+        }
+        await tap(t, find.text('发起订单复核'));
+        await t.pumpAndSettle();
+        expect(find.text('确认本次操作'), findsOneWidget);
+      }
+
+      await open();
+      await t.pump(const Duration(minutes: 2, seconds: 1));
+      await t.pumpAndSettle();
+      expect(find.text('确认本次操作'), findsNothing);
+      expect(find.byKey(const ValueKey('delivery-bill')), findsNothing);
+      await open();
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pumpAndSettle();
+      expect(find.text('确认本次操作'), findsNothing);
+      expect(find.textContaining('测试订单 job-1'), findsNothing);
+      expect(api.assessmentActions, isEmpty);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await finish(t);
+    },
+  );
+
+  testWidgets(
     'lost dispute response is recovered by reading, without another charge',
     (t) async {
       final api = await start(t, completed: true);

@@ -2,14 +2,11 @@ import 'package:flutter/material.dart';
 
 import 'src/rust/api/personal_order.dart';
 
-// Orange's token meter rounds input and output up separately. No floats.
-final _thousand = BigInt.from(1000);
-BigInt _amount(String price, BigInt units) =>
-    (BigInt.parse(price) * units + _thousand - BigInt.one) ~/ _thousand;
+import 'token_cost.dart';
 
 BigInt estimateOrder(OrderOffer offer, int input, int output) =>
-    _amount(offer.inputPrice, BigInt.from(input)) +
-    _amount(offer.outputPrice, BigInt.from(output));
+    tokenCost(offer.inputPrice, BigInt.from(input)) +
+    tokenCost(offer.outputPrice, BigInt.from(output));
 
 /// Largest whole input that fits the selected reference budget and context.
 /// This does not tokenize the prompt, reserve capacity or authorize an upload.
@@ -25,12 +22,12 @@ BigInt estimateOrder(OrderOffer offer, int input, int output) =>
   final budget = remaining < ceiling;
   final available =
       (budget ? remaining : ceiling) -
-      _amount(offer.outputPrice, BigInt.from(output));
+      tokenCost(offer.outputPrice, BigInt.from(output));
   final limit = budget ? '预算余额' : '费用上限';
   if (available.isNegative) return (tokens: 0, limit: limit);
   final price = BigInt.parse(offer.inputPrice);
   if (price != BigInt.zero) {
-    final affordable = available * _thousand ~/ price;
+    final affordable = available * tokenPriceScale ~/ price;
     if (affordable < BigInt.from(room)) {
       return (tokens: affordable.toInt(), limit: limit);
     }
@@ -53,8 +50,8 @@ BigInt estimateOrder(OrderOffer offer, int input, int output) =>
       return null;
     }
   }
-  final input = _amount(q.inputPrice, BigInt.parse(q.inputUnits));
-  final output = _amount(q.outputPrice, BigInt.parse(q.outputLimit));
+  final input = tokenCost(q.inputPrice, BigInt.parse(q.inputUnits));
+  final output = tokenCost(q.outputPrice, BigInt.parse(q.outputLimit));
   final maximum = BigInt.parse(q.maximum);
   final after = BigInt.parse(q.remaining) - maximum;
   if (input + output != maximum || after.isNegative) return null;
