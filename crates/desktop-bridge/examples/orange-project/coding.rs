@@ -15,7 +15,6 @@ mod expression;
 mod intent;
 mod literals;
 pub(crate) mod targets;
-use intent::clauses;
 const MODEL: &str = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32";
 const BACKEND: &str = "d65c8c8f6ceafff9ba11130ba53e6572e1e0f8f2cc03b3aac6851776f4665a23";
 const ALIAS: &str = "orange-project-coder-v1";
@@ -177,7 +176,7 @@ impl Model {
         } else {
             "Keep the same Dart signature. Use a single expression after => and finish with ;."
         };
-        let goal = focus(goal, &target.symbol);
+        let goal = focus(goal, target);
         let prompt = if lang == "rust" && feedback.starts_with("Previous attempt:") {
             format!(
                 "Rewrite this Rust function. The existing version failed.\n{}\n\nRequired change: {goal}\n{}\nReturn the changed function only. Do not repeat the original.",
@@ -246,8 +245,9 @@ pub(super) fn assess(
 }
 // Keep global constraints, but tell small local models which of several
 // named requirements is currently being verified. Never change the recorded goal.
-fn focus(goal: &str, symbol: &str) -> String {
-    let task = clauses(goal, symbol);
+fn focus(goal: &str, target: &targets::Target) -> String {
+    let symbol = &target.symbol;
+    let task = target.task(goal);
     if task == goal {
         task
     } else {
@@ -356,7 +356,17 @@ fn search_with(
             break;
         }
         let mut plan = targets::plan(&files, lang, &trace.goal, &last)?;
-        plan.retain(|t| retries.get(&t.key()).copied().unwrap_or(0) < 3);
+        // If the failing assertion identifies a narrow input edit, exhausting
+        // its two prompts must not move the search to unrelated constructors.
+        let focused = plan.iter().any(|t| t.expression.is_some());
+        plan.retain(|t| {
+            let tried = retries.get(&t.key()).copied().unwrap_or(0);
+            if focused {
+                t.expression.is_some() && tried < 2
+            } else {
+                tried < 3
+            }
+        });
         if plan.iter().any(|t| t.rank >= 150) {
             plan.retain(|t| t.rank >= 150);
         }
@@ -367,7 +377,13 @@ fn search_with(
         let Some(mut target) = plan.first().cloned() else {
             break;
         };
-        if lang == "rust" && retries.get(&target.key()) == Some(&1) {
+        let scoped_input = target.expression.is_some();
+        if scoped_input && retries.contains_key(&target.key()) {
+            // A rejected input edit never widens into an entire body rewrite.
+            if let Some(edit) = &mut target.expression {
+                edit.prompt.insert_str(0, "Retry: use one method on the original variable. Do not change any other characters.\n");
+            }
+        } else if lang == "rust" && retries.get(&target.key()) == Some(&1) {
             target.expression = expression::Edit::plan(&target, &trace.goal);
         }
         let t = &target;
@@ -383,6 +399,7 @@ fn search_with(
             t.replace(&files, &raw, lang)
         };
         if lang == "rust"
+            && !scoped_input
             && retries[&key] > 1
             && (candidate.is_none()
                 || candidate
@@ -390,7 +407,7 @@ fn search_with(
                     .is_some_and(|v| seen.contains(&hashes(v))))
         {
             let body = &files[&t.path][t.body.clone()];
-            let scoped = clauses(&trace.goal, &t.symbol);
+            let scoped = t.task(&trace.goal);
             let casts = literals::bounded_casts(body, &scoped);
             let values = literals::replacements(body, &t.tests, &scoped);
             for (strategy, alternate) in casts

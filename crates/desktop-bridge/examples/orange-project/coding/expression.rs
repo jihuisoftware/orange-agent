@@ -21,6 +21,39 @@ enum Focus {
     Return,
     Integer(String),
     ParseInput,
+    SplitInput(&'static str),
+}
+
+// A field parser inside a map/loop is not necessarily the entry point.
+// Identify the original string before the first split, not an inner field.
+struct SplitReceiver<'a> {
+    parameter: &'a syn::Ident,
+    receiver: Option<Range<usize>>,
+    uses: usize,
+    shadowed: bool,
+}
+impl<'ast> Visit<'ast> for SplitReceiver<'_> {
+    fn visit_pat_ident(&mut self, p: &'ast syn::PatIdent) {
+        self.shadowed |= p.ident == *self.parameter;
+        syn::visit::visit_pat_ident(self, p);
+    }
+    fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+        if p.path.is_ident(self.parameter) {
+            self.uses += 1;
+        }
+        syn::visit::visit_expr_path(self, p);
+    }
+    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+        if matches!(
+            m.method.to_string().as_str(),
+            "split" | "split_once" | "rsplit" | "rsplit_once" | "splitn" | "rsplitn"
+        ) && let Expr::Path(p) = m.receiver.as_ref()
+            && p.path.is_ident(self.parameter)
+        {
+            self.receiver = Some(p.span().byte_range());
+        }
+        syn::visit::visit_expr_method_call(self, m);
+    }
 }
 
 // Narrow a request about trimming a parsed field to a single local name.
@@ -114,13 +147,67 @@ impl<'a> Visit<'a> for CountOperand<'_> {
 }
 
 impl Edit {
+    pub fn split_input(target: &Target, goal: &str) -> Option<Self> {
+        let task = target.task(goal);
+        let direction = super::intent::trim_hint(&task)?;
+        let hint = direction.hint();
+        let method = direction.method();
+        let f = syn::parse_str::<syn::ItemFn>(&target.definition).ok()?;
+        if f.sig.inputs.len() != 1 {
+            return None;
+        }
+        let syn::FnArg::Typed(arg) = f.sig.inputs.first()? else {
+            return None;
+        };
+        let syn::Type::Reference(r) = arg.ty.as_ref() else {
+            return None;
+        };
+        let syn::Type::Path(ty) = r.elem.as_ref() else {
+            return None;
+        };
+        let syn::Pat::Ident(id) = arg.pat.as_ref() else {
+            return None;
+        };
+        if r.mutability.is_some()
+            || !ty.path.is_ident("str")
+            || id.mutability.is_some()
+            || id.by_ref.is_some()
+            || id.subpat.is_some()
+        {
+            return None;
+        }
+        let mut probe = SplitReceiver {
+            parameter: &id.ident,
+            receiver: None,
+            uses: 0,
+            shadowed: false,
+        };
+        probe.visit_block(&f.block);
+        if probe.uses != 1 || probe.shadowed {
+            return None;
+        }
+        let range = probe.receiver?;
+        let start = f.block.brace_token.span.open().byte_range().start;
+        let span = range.start.checked_sub(start)?..range.end.checked_sub(start)?;
+        let input = id.ident.to_string();
+        Some(Self {
+            span,
+            original: input.clone(),
+            variables: BTreeSet::from([input.clone()]),
+            prompt: format!(
+                "Variable: {input}: &str\nRequired type: &str\nTask: {hint} before splitting the string. Keep internal spaces unchanged.\n{task}\nUse the Rust str method {method}.\nOriginal expression: {input}\nCorrected expression:"
+            ),
+            focus: Focus::SplitInput(method),
+        })
+    }
+
     pub fn plan(target: &Target, goal: &str) -> Option<Self> {
         let source = &target.definition;
         let f = syn::parse_str::<syn::ItemFn>(source).ok()?;
         let syn::ReturnType::Type(_, ty) = &f.sig.output else {
             return None;
         };
-        let task = super::clauses(goal, &target.symbol);
+        let task = target.task(goal);
         let tail = match f.block.stmts.last()? {
             Stmt::Expr(Expr::Return(r), _) => r.expr.as_deref()?,
             Stmt::Expr(v, None) => v,
@@ -218,7 +305,7 @@ impl Edit {
         let task = if let Some(hint) = conversion {
             format!("{hint}\n{task}")
         } else if let Some(hint) = trim {
-            format!("{hint} before parsing.\n{task}")
+            format!("{} before parsing.\n{task}", hint.hint())
         } else {
             task
         };
@@ -244,7 +331,7 @@ impl Edit {
     pub fn method(&self) -> &'static str {
         match self.focus {
             Focus::Integer(_) => "model_conversion",
-            Focus::ParseInput => "model_text",
+            Focus::ParseInput | Focus::SplitInput(_) => "model_text",
             Focus::Return => "model_expression",
         }
     }
@@ -276,8 +363,20 @@ impl Edit {
         if !simple_value(expr) {
             return None;
         }
+        if let Focus::SplitInput(method) = self.focus {
+            let Expr::MethodCall(call) = expr else {
+                return None;
+            };
+            if call.method != method
+                || !call.args.is_empty()
+                || call.turbofish.is_some()
+                || !matches!(call.receiver.as_ref(),Expr::Path(p) if p.path.is_ident(self.original.as_str()))
+            {
+                return None;
+            }
+        }
         if let Some(input) = match &self.focus {
-            Focus::ParseInput => Some(&self.original),
+            Focus::ParseInput | Focus::SplitInput(_) => Some(&self.original),
             Focus::Integer(s) => Some(s),
             Focus::Return => None,
         } {

@@ -14,7 +14,7 @@ pub(super) fn mentions(text: &str, name: &str) -> bool {
             .any(|word| word == name)
 }
 
-pub(super) fn clauses(goal: &str, symbol: &str) -> String {
+fn sentences(goal: &str) -> Vec<&str> {
     let mut pieces = Vec::new();
     let mut start = 0;
     for (pos, c) in goal.char_indices() {
@@ -30,6 +30,47 @@ pub(super) fn clauses(goal: &str, symbol: &str) -> String {
     }
     pieces.push(goal[start..].trim());
     pieces.retain(|s| !s.is_empty());
+    pieces
+}
+
+/// Keep constraints with no qualified subject. A separate instruction for
+/// another Type::method must not become a hint for this one.
+pub(super) fn method_task(goal: &str, owner: &str, symbol: &str) -> String {
+    let mut qualified = false;
+    let mut selected = Vec::new();
+    for sentence in sentences(goal) {
+        let mut other = false;
+        let mut ours = false;
+        for word in sentence.split(|c: char| {
+            !(c.is_alphanumeric() || c == '_' || c == ':')
+                || (owner.is_ascii() && symbol.is_ascii() && han(c))
+        }) {
+            let mut path = word.trim_matches(':').rsplit("::");
+            if path.next() == Some(symbol)
+                && let Some(name) = path.next()
+                && !name.is_empty()
+            {
+                qualified = true;
+                if name == owner {
+                    ours = true
+                } else {
+                    other = true
+                }
+            }
+        }
+        if ours || !other {
+            selected.push(sentence)
+        }
+    }
+    if qualified {
+        selected.join(" ")
+    } else {
+        clauses(goal, symbol)
+    }
+}
+
+pub(super) fn clauses(goal: &str, symbol: &str) -> String {
+    let pieces = sentences(goal);
     let relevant: Vec<_> = pieces
         .iter()
         .copied()
@@ -92,7 +133,92 @@ pub(super) fn saturation_hint(task: &str, ty: &str, operand: &str) -> Option<Str
     Some(format!("Convert {operand} to {ty}. Saturate on overflow."))
 }
 
-pub(super) fn trim_hint(task: &str) -> Option<&'static str> {
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Trim {
+    Both,
+    Start,
+    End,
+}
+impl Trim {
+    pub fn method(self) -> &'static str {
+        match self {
+            Self::Both => "trim",
+            Self::Start => "trim_start",
+            Self::End => "trim_end",
+        }
+    }
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Both => "Trim leading and trailing whitespace",
+            Self::Start => "Trim leading whitespace only",
+            Self::End => "Trim trailing whitespace only",
+        }
+    }
+}
+
+pub(super) fn trim_hint(task: &str) -> Option<Trim> {
+    let english = task.to_ascii_lowercase();
+    if ["whitespace", "spaces"]
+        .iter()
+        .any(|word| mentions(&english, word))
+    {
+        if [
+            "not", "never", "avoid", "without", "except", "instead", "unless",
+        ]
+        .iter()
+        .any(|word| mentions(&english, word))
+            || any(
+                &english,
+                &["don't", "don’t", "不要", "不应", "禁止", "不能"],
+            )
+        {
+            return None;
+        }
+        // Require one explicit instruction. A reference to spaces elsewhere
+        // (or a function named trim) does not authorize a parser hint.
+        let words: Vec<_> = english
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut requested = None;
+        for i in 0..words.len() {
+            let direction = match &words[i..] {
+                [
+                    "trim" | "strip" | "remove" | "ignore",
+                    "leading",
+                    "and",
+                    "trailing",
+                    "whitespace" | "spaces",
+                    ..,
+                ]
+                | [
+                    "trim" | "strip" | "remove" | "ignore",
+                    "surrounding",
+                    "whitespace" | "spaces",
+                    ..,
+                ] => Trim::Both,
+                [
+                    "trim" | "strip" | "remove" | "ignore",
+                    "leading",
+                    "whitespace" | "spaces",
+                    ..,
+                ] => Trim::Start,
+                [
+                    "trim" | "strip" | "remove" | "ignore",
+                    "trailing",
+                    "whitespace" | "spaces",
+                    ..,
+                ] => Trim::End,
+                _ => continue,
+            };
+            if requested.replace(direction).is_some() {
+                return None;
+            }
+        }
+        if requested.is_some() {
+            return requested;
+        }
+    }
     if !any(
         task,
         &[
@@ -131,11 +257,11 @@ pub(super) fn trim_hint(task: &str) -> Option<&'static str> {
         task,
         &["首尾", "两边", "两端", "前后", "头尾", "开头和结尾"],
     ) {
-        Some("Trim leading and trailing whitespace")
+        Some(Trim::Both)
     } else if any(task, &["开头", "前导", "左边", "左侧"]) {
-        Some("Trim leading whitespace only")
+        Some(Trim::Start)
     } else if any(task, &["末尾", "结尾", "尾部", "右边", "右侧"]) {
-        Some("Trim trailing whitespace only")
+        Some(Trim::End)
     } else {
         None
     }
@@ -144,6 +270,41 @@ pub(super) fn trim_hint(task: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn qualified_instructions_keep_general_constraints_and_exclude_other_types() {
+        let request = "Trim trailing spaces in a::Header::read. Trim leading spaces in Row::read. Leave other fields intact.";
+        let header = method_task(request, "Header", "read");
+        let row = method_task(request, "Row", "read");
+        assert!(
+            header.contains("Leave other fields intact")
+                && row.contains("Leave other fields intact")
+        );
+        assert!(!header.contains("Row::") && !row.contains("Header::"));
+        assert_eq!(
+            trim_hint(&header).expect("header direction").method(),
+            "trim_end"
+        );
+        assert_eq!(
+            trim_hint(&row).expect("row direction").method(),
+            "trim_start"
+        );
+        assert!(trim_hint(&method_task(request, "OtherHeader", "read")).is_none());
+        let cn = "让甲项的Header::read去除末尾空白；让Row::read去除前导空白。保留字段分隔符。";
+        let scoped = method_task(cn, "Row", "read");
+        assert!(scoped.contains("保留字段分隔符") && !scoped.contains("Header::"));
+        assert_eq!(
+            trim_hint(&scoped).expect("row scope").method(),
+            "trim_start"
+        );
+        assert!(
+            trim_hint(&method_task(
+                "Trim leading spaces in Row::read. Never change input handling.",
+                "Row",
+                "read"
+            ))
+            .is_none()
+        );
+    }
     #[test]
     fn han_boundaries_do_not_match_an_identifier_suffix() {
         assert!(mentions("修复read_value处理空串", "read_value"));

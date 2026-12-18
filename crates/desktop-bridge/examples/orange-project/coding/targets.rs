@@ -1,6 +1,7 @@
 use super::*;
 use std::ops::Range;
 use syn::visit::Visit;
+mod associated;
 
 /// A replacement can address only this body. No path or source offset is accepted from the model.
 #[derive(Debug, Clone)]
@@ -8,14 +9,25 @@ pub(super) struct Target {
     pub expression: Option<super::expression::Edit>,
     pub path: String,
     pub symbol: String,
+    owner: Option<String>,
     pub definition: String,
     pub(super) body: Range<usize>,
     pub tests: String,
     pub rank: usize,
 }
 impl Target {
+    pub fn task(&self, goal: &str) -> String {
+        if let Some(owner) = &self.owner {
+            super::intent::method_task(goal, owner, &self.symbol)
+        } else {
+            super::intent::clauses(goal, &self.symbol)
+        }
+    }
     pub fn key(&self) -> String {
-        format!("{}::{}", self.path, self.symbol)
+        match &self.owner {
+            Some(owner) => format!("{}::{owner}::{}", self.path, self.symbol),
+            None => format!("{}::{}", self.path, self.symbol),
+        }
     }
     pub fn replace(&self, files: &Files, text: &str, lang: &str) -> Option<Files> {
         let answer = unfence(text)?;
@@ -201,7 +213,25 @@ pub(super) fn dart_name(sig: &str) -> Option<&str> {
 }
 fn ordinary(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().all(|a| {
-        a.path().is_ident("doc") || a.path().is_ident("inline") || a.path().is_ident("must_use")
+        if a.path().is_ident("doc") || a.path().is_ident("inline") || a.path().is_ident("must_use")
+        {
+            return true;
+        }
+        // Simple lint lists do not change module reachability. Never accept
+        // cfg, cfg_attr, path overrides or arbitrary procedural attributes.
+        ["allow", "warn", "deny", "forbid"]
+            .iter()
+            .any(|name| a.path().is_ident(name))
+            && a.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|paths| {
+                !paths.is_empty()
+                    && paths.iter().all(|path| {
+                        path.leading_colon.is_none()
+                            && path.segments.iter().all(|s| s.arguments.is_empty())
+                    })
+            })
     })
 }
 
@@ -272,7 +302,10 @@ pub(super) fn body_changes_only(
     }
     let (mut i, mut j) = (0, 0);
     for (a, b) in before.iter().zip(&after) {
-        if a.symbol != b.symbol || old.get(i..a.body.start) != new.get(j..b.body.start) {
+        if a.symbol != b.symbol
+            || a.owner != b.owner
+            || old.get(i..a.body.start) != new.get(j..b.body.start)
+        {
             return false;
         }
         let body = &new[b.body.clone()];
@@ -293,27 +326,32 @@ pub(super) fn body_changes_only(
 }
 
 pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec<Target>) {
-    let mut add = |symbol: String, start: usize, body: Range<usize>, end: usize| {
-        if symbol.len() > 128 || end - start > 1900 || symbol == "main" {
-            return;
-        }
-        if let Some(code) = text.get(start..end) {
-            targets.push(Target {
-                expression: None,
-                path: path.into(),
-                symbol,
-                definition: code.into(),
-                body,
-                tests: String::new(),
-                rank: 0,
-            });
-        }
-    };
+    let mut add =
+        |owner: Option<String>, symbol: String, start: usize, body: Range<usize>, end: usize| {
+            if symbol.len() > 128 || end - start > 1900 || symbol == "main" {
+                return;
+            }
+            if let Some(code) = text.get(start..end) {
+                targets.push(Target {
+                    expression: None,
+                    path: path.into(),
+                    symbol,
+                    owner,
+                    definition: code.into(),
+                    body,
+                    tests: String::new(),
+                    rank: 0,
+                });
+            }
+        };
     if lang == "rust" {
         let Ok(ast) = syn::parse_file(text) else {
             return;
         };
-        let mut function = |attrs: &[syn::Attribute], sig: &syn::Signature, block: &syn::Block| {
+        let mut function = |owner: Option<String>,
+                            attrs: &[syn::Attribute],
+                            sig: &syn::Signature,
+                            block: &syn::Block| {
             if !ordinary(attrs) || sig.unsafety.is_some() || sig.abi.is_some() {
                 return;
             }
@@ -321,6 +359,7 @@ pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec
             let start = sig.fn_token.span.byte_range().start;
             let end = braces.close().byte_range().end;
             add(
+                owner,
                 sig.ident.to_string(),
                 start,
                 braces.open().byte_range().start..end,
@@ -332,11 +371,17 @@ pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec
         }
         for item in ast.items {
             match item {
-                syn::Item::Fn(f) => function(&f.attrs, &f.sig, &f.block),
+                syn::Item::Fn(f) => function(None, &f.attrs, &f.sig, &f.block),
                 syn::Item::Impl(i) if ordinary(&i.attrs) && i.unsafety.is_none() => {
+                    let owner = match &*i.self_ty {
+                        syn::Type::Path(p) if p.qself.is_none() => {
+                            p.path.segments.last().map(|s| s.ident.to_string())
+                        }
+                        _ => None,
+                    };
                     for member in i.items {
                         if let syn::ImplItem::Fn(f) = member {
-                            function(&f.attrs, &f.sig, &f.block);
+                            function(owner.clone(), &f.attrs, &f.sig, &f.block);
                         }
                     }
                 }
@@ -344,7 +389,9 @@ pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec
             }
         }
     } else {
-        super::dart::index(text, &mut add);
+        super::dart::index(text, &mut |s, start, body, end| {
+            add(None, s, start, body, end)
+        });
     }
 }
 fn mentions(line: &str, name: &str) -> bool {
@@ -425,6 +472,9 @@ pub(super) fn all(files: &Files, lang: &str, goal: &str, outcome: &Outcome) -> R
                 .join("\n"),
             900,
         );
+    }
+    if lang == "rust" {
+        associated::prioritize(&mut targets, &tests, outcome, goal, files);
     }
     Ok(targets)
 }

@@ -144,3 +144,78 @@ fn binding_syntax_does_not_mutate_argument_or_receive_unrelated_guidance() {
     let (_, _, float) = example("fn scale(n:i32)->f64 { n as f64 }", "cap scale");
     assert_eq!(float.method(), "model_expression");
 }
+
+#[test]
+fn split_edit_limits_the_model_to_the_requested_input_and_direction() {
+    let body =
+        "fn field(value:&str) -> Option<u8> { let (_,v)=value.split_once(':')?; v.parse().ok() }";
+    let mut items = vec![];
+    index_source("src/lib.rs", body, "rust", &mut items);
+    let target = &items[0];
+    let files = Files::from([(target.path.clone(), body.to_owned())]);
+    for (task, method) in [
+        ("去除首尾空白", "trim"),
+        ("忽略前导空格", "trim_start"),
+        ("去除末尾空白", "trim_end"),
+        ("Trim leading and trailing whitespace.", "trim"),
+        ("ignore surrounding spaces", "trim"),
+        ("strip leading whitespace", "trim_start"),
+        ("Remove trailing spaces", "trim_end"),
+    ] {
+        let edit = Edit::split_input(target, task).expect("split focus");
+        assert_eq!(edit.method(), "model_text");
+        for candidate in ["trim", "trim_start", "trim_end"] {
+            let input = format!("value.{candidate}()");
+            let next = edit.replace(target, &files, &input);
+            if candidate == method {
+                assert_eq!(
+                    next.expect("correct expression")[&target.path],
+                    body.replace("value.split_once", &format!("{input}.split_once"))
+                );
+            } else {
+                assert!(next.is_none());
+            }
+        }
+        for bad in [
+            "value.trim().trim()",
+            "other.trim()",
+            "value.trim_matches('x')",
+            "value.trim(1)",
+            "value.trim(); untrusted()",
+            "value.replace(\" \", \"\")",
+            "value",
+            "value.trim().to_lowercase()",
+        ] {
+            assert!(edit.replace(target, &files, bad).is_none(), "{bad}");
+        }
+    }
+    for negative in [
+        "不去除首尾空白",
+        "保留末尾空白",
+        "Do not trim surrounding whitespace",
+        "preserve surrounding spaces and remove internal spaces",
+        "trimmed leading whitespace",
+        "format the string",
+    ] {
+        assert!(Edit::split_input(target, negative).is_none(), "{negative}");
+    }
+}
+
+#[test]
+fn split_focus_never_guesses_between_inputs_or_shadowed_names() {
+    for body in [
+        "fn f(s:&str, other:&str) { s.split('-'); }",
+        "fn f(s:&str) { let s = other; s.split('-'); }",
+        "fn f(s:&str) { let n = s.len(); s.split('-'); }",
+        "fn f(s:&str) { s.split('-'); s.split(':'); }",
+        "fn f(s:String) { s.split('-'); }",
+        "fn f(s:&str) { s.trim().split('-'); }",
+    ] {
+        let mut targets = vec![];
+        index_source("src/lib.rs", body, "rust", &mut targets);
+        assert!(
+            Edit::split_input(&targets[0], "忽略首尾空白").is_none(),
+            "{body}"
+        );
+    }
+}
