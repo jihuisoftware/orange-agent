@@ -148,18 +148,32 @@ Future<void> nameDevicePlan({
   name: name,
 );
 
+Future<List<OwnedRunStep>> draftOwnedGoal({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiOwnedNodeDraftOwnedGoal(
+  handle: handle,
+  id: id,
+  revision: revision,
+);
+
 Future<OwnedRunReview> reviewOwnedRun({
   required String handle,
   required String peer,
   required List<OwnedRunStep> steps,
   required int startDelay,
   required int windowSeconds,
+  String? goalId,
+  String? goalRevision,
 }) => RustLib.instance.api.crateApiOwnedNodeReviewOwnedRun(
   handle: handle,
   peer: peer,
   steps: steps,
   startDelay: startDelay,
   windowSeconds: windowSeconds,
+  goalId: goalId,
+  goalRevision: goalRevision,
 );
 
 Future<void> discardOwnedRun({required String handle, required String id}) =>

@@ -1,0 +1,88 @@
+import 'package:flutter/material.dart';
+
+import 'owned_model.dart';
+import 'owned_run_dialog.dart';
+import 'src/rust/api/host.dart' show BridgeError;
+import 'src/rust/api/owned_node.dart';
+
+/// Only local reads. The selected device is contacted after individual approvals.
+class GoalDevicePicker extends StatefulWidget {
+  const GoalDevicePicker({
+    super.key,
+    required this.handle,
+    required this.id,
+    required this.revision,
+  });
+  final String handle, id, revision;
+  @override
+  State<GoalDevicePicker> createState() => _PickerState();
+}
+
+class _PickerState extends State<GoalDevicePicker> {
+  OwnedDevice? device;
+  late final pending = read();
+
+  Future<(List<OwnedRunStep>, List<OwnedDevice>)> read() async {
+    final steps = await draftOwnedGoal(
+      handle: widget.handle,
+      id: widget.id,
+      revision: widget.revision,
+    );
+    if (!mounted) return (steps, <OwnedDevice>[]);
+    final peers = await listOwnedDevices(handle: widget.handle);
+    return (steps, peers.where((p) => p.state == 'ready').toList());
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder(
+    future: pending,
+    builder: (context, snapshot) {
+      final data = snapshot.data;
+      final selected = device;
+      if (data != null && selected != null) {
+        return OwnedRunDialog(
+          handle: widget.handle,
+          device: selected,
+          source: (id: widget.id, revision: widget.revision, steps: data.$1),
+        );
+      }
+      return SimpleDialog(
+        title: const Text('选择个人设备'),
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+            child: snapshot.hasError
+                ? Text(switch (snapshot.error) {
+                    BridgeError(code: 'GOAL_CHANGED') => '原目标已变更或删除，请重新打开。',
+                    BridgeError(code: 'GOAL_INVALID') =>
+                      '设备计划需要 1 至 4 行不同的步骤，每行最多 420 字节。检查词须为单行且首尾没有空白。请修改后保存。',
+                    _ => '未能读取目标或设备，请重新打开。',
+                  })
+                : data == null
+                ? const LinearProgressIndicator()
+                : Text(
+                    data.$2.isEmpty
+                        ? '暂无可用设备。请先配对个人设备。'
+                        : '将复制 ${data.$1.length} 步。只带目标、步骤和最终检查词，原目标保持不变。选设备后还需核对并批准。',
+                  ),
+          ),
+          if (data != null)
+            for (final peer in data.$2)
+              ListTile(
+                key: ValueKey('goal-peer-${peer.peer}'),
+                leading: const Icon(Icons.computer),
+                title: Text(
+                  '${peer.endpoint} · ${ownedModelLabel(peer.modelSha256)}',
+                ),
+                subtitle: Text('${peer.backend} · 设备指纹 ${peer.device}'),
+                onTap: () => setState(() => device = peer),
+              ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+        ],
+      );
+    },
+  );
+}

@@ -8,6 +8,7 @@ import 'text_goal_session.dart';
 import 'chat_gateway.dart';
 import 'text_goal.dart';
 import 'goal_journal.dart';
+import 'goal_device_picker.dart';
 import 'mission_driver.dart';
 import 'mission_panel.dart';
 import 'src/rust/api/goals.dart' show GoalSummary;
@@ -58,6 +59,41 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
       return null;
     }
     return s;
+  }
+
+  DialogRoute<void>? transfer;
+
+  void closeTransfer() {
+    final route = transfer;
+    transfer = null;
+    if (route == null) return;
+    scheduleMicrotask(() {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    });
+  }
+
+  Future<void> copyToDevice() async {
+    final id = goal.savedId,
+        revision = goal.savedRevision,
+        handle = widget.panel.gateway.handle;
+    if (transfer != null ||
+        id == null ||
+        revision == null ||
+        widget.panel.journal?.handle != handle ||
+        goal.phase != GoalPhase.review ||
+        goal.syncing ||
+        goal.uncertain ||
+        plan.text != goal.proposal) {
+      return;
+    }
+    final route = DialogRoute<void>(
+      context: context,
+      builder: (_) =>
+          GoalDevicePicker(handle: handle, id: id, revision: revision),
+    );
+    transfer = route;
+    await Navigator.of(context).push(route);
+    if (transfer == route) transfer = null;
   }
 
   void rememberDraft() {
@@ -308,6 +344,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    closeTransfer();
     goal.dispose();
     task.dispose();
     check.dispose();
@@ -316,6 +353,7 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   }
 
   void clear() {
+    closeTransfer();
     hideList();
     collaborating = false;
     missionLink = null;
@@ -392,7 +430,9 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                 ],
               ),
               const SizedBox(height: 6),
-              const Text('使用本机通用模型逐步写作，不访问工作区或网络。离开本页或切到后台会停止等待，保留已保存的进度。'),
+              const Text(
+                '本机写作不访问工作区或网络。可另选个人设备，逐步批准后发送独立计划。离开本页或切到后台会停止等待，保留已保存的进度。',
+              ),
               const SizedBox(height: 16),
               if (goal.syncing) ...[
                 const LinearProgressIndicator(),
@@ -527,6 +567,14 @@ class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
                   OutlinedButton(
                     onPressed: storePlan,
                     child: const Text('保存计划草稿'),
+                  ),
+                if (goal.savedId != null &&
+                    !goal.uncertain &&
+                    widget.panel.journal?.handle == widget.panel.gateway.handle)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.devices_outlined),
+                    onPressed: edited ? null : copyToDevice,
+                    label: Text(edited ? '保存草稿后可复制到设备' : '复制为设备计划'),
                   ),
                 FilledButton(
                   onPressed: () => goal.run(plan.text),

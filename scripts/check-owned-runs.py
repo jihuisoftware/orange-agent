@@ -57,6 +57,7 @@ def main():
     if not __debug__:
         raise RuntimeError('assertions required')
     p=argparse.ArgumentParser()
+    p.add_argument('--transfer',action='store_true',help='Transfer a saved goal to a disposable local node')
     p.add_argument('--capacity',action='store_true',help='Check a full personal queue on a disposable local node')
     p.add_argument('--workspace',action='store_true',help='Verify resumable workspace transfer and execution')
     p.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
@@ -69,6 +70,8 @@ def main():
     args=p.parse_args()
     if args.node and not args.runtime:
         p.error('local node requires the pinned test runtime')
+    if args.transfer and (not args.node or args.workspace or args.capacity):
+        p.error('transfer needs an isolated local node')
     if args.capacity and (not args.node or args.workspace):
         p.error('capacity needs a local node without workspace mode')
     os.umask(0o077)
@@ -83,6 +86,10 @@ def main():
                 subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
                     '--no-pub','--reporter','expanded','acceptance/virtual_project_test.dart' if args.workspace else 'acceptance/owned_runs_test.dart'],
                     env=env,cwd=APP,timeout=360,check=True)
+            if args.transfer:
+                test('transfer')
+                print('PASS goal transfer: approved=2 synced=true sourceUnchanged=true staleBlocked=true')
+                return
             if args.capacity:
                 test('capacity')
                 with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:

@@ -246,6 +246,70 @@ fn begin(g: &mut Goal, request: &str, model: String, retry: bool) -> Result<()> 
     g.pending = Some(request.into());
     Ok(())
 }
+// Read the original revision inside the same transaction that records a
+// device submission. Never borrow a checkpoint's local outputs or approval.
+pub(super) fn device_draft(
+    conn: &Connection,
+    id: &str,
+    revision: &str,
+    limit: usize,
+) -> Result<Vec<crate::api::owned_node::OwnedRunStep>> {
+    let mut g = read(conn, id)?;
+    if g.revision != revision
+        || g.accepted
+        || g.pending.is_some()
+        || !g.steps.is_empty()
+        || !g.outputs.is_empty()
+    {
+        return Err(conflict());
+    }
+    // Same line grammar as TextGoal.parse, including optional list markers.
+    for line in g.proposal.split('\n').map(str::trim) {
+        let numbered = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        let value = line
+            .strip_prefix(['-', '*', '•'])
+            .or_else(|| {
+                (numbered != line)
+                    .then(|| numbered.strip_prefix(['.', '、', ')']))
+                    .flatten()
+            })
+            .unwrap_or(line)
+            .trim();
+        if !value.is_empty() {
+            g.steps.push(value.to_owned());
+        }
+    }
+    if g.steps.is_empty()
+        || g.steps.len() > limit
+        || g.criterion.trim() != g.criterion
+        || g.criterion.chars().any(char::is_control)
+    {
+        return Err(invalid());
+    }
+    validate(&g)?;
+    g.steps
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let text = step_prompt(&g, i, step, "")?;
+            if text.len() > 1800 {
+                return Err(invalid());
+            }
+            Ok(crate::api::owned_node::OwnedRunStep {
+                text,
+                previous: i > 0,
+                required_text: if i + 1 == g.steps.len() {
+                    g.criterion.clone()
+                } else {
+                    String::new()
+                },
+                delay_seconds: 0,
+                max_tokens: 128,
+            })
+        })
+        .collect()
+}
+
 fn prompt(g: &Goal) -> Result<String> {
     if g.steps.is_empty() {
         return Ok(format!(
@@ -260,6 +324,10 @@ fn prompt(g: &Goal) -> Result<String> {
         .last()
         .map(|s| format!("\nPrevious text for reference only:\n{s}"))
         .unwrap_or_default();
+    step_prompt(g, i, step, &previous)
+}
+
+fn step_prompt(g: &Goal, i: usize, step: &str, previous: &str) -> Result<String> {
     let check = if i + 1 == g.steps.len() && !g.criterion.is_empty() {
         format!("\nInclude the exact text: {}", g.criterion)
     } else {

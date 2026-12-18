@@ -15,17 +15,44 @@ pub(crate) struct Pending {
     plan: Plan,
     endpoint: String,
     issued: Instant,
+    source: Option<(String, String)>,
 }
+pub(crate) async fn draft(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<Vec<OwnedRunStep>> {
+    local(&handle, move |h| {
+        super::super::goals::device_draft(&db(h)?, &id, &revision, super::run_wire::MAX_STEPS)
+    })
+    .await
+}
+
 pub(crate) async fn review(
     handle: String,
     peer: String,
     steps: Vec<OwnedRunStep>,
     delay: u32,
     window: u32,
+    source: Option<(String, String)>,
 ) -> Result<OwnedRunReview> {
     local(&handle, move |h| {
         h.owned_plan = None;
-        let device = access(&db(h)?, &peer)?.view;
+        let db = db(h)?;
+        let device = access(&db, &peer)?.view;
+        if let Some((id, revision)) = &source {
+            let expected =
+                super::super::goals::device_draft(&db, id, revision, super::run_wire::MAX_STEPS)?;
+            if expected.len() != steps.len()
+                || expected.iter().zip(&steps).any(|(a, b)| {
+                    a.text != b.text
+                        || a.previous != b.previous
+                        || a.required_text != b.required_text
+                })
+            {
+                return Err(super::failure("GOAL_CHANGED"));
+            }
+        }
         if device.state != "ready"
             || !(300..=86400).contains(&window)
             || u64::from(delay) + u64::from(window) > WINDOW as u64
@@ -73,6 +100,7 @@ pub(crate) async fn review(
             plan,
             endpoint: device.endpoint,
             issued: Instant::now(),
+            source,
         });
         Ok(result)
     })
@@ -107,7 +135,13 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
         {
             return Err(changed());
         }
-        let db = db(h)?;
+        let mut connection = db(h)?;
+        let db = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage)?;
+        if let Some((id, revision)) = pending.source {
+            super::super::goals::device_draft(&db, &id, &revision, super::run_wire::MAX_STEPS)?;
+        }
         let a = access(&db, &plan.peer)?;
         if a.view.state != "ready"
             || a.view.device != plan.device
@@ -131,6 +165,7 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
             ],
         )
         .map_err(storage)?;
+        db.commit().map_err(storage)?;
         Ok((a, Submit { plan, approvals }, proof))
     })
     .await?;

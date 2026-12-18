@@ -180,14 +180,29 @@ pub async fn name_device_plan(
 ) -> Result<(), BridgeError> {
     node::hub::name(handle, peer, id, fingerprint, previous, name).await
 }
+pub async fn draft_owned_goal(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<Vec<OwnedRunStep>, BridgeError> {
+    node::schedule::draft(handle, id, revision).await
+}
+
 pub async fn review_owned_run(
     handle: String,
     peer: String,
     steps: Vec<OwnedRunStep>,
     start_delay: u32,
     window_seconds: u32,
+    goal_id: Option<String>,
+    goal_revision: Option<String>,
 ) -> Result<OwnedRunReview, BridgeError> {
-    node::schedule::review(handle, peer, steps, start_delay, window_seconds).await
+    let source = match (goal_id, goal_revision) {
+        (None, None) => None,
+        (Some(id), Some(revision)) => Some((id, revision)),
+        _ => return Err(crate::host::failure("GOAL_CHANGED")),
+    };
+    node::schedule::review(handle, peer, steps, start_delay, window_seconds, source).await
 }
 pub async fn discard_owned_run(handle: String, id: String) -> Result<(), BridgeError> {
     node::schedule::discard(handle, id).await

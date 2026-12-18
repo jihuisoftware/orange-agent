@@ -9,19 +9,28 @@ import 'owned_model.dart';
 import 'src/rust/api/host.dart' show BridgeError;
 import 'src/rust/api/owned_node.dart';
 
+typedef DeviceGoalDraft = ({
+  String id,
+  String revision,
+  List<OwnedRunStep> steps,
+});
+
 class OwnedRunDialog extends StatelessWidget {
   const OwnedRunDialog({
     super.key,
     required this.handle,
     required this.device,
     this.target,
-  });
+    this.source,
+  }) : assert(target == null || source == null);
   final String handle;
   final OwnedDevice device;
+  final DeviceGoalDraft? source;
   final ({String id, String fingerprint})? target;
   @override
   Widget build(BuildContext context) => _RunSession(
-    key: ValueKey((handle, device, target)),
+    key: ValueKey((handle, device, target, source)),
+    source: source,
     target: target,
     handle: handle,
     device: device,
@@ -35,10 +44,12 @@ class _RunSession extends StatefulWidget {
     required this.handle,
     required this.device,
     required this.target,
+    required this.source,
   });
 
   final String handle;
   final OwnedDevice device;
+  final DeviceGoalDraft? source;
   final ({String id, String fingerprint})? target;
 
   @override
@@ -243,6 +254,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
   String get peer => widget.device.peer;
   List<OwnedRun> rows = [];
   List<_Draft> drafts = [_Draft()];
+  DeviceGoalDraft? source;
   final accepted = <int>{};
   final scroll = ScrollController();
   int start = 0, window = 3600, epoch = 0;
@@ -339,7 +351,21 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(load());
+    source = widget.source;
+    if (source case final seed?) {
+      editing = true;
+      drafts = [
+        for (final s in seed.steps)
+          _Draft()
+            ..text = s.text
+            ..requiredText = s.requiredText
+            ..tokens = s.maxTokens
+            ..delay = s.delaySeconds
+            ..previous = s.previous,
+      ];
+    } else {
+      unawaited(load());
+    }
   }
 
   void top() {
@@ -405,6 +431,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
 
   void hide() {
     clear();
+    source = null;
     drafts = [_Draft()];
     editing = false;
     rows = [];
@@ -478,6 +505,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     setState(() {
       clear();
       editing = false;
+      source = null;
       drafts = [_Draft()];
     });
     top();
@@ -505,6 +533,8 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     });
     try {
       final r = await reviewOwnedRun(
+        goalId: source?.id,
+        goalRevision: source?.revision,
         handle: handle,
         peer: peer,
         steps: steps,
@@ -539,11 +569,13 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
         busy = false;
         review = r;
       });
-    } catch (_) {
+    } catch (e) {
       if (current(n)) {
         setState(() {
           busy = false;
-          note = '无法生成预览，请检查输入与配对权限。';
+          note = e is BridgeError && e.code == 'GOAL_CHANGED'
+              ? '原目标已变更，请关闭并重新打开。'
+              : '无法生成预览，请检查输入与配对权限。';
         });
       }
     }
@@ -559,6 +591,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       busy = true;
       review = null;
       editing = false;
+      source = null;
       drafts = [_Draft()];
       accepted.clear();
     });
@@ -579,6 +612,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     } catch (e) {
       if (!current(n)) return;
       note = switch (e is BridgeError ? e.code : '') {
+        'GOAL_CHANGED' => '原目标已变更，未提交。请关闭并重新打开。',
         'OWNED_RUN_NOT_ADMITTED' => '计划未入队。请检查设备是否暂停、队列是否已满或设备是否需要恢复。',
         'OWNED_NOT_FOUND' => '节点可能尚不支持计划任务。不会改发单次问题。',
         _ => '接收结果未确认，请同步原编号，不会自动重发。',
@@ -762,7 +796,9 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
                       r != null
                           ? '逐步批准'
                           : editing
-                          ? '新建计划'
+                          ? source == null
+                                ? '新建计划'
+                                : '核对设备计划'
                           : widget.target == null
                           ? '设备计划任务'
                           : '设备计划详情',
@@ -1022,7 +1058,12 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     ),
   );
   Iterable<Widget> edit() sync* {
-    yield const Text('最多 4 步，仅发送下方文本。请勿输入密钥。切后台会清除未提交的内容。');
+    final linked = source != null;
+    yield Text(
+      linked
+          ? '请核对下方完整文本和检查词。后续步骤会附带这台设备上一步的回答。可在此调整时间和输出上限，修改文本请返回原目标。切后台会清除设备草稿。'
+          : '最多 4 步，仅发送下方文本。请勿输入密钥。切后台会清除未提交的内容。',
+    );
     yield Wrap(
       spacing: 16,
       children: [
@@ -1046,26 +1087,33 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
         '第 ${i + 1} 步',
         style: Theme.of(context).textTheme.titleMedium,
       );
-      yield TextFormField(
-        key: ValueKey('run-prompt-$i'),
-        initialValue: d.text,
-        enabled: !busy,
-        minLines: 2,
-        maxLines: 5,
-        autocorrect: false,
-        enableSuggestions: false,
-        onChanged: (s) => d.text = s,
-        decoration: const InputDecoration(labelText: '问题，最多 1800 个 UTF-8 字节'),
-      );
-      yield TextFormField(
-        key: ValueKey('run-required-$i'),
-        initialValue: d.requiredText,
-        enabled: !busy,
-        autocorrect: false,
-        enableSuggestions: false,
-        onChanged: (s) => d.requiredText = s,
-        decoration: const InputDecoration(labelText: '回答必须包含的文字，可选，最多 120 字节'),
-      );
+      if (linked) {
+        yield SelectableText(d.text);
+        if (d.requiredText.isNotEmpty) yield Text('必须包含 “${d.requiredText}”');
+      } else {
+        yield TextFormField(
+          key: ValueKey('run-prompt-$i'),
+          initialValue: d.text,
+          enabled: !busy,
+          minLines: 2,
+          maxLines: 5,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (s) => d.text = s,
+          decoration: const InputDecoration(labelText: '问题，最多 1800 个 UTF-8 字节'),
+        );
+        yield TextFormField(
+          key: ValueKey('run-required-$i'),
+          initialValue: d.requiredText,
+          enabled: !busy,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (s) => d.requiredText = s,
+          decoration: const InputDecoration(
+            labelText: '回答必须包含的文字，可选，最多 120 字节',
+          ),
+        );
+      }
       yield Wrap(
         spacing: 16,
         children: [
@@ -1086,7 +1134,9 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
           key: ValueKey('run-carry-$i'),
           contentPadding: EdgeInsets.zero,
           value: d.previous,
-          onChanged: busy ? null : (v) => setState(() => d.previous = v!),
+          onChanged: busy || linked
+              ? null
+              : (v) => setState(() => d.previous = v!),
           title: const Text('将上一步回答附到本步问题'),
         );
       }
@@ -1095,12 +1145,12 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     yield Wrap(
       spacing: 8,
       children: [
-        if (drafts.length < 4)
+        if (!linked && drafts.length < 4)
           TextButton(
             onPressed: busy ? null : () => setState(() => drafts.add(_Draft())),
             child: const Text('添加一步'),
           ),
-        if (drafts.length > 1)
+        if (!linked && drafts.length > 1)
           TextButton(
             onPressed: busy ? null : () => setState(() => drafts.removeLast()),
             child: const Text('移除最后一步'),
@@ -1109,7 +1159,14 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
           onPressed: busy ? null : prepare,
           child: const Text('预览计划'),
         ),
-        TextButton(onPressed: busy ? null : back, child: const Text('放弃草稿')),
+        TextButton(
+          onPressed: busy
+              ? null
+              : linked
+              ? () => Navigator.of(context).pop()
+              : back,
+          child: const Text('放弃草稿'),
+        ),
       ],
     );
   }

@@ -474,6 +474,7 @@
         "inspectOwnedTask",
         "cancelOwnedTask",
         "forgetOwnedTask",
+        "draftOwnedGoal",
         "reviewOwnedRun",
         "discardOwnedRun",
         "submitOwnedRun",

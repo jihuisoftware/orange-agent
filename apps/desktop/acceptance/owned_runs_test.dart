@@ -8,6 +8,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/owned_node_panel.dart';
+import 'package:orange_desktop/goal_journal.dart';
+import 'package:orange_desktop/text_goal_panel.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/studio_activity.dart';
 import 'package:orange_desktop/studio_controller.dart';
@@ -21,7 +23,8 @@ void main() {
   final root = env['ORANGE_RUN_ROOT']!;
   final stage = env['ORANGE_RUN_STAGE'];
   final capacity = stage == 'capacity' || stage == 'capacity-resume';
-  final create = stage == 'create' || stage == 'capacity';
+  final transfer = stage == 'transfer';
+  final create = transfer || stage == 'create' || stage == 'capacity';
   final state = File('$root/expect.json');
   late String handle;
   late OwnedDevice device;
@@ -77,6 +80,128 @@ void main() {
   );
   Future<List<OwnedRun>> history() =>
       listOwnedRuns(handle: handle, peer: device.peer);
+  if (transfer) {
+    testWidgets('copy a saved goal to an independent device plan', (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(950, 1500);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final j = GoalJournal(handle);
+      final source = await t.runAsync(() async {
+        final blank = await j.create('Write the word Orange.', 'Orange');
+        final old = await j.edit(blank, 'Return Orange.');
+        final draft = await draftOwnedGoal(
+          handle: handle,
+          id: old.id,
+          revision: old.revision,
+        );
+        final review = await reviewOwnedRun(
+          handle: handle,
+          peer: device.peer,
+          steps: draft,
+          startDelay: 0,
+          windowSeconds: 600,
+          goalId: old.id,
+          goalRevision: old.revision,
+        );
+        final next = await j.edit(
+          old,
+          '1. Write only Orange.\n2. Repeat Orange.',
+        );
+        await expectLater(
+          submitOwnedRun(
+            handle: handle,
+            id: review.id,
+            approvals: review.approvals,
+          ),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'GOAL_CHANGED',
+            ),
+          ),
+        );
+        expect(await history(), isEmpty);
+        return next;
+      });
+      expect(source, isNotNull);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TextGoalPanel(gateway: ChatGateway(handle), journal: j),
+          ),
+        ),
+      );
+      Future<void> tap(Finder f) async {
+        for (var i = 0; i < 150 && f.evaluate().isEmpty; i++) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await t.pump(const Duration(milliseconds: 40));
+        }
+        expect(f, findsOneWidget);
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+        await t.tap(f.hitTestable());
+        await t.pump();
+      }
+
+      await tap(find.text('查看已保存目标'));
+      await tap(find.byKey(ValueKey('saved-${source!.id}')));
+      await tap(find.text('复制为设备计划'));
+      await tap(find.byKey(ValueKey('goal-peer-${device.peer}')));
+      await tap(find.text('预览计划'));
+      await tap(find.byKey(const ValueKey('run-approve-0')));
+      final submit = find.byKey(const ValueKey('run-submit'));
+      expect(t.widget<FilledButton>(submit).onPressed, isNull);
+      expect(await t.runAsync(history), isEmpty);
+      await tap(find.byKey(const ValueKey('run-approve-1')));
+      await tap(submit);
+      for (
+        var i = 0;
+        i < 200 &&
+            (find.textContaining('节点已接收').evaluate().isEmpty ||
+                find.byType(LinearProgressIndicator).evaluate().isNotEmpty);
+        i++
+      ) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await t.pump(const Duration(milliseconds: 30));
+      }
+      expect(find.textContaining('节点已接收'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      await tap(find.byTooltip('关闭计划任务'));
+      await t.pumpAndSettle();
+      expect(find.text('复制为设备计划'), findsOneWidget);
+      await t.runAsync(() async {
+        final row = (await history()).single;
+        for (var i = 0; i < 60; i++) {
+          final status = await syncOwnedRun(
+            handle: handle,
+            peer: device.peer,
+            id: row.id,
+          );
+          if (status.state == 'completed') {
+            expect(status.completed, 2);
+            expect(status.result, contains('Orange'));
+            final original = await j.selected(source.id, source.revision);
+            expect(original.proposal, source.proposal);
+            expect(original.steps, isEmpty);
+            expect(original.outputs, isEmpty);
+            await forgetOwnedRun(handle: handle, peer: device.peer, id: row.id);
+            await revokeOwnedDevice(handle: handle, peer: device.peer);
+            return;
+          }
+          expect(status.state, anyOf('queued', 'running', 'waiting'));
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+        fail('Device did not finish the copied goal');
+      });
+    });
+    return;
+  }
   if (create) {
     test(
       'missing consent, stale and discarded tickets never create an intent',
