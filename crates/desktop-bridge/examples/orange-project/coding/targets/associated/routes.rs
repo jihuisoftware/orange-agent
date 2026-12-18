@@ -105,6 +105,23 @@ fn bind(tree: &UseTree, prefix: &mut Name, scope: &Name, library: &str, aliases:
     );
 }
 
+fn binding(pat: &Pat) -> Option<&syn::Ident> {
+    let Pat::Ident(id) = pat else { return None };
+    (id.by_ref.is_none()
+        && id.mutability.is_none()
+        && id.subpat.is_none()
+        && ordinary(&id.attrs)
+        && !id.ident.to_string().starts_with("r#"))
+    .then_some(&id.ident)
+}
+
+fn unchanged(expr: &Expr, name: &syn::Ident) -> bool {
+    matches!(expr, Expr::Path(path) if path.qself.is_none() && ordinary(&path.attrs)
+        && path.path.is_ident(name))
+}
+
+// Admit only a straight chain of immutable names, each used exactly once.
+// An optional final binding may name the result of the forwarded expression.
 fn forwarding(f: &syn::ItemFn) -> Option<Name> {
     if !ordinary(&f.attrs)
         || f.sig.unsafety.is_some()
@@ -117,16 +134,36 @@ fn forwarding(f: &syn::ItemFn) -> Option<Name> {
     let FnArg::Typed(arg) = f.sig.inputs.first()? else {
         return None;
     };
-    let Pat::Ident(id) = &*arg.pat else {
+    let mut input = binding(&arg.pat)?;
+    let [locals @ .., Stmt::Expr(body, semi)] = f.block.stmts.as_slice() else {
         return None;
     };
-    if id.by_ref.is_some() || id.mutability.is_some() || id.subpat.is_some() {
+    if !ordinary(&arg.attrs)
+        || locals.len() > 4
+        || (semi.is_some() && !matches!(body, Expr::Return(_)))
+    {
         return None;
     }
-    let [Stmt::Expr(body, _)] = f.block.stmts.as_slice() else {
-        return None;
-    };
+    let mut names = vec![input];
     let mut node = body;
+    for (i, stmt) in locals.iter().enumerate() {
+        let Stmt::Local(local) = stmt else {
+            return None;
+        };
+        let name = binding(&local.pat)?;
+        let init = local.init.as_ref()?;
+        if !ordinary(&local.attrs) || init.diverge.is_some() || names.contains(&name) {
+            return None;
+        }
+        if unchanged(&init.expr, input) {
+            input = name;
+            names.push(name);
+        } else if i + 1 == locals.len() && unchanged(body, name) {
+            node = &init.expr;
+        } else {
+            return None;
+        }
+    }
     loop {
         if !ordinary(match node {
             Expr::Return(r) => &r.attrs,
@@ -151,16 +188,13 @@ fn forwarding(f: &syn::ItemFn) -> Option<Name> {
                 &m.receiver
             }
             Expr::Call(call) if call.args.len() == 1 => {
-                let Expr::Path(p) = call.args.first()? else {
-                    return None;
-                };
                 let Expr::Path(callee) = call.func.as_ref() else {
                     return None;
                 };
-                if p.qself.is_some()
-                    || !p.path.is_ident(&id.ident)
+                if !unchanged(call.args.first()?, input)
+                    || !ordinary(&callee.attrs)
                     || callee.qself.is_some()
-                    || callee.path.is_ident(&id.ident)
+                    || names.iter().any(|name| callee.path.is_ident(*name))
                 {
                     return None;
                 }

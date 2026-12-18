@@ -491,11 +491,52 @@ mod beta;
     }
 
     #[test]
+    fn traces_immutable_input_and_result_names_without_crossing_into_another_parser() {
+        let mut files = routed();
+        for (file, before, after) in [
+            (
+                "tests/request.rs",
+                "{ left(s) }",
+                "{ let raw=s; let value=raw; let ok=left(value); ok }",
+            ),
+            (
+                "src/api/mod.rs",
+                "{ read(s) }",
+                "{ let input=s; return read(input); }",
+            ),
+            (
+                "src/api/first.rs",
+                "{ T::decode(s).is_some() }",
+                "{ let v=s; let valid=T::decode(v).is_some(); valid }",
+            ),
+        ] {
+            let source = files.get_mut(file).expect("helper source");
+            assert!(source.contains(before));
+            *source = source.replace(before, after);
+        }
+        assert_eq!(
+            focused(&files, "tests/request.rs::edge"),
+            ["src/alpha.rs::Alpha::decode"]
+        );
+        assert_eq!(
+            focused(&files, "tests/request.rs::other"),
+            ["src/beta.rs::Beta::decode"]
+        );
+    }
+
+    #[test]
     fn no_forwarding_through_rewrites_conditions_cycles_or_external_aliases() {
         for replacement in [
             "fn a(s:&str)->bool { left(s.trim()) }",
             "fn a(s:&str)->bool { left(\"fixed\") }",
             "fn a(s:&str)->bool { let s = s.trim(); left(s) }",
+            "fn a(s:&str)->bool { let s=s; left(s) }",
+            "fn a(s:&str)->bool { let mut v=s; left(v) }",
+            "fn a(s:&str)->bool { let v=s; left(s) }",
+            "fn a(s:&str)->bool { let v=s; let w=v.trim(); left(w) }",
+            "fn a(s:&str)->bool { let v=s; let x=left(v); !x }",
+            "fn a(s:&str)->bool { let v=s; let x=left(v); right(v) }",
+            "fn a(s:&str)->bool { let v=s; if v.is_empty(){false}else{left(v)} }",
             "fn a(s:&str)->bool { a(s) }",
             "fn a(s:&str)->bool { alt(s) } fn alt(s:&str)->bool { a(s) }",
             "#[cfg(test)] fn a(s:&str)->bool { left(s) }",
