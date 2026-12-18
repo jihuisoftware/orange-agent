@@ -17,7 +17,7 @@ import tarfile
 import tempfile
 import tomllib
 
-from environment import ROOT, tool_environment
+from environment import APP, ROOT, tool_environment
 
 VERSION = '0.9.5'
 DIGEST = '0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a'
@@ -153,6 +153,38 @@ def setup(archive, root, checks):
     (root/'tests/padded.rs').write_text(checks)
 
 
+def review(exe, project, bridge, env, tools, goal, after):
+    """Run the real desktop panel and launcher with a fresh private copy."""
+    with tempfile.TemporaryDirectory(prefix='oa-desk-case-',dir='/private/tmp') as tmp:
+        base=Path(tmp)
+        kit=base/'tool'
+        kit.mkdir()
+        (base/'home').mkdir()
+        source=exe.parent
+        subprocess.run(['shasum','-a','256','-c','SHA256SUMS'],cwd=source,
+                       stdout=subprocess.DEVNULL,check=True)
+        for name in ('orange-project','Orange-Project.command','PROGRAMS.sha256'):
+            shutil.copy2(source/name,kit/name)
+        for name in ('archives','bin'):
+            shutil.copytree(source/name,kit/name)
+        shutil.copytree(project,kit/'application',ignore=shutil.ignore_patterns('orange-project.json'))
+        ui,_=tool_environment()
+        ui.pop('ORANGE_EXPORT_REPORT',None)
+        ui.update(OA_DESK_ROOT=str(base),OA_DESK_BRIDGE=str(bridge.resolve(strict=True)),
+                  OA_REPLAN_TASK=goal,OA_REPLAN_LANGUAGE='method-inputs',
+                  ORANGE_CARGO=env['ORANGE_CARGO'],ORANGE_CRATE_DIR=str(kit/'archives'),
+                  ORANGE_CODER_GGUF=env['ORANGE_CODER_GGUF'],ORANGE_LLAMA_SERVER=env['ORANGE_LLAMA_SERVER'])
+        subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
+                        '--reporter','expanded','acceptance/project_desk_test.dart',
+                        '--name','Rust associated methods on the published parser crate'],
+                       cwd=APP,env=ui,timeout=420,check=True)
+        actual=base/'verified'
+        assert actual.is_dir()
+        assert {p.relative_to(actual).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in actual.rglob('*') if p.is_file()}==after
+        assert not (kit/'application/orange-project.json').exists()
+
+
 def run(args, folder):
     project = folder/'inputs'
     setup(args.crate,project,ONE_SIDE if args.directional else CHECKS)
@@ -225,11 +257,14 @@ def run(args, folder):
     assert (result['baseline']['passed'],result['baseline']['failed'])==(17,0)
     undo=call('rollback',applied['receipt'])
     assert undo['phase']=='reverted' and undo['verified']['failed']==2 and snapshot()==before
+    if args.bridge:
+        review(exe,project,args.bridge,env,tools,goal,after)
     print(json.dumps(dict(crate='version_check',version=VERSION,archive=DIGEST,revision=REVISION,
                           binary=hashlib.sha256(exe.read_bytes()).hexdigest(),model=proposal['coding']['model_sha256'],
                           sources=sorted(f for f in before if f.startswith('src/')),tests=14,
                           directional=args.directional,held_out=282 if args.directional else 159,
                           independent_passed=result['baseline']['passed'], static_archive_included=False,
+                          bridge=hashlib.sha256(args.bridge.read_bytes()).hexdigest() if args.bridge else None,
                           steps=trace,modified=sorted(changes),premature_writes=0,wrong_receipt_denied=True,
                           stale_denied=True,replay_denied=True,rollback_exact=True)),flush=True)
 
@@ -239,6 +274,7 @@ if __name__=='__main__':
     os.umask(0o077)
     parser=argparse.ArgumentParser()
     parser.add_argument('--directional',action='store_true')
+    parser.add_argument('--bridge',type=Path,help='Also require identical proposals through the packaged desktop bridge')
     parser.add_argument('--crate',type=Path,required=True)
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--binary',type=Path,default=ROOT/'target/debug/examples/orange-project')

@@ -156,8 +156,27 @@ impl Trim {
     }
 }
 
-pub(super) fn trim_hint(task: &str) -> Option<Trim> {
+// Only the split receiver path has evidence for a whole-input English
+// request. A trim requested after decoding or field extraction is different.
+pub(super) fn split_hint(task: &str) -> Option<Trim> {
     let english = task.to_ascii_lowercase();
+    if any(
+        &english,
+        &[
+            "decoded",
+            "after decoding",
+            "after splitting",
+            "each field",
+            "each part",
+            "解码后",
+            "分割后",
+            "拆分后",
+            "每个字段",
+            "每个部分",
+        ],
+    ) {
+        return None;
+    }
     if ["whitespace", "spaces"]
         .iter()
         .any(|word| mentions(&english, word))
@@ -219,6 +238,10 @@ pub(super) fn trim_hint(task: &str) -> Option<Trim> {
             return requested;
         }
     }
+    trim_hint(task)
+}
+
+pub(super) fn trim_hint(task: &str) -> Option<Trim> {
     if !any(
         task,
         &[
@@ -281,29 +304,41 @@ mod tests {
         );
         assert!(!header.contains("Row::") && !row.contains("Header::"));
         assert_eq!(
-            trim_hint(&header).expect("header direction").method(),
+            split_hint(&header).expect("header direction").method(),
             "trim_end"
         );
         assert_eq!(
-            trim_hint(&row).expect("row direction").method(),
+            split_hint(&row).expect("row direction").method(),
             "trim_start"
         );
-        assert!(trim_hint(&method_task(request, "OtherHeader", "read")).is_none());
+        assert!(split_hint(&method_task(request, "OtherHeader", "read")).is_none());
         let cn = "让甲项的Header::read去除末尾空白；让Row::read去除前导空白。保留字段分隔符。";
         let scoped = method_task(cn, "Row", "read");
         assert!(scoped.contains("保留字段分隔符") && !scoped.contains("Header::"));
         assert_eq!(
-            trim_hint(&scoped).expect("row scope").method(),
+            split_hint(&scoped).expect("row scope").method(),
             "trim_start"
         );
         assert!(
-            trim_hint(&method_task(
+            split_hint(&method_task(
                 "Trim leading spaces in Row::read. Never change input handling.",
                 "Row",
                 "read"
             ))
             .is_none()
         );
+    }
+    #[test]
+    fn field_edits_are_not_whole_input_edits() {
+        for task in [
+            "trim surrounding whitespace from the decoded value",
+            "trim leading spaces after splitting",
+            "去掉拆分后每个字段首尾空格",
+        ] {
+            assert!(split_hint(task).is_none());
+        }
+        assert!(trim_hint("trim surrounding whitespace from the decoded value").is_none());
+        assert!(trim_hint("去除解码后数字的首尾空白").is_some());
     }
     #[test]
     fn han_boundaries_do_not_match_an_identifier_suffix() {

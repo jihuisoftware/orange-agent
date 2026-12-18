@@ -204,9 +204,13 @@ void main() {
     ),
   );
   final replan = env['OA_REPLAN_TASK'];
+  final methods =
+      replan != null && env['OA_REPLAN_LANGUAGE'] == 'method-inputs';
   for (final planned in replan == null ? [false, true] : [false]) {
     testWidgets(
-      replan != null
+      methods
+          ? 'Rust associated methods on the published parser crate'
+          : replan != null
           ? 'Rust project replans three files and rolls back after independent review'
           : planned
           ? 'Goal UI advances from failed suite to verified change'
@@ -307,10 +311,28 @@ void main() {
         }
         await wait(find.text('复测通过 · 等待逐文件核对'));
         expect(snapshot(), before);
-        final files = replan == null
+        final files = methods
+            ? ['src/date.rs', 'src/version.rs']
+            : replan == null
             ? ['lib/label.dart', 'lib/review.dart', 'lib/size.dart']
             : ['query/src/lib.rs', 'src/main.rs', 'utils/elapsed/src/lib.rs'];
-        if (replan != null) {
+        if (methods) {
+          expect(find.text('原始测试通过 12，失败 2。'), findsOneWidget);
+          expect(find.text('复测通过 14，失败 0。'), findsOneWidget);
+          final trace = t
+              .widget<CodingReview>(find.byType(CodingReview))
+              .report;
+          expect(trace.goal, replan);
+          expect(trace.steps.map((s) => s.path), files);
+          expect(trace.steps.map((s) => s.symbol), ['parse', 'parse']);
+          expect(trace.steps.map((s) => s.method), [
+            'model_text',
+            'model_text',
+          ]);
+          expect(trace.steps.map((s) => s.state), ['improved', 'verified']);
+          expect(trace.steps.map((s) => s.passed), [13, 14]);
+          expect(find.textContaining('本机模型 · 带文本处理提示'), findsNWidgets(2));
+        } else if (replan != null) {
           expect(find.text('原始测试通过 17，失败 3。'), findsOneWidget);
           expect(find.text('复测通过 20，失败 0。'), findsOneWidget);
           final trace = t
@@ -462,6 +484,12 @@ void main() {
           return;
         }
         await t.pumpWidget(const SizedBox());
+        if (methods) {
+          debugPrint(
+            'METHOD_REVIEW cases=12,13,14 files=2 cancelled=true applied=true rolledBack=true exported=false',
+          );
+          return;
+        }
         if (replan != null) {
           debugPrint(
             'REPLAN_APPROVAL files=3 prematureWrites=0 cancelled=true applied=true rollback=true',

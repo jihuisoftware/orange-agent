@@ -149,7 +149,7 @@ impl<'a> Visit<'a> for CountOperand<'_> {
 impl Edit {
     pub fn split_input(target: &Target, goal: &str) -> Option<Self> {
         let task = target.task(goal);
-        let direction = super::intent::trim_hint(&task)?;
+        let direction = super::intent::split_hint(&task)?;
         let hint = direction.hint();
         let method = direction.method();
         let f = syn::parse_str::<syn::ItemFn>(&target.definition).ok()?;
