@@ -328,8 +328,8 @@ async fn desktop_checkout_flutter_local_merchant() {
 }
 
 #[cfg(feature = "personal-checkout-ui-tests")]
-#[path = "support/payment_webhook.rs"]
-mod payment_webhook;
-#[cfg(feature = "personal-checkout-ui-tests")]
 #[path = "personal_checkout/funds_interactions.rs"]
 mod funds_interactions;
+#[cfg(feature = "personal-checkout-ui-tests")]
+#[path = "support/payment_webhook.rs"]
+mod payment_webhook;
