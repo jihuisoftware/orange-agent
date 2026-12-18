@@ -6,6 +6,7 @@ import 'agent_controller.dart';
 import 'chat_panel.dart';
 import 'studio_panel.dart';
 import 'text_goal_panel.dart';
+import 'text_goal_session.dart';
 import 'mission_driver.dart';
 import 'goal_journal.dart';
 import 'workspace_checks_panel.dart';
@@ -66,6 +67,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   final diagnostics = PersonalDiagnostics();
 
   late final MissionDriver missions;
+  late final TextGoalSession goalSession;
   bool _wasReady = false;
   void recordModelState() {
     diagnostics.observe(models?.view);
@@ -87,6 +89,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
   @override
   void initState() {
     super.initState();
+    goalSession = TextGoalSession(widget.host.handle);
     missions = MissionDriver(widget.host.handle)..start();
     if (widget.manageService) {
       models = ModelController(
@@ -117,6 +120,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
 
   @override
   void dispose() {
+    goalSession.dispose();
     missions.dispose();
     models?.removeListener(recordModelState);
     models?.dispose();
@@ -249,6 +253,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
 
   Widget _studio() {
     Widget home() => StudioPanel(
+      goalSession: goalSession,
       agent: controller,
       key: ValueKey(widget.host.handle),
       gateway: ChatGateway(widget.host.handle),
@@ -337,6 +342,7 @@ class _LocalAgentShellState extends State<LocalAgentShell> {
         child: SectionTarget(
           PersonalSection.goal,
           child: TextGoalPanel(
+            session: goalSession,
             missions: missions,
             toWorkspaceDraft: (text) {
               if (taskPanel.currentState?.stageReviewedText(text) != true) {

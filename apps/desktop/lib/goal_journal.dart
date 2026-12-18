@@ -7,6 +7,8 @@ class GoalJournal {
   Future<List<api.GoalSummary>> list() => api.listTextGoals(handle: handle);
   Future<api.GoalCheckpoint> load(String id) =>
       api.loadTextGoal(handle: handle, id: id);
+  Future<api.GoalCheckpoint> selected(String id, String revision) =>
+      api.loadTextGoalRevision(handle: handle, id: id, revision: revision);
   Future<api.GoalCheckpoint> create(String objective, String criterion) =>
       api.createTextGoal(
         handle: handle,

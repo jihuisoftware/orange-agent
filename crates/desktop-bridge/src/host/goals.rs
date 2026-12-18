@@ -171,6 +171,23 @@ pub(crate) async fn create(handle: String, objective: String, criterion: String)
 pub(crate) async fn load(handle: String, id: String) -> Result<Goal> {
     local(handle, move |conn| read(conn, &id)).await
 }
+/// Resolve a workbench selection only at the revision the user saw. Never
+/// return a replacement record when a previous summary has gone stale.
+pub(crate) async fn load_revision(handle: String, id: String, revision: String) -> Result<Goal> {
+    local(handle, move |conn| {
+        let body: String = conn
+            .query_row(
+                "SELECT body FROM local_text_goals_v1 WHERE id=?1 AND revision=?2",
+                params![id, revision],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(storage)?
+            .ok_or_else(conflict)?;
+        decode(&id, &revision, &body)
+    })
+    .await
+}
 pub(crate) async fn list(handle: String) -> Result<Vec<GoalSummary>> {
     local(handle,|conn|{
         let mut stmt=conn.prepare("SELECT id,revision,updated,body FROM local_text_goals_v1 ORDER BY updated DESC,rowid DESC").map_err(storage)?;

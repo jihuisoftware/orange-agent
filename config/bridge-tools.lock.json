@@ -591,6 +591,7 @@
         "createTextGoal",
         "listTextGoals",
         "loadTextGoal",
+        "loadTextGoalRevision",
         "editTextGoal",
         "runTextGoalStep",
         "acceptTextGoal",

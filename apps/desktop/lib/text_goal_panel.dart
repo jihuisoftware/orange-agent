@@ -1,4 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import 'personal_navigation.dart';
+import 'text_goal_session.dart';
 
 import 'chat_gateway.dart';
 import 'text_goal.dart';
@@ -7,30 +12,93 @@ import 'mission_driver.dart';
 import 'mission_panel.dart';
 import 'src/rust/api/goals.dart' show GoalSummary;
 
-class TextGoalPanel extends StatefulWidget {
+class TextGoalPanel extends StatelessWidget {
   const TextGoalPanel({
     super.key,
     required this.gateway,
     this.journal,
+    this.session,
     this.missions,
     this.toWorkspaceDraft,
   });
   final GoalJournal? journal;
+  final TextGoalSession? session;
   final bool Function(String)? toWorkspaceDraft;
   final ChatGateway gateway;
   final MissionDriver? missions;
   @override
-  State<TextGoalPanel> createState() => _TextGoalPanelState();
+  Widget build(BuildContext context) => _GoalView(
+    key: ValueKey((gateway.handle, journal?.handle, session)),
+    panel: this,
+  );
 }
 
-class _TextGoalPanelState extends State<TextGoalPanel>
-    with WidgetsBindingObserver {
+class _GoalView extends StatefulWidget {
+  const _GoalView({super.key, required this.panel});
+  final TextGoalPanel panel;
+  @override
+  State<_GoalView> createState() => _TextGoalPanelState();
+}
+
+class _TextGoalPanelState extends State<_GoalView> with WidgetsBindingObserver {
   final task = TextEditingController(),
       check = TextEditingController(),
       plan = TextEditingController();
-  late final TextGoal goal = TextGoal(widget.gateway, journal: widget.journal);
-  late bool save = widget.journal != null;
+  late final TextGoal goal = TextGoal(
+    widget.panel.gateway,
+    journal: widget.panel.journal,
+  );
+  late bool save = widget.panel.journal != null;
   int epoch = 0;
+  bool opened = false, fromStudio = false, edited = false;
+  TextGoalSession? get session {
+    final s = widget.panel.session;
+    final handle = widget.panel.gateway.handle;
+    if (widget.panel.journal?.handle != handle || s?.matches(handle) != true) {
+      return null;
+    }
+    return s;
+  }
+
+  void rememberDraft() {
+    if (save) session?.remember(task.text, check.text);
+  }
+
+  void rememberPlan(String text) {
+    final id = goal.savedId, revision = goal.savedRevision;
+    if (id != null && revision != null) {
+      session?.edit((id: id, revision: revision), text, goal.proposal);
+      final dirty = text != goal.proposal;
+      if (edited != dirty) setState(() => edited = dirty);
+    }
+  }
+
+  Future<void> storePlan() async {
+    final ticket = epoch;
+    final id = goal.savedId;
+    await goal.savePlan(plan.text);
+    if (!mounted || ticket != epoch || id == null) return;
+    if (goal.savedId != id || plan.text == goal.proposal) {
+      session?.forget(id);
+      setState(() => edited = false);
+    }
+  }
+
+  void backToDraft() {
+    if (!opened) {
+      clear();
+      return;
+    }
+    setState(() {
+      hideList();
+      opened = false;
+      edited = false;
+      fromStudio = false;
+      plan.clear();
+      goal.reset();
+    });
+  }
+
   bool listing = false;
   bool collaborating = false;
   List<String> seed = const [];
@@ -67,8 +135,11 @@ class _TextGoalPanelState extends State<TextGoalPanel>
       records = null;
     });
     try {
-      final rows = await widget.journal!.list();
-      if (mounted && ticket == epoch) setState(() => records = rows);
+      final rows = await widget.panel.journal!.list();
+      if (mounted && ticket == epoch) {
+        session?.reconcile(widget.panel.gateway.handle, rows);
+        setState(() => records = rows);
+      }
     } catch (_) {
       if (mounted && ticket == epoch) {
         setState(() => listError = '无法读取本机记录，请检查本机存储。');
@@ -78,17 +149,29 @@ class _TextGoalPanelState extends State<TextGoalPanel>
     }
   }
 
-  Future<void> openGoal(GoalSummary item) async {
+  Future<void> openGoal(GoalLink link, {bool studio = false}) async {
+    if (goal.busy || goal.syncing || goal.phase != GoalPhase.draft) return;
     final ticket = ++epoch;
     setState(() {
       records = null;
       listError = null;
+      fromStudio = studio;
+      edited = false;
     });
-    await goal.reopen(item.id);
-    if (!mounted || ticket != epoch || goal.savedId == null) return;
-    task.clear();
-    check.clear();
-    plan.text = goal.proposal;
+    await goal.reopen(link.id, revision: link.revision);
+    if (!mounted || ticket != epoch) return;
+    if (goal.savedId != link.id || goal.savedRevision != link.revision) {
+      session?.forget(link.id);
+      return;
+    }
+    final savedEdit = goal.phase == GoalPhase.review
+        ? session?.edited(link)
+        : null;
+    setState(() {
+      opened = true;
+      edited = savedEdit != null;
+      plan.text = savedEdit ?? goal.proposal;
+    });
   }
 
   Future<void> remove(GoalSummary item) async {
@@ -116,8 +199,9 @@ class _TextGoalPanelState extends State<TextGoalPanel>
       records = null;
     });
     try {
-      await widget.journal!.delete(item);
+      await widget.panel.journal!.delete(item);
       if (!mounted || ticket != epoch) return;
+      session?.forget(item.id);
       listing = false;
       await showList();
     } catch (_) {
@@ -167,7 +251,7 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                     ? "待验收"
                     : "已暂停"} · ${row.completed}/${row.total} 步',
               ),
-              onTap: () => openGoal(row),
+              onTap: () => openGoal((id: row.id, revision: row.revision)),
               trailing: IconButton(
                 onPressed: () => remove(row),
                 tooltip: '删除本机目标',
@@ -181,11 +265,19 @@ class _TextGoalPanelState extends State<TextGoalPanel>
   }
 
   Future<void> begin({required bool manual}) async {
+    opened = false;
+    edited = false;
+    fromStudio = false;
     final description = task.text;
     final criterion = check.text;
     setState(hideList);
     final ticket = epoch;
     await goal.plan(description, criterion, manual: manual, save: save);
+    if (mounted && epoch == ticket && goal.savedId != null) {
+      session?.remember('', '');
+      task.clear();
+      check.clear();
+    }
     if (mounted && epoch == ticket && goal.phase == GoalPhase.review) {
       plan.text = goal.proposal;
     }
@@ -195,6 +287,13 @@ class _TextGoalPanelState extends State<TextGoalPanel>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final previous = session?.draft;
+    if (previous != null) {
+      task.text = previous.$1;
+      check.text = previous.$2;
+    }
+    final target = session?.take(widget.panel.gateway.handle);
+    if (target != null) unawaited(openGoal(target, studio: true));
   }
 
   @override
@@ -210,6 +309,9 @@ class _TextGoalPanelState extends State<TextGoalPanel>
   void clear() {
     hideList();
     collaborating = false;
+    opened = false;
+    fromStudio = false;
+    edited = false;
     seed = const [];
     task.clear();
     check.clear();
@@ -219,21 +321,21 @@ class _TextGoalPanelState extends State<TextGoalPanel>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) clear();
+    if (state != AppLifecycleState.resumed) setState(clear);
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: goal,
     builder: (context, _) {
-      if (collaborating && widget.missions != null) {
+      if (collaborating && widget.panel.missions != null) {
         return MissionPanel(
-          driver: widget.missions!,
+          driver: widget.panel.missions!,
           close: () => setState(() => collaborating = false),
           objective: seed.isEmpty ? task.text : goal.objective,
           requiredText: seed.isEmpty ? check.text : goal.requiredText,
           instructions: seed,
-          toWorkspaceDraft: widget.toWorkspaceDraft,
+          toWorkspaceDraft: widget.panel.toWorkspaceDraft,
         );
       }
       final phase = goal.phase;
@@ -244,7 +346,25 @@ class _TextGoalPanelState extends State<TextGoalPanel>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('本机文本目标', style: Theme.of(context).textTheme.titleLarge),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('本机文本目标', style: Theme.of(context).textTheme.titleLarge),
+                  if (fromStudio)
+                    TextButton.icon(
+                      key: const ValueKey('goal-back-studio'),
+                      onPressed: goal.syncing || goal.busy
+                          ? null
+                          : () => PersonalNavigation.jumpTo(
+                              context,
+                              PersonalSection.studio,
+                            ),
+                      icon: const Icon(Icons.arrow_back),
+                      label: const Text('返回工作台'),
+                    ),
+                ],
+              ),
               const SizedBox(height: 6),
               const Text('使用本机通用模型逐步写作，不访问工作区或网络。离开本页或切到后台会停止等待，保留已保存的进度。'),
               const SizedBox(height: 16),
@@ -252,7 +372,7 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                 const LinearProgressIndicator(),
                 const Text('正在核对本机进度…'),
               ] else if (phase == GoalPhase.draft) ...[
-                if (widget.missions case final driver?)
+                if (widget.panel.missions case final driver?)
                   ListenableBuilder(
                     listenable: driver,
                     builder: (context, _) {
@@ -274,22 +394,31 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                       );
                     },
                   ),
-                if (widget.journal != null) history(),
+                if (widget.panel.journal != null) history(),
                 if (!listing && records == null) ...[
-                  if (widget.journal != null)
+                  if (widget.panel.journal != null)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('保存到本机'),
                       subtitle: Text(
                         save
-                            ? '开始后保存目标、计划和每步回答，最多 32 个目标。编辑中的草稿需手动保存。'
+                            ? '开始后保存目标、计划和每步回答，最多 32 个目标。未保存的编辑只在本窗口暂存，切到后台会清除。'
                             : '仅当前页面使用，离开后清除。',
                       ),
                       value: save,
-                      onChanged: (v) => setState(() => save = v),
+                      onChanged: (v) => setState(() {
+                        save = v;
+                        if (save) {
+                          rememberDraft();
+                        } else {
+                          session?.remember('', '');
+                        }
+                      }),
                     ),
 
                   TextField(
+                    key: const ValueKey('goal-objective'),
+                    onChanged: (_) => rememberDraft(),
                     controller: task,
                     minLines: 2,
                     maxLines: 6,
@@ -301,6 +430,8 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                   ),
                   const SizedBox(height: 12),
                   TextField(
+                    key: const ValueKey('goal-criterion'),
+                    onChanged: (_) => rememberDraft(),
                     controller: check,
                     decoration: const InputDecoration(
                       labelText: '最终文本必须包含的关键词（可选）',
@@ -323,7 +454,13 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                   ),
                 ],
               ] else ...[
-                if (goal.savedId != null) const Text('已保存到本机'),
+                if (goal.savedId != null) ...[
+                  const Text('已保存到本机'),
+                  Text(
+                    '目标编号 ${goal.savedId}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
                 SelectableText(goal.objective),
                 if (goal.requiredText.isNotEmpty)
                   Text('必须包含「${goal.requiredText}」'),
@@ -337,6 +474,8 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                 ),
               if (!goal.syncing && phase == GoalPhase.review) ...[
                 TextField(
+                  key: const ValueKey('goal-proposal'),
+                  onChanged: rememberPlan,
                   controller: plan,
                   minLines: 4,
                   maxLines: 10,
@@ -346,15 +485,21 @@ class _TextGoalPanelState extends State<TextGoalPanel>
                   ),
                 ),
                 const SizedBox(height: 12),
-                if (widget.missions != null)
+                if (widget.panel.missions != null)
                   OutlinedButton.icon(
                     icon: const Icon(Icons.account_tree_outlined),
                     onPressed: () => collaboration(fromPlan: true),
                     label: const Text('从此计划创建协作目标'),
                   ),
+                if (edited && goal.savedId != null)
+                  Text(
+                    session == null
+                        ? '计划有未保存的修改。'
+                        : '计划有未保存的修改。只在本窗口暂存，切到后台或关闭后清除。',
+                  ),
                 if (goal.savedId != null)
                   OutlinedButton(
-                    onPressed: () => goal.savePlan(plan.text),
+                    onPressed: storePlan,
                     child: const Text('保存计划草稿'),
                   ),
                 FilledButton(
@@ -408,11 +553,11 @@ class _TextGoalPanelState extends State<TextGoalPanel>
               ],
               if (phase == GoalPhase.accepted) ...[
                 const Text('已确认完成'),
-                if (widget.toWorkspaceDraft != null) ...[
+                if (widget.panel.toWorkspaceDraft != null) ...[
                   const Text('只将最终文本复制到空白任务草稿。不会启动任务、读取文件或继承工作区权限。'),
                   OutlinedButton.icon(
                     onPressed: () {
-                      if (!widget.toWorkspaceDraft!(outputs.last)) {
+                      if (!widget.panel.toWorkspaceDraft!(outputs.last)) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text('任务页已有草稿或正在执行，请先处理原任务。'),
@@ -427,7 +572,7 @@ class _TextGoalPanelState extends State<TextGoalPanel>
               ],
               if (!goal.busy && !goal.syncing && phase != GoalPhase.draft)
                 TextButton(
-                  onPressed: clear,
+                  onPressed: backToDraft,
                   child: Text(goal.savedId != null ? '返回新建页' : '清空并新建目标'),
                 ),
             ],

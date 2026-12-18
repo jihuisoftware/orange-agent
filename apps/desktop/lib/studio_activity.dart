@@ -9,6 +9,7 @@ import 'run_phase.dart';
 import 'src/rust/api/goals.dart';
 import 'src/rust/api/host.dart';
 import 'studio_controller.dart';
+import 'text_goal_session.dart';
 
 /// Read-only. A pending action can only be approved on the original task page.
 class StudioActivity extends StatefulWidget {
@@ -19,8 +20,10 @@ class StudioActivity extends StatefulWidget {
     required this.ready,
     this.coder = false,
     required this.close,
+    this.goalSession,
   });
   final StudioController studio;
+  final TextGoalSession? goalSession;
   final AgentController? agent;
   final bool ready;
   final bool coder;
@@ -30,7 +33,6 @@ class StudioActivity extends StatefulWidget {
 }
 
 class _StudioActivityState extends State<StudioActivity> {
-  Future<List<GoalSummary>>? summaries;
   StudioController get c => widget.studio;
   void go(PersonalSection section) {
     widget.close();
@@ -114,70 +116,181 @@ class _StudioActivityState extends State<StudioActivity> {
           const Divider(height: 28),
           DevicePlanCenter(key: ValueKey(c.handle), handle: c.handle),
           const Divider(height: 28),
-          Text('个人文本目标', style: theme.textTheme.labelLarge),
-          const SizedBox(height: 4),
-          if (summaries == null)
-            TextButton(
-              onPressed: c.busy
-                  ? null
-                  : () {
-                      final reading = listTextGoals(handle: c.handle);
-                      setState(() {
-                        summaries = reading;
-                      });
-                    },
-              child: const Text('查看本机目标进度'),
-            )
-          else
-            FutureBuilder<List<GoalSummary>>(
-              future: summaries,
-              builder: (context, state) {
-                if (state.hasError) return const Text('无法读取目标进度');
-                if (!state.hasData) return const LinearProgressIndicator();
-                final rows = state.requireData
-                    .where((g) => !g.accepted)
-                    .take(5)
-                    .toList();
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (rows.isEmpty) const Text('暂无待处理目标'),
-                    for (final row in rows) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        row.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+          _TextGoals(
+            key: ValueKey(c.handle),
+            studio: c,
+            session: widget.goalSession,
+            open: () => go(PersonalSection.goal),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TextGoals extends StatefulWidget {
+  const _TextGoals({
+    super.key,
+    required this.studio,
+    required this.session,
+    required this.open,
+  });
+  final StudioController studio;
+  final TextGoalSession? session;
+  final VoidCallback open;
+  @override
+  State<_TextGoals> createState() => _TextGoalsState();
+}
+
+class _TextGoalsState extends State<_TextGoals> {
+  List<GoalSummary>? records;
+  int ticket = 0;
+  bool listing = false, failed = false, finished = false, expanded = false;
+
+  Future<void> refresh() async {
+    final current = ++ticket;
+    final studio = widget.studio;
+    final generation = studio.generation;
+    setState(() {
+      listing = true;
+      failed = false;
+      records = null;
+    });
+    try {
+      final rows = await listTextGoals(handle: studio.handle);
+      if (!mounted || ticket != current) return;
+      if (!identical(studio, widget.studio) || !studio.live(generation)) return;
+      widget.session?.reconcile(studio.handle, rows);
+      setState(() => records = rows);
+    } catch (_) {
+      if (mounted && ticket == current) setState(() => failed = true);
+    } finally {
+      if (mounted && ticket == current) setState(() => listing = false);
+    }
+  }
+
+  void jump(GoalSummary row) {
+    final studio = widget.studio;
+    if (studio.hidden || !studio.live(studio.generation)) return;
+    if (widget.session?.select(studio.handle, row) == true) {
+      widget.open();
+    }
+  }
+
+  String status(GoalSummary row) {
+    if (row.uncertain) return '结果待核对';
+    if (row.accepted) return '已验收';
+    if (row.total == 0) return '计划草稿';
+    if (row.completed == row.total) return '待验收';
+    return '已完成 ${row.completed}/${row.total} 步';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final list = records;
+    final visible =
+        list?.where((row) => row.accepted == finished).toList() ??
+        const <GoalSummary>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('个人文本目标', style: theme.textTheme.labelLarge)),
+            if (list != null)
+              IconButton(
+                tooltip: '刷新本机目标',
+                icon: const Icon(Icons.refresh, size: 19),
+                onPressed: refresh,
+              ),
+          ],
+        ),
+        if (listing)
+          const LinearProgressIndicator()
+        else if (list == null) ...[
+          if (failed) const Text('无法读取目标进度'),
+          TextButton(
+            onPressed: widget.studio.busy ? null : refresh,
+            child: const Text('查看本机目标进度'),
+          ),
+        ] else ...[
+          if (list.any((r) => r.accepted))
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final entry in const [(false, '待处理'), (true, '已验收')])
+                  ChoiceChip(
+                    label: Text(entry.$2),
+                    selected: finished == entry.$1,
+                    onSelected: (_) => setState(() {
+                      finished = entry.$1;
+                      expanded = false;
+                    }),
+                  ),
+              ],
+            ),
+          if (visible.isEmpty) Text(finished ? '暂无已验收目标' : '暂无待处理目标'),
+          for (final row in visible.take(expanded ? visible.length : 5))
+            Card(
+              color: theme.colorScheme.surface,
+              elevation: 0,
+              margin: const EdgeInsets.symmetric(vertical: 4),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: ValueKey('activity-goal-${row.id}'),
+                onTap: widget.session == null ? null : () => jump(row),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              row.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (widget.session != null)
+                            const Icon(Icons.chevron_right, size: 17),
+                        ],
                       ),
                       if (row.total > 0)
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          padding: const EdgeInsets.only(top: 6),
                           child: LinearProgressIndicator(
                             value: row.completed / row.total,
                           ),
                         ),
+                      const SizedBox(height: 6),
+                      Text(status(row), style: theme.textTheme.bodySmall),
+                      if (widget.session?.hasEdit(row) == true)
+                        Text(
+                          '有未保存的修改',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
                       Text(
-                        row.uncertain
-                            ? '结果待核对'
-                            : row.total == 0
-                            ? '计划草稿'
-                            : row.total == row.completed
-                            ? '待验收'
-                            : '已完成 ${row.completed}/${row.total} 步',
+                        '#${row.id.split("-").first}',
                         style: theme.textTheme.bodySmall,
                       ),
                     ],
-                    const SizedBox(height: 12),
-                    TextButton(
-                      onPressed: () => go(PersonalSection.goal),
-                      child: const Text('打开文本目标'),
-                    ),
-                  ],
-                );
-              },
+                  ),
+                ),
+              ),
             ),
+          if (visible.length > 5)
+            TextButton(
+              onPressed: () => setState(() => expanded = !expanded),
+              child: Text(expanded ? '收起列表' : '查看其余 ${visible.length - 5} 项'),
+            ),
+          TextButton(onPressed: widget.open, child: const Text('打开文本目标')),
         ],
-      ),
+      ],
     );
   }
 }

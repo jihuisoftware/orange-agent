@@ -15,6 +15,7 @@ class TextGoal extends ChangeNotifier {
   final GoalJournal? journal;
   GoalCheckpoint? _record;
   String? get savedId => _record?.id;
+  String? get savedRevision => _record?.revision;
   bool get uncertain => _record?.pending != null;
   bool syncing = false;
   Future<GoalCheckpoint>? _writing;
@@ -49,17 +50,31 @@ class TextGoal extends ChangeNotifier {
     _ => '未取得完整结果。请核对本机模型和已保存进度。',
   };
 
-  Future<void> reopen(String id) async {
+  Future<void> reopen(String id, {String? revision}) async {
     if (journal == null || busy || syncing || phase != GoalPhase.draft) return;
-    await _reload(id, ++_generation);
+    await _reload(id, ++_generation, revision: revision);
   }
 
-  Future<void> _reload(String id, int ticket, [String? note]) async {
+  Future<void> _reload(
+    String id,
+    int ticket, {
+    String? note,
+    String? revision,
+  }) async {
     if (!_current(ticket)) return;
     syncing = true;
     notifyListeners();
     try {
-      final record = await journal!.load(id);
+      final record = revision == null
+          ? await journal!.load(id)
+          : await journal!.selected(id, revision);
+      if (record.id != id ||
+          (revision != null && record.revision != revision)) {
+        throw const BridgeError(
+          code: 'GOAL_CHANGED',
+          correlationId: 'goal-selection',
+        );
+      }
       if (!_current(ticket)) return;
       _apply(record);
       syncing = false;
@@ -76,7 +91,12 @@ class TextGoal extends ChangeNotifier {
     _request = null;
     final id = savedId;
     if (id != null) {
-      await _reload(id, n, _error(error));
+      if (error is BridgeError && error.code == 'GOAL_CHANGED') {
+        reset();
+        _update(GoalPhase.draft, _error(error));
+        return;
+      }
+      await _reload(id, n, note: _error(error));
     } else {
       syncing = false;
       _update(GoalPhase.draft, _error(error));
@@ -183,7 +203,7 @@ class TextGoal extends ChangeNotifier {
         /* Read the authoritative checkpoint below. */
       }
     }
-    await _reload(id, n, '已停止等待，已核对本机进度。');
+    await _reload(id, n, note: '已停止等待，已核对本机进度。');
   }
 
   final ChatGateway gateway;

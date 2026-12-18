@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'chat_gateway.dart';
 import 'agent_controller.dart';
 import 'studio_activity.dart';
+import 'text_goal_session.dart';
 import 'personal_navigation.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
@@ -27,9 +28,11 @@ class StudioPanel extends StatefulWidget {
     this.onTask,
     this.onProjectDesk,
     this.agent,
+    this.goalSession,
   });
   final ChatGateway gateway;
   final AgentController? agent;
+  final TextGoalSession? goalSession;
   final List<WorkspaceView> workspaces;
   final bool modelReady;
   final String? modelInstance;
@@ -526,7 +529,8 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
               size.maxWidth >= 930 &&
               MediaQuery.textScalerOf(context).scale(14) <= 19;
           Widget details() => StudioActivity(
-            key: ValueKey(c.projectId),
+            key: ValueKey((c.handle, c.projectId)),
+            goalSession: widget.goalSession,
             studio: c,
             agent: widget.agent,
             ready: connection != null,

@@ -39,6 +39,13 @@ pub async fn create_text_goal(
 pub async fn list_text_goals(handle: String) -> Result<Vec<GoalSummary>, BridgeError> {
     goals::list(handle).await
 }
+pub async fn load_text_goal_revision(
+    handle: String,
+    id: String,
+    revision: String,
+) -> Result<GoalCheckpoint, BridgeError> {
+    goals::load_revision(handle, id, revision).await
+}
 pub async fn load_text_goal(handle: String, id: String) -> Result<GoalCheckpoint, BridgeError> {
     goals::load(handle, id).await
 }

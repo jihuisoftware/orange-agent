@@ -1,0 +1,94 @@
+import 'package:flutter/widgets.dart';
+
+import 'src/rust/api/goals.dart' show GoalSummary;
+
+typedef GoalLink = ({String id, String revision});
+
+/// One foreground host only. No journal writes, model results or approvals.
+/// The goal panel is disposed on navigation, so text edits live here instead.
+class TextGoalSession with WidgetsBindingObserver {
+  TextGoalSession(this.handle) {
+    WidgetsBinding.instance.addObserver(this);
+  }
+  final String handle;
+  bool _closed = false, _hidden = false;
+  GoalLink? _next;
+  (String, String)? _newDraft;
+  final _edits = <String, ({String revision, String text})>{};
+
+  bool matches(String owner) => !_closed && !_hidden && handle == owner;
+  bool select(String owner, GoalSummary summary) {
+    if (!matches(owner)) return false;
+    final target = (id: summary.id, revision: summary.revision);
+    _next = target;
+    // Expire an unconsumed navigation request if the target was not mounted.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_next == target) _next = null;
+    });
+    return true;
+  }
+
+  GoalLink? take(String owner) {
+    if (!matches(owner)) return null;
+    final target = _next;
+    _next = null;
+    return target;
+  }
+
+  (String, String)? get draft => matches(handle) ? _newDraft : null;
+  void remember(String task, String criterion) {
+    if (!matches(handle)) return;
+    _newDraft = task.isEmpty && criterion.isEmpty ? null : (task, criterion);
+  }
+
+  void edit(GoalLink link, String text, String saved) {
+    if (!matches(handle)) return;
+    if (text == saved) {
+      forget(link.id);
+      return;
+    }
+    _edits[link.id] = (revision: link.revision, text: text);
+  }
+
+  bool hasEdit(GoalSummary item) =>
+      matches(handle) && _edits[item.id]?.revision == item.revision;
+
+  String? edited(GoalLink link) {
+    if (!matches(handle)) return null;
+    final edit = _edits[link.id];
+    if (edit?.revision != link.revision) {
+      forget(link.id);
+      return null;
+    }
+    return edit?.text;
+  }
+
+  void forget(String id) {
+    _edits.remove(id);
+    if (_next?.id == id) _next = null;
+  }
+
+  void reconcile(String owner, List<GoalSummary> current) {
+    if (!matches(owner)) return;
+    final revisions = {for (final row in current) row.id: row.revision};
+    _edits.removeWhere((id, e) => revisions[id] != e.revision);
+  }
+
+  void _clear() {
+    _next = null;
+    _newDraft = null;
+    _edits.clear();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _hidden = state != AppLifecycleState.resumed;
+    if (_hidden) _clear();
+  }
+
+  void dispose() {
+    _closed = true;
+    _clear();
+    WidgetsBinding.instance.removeObserver(this);
+  }
+}

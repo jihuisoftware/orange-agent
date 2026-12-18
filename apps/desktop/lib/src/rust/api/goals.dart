@@ -23,6 +23,16 @@ Future<GoalCheckpoint> createTextGoal({
 Future<List<GoalSummary>> listTextGoals({required String handle}) =>
     RustLib.instance.api.crateApiGoalsListTextGoals(handle: handle);
 
+Future<GoalCheckpoint> loadTextGoalRevision({
+  required String handle,
+  required String id,
+  required String revision,
+}) => RustLib.instance.api.crateApiGoalsLoadTextGoalRevision(
+  handle: handle,
+  id: id,
+  revision: revision,
+);
+
 Future<GoalCheckpoint> loadTextGoal({
   required String handle,
   required String id,
