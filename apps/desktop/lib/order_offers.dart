@@ -2,13 +2,63 @@ import 'package:flutter/material.dart';
 
 import 'src/rust/api/personal_order.dart';
 
-/// Both token directions round up independently. This is only a comparison
-/// scenario; the service meter produces the quote after explicit upload.
-BigInt estimateOrder(OrderOffer offer, int input, int output) {
-  BigInt amount(String price, int units) =>
-      (BigInt.parse(price) * BigInt.from(units) + BigInt.from(999)) ~/
-      BigInt.from(1000);
-  return amount(offer.inputPrice, input) + amount(offer.outputPrice, output);
+// Orange's token meter rounds input and output up separately. No floats.
+final _thousand = BigInt.from(1000);
+BigInt _amount(String price, BigInt units) =>
+    (BigInt.parse(price) * units + _thousand - BigInt.one) ~/ _thousand;
+
+BigInt estimateOrder(OrderOffer offer, int input, int output) =>
+    _amount(offer.inputPrice, BigInt.from(input)) +
+    _amount(offer.outputPrice, BigInt.from(output));
+
+/// Largest whole input that fits the selected reference budget and context.
+/// This does not tokenize the prompt, reserve capacity or authorize an upload.
+({int tokens, String limit}) inputAllowance(
+  OrderOffer offer, {
+  required int output,
+  required int contextTokens,
+  required BigInt ceiling,
+  required BigInt remaining,
+}) {
+  final room = contextTokens - output;
+  if (room <= 0) return (tokens: 0, limit: '模型上下文');
+  final budget = remaining < ceiling;
+  final available =
+      (budget ? remaining : ceiling) -
+      _amount(offer.outputPrice, BigInt.from(output));
+  final limit = budget ? '预算余额' : '费用上限';
+  if (available.isNegative) return (tokens: 0, limit: limit);
+  final price = BigInt.parse(offer.inputPrice);
+  if (price != BigInt.zero) {
+    final affordable = available * _thousand ~/ price;
+    if (affordable < BigInt.from(room)) {
+      return (tokens: affordable.toInt(), limit: limit);
+    }
+  }
+  return (tokens: room, limit: '模型上下文');
+}
+
+/// Only render a breakdown of a reconciled quote. The service and native
+/// host still validate the meter, budget and authorization before submission.
+({BigInt input, BigInt output, BigInt after})? quoteBreakdown(OrderQuote q) {
+  for (final raw in [
+    q.inputUnits,
+    q.outputLimit,
+    q.inputPrice,
+    q.outputPrice,
+    q.maximum,
+    q.remaining,
+  ]) {
+    if (raw.length > 20 || !RegExp(r'^(0|[1-9][0-9]*)$').hasMatch(raw)) {
+      return null;
+    }
+  }
+  final input = _amount(q.inputPrice, BigInt.parse(q.inputUnits));
+  final output = _amount(q.outputPrice, BigInt.parse(q.outputLimit));
+  final maximum = BigInt.parse(q.maximum);
+  final after = BigInt.parse(q.remaining) - maximum;
+  if (input + output != maximum || after.isNegative) return null;
+  return (input: input, output: output, after: after);
 }
 
 class OrderOffers extends StatefulWidget {
@@ -18,11 +68,15 @@ class OrderOffers extends StatefulWidget {
     required this.selected,
     required this.onChoose,
     required this.draft,
+    required this.remaining,
+    required this.contextTokens,
   });
   final List<OrderOffer> rows;
   final OrderOffer? selected;
   final ValueChanged<OrderOffer>? onChoose;
   final OrderDraft draft;
+  final BigInt remaining;
+  final int contextTokens;
   @override
   State<OrderOffers> createState() => _Offers();
 }
@@ -34,6 +88,26 @@ class _Offers extends State<OrderOffers> {
     final colors = Theme.of(context).colorScheme;
     BigInt cost(OrderOffer o) =>
         estimateOrder(o, sample, widget.draft.outputLimit);
+    final ceiling = BigInt.parse(widget.draft.ceiling);
+    Widget allowance(OrderOffer offer) {
+      final estimate = inputAllowance(
+        offer,
+        output: widget.draft.outputLimit,
+        contextTokens: widget.contextTokens,
+        ceiling: ceiling,
+        remaining: widget.remaining,
+      );
+      return Text(
+        estimate.tokens == 0
+            ? '按当前${estimate.limit}，不足以预留输出和 1 个输入 token。'
+            : '预计最多输入 ${estimate.tokens} 个 token · 受${estimate.limit}限制',
+        key: ValueKey('offer-allowance-${offer.priceVersion}'),
+        style: TextStyle(
+          color: estimate.tokens == 0 ? colors.error : colors.onSurfaceVariant,
+        ),
+      );
+    }
+
     final sorted = [...widget.rows]
       ..sort((a, b) {
         final order = cost(a).compareTo(cost(b));
@@ -48,6 +122,10 @@ class _Offers extends State<OrderOffers> {
           style: Theme.of(context).textTheme.titleMedium,
         ),
         const Text('本次比较只查询设备和费率，不上传问题。按相同输入量和所选输出上限比较，不预留设备或积分。'),
+        Text(
+          '费用上限 $ceiling · 预算可用 ${widget.remaining} 开发微积分 · 预留输出 ${widget.draft.outputLimit} 个 token',
+        ),
+        const Text('输入上限按费率和模型上下文估算，未对原文分词。实际可用量以服务端询价为准。'),
         Wrap(
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -89,6 +167,7 @@ class _Offers extends State<OrderOffers> {
                     '价格版本 ${o.priceVersion}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  allowance(o),
                   Wrap(
                     spacing: 12,
                     crossAxisAlignment: WrapCrossAlignment.center,
@@ -97,7 +176,7 @@ class _Offers extends State<OrderOffers> {
                         '参考冻结 ${cost(o)} 微积分',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      if (cost(o) > BigInt.parse(widget.draft.ceiling))
+                      if (cost(o) > ceiling)
                         Text(
                           '此示例超过您的上限',
                           style: TextStyle(color: colors.error),

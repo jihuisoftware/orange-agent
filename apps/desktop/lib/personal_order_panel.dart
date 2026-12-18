@@ -1150,6 +1150,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           quote.outputLimit != draft.outputLimit.toString() ||
           quote.remainingSeconds <= 0 ||
           quote.remainingSeconds > 60 ||
+          quoteBreakdown(quote) == null ||
           BigInt.parse(quote.maximum) > BigInt.parse(draft.ceiling) ||
           BigInt.parse(quote.gift) +
                   BigInt.parse(quote.earned) +
@@ -1529,6 +1530,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           rows: _offers,
           selected: _choice,
           draft: d,
+          remaining: BigInt.parse(_budget!.remaining),
+          contextTokens: _model!.contextTokens,
           onChoose: _busy ? null : (v) => setState(() => _choice = v),
         ),
       Text(
@@ -1540,6 +1543,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         '最高冻结 ${q.maximum} 开发微积分',
         style: Theme.of(context).textTheme.titleLarge,
       ),
+      if (quoteBreakdown(q) case final cost?) ...[
+        Text(
+          '输入 ${cost.input} + 输出上限 ${cost.output} = ${q.maximum} 开发微积分',
+          key: const ValueKey('order-cost-breakdown'),
+        ),
+        Text('按本次报价冻结后，预算预计剩余 ${cost.after} 开发微积分。'),
+      ],
       Text('赠送 ${q.gift}  ·  供给收益 ${q.earned}  ·  购买 ${q.purchased}'),
       Text(
         '当前预算可用 ${q.remaining} 微积分。输入 ${q.inputUnits} 个 token，每千个 ${q.inputPrice} 微积分。输出每千个 ${q.outputPrice} 微积分。',
@@ -1609,6 +1619,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     return _block('服务端订单回执', [
       SelectableText('作业编号 ${r.jobId}\n调用编号 ${r.invocationId}'),
       _stateLine(r),
+      if (r.settlement == 'settled' &&
+          r.charge != null &&
+          BigInt.parse(r.charge!) <= BigInt.parse(r.reserved))
+        Text(
+          '原冻结额中未计费 ${BigInt.parse(r.reserved) - BigInt.parse(r.charge!)} 开发微积分。',
+          key: const ValueKey('order-unused-hold'),
+        ),
       if (r.execution == 'cancelling') const Text('等待执行设备清理和结算，状态会自动更新。'),
       if (_canCancel(r) && _draft == null) ...[
         const Text('查看实时进度将断开下单会话并清空草稿。预览仅供查看。'),

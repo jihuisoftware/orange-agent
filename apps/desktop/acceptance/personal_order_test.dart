@@ -263,6 +263,10 @@ void main() {
 
       if (compare != null) {
         expect(find.text('设备 second-device'), findsOneWidget);
+        final options = jsonDecode(compare);
+        for (final version in [options['primary'], options['secondary']]) {
+          expect(key('offer-allowance-$version'), findsOneWidget);
+        }
         expect(find.text('设备 desktop-device'), findsOneWidget);
         expect(t.widget<FilledButton>(key('order-upload')).onPressed, isNull);
         await selectOffer(jsonDecode(compare)['secondary']);
@@ -328,6 +332,15 @@ void main() {
       File('${tmp.path}/reviewed').createSync();
       final reviewed = jsonDecode((await file('terms')).readAsStringSync());
       expect(find.text('最高冻结 ${reviewed["max"]} 开发微积分'), findsOneWidget);
+      final breakdown = t.widget<Text>(key('order-cost-breakdown')).data!;
+      expect(breakdown, endsWith('= ${reviewed["max"]} 开发微积分'));
+      if (compare != null && market && !streaming && !cancelling) {
+        final remaining = 1000 - int.parse(reviewed['max'] as String);
+        expect(find.text('按本次报价冻结后，预算预计剩余 $remaining 开发微积分。'), findsOneWidget);
+        debugPrint(
+          'OFFER_COST estimated=2 checkedAgainstQuote=true budgetVerified=true',
+        );
+      }
       expect(
         find.text(
           market
@@ -516,6 +529,14 @@ void main() {
         findsOneWidget,
       );
       if (market) {
+        final difference =
+            BigInt.parse(reviewed['max'] as String) -
+            BigInt.parse(delivered['charge'].toString());
+        expect(
+          t.widget<Text>(key('order-unused-hold')).data,
+          '原冻结额中未计费 $difference 开发微积分。',
+        );
+        debugPrint('OFFER_RECEIPT originalHold=true uncharged=$difference');
         await tap('核对计量与复核状态');
         await waitFor(find.text('服务端与本机计算一致'));
         expect(find.text('已与下单时批准的设备和费率核对。'), findsOneWidget);

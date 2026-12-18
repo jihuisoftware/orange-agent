@@ -669,7 +669,7 @@ fn record(db: &Connection, scope: &str, invocation: &str, job: JobView) -> Resul
     let n = db
         .execute(
             "UPDATE personal_text_orders SET job=?1 WHERE scope=?2 AND invocation=?3 AND budget=?4
-        AND maximum>=?5 AND maximum>=?6 AND (job IS NULL OR job=?1)",
+        AND maximum=?5 AND maximum>=?6 AND (job IS NULL OR job=?1)",
             params![
                 job.job_id,
                 scope,
@@ -949,6 +949,14 @@ mod tests {
         let other = state.scope("service").expect("different account");
         assert!(recent(&store, &other).expect("read").is_empty());
         assert!(record(&store, &other, "original", job()).is_err());
+        // The job's reserved field is the original hold, even after settlement.
+        // No mismatched receipt may bind an invocation to a different job.
+        for amount in ["259", "261"] {
+            let mut bad = job();
+            bad.job_id = "substituted".into();
+            bad.reserved = money(amount);
+            assert!(record(&store, &scope, "original", bad).is_err());
+        }
         let mut bad = job();
         bad.charge = Some(money("261"));
         assert!(record(&store, &scope, "original", bad).is_err());

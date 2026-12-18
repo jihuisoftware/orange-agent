@@ -400,7 +400,7 @@ class Orders implements RustLibApi {
       contextTokens: 4096,
     ),
   ];
-  bool multiple = false, wrongDevice = false;
+  bool multiple = false, wrongDevice = false, wrongUnits = false;
   int probes = 0;
   String? lastSelection;
   @override
@@ -455,7 +455,7 @@ class Orders implements RustLibApi {
       modelVersion: 'qwen-05b',
       region: changed ? 'us' : 'jp',
       nodeId: wrongDevice ? 'different' : selected,
-      inputUnits: '34',
+      inputUnits: wrongUnits ? '35' : '34',
       outputLimit: '128',
       inputPrice: '2000',
       outputPrice: '1500',
@@ -675,6 +675,7 @@ void main() {
         ..multiple = true;
       await fill(t);
       expect(api.probes, 1);
+      expect(find.textContaining('预计最多输入 54 个 token'), findsNWidgets(2));
       expect(t.widget<FilledButton>(key('upload')).onPressed, isNull);
       expect(api.uploads, 0);
       await tap(t, key('offer-price-second'));
@@ -682,6 +683,8 @@ void main() {
       await tap(t, key('upload'));
       await t.pumpAndSettle();
       expect(api.lastSelection, 'second-1');
+      expect(find.textContaining('输入 68 + 输出上限 192 = 260'), findsOneWidget);
+      expect(find.textContaining('预算预计剩余 240'), findsOneWidget);
       expect(api.submits, 0);
       await tap(t, key('reselect'));
       await t.pumpAndSettle();
@@ -699,6 +702,18 @@ void main() {
       await finish(t);
     },
   );
+  testWidgets('inconsistent metering cannot unlock submission', (t) async {
+    final api = await start(t)
+      ..wrongUnits = true;
+    await fill(t);
+    await tap(t, key('upload'));
+    await t.pumpAndSettle();
+    expect(key('submit'), findsNothing);
+    expect(api.retired, 1);
+    expect(api.submits, 0);
+    await finish(t);
+  });
+
   testWidgets('an unexpected device on a valid price cannot be submitted', (
     t,
   ) async {

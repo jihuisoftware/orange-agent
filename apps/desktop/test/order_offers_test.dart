@@ -15,6 +15,21 @@ void main() {
     feeBps: 2000,
     minimumHold: '1',
   );
+  test('input capacity respects directional rounding, budget, free rates and context', () {
+    int capacity(String rate, String output, int ceiling, int remaining) =>
+        inputAllowance(
+          offer(rate, output),
+          output: 128,
+          contextTokens: 4096,
+          ceiling: BigInt.from(ceiling),
+          remaining: BigInt.from(remaining),
+        ).tokens;
+    expect(capacity('2000', '1500', 300, 500), 54);
+    expect(capacity('1501', '1500', 500, 300), 71);
+    expect(capacity('0', '1500', 500, 191), 0);
+    expect(capacity('0', '0', 0, 0), 3968);
+    expect(capacity('1', '0', 500, 500), 3968);
+  });
   test(
     'both price components round up, no float or 64-bit intermediate overflow',
     () {
