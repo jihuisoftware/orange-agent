@@ -129,6 +129,36 @@ fn version_suffix_and_short_forms() {
 '''
 
 
+INDIRECT = r'''
+extern crate version_check;
+use version_check::metadata::{calendar as day, release as number};
+fn valid_day(s: &str) -> bool { day(s) }
+fn valid_release(s: &str) -> bool { number(s) }
+#[test] fn date_field() { assert!(valid_day(" 2024-11-03\t")); }
+#[test] fn version_field() { assert!(valid_release("\u{3000}1.85.2 ")); }
+#[test] fn invalid() { assert!(!valid_day("2001- 2-3") && !valid_release("1. 3")); }
+#[test] fn original() { assert!(valid_day("2024-11-03") && valid_release("1.85.2")); }
+'''
+
+
+def add_facade(project):
+    """Add a consumer layer only in the disposable crate copy."""
+    src = project/'src'
+    with (src/'lib.rs').open('a') as lib:
+        lib.write('\npub mod metadata;\n')
+    (src/'metadata.rs').write_text('''
+mod date_field;
+mod version_field;
+use self::date_field::check as read_day;
+pub fn calendar(s: &str) -> bool { read_day(s) }
+pub fn release(s: &str) -> bool { version_field::check(s) }
+''')
+    (src/'metadata').mkdir()
+    for name, typ in [('date','Date'), ('version','Version')]:
+        (src/'metadata'/(name+'_field.rs')).write_text(
+            f'use crate::{typ} as Field;\npub fn check(s: &str) -> bool {{ Field::parse(s).is_some() }}\n')
+
+
 def setup(archive, root, checks):
     data = tomllib.loads((ROOT/'Cargo.lock').read_text())
     pin, = [p for p in data['package'] if p['name']=='version_check' and p['version']==VERSION]
@@ -187,7 +217,9 @@ def review(exe, project, bridge, env, tools, goal, after):
 
 def run(args, folder):
     project = folder/'inputs'
-    setup(args.crate,project,ONE_SIDE if args.directional else CHECKS)
+    setup(args.crate,project,INDIRECT if args.indirect else ONE_SIDE if args.directional else CHECKS)
+    if args.indirect:
+        add_facade(project)
     goal = DIRECTIONAL if args.directional else GOAL
     runtime = args.runtime.resolve(strict=True)
     exe = args.binary.resolve(strict=True)
@@ -262,7 +294,7 @@ def run(args, folder):
     print(json.dumps(dict(crate='version_check',version=VERSION,archive=DIGEST,revision=REVISION,
                           binary=hashlib.sha256(exe.read_bytes()).hexdigest(),model=proposal['coding']['model_sha256'],
                           sources=sorted(f for f in before if f.startswith('src/')),tests=14,
-                          directional=args.directional,held_out=282 if args.directional else 159,
+                          directional=args.directional,indirect=args.indirect,held_out=282 if args.directional else 159,
                           independent_passed=result['baseline']['passed'], static_archive_included=False,
                           bridge=hashlib.sha256(args.bridge.read_bytes()).hexdigest() if args.bridge else None,
                           steps=trace,modified=sorted(changes),premature_writes=0,wrong_receipt_denied=True,
@@ -273,7 +305,9 @@ if __name__=='__main__':
     if not __debug__:raise RuntimeError('assertions required')
     os.umask(0o077)
     parser=argparse.ArgumentParser()
-    parser.add_argument('--directional',action='store_true')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--directional',action='store_true')
+    mode.add_argument('--indirect',action='store_true',help='Route through test helpers and nested consumer modules')
     parser.add_argument('--bridge',type=Path,help='Also require identical proposals through the packaged desktop bridge')
     parser.add_argument('--crate',type=Path,required=True)
     parser.add_argument('--runtime',type=Path,required=True)

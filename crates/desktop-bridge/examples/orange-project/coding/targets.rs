@@ -474,7 +474,7 @@ pub(super) fn all(files: &Files, lang: &str, goal: &str, outcome: &Outcome) -> R
         );
     }
     if lang == "rust" {
-        associated::prioritize(&mut targets, &tests, outcome, goal, files);
+        associated::prioritize(&mut targets, &tests, outcome, goal, files, &modules);
     }
     Ok(targets)
 }

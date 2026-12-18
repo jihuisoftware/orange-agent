@@ -3,6 +3,7 @@
 use super::{Outcome, Target, cargo_layout, clip};
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{Expr, Item, UseTree, spanned::Spanned, visit::Visit};
+mod routes;
 
 // None marks an import that cannot be attributed to the current crate.
 type Aliases = BTreeMap<String, Option<String>>;
@@ -45,11 +46,18 @@ struct Calls<'a> {
     names: &'a Aliases,
     package: &'a str,
     methods: BTreeSet<Method>,
+    paths: BTreeSet<Vec<String>>,
     in_assertion: bool,
 }
 
 impl<'ast> Visit<'ast> for Calls<'_> {
+    fn visit_item(&mut self, _: &'ast Item) {}
+    fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Some(path) = routes::argument(call) {
+            self.paths.insert(path);
+        }
         if let Expr::Path(p) = call.func.as_ref()
             && p.qself.is_none()
             && (p.path.segments.len() == 2
@@ -100,6 +108,12 @@ impl<'ast> Visit<'ast> for Calls<'_> {
     }
 }
 
+struct Indirect<'a> {
+    graph: &'a routes::Routes,
+    path: &'a str,
+    evidence: &'a mut BTreeMap<usize, String>,
+}
+
 fn collect(
     items: &[Item],
     prefix: &str,
@@ -107,6 +121,7 @@ fn collect(
     crate_name: &str,
     failed: &BTreeSet<&str>,
     examples: &mut BTreeMap<Method, String>,
+    mut indirect: Option<Indirect<'_>>,
 ) {
     let mut names = Aliases::new();
     for item in items {
@@ -127,6 +142,7 @@ fn collect(
                 crate_name,
                 failed,
                 examples,
+                None,
             );
         }
         let Item::Fn(f) = item else { continue };
@@ -136,6 +152,8 @@ fn collect(
             continue;
         }
         let mut local = names.clone();
+        let mut shadows = routes::Shadows::default();
+        shadows.visit_block(&f.block);
         for stmt in &f.block.stmts {
             if let syn::Stmt::Item(Item::Use(u)) = stmt
                 && u.attrs.is_empty()
@@ -148,10 +166,24 @@ fn collect(
                 names: &local,
                 package: crate_name,
                 methods: BTreeSet::new(),
+                paths: BTreeSet::new(),
                 in_assertion: false,
             };
             calls.visit_stmt(stmt);
             if let Some(text) = source.get(stmt.span().byte_range()) {
+                if let Some(route) = &mut indirect {
+                    for path in &calls.paths {
+                        if shadows.permits(path)
+                            && let Some(i) = route.graph.trace(route.path, path)
+                        {
+                            let sample = route.evidence.entry(i).or_default();
+                            if sample.len() < 900 {
+                                sample.push_str(&clip(text.trim(), 320));
+                                sample.push('\n');
+                            }
+                        }
+                    }
+                }
                 for method in calls.methods {
                     let sample = examples.entry(method).or_default();
                     if sample.len() < 900 {
@@ -174,16 +206,18 @@ pub(super) fn prioritize(
     outcome: &Outcome,
     goal: &str,
     files: &super::Files,
+    modules: &BTreeSet<String>,
 ) {
     let failed = outcome
         .cases
         .iter()
         .filter_map(|(name, ok)| (!ok).then_some(name.as_str()))
         .collect::<BTreeSet<_>>();
-    if failed.is_empty() || !targets.iter().any(|t| t.owner.is_some()) {
+    if failed.is_empty() || targets.is_empty() {
         return;
     }
     let mut evidence = BTreeMap::<usize, String>::new();
+    let mut graphs = BTreeMap::new();
     for &(path, text) in tests {
         let Some(base) = package(path) else { continue };
         let manifest = files
@@ -223,10 +257,21 @@ pub(super) fn prioritize(
         } else {
             vec![path.clone()]
         };
+        if !prefixes.iter().any(|prefix| {
+            failed.iter().any(|s| {
+                s.strip_prefix(prefix)
+                    .is_some_and(|tail| tail.starts_with("::"))
+            })
+        }) {
+            continue;
+        }
         let Ok(ast) = syn::parse_file(text) else {
             continue;
         };
         let mut examples = BTreeMap::new();
+        let graph = graphs
+            .entry(base)
+            .or_insert_with(|| routes::Routes::build(files, modules, base, &crate_name, targets));
         for prefix in prefixes {
             collect(
                 &ast.items,
@@ -235,6 +280,11 @@ pub(super) fn prioritize(
                 &crate_name,
                 &failed,
                 &mut examples,
+                Some(Indirect {
+                    graph,
+                    path,
+                    evidence: &mut evidence,
+                }),
             );
         }
         for ((owner, symbol), example) in examples {
@@ -353,6 +403,136 @@ mod beta;
                 "pub struct {owner}; impl {owner} {{ pub fn decode(raw:&str)->Option<u8>{{ let (_,n)=raw.split_once(':')?; n.parse().ok() }} }}"));
         }
         files
+    }
+
+    fn routed() -> Files {
+        let mut files = fixture();
+        files.insert(
+            "src/lib.rs".into(),
+            "mod alpha; mod beta; pub use alpha::*; pub use beta::*; pub mod api;".into(),
+        );
+        files.insert(
+            "src/api/mod.rs".into(),
+            r#"
+            mod first;
+            mod second;
+            use self::first::field as read;
+            pub fn one(s: &str) -> bool { read(s) }
+            pub fn two(s: &str) -> bool { second::field(s) }
+        "#
+            .into(),
+        );
+        for (file, ty) in [("first", "Alpha"), ("second", "Beta")] {
+            files.insert(format!("src/api/{file}.rs"),format!(
+                "use super::super::{ty} as T; pub fn field(s: &str) -> bool {{ T::decode(s).is_some() }}"));
+        }
+        files.insert(
+            "tests/request.rs".into(),
+            r#"
+            use example_project::api::{one as left, two as right};
+            fn a(s:&str)->bool { left(s) }
+            fn b(s:&str)->bool { right(s) }
+            #[test] fn edge() { assert!(a(" x:1 "), "{}", b(" y:2 ")); }
+            #[test] fn other() { assert!(b(" z:3 ")); }
+        "#
+            .into(),
+        );
+        files
+    }
+
+    fn focused(files: &Files, case: &str) -> Vec<String> {
+        plan(files, "rust", GOAL, &failure(case))
+            .expect("plan")
+            .iter()
+            .filter(|t| t.expression.is_some())
+            .map(Target::key)
+            .collect()
+    }
+
+    #[test]
+    fn follows_package_local_helpers_then_replans_only_the_remaining_case() {
+        let files = routed();
+        for (case, key) in [
+            ("edge", "src/alpha.rs::Alpha::decode"),
+            ("other", "src/beta.rs::Beta::decode"),
+        ] {
+            assert_eq!(focused(&files, &format!("tests/request.rs::{case}")), [key]);
+        }
+        let mut workspace = Files::new();
+        for member in ["one", "two"] {
+            for (p, v) in &files {
+                workspace.insert(format!("crates/{member}/{p}"), v.clone());
+            }
+        }
+        assert_eq!(
+            focused(&workspace, "crates/two/tests/request.rs::edge"),
+            ["crates/two/src/alpha.rs::Alpha::decode"]
+        );
+    }
+
+    #[test]
+    fn skips_shadowed_deferred_or_unrelated_calls() {
+        for body in [
+            r#"let a=|_: &str|false; assert!(a(" x:1 "));"#,
+            r#"let _deferred=||a(" x:1 "); assert!(false);"#,
+            r#"fn a(_: &str)->bool{false} assert!(a(" x:1 "));"#,
+            r#"assert!(false, "{}", a(" x:1 "));"#,
+            r#"assert_eq!("a(1)", "b(1)");"#,
+            r#"use other_crate::a; assert!(a(" x:1 "));"#,
+        ] {
+            let mut files = routed();
+            let tests = files.get_mut("tests/request.rs").expect("test source");
+            *tests = tests.replace(r#"assert!(a(" x:1 "), "{}", b(" y:2 "));"#, body);
+            assert!(
+                focused(&files, "tests/request.rs::edge").is_empty(),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_forwarding_through_rewrites_conditions_cycles_or_external_aliases() {
+        for replacement in [
+            "fn a(s:&str)->bool { left(s.trim()) }",
+            "fn a(s:&str)->bool { left(\"fixed\") }",
+            "fn a(s:&str)->bool { let s = s.trim(); left(s) }",
+            "fn a(s:&str)->bool { a(s) }",
+            "fn a(s:&str)->bool { alt(s) } fn alt(s:&str)->bool { a(s) }",
+            "#[cfg(test)] fn a(s:&str)->bool { left(s) }",
+            "fn a(s:&str)->bool { remote::left(s) }",
+            "use foreign::api::one as a;",
+        ] {
+            let mut files = routed();
+            let tests = files.get_mut("tests/request.rs").expect("test source");
+            *tests = tests.replace("fn a(s:&str)->bool { left(s) }", replacement);
+            assert!(
+                focused(&files, "tests/request.rs::edge").is_empty(),
+                "{replacement}"
+            );
+        }
+    }
+
+    #[test]
+    fn duplicate_public_exports_and_cross_target_calls_stay_unfocused() {
+        let mut files = routed();
+        files.insert("src/beta.rs".into(), files["src/alpha.rs"].clone());
+        assert!(focused(&files, "tests/request.rs::edge").is_empty());
+        let mut files = routed();
+        files.insert("src/main.rs".into(), "fn main() {}".into());
+        assert!(focused(&files, "tests/request.rs::edge").is_empty());
+    }
+
+    #[test]
+    fn follows_renamed_entry_to_a_free_function_in_a_sibling_module() {
+        let mut files = routed();
+        files.insert(
+            "src/api/first.rs".into(),
+            "pub fn field(raw:&str)->bool{raw.split_once(':').is_some()}".into(),
+        );
+        assert_eq!(
+            focused(&files, "tests/request.rs::edge"),
+            ["src/api/first.rs::field"]
+        );
     }
 
     fn failure(case: &str) -> Outcome {
