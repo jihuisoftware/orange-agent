@@ -85,7 +85,7 @@ pub(super) async fn submit(
     if !req.valid()
         || req.question.peer != peer
         || req.question.device != n.store.device
-        || req.question.backend != n.config.backend()
+        || !n.config.accepts(&req.question)
     {
         return Err(Error::Conflict);
     }

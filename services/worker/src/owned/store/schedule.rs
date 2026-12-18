@@ -2,7 +2,7 @@
 //! a running row surviving a crash is never eligible for dispatch again.
 use super::super::{
     run_wire::{Plan, Receipt, State, Submit, WINDOW},
-    wire::{MODEL, PURPOSE, Question, TTL},
+    wire::{PURPOSE, Question, TTL},
 };
 use super::{Error, Result, Store};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -79,6 +79,7 @@ impl Store {
     pub fn enqueue(&self, peer: &str, req: &Submit, backend: &str, at: i64) -> Result<Receipt> {
         let p = &req.plan;
         if !p.valid()
+            || p.model_sha256 != self.model.digest()
             || p.device != self.device
             || p.peer != peer
             || p.backend != backend
@@ -150,6 +151,7 @@ impl Store {
         };
         let p: Plan = serde_json::from_str(&raw).map_err(|_| Error::Config)?;
         if !p.valid()
+            || p.model_sha256 != self.model.digest()
             || p.id != id
             || p.peer != peer
             || p.device != self.device
@@ -177,7 +179,7 @@ impl Store {
             peer,
             purpose: PURPOSE.into(),
             backend: backend.into(),
-            model_sha256: MODEL.into(),
+            model_sha256: p.model_sha256.clone(),
             text: input,
             max_tokens: s.max_tokens,
             expires: deadline,
@@ -283,7 +285,7 @@ mod tests {
             peer: peer.into(),
             device: device.into(),
             backend: CPU.into(),
-            model_sha256: MODEL.into(),
+            model_sha256: crate::owned::wire::MODEL.into(),
             purpose: PURPOSE.into(),
             approve_by: 1300,
             start_at: 1400,
@@ -309,6 +311,54 @@ mod tests {
             approvals: plan.approvals(),
             plan,
         }
+    }
+    #[test]
+    fn gpu_model_is_bound_before_acceptance_and_through_restart() {
+        use crate::owned::{
+            PersonalModel as Model,
+            wire::{MODEL, Pair, QWEN3_14B, QWEN35_9B, digest},
+        };
+        let (tmp, _, _) = fixture();
+        let db = tmp.path().join("gpu.sqlite");
+        std::fs::File::create(&db).expect("create");
+        let device = digest("different device");
+        let mut s = Store::open_for(&db, device.clone(), Model::Fourteen).expect("open");
+        let peer = Uuid::new_v4().to_string();
+        let code = digest("offer");
+        let backend = "nvidia-llama.cpp";
+        s.offer(&digest(&code), 1300).expect("offer");
+        let pair = |sha: &str| Pair {
+            peer: peer.clone(),
+            device: device.clone(),
+            code: code.clone(),
+            verifier: digest("key"),
+            model_sha256: sha.into(),
+        };
+        assert!(s.pair(pair(MODEL), 1200).is_err());
+        assert_eq!(
+            s.pair(pair(QWEN3_14B), 1200).expect("pair").model_sha256,
+            QWEN3_14B
+        );
+        let mut req = request(&peer, &device);
+        req.plan.backend = backend.into();
+        req.plan.model_sha256 = QWEN35_9B.into();
+        req.approvals = req.plan.approvals();
+        assert!(s.enqueue(&peer, &req, backend, 1200).is_err());
+        req.plan.model_sha256 = QWEN3_14B.into();
+        assert!(s.enqueue(&peer, &req, backend, 1200).is_err());
+        req.approvals = req.plan.approvals();
+        assert_eq!(
+            s.enqueue(&peer, &req, backend, 1200).expect("accept").state,
+            State::Queued
+        );
+        drop(s);
+        for other in [Model::Half, Model::Nine] {
+            assert!(Store::open_for(&db, device.clone(), other).is_err());
+        }
+        let s = Store::open_for(&db, device, Model::Fourteen).expect("restore");
+        let work = s.claim(backend, 1400).expect("claim").expect("task");
+        assert_eq!(work.question.model_sha256, QWEN3_14B);
+        assert!(s.claim(backend, 1400).expect("no replay").is_none());
     }
     fn empty(s: &Store, id: &str) {
         assert!(s.db.query_row("SELECT plan IS NULL AND answer IS NULL AND lease IS NULL FROM scheduled_runs WHERE id=?",[id],|r|r.get::<_,bool>(0)).expect("empty"));

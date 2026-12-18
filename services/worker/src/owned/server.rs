@@ -191,7 +191,7 @@ async fn submit(
 ) -> Result<Json<Receipt>> {
     let mut node = shared.lock()?;
     let peer = node.peer(&h)?;
-    if req.question.backend != node.config.backend() {
+    if !node.config.accepts(&req.question) {
         return Err(Error::Conflict);
     }
     if node.closing || node.quarantined {
@@ -248,6 +248,9 @@ async fn infer(
     rx: watch::Receiver<bool>,
     baseline: Option<u32>,
 ) -> (Option<String>, bool) {
+    if !config.accepts(&q) || config.validate_model().is_err() {
+        return (None, false);
+    }
     let profile = config.profile();
     let request = GenerateRequest {
         invocation_id: q.id,
@@ -435,6 +438,7 @@ pub async fn serve_with_options(
 
 /// Offline only. Do not open a database, issue a pairing or start a model.
 pub async fn inspect_recovery(root: &Path, config: &Config) -> Result<serde_json::Value> {
+    config.validate_model()?;
     if !root.is_absolute()
         || root.canonicalize()? != root
         || !root.is_dir()
@@ -493,6 +497,7 @@ pub async fn serve_with_vm(
     {
         return Err(Error::Config);
     }
+    config.validate_model()?;
     if !root.is_absolute()
         || root.canonicalize()? != root
         || !root.is_dir()
@@ -507,6 +512,11 @@ pub async fn serve_with_vm(
     }
     let lock = private(&root.join("node.lock"))?;
     lock.try_lock().map_err(|_| Error::Busy)?;
+    let profile = config.profile();
+    tokio::task::spawn_blocking(move || profile.verify_artifacts())
+        .await
+        .map_err(|_| Error::Config)?
+        .map_err(|_| Error::Config)?;
     let id = identity(root, config.bind.ip().to_string())?;
     let cert = hex::decode(&id.cert).map_err(|_| Error::Config)?;
     let device = digest(&cert);
@@ -526,7 +536,7 @@ pub async fn serve_with_vm(
     let endpoint = format!("https://{}", listener.0.local_addr()?);
     let db = root.join("node.sqlite");
     private(&db)?;
-    let store = Store::open(&db, device.clone())?;
+    let store = Store::open_for(&db, device.clone(), config.model_id)?;
     let engine = root.join("engine");
     if !engine.try_exists()? {
         use std::os::unix::fs::DirBuilderExt;

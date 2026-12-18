@@ -9,9 +9,14 @@ pub(super) use workspace::Work;
 pub(super) struct Store {
     db: Connection,
     pub device: String,
+    pub model: super::PersonalModel,
 }
 impl Store {
+    #[cfg(test)]
     pub fn open(path: &Path, device: String) -> Result<Self> {
+        Self::open_for(path, device, super::PersonalModel::Half)
+    }
+    pub fn open_for(path: &Path, device: String, model: super::PersonalModel) -> Result<Self> {
         let db = Connection::open_with_flags(
             path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -28,13 +33,24 @@ impl Store {
             CHECK((state='completed')=(answer IS NOT NULL)));
           CREATE INDEX IF NOT EXISTS task_peer ON tasks(peer);
           CREATE UNIQUE INDEX IF NOT EXISTS exclusive_task ON tasks((1)) WHERE state IN ('running','cancelling');")?;
-        db.execute(
+        // A device identity never changes models. Persist both together before
+        // recovering any task or invalidating offers. Old stores were 0.5B.
+        let bind = db.unchecked_transaction()?;
+        bind.execute_batch("CREATE TABLE IF NOT EXISTS model_binding(singleton INTEGER PRIMARY KEY CHECK(singleton=1), sha TEXT NOT NULL);")?;
+        let fresh = bind.execute(
             "INSERT INTO node SELECT ? WHERE NOT EXISTS(SELECT 1 FROM node)",
             [&device],
+        )? == 1;
+        bind.execute(
+            "INSERT OR IGNORE INTO model_binding VALUES(1,?)",
+            [if fresh { model.digest() } else { MODEL }],
         )?;
-        if db.query_row("SELECT device FROM node", [], |r| r.get::<_, String>(0))? != device {
+        let matches: bool=bind.query_row("SELECT EXISTS(SELECT 1 FROM node,model_binding WHERE device=?1 AND singleton=1 AND sha=?2)",
+            params![device,model.digest()], |r|r.get(0))?;
+        if !matches {
             return Err(Error::Config);
         }
+        bind.commit()?;
         // A lost process is not an execution permit. Never restore text to a dispatch queue.
         db.execute(
             "UPDATE tasks SET state='unknown' WHERE state IN ('running','cancelling')",
@@ -43,7 +59,7 @@ impl Store {
         schedule::open(&db)?;
         workspace::open(&db)?;
         db.execute("DELETE FROM offers", [])?;
-        Ok(Self { db, device })
+        Ok(Self { db, device, model })
     }
     pub fn paused(&self) -> Result<bool> {
         Ok(self.db.query_row(
@@ -87,7 +103,8 @@ impl Store {
         Ok(())
     }
     pub fn pair(&mut self, req: Pair, at: i64) -> Result<Device> {
-        if req.device != self.device
+        if req.model_sha256 != self.model.digest()
+            || req.device != self.device
             || !uuid4(&req.peer)
             || !hex64(&req.verifier)
             || !hex64(&req.code)
@@ -117,7 +134,7 @@ impl Store {
             device: self.device.clone(),
             protocol: PROTOCOL.into(),
             peer: peer.into(),
-            model_sha256: MODEL.into(),
+            model_sha256: self.model.digest().into(),
             context: 4096,
             backend: "cpu-llama.cpp".into(),
         }
@@ -198,6 +215,9 @@ impl Store {
         self.start(peer, q, &req.approval, at)
     }
     fn start(&self, peer: &str, q: &Question, approval: &str, at: i64) -> Result<(Receipt, bool)> {
+        if q.model_sha256 != self.model.digest() {
+            return Err(Error::Denied);
+        }
         match self.read(peer, &q.id, at) {
             Ok(old) if old.approval == approval => return Ok((old, false)),
             Ok(_) => return Err(Error::Conflict),
@@ -262,6 +282,34 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
+    #[test]
+    fn wrong_model_is_denied_even_with_matching_question_or_ticket_digest() {
+        use crate::owned::pool_wire::{Dispatch, Ticket};
+        let (_tmp, s, mut req) = fixture();
+        let q = &mut req.question;
+        let prior = q.approval();
+        q.model_sha256 = QWEN3_14B.into();
+        assert!(!q.valid());
+        q.backend = "nvidia-llama.cpp".into();
+        assert!(q.valid());
+        assert_ne!(prior, q.approval());
+        req.approval = q.approval();
+        let ticket = Ticket {
+            nonce: Uuid::new_v4().to_string(),
+            expires: q.expires,
+        };
+        let mut dispatch = Dispatch {
+            approval: Dispatch::proof(&ticket, q),
+            question: q.clone(),
+            ticket,
+        };
+        assert!(dispatch.valid());
+        assert!(s.admit_pool(&q.peer, &dispatch, 1200).is_err());
+        dispatch.question.model_sha256 = QWEN35_9B.into();
+        assert!(!dispatch.valid());
+        assert!(s.admit(&req.question.peer, &req, 1200).is_err());
+        assert!(s.read(&req.question.peer, &req.question.id, 1200).is_err());
+    }
     pub(super) fn fixture() -> (tempfile::TempDir, Store, Submission) {
         let tmp = tempfile::tempdir_in(
             std::env::temp_dir()
@@ -281,6 +329,7 @@ mod tests {
                 Pair {
                     device: store.device.clone(),
                     code,
+                    model_sha256: MODEL.into(),
                     peer: peer.clone(),
                     verifier: digest(&key),
                 },

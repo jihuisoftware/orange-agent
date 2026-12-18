@@ -218,8 +218,9 @@ pub async fn inference_guard() -> Result<()> {
     .await
     .map_err(|_| Error::Denied)??;
     validate_owner(&job.engine, &inherited)?;
+    job.config.validate_model()?;
     if !job.question.valid()
-        || job.question.backend != job.config.backend()
+        || !job.config.accepts(&job.question)
         || job.baseline.is_some() != job.config.nvidia.is_some()
         || !job.config.executable.is_absolute()
         || !job.config.model.is_absolute()

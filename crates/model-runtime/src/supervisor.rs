@@ -54,6 +54,24 @@ pub struct CpuProfile {
     pub startup_timeout: Duration,
 }
 impl CpuProfile {
+    /// Reject an invalid backend or model before advertising a profile.
+    /// Launch repeats the verification while holding the execution lease.
+    pub fn verify_artifacts(&self) -> Result<(), ProcessError> {
+        verify_file(
+            &self.executable,
+            &self.executable_sha256,
+            None,
+            128 * 1024 * 1024,
+            false,
+        )?;
+        verify_file(
+            &self.model,
+            &self.model_sha256,
+            Some(self.model_bytes),
+            64 * 1024 * 1024 * 1024,
+            true,
+        )
+    }
     pub fn execution_digest(&self) -> Result<String, crate::ModelError> {
         self.execution_digest_with_threads(2)
     }
@@ -216,20 +234,7 @@ impl ManagedCpuModel {
         let hash_lease = lease.clone();
         let profile = tokio::task::spawn_blocking(move || {
             let _lease = hash_lease;
-            verify_file(
-                &profile.executable,
-                &profile.executable_sha256,
-                None,
-                128 * 1024 * 1024,
-                false,
-            )?;
-            verify_file(
-                &profile.model,
-                &profile.model_sha256,
-                Some(profile.model_bytes),
-                64 * 1024 * 1024 * 1024,
-                true,
-            )?;
+            profile.verify_artifacts()?;
             Ok::<_, ProcessError>(profile)
         })
         .await
@@ -275,6 +280,21 @@ impl ManagedCpuModel {
         }
         if let Some(id) = gpu {
             command.env("CUDA_VISIBLE_DEVICES", id);
+            // Personal tasks have a fixed total token budget. Never add an
+            // unapproved reasoning allowance or load a vision projector.
+            if matches!(
+                profile.model_version.as_str(),
+                "orange-private-qwen3-14b" | "orange-private-qwen35-9b"
+            ) {
+                command.args([
+                    "--offline",
+                    "--no-mmproj",
+                    "--reasoning-budget",
+                    "0",
+                    "--chat-template-kwargs",
+                    r#"{"enable_thinking":false}"#,
+                ]);
+            }
         }
         let child = command
             .args(["--model"])

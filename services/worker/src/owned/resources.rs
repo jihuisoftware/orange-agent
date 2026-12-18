@@ -1,6 +1,8 @@
 //! A private device task is a reservation made by this machine's owner.
 //! Public-worker eligibility and cloud-start credentials never enter this API.
-use super::{Config, wire::MODEL};
+use super::Config;
+#[cfg(test)]
+use super::wire::MODEL;
 use crate::broker::{
     AcquireRequest, AcquireResult, ApprovedProfile, Broker, BrokerConfig, BrokerError, Grant,
     Holder, ProbeChallenge, ProbeFuture, ProbeObservation, ResourceProbe, Supervisor, VerifiedPeer,
@@ -108,7 +110,32 @@ impl Nvidia {
         Ok(available)
     }
 }
+// All model-specific state directories and the standalone ask command share
+// one nonblocking lease per Linux account. Do not serialize across machines.
+fn gpu_lease(root: &Path) -> Result<File> {
+    let uid = rustix::process::geteuid().as_raw();
+    let meta = root.symlink_metadata()?;
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(BrokerError::StoragePolicy);
+    }
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root.join("orange-question.lock"))?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != uid || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
+        return Err(BrokerError::StoragePolicy);
+    }
+    file.try_lock().map_err(|_| BrokerError::Occupied)?;
+    Ok(file)
+}
+
 struct Probe {
+    model: &'static str,
     root: PathBuf,
     gpu: Option<Nvidia>,
     baseline: Option<u32>,
@@ -149,7 +176,7 @@ impl Probe {
                     .map_err(|_| BrokerError::EvidenceRequired)?;
                 if r.phase != "stopped"
                     || r.cpu_only != self.gpu.is_none()
-                    || r.model_sha256 != MODEL
+                    || r.model_sha256 != self.model
                 {
                     return Err(BrokerError::RecoveryRequired);
                 }
@@ -205,6 +232,7 @@ pub(super) struct Slot {
     broker: Broker,
     supervisor: Supervisor,
     probe: Probe,
+    gpu_lease: Option<File>,
 }
 impl Slot {
     pub async fn open(root: &Path, engine: &Path, cfg: &Config) -> Result<Self> {
@@ -219,6 +247,7 @@ impl Slot {
         let probe = Probe {
             root: engine.to_owned(),
             gpu: cfg.nvidia.clone(),
+            model: cfg.model_id.digest(),
             baseline: None,
         };
         if let Some(board) = &cfg.nvidia {
@@ -229,7 +258,7 @@ impl Slot {
             "personal-inference-profile-v1",
             &(
                 &profile.executable_sha256,
-                MODEL,
+                profile.model_sha256.as_str(),
                 profile.context_tokens,
                 profile.model_version,
                 &cfg.nvidia,
@@ -245,7 +274,7 @@ impl Slot {
                 devices: vec![probe.name().into()],
                 approved_profiles: vec![ApprovedProfile {
                     id: "owned-text-v1".into(),
-                    model_sha256: MODEL.into(),
+                    model_sha256: profile.model_sha256.clone(),
                     execution_digest,
                 }],
             },
@@ -257,9 +286,16 @@ impl Slot {
             broker,
             supervisor,
             probe,
+            gpu_lease: None,
         })
     }
     pub async fn reserve(&mut self, id: &str) -> Result<(Grant, Option<u32>)> {
+        let gpu_lease = if self.probe.gpu.is_some() {
+            let path = PathBuf::from(format!("/run/user/{}", rustix::process::geteuid().as_raw()));
+            Some(gpu_lease(&path)?)
+        } else {
+            None
+        };
         self.probe.evidence()?;
         self.probe.baseline = match &self.probe.gpu {
             Some(board) => Some(board.idle(None).await?),
@@ -276,6 +312,7 @@ impl Slot {
         else {
             return Err(BrokerError::Occupied);
         };
+        self.gpu_lease = gpu_lease;
         self.broker.confirm_start(&self.supervisor, &grant, None)?;
         Ok((grant, self.probe.baseline))
     }
@@ -286,13 +323,30 @@ impl Slot {
         self.broker.begin_drain(&self.supervisor, grant)?;
         self.broker
             .release(&self.supervisor, grant, &self.probe)
-            .await
+            .await?;
+        self.gpu_lease = None;
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn account_gpu_lease_refuses_overlap_and_link_substitution() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().expect("private");
+        let root = dir.path();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        let first = gpu_lease(root).expect("first");
+        assert!(gpu_lease(root).is_err());
+        drop(first);
+        drop(gpu_lease(root).expect("released"));
+        let path = root.join("orange-question.lock");
+        std::fs::rename(&path, root.join("target")).expect("move");
+        symlink(root.join("target"), path).expect("substitute");
+        assert!(gpu_lease(root).is_err());
+    }
     #[test]
     fn no_unverified_gpu_or_cross_device_identity() {
         let mut gpu = Nvidia {
@@ -317,6 +371,7 @@ mod tests {
         let probe = Probe {
             root: root.clone(),
             gpu: None,
+            model: MODEL,
             baseline: None,
         };
         let (held, _) = probe.evidence().expect("empty");
