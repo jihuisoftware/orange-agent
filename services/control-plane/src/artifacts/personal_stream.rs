@@ -2,10 +2,12 @@
 //! The durable cursor names a Job event stream. It never numbers ephemeral bytes.
 use super::*;
 use crate::auth::routes::text_stream_access;
+use crate::telemetry::StreamRead;
 use orange_protocol::{
     personal_result::result_id,
     personal_stream::{Attempt, Observation},
 };
+use std::time::Duration;
 
 pub(super) fn routes() -> Router<Api> {
     Router::new().route(
@@ -37,28 +39,101 @@ async fn observe(
     Path((invocation, job)): Path<(String, String)>,
     axum::extract::RawQuery(query): axum::extract::RawQuery,
     method: axum::http::Method,
+) -> Response {
+    bounded(read_with_reauthorization(
+        &api,
+        &headers,
+        &invocation,
+        &job,
+        query,
+        method,
+    ))
+    .await
+}
+
+async fn bounded(read: impl std::future::Future<Output = Result<Response, Error>>) -> Response {
+    // One deadline covers all transactions, including grant lookup. Leave
+    // headroom for transport inside the desktop's two-second GET timeout.
+    match tokio::time::timeout(Duration::from_millis(1500), read).await {
+        Err(_) => unavailable(StreamRead::Deadline),
+        Ok(Err(e)) if e.0 == StatusCode::SERVICE_UNAVAILABLE => {
+            tagged(e.into_response(), StreamRead::OtherUnavailable)
+        }
+        Ok(result) => result.into_response(),
+    }
+}
+
+fn tagged(mut response: Response, outcome: StreamRead) -> Response {
+    response.extensions_mut().insert(outcome);
+    response
+}
+
+fn unavailable(outcome: StreamRead) -> Response {
+    tagged(
+        Error::from(ArtifactError::Unavailable).into_response(),
+        outcome,
+    )
+}
+
+async fn read_with_reauthorization(
+    api: &Api,
+    headers: &HeaderMap,
+    invocation: &str,
+    job: &str,
+    query: Option<String>,
+    method: axum::http::Method,
 ) -> Result<Response, Error> {
-    let guard = text_stream_access(&api.identity, &headers).await?;
+    let mut guard = text_stream_access(&api.identity, headers).await?;
     if method != axum::http::Method::GET
         || query.is_some()
-        || !result_id(&invocation)
-        || !result_id(&job)
+        || !result_id(invocation)
+        || !result_id(job)
     {
         return Err(ArtifactError::Invalid.into());
     }
-    let connection_generation = generation(&headers)?;
+    let connection_generation = generation(headers)?;
     // Provider heartbeats can race the final NOWAIT check. Drop every lock
     // before retrying and re-authorize the entire read, including its input.
     // Never retry a job lock timeout, a write, or a failed authentication.
-    if let Some(response) = snapshot(&api, guard, &invocation, &job, &connection_generation).await?
-    {
-        return Ok(response);
+    // A 70 ms heartbeat can still own the row after the first wait. Permit
+    // one further read, while keeping persistent contention fail-closed.
+    let mut backoff = [35, 75].into_iter();
+    let mut retried = false;
+    loop {
+        match snapshot(api, guard, invocation, job, &connection_generation).await? {
+            Snapshot::Ready(response) if retried => {
+                return Ok(tagged(response, StreamRead::ProviderRecovered));
+            }
+            Snapshot::Ready(response) => return Ok(response),
+            Snapshot::JobLocked => return Ok(unavailable(StreamRead::JobLockTimeout)),
+            Snapshot::ProviderLocked => (),
+        }
+        let Some(delay) = backoff.next() else {
+            return Ok(unavailable(StreamRead::ProviderBusy));
+        };
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+        guard = match text_stream_access(&api.identity, headers).await {
+            Ok(guard) => guard,
+            Err(e @ (AuthError::Unauthenticated | AuthError::Forbidden)) => {
+                return Ok(tagged(
+                    Error::from(e).into_response(),
+                    StreamRead::ReauthorizationDenied,
+                ));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        retried = true;
     }
-    tokio::time::sleep(std::time::Duration::from_millis(35)).await;
-    let guard = text_stream_access(&api.identity, &headers).await?;
-    snapshot(&api, guard, &invocation, &job, &connection_generation)
-        .await?
-        .ok_or_else(|| ArtifactError::Unavailable.into())
+}
+
+enum Snapshot {
+    Ready(Response),
+    JobLocked,
+    ProviderLocked,
+}
+
+fn lock_denied(e: &sqlx::Error) -> bool {
+    e.as_database_error().and_then(|db| db.code()).as_deref() == Some("55P03")
 }
 
 async fn snapshot(
@@ -67,19 +142,21 @@ async fn snapshot(
     invocation: &str,
     job: &str,
     connection_generation: &str,
-) -> Result<Option<Response>, Error> {
+) -> Result<Snapshot, Error> {
     let user = guard.view().user_id.clone();
     let owner = guard.view().personal_owner_id.clone();
     let tx = guard.transaction();
-    sqlx::query("SET LOCAL lock_timeout='750ms'")
-        .execute(&mut **tx)
-        .await
-        .map_err(ArtifactError::Database)?;
     let row=sqlx::query("SELECT j.* FROM jobs j JOIN personal_text_approvals p
         ON p.job_id=j.job_id AND p.quote_id=j.quote_id WHERE j.owner_id=$1 AND j.submitting_user_id=$2
         AND j.invocation_id=$3 AND j.job_id=$4 FOR SHARE OF j")
         .bind(&owner).bind(&user).bind(invocation).bind(job)
-        .fetch_optional(&mut **tx).await.map_err(ArtifactError::Database)?.ok_or(ArtifactError::NotFound)?;
+        .fetch_optional(&mut **tx).await;
+    let row = match row {
+        Ok(Some(row)) => row,
+        Ok(None) => return Err(ArtifactError::NotFound.into()),
+        Err(e) if lock_denied(&e) => return Ok(Snapshot::JobLocked),
+        Err(e) => return Err(ArtifactError::Database(e).into()),
+    };
     let view = crate::store::job_view(&row).map_err(|_| ArtifactError::Integrity)?;
     let revision: i64 = row
         .try_get("state_revision")
@@ -124,12 +201,7 @@ async fn snapshot(
                 .bind(&id).bind(job).fetch_optional(&mut **tx).await;
             let live = match live {
                 Ok(row) => row,
-                Err(e)
-                    if e.as_database_error().and_then(|db| db.code()).as_deref()
-                        == Some("55P03") =>
-                {
-                    return Ok(None);
-                }
+                Err(e) if lock_denied(&e) => return Ok(Snapshot::ProviderLocked),
                 Err(e) => return Err(ArtifactError::Database(e).into()),
             };
             if live.is_some() {
@@ -158,5 +230,32 @@ async fn snapshot(
     }
     let response = private(Json(value).into_response());
     guard.finish().await?;
-    Ok(Some(response))
+    Ok(Snapshot::Ready(response))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn deadline_cancels_a_stalled_stream_read_without_disclosing_content() {
+        let start = std::time::Instant::now();
+        let response =
+            tokio::time::timeout(Duration::from_secs(2), bounded(std::future::pending()))
+                .await
+                .expect("finish inside the client deadline");
+        assert!(start.elapsed() >= Duration::from_millis(1500));
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response.extensions().get::<StreamRead>(),
+            Some(&StreamRead::Deadline)
+        );
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .expect("bounded body");
+        let failure: serde_json::Value = serde_json::from_slice(&body).expect("public error");
+        assert!(failure.get("job").is_none() && failure.get("temporary").is_none());
+        assert!(!body.windows(b"deadline".len()).any(|w| w == b"deadline"));
+    }
 }

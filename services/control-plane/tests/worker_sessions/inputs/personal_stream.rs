@@ -2,9 +2,20 @@
 //! pairing rows are fixtures. No claim of real model timing in this test.
 use super::personal_result::{fetch, grant, place};
 use super::*;
+use orange_control_plane::telemetry::StreamRead;
 use serde_json::Value;
 
 async fn status(c: &Case, token: &str, path: &str, generation: &str) -> (u16, Value) {
+    let (code, body, _) = observed(c, token, path, generation).await;
+    (code, body)
+}
+
+async fn observed(
+    c: &Case,
+    token: &str,
+    path: &str,
+    generation: &str,
+) -> (u16, Value, Option<StreamRead>) {
     let app =
         orange_control_plane::artifacts::http::router(c.f.identity.clone(), c.f.objects.clone());
     let req = axum::http::Request::builder()
@@ -16,6 +27,7 @@ async fn status(c: &Case, token: &str, path: &str, generation: &str) -> (u16, Va
     let response = app.oneshot(req).await.expect("request");
     assert_eq!(response.headers()["cache-control"], "no-store");
     let code = response.status().as_u16();
+    let event = response.extensions().get::<StreamRead>().copied();
     let bytes = axum::body::to_bytes(response.into_body(), 262144)
         .await
         .expect("bounded");
@@ -31,7 +43,7 @@ async fn status(c: &Case, token: &str, path: &str, generation: &str) -> (u16, Va
     } else {
         assert!(body.get("job").is_none() && body.get("temporary").is_none());
     }
-    (code, body)
+    (code, body, event)
 }
 
 #[tokio::test]
@@ -132,7 +144,7 @@ async fn temporary_prefix_is_fenced_and_never_committed_by_the_preview() {
     assert_eq!(first["temporary"]["sequence"], "1");
     assert_eq!(first["stream_id"], queued["stream_id"]);
     // A busy provider is not authority to disclose a cached prefix. Release
-    // the row between reads, then hold it through both attempts.
+    // the row between reads, then hold it through all attempts.
     let mut provider = pool.begin().await.expect("provider barrier");
     sqlx::query("SELECT session_id FROM worker_sessions WHERE session_id=$1 FOR UPDATE")
         .bind(&h.session_id)
@@ -145,16 +157,44 @@ async fn temporary_prefix_is_fenced_and_never_committed_by_the_preview() {
     });
     assert_eq!(probe.0, 200);
     assert_eq!(probe.1["temporary"]["text"], "Hel");
+    // A short heartbeat transaction may outlast the first 35 ms backoff.
+    let mut heartbeat = pool.begin().await.expect("heartbeat barrier");
+    sqlx::query("SELECT session_id FROM worker_sessions WHERE session_id=$1 FOR UPDATE")
+        .bind(&h.session_id)
+        .fetch_one(&mut *heartbeat)
+        .await
+        .expect("lock provider during heartbeat");
+    let started = std::time::Instant::now();
+    let (delayed, _) = tokio::join!(
+        async {
+            let reply = observed(&c, &watch, &route, &gen1).await;
+            println!(
+                "STREAM_HEARTBEAT hold_ms=70 response={} read_ms={}",
+                reply.0,
+                started.elapsed().as_millis()
+            );
+            reply
+        },
+        async {
+            tokio::time::sleep(Duration::from_millis(70)).await;
+            heartbeat.rollback().await.expect("release heartbeat");
+        }
+    );
+    assert_eq!(delayed.0, 200, "short heartbeat should recover");
+    assert_eq!(delayed.2, Some(StreamRead::ProviderRecovered));
+    assert_eq!(delayed.1["temporary"], first["temporary"]);
+    assert_eq!(delayed.1["seq"], first["seq"]);
     let mut provider = pool.begin().await.expect("persistent barrier");
     sqlx::query("SELECT session_id FROM worker_sessions WHERE session_id=$1 FOR UPDATE")
         .bind(&h.session_id)
         .fetch_one(&mut *provider)
         .await
         .expect("worker row");
-    let busy = tokio::time::timeout(Duration::from_secs(2), status(&c, &watch, &route, &gen1))
+    let busy = tokio::time::timeout(Duration::from_secs(2), observed(&c, &watch, &route, &gen1))
         .await
         .expect("bounded provider check");
     assert_eq!(busy.0, 503);
+    assert_eq!(busy.2, Some(StreamRead::ProviderBusy));
     provider.rollback().await.expect("unlock provider");
     println!("STREAM_PROVIDER temporary=read persistent=denied");
     assert_eq!(fetch(&c, &watch, &committed, false).await.0, 404);
@@ -198,6 +238,15 @@ async fn temporary_prefix_is_fenced_and_never_committed_by_the_preview() {
     let mut third = preview.clone();
     third.sequence = 3;
     third.text = "Hello".into();
+    let started = std::time::Instant::now();
+    let timed_out = observed(&c, &watch, &route, &gen1).await;
+    assert_eq!(timed_out.0, 503);
+    assert_eq!(timed_out.2, Some(StreamRead::JobLockTimeout));
+    assert!((750..1500).contains(&started.elapsed().as_millis()));
+    println!(
+        "STREAM_JOB_READ timeout_ms={} replayed=false",
+        started.elapsed().as_millis()
+    );
     let error = tokio::time::timeout(Duration::from_secs(2), raw.publish_text_preview(third))
         .await
         .expect("publisher must finish within worker budget")
@@ -236,16 +285,84 @@ async fn temporary_prefix_is_fenced_and_never_committed_by_the_preview() {
     .expect("user");
     let (_, unrelated) = grant(&c, "text:stream", "of1", &other, false).await;
     assert_eq!(status(&c, &unrelated, &route, &gen1).await.0, 404);
-    sqlx::query("UPDATE personal_job_grants SET revoked=true WHERE grant_id=$1::text::uuid")
+    // Wait until the first reader holds the grant and is blocked on this
+    // job. Then release only the job. The NOWAIT conflict drops that read's
+    // authority and permits the queued revocation to win before a fresh GET.
+    let mut provider = pool.begin().await.expect("provider barrier");
+    sqlx::query("SELECT session_id FROM worker_sessions WHERE session_id=$1 FOR UPDATE")
+        .bind(&h.session_id)
+        .fetch_one(&mut *provider)
+        .await
+        .expect("worker row");
+    let mut job = pool.begin().await.expect("job barrier");
+    let blocker: i32 =
+        sqlx::query_scalar("SELECT pg_backend_pid() FROM jobs WHERE job_id=$1 FOR UPDATE")
+            .bind(&c.f.job)
+            .fetch_one(&mut *job)
+            .await
+            .expect("block after grant");
+    let (denied, _) = tokio::join!(observed(&c, &watch, &route, &gen2), async {
+        tokio::time::timeout(Duration::from_millis(650), async {
+            loop {
+                let waiting: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                    WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid)))",
+                )
+                .bind(blocker)
+                .fetch_one(&pool)
+                .await
+                .expect("observe own database");
+                if waiting {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("read reached the job after authenticating");
+        job.rollback().await.expect("release only job");
+        let changed = sqlx::query(
+            "UPDATE personal_job_grants SET revoked=true WHERE grant_id=$1::text::uuid",
+        )
         .bind(&grant_id)
         .execute(&pool)
         .await
         .expect("revoke");
+        assert_eq!(changed.rows_affected(), 1);
+    });
+    provider.rollback().await.expect("unlock provider");
+    assert_eq!(denied.0, 401);
+    assert_eq!(denied.2, Some(StreamRead::ReauthorizationDenied));
+    println!("STREAM_RECHECK revoked=401 preview=false");
     assert_eq!(status(&c, &watch, &route, &gen2).await.0, 401);
-    let (_, fresh) = grant(&c, "text:stream", "of1", &c.f.user, false).await;
-    raw.commit_output(tokio_stream::iter(output_frames(&h, &response)))
-        .await
-        .expect("normal commit");
+    let (fresh_id, fresh) = grant(&c, "text:stream", "of1", &c.f.user, false).await;
+    let (commit, concurrent) = tokio::join!(
+        raw.commit_output(tokio_stream::iter(output_frames(&h, &response))),
+        status(&c, &fresh, &route, &gen2)
+    );
+    commit.expect("normal commit");
+    assert_eq!(concurrent.0, 200);
+    if concurrent.1["job"]["execution_state"] == "succeeded" {
+        assert!(concurrent.1["temporary"].is_null());
+    } else {
+        assert_eq!(concurrent.1["job"]["execution_state"], "running");
+        assert!(
+            concurrent.1["temporary"].is_null()
+                || concurrent.1["temporary"] == retained["temporary"]
+        );
+    }
+    let counts: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1),
+                (SELECT count(*) FROM job_response_commits WHERE job_id=$1),
+                (SELECT count(*) FROM job_settlements WHERE job_id=$1),
+                (SELECT count(*) FROM job_usage_facts WHERE job_id=$1)",
+    )
+    .bind(&c.f.job)
+    .fetch_one(&pool)
+    .await
+    .expect("commit cardinality");
+    assert_eq!(counts, (1, 1, 1, 1));
+    println!("STREAM_COMMIT concurrent=true attempts=1 commits=1 settlements=1 usage=1");
     assert!(raw.publish_text_preview(preview).await.is_err());
     let (code, last) = status(&c, &fresh, &route, &gen2).await;
     assert_eq!(code, 200, "{last}");
@@ -275,6 +392,33 @@ async fn temporary_prefix_is_fenced_and_never_committed_by_the_preview() {
         .await
         .expect("delete source");
     assert_eq!(fetch(&c, &fresh, &committed, false).await.0, 403);
+    let mut blocked = pool.begin().await.expect("stalled authorization");
+    sqlx::query(
+        "SELECT grant_id FROM personal_job_grants WHERE grant_id=$1::text::uuid FOR UPDATE",
+    )
+    .bind(&fresh_id)
+    .fetch_one(&mut *blocked)
+    .await
+    .expect("lock grant");
+    let started = std::time::Instant::now();
+    let unavailable =
+        tokio::time::timeout(Duration::from_secs(2), observed(&c, &fresh, &route, &gen2))
+            .await
+            .expect("bounded authorization");
+    assert_eq!(unavailable.0, 503);
+    assert_eq!(unavailable.2, Some(StreamRead::OtherUnavailable));
+    assert!((750..1500).contains(&started.elapsed().as_millis()));
+    println!(
+        "STREAM_AUTH blocked_ms={} read_denied=true",
+        started.elapsed().as_millis()
+    );
+    sqlx::query("UPDATE personal_job_grants SET revoked=true WHERE grant_id=$1::text::uuid")
+        .bind(&fresh_id)
+        .execute(&mut *blocked)
+        .await
+        .expect("revoke blocked grant");
+    blocked.commit().await.expect("unlock grant");
+    assert_eq!(status(&c, &fresh, &route, &gen2).await.0, 401);
     connection.close();
     drop(raw);
     gateway.stop().await;

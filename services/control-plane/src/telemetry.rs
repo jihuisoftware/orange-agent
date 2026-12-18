@@ -34,9 +34,34 @@ impl ApiRole {
     }
 }
 
+/// Response extension for the personal stream GET. Never serialized on the job API.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StreamRead {
+    ProviderRecovered,
+    ProviderBusy,
+    JobLockTimeout,
+    Deadline,
+    OtherUnavailable,
+    ReauthorizationDenied,
+}
+
+impl StreamRead {
+    fn label(self) -> &'static str {
+        match self {
+            Self::ProviderRecovered => "provider_recovered",
+            Self::ProviderBusy => "provider_busy",
+            Self::JobLockTimeout => "job_lock_timeout",
+            Self::Deadline => "deadline",
+            Self::OtherUnavailable => "other_unavailable",
+            Self::ReauthorizationDenied => "reauthorization_denied",
+        }
+    }
+}
+
 #[derive(Clone)]
 struct HttpMetrics {
     requests: Counter<u64>,
+    stream_reads: Option<Counter<u64>>,
     duration: Histogram<f64>,
     active: UpDownCounter<i64>,
     role: KeyValue,
@@ -121,6 +146,14 @@ async fn bind_with_operations(
         .build();
     let meter = provider.meter("orange-control-plane");
     let metrics = HttpMetrics {
+        stream_reads: matches!(role, ApiRole::User).then(|| {
+            meter
+                .u64_counter("orange.personal.stream.read.events")
+                .with_description(
+                    "Personal stream reads that retried or could not produce a snapshot",
+                )
+                .build()
+        }),
         requests: meter
             .u64_counter("orange.http.responses")
             .with_description("HTTP responses with completed headers")
@@ -204,6 +237,12 @@ async fn record(State(metrics): State<HttpMetrics>, request: Request, next: Next
     let _active = ActiveRequest(&metrics);
     let start = Instant::now();
     let response = next.run(request).await;
+    if let (Some(counter), Some(event)) = (
+        &metrics.stream_reads,
+        response.extensions().get::<StreamRead>(),
+    ) {
+        counter.add(1, &[KeyValue::new("outcome", event.label())]);
+    }
     let status = match response.status().as_u16() / 100 {
         1 => "1xx",
         2 => "2xx",
@@ -231,6 +270,72 @@ mod tests {
     use std::{sync::Arc, time::Duration};
     use tokio::{sync::Notify, time::timeout};
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn personal_stream_metrics_export_only_bounded_outcomes() {
+        let app = Router::new().route(
+            "/read/{id}",
+            get(|request: Request<Body>| async move {
+                let mut response = StatusCode::SERVICE_UNAVAILABLE.into_response();
+                if let Some(outcome) = request.extensions().get::<StreamRead>() {
+                    response.extensions_mut().insert(*outcome);
+                }
+                response
+            }),
+        );
+        let (app, _endpoint, address) = bind(
+            app,
+            ApiRole::User,
+            "127.0.0.1:0".parse().expect("local address"),
+        )
+        .await
+        .expect("private listener");
+        let cases = [
+            StreamRead::ProviderRecovered,
+            StreamRead::ProviderBusy,
+            StreamRead::JobLockTimeout,
+            StreamRead::Deadline,
+            StreamRead::OtherUnavailable,
+            StreamRead::ReauthorizationDenied,
+        ];
+        // An unrelated 503 must not contribute to the personal stream counter.
+        for event in cases.into_iter().map(Some).chain(std::iter::once(None)) {
+            let mut request = Request::get("/read/private-id?input=hidden")
+                .header("authorization", "Bearer private-token")
+                .body(Body::empty())
+                .expect("request");
+            if let Some(event) = event {
+                request.extensions_mut().insert(event);
+            }
+            let response = app.clone().oneshot(request).await.expect("response");
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert!(response.headers().get("outcome").is_none());
+        }
+        let body = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("local client")
+            .get(format!("http://{address}/metrics"))
+            .send()
+            .await
+            .expect("scrape")
+            .text()
+            .await
+            .expect("metrics body");
+        for marker in ["private-id", "hidden", "private-token", "/read/"] {
+            assert!(!body.contains(marker));
+        }
+        let prefix = "orange_personal_stream_read_events_total";
+        let rows: Vec<_> = body
+            .lines()
+            .filter(|line| line.starts_with(prefix))
+            .collect();
+        assert_eq!(rows.len(), cases.len());
+        for outcome in cases {
+            let expected = format!("{prefix}{{outcome=\"{}\"}} 1", outcome.label());
+            assert!(rows.contains(&expected.as_str()), "missing {expected}");
+        }
+    }
 
     #[tokio::test]
     async fn actual_scrape_separates_roles_and_never_exports_request_data() {

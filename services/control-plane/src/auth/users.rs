@@ -471,6 +471,12 @@ impl UserIdentity {
             sqlx::query("SET LOCAL lock_timeout='3s'")
                 .execute(&mut *tx)
                 .await?;
+        } else if scope == DesktopScope::TextStream {
+            // Bound contention even before the stream handler receives its
+            // guard. Dropping an HTTP future alone does not cancel a PG wait.
+            sqlx::query("SET LOCAL lock_timeout='750ms'")
+                .execute(&mut *tx)
+                .await?;
         }
         let row = sqlx::query(
             "SELECT g.user_id,g.owner_id,g.session_id,
