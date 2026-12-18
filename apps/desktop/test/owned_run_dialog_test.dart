@@ -83,6 +83,59 @@ class _Runs implements RustLibApi {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _LostControl extends _Runs {
+  _LostControl(this.applied);
+  final bool applied;
+  int controls = 0, progress = 0;
+  OwnedRun pending(bool held) => OwnedRun(
+    id: 'original',
+    peer: 'mine',
+    fingerprint: 'pinned',
+    state: 'queued',
+    total: 2,
+    completed: 0,
+    deadlineUnix: expires,
+    nextUnix: expires,
+    waiting: OwnedRunWait(
+      reason: held ? 'held' : 'scheduled',
+      observedUnix: '1',
+      controlRevision: held ? 1 : 0,
+    ),
+  );
+  @override
+  Future<List<OwnedRun>> crateApiOwnedNodeListOwnedRuns({
+    required String handle,
+    required String peer,
+  }) async => [pending(false)];
+  @override
+  Future<OwnedRun> crateApiOwnedNodeSetOwnedRunPaused({
+    required String handle,
+    required String peer,
+    required String id,
+    required int completed,
+    required int controlRevision,
+    required bool pause,
+  }) async {
+    controls++;
+    expect(
+      (peer, id, completed, controlRevision, pause),
+      ('mine', 'original', 0, 0, true),
+    );
+    throw const BridgeError(code: 'OWNED_UNCONFIRMED', correlationId: 'lost');
+  }
+
+  @override
+  Future<OwnedRun> crateApiOwnedNodeInspectOwnedRunProgress({
+    required String handle,
+    required String peer,
+    required String id,
+  }) async {
+    expect((peer, id), ('mine', 'original'));
+    progress++;
+    return pending(applied);
+  }
+}
+
 void main() {
   final answer = find.byKey(const ValueKey('run-result'));
   Future<void> tap(WidgetTester t, String label) async {
@@ -90,6 +143,36 @@ void main() {
     await t.ensureVisible(button);
     await t.tap(button);
     await t.pump();
+  }
+
+  for (final applied in [false, true]) {
+    testWidgets(
+      'lost hold response reads only original metadata applied=$applied',
+      (t) async {
+        final api = _LostControl(applied);
+        RustLib.initMock(api: api);
+        addTearDown(RustLib.dispose);
+        await t.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: OwnedRunDialog(handle: 'local', device: _Runs.device),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        await tap(t, '暂停计划');
+        await t.pumpAndSettle();
+        await tap(t, '确认暂停');
+        await t.pumpAndSettle();
+        expect(find.text(applied ? '恢复计划' : '暂停计划'), findsOneWidget);
+        expect(
+          find.textContaining(applied ? '已核对原任务，计划已暂停' : '未确认本次变更'),
+          findsOneWidget,
+        );
+        expect((api.controls, api.progress, api.reads), (1, 1, 0));
+        expect(answer, findsNothing);
+      },
+    );
   }
 
   Future<_Runs> checking(WidgetTester t) async {

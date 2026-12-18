@@ -9,8 +9,8 @@ use super::workspace_wire::{
 };
 use super::workspace_wire::{CARGO_PIN, CARGO_PROFILE, CargoReport, cargo_snapshot};
 use super::{
-    Access, Host, Result, TTL, access, changed, db, digest, invalid, local, now, response, storage,
-    transport, uuid4,
+    Access, CLIENT_TTL, Host, Result, access, changed, db, digest, invalid, local, now, response,
+    storage, transport, uuid4,
 };
 use crate::api::{
     host::HostWorkspaceRef,
@@ -333,7 +333,7 @@ pub(crate) async fn review(
             module,
             files,
             required,
-            approve_by: at + TTL,
+            approve_by: super::approval_deadline(at),
             start_at,
             deadline: start_at + 3600,
         };
@@ -395,7 +395,7 @@ pub(crate) async fn begin(handle: String, id: String, approval: String) -> Resul
             return Err(changed());
         }
         let p = h.virtual_review.take().ok_or_else(changed)?;
-        if p.issued.elapsed() >= Duration::from_secs(TTL as u64)
+        if p.issued.elapsed() >= Duration::from_secs(CLIENT_TTL as u64)
             || p.w.approve_by <= now()?
             || approval != p.w.approval("upload")
         {

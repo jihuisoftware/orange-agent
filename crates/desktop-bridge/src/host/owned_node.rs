@@ -26,6 +26,30 @@ use std::{
 use uuid::Uuid;
 
 use wire::*;
+
+// Peers reject absolute expiries beyond now + TTL. With whole-second
+// timestamps even a subsecond lead can otherwise exceed that upper bound.
+// Keep the protocol and all server-issued tickets unchanged.
+const CLIENT_TTL: i64 = TTL - 5;
+fn approval_deadline(issued: i64) -> i64 {
+    issued.saturating_add(CLIENT_TTL)
+}
+
+#[cfg(test)]
+#[test]
+fn local_approvals_fit_the_peer_window_across_second_boundaries() {
+    let issued = 1000;
+    let expiry = approval_deadline(issued);
+    let accepts = |at, deadline| at < deadline && deadline <= at + TTL;
+    assert!(!accepts(issued - 1, issued + TTL));
+    for offset in -5..=5 {
+        assert!(accepts(issued + offset, expiry));
+    }
+    assert!(accepts(expiry - 1, expiry));
+    assert!(!accepts(expiry, expiry));
+    assert!(expiry < issued + TTL);
+}
+
 type Result<T> = std::result::Result<T, BridgeError>;
 
 pub(super) struct Pending {
@@ -260,7 +284,7 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
             backend: offer.backend.clone(),
             peer,
             model_sha256: offer.model_sha256.clone(),
-            expires_unix: offer.expires.min(t + TTL).to_string(),
+            expires_unix: offer.expires.min(approval_deadline(t)).to_string(),
             question: None,
             output_limit: None,
         };
@@ -298,7 +322,7 @@ pub(crate) async fn review_limited(
             model_sha256: a.view.model_sha256,
             text,
             max_tokens: limit,
-            expires: now()? + TTL,
+            expires: approval_deadline(now()?),
         };
         if !q.valid() {
             return Err(invalid());
@@ -341,7 +365,7 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         if h.owned_review.as_ref().is_none_or(|p|p.view.review_id!=id){return Err(changed())}
         let pending=h.owned_review.take().ok_or_else(changed)?;
         let v=pending.view;
-        if proof!=v.digest||pending.issued.elapsed()>=Duration::from_secs(TTL as u64)||
+        if proof!=v.digest||pending.issued.elapsed()>=Duration::from_secs(CLIENT_TTL as u64)||
             v.expires_unix.parse::<i64>().map_err(storage)?<=now()?{return Err(changed())}
         let db=db(h)?;
         match &pending.action{

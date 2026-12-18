@@ -294,27 +294,32 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     reading = progress(ticket, row, reading);
   }
 
+  Future<OwnedRun> readProgress(OwnedRun row) async {
+    final update = await inspectOwnedRunProgress(
+      handle: handle,
+      peer: peer,
+      id: row.id,
+    );
+    if (update.id != row.id ||
+        update.peer != peer ||
+        update.fingerprint != row.fingerprint ||
+        update.total != row.total ||
+        update.completed < row.completed ||
+        update.deadlineUnix != row.deadlineUnix ||
+        update.result != null) {
+      throw const FormatException();
+    }
+    return update;
+  }
+
   Future<void> progress(int ticket, OwnedRun row, Future<void>? prior) async {
     // A completed native read advances the receipt revision, even when the
     // dialog stopped following it. Never race it with another operation.
     if (prior != null) await prior;
     if (!current(ticket) || following != row.id) return;
     try {
-      final update = await inspectOwnedRunProgress(
-        handle: handle,
-        peer: peer,
-        id: row.id,
-      );
+      final update = await readProgress(row);
       if (!current(ticket) || following != row.id) return;
-      if (update.id != row.id ||
-          update.peer != peer ||
-          update.fingerprint != row.fingerprint ||
-          update.total != row.total ||
-          update.completed < row.completed ||
-          update.deadlineUnix != row.deadlineUnix ||
-          update.result != null) {
-        throw const FormatException();
-      }
       setState(() {
         rows = [for (final old in rows) old.id == row.id ? update : old];
         if (!canFollow(update)) {
@@ -814,7 +819,34 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       });
     } catch (e) {
       if (!current(n)) return;
-      note = e is BridgeError && e.code == 'OWNED_DENIED'
+      var denied = e is BridgeError && e.code == 'OWNED_DENIED';
+      if (control && !denied) {
+        // The native host consumed the old revision before POST. Recover only
+        // the original metadata and never resend or transfer the answer.
+        try {
+          final state = await readProgress(row);
+          if (!current(n)) return;
+          final wait = state.waiting;
+          final matched =
+              state.state == 'queued' &&
+              wait != null &&
+              wait.controlRevision == row.waiting!.controlRevision + 1 &&
+              (wait.reason == 'held') == (action == _Action.pause);
+          setState(() {
+            rows = [for (final old in rows) old.id == row.id ? state : old];
+            busy = false;
+            note = matched
+                ? (action == _Action.pause ? '已核对原任务，计划已暂停。' : '已核对原任务，计划已恢复。')
+                : '未确认本次变更，已刷新原任务。请按当前状态操作，不会自动重发。';
+          });
+          top();
+          return;
+        } catch (readError) {
+          if (!current(n)) return;
+          denied = readError is BridgeError && readError.code == 'OWNED_DENIED';
+        }
+      }
+      note = denied
           ? '授权已撤销。请重新核对设备。'
           : control
           ? '暂停或恢复未确认。请跟踪原任务核对状态，不会自动重复操作。'

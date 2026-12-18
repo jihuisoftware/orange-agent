@@ -4,8 +4,8 @@ use super::run_wire::{
     PURPOSE, Plan, Receipt, SetHold, State, Step, Submit, WINDOW, Wait, WaitReason,
 };
 use super::{
-    Access, Action, Method, Result, TTL, Uuid, access, changed, db, invalid, local, now, response,
-    storage, transport, uuid4,
+    Access, Action, CLIENT_TTL, Method, Result, Uuid, access, changed, db, invalid, local, now,
+    response, storage, transport, uuid4,
 };
 use crate::api::owned_node::{OwnedDevice, OwnedRun, OwnedRunReview, OwnedRunStep, OwnedRunWait};
 use rusqlite::params;
@@ -68,7 +68,7 @@ pub(crate) async fn review(
             backend: device.backend.clone(),
             model_sha256: device.model_sha256.clone(),
             purpose: PURPOSE.into(),
-            approve_by: t + TTL,
+            approve_by: super::approval_deadline(t),
             start_at,
             deadline: start_at + i64::from(window),
             steps: steps
@@ -129,7 +129,7 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
         }
         let pending = h.owned_plan.take().ok_or_else(changed)?;
         let plan = pending.plan;
-        if pending.issued.elapsed() >= Duration::from_secs(TTL as u64)
+        if pending.issued.elapsed() >= Duration::from_secs(CLIENT_TTL as u64)
             || plan.approve_by <= now()?
             || approvals != plan.approvals()
         {
@@ -321,7 +321,7 @@ pub(crate) async fn hold(
             params![peer,reference,completed],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|_|changed())?;
         let last=raw.and_then(|v|serde_json::from_str::<Wait>(&v).ok()).ok_or_else(changed)?;
         if last.control_revision!=control_revision || (last.reason==WaitReason::Held)==pause {return Err(changed())}
-        let command=SetHold{fingerprint:fp,completed,control_revision,pause,expires:now()?+TTL};
+        let command=SetHold{fingerprint:fp,completed,control_revision,pause,expires:super::approval_deadline(now()?)};
         // Lose the control capability before network I/O. An uncertain POST
         // can be reconciled by GET but is never replayed here.
         if db.execute("UPDATE owned_runs SET revision=revision+1,waiting=NULL WHERE id=? AND peer=? AND revision=? AND state='queued'",
