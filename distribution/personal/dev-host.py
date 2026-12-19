@@ -146,6 +146,328 @@ def build_app():
     return app/'build/linux/x64/release/bundle'
 
 
+
+def preflight(target):
+    # Verify the build against the original GPU profile on loopback with new
+    # state and no peer, inference, or access to the user's task database.
+    launcher=runpy.run_path(str(target/ENTRY))
+    for path,pin in launcher['BACKEND'].items():
+        require(sha(Path(path))==pin,'Unexpected backend')
+    cfg=json.loads((LIVE/'config.json').read_bytes())
+    host,port=cfg['bind'].split(':')
+    require(launcher['config'](host,int(port),cfg['nvidia']['uuid'])==cfg,'Unrecognized profile')
+    for name,pin in launcher['PINS'].items():
+        if name!=NODE:
+            require(sha(LIVE/name)==pin,'Local model or launcher changed')
+    cfg.update(bind='127.0.0.1:0',allow_private_lan=False)
+    with tempfile.TemporaryDirectory(dir='/tmp',prefix='oa-dev-') as temp:
+        state=Path(temp)
+        save(state/'temp.json',cfg)
+        proc=subprocess.Popen([target/NODE,state/'temp.json',state],stdout=subprocess.DEVNULL)
+        try:
+            for _ in range(160):
+                require(proc.poll() is None,'Probe exited')
+                if (state/'owner.sock').exists():
+                    break
+                time.sleep(.1)
+            status=json.loads(cmd(target/NODE,'--control',state,'status',timeout=5))
+            require(not status['peers'] and not status['quarantined'] and
+                    status['endpoint'].startswith('https://127.0.0.1:') and
+                    status['backend']=='nvidia-llama.cpp','Unexpected candidate state')
+            cmd(target/NODE,'--control',state,'stop',timeout=5)
+            require(proc.wait(timeout=10)==0,'Probe shutdown failed')
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=8)
+    print('PASS native GPU node startup and shutdown, loopback only, no jobs')
+
+
+def inventory(folder):
+    return {p.relative_to(folder).as_posix():sha(p) for p in sorted(folder.rglob('*'))
+            if p.is_file() and p!=folder/'manifest.json'}
+
+
+def checked(key):
+    require(re.fullmatch(r'[a-f0-9]{64}|initial-[a-f0-9]{16}',key),'Bad release name')
+    path=RELEASES/key
+    require(path.resolve()==path and path.is_dir(),'Unknown release')
+    expected=json.loads((path/'manifest.json').read_bytes())
+    require(expected['id']==key and inventory(path)==expected['files'],'Release changed')
+    return path
+
+
+def dependencies(path):
+    for p in [path/NODE,path/'app/orange_desktop',path/'app/lib/libflutter_linux_gtk.so']:
+        result=cmd('ldd',p).decode()
+        require('not found' not in result,'Missing libraries for '+p.name)
+
+
+def package(key,manifest,node,app):
+    if (RELEASES/key).exists():
+        checked(key)
+        return
+    source=SRC/'server/distribution/personal'
+    with tempfile.TemporaryDirectory(dir=RELEASES) as temp:
+        stage=Path(temp)/'stage'
+        stage.mkdir()
+        require(not any(p.is_symlink() for p in app.rglob('*')),'Unexpected link in application')
+        shutil.copytree(app,stage/'app')
+        helper=stage/'app/libexec'
+        helper.mkdir(exist_ok=True)
+        shutil.copyfile(source/'nearby-pair.py',helper/'nearby-pair.py')
+        shutil.copyfile(node,stage/NODE)
+        (stage/NODE).chmod(0o700)
+        launcher=(source/ENTRY).read_text()
+        original=runpy.run_path(str(source/ENTRY))['PINS']['node']
+        require(launcher.count(original)==1,'Ambiguous node pin')
+        write(stage/ENTRY,launcher.replace(original,sha(stage/NODE)).encode())
+        pins=runpy.run_path(str(stage/ENTRY))['PINS']
+        require(pins['node']==sha(stage/NODE),'Wrong launcher binding')
+        info={i:manifest[i] for i in ('server','desktop','version')}
+        info['id']=key
+        save(stage/'app/release.json',info)
+        dependencies(stage)
+        save(stage/'manifest.json',dict(**info,files=inventory(stage)))
+        stage.rename(RELEASES/key)
+    checked(key)
+    print('PASS binary and deployment checks',key[:16],flush=True)
+
+
+def control(action='status'):
+    require(action in ('status','pause','resume'),'Not a service control')
+    return json.loads(cmd(LIVE/NODE,'--control',LIVE/'state',action,timeout=8,stderr=subprocess.DEVNULL))
+
+
+def health():
+    require(cmd('systemctl','--user','is-active',UNIT).strip()==b'active','Node inactive')
+    s=control()
+    require(not s['quarantined'] and s['backend']=='nvidia-llama.cpp','GPU not released or backend changed')
+    cfg=json.loads((LIVE/'config.json').read_bytes())
+    require(s['endpoint']=='https://'+cfg['bind'],'Endpoint drift')
+    return s
+
+
+def identity(s):
+    peers=hashlib.sha256(json.dumps(sorted(s['peers'])).encode()).hexdigest()
+    return [s['device'],s['endpoint'],s['backend'],peers,sha(LIVE/'config.json'),
+            s.get('model_sha256','74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db')]
+
+
+def read_pointer(pointer):
+    if not pointer.is_symlink():
+        require(not pointer.exists(),'Manual release pointer detected')
+        return None
+    target=pointer.resolve(strict=True)
+    require(target.parent==RELEASES,'Invalid release pointer')
+    return target.name
+
+
+def link(pointer,key):
+    if not key:
+        if pointer.is_symlink():
+            pointer.unlink()
+        return
+    path=checked(key)
+    with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+        dest=Path(temp)/'release'
+        dest.symlink_to(path)
+        os.replace(dest,pointer)
+
+
+def initial():
+    switch=runpy.run_path(str(SRC/'server/distribution/personal/switch-node.py'))
+    pins={name:sha(LIVE/name) for name in (NODE,ENTRY)}
+    require(pins in [*switch['SOURCES'].values(),switch['NEW']],'Unrecognized existing installation')
+    key='initial-'+pins[NODE][:16]
+    if not (RELEASES/key).exists():
+        with tempfile.TemporaryDirectory(dir=RELEASES) as temp:
+            backup=Path(temp)/'backup'
+            backup.mkdir()
+            for name in (NODE,ENTRY):
+                shutil.copy2(LIVE/name,backup/name)
+            save(backup/'manifest.json',dict(id=key,files=pins))
+            backup.rename(RELEASES/key)
+    checked(key)
+    return key
+
+
+def exact(release):
+    require(all(sha(LIVE/name)==sha(release/name) for name in (NODE,ENTRY)),
+            'Current binary or launcher differs; refusing replacement')
+
+
+def ready(expected,paused):
+    for _ in range(100):
+        try:
+            s=health()
+        except (subprocess.SubprocessError,RuntimeError,ValueError):
+            time.sleep(.25)
+            continue
+        require(identity(s)==expected and s['paused']==paused,'Device, peers or pause state changed')
+        return
+    raise RuntimeError('Service did not reach healthy state')
+
+
+def idle(s):
+    require(not s.get('active') and not s.get('workspace_active') and not s['quarantined'],
+            'Node has active work or outstanding cleanup')
+    require(not os.path.lexists(LIVE/'state/pair.json'),'Outstanding pairing; do not rotate its credential')
+    import contextlib
+    with contextlib.closing(sqlite3.connect((LIVE/'state/node.sqlite').as_uri()+'?mode=ro',uri=True)) as db:
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE name='scheduled_runs'").fetchone():
+            require(not db.execute("SELECT 1 FROM scheduled_runs WHERE state IN ('queued','running','cancelling') OR plan IS NOT NULL OR answer IS NOT NULL").fetchone(),
+                    'Pending schedule or retained result; defer deployment')
+
+
+def menu(data):
+    location=ROOT.parent/'applications/orange-agent.desktop'
+    expected=f"""[Desktop Entry]
+Type=Application
+Name=Orange Agent
+Exec={ROOT}/current/app/orange_desktop
+Icon=network-workgroup
+Terminal=false
+Categories=Network;
+X-Orange-Managed=personal-dev
+""".encode()
+    if os.path.lexists(location):
+        require(location.is_file() and not location.is_symlink() and location.read_bytes()==expected,
+                'Unmanaged desktop entry')
+    if data=='validate':
+        return
+    if data:
+        location.parent.mkdir(exist_ok=True)
+        write(location,expected)
+        cmd('desktop-file-validate',location)
+    else:
+        location.unlink(missing_ok=True)
+
+
+def swap(target,expected_keys):
+    # Never replace the identity, database, model, config, or service unit.
+    check=runpy.run_path(str(SRC/'server/distribution/personal/switch-node.py'))
+    state=LIVE/'state'
+    check['private'](LIVE)
+    check['private'](state)
+    check['regular'](state/'node.lock')
+    with (state/'node.lock').open('rb') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        check['idle'](state)
+        for name in (NODE,ENTRY):
+            require(sha(LIVE/name) in {sha(k/name) for k in expected_keys},'Unexpected deployment input')
+        for name in (NODE,ENTRY):
+            write(LIVE/name,(target/name).read_bytes(),0o700 if name==NODE else 0o600)
+        exact(target)
+
+
+def service(action):
+    cmd('systemctl','--user',action,UNIT,timeout=75)
+
+
+def restore(plan):
+    old,new=checked(plan['before']),checked(plan['after'])
+    # An interrupted switch may have completed either of its two atomic copies.
+    try:
+        s=health()
+    except (RuntimeError,subprocess.SubprocessError):
+        s=None
+    if s:
+        require(identity(s)==plan['identity'],'Device or pairing changed, inspect before recovery')
+        idle(s)
+        if not s['paused']:
+            control('pause')
+    if not s or not all(sha(LIVE/name)==sha(old/name) for name in (NODE,ENTRY)):
+        service('stop')
+        swap(old,[old,new])
+        service('start')
+    ready(plan['identity'],True)
+    link(CURRENT,plan['before'])
+    link(PREVIOUS,plan['previous'])
+    menu((old/'app').is_dir())
+    if not plan['paused']:
+        control('resume')
+    ready(plan['identity'],plan['paused'])
+    PENDING.unlink()
+
+
+def activate(key):
+    guard=os.open(LIVE,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fcntl.flock(guard,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        transition(key)
+    finally:
+        os.close(guard)
+
+
+def transition(key):
+    if PENDING.exists():
+        restore(json.loads(PENDING.read_bytes()))
+        raise RuntimeError('Recovered previous version; inspect before a new switch')
+    target=checked(key)
+    before=read_pointer(CURRENT) or initial()
+    old=checked(before)
+    exact(old)
+    status=health()
+    if key==before:
+        print('Already deployed; no restart')
+        report(True)
+        return
+    if (target/'app').exists():
+        dependencies(target)
+        preflight(target)
+    require(not any(os.path.lexists(LIVE/f) for f in ('allow-workspaces','allow-pool')),
+            'Optional grants require a separately reviewed deployment')
+    menu('validate')
+    idle(status)
+    plan=dict(before=before,after=key,previous=read_pointer(PREVIOUS),identity=identity(status),paused=status['paused'])
+    save(PENDING,plan)
+    try:
+        if not plan['paused']:
+            control('pause')
+        paused=health()
+        require(paused['paused'] and identity(paused)==plan['identity'],'Admission fence not established')
+        idle(paused)
+        service('stop')
+        swap(target,[old])
+        service('start')
+        ready(plan['identity'],True)
+        menu((target/'app').is_dir())
+        link(PREVIOUS,before)
+        link(CURRENT,key)
+        if not plan['paused']:
+            control('resume')
+        ready(plan['identity'],plan['paused'])
+    except BaseException:
+        restore(plan)
+        raise
+    PENDING.unlink()
+    print('PASS device, endpoint, existing pairings and pause state preserved')
+    report(True)
+
+
+def rollback():
+    if PENDING.exists():
+        activate(json.loads(PENDING.read_bytes())['before'])
+        return
+    key=read_pointer(PREVIOUS)
+    require(key,'No rollback target')
+    activate(key)
+
+
+def report(verify):
+    key=read_pointer(CURRENT)
+    if key and verify:
+        path=checked(key)
+        exact(path)
+        if (path/'app').exists():
+            dependencies(path)
+    status=health()
+    print(json.dumps(dict(release=key,previous=read_pointer(PREVIOUS),healthy=True,
+        paired=len(status['peers']),active=status['active'] is not None,paused=status['paused'],
+        pending_switch=PENDING.exists(),backend=status['backend'],node=sha(LIVE/NODE)),sort_keys=True))
+
+
 def main():
     os.umask(0o077)
     require(os.getuid()!=0 and Path.cwd()==ROOT and ROOT.stat().st_uid==os.getuid()
@@ -156,14 +478,22 @@ def main():
         for directory in (SRC,RELEASES,ROOT/'build'):
             directory.mkdir(exist_ok=True)
             require(directory.resolve()==directory,'Linked directory')
-        if action in ('node','desktop'):
+        if action in ('node','desktop','build','deploy'):
             manifest=source(key)
             if action=='desktop':
                 print(build_app())
                 return
             node=build_node()
             print('Node SHA-256',sha(node))
-            return
+            if action=='node':
+                return
+            package(key,manifest,node,build_app())
+            if action=='deploy':
+                activate(key)
+        elif action=='rollback':
+            rollback()
+        elif action in ('status','verify'):
+            report(action=='verify')
         else:
             raise ValueError('Bad action')
 
