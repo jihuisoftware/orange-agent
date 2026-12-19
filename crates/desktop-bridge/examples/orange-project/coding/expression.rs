@@ -4,6 +4,7 @@ use super::{Files, literals, targets::Target};
 use std::{collections::BTreeSet, ops::Range};
 use syn::{Expr, Stmt, spanned::Spanned, visit::Visit};
 
+mod arithmetic;
 pub(super) mod normalize;
 pub(super) mod sites;
 #[cfg(test)]
@@ -23,6 +24,7 @@ pub(super) struct Edit {
 enum Focus {
     Return,
     Related(sites::Group),
+    Arithmetic(arithmetic::Arithmetic),
     Normalize(normalize::Input),
     TextFlow(text_flow::Plan),
     Constructor(BTreeSet<String>),
@@ -416,7 +418,7 @@ impl Edit {
                 "model_text"
             }
             Focus::Return | Focus::Constructor(_) => "model_expression",
-            Focus::Related(_) => "model_guard",
+            Focus::Related(_) | Focus::Arithmetic(_) => "model_guard",
         }
     }
     pub fn replace(&self, t: &Target, files: &Files, raw: &str) -> Option<Files> {
@@ -427,6 +429,14 @@ impl Edit {
         }
         if let Focus::Normalize(input) = &self.focus {
             return input.replace(t, files, text);
+        }
+        if let Focus::Arithmetic(arithmetic) = &self.focus {
+            let mut body = files.get(&t.path)?.get(t.body.clone())?.to_owned();
+            if body.get(self.span.clone())? != self.original {
+                return None;
+            }
+            body.replace_range(self.span.clone(), arithmetic.accepts(text)?);
+            return t.replace(files, &body, "rust");
         }
         if let Focus::Related(sites) = &self.focus {
             return sites.replace(t, files, text);
@@ -486,6 +496,7 @@ impl Edit {
             | Focus::Related(_)
             | Focus::Normalize(_)
             | Focus::TextFlow(_)
+            | Focus::Arithmetic(_)
             | Focus::Constructor(_) => None,
         } {
             let mut probe = CountOperand {

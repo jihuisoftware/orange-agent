@@ -512,13 +512,19 @@ pub(super) fn all(files: &Files, lang: &str, goal: &str, outcome: &Outcome) -> R
         // expression change. Never include it in a full function prompt.
         let failures = super::expression::sites::failed_assertions(files, outcome);
         targets.retain_mut(|t| {
-            if let Some(edit) = super::expression::Edit::at_failure(
-                t,
-                &files[&t.path],
-                &outcome.diagnostics,
-                &failures,
-                goal,
-            ) {
+            if let Some(edit) =
+                super::expression::Edit::arithmetic(t, &files[&t.path], outcome, goal).or_else(
+                    || {
+                        super::expression::Edit::at_failure(
+                            t,
+                            &files[&t.path],
+                            &outcome.diagnostics,
+                            &failures,
+                            goal,
+                        )
+                    },
+                )
+            {
                 t.expression = Some(edit);
                 t.rank += 400;
                 true
