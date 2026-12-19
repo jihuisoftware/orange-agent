@@ -68,11 +68,13 @@ class ContextPicker extends StatelessWidget {
     required this.draft,
     required this.options,
     this.remote = false,
+    this.onSources,
     required this.onUpdate,
     required this.onClose,
   });
   final TurnChoices options;
   final bool remote;
+  final VoidCallback? onSources;
   final List<StudioTurn> turns;
   final String draft;
   final VoidCallback onUpdate, onClose;
@@ -97,6 +99,16 @@ class ContextPicker extends StatelessWidget {
               ? '默认只发本条。开启连续对话后，这条会话会引用同一设备、同一模型最近的连续问答。手选历史只对本轮有效。'
               : '协议和输出上限随会话保存。手选历史只对本轮有效。单独选中的回答可能包含更早的信息。',
         ),
+        if (onSources != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              key: const ValueKey('context-sources'),
+              onPressed: onSources,
+              icon: const Icon(Icons.library_books_outlined),
+              label: const Text('项目摘要与引用'),
+            ),
+          ),
         if (remote)
           SwitchListTile(
             key: const ValueKey('studio-same-device-context'),

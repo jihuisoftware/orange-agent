@@ -530,6 +530,12 @@ class StudioController extends ChangeNotifier {
       }.contains(progress.phase)) {
         notice = switch (progress.phase) {
           'cancelled' => '设备已停止回答，原问题保留为草稿。',
+          'failed_output_limit' => '回答达到输出上限，未保存不完整的内容。请提高本轮上限或把问题分段。',
+          'failed_input_limit' => '输入超过模型限制，原问题已保留。请缩短问题或减少引用。',
+          'failed_timeout' => '设备生成超时，原问题保留为草稿。未自动重试。',
+          'failed_incomplete' => '模型输出中断，未保存不完整的内容。原问题已保留。',
+          'failed_startup' => '设备无法启动模型，请在原设备检查权重和推理组件。',
+          'failed_backend' => '模型没有返回有效文本，请核对原设备的模型服务。',
           'failed' => '设备执行失败，原问题保留为草稿。',
           'expired' || 'deleted' => '原结果已过期或删除。',
           _ => '结果未确认，请查询原任务，不会自动重发。',

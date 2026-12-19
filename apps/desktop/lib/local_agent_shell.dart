@@ -284,6 +284,8 @@ class _LocalAgentShellState extends State<LocalAgentShell>
 
   Widget _studio() {
     Widget home() => StudioPanel(
+      memoryReference: memory.chatReference,
+      knowledgeReference: () => knowledgePanel.currentState?.chatReference(),
       toWorkspaceDraft: stageReference,
       goalSession: goalSession,
       missions: missions,

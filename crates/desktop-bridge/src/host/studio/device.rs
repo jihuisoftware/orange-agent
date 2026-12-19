@@ -134,7 +134,8 @@ pub(crate) async fn sync(
     } else {
         owned_node::Action::Read
     };
-    let receipt = owned_node::task(handle.clone(), peer.clone(), task.clone(), action).await?;
+    let (receipt, detail) =
+        owned_node::task_detail(handle.clone(), peer.clone(), task.clone(), action).await?;
     let preview = if !cancel && receipt.phase == "running" {
         owned_node::prefix(&handle, &peer, &task).await
     } else {
@@ -168,6 +169,7 @@ pub(crate) async fn sync(
             }
             _=>room
         };
-        Ok(StudioDeviceProgress{session,phase:receipt.phase,preview})
+        let phase=detail.map(str::to_owned).unwrap_or(receipt.phase);
+        Ok(StudioDeviceProgress{session,phase,preview})
     }).await
 }

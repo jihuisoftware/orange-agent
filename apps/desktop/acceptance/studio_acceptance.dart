@@ -18,6 +18,7 @@ import 'package:orange_desktop/main.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/studio_controller.dart';
+import 'package:orange_desktop/studio_panel.dart';
 import 'package:orange_desktop/studio_context.dart';
 
 class _Dismissed implements GuidePreference {
@@ -241,6 +242,76 @@ void registerStudio(
         await settle();
       }
 
+      // The isolated socket model belongs to this fixture's gateway. The
+      // normal application intentionally requires a managed local model.
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioPanel(gateway: gateway(), workspaces: const []),
+          ),
+        ),
+      );
+      await wait(find.text('Orange 方案'));
+      await tap(find.text('Orange 方案').first);
+      await wait(find.byTooltip('复制回答').first);
+      await tap(key('context'));
+      final beforeSummary = await t.runAsync(
+        () => studioSessions(
+          handle: host().handle,
+          projectId: 'personal',
+          query: '',
+          archived: false,
+        ),
+      );
+      expect(beforeSummary, isNotNull);
+      await tap(find.byKey(const ValueKey('context-sources')));
+      await wait(find.byKey(const ValueKey('source-pick-0')));
+      await tap(find.byKey(const ValueKey('source-pick-0')));
+      await t.enterText(
+        find.byKey(const ValueKey('sources-question')),
+        'Summarize the selected exchange in one short sentence.',
+      );
+      await t.pump();
+      final askButton = find.byKey(const ValueKey('sources-ask'));
+      expect(
+        t.widget<FilledButton>(askButton).onPressed,
+        isNotNull,
+        reason: 'Local summary should be enabled',
+      );
+      await tap(askButton);
+      final summaryLabel = find.text('根据所选资料生成，请对照原文核实');
+      final issue = find.byKey(const ValueKey('sources-notice'));
+      await wait(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              (w.key == const ValueKey('sources-notice') ||
+                  w.data == '根据所选资料生成，请对照原文核实'),
+        ),
+      );
+      if (issue.evaluate().isNotEmpty) {
+        fail('Unexpected summary status: ${t.widget<Text>(issue).data}');
+      }
+      expect(summaryLabel, findsOneWidget);
+      expect(find.textContaining('未取得完整回答'), findsNothing);
+      await tap(find.widgetWithText(TextButton, '打开来源会话').first);
+      await settle();
+      expect(find.byKey(const ValueKey('context-sources')), findsNothing);
+      expect(
+        await t.runAsync(
+          () => studioSessions(
+            handle: host().handle,
+            projectId: 'personal',
+            query: '',
+            archived: false,
+          ),
+        ),
+        beforeSummary,
+      );
+      debugPrint('SOURCES_SUMMARY local=true temporary=true linked=true');
+      await t.pumpWidget(const SizedBox.shrink());
+      await settle();
+
       final shot = GlobalKey();
       final preview = Platform.environment['ORANGE_STUDIO_PREVIEW'];
       if (preview != null) {
@@ -326,8 +397,8 @@ void registerStudio(
       await t.enterText(key('input'), '示例草稿');
       await t.pump();
       await tap(key('save'));
-      await wait(find.text('草稿已保存到本机。'));
-      expect(find.textContaining('0 轮'), findsOneWidget);
+      await wait(find.text('草稿已保存在本机'));
+      expect(t.widget<TextField>(key('input')).controller!.text, '示例草稿');
       await tap(key('more'));
       await tap(find.text('重命名会话'));
       await t.enterText(key('name'), '设计备忘');

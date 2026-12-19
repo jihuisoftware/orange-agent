@@ -20,8 +20,10 @@ def main():
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--flutter',action='store_true')
     parser.add_argument('--studio',action='store_true')
+    parser.add_argument('--truncation',action='store_true',help='Run an extra intentionally capped question in the private Studio test')
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     args=parser.parse_args()
+    if args.truncation and not args.studio:parser.error('--truncation requires --studio')
     if not __debug__:raise RuntimeError('Assertions required')
     os.umask(0o077)
     pin=json.loads((ROOT/'config/owned-node.lock.json').read_bytes())
@@ -46,6 +48,7 @@ def main():
             if args.flutter or args.studio:
                 from environment import tool_environment,APP
                 env,tools=tool_environment()
+                env['ORANGE_TEST_TRUNCATION']='1' if args.truncation else '0'
                 env.update(ORANGE_OWNED_FIXTURE=str(root),ORANGE_OWNED_BRIDGE=str(args.bridge.resolve(strict=True)))
                 test=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
                     '--no-pub','--reporter','expanded','acceptance/studio_device_test.dart' if args.studio else 'acceptance/owned_node_test.dart'],env=env,cwd=APP,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=480)
@@ -55,7 +58,12 @@ def main():
                     print('\n'.join(line[:240] for line in output.splitlines() if 'Expected:' in line or 'Actual:' in line or 'Error:' in line or 'owned_node_test.dart:' in line or 'Timed out' in line))
                     test.check_returncode()
                 if args.studio:
-                    marker,=[l for l in output.splitlines() if 'STUDIO_DEVICE persisted=true inactive=true approved=1 draft=true preview=' in l]
+                    count=2 if args.truncation else 1
+                    marker,=[l for l in output.splitlines() if f'STUDIO_DEVICE persisted=true inactive=true approved={count} draft=true preview=' in l]
+                    if args.truncation:
+                        cap='CAP_REACHED phase=failed draft=true partialCommitted=false'
+                        assert cap in output
+                        print(cap)
                     editor='EDITOR_CHECKPOINT restored=true sameDevice=true freshLocal=true revokedBlocked=true noReplay=true'
                     assert editor in output
                     print(editor)
@@ -77,7 +85,7 @@ def main():
                 node.kill()
                 node.wait()
                 raise
-        expected_tasks = 2 if args.flutter and not args.studio else 1
+        expected_tasks = 2 if args.truncation or args.flutter and not args.studio else 1
         with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
             assert db.execute('SELECT count(*),count(answer) FROM tasks').fetchone()==(expected_tasks,0)
         assert json.loads((root/'engine/process.json').read_bytes())['phase']=='stopped'

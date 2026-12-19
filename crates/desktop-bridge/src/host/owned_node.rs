@@ -636,6 +636,34 @@ pub(crate) async fn task(
     id: String,
     action: Action,
 ) -> Result<OwnedTask> {
+    task_detail(handle, peer, id, action)
+        .await
+        .map(|(task, _)| task)
+}
+
+// Diagnostic metadata is advisory. Never let an HTTP header change the
+// authorized receipt or transform incomplete text into a successful turn.
+fn diagnostic(phase: &str, code: Option<&str>) -> Option<&'static str> {
+    if phase != "failed" {
+        return None;
+    }
+    match code? {
+        "output_limit" => Some("failed_output_limit"),
+        "incomplete" => Some("failed_incomplete"),
+        "timeout" => Some("failed_timeout"),
+        "startup" => Some("failed_startup"),
+        "input_limit" => Some("failed_input_limit"),
+        "backend" => Some("failed_backend"),
+        _ => None,
+    }
+}
+
+pub(super) async fn task_detail(
+    handle: String,
+    peer: String,
+    id: String,
+    action: Action,
+) -> Result<(OwnedTask, Option<&'static str>)> {
     let reference = id.clone();
     if !uuid4(&id) {
         return Err(invalid());
@@ -656,7 +684,14 @@ pub(crate) async fn task(
         Action::Cancel => a.request(Method::POST, &format!("{path}/cancel"))?,
         Action::Delete => a.request(Method::DELETE, &path)?,
     };
-    let receipt = match response(request).await {
+    let response = request.send().await.map_err(unknown)?;
+    let diagnostic_code = response
+        .headers()
+        .get("x-orange-task-failure")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| s.len() <= 32)
+        .map(str::to_owned);
+    let receipt = match decode_response(response).await {
         Ok(v) => v,
         Err(e) if e.code == "OWNED_DENIED" => {
             clear_access(&handle, a.view.peer).await?;
@@ -664,7 +699,22 @@ pub(crate) async fn task(
         }
         Err(e) => return Err(e),
     };
-    save_receipt(&handle, a.view, id, proof, revision, receipt).await
+    let task = save_receipt(&handle, a.view, id, proof, revision, receipt).await?;
+    let detail = diagnostic(&task.phase, diagnostic_code.as_deref());
+    Ok((task, detail))
+}
+
+#[test]
+fn diagnostics_never_override_a_receipt() {
+    assert_eq!(
+        diagnostic("failed", Some("output_limit")),
+        Some("failed_output_limit")
+    );
+    for phase in ["completed", "unknown", "cancelled", "running"] {
+        assert!(diagnostic(phase, Some("output_limit")).is_none());
+    }
+    assert!(diagnostic("failed", Some("completed")).is_none());
+    assert!(diagnostic("failed", None).is_none());
 }
 pub(super) async fn prefix(handle: &str, peer: &str, id: &str) -> Option<String> {
     let peer = peer.to_owned();

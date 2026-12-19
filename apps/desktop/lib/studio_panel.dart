@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'chat_reference.dart';
+import 'studio_sources.dart';
 import 'owned_model.dart';
 import 'src/rust/api/owned_node.dart';
 import 'model_controller.dart';
@@ -29,6 +31,8 @@ class StudioPanel extends StatefulWidget {
     required this.workspaces,
     this.modelReady = true,
     this.localModel,
+    this.memoryReference,
+    this.knowledgeReference,
     this.modelInstance,
     this.coder = false,
     this.onTask,
@@ -47,6 +51,7 @@ class StudioPanel extends StatefulWidget {
   final List<WorkspaceView> workspaces;
   final bool modelReady;
   final ModelController? localModel;
+  final ChatReference? Function()? memoryReference, knowledgeReference;
   final String? modelInstance;
   final bool coder;
   final bool Function(WorkspaceView)? onTask;
@@ -211,6 +216,42 @@ class StudioPanelState extends State<StudioPanel> {
       }),
     );
     return groups.expand((group) => group).toList();
+  }
+
+  Future<void> openSources() async {
+    if (c.busy || c.hidden || c.project?.locked != false) return;
+    if (dirty && !await _saveEditor()) return;
+    if (!mounted || c.busy || c.hidden || c.project?.locked != false) return;
+    _saveTimer?.cancel();
+    final project = c.project!;
+    final identity =
+        remote == null && !widget.coder && !differentModel && !_wrongProfile
+        ? connection?.modelId
+        : null;
+    final id = await showDialog<String>(
+      context: context,
+      builder: (_) => StudioSources(
+        gateway: widget.gateway,
+        project: project,
+        isCurrent: () =>
+            mounted &&
+            !c.hidden &&
+            c.project == project &&
+            (identity == null || connection?.modelId == identity),
+        localIdentity: identity,
+        protocol: choices.protocol,
+        memory: widget.memoryReference,
+        knowledge: widget.knowledgeReference,
+      ),
+    );
+    if (!mounted || c.hidden || c.busy || id == null || c.project != project) {
+      return;
+    }
+    setState(() {
+      choosing = false;
+      activity = false;
+    });
+    await open(id);
   }
 
   Future<void> chooseModel() async {
@@ -843,6 +884,9 @@ class StudioPanelState extends State<StudioPanel> {
             agent: widget.agent,
             ready: connection != null,
             deviceLabel: remote == null ? null : deviceName,
+            onSources: !c.busy && c.project?.locked == false
+                ? openSources
+                : null,
             coder: widget.coder,
             close: () => setState(() => activity = false),
           );
@@ -1311,6 +1355,7 @@ class StudioPanelState extends State<StudioPanel> {
                     options: choices,
                     remote: remote != null,
                     onUpdate: _updateChoices,
+                    onSources: c.busy ? null : openSources,
                     onClose: () => setState(() => choosing = false),
                   ),
                 )

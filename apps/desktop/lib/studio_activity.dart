@@ -24,6 +24,7 @@ class StudioActivity extends StatefulWidget {
     required this.ready,
     this.coder = false,
     this.deviceLabel,
+    this.onSources,
     required this.close,
     this.goalSession,
     this.workspace,
@@ -45,6 +46,7 @@ class StudioActivity extends StatefulWidget {
   final bool ready;
   final bool coder;
   final String? deviceLabel;
+  final VoidCallback? onSources;
   final VoidCallback close;
   @override
   State<StudioActivity> createState() => _StudioActivityState();
@@ -110,6 +112,13 @@ class _StudioActivityState extends State<StudioActivity> {
             TextButton(
               onPressed: c.stopping ? null : c.stop,
               child: const Text('停止本次回答'),
+            ),
+          if (widget.onSources != null)
+            TextButton.icon(
+              key: const ValueKey('studio-sources'),
+              onPressed: widget.onSources,
+              icon: const Icon(Icons.library_books_outlined, size: 18),
+              label: const Text('项目摘要与引用'),
             ),
           const Divider(height: 28),
           Text('关联工作区任务', style: theme.textTheme.labelLarge),
