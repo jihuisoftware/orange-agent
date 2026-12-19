@@ -1,4 +1,4 @@
-# Orange Agent 2.0.0 · 构建 83 个人体验版
+# Orange Agent 2.0.0 · 构建 84 个人体验版
 
 请先退出其他 Orange Agent 版本，再打开本目录的 orange_desktop.app。预览使用原来的应用标识和个人数据目录，不会自动启动模型、恢复文件权限或发送远程请求。
 

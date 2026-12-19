@@ -60,7 +60,10 @@ pub(super) struct Pending {
 }
 enum Command {
     Pair(Offer),
-    Submit(Question),
+    Submit {
+        question: Question,
+        paired_model: String,
+    },
 }
 struct Access {
     view: OwnedDevice,
@@ -427,7 +430,7 @@ pub(super) async fn review_bound(
             backend: a.view.backend,
             model_sha256: studio
                 .as_ref()
-                .map_or(a.view.model_sha256, |s| s.model_sha256.clone()),
+                .map_or_else(|| a.view.model_sha256.clone(), |s| s.model_sha256.clone()),
             text,
             max_tokens: limit,
             expires: approval_deadline(now()?),
@@ -450,7 +453,12 @@ pub(super) async fn review_bound(
         h.owned_review = Some(Pending {
             view: view.clone(),
             issued: Instant::now(),
-            action: Command::Submit(q),
+            // The credential is bound to the original pairing profile.
+            // The approval is bound to the selected per-turn model.
+            action: Command::Submit {
+                question: q,
+                paired_model: a.view.model_sha256,
+            },
             studio,
         });
         Ok(view)
@@ -495,13 +503,13 @@ pub(crate) async fn confirm_bound(
                     params![v.peer,v.device,v.endpoint,offer.cert_hex,key,v.backend,v.model_sha256]).map_err(storage)?;
                 if n!=1{return Err(changed())}
             }
-            Command::Submit(q)=>{
+            Command::Submit{question:q,paired_model}=>{
                 if let Some(link)=pending.studio {
                     super::studio::device::reserve_turn(h,&db,link,&v)?;
                 }
                 let n=db.execute("INSERT INTO owned_tasks(id,peer,approval,phase)
                    SELECT ?1,peer,?2,'unconfirmed' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND model_sha256=?7 AND state='ready'",
-                    params![q.id,v.digest,v.peer,v.device,v.endpoint,v.backend,q.model_sha256]).map_err(storage)?;
+                    params![q.id,v.digest,v.peer,v.device,v.endpoint,v.backend,paired_model]).map_err(storage)?;
                 if n!=1{return Err(changed())}
             }
         }
@@ -524,7 +532,7 @@ pub(crate) async fn confirm_bound(
             let device: Device = response(req).await?;
             local(&handle, move |h| identity::finish(&db(h)?, &a, &device)).await?;
         }
-        Command::Submit(q) => {
+        Command::Submit { question: q, .. } => {
             let id = q.id.clone();
             let approval = q.approval();
             let body = Submission {

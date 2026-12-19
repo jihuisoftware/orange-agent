@@ -95,7 +95,7 @@
     "crates/desktop-bridge/src/host/owned_node/schedule.rs": "2055a21449c2aa1a53ddfdbe7301cb000fbfdb2454a06f879bdabf72e6de45fe",
     "crates/desktop-bridge/src/host/owned_node/wire.rs": "6dff173191aca43334f393c44c188d96ec9b9bde0d8379bd104c0b806a2e4f6b",
     "crates/desktop-bridge/src/host/owned_node/workspace_wire.rs": "a1e89b4ae94df49caa6c9c20e0d77105fb78daa96f09c01a6faef6dfb788524f",
-    "crates/desktop-bridge/src/host/owned_node.rs": "2cdfca95f033a58e7129f84503370a91217ca8b7df2923758bd1861436beb068",
+    "crates/desktop-bridge/src/host/owned_node.rs": "af29247a13f8c60967f3f0b2b2b665c9dd6e8b96477efb7ecb683ccb0df9bd19",
     "crates/desktop-bridge/src/host/personal_cancel.rs": "848aeefa3cf497e5f19ccab086261b51f3675ed4542ac215225d7c9692c612b1",
     "crates/desktop-bridge/src/host/personal_checkout.rs": "b74959365828053f544b83cf13299d612550fcb14cccfde70e4e54804a899dd3",
     "crates/desktop-bridge/src/host/personal_jobs.rs": "7b399758b01d28b0902d257520fd1e7aaa368a96e5b32e2abcd755267f476d99",
