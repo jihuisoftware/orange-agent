@@ -49,7 +49,8 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
     env.pop("ORANGE_COMPARE",None)
     if selection:
         assert market
-        env["ORANGE_COMPARE"]=json.dumps({k:selection[k] for k in ("primary","secondary")})
+        env["ORANGE_COMPARE"]=json.dumps(dict(primary=selection['primary'],secondary=selection['secondary'],
+                                                 invited=selection.get('invited',False)))
     if market:
         assert not stream and not read_reply and not cancel_hooks
         env["ORANGE_MARKET_TEST"]="1"
@@ -236,7 +237,10 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                 expected[2:2]=['renewed-offers','quote-not-held']
                 if extension:
                     expected.insert(4,'extension-empty')
-                assert 'VERIFIED two offers and fresh consent after delisting' in text
+                if selection.get('invited'):
+                    assert 'VERIFIED two private offers and fresh consent after withdrawal' in text
+                else:
+                    assert 'VERIFIED two offers and fresh consent after delisting' in text
             if stream:
                 expected=["confirmation","no-upload","terms","confirmation","still-running","confirmation","settled"]
                 if settle_while_away:

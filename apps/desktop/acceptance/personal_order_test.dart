@@ -21,6 +21,7 @@ void main() {
   final cancelling = Platform.environment['ORANGE_CANCEL_RUNNING'] == '1';
   final market = Platform.environment['ORANGE_MARKET_TEST'] == '1';
   final compare = Platform.environment['ORANGE_COMPARE'];
+  final invited = compare != null && jsonDecode(compare)['invited'] == true;
   final streaming = Platform.environment['ORANGE_STREAM_TEXT'] == '1';
   final fromTool = extensionPort != null;
   final tmp = Directory(Platform.environment['ORANGE_ORDER_WORK']!);
@@ -219,7 +220,13 @@ void main() {
       final exact = fromTool ? await choose() : null;
       if (market) {
         await tap('查看共享邀请与额度');
-        await waitFor(find.textContaining('本机开发市场'));
+        if (invited) {
+          await waitFor(find.textContaining('仅限受邀设备'));
+          expect(find.textContaining('本机开发市场'), findsNothing);
+          expect(find.textContaining('剩余 4 次'), findsOneWidget);
+        } else {
+          await waitFor(find.textContaining('本机开发市场'));
+        }
         await waitFor(find.textContaining('剩余 5 次'));
       }
       await tap('推理设备地区');
@@ -326,7 +333,11 @@ void main() {
         await tap('同意上传并询价');
         await waitFor(key('order-submit'));
         expect(find.text('价格版本 ${choices['primary']}'), findsOneWidget);
-        debugPrint('VERIFIED two offers and fresh consent after delisting');
+        debugPrint(
+          invited
+              ? 'VERIFIED two private offers and fresh consent after withdrawal'
+              : 'VERIFIED two offers and fresh consent after delisting',
+        );
       }
       await waitFor(key('order-submit'));
       File('${tmp.path}/reviewed').createSync();
