@@ -72,7 +72,68 @@ struct Active {
     id: String,
     cancel: watch::Sender<bool>,
 }
+struct StudioModel {
+    config: Config,
+    engine: guard::Engine,
+    slot: Arc<tokio::sync::Mutex<Slot>>,
+}
+
+// A second model is enabled only by the node owner. Do not accept paths,
+// memory requirements or runner options supplied by a paired client.
+async fn studio_model(root: &Path, primary: &Config) -> Result<Option<StudioModel>> {
+    use std::os::unix::fs::DirBuilderExt;
+    let marker = root.join("studio-9b.enabled");
+    if !marker.try_exists()? {
+        return Ok(None);
+    }
+    let meta = marker.symlink_metadata()?;
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.len() != 64
+        || fs::read_to_string(marker)? != QWEN35_9B
+        || primary.model_id != super::PersonalModel::Half
+    {
+        return Err(Error::Config);
+    }
+    let mut config = primary.clone();
+    config.model_id = super::PersonalModel::Nine;
+    config.model =
+        Path::new("/var/snap/ollama/common/models/blobs").join(format!("sha256-{QWEN35_9B}"));
+    let gpu = config.nvidia.as_mut().ok_or(Error::Config)?;
+    gpu.min_free_mib = gpu.min_free_mib.max(config.model_id.spec().3);
+    config.validate_model()?;
+    let profile = config.profile();
+    tokio::task::spawn_blocking(move || profile.verify_artifacts())
+        .await
+        .map_err(|_| Error::Config)?
+        .map_err(|_| Error::Config)?;
+    let dir = root.join("studio9");
+    let engine = dir.join("engine");
+    for path in [&dir, &engine] {
+        if !path.try_exists()? {
+            fs::DirBuilder::new().mode(0o700).create(path)?;
+        }
+        let m = path.symlink_metadata()?;
+        if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o077 != 0 {
+            return Err(Error::Config);
+        }
+    }
+    let owner = private(&dir.join("node.lock"))?;
+    owner.try_lock().map_err(|_| Error::Busy)?;
+    let slot = Slot::open(&dir, &engine, &config)
+        .await
+        .map_err(|_| Error::Busy)?;
+    Ok(Some(StudioModel {
+        config,
+        engine: guard::Engine::new(engine, owner),
+        slot: Arc::new(tokio::sync::Mutex::new(slot)),
+    }))
+}
+
 struct Node {
+    studio: Option<StudioModel>,
     store: Store,
     tickets: pool::Tickets,
     waiting: Option<schedule::Blocked>,
@@ -140,6 +201,29 @@ async fn status(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Devic
     let mut info = node.store.info(&node.peer(&h)?);
     info.backend = node.config.backend().into();
     Ok(Json(info))
+}
+async fn models(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Vec<Device>>> {
+    let node = shared.lock()?;
+    let mut primary = node.store.info(&node.peer(&h)?);
+    primary.backend = node.config.backend().into();
+    let mut list = vec![primary.clone()];
+    if let Some(extra) = &node.studio {
+        primary.model_sha256 = extra.config.model_id.digest().into();
+        list.insert(0, primary);
+    }
+    Ok(Json(list))
+}
+impl Node {
+    fn text_profile(&self, q: &Question) -> Result<&Config> {
+        if self.config.accepts(q) {
+            return Ok(&self.config);
+        }
+        self.studio
+            .as_ref()
+            .map(|m| &m.config)
+            .filter(|cfg| cfg.accepts(q))
+            .ok_or(Error::Conflict)
+    }
 }
 async fn revoke(State(shared): State<Shared>, h: HeaderMap) -> Result<StatusCode> {
     let mut node = shared.lock()?;
@@ -224,8 +308,7 @@ async fn submit(
         let node = shared.lock()?;
         let peer = node.peer(&h)?;
         let q = &req.question;
-        if !node.config.accepts(q)
-            || !q.valid()
+        if !q.valid()
             || q.device != node.store.device
             || q.peer != peer
             || q.approval() != req.approval
@@ -242,21 +325,19 @@ async fn submit(
         if node.closing || node.quarantined || node.active.is_some() || node.store.paused()? {
             return Err(Error::Busy);
         }
-        node.config.nvidia.clone()
+        node.text_profile(q)?.nvidia.clone()
     };
     let permit = Permit::acquire(gpu.as_ref()).await?;
     let mut node = shared.lock()?;
     let peer = node.peer(&h)?;
-    if !node.config.accepts(&req.question) {
-        return Err(Error::Conflict);
-    }
+    let profile = node.text_profile(&req.question)?.model_id;
     if node.closing || node.quarantined {
         return Err(Error::Busy);
     }
     if node.active.as_ref().is_some_and(|a| a.scheduled) {
         return Err(Error::Busy);
     }
-    let (view, new) = node.store.admit(&peer, &req, now()?)?;
+    let (view, new) = node.store.admit_profile(&peer, &req, now()?, profile)?;
     if new {
         shared.launch(&mut node, req.question, None, permit);
     }
@@ -378,6 +459,7 @@ fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
     let ordinary = Router::new()
         .route("/v1/pair", post(pair))
         .route("/v1/device", get(status).delete(revoke))
+        .route("/v1/studio-models", get(models))
         .route("/v1/readiness", get(pool::readiness))
         .route("/v1/tasks", post(submit))
         .route("/v2/runs", post(schedule::enqueue))
@@ -630,7 +712,9 @@ pub async fn serve_with_vm(
         private(&offer)?;
         fs::remove_file(&offer)?;
     }
+    let studio = studio_model(root, &config).await?;
     let state = Shared(Arc::new(Mutex::new(Node {
+        studio,
         store,
         tickets: pool::Tickets::default(),
         waiting: None,

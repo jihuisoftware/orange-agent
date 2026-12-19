@@ -62,7 +62,7 @@ impl Node {
         }
         match command {
             "status" => Ok(
-                json!({"device":self.store.device,"endpoint":self.endpoint,"backend":self.config.backend(),"model_sha256":self.config.model_id.digest(),
+                json!({"device":self.store.device,"endpoint":self.endpoint,"backend":self.config.backend(),"studio_extra":self.studio.as_ref().map(|x|x.config.model_id.digest()),"model_sha256":self.config.model_id.digest(),
                 "peers":self.store.peers()?,"paused":self.store.paused()?,"quarantined":self.quarantined,
                 "pool":self.pool_enabled,"workspaces":self.workspace_enabled,"cargo_vm":self.cargo_vm.as_ref().map(|vm|vm.pin()),"rust_vm":self.rust_vm.as_ref().map(|vm|vm.pin()),"workspace_active":self.workspace.is_some(),"active":self.active.as_ref().map(|job|(&job.peer,&job.id))}),
             ),

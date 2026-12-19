@@ -64,7 +64,9 @@ impl Nvidia {
                 "--query-compute-apps=pid",
                 "--format=csv,noheader,nounits",
             ],
-            Duration::from_secs(1),
+            // Cold NVIDIA wake-up can take several seconds, even for an idle GPU.
+            // Match the inventory deadline without retrying an inference.
+            Duration::from_secs(5),
         )
         .await
         .map_err(|_| BrokerError::EvidenceRequired)?;

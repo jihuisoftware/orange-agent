@@ -205,17 +205,34 @@ impl Store {
         if !req.valid() || req.question.peer != peer || req.question.device != self.device {
             return Err(Error::Denied);
         }
-        self.start(peer, &req.question, &req.approval, at)
+        self.start(peer, &req.question, &req.approval, at, self.model)
     }
+    #[cfg(test)]
     pub fn admit(&self, peer: &str, req: &Submission, at: i64) -> Result<(Receipt, bool)> {
+        self.admit_profile(peer, req, at, self.model)
+    }
+    pub(super) fn admit_profile(
+        &self,
+        peer: &str,
+        req: &Submission,
+        at: i64,
+        profile: super::PersonalModel,
+    ) -> Result<(Receipt, bool)> {
         let q = &req.question;
         if !q.valid() || q.peer != peer || q.device != self.device || req.approval != q.approval() {
             return Err(Error::Denied);
         }
-        self.start(peer, q, &req.approval, at)
+        self.start(peer, q, &req.approval, at, profile)
     }
-    fn start(&self, peer: &str, q: &Question, approval: &str, at: i64) -> Result<(Receipt, bool)> {
-        if q.model_sha256 != self.model.digest() {
+    fn start(
+        &self,
+        peer: &str,
+        q: &Question,
+        approval: &str,
+        at: i64,
+        profile: super::PersonalModel,
+    ) -> Result<(Receipt, bool)> {
+        if q.model_sha256 != profile.digest() {
             return Err(Error::Denied);
         }
         match self.read(peer, &q.id, at) {

@@ -213,12 +213,15 @@ impl Shared {
             cancel: cancel.clone(),
             scheduled: dispatch.is_some(),
         });
-        let (state, slot, engine, cfg) = (
-            self.clone(),
-            node.slot.clone(),
-            node.engine.clone(),
-            node.config.clone(),
-        );
+        let state = self.clone();
+        let (slot, engine, cfg) = match &node.studio {
+            Some(extra) if dispatch.is_none() && extra.config.accepts(&q) => (
+                extra.slot.clone(),
+                extra.engine.clone(),
+                extra.config.clone(),
+            ),
+            _ => (node.slot.clone(), node.engine.clone(), node.config.clone()),
+        };
         tokio::spawn(async move {
             let mut task = tokio::spawn(leased(
                 slot,
