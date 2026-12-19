@@ -126,6 +126,7 @@ def main():
                 'FIRST_LOCAL import=true start=true reply=true workspaces=0',
                 'FIRST_REOPEN dismissed=true turns=1 autoStart=false',
                 'FIRST_QUICK_START ready=true draftKept=true autoSend=false',
+                'DORMANT_FOLDER ready=true locked=true unchanged=true',
                 'All tests passed!')):
                 raise RuntimeError('Incomplete first local task acceptance')
         elif args.studio_switch:

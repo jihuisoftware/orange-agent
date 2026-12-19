@@ -550,6 +550,9 @@ String describeModelFailureCode(String code) {
     'MODEL_HOST_EXITED' || 'MODEL_BACKEND_EXITED' => '本地模型进程已退出，请核对状态后重新启动。',
     'MODEL_CONTROL_AUTH_FAILED' => '模型控制连接未通过验证，服务已停止。',
     'MODEL_DIAGNOSTIC_UNAVAILABLE' => '模型已停止，但退出诊断未能保存。',
+    'WORKSPACE_CONFLICT' || 'WORKSPACE_PRIVATE_ROOT' =>
+      '模型私有目录与工作区授权冲突。请在工作区核对原目录，重新选择或撤销失效的授权，再点“检查模型组件”。',
+    'WORKSPACE_RECOVERY_REQUIRED' => '有文件操作尚未确认。请先在恢复页面核对原任务，再检查模型组件。',
     'MODEL_SERVICE_NOT_PACKAGED' => '此构建未包含本地模型组件。',
     'MODEL_PLATFORM_UNAVAILABLE' => '本机系统版本或架构不满足模型组件要求。',
     'MODEL_NOT_INSTALLED' => '请先导入清单中指定的模型文件。',

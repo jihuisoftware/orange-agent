@@ -30,9 +30,15 @@ impl HostRegistry {
             os,
             &host.view.runtime_source_commit,
         )?;
-        host.journal
-            .reserve_private_directory(&settings.ipc)
-            .map_err(workspace_error)?;
+        // Preflight both managed directories before a process can start. The
+        // connection path still rechecks the actual profile and socket roots.
+        for directory in [&settings.ipc, &settings.root] {
+            #[cfg(target_os = "macos")]
+            let reserved = host.journal.reserve_sandbox_directory(directory);
+            #[cfg(not(target_os = "macos"))]
+            let reserved = host.journal.reserve_private_directory(directory);
+            reserved.map_err(workspace_error)?;
+        }
         let client = Client::new(settings, false)?;
         client.installed(client.selected()?.check_installed().await?)?;
         let view = client.view()?;

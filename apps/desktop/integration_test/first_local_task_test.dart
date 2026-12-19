@@ -195,6 +195,54 @@ void main() {
       await noGrants();
       debugPrint('FIRST_QUICK_START ready=true draftKept=true autoSend=false');
       await fresh.stop();
+
+      // A saved folder can be unavailable after macOS drops session access.
+      // Exercise a fresh host with that consent, without restoring file access.
+      final external = await Directory.systemTemp.createTemp('ofw');
+      var folder = external;
+      try {
+        final authorized = await authorizeWorkspace(
+          handle: handle!,
+          requestId: 'first-local-dormant',
+          selectedDirectory: external.path,
+        );
+        expect(authorized.sessionAccess, isTrue);
+        await t.pumpWidget(const SizedBox.shrink());
+        await t.pumpAndSettle();
+        await closeHost(handle: handle!);
+        handle = null;
+        folder = await external.rename('${external.path}-moved');
+        await boot();
+        final reopened = t
+            .widget<ModelPanel>(find.byType(ModelPanel, skipOffstage: false))
+            .controller;
+        await waitFor(
+          'reopened model preflight',
+          () =>
+              !reopened.configuring &&
+              (reopened.view != null || reopened.error != null),
+        );
+        expect(reopened.error, isNull);
+        expect(reopened.canStart, isTrue);
+        await tap(action);
+        await waitFor(
+          'model without folder',
+          () => reopened.readyForStudio && action.evaluate().isEmpty,
+        );
+        final locked = (await listWorkspaces(
+          handle: handle!,
+          includeRevoked: true,
+        )).single;
+        expect(locked.workspaceId, authorized.workspaceId);
+        expect(locked.permissionActive, isTrue);
+        expect(locked.sessionAccess, isFalse);
+        expect(locked.sessionToken, isNull);
+        expect((await session()).turns.length, 1);
+        await reopened.stop();
+        debugPrint('DORMANT_FOLDER ready=true locked=true unchanged=true');
+      } finally {
+        if (await folder.exists()) await folder.delete();
+      }
     } catch (error) {
       primary = error;
       debugPrint('First local failure: ${failureFacts(error)}');
