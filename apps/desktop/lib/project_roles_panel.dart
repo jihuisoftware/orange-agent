@@ -39,7 +39,9 @@ class _ProjectRolesState extends State<_ProjectRoles> {
       return ExpansionTile(
         key: const ValueKey('roles-options'),
         tilePadding: EdgeInsets.zero,
-        title: const Text('可选 · 多角色审阅'),
+        title: Text(
+          g.schedule?.includeReview == true ? '计划要求 · 多角色审阅' : '可选 · 多角色审阅',
+        ),
         children: [
           const Text('两个角色分别检查测试和修改片段，第三个汇总意见。使用本机 0.5B 编程模型。至少需要 3 次剩余额度。'),
           if (!widget.hasCoder)
@@ -102,7 +104,7 @@ class _ProjectRolesState extends State<_ProjectRoles> {
           ] else ...[
             if (draft)
               const Text(
-                '仅本机只读分析。检查角色会看到需求、测试数量和改动函数名，审阅角色会看到需求和部分差异，汇总角色会看到两份意见与复测概况。意见会保存在个人数据库中，可能包含代码。每次最多 256 tokens。计划有效期为 7 天。',
+                '仅本机只读分析。检查角色会看到需求、测试数量和有效步骤中的函数名，审阅角色会看到需求和按文件摘取的部分差异（最多 12 个文件、1150 字节），汇总角色会看到两份意见与复测概况。意见会保存在个人数据库中，可能包含代码。每次最多 256 tokens。计划有效期为 7 天。',
               ),
             if (a.resolution case final value?)
               SelectableText(

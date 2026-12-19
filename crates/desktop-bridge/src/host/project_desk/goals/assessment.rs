@@ -6,6 +6,7 @@ use crate::api::{
     collaboration::{AgentAssignment, Mission, MissionPlan},
 };
 use crate::host::collaboration as dag;
+mod review_patch;
 use rusqlite::TransactionBehavior;
 use std::time::Duration;
 
@@ -102,7 +103,7 @@ fn evidence(conn: &Connection, g: &Goal, r: &Report) -> Result<String> {
     remote::accept(conn, g)?;
     let device = remote::status(conn, g)?.map(|v| (v.id, v.device, v.fingerprint, v.result_sha256));
     hash(&(
-        "project-roles-v1",
+        "project-roles-v2-file-balanced",
         &g.id,
         &g.workspace,
         &g.version,
@@ -355,7 +356,12 @@ fn excerpt(text: &str, n: usize) -> &str {
 fn context(g: &Goal, r: &Report, index: usize) -> Result<String> {
     let mut names = Vec::new();
     for step in &r.coding.as_ref().ok_or_else(stale)?.steps {
-        if !names.contains(&step.symbol) && names.len() < 6 {
+        if matches!(
+            step.state.as_str(),
+            "verified" | "improved" | "compiled" | "generated" | "compile_progress"
+        ) && !names.contains(&step.symbol)
+            && names.len() < 6
+        {
             names.push(step.symbol.clone());
         }
     }
@@ -368,20 +374,17 @@ fn context(g: &Goal, r: &Report, index: usize) -> Result<String> {
         facts.push_str(" The same tests passed on the Linux node.");
     }
     match index {
-        0 => facts.push_str(&format!(" Functions: {}.", names.join(", "))),
+        0 => {
+            facts.push_str(&format!(
+                " Before repair: {} passed, {} failed. Functions: {}.",
+                g.passed,
+                g.failed,
+                names.join(", ")
+            ));
+        }
         1 => {
-            let lines = r
-                .diff
-                .lines()
-                .filter(|l| {
-                    l.starts_with("diff --git ")
-                        || (l.starts_with(['+', '-'])
-                            && !l.starts_with("+++")
-                            && !l.starts_with("---"))
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            facts.push_str(&format!("\nDiff excerpt:\n{}", excerpt(&lines, 1150)));
+            facts.push('\n');
+            facts.push_str(&review_patch::summarize(&r.diff));
         }
         2 => (),
         _ => return Err(changed()),

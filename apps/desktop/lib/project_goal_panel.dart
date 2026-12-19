@@ -42,9 +42,8 @@ class _ProjectGoalPlan extends StatelessWidget {
         (g.pending == null || g.pending == 'verify') &&
         const {'verify', 'failed', 'verified'}.contains(g.stage);
     final remote = g.remote;
-    final remotePassed = remote == null
-        ? !g.linuxRequired
-        : remote.verdict == 'matched' && remote.state == 'completed';
+    final steps = ProjectSteps(g, hasReport: hasReport);
+    final remotePassed = steps.remotePassed;
     final bound =
         remote != null &&
         !const {'unavailable', 'expired', 'deleted'}.contains(remote.state);
@@ -136,9 +135,11 @@ class _ProjectGoalPlan extends StatelessWidget {
               const Text('需要编程模型。请使用操作 10 的 y 选项重新配对。'),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
+              key: const ValueKey('plan-evidence'),
               title: const Text('计划与校验依据'),
+              subtitle: Text(steps.next),
               children: [
-                const Text('验证起点 → 生成并复测候选 → 单独批准写入 → 独立复测 → 人工验收'),
+                ProjectStepList(steps),
                 SelectableText(
                   '起点摘要\n${g.snapshot}\n测试清单\n${g.suite ?? "恢复编译后确定"}',
                 ),
@@ -220,16 +221,7 @@ class _ProjectGoalPlan extends StatelessWidget {
                     action('推进到待批准', 'generate', task: true),
                   if (canReview) action('核对已保存的修改', 'review', task: true),
                   if (canVerify) action('独立复测', 'verify', task: true),
-                  if (!g.paused &&
-                      g.pending == null &&
-                      g.stage == 'verified' &&
-                      remotePassed &&
-                      (g.schedule?.includeReview != true ||
-                          g.assessment != null) &&
-                      (g.assessment == null ||
-                          g.assessment?.state == "accepted") &&
-                      hasReport)
-                    action('确认验收目标', 'accept'),
+                  if (steps.canAccept) action('确认验收目标', 'accept'),
                   if (g.paused)
                     action('恢复目标', 'resume')
                   else if (g.pending == null &&

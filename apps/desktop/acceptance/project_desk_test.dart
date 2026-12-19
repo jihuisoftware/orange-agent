@@ -401,6 +401,16 @@ void main() {
             await t.pump(const Duration(seconds: 6));
             expect(find.text('前台调度 · 等待确认'), findsOneWidget);
             expect(find.textContaining('编程上限 9 次'), findsOneWidget);
+            await click(by('plan-evidence'));
+            await t.pumpAndSettle();
+            expect(find.text('目标剩余 12 次，其中编程可用 9 次'), findsOneWidget);
+            expect(
+              find.textContaining('用例检查、代码审阅 → 汇总 → 人工核对'),
+              findsOneWidget,
+            );
+            expect(by('plan-accept'), findsNothing);
+            await click(by('plan-evidence'));
+            await t.pumpAndSettle();
             expect(by('plan-generate'), findsNothing);
             expect(snapshot(), before);
             await click(by('schedule-enable'));

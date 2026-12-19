@@ -7,6 +7,7 @@ import 'chat_gateway.dart';
 import 'personal_navigation.dart';
 import 'project_location.dart';
 import 'project_progress.dart';
+import 'project_steps.dart';
 import 'studio_search.dart';
 import 'src/rust/api/checks.dart';
 import 'src/rust/api/host.dart';
