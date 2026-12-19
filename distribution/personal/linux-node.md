@@ -2,6 +2,14 @@
 
 适用于 Ubuntu 24.04 x86_64、单张 NVIDIA 显卡和 Python 3.12，使用本机已有的 Ollama 0.40.10 所附 llama-server 与 CUDA 12 库。文本任务限于 Qwen2.5-0.5B-Instruct Q4_K_M 单次问答和逐步批准的计划。V3 虚拟工作区须另行启用，默认关闭。不会开放远程终端、主机目录或支付权限。
 
+## Ubuntu 单次同意配对
+
+适用于已安装并运行的个人节点。以当前桌面用户在本目录运行 `python3 -I install-nearby.py`。需要 Avahi、python3-dbus、Zenity、OpenSSL、iproute2 和 desktop-file-utils。只安装用户级菜单项和独立程序，不注册后台服务或修改推理端口。已存在不同版本时安装会停止。
+
+在可信私有局域网中，从 Ubuntu 应用菜单打开“Orange Agent 配对”。最多五分钟，使用节点对应的私有 IPv4 接口、临时 TLS 端口和 Bonjour 服务 `_orangepair._tcp`。Mac 构建 80 展开“自有设备推理”，点附近设备的“请求连接”。检查两端标识一致，在 Ubuntu 点一次“同意”。拒绝或 45 秒内未同意不会签发凭据。单次尝试完成后入口关闭。若收到意外请求请拒绝。网络需要允许局域网设备互访和 mDNS，程序不会自动修改防火墙。
+
+同意后程序从既有节点控制接口取一次性配对信息，通过该请求的 TLS 连接交给 Mac，用后不保留明文文件。已有未使用的手动配对文件时不会覆盖它。客户端仍核对节点证书、地址和模型，设备配对不批准推理、文件操作或交易。需要解除绑定时在桌面点“撤销配对”。要移除启动入口，可在窗口关闭后移除用户目录下的 `.local/share/applications/orange-agent-pair.desktop` 与 `.local/share/orange-agent-pair/nearby-pair.py`。删除程序不撤销已经建立的配对。
+
 ## 安装一次
 
 由普通用户在受信任的私有局域网中运行。准备已解压的 ded7623 Linux 测试包，目录中应有 `node`、`run-llama12` 和单独复制的 `qwen2.5-0.5b-instruct-q4_k_m.gguf`。在服务器仓库中运行以下命令，提前设置 `KIT` 为该目录、`NODE_IP` 为本机固定私有 IPv4 地址。
