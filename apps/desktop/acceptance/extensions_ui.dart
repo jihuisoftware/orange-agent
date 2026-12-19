@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/studio_panel.dart';
+import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/extensions_panel.dart';
 import 'package:orange_desktop/src/rust/api/extensions.dart';
 
@@ -86,21 +88,57 @@ void registerExtensionsUi(
       Future<List<ExtensionPlugin>> installed() async =>
           (await t.runAsync(() => listExtensions(handle: gateway.handle)))!;
       final plugin = field('plugin-csv_profile-$port');
-      await t.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: RepaintBoundary(
-                key: shot,
-                child: ColoredBox(
-                  color: Colors.white,
-                  child: ExtensionsPanel(gateway: gateway),
+      String? projectId;
+      if (paired) {
+        t.view.physicalSize = const Size(1240, 920);
+        projectId = await t.runAsync(
+          () => createStudioProject(handle: gateway.handle, title: 'Tool task'),
+        );
+        await t.pumpWidget(
+          RepaintBoundary(
+            key: shot,
+            child: MaterialApp(
+              home: Scaffold(
+                body: StudioPanel(gateway: gateway, workspaces: const []),
+              ),
+            ),
+          ),
+        );
+        await tap(field('studio-projects'));
+        await tap(find.text('Tool task').last);
+        await wait(
+          () =>
+              field('studio-input').evaluate().isNotEmpty &&
+              !t.widget<TextField>(field('studio-input')).readOnly,
+        );
+        await t.pumpAndSettle();
+        await t.enterText(field('studio-input'), 'private editor draft');
+        await tap(field('studio-activity'));
+        await wait(
+          () =>
+              field('studio-tools').evaluate().isNotEmpty &&
+              t.widget<TextButton>(field('studio-tools')).onPressed != null,
+        );
+        await tap(field('studio-tools'));
+        await wait(() => field('studio-tools-close').evaluate().isNotEmpty);
+        expect(find.textContaining('项目工具 · Tool task'), findsOneWidget);
+      } else {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: RepaintBoundary(
+                  key: shot,
+                  child: ColoredBox(
+                    color: Colors.white,
+                    child: ExtensionsPanel(gateway: gateway),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
+        );
+      }
       await wait(
         () =>
             field('mcp-port').evaluate().isNotEmpty &&
@@ -137,6 +175,10 @@ void registerExtensionsUi(
         isEmpty,
       );
       await tap(find.text('预览本次调用'));
+      await wait(() => field('mcp-reviewed').evaluate().isNotEmpty);
+      final payload = t.widget<SelectableText>(field('mcp-reviewed')).data!;
+      expect(payload, isNot(contains('private editor draft')));
+      expect(payload, contains('Orange'));
       await tap(find.text('仅批准本次调用'));
       // The native event history completes after the answer becomes visible.
       await wait(
@@ -176,6 +218,64 @@ void registerExtensionsUi(
       await tap(find.text('用本机模型处理结果'));
       await wait(() => field('mcp-summary').evaluate().isNotEmpty);
       expect(t.widget<SelectableText>(field('mcp-summary')).data, isNotEmpty);
+      if (paired) {
+        expect(field('compute-task'), findsNothing);
+        await tap(field('mcp-project-source'));
+        await wait(() => field('source-pick-0').evaluate().isNotEmpty);
+        expect(
+          t.widget<CheckboxListTile>(field('source-pick-0')).value,
+          isTrue,
+        );
+        await t.enterText(
+          field('sources-question'),
+          'How many rows were checked? Use one number.',
+        );
+        await tap(field('sources-ask'));
+        await wait(() => find.textContaining('根据所选资料生成').evaluate().isNotEmpty);
+        // The original editor remains mounted behind the two dialogs.
+        final draft = find.textContaining('private editor draft');
+        expect(draft, findsOneWidget);
+        expect(
+          find.descendant(of: field('studio-input'), matching: draft),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: find.byType(AlertDialog), matching: draft),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: find.byType(ExtensionsPanel), matching: draft),
+          findsNothing,
+        );
+        await tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('关闭'),
+          ),
+        );
+        await t.pumpAndSettle();
+        final sessions = (await t.runAsync(
+          () => studioSessions(
+            handle: gateway.handle,
+            projectId: projectId!,
+            query: '',
+            archived: false,
+          ),
+        ))!;
+        final session = (await t.runAsync(
+          () =>
+              openStudioSession(handle: gateway.handle, id: sessions.single.id),
+        ))!;
+        expect(session.turns, isEmpty);
+        expect(session.draft, 'private editor draft');
+        final history = (await t.runAsync(
+          () => extensionHistory(handle: gateway.handle, pin: first.tool.pin),
+        ))!;
+        expect(history, hasLength(1));
+        debugPrint(
+          'STUDIO_MCP project=true privateDraft=true calls=1 localSummary=true persistentTurns=0',
+        );
+      }
       await tap(find.text('停用并撤销批准'));
       await tap(plugin);
       await tap(find.text('卸载工具'));

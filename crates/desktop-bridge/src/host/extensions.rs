@@ -10,6 +10,7 @@ use uuid::Uuid;
 mod codec;
 pub(crate) mod compute;
 pub(crate) mod pairing;
+pub(crate) mod replacement;
 mod transport;
 use codec::{Entry, label, strict_json};
 pub(super) fn unique_json(bytes: &[u8]) -> Option<Value> {
@@ -116,6 +117,9 @@ fn database(c: Connection) -> Result<Connection> {
       id TEXT PRIMARY KEY,pin TEXT NOT NULL,revision TEXT NOT NULL,issued INTEGER NOT NULL,state TEXT NOT NULL
       CHECK(state IN ('unknown','completed','tool_error')));
     CREATE INDEX IF NOT EXISTS extension_by_pin ON extension_calls_v1(pin,issued);").map_err(storage)?;
+    if !c.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('extension_calls_v1') WHERE name='origin_pin')",[],|r|r.get::<_,bool>(0)).map_err(storage)? {
+        c.execute_batch("ALTER TABLE extension_calls_v1 ADD COLUMN origin_pin TEXT").map_err(storage)?;
+    }
     Ok(c)
 }
 fn registration_table(t: &ExtensionTool) -> &'static str {
@@ -234,8 +238,8 @@ pub(crate) async fn history(handle: String, pin: String) -> Result<Vec<Extension
     local(&handle,move |h|{
         let c=db(h)?;
         read(&c,&pin)?;
-        let mut q=c.prepare("SELECT id,state,issued FROM extension_calls_v1 WHERE pin=? ORDER BY rowid DESC LIMIT 40").map_err(storage)?;
-        q.query_map([&pin],|r|Ok(ExtensionEvent{id:r.get(0)?,pin:pin.clone(),state:r.get(1)?,issued_unix:r.get::<_,i64>(2)?.to_string()}))
+        let mut q=c.prepare("SELECT id,state,issued,coalesce(origin_pin,pin) FROM extension_calls_v1 WHERE pin=? ORDER BY rowid DESC LIMIT 40").map_err(storage)?;
+        q.query_map([&pin],|r|Ok(ExtensionEvent{id:r.get(0)?,pin:r.get(3)?,state:r.get(1)?,issued_unix:r.get::<_,i64>(2)?.to_string()}))
             .map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
 }
@@ -322,7 +326,7 @@ fn valid(p: &Pending) -> Result<()> {
 fn reserve(c: &mut Connection, id: &str, pin: &str, rev: &str) -> Result<()> {
     let tx = c.transaction().map_err(storage)?;
     let n=tx.execute(
-                "INSERT INTO extension_calls_v1 SELECT ?1,?2,?3,?4,'unknown'
+                "INSERT INTO extension_calls_v1(id,pin,revision,issued,state) SELECT ?1,?2,?3,?4,'unknown'
                  WHERE EXISTS (SELECT 1 FROM extension_inventory WHERE pin=?2 AND revision=?3 AND enabled=1)",
                 params![id, pin, rev, runs::now()?],
             )

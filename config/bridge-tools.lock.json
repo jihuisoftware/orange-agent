@@ -556,6 +556,8 @@
         "disconnectExtensionSession",
         "discoverExtensions",
         "installExtension",
+        "replaceExtension",
+        "readExtensionSource",
         "listExtensions",
         "changeExtension",
         "reviewExtensionCall",

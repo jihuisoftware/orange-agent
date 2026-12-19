@@ -291,6 +291,63 @@ void registerExtensions(String stage, String root, ChatGateway Function() api) {
       debugPrint('MCP_RESTART registrations=7 newCalls=0 removed=7');
     },
   );
+  test('reviewed replacement resets grants and keeps unknown operations attributed', () async {
+    final mode = File('$root/mode'), log = File('$root/calls');
+    Future<ExtensionTool> inspect() async => (await discoverExtensions(
+      handle: handle(),
+      port: ports['fault'],
+    )).single;
+    mode.writeAsStringSync('normal');
+    final old = await enable(await inspect());
+    final first = await send(await review(old, {'text': 'approved sample'}));
+    Future<String> read() => readExtensionSource(
+      handle: handle(),
+      id: first.id,
+      pin: first.pin,
+      revision: first.revision,
+    );
+    expect(await read(), first.text);
+    mode.writeAsStringSync('drift');
+    await expectLater(read(), refused('MCP_CHANGED'));
+    mode.writeAsStringSync('drop');
+    await expectLater(
+      send(await review(old, {'text': 'uncertain'})),
+      refused('MCP_UNCONFIRMED'),
+    );
+    final ticket = await review(old, {'text': 'do not execute'});
+    mode.writeAsStringSync('drift');
+    final next = await inspect();
+    Future<ExtensionPlugin> update() => replaceExtension(
+      handle: handle(),
+      previousPin: old.tool.pin,
+      previousRevision: old.revision,
+      pin: next.pin,
+    );
+    mode.writeAsStringSync('normal');
+    await expectLater(update(), refused('MCP_CHANGED'));
+    expect((await plugins()).single, old);
+    mode.writeAsStringSync('drift');
+    final applied = await update();
+    expect(applied.enabled, isFalse);
+    expect(applied.revision, isNot(old.revision));
+    expect(applied.tool.pin, next.pin);
+    await expectLater(update(), refused('MCP_CHANGED'));
+    await expectLater(send(ticket), refused('MCP_CHANGED'));
+    await expectLater(
+      review(applied, {'text': 'disabled'}),
+      refused('MCP_CHANGED'),
+    );
+    final history = await events(applied);
+    expect(history.map((r) => r.state), ['unknown', 'completed']);
+    expect(history.every((r) => r.pin == old.tool.pin), isTrue);
+    expect(log.readAsLinesSync().skip(3), ['normal', 'drop']);
+    await change(applied, 'remove');
+    mode.writeAsStringSync('normal');
+    expect(await plugins(), isEmpty);
+    debugPrint(
+      'MCP_UPDATE driftDenied=true oldGrantRejected=true preservedUnknown=true disabled=true calls=2',
+    );
+  });
   registerExtensionsUi(api, ports['tool'] as int);
   registerExtensionsUi(api, ports['pair-ui'] as int, pairingRoot: root);
   test('a private session never becomes an anonymous tool', () async {

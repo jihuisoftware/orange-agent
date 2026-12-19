@@ -51,6 +51,32 @@ Future<ExtensionPlugin> installExtension({
   pin: pin,
 );
 
+/// Replace only a matching endpoint and name. The new version starts disabled.
+Future<ExtensionPlugin> replaceExtension({
+  required String handle,
+  required String previousPin,
+  required String previousRevision,
+  required String pin,
+}) => RustLib.instance.api.crateApiExtensionsReplaceExtension(
+  handle: handle,
+  previousPin: previousPin,
+  previousRevision: previousRevision,
+  pin: pin,
+);
+
+/// Verify a transient text-only tool result without invoking the tool again.
+Future<String> readExtensionSource({
+  required String handle,
+  required String id,
+  required String pin,
+  required String revision,
+}) => RustLib.instance.api.crateApiExtensionsReadExtensionSource(
+  handle: handle,
+  id: id,
+  pin: pin,
+  revision: revision,
+);
+
 Future<List<ExtensionPlugin>> listExtensions({required String handle}) =>
     RustLib.instance.api.crateApiExtensionsListExtensions(handle: handle);
 

@@ -83,6 +83,24 @@ pub async fn install_extension(
 ) -> Result<ExtensionPlugin, BridgeError> {
     ext::install(handle, pin).await
 }
+/// Replace only a matching endpoint and name. The new version starts disabled.
+pub async fn replace_extension(
+    handle: String,
+    previous_pin: String,
+    previous_revision: String,
+    pin: String,
+) -> Result<ExtensionPlugin, BridgeError> {
+    ext::replacement::replace(handle, previous_pin, previous_revision, pin).await
+}
+/// Verify a transient text-only tool result without invoking the tool again.
+pub async fn read_extension_source(
+    handle: String,
+    id: String,
+    pin: String,
+    revision: String,
+) -> Result<String, BridgeError> {
+    ext::replacement::reference(handle, id, pin, revision).await
+}
 pub async fn list_extensions(handle: String) -> Result<Vec<ExtensionPlugin>, BridgeError> {
     ext::list(handle).await
 }

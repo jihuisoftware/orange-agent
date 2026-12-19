@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'chat_reference.dart';
 import 'extension_selection.dart';
 import 'repository_reader.dart';
 import 'personal_identity.dart';
@@ -59,10 +60,17 @@ class ExtensionsPanel extends StatefulWidget {
     required this.gateway,
     this.otherIdentity,
     this.orderInUse,
+    this.project,
   });
   final VisibleIdentity? otherIdentity;
   final bool Function()? orderInUse;
   final ChatGateway gateway;
+  final ({
+    bool Function() current,
+    Future<bool> Function() verify,
+    Future<void> Function(ChatReference) cite,
+  })?
+  project;
   @override
   State<ExtensionsPanel> createState() => _State();
 }
@@ -87,6 +95,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   List<LocalSkillChoice> skills = [];
   ExtensionPlugin? selected;
   ExtensionTool? installing;
+  ExtensionPlugin? replacing;
   ExtensionReview? review;
   ExtensionAnswer? answer;
   final market = GlobalKey<PersonalOrderPanelState>();
@@ -95,16 +104,46 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   AttachmentPreview? attachment;
   Uint8List bytes = Uint8List(0);
   String? note, summary, request, field;
-  Timer? expiry, monitor;
+  Timer? expiry, monitor, projectWatch;
   bool busy = false, removing = false;
   int epoch = 0;
-  bool live(int n) => mounted && n == epoch;
+  bool live(int n) =>
+      mounted && !expired && n == epoch && (widget.project?.current() ?? true);
   bool get locked => busy || review != null;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(refresh());
+    watchScope();
+  }
+
+  bool expired = false;
+  void expireScope() {
+    if (!mounted || expired) return;
+    projectWatch?.cancel();
+    setState(() {
+      expired = true;
+      clear();
+      forgetPairing();
+      discovered = [];
+      installed = [];
+    });
+  }
+
+  void watchScope() {
+    final scope = widget.project;
+    if (scope == null || expired) return;
+    projectWatch = Timer(const Duration(seconds: 2), () async {
+      if (!mounted || expired) return;
+      final ok = await scope.verify();
+      if (!mounted || expired) return;
+      if (!ok || !scope.current()) {
+        expireScope();
+      } else {
+        watchScope();
+      }
+    });
   }
 
   void scrollTop() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -142,6 +181,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     arguments.text = '{}';
     selected = null;
     installing = null;
+    replacing = null;
     review = null;
     answer = null;
     transfer = null;
@@ -162,6 +202,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    projectWatch?.cancel();
     clear();
     forgetPairing();
     pairingCode.dispose();
@@ -208,6 +249,18 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
       note = null;
     });
     try {
+      if (widget.project case final project?) {
+        if (!await project.verify() || !live(n)) {
+          if (mounted && epoch == n) {
+            setState(() {
+              clear();
+              forgetPairing();
+              note = '项目已变化，未继续操作，请重新打开。';
+            });
+          }
+          return;
+        }
+      }
       await work(n);
     } catch (e) {
       if (live(n)) {
@@ -367,7 +420,20 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     ExtensionPlugin? plugin,
   ]) async {
     await perform((n) async {
-      if (action == 'install') {
+      if (action == 'update') {
+        final old = plugin!;
+        final result = await replaceExtension(
+          handle: handle,
+          previousPin: old.tool.pin,
+          previousRevision: old.revision,
+          pin: t.pin,
+        );
+        if (result.tool != t ||
+            result.enabled ||
+            result.revision == old.revision) {
+          throw const FormatException('未能核对版本变更。');
+        }
+      } else if (action == 'install') {
         final result = await installExtension(handle: handle, pin: t.pin);
         if (result.tool != t || result.enabled) {
           throw const FormatException('未能核对安装记录。');
@@ -388,6 +454,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
           installed = updated;
           note = switch (action) {
             'install' => '已安装，尚未启用。',
+            'update' => '版本已更换，旧批准和输出已失效。新版本需要重新启用。',
             'enable' => '已启用，每次调用仍需预览。',
             'disable' => '已停用，未使用的批准已失效。',
             _ => '已卸载并删除本机调用记录。',
@@ -810,6 +877,9 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
   };
   @override
   Widget build(BuildContext context) {
+    if (expired || widget.project?.current() == false) {
+      return const Text('项目或会话已变化，请关闭并重新打开。');
+    }
     final p = selected, t = installing;
     return Card(
       child: Padding(
@@ -855,13 +925,23 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                       onPressed: () => showDialog<void>(
                         context: context,
                         barrierDismissible: false,
-                        builder: (_) =>
-                            RepositoryReader(gateway: api, site: site),
+                        builder: (_) => RepositoryReader(
+                          gateway: api,
+                          site: site,
+                          verifyProject: widget.project == null
+                              ? null
+                              : () async {
+                                  if (!mounted || expired) return false;
+                                  return await widget.project!.verify() &&
+                                      mounted &&
+                                      !expired;
+                                },
+                        ),
                       ),
                     ),
                 ],
               ),
-            if (widget.orderInUse?.call() != true)
+            if (widget.project == null && widget.orderInUse?.call() != true)
               PersonalOrderPanel(
                 key: market,
                 handle: handle,
@@ -871,7 +951,7 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                     ? transfer
                     : null,
               )
-            else
+            else if (widget.project == null)
               const Text('个人账户页已有订单会话。若要用市场处理选段，请先断开原下单授权。'),
             if (securePort != null)
               Wrap(
@@ -897,12 +977,21 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                 child: Text(note!, key: const ValueKey('mcp-note')),
               ),
             if (t != null) ...[
-              ...descriptor(t),
-              const Text('只保存工具描述与版本摘要，不启动外部程序。请先核对服务来源，安装后默认停用。'),
-              FilledButton(
-                onPressed: busy ? null : () => configure(t, 'install'),
-                child: const Text('确认安装此工具'),
-              ),
+              if (replacing case final old?) ...[
+                ...changes(old.tool, t),
+                FilledButton(
+                  key: const ValueKey('mcp-confirm-update'),
+                  onPressed: busy ? null : () => configure(t, 'update', old),
+                  child: const Text('确认更换并停用'),
+                ),
+              ] else ...[
+                ...descriptor(t),
+                const Text('只保存工具描述与版本摘要，不启动外部程序。请先核对服务来源，安装后默认停用。'),
+                FilledButton(
+                  onPressed: busy ? null : () => configure(t, 'install'),
+                  child: const Text('确认安装此工具'),
+                ),
+              ],
             ] else if (p != null)
               ...detail(p)
             else
@@ -1037,11 +1126,15 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
         alignment: Alignment.centerLeft,
         child: TextButton(
           key: ValueKey('inspect-${t.name}'),
-          onPressed: busy || found != null
+          onPressed:
+              busy ||
+                  found?.tool.pin == t.pin ||
+                  (found != null && found.tool.server != t.server)
               ? null
               : () {
                   setState(() {
                     installing = t;
+                    replacing = found;
                     note = null;
                   });
                   scrollTop();
@@ -1051,10 +1144,37 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                 ? '核对并安装'
                 : found.tool.pin == t.pin
                 ? '已安装此版本'
-                : '描述已变更，请先卸载原版',
+                : found.tool.server == t.server
+                ? '比较版本与权限'
+                : '服务来源不同，不能直接更换',
           ),
         ),
       );
+    }
+  }
+
+  Iterable<Widget> changes(ExtensionTool old, ExtensionTool next) sync* {
+    yield Text(
+      '核对工具更新 · ${next.name}',
+      style: Theme.of(context).textTheme.titleMedium,
+    );
+    yield Text(
+      '${old.server} · 127.0.0.1:${old.port} · ${old.version} → ${next.version}',
+    );
+    yield const Text('更换后新版本默认停用，旧批准和结果失效。保留调用状态，未确认的操作不会重发。');
+    String rights(ExtensionTool t) => t.readOnlyHint ? '服务声明只读' : '可能产生写入或外部操作';
+    yield Text('读写声明 · ${rights(old)} → ${rights(next)}');
+    yield Text('媒体输入 · ${old.assetType ?? "无"} → ${next.assetType ?? "无"}');
+    for (final entry in [
+      ('工具描述', old.description, next.description),
+      ('参数规则', pretty(old.inputSchema), pretty(next.inputSchema)),
+      ('结果规则', old.outputSchema ?? '无', next.outputSchema ?? '无'),
+      ('协议', old.protocol, next.protocol),
+      ('版本摘要', old.pin, next.pin),
+    ]) {
+      if (entry.$2 != entry.$3) {
+        yield SelectableText('${entry.$1}\n原版  ${entry.$2}\n新版  ${entry.$3}\n');
+      }
     }
   }
 
@@ -1250,11 +1370,59 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
                   ? "已收到结果"
                   : e.state == "tool_error"
                   ? "工具报告失败"
-                  : "结果未确认"}\n${e.id}',
+                  : "结果未确认"}${e.pin != t.pin ? ' · 旧版本 ${e.pin.substring(0, 12)}' : ''}\n${e.id}',
             ),
         ],
       );
     }
+  }
+
+  Future<void> cite(ExtensionAnswer r, String text) async {
+    final link = widget.project;
+    final p = selected;
+    if (busy ||
+        link == null ||
+        p == null ||
+        answer?.id != r.id ||
+        !link.current()) {
+      return;
+    }
+    final n = epoch;
+    Future<bool> valid() async {
+      if (!live(n) || answer?.id != r.id || !await link.verify()) return false;
+      final raw = await readExtensionSource(
+        handle: handle,
+        id: r.id,
+        pin: r.pin,
+        revision: r.revision,
+      );
+      return live(n) && answer?.id == r.id && raw == text;
+    }
+
+    String? selectedText = text;
+    if (utf8.encode(text).length > 2000) {
+      selectedText = await showDialog<String>(
+        context: context,
+        builder: (_) => _ToolExcerpt(text, valid),
+      );
+    }
+    if (selectedText == null ||
+        !live(n) ||
+        !text.contains(selectedText) ||
+        selectedText.trim().isEmpty ||
+        utf8.encode(selectedText).length > 2000) {
+      return;
+    }
+    final ref = ChatReference(
+      '${p.tool.name} · ${r.pin.substring(0, 12)}',
+      selectedText,
+      valid,
+    );
+    if (!await ref.valid()) {
+      if (live(n)) await refresh('工具版本、结果或项目权限已变化，未引用。');
+      return;
+    }
+    if (live(n)) await link.cite(ref);
   }
 
   Iterable<Widget> showAnswer(ExtensionAnswer r) sync* {
@@ -1281,7 +1449,8 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
       return;
     }
     final raw = r.text.trim().isNotEmpty ? r.text : r.structured ?? '';
-    if (raw.trim().isNotEmpty &&
+    if (widget.project == null &&
+        raw.trim().isNotEmpty &&
         r.media == null &&
         r.bytes.isEmpty &&
         selected?.tool.assetType == null) {
@@ -1290,6 +1459,18 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
         source: raw,
         busy: busy,
         preview: previewCompute,
+      );
+    }
+    if (widget.project != null &&
+        raw.trim().isNotEmpty &&
+        r.media == null &&
+        r.bytes.isEmpty &&
+        selected?.tool.assetType == null) {
+      yield OutlinedButton.icon(
+        key: const ValueKey('mcp-project-source'),
+        onPressed: busy ? null : () => cite(r, raw),
+        icon: const Icon(Icons.format_quote),
+        label: const Text('加入本机项目摘要'),
       );
     }
     if (r.text.isNotEmpty) {
@@ -1352,6 +1533,94 @@ class _State extends State<ExtensionsPanel> with WidgetsBindingObserver {
     yield OutlinedButton(
       onPressed: busy ? null : () => open(selected!),
       child: const Text('清除结果并重新填写'),
+    );
+  }
+}
+
+/// Long outputs require a user-selected contiguous range, never silent clipping.
+class _ToolExcerpt extends StatefulWidget {
+  const _ToolExcerpt(this.text, this.valid);
+  final String text;
+  final Future<bool> Function() valid;
+  @override
+  State<_ToolExcerpt> createState() => _ToolExcerptState();
+}
+
+class _ToolExcerptState extends State<_ToolExcerpt>
+    with WidgetsBindingObserver {
+  String selected = '';
+  Timer? check;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    watch();
+  }
+
+  void watch() {
+    check = Timer(const Duration(seconds: 2), () async {
+      bool valid = false;
+      try {
+        valid = await widget.valid();
+      } catch (_) {}
+      if (!mounted) return;
+      if (!valid) {
+        close();
+      } else {
+        watch();
+      }
+    });
+  }
+
+  void close() {
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.pop(context);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) close();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    check?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = utf8.encode(selected).length;
+    return AlertDialog(
+      title: Text('选择引用范围 · $size / 2000 字节'),
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: SelectableText(
+            widget.text,
+            onSelectionChanged: (range, reason) {
+              if (!mounted) return;
+              setState(
+                () =>
+                    selected = range.isValid && range.end <= widget.text.length
+                    ? range.textInside(widget.text)
+                    : '',
+              );
+            },
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: close, child: const Text('取消')),
+        FilledButton(
+          onPressed: selected.trim().isEmpty || size > 2000
+              ? null
+              : () => Navigator.pop(context, selected),
+          child: const Text('仅引用选择的文字'),
+        ),
+      ],
     );
   }
 }

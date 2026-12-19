@@ -56,8 +56,10 @@ class RepositoryReader extends StatefulWidget {
     super.key,
     required this.gateway,
     required this.site,
+    this.verifyProject,
   });
   final RepositorySite site;
+  final Future<bool> Function()? verifyProject;
   final ChatGateway gateway;
   @override
   State<RepositoryReader> createState() => _RepositoryReaderState();
@@ -80,10 +82,11 @@ class _RepositoryReaderState extends State<RepositoryReader>
   RepositoryReadResult? result;
   String? busy, notice, summary, request;
   bool showExcerpt = false, attempted = false;
-  Timer? expiry;
+  Timer? expiry, scopeWatch;
+  bool expired = false;
   late ChatGateway gateway;
   String get handle => gateway.handle;
-  bool live(int n) => mounted && generation == n;
+  bool live(int n) => mounted && !expired && generation == n;
   bool get file => action == 'read_file';
   bool get issues => action == 'list_issues';
   bool get listing => issues || action == site.listReviews;
@@ -93,6 +96,33 @@ class _RepositoryReaderState extends State<RepositoryReader>
     super.initState();
     gateway = widget.gateway;
     WidgetsBinding.instance.addObserver(this);
+    watchProject();
+  }
+
+  Future<bool> checkProject() async {
+    final verify = widget.verifyProject;
+    if (!mounted || expired) return false;
+    if (verify == null) return true;
+    bool ok = false;
+    try {
+      ok = await verify();
+    } catch (_) {}
+    if (!mounted || expired) return false;
+    if (!ok) {
+      scopeWatch?.cancel();
+      setState(() {
+        expired = true;
+        clear(wipe: true);
+      });
+    }
+    return ok;
+  }
+
+  void watchProject() {
+    if (widget.verifyProject == null || expired) return;
+    scopeWatch = Timer(const Duration(seconds: 2), () async {
+      if (await checkProject() && mounted) watchProject();
+    });
   }
 
   @override
@@ -159,6 +189,7 @@ class _RepositoryReaderState extends State<RepositoryReader>
 
   @override
   void dispose() {
+    scopeWatch?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     clear();
     for (final c in [repositories, target, revision, credential]) {
@@ -248,6 +279,7 @@ class _RepositoryReaderState extends State<RepositoryReader>
       notice = null;
     });
     try {
+      if (!await checkProject() || !live(n) || p != preview) return;
       final pending = confirmRepositoryRead(
         handle: handle,
         id: p.id,
@@ -256,7 +288,7 @@ class _RepositoryReaderState extends State<RepositoryReader>
       );
       credential.clear();
       final data = await pending;
-      if (!live(n)) return;
+      if (!live(n) || !await checkProject() || !live(n)) return;
       if (data.id != p.id ||
           data.provider != site.name ||
           data.requests < 1 ||
@@ -289,6 +321,7 @@ class _RepositoryReaderState extends State<RepositoryReader>
       notice = null;
     });
     try {
+      if (!await checkProject() || !live(n)) return;
       final model = await owner.localModel();
       if (!live(n)) return;
       final task = await owner.prepareLocal();
@@ -305,7 +338,9 @@ class _RepositoryReaderState extends State<RepositoryReader>
         requestId: task,
         modelId: model.modelId,
       );
-      if (live(n)) setState(() => summary = answer);
+      if (live(n) && await checkProject() && live(n)) {
+        setState(() => summary = answer);
+      }
     } catch (_) {
       if (live(n)) {
         setState(
@@ -596,6 +631,18 @@ class _RepositoryReaderState extends State<RepositoryReader>
 
   @override
   Widget build(BuildContext context) {
+    if (expired) {
+      return AlertDialog(
+        title: const Text('项目授权已变化'),
+        content: const Text('已收起本次仓库资料，未确认的操作不会自动重试。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      );
+    }
     final p = preview, data = result;
     return AlertDialog(
       title: Text('${site.label} 仓库 · 只读'),

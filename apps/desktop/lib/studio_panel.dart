@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
 import 'chat_reference.dart';
+import 'extensions_panel.dart';
 import 'studio_sources.dart';
 import 'owned_model.dart';
 import 'src/rust/api/owned_node.dart';
@@ -233,7 +234,84 @@ class StudioPanelState extends State<StudioPanel> {
     return groups.expand((group) => group).toList();
   }
 
-  Future<void> openSources() async {
+  Future<void> projectTools() async {
+    if (c.busy || c.hidden || c.project?.locked != false) return;
+    if (dirty && !await _saveEditor()) return;
+    if (!mounted || c.busy || c.hidden || c.project?.locked != false) return;
+    _saveTimer?.cancel();
+    final project = c.project!, handle = c.handle, generation = c.generation;
+    final workspace = scopes
+        .where((w) => w.workspaceId == project.workspaceId)
+        .firstOrNull;
+    final head = c.room?.head;
+    bool current() =>
+        mounted &&
+        !c.hidden &&
+        !c.busy &&
+        c.generation == generation &&
+        c.handle == handle &&
+        c.project == project &&
+        c.room?.head == head &&
+        (project.workspaceId == null ||
+            (workspace != null && scopes.contains(workspace)));
+    Future<bool> verify() async {
+      if (!current()) return false;
+      try {
+        final projects = await studioProjects(handle: handle);
+        return current() && projects.contains(project);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (!await verify() || !mounted || !current()) return;
+    final gateway = widget.gateway;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 780, maxHeight: 760),
+          child: Column(
+            children: [
+              ListTile(
+                title: Text(
+                  '项目工具 · ${project.title}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: const Text('不自动填入会话或文件。工具参数须单独批准，引用仅在本机使用。'),
+                trailing: IconButton(
+                  key: const ValueKey('studio-tools-close'),
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: const Icon(Icons.close),
+                  tooltip: '关闭项目工具',
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: ExtensionsPanel(
+                    gateway: gateway,
+                    project: (
+                      current: current,
+                      verify: verify,
+                      cite: (ref) async {
+                        if (current() && await verify() && current()) {
+                          await openSources(tool: ref);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> openSources({ChatReference? tool}) async {
     if (c.busy || c.hidden || c.project?.locked != false) return;
     if (dirty && !await _saveEditor()) return;
     if (!mounted || c.busy || c.hidden || c.project?.locked != false) return;
@@ -251,6 +329,7 @@ class StudioPanelState extends State<StudioPanel> {
       builder: (_) => StudioSources(
         gateway: widget.gateway,
         project: project,
+        tool: tool,
         scope: workspace == null
             ? null
             : HostWorkspaceRef(
@@ -270,7 +349,12 @@ class StudioPanelState extends State<StudioPanel> {
         knowledge: widget.knowledgeReference,
       ),
     );
-    if (!mounted || c.hidden || c.busy || id == null || c.project != project) {
+    if (tool != null ||
+        !mounted ||
+        c.hidden ||
+        c.busy ||
+        id == null ||
+        c.project != project) {
       return;
     }
     setState(() {
@@ -910,6 +994,7 @@ class StudioPanelState extends State<StudioPanel> {
             agent: widget.agent,
             ready: connection != null,
             deviceLabel: remote == null ? null : deviceName,
+            onTools: c.project?.locked == false ? projectTools : null,
             onSources: (!c.busy || c.savingEditor) && c.project?.locked == false
                 ? openSources
                 : null,

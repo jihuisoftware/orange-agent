@@ -137,6 +137,7 @@ void main() {
   Future<_Repository> boot(
     WidgetTester t, {
     RepositorySite site = RepositorySite.github,
+    Future<bool> Function()? verifyProject,
   }) async {
     final api = _Repository();
     RustLib.initMock(api: api);
@@ -148,6 +149,7 @@ void main() {
           body: RepositoryReader(
             gateway: const ChatGateway('owner'),
             site: site,
+            verifyProject: verifyProject,
           ),
         ),
       ),
@@ -155,6 +157,40 @@ void main() {
     await t.pumpAndSettle();
     await t.enterText(key('repos'), 'one/repo');
     return api;
+  }
+
+  for (final site in RepositorySite.values) {
+    testWidgets('project access lost before confirmation blocks ${site.name}', (
+      t,
+    ) async {
+      bool access = true;
+      final api = await boot(t, site: site, verifyProject: () async => access);
+      await tap(t, key('review'));
+      access = false;
+      await tap(t, key('confirm'));
+      await t.pumpAndSettle();
+      expect(api.reads, isEmpty);
+      expect(api.discarded, ['id-0']);
+      expect(find.text('项目授权已变化'), findsOneWidget);
+    });
+    testWidgets('project revoked during ${site.name} fetch hides late reply', (
+      t,
+    ) async {
+      bool access = true;
+      final api = await boot(t, site: site, verifyProject: () async => access);
+      api.fetching = Completer<void>();
+      await tap(t, key('review'));
+      await tap(t, key('confirm'));
+      expect(api.reads, ['id-0']);
+      access = false;
+      await t.pump(const Duration(seconds: 3));
+      api.fetching!.complete();
+      await t.pumpAndSettle();
+      expect(api.discarded, ['id-0']);
+      expect(find.text('项目授权已变化'), findsOneWidget);
+      expect(find.textContaining('untrusted text'), findsNothing);
+      expect(api.localPreparations, isEmpty);
+    });
   }
 
   testWidgets('GitLab namespace, merge request and IID each require consent', (

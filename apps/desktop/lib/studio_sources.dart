@@ -74,6 +74,7 @@ class StudioSources extends StatefulWidget {
     required this.protocol,
     this.scope,
     this.memory,
+    this.tool,
     this.knowledge,
   });
   final ChatGateway gateway;
@@ -83,6 +84,7 @@ class StudioSources extends StatefulWidget {
   final String? localIdentity;
   final String protocol;
   final ChatReference? Function()? memory, knowledge;
+  final ChatReference? tool;
 
   @override
   State<StudioSources> createState() => _StudioSourcesState();
@@ -225,6 +227,15 @@ class _StudioSourcesState extends State<StudioSources>
           ),
         );
       }
+      if (widget.tool case final ref?) {
+        if (utf8.encode(ref.text).length > 2000 ||
+            ref.text.trim().isEmpty ||
+            !await validate(n, [SourceItem(ref)])) {
+          if (live(n)) clear('工具结果或授权已失效，请重新核对。');
+          return;
+        }
+        available.insert(0, SourceItem(ref));
+      }
       if (!await validate(n, const [])) {
         if (live(n)) clear('当前项目已变化，请关闭后重新打开。');
         return;
@@ -232,6 +243,7 @@ class _StudioSourcesState extends State<StudioSources>
       if (!live(n)) return;
       setState(() {
         items = available;
+        if (widget.tool != null) selected.add(0);
         loading = false;
       });
       watch(n);
@@ -406,7 +418,7 @@ class _StudioSourcesState extends State<StudioSources>
                         ),
                         child: SelectableText(source.ref.text),
                       ),
-                      if (source.head case final head?)
+                      if (source.head case final head? when widget.tool == null)
                         Align(
                           alignment: Alignment.centerRight,
                           child: TextButton(
