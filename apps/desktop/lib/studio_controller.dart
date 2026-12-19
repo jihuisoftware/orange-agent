@@ -79,6 +79,18 @@ class StudioController extends ChangeNotifier {
     BridgeError(code: 'OWNED_NOT_FOUND') => '原设备上没有该任务记录。未自动重发。',
     BridgeError(code: 'OWNED_UNCONFIRMED') => '未能确认设备响应。请查询原任务，未自动重发。',
     BridgeError(code: 'OWNED_INVALID') => '请检查设备模型、问题长度和上下文。',
+    BridgeError(code: 'STUDIO_GPU_MEMORY') => '设备显存不足，未发送。请释放显存或选择较小的模型。',
+    BridgeError(code: 'STUDIO_DEVICE_BUSY') => '设备或显卡正在忙，未发送。请稍后再试。',
+    BridgeError(code: 'STUDIO_GPU_PROBE') => '未能核对显卡状态，未发送。请检查 Ubuntu 驱动。',
+    BridgeError(code: 'STUDIO_DEVICE_PAUSED') => '设备已暂停接收，未发送。请在 Ubuntu 恢复接收。',
+    BridgeError(code: 'STUDIO_DEVICE_QUARANTINED') => '设备正在核对上一次资源回收，未发送。',
+    BridgeError(
+      code: 'STUDIO_DEVICE_OFFLINE' ||
+          'OWNED_CHECK_CONNECT' ||
+          'OWNED_CHECK_TIMEOUT',
+    ) =>
+      '设备暂时无法连接，未发送。请核对网络和节点服务。',
+    BridgeError(code: 'STUDIO_MODEL_MISSING') => '该模型不可用，未发送。请重新选择模型。',
     BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
     BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
     BridgeError(code: 'STUDIO_LIMIT') => '已达到保存上限。请删除不再需要的记录，或新建会话继续。',
@@ -328,7 +340,6 @@ class StudioController extends ChangeNotifier {
     OwnedDevice device,
     String text,
     TurnChoices choices,
-    Future<bool> Function(OwnedReview) approve,
   ) => _run((n) async {
     if (room?.head.unconfirmed == true || room?.head.archived == true) return;
     final plan = choices.plan(room?.turns ?? const [], text);
@@ -349,6 +360,7 @@ class StudioController extends ChangeNotifier {
         id: head.id,
         revision: head.revision,
         peer: device.peer,
+        modelSha256: device.modelSha256,
         question: text.trim(),
         selection: plan.selection,
       );
@@ -365,7 +377,19 @@ class StudioController extends ChangeNotifier {
         notice = '配对或模型已变化，请重新选择设备。';
         return;
       }
-      if (!await approve(result) || !live(n)) return;
+      // The send gesture authorizes exactly the visible destination, question
+      // and selected turns. Never use a later editor or model selection.
+      final expected = StringBuffer();
+      for (final i in plan.selection.ordinals) {
+        final t = value.turns[i - 1];
+        expected.write('用户：${t.question}\n助手：${t.answer}\n\n');
+      }
+      if (expected.isNotEmpty) expected.write('用户：');
+      expected.write(text.trim());
+      if (result.question != expected.toString()) {
+        notice = '待发送内容有变化，未发送。';
+        return;
+      }
       room = value;
       deviceTurn = true;
       sending = true;

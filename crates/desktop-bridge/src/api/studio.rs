@@ -62,15 +62,31 @@ pub struct StudioDeviceProgress {
     pub preview: Option<String>,
 }
 
+pub async fn studio_device_models(
+    handle: String,
+    peer: String,
+) -> Result<Vec<super::owned_node::OwnedDevice>, BridgeError> {
+    crate::host::owned_node::studio_models(handle, peer).await
+}
 pub async fn review_studio_device(
     handle: String,
     id: String,
     revision: String,
     peer: String,
+    model_sha256: String,
     question: String,
     selection: StudioContext,
 ) -> Result<super::owned_node::OwnedReview, BridgeError> {
-    studio::device::review(handle, id, revision, peer, question, selection).await
+    studio::device::review(
+        handle,
+        id,
+        revision,
+        peer,
+        model_sha256,
+        question,
+        selection,
+    )
+    .await
 }
 
 pub async fn submit_studio_device(

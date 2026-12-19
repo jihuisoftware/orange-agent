@@ -5,6 +5,7 @@ use crate::{api::owned_node::OwnedReview, host::owned_node};
 
 pub(crate) struct Link {
     pub id: String,
+    pub model_sha256: String,
     revision: String,
     question: String,
     selection: StudioContext,
@@ -39,11 +40,14 @@ pub(crate) async fn review(
     id: String,
     revision: String,
     peer: String,
+    model_sha256: String,
     question: String,
     selection: StudioContext,
 ) -> Result<OwnedReview> {
+    owned_node::preflight(&handle, &peer, &model_sha256).await?;
     let link = Link {
         id,
+        model_sha256,
         revision,
         question,
         selection,
@@ -60,12 +64,13 @@ pub(crate) async fn review(
 pub(in crate::host) fn reserve_turn(
     h: &Host,
     c: &Connection,
-    link: Link,
+    mut link: Link,
     v: &OwnedReview,
 ) -> Result<()> {
     let room = load(h, c, &link.id)?;
     if v.question.as_deref() != Some(payload(&room, &link)?.as_str())
         || v.output_limit != Some(link.selection.output_limit)
+        || v.model_sha256 != link.model_sha256
     {
         return Err(changed());
     }
@@ -82,6 +87,7 @@ pub(in crate::host) fn reserve_turn(
         &link.question,
         &link.selection,
     )?;
+    link.selection.protocol = format!("owned:{}:{}", v.peer, v.model_sha256);
     c.execute(
         "INSERT INTO studio_device_pending_v1 VALUES(?,?,?,?,?,?)",
         params![
@@ -148,7 +154,9 @@ pub(crate) async fn sync(
             "completed"=>{
                 let answer=receipt.result.ok_or_else(changed)?;
                 let mut selection:StudioContext=serde_json::from_str(&encoded).map_err(storage)?;
-                selection.protocol=format!("owned:{peer}:{sha}");
+                if !selection.protocol.starts_with("owned:") {
+                    selection.protocol=format!("owned:{peer}:{sha}");
+                }
                 let usage=StudioUsage{selection,input_tokens:None,output_tokens:None,
                     elapsed_ms:runs::now()?.saturating_sub(start).clamp(0,4294967) as u32 * 1000};
                 finish(c,&id,&revision,&task,room.model_id.as_deref().ok_or_else(changed)?,&answer,&usage)?

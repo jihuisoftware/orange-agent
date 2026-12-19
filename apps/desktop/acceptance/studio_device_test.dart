@@ -115,18 +115,17 @@ void main() {
       expect(t.widget<TextField>(key('studio-input')).controller!.text, prompt);
       expect(find.text('重新显示项目与会话'), findsNothing);
       await click('studio-model');
-      await click('studio-device-$peer');
+      final digest =
+          Platform.environment['ORANGE_TEST_MODEL'] ?? pairing.modelSha256;
+      await click('studio-device-$peer-$digest');
       expect(state.currentState!.remote?.peer, peer);
-      await click('studio-send');
-      await wait(
-        'consent',
-        () => key('studio-approve-device').evaluate().isNotEmpty,
-      );
+      expect(state.currentState!.remote?.modelSha256, digest);
       expect(
         await native(() => node.listOwnedTasks(handle: handle, peer: peer)),
         isEmpty,
       );
-      await click('studio-approve-device');
+      await click('studio-send');
+      expect(find.byType(AlertDialog), findsNothing);
       await wait('started', () => c.sending || !c.busy);
       expect(c.sending, isTrue, reason: c.notice);
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -152,24 +151,16 @@ void main() {
       );
       expect(tasks.single.phase, 'completed');
       await t.enterText(key('studio-input'), 'second question');
-      await click('studio-send');
-      await wait(
-        'second consent',
-        () => key('studio-approve-device').evaluate().isNotEmpty,
-      );
-      final full = t.widgetList<SelectableText>(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(SelectableText),
-        ),
-      );
-      expect(full.single.data, 'second question');
-      await t.pump(const Duration(milliseconds: 350));
-      await t.tap(find.widgetWithText(TextButton, '取消'));
-      await wait('decline', () => !c.busy);
       expect(
-        t.widget<TextField>(key('studio-input')).controller!.text,
-        'second question',
+        saved.turns.single.usage!.selection.protocol,
+        'owned:$peer:$digest',
+      );
+      expect(
+        state.currentState!.choices
+            .plan(saved.turns, 'second question')
+            .selection
+            .ordinals,
+        isEmpty,
       );
       expect(
         (await native(() => node.listOwnedTasks(handle: handle, peer: peer)))

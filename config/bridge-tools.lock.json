@@ -668,6 +668,7 @@
         "forkStudioSession",
         "sendStudioTurn",
         "studioPreview",
+        "studioDeviceModels",
         "reviewStudioDevice",
         "submitStudioDevice",
         "syncStudioDevice",

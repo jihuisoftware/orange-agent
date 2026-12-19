@@ -255,6 +255,101 @@ pub(crate) async fn devices(handle: String) -> Result<Vec<OwnedDevice>> {
         stmt.query_map([],public).map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
 }
+/// Discover model choices only on an explicitly opened picker. The paired
+/// device identity and primary profile remain pinned and immutable.
+pub(crate) async fn studio_models(handle: String, peer: String) -> Result<Vec<OwnedDevice>> {
+    let a = local(&handle, move |h| access(&db(h)?, &peer)).await?;
+    if a.view.state != "ready" {
+        return Err(changed());
+    }
+    let req = a
+        .request(Method::GET, "studio-models")?
+        .timeout(Duration::from_secs(5));
+    let profiles: Vec<Device> = match response(req).await {
+        Ok(list) => list,
+        Err(err) if err.code == "OWNED_NOT_FOUND" => vec![identity::inspect(&a).await?],
+        Err(err) => return Err(err),
+    };
+    if profiles.is_empty()
+        || profiles.len() > 2
+        || !profiles
+            .iter()
+            .any(|p| p.model_sha256 == a.view.model_sha256)
+    {
+        return Err(changed());
+    }
+    let mut choices = Vec::new();
+    for profile in profiles {
+        let mut v = a.view.clone();
+        if profile.model_sha256 == v.model_sha256 {
+            a.verify(&profile)?;
+        } else if v.backend != "nvidia-llama.cpp"
+            || v.model_sha256 != MODEL
+            || profile.model_sha256 != QWEN35_9B
+            || profile.device != v.device
+            || profile.backend != v.backend
+            || profile.peer != v.peer
+            || profile.context != 4096
+            || profile.protocol != PROTOCOL
+        {
+            return Err(changed());
+        }
+        v.model_sha256 = profile.model_sha256;
+        if choices
+            .iter()
+            .any(|d: &OwnedDevice| d.model_sha256 == v.model_sha256)
+        {
+            return Err(changed());
+        }
+        choices.push(v);
+    }
+    local(&handle, move |h| {
+        let current = access(&db(h)?, &a.view.peer)?;
+        if current.view.state != "ready"
+            || current.key != a.key
+            || current.cert != a.cert
+            || current.view.endpoint != a.view.endpoint
+        {
+            return Err(changed());
+        }
+        Ok(choices)
+    })
+    .await
+}
+
+pub(super) async fn preflight(handle: &str, peer: &str, sha: &str) -> Result<()> {
+    let available = studio_models(handle.into(), peer.into())
+        .await
+        .map_err(|e| {
+            if e.code == "OWNED_UNCONFIRMED" {
+                failure("STUDIO_DEVICE_OFFLINE")
+            } else {
+                e
+            }
+        })?;
+    if !available.iter().any(|p| p.model_sha256 == sha) {
+        return Err(failure("STUDIO_MODEL_MISSING"));
+    }
+    for attempt in 0..2 {
+        let state = pool::readiness(handle.into(), peer.into()).await?;
+        match state.state.as_str() {
+            "idle" if sha == QWEN35_9B && state.free_mib.is_none_or(|free| free < 10500) => {
+                return Err(failure("STUDIO_GPU_MEMORY"));
+            }
+            "idle" | "unsupported" => return Ok(()),
+            "probe_unavailable" if attempt == 0 => {
+                tokio::time::sleep(Duration::from_millis(200)).await
+            }
+            "memory_low" => return Err(failure("STUDIO_GPU_MEMORY")),
+            "paused" => return Err(failure("STUDIO_DEVICE_PAUSED")),
+            "quarantined" => return Err(failure("STUDIO_DEVICE_QUARANTINED")),
+            "probe_unavailable" => return Err(failure("STUDIO_GPU_PROBE")),
+            "unreachable" | "invalid" | "denied" => return Err(failure("STUDIO_DEVICE_OFFLINE")),
+            _ => return Err(failure("STUDIO_DEVICE_BUSY")),
+        }
+    }
+    Err(changed())
+}
 pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedReview> {
     local(&handle, move |h| {
         h.owned_review = None;
@@ -330,7 +425,9 @@ pub(super) async fn review_bound(
             peer,
             purpose: PURPOSE.into(),
             backend: a.view.backend,
-            model_sha256: a.view.model_sha256,
+            model_sha256: studio
+                .as_ref()
+                .map_or(a.view.model_sha256, |s| s.model_sha256.clone()),
             text,
             max_tokens: limit,
             expires: approval_deadline(now()?),

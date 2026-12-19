@@ -11,11 +11,20 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
+Future<List<OwnedDevice>> studioDeviceModels({
+  required String handle,
+  required String peer,
+}) => RustLib.instance.api.crateApiStudioStudioDeviceModels(
+  handle: handle,
+  peer: peer,
+);
+
 Future<OwnedReview> reviewStudioDevice({
   required String handle,
   required String id,
   required String revision,
   required String peer,
+  required String modelSha256,
   required String question,
   required StudioContext selection,
 }) => RustLib.instance.api.crateApiStudioReviewStudioDevice(
@@ -23,6 +32,7 @@ Future<OwnedReview> reviewStudioDevice({
   id: id,
   revision: revision,
   peer: peer,
+  modelSha256: modelSha256,
   question: question,
   selection: selection,
 );

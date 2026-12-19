@@ -104,9 +104,33 @@ class StudioPanelState extends State<StudioPanel> {
     return true;
   }
 
+  Future<List<OwnedDevice>> pairedModels() async {
+    final devices = await listOwnedDevices(handle: c.handle);
+    final groups = await Future.wait(
+      devices.where((d) => d.state == 'ready').map((d) async {
+        try {
+          return await studioDeviceModels(handle: c.handle, peer: d.peer);
+        } catch (_) {
+          // Keep paired devices visible while offline, but never send via a fallback.
+          return [
+            OwnedDevice(
+              device: d.device,
+              peer: d.peer,
+              endpoint: d.endpoint,
+              backend: d.backend,
+              modelSha256: d.modelSha256,
+              state: 'unreachable',
+            ),
+          ];
+        }
+      }),
+    );
+    return groups.expand((group) => group).toList();
+  }
+
   Future<void> chooseModel() async {
     if (c.busy) return;
-    final devices = listOwnedDevices(handle: c.handle);
+    final devices = pairedModels();
     final target = await showDialog<Object>(
       context: context,
       builder: (ctx) => SimpleDialog(
@@ -142,7 +166,7 @@ class StudioPanelState extends State<StudioPanel> {
           const Divider(),
           const Padding(
             padding: EdgeInsets.fromLTRB(24, 6, 20, 6),
-            child: Text('已配对设备 · 发送前核对内容'),
+            child: Text('自有设备 · 选择后直接发送'),
           ),
           FutureBuilder<List<OwnedDevice>>(
             future: devices,
@@ -151,25 +175,32 @@ class StudioPanelState extends State<StudioPanel> {
                 return const ListTile(title: Text('无法读取配对记录'));
               }
               if (!snapshot.hasData) return const LinearProgressIndicator();
-              final ready = snapshot.data!
-                  .where((d) => d.state == 'ready')
-                  .toList();
+              final ready = snapshot.data!;
               if (ready.isEmpty) return const ListTile(title: Text('还没有已配对设备'));
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   for (final d in ready)
                     ListTile(
-                      key: ValueKey('studio-device-${d.peer}'),
+                      key: ValueKey('studio-device-${d.peer}-${d.modelSha256}'),
+                      enabled: d.state == 'ready',
                       leading: const Icon(Icons.dns_outlined),
-                      title: Text(ownedModelLabel(d.modelSha256)),
+                      title: Text(
+                        d.state == 'ready'
+                            ? ownedModelLabel(d.modelSha256)
+                            : '设备暂时无法连接',
+                      ),
                       subtitle: Text(
                         '${d.backend == "nvidia-llama.cpp" ? "NVIDIA GPU" : "CPU"} · ${d.endpoint}',
                       ),
-                      trailing: remote?.peer == d.peer
+                      trailing:
+                          remote?.peer == d.peer &&
+                              remote?.modelSha256 == d.modelSha256
                           ? const Icon(Icons.check)
                           : null,
-                      onTap: () => Navigator.pop(ctx, d),
+                      onTap: d.state == 'ready'
+                          ? () => Navigator.pop(ctx, d)
+                          : null,
                     ),
                 ],
               );
@@ -194,48 +225,6 @@ class StudioPanelState extends State<StudioPanel> {
         target == 'devices' ? PersonalSection.devices : PersonalSection.models,
       );
     }
-  }
-
-  Future<bool> approveDevice(OwnedReview review) async {
-    if (!mounted || c.hidden || remote?.peer != review.peer) return false;
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('发送到自有设备？'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('$deviceName · 最多 ${review.outputLimit} tokens'),
-                Text(review.endpoint),
-                const Divider(),
-                SelectableText(review.question!),
-                const Divider(),
-                const Text('只发送上方文本。回答会保存到本机会话，设备端最多保留 24 小时。'),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            key: const ValueKey('studio-approve-device'),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确认发送'),
-          ),
-        ],
-      ),
-    );
-    return mounted &&
-        !c.hidden &&
-        remote?.peer == review.peer &&
-        result == true;
   }
 
   Future<void> inspectModel() async {
@@ -468,7 +457,7 @@ class StudioPanelState extends State<StudioPanel> {
     if (send) setState(() => choosing = false);
     final target = remote;
     if (send && target != null) {
-      await c.sendToDevice(target, before, choices, approveDevice);
+      await c.sendToDevice(target, before, choices);
     } else {
       await c.compose(
         before,
@@ -1377,7 +1366,7 @@ class StudioPanelState extends State<StudioPanel> {
         else if (!locked) ...[
           if (remote != null && !c.sending)
             Text(
-              '$deviceName · ${remote!.endpoint}',
+              '发送到 $deviceName · ${remote!.endpoint} · ${choices.plan(turns, draft.text).selection.ordinals.isEmpty ? "仅本条" : "含已选历史"}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
@@ -1656,7 +1645,7 @@ class StudioPanelState extends State<StudioPanel> {
                 else
                   IconButton.filled(
                     key: const ValueKey('studio-send'),
-                    tooltip: remote == null ? '发送' : '核对并发送到自有设备',
+                    tooltip: remote == null ? '发送' : '发送到 $deviceName',
                     onPressed:
                         c.busy ||
                             !canSend ||
