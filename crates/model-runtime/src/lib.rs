@@ -36,6 +36,8 @@ pub enum ModelError {
     Limit,
     #[error("incomplete model response cannot authorize tools")]
     Incomplete,
+    #[error("provider stopped at the configured output limit")]
+    OutputTruncated,
     #[error("model request cancelled; backend resource reclamation is not implied")]
     Cancelled,
 }
@@ -57,7 +59,7 @@ impl From<ModelError> for orange_protocol::model::GatewayIssue {
             ModelError::RateLimited => Self::RateLimited,
             ModelError::Protocol => Self::Protocol,
             ModelError::Limit => Self::Limit,
-            ModelError::Incomplete => Self::Incomplete,
+            ModelError::Incomplete | ModelError::OutputTruncated => Self::Incomplete,
             ModelError::Cancelled => Self::Cancelled,
         }
     }

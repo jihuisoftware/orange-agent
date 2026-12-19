@@ -34,12 +34,14 @@ struct Outcome {
     id: String,
     answer: Option<String>,
     stopped: bool,
+    fault: Option<Fault>,
 }
 
 impl Outcome {
     fn accepted(self, id: &str, cancelled: bool) -> Result<Option<String>> {
         if self.id != id
             || !self.stopped
+            || (self.answer.is_some() && self.fault.is_some())
             || self
                 .answer
                 .as_ref()
@@ -132,9 +134,9 @@ impl Engine {
         rx: watch::Receiver<bool>,
         baseline: Option<u32>,
         preview: watch::Sender<String>,
-    ) -> (Option<String>, bool) {
+    ) -> Inference {
         if *rx.borrow() || rx.has_changed().is_err() {
-            return (None, true);
+            return (None, true, None);
         }
         let job = Invocation {
             engine: self.root.clone(),
@@ -144,7 +146,7 @@ impl Engine {
         };
         self.exchange(job, rx, preview)
             .await
-            .unwrap_or((None, false))
+            .unwrap_or((None, false, None))
     }
 
     async fn exchange(
@@ -152,7 +154,7 @@ impl Engine {
         job: Invocation,
         mut rx: watch::Receiver<bool>,
         preview: watch::Sender<String>,
-    ) -> Result<(Option<String>, bool)> {
+    ) -> Result<Inference> {
         let (parent, child) = LocalSocket::pair()?;
         parent.set_nonblocking(true)?;
         let stream = UnixStream::from_std(parent)?;
@@ -191,7 +193,9 @@ impl Engine {
         if !exit.success() {
             return Err(Error::Busy);
         }
-        Ok((outcome.accepted(&job.question.id, *rx.borrow())?, true))
+        let cancelled = *rx.borrow();
+        let fault = if cancelled { None } else { outcome.fault };
+        Ok((outcome.accepted(&job.question.id, cancelled)?, true, fault))
     }
 }
 
@@ -269,14 +273,14 @@ pub async fn inference_guard() -> Result<()> {
         preview
     ));
     let mut forwarding = true;
-    let (answer, stopped) = loop {
+    let (answer, stopped, fault) = loop {
         tokio::select! {
             biased;
             // EOF, read errors and extra input are all termination signals.
             _ = stream.read_u8() => {
                 cancel.send_replace(true);
-                let (_,stopped) = work.await;
-                break (None, stopped)
+                let (_,stopped,_) = work.await;
+                break (None, stopped,None)
             }
             outcome = &mut work => break outcome,
             update = prefixes.changed(), if forwarding => {
@@ -297,6 +301,7 @@ pub async fn inference_guard() -> Result<()> {
             id,
             answer,
             stopped,
+            fault,
         },
         OUTPUT,
     )
@@ -313,6 +318,7 @@ mod tests {
             id: "one".into(),
             answer: Some("private".into()),
             stopped: true,
+            fault: None,
         }
     }
 

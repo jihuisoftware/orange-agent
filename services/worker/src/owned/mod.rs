@@ -111,6 +111,29 @@ impl Config {
         }
     }
 }
+/// Fixed, non-sensitive diagnostic codes; no model text or internal paths.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) enum Fault {
+    OutputLimit,
+    Incomplete,
+    Timeout,
+    Startup,
+    Invalid,
+    Backend,
+}
+impl Fault {
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::OutputLimit => "output_limit",
+            Self::Incomplete => "incomplete",
+            Self::Timeout => "timeout",
+            Self::Startup => "startup",
+            Self::Invalid => "input_limit",
+            Self::Backend => "backend",
+        }
+    }
+}
+
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
     #[error("invalid personal node configuration or private state")]

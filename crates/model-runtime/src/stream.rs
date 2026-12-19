@@ -214,7 +214,7 @@ impl ChatAssembler {
         }
         let finish = self.finish.ok_or(ModelError::Incomplete)?;
         if finish == "length" {
-            return Err(ModelError::Incomplete);
+            return Err(ModelError::OutputTruncated);
         }
         if (finish == "tool_calls") == self.tools.is_empty() {
             return Err(ModelError::Protocol);
@@ -284,6 +284,18 @@ mod tests {
             decoder.finish().expect("EOF");
             assert_eq!(assembler.finish().expect("response").text, "你好");
         }
+    }
+    #[test]
+    fn output_limit_is_distinct_from_a_missing_final_frame() {
+        let mut a = ChatAssembler::default();
+        a.event(&chunk(json!({"content":"partial"}), json!("length")))
+            .expect("prefix");
+        a.event("[DONE]").expect("done");
+        assert!(matches!(a.finish(), Err(ModelError::OutputTruncated)));
+        assert!(matches!(
+            ChatAssembler::default().finish(),
+            Err(ModelError::Incomplete)
+        ));
     }
     #[test]
     fn incomplete_or_truncated_tool_arguments_never_form_candidates() {

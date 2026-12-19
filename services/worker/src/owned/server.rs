@@ -246,9 +246,27 @@ async fn inspect(
     State(shared): State<Shared>,
     h: HeaderMap,
     Route(id): Route<String>,
-) -> Result<Json<Receipt>> {
+) -> Result<Response> {
     let node = shared.lock()?;
-    Ok(Json(node.store.read(&node.peer(&h)?, &id, now()?)?))
+    let peer = node.peer(&h)?;
+    let receipt = node.store.read(&peer, &id, now()?)?;
+    let diagnostic = if receipt.phase == Phase::Failed {
+        node.store.failure_reason(&peer, &id)?
+    } else {
+        None
+    };
+    let mut response = Json(receipt).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    if let Some(reason) = diagnostic {
+        response.headers_mut().insert(
+            "x-orange-task-failure",
+            header::HeaderValue::from_static(reason.code()),
+        );
+    }
+    Ok(response)
 }
 // A prefix is never a receipt. It exists only while its original single
 // task is active, and is never written to the device database.
@@ -343,6 +361,8 @@ async fn submit(
     }
     Ok(Json(view))
 }
+use super::Fault;
+type Inference = (Option<String>, bool, Option<Fault>);
 async fn leased(
     resources: Arc<tokio::sync::Mutex<Slot>>,
     permit: Permit,
@@ -352,22 +372,22 @@ async fn leased(
     rx: watch::Receiver<bool>,
     interrupt: watch::Sender<bool>,
     preview: watch::Sender<String>,
-) -> (Option<String>, bool) {
+) -> Inference {
     let mut slot = resources.lock().await;
     let Ok((grant, baseline)) = slot.reserve(&question.id, permit) else {
-        return (None, false);
+        return (None, false, None);
     };
     let mut work = Box::pin(engine.run(cfg, question, rx, baseline, preview));
     let mut heartbeat = tokio::time::interval(Duration::from_secs(4));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let (answer, stopped) = loop {
+    let (answer, stopped, failure) = loop {
         tokio::select! {
             biased;
             _=heartbeat.tick()=>{
                 if slot.renew(&grant).is_err(){
                     interrupt.send_replace(true);
                     let _=work.await;
-                    return (None,false);
+                    return (None,false,None);
                 }
             }
             finished=&mut work=>break finished,
@@ -375,9 +395,9 @@ async fn leased(
     };
     drop(work);
     if !stopped || slot.renew(&grant).is_err() || slot.release(&grant).await.is_err() {
-        return (None, false);
+        return (None, false, None);
     }
-    (answer, true)
+    (answer, true, failure)
 }
 
 async fn infer(
@@ -387,9 +407,9 @@ async fn infer(
     rx: watch::Receiver<bool>,
     baseline: Option<u32>,
     preview: watch::Sender<String>,
-) -> (Option<String>, bool) {
+) -> Inference {
     if !config.accepts(&q) || config.validate_model().is_err() {
-        return (None, false);
+        return (None, false, None);
     }
     let profile = config.profile();
     let request = GenerateRequest {
@@ -400,7 +420,7 @@ async fn infer(
         max_output_tokens: q.max_tokens,
     };
     if request.validate().is_err() {
-        return (None, true);
+        return (None, true, Some(Fault::Invalid));
     }
     let launched = match &config.nvidia {
         Some(gpu) => {
@@ -415,8 +435,8 @@ async fn infer(
             | ProcessError::RecoveryRequired
             | ProcessError::Busy
             | ProcessError::Io(_),
-        ) => return (None, false),
-        Err(_) => return (None, true),
+        ) => return (None, false, None),
+        Err(_) => return (None, true, Some(Fault::Startup)),
     };
     if let Some(gpu) = &config.nvidia
         && (engine.record().cpu_only
@@ -426,34 +446,46 @@ async fn infer(
                 .is_err())
     {
         let _ = engine.shutdown().await;
-        return (None, false);
+        return (None, false, None);
     }
-    let candidate = if let Ok(client) = engine.client() {
-        timeout(
+    use orange_model_runtime::ModelError;
+    let result = if let Ok(client) = engine.client() {
+        match timeout(
             Duration::from_secs(120),
             client.generate_observed(&request, rx.clone(), Some(preview)),
         )
         .await
-        .ok()
-        .and_then(|v| v.ok())
-        .map(|(answer, _)| answer)
+        {
+            Ok(Ok((c, _)))
+                if c.finish_reason == "stop"
+                    && c.tool_calls.is_empty()
+                    && !c.text.trim().is_empty()
+                    && c.text.len() <= 32768 =>
+            {
+                Ok(c.text)
+            }
+            Ok(Err(ModelError::OutputTruncated)) => Err(Fault::OutputLimit),
+            Ok(Err(ModelError::Incomplete)) => Err(Fault::Incomplete),
+            Ok(Err(ModelError::Limit)) => Err(Fault::Invalid),
+            Err(_) => Err(Fault::Timeout),
+            _ => Err(Fault::Backend),
+        }
     } else {
-        None
+        Err(Fault::Backend)
     };
-    let released = if *rx.borrow() {
+    let cancelled = *rx.borrow();
+    let released = if cancelled {
         engine.shutdown_cancelled().await.is_ok()
     } else {
         engine.shutdown().await.is_ok()
     };
-    let text = candidate
-        .filter(|c| {
-            c.finish_reason == "stop"
-                && c.tool_calls.is_empty()
-                && !c.text.trim().is_empty()
-                && c.text.len() <= 32768
-        })
-        .map(|c| c.text);
-    (text, released)
+    if !released || cancelled {
+        return (None, released, None);
+    }
+    match result {
+        Ok(answer) => (Some(answer), true, None),
+        Err(reason) => (None, true, Some(reason)),
+    }
 }
 fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
     let ordinary = Router::new()

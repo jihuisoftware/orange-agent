@@ -33,6 +33,13 @@ impl Store {
             CHECK((state='completed')=(answer IS NOT NULL)));
           CREATE INDEX IF NOT EXISTS task_peer ON tasks(peer);
           CREATE UNIQUE INDEX IF NOT EXISTS exclusive_task ON tasks((1)) WHERE state IN ('running','cancelling');")?;
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='failure_code')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            db.execute("ALTER TABLE tasks ADD COLUMN failure_code TEXT", [])?;
+        }
         // A device identity never changes models. Persist both together before
         // recovering any task or invalidating offers. Old stores were 0.5B.
         let bind = db.unchecked_transaction()?;
@@ -273,19 +280,48 @@ impl Store {
             return Err(Error::Busy);
         }
         self.db.execute(
-            "UPDATE tasks SET state='deleted',answer=NULL WHERE id=? AND peer=?",
+            "UPDATE tasks SET state='deleted',answer=NULL,failure_code=NULL WHERE id=? AND peer=?",
             params![id, peer],
         )?;
         self.read(peer, id, at)
     }
+    pub(super) fn failure_reason(&self, peer: &str, id: &str) -> Result<Option<super::Fault>> {
+        use super::Fault;
+        let code:Option<String>=self.db.query_row("SELECT failure_code FROM tasks WHERE id=? AND peer=? AND state='failed' AND EXISTS(SELECT 1 FROM peers WHERE id=? AND revoked=0)",params![id,peer,peer],|r|r.get(0))?;
+        Ok([
+            Fault::OutputLimit,
+            Fault::Incomplete,
+            Fault::Timeout,
+            Fault::Startup,
+            Fault::Invalid,
+            Fault::Backend,
+        ]
+        .into_iter()
+        .find(|f| Some(f.code()) == code.as_deref()))
+    }
+    #[cfg(test)]
     pub fn finish(&self, id: &str, answer: Option<&str>, released: bool, at: i64) -> Result<()> {
+        self.finish_detail(id, answer, released, at, None)
+    }
+    pub(super) fn finish_detail(
+        &self,
+        id: &str,
+        answer: Option<&str>,
+        released: bool,
+        at: i64,
+        fault: Option<super::Fault>,
+    ) -> Result<()> {
+        if answer.is_some() && fault.is_some() {
+            return Err(Error::Conflict);
+        }
         if self.db.execute(
             "UPDATE tasks SET
         state=CASE WHEN NOT ?1 THEN 'unknown' WHEN state='cancelling' THEN 'cancelled'
         WHEN expires<=?2 THEN 'expired' WHEN ?3 IS NULL THEN 'failed' ELSE 'completed' END,
+        failure_code=CASE WHEN ?1 AND state='running' AND expires>?2 AND ?3 IS NULL THEN ?5 ELSE NULL END,
         answer=CASE WHEN ?1 AND state='running' AND expires>?2 THEN ?3 ELSE NULL END
         WHERE id=?4 AND state IN ('running','cancelling')",
-            params![released, at, answer, id],
+            params![released,at,answer,id,fault.map(super::Fault::code)],
         )? != 1
         {
             return Err(Error::Conflict);
@@ -373,6 +409,30 @@ mod tests {
                 question: q,
             },
         )
+    }
+
+    #[test]
+    fn failure_reason_is_bound_to_peer_and_terminal_receipt() {
+        use crate::owned::Fault;
+        let (_tmp, s, req) = fixture();
+        let q = &req.question;
+        assert!(s.admit(&q.peer, &req, 1200).expect("admit").1);
+        assert!(
+            s.finish_detail(&q.id, Some("partial"), true, 1201, Some(Fault::OutputLimit))
+                .is_err()
+        );
+        s.finish_detail(&q.id, None, true, 1201, Some(Fault::OutputLimit))
+            .expect("failed");
+        let receipt = s.read(&q.peer, &q.id, 1201).expect("receipt");
+        assert_eq!(receipt.phase, Phase::Failed);
+        assert!(receipt.result.is_none());
+        assert_eq!(
+            s.failure_reason(&q.peer, &q.id).unwrap(),
+            Some(Fault::OutputLimit)
+        );
+        assert!(s.failure_reason("other", &q.id).is_err());
+        s.forget(&q.peer, &q.id, 1202).unwrap();
+        assert!(s.failure_reason(&q.peer, &q.id).is_err());
     }
 
     #[test]

@@ -247,11 +247,13 @@ impl Shared {
             } else {
                 task.await
             };
-            let (answer, released) = result.unwrap_or((None, false));
+            let (answer, released, fault) = result.unwrap_or((None, false, None));
             if let Ok(mut node) = state.lock() {
                 let recorded = now().and_then(|at| match &dispatch {
                     Some(d) => node.store.finish_run(d, answer.as_deref(), released, at),
-                    None => node.store.finish(&id, answer.as_deref(), released, at),
+                    None => node
+                        .store
+                        .finish_detail(&id, answer.as_deref(), released, at, fault),
                 });
                 node.quarantined |= !released || recorded.is_err();
                 node.active = None;
