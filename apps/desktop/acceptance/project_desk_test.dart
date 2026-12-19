@@ -231,12 +231,36 @@ void main() {
       await wait(f);
       // The draft checkpoint can change layout while the requirement tile
       // is still expanding. Scroll to its final, visible hit target.
-      await t.pumpAndSettle();
-      await wait(f);
-      await t.ensureVisible(f);
-      await t.pumpAndSettle();
-      await t.tap(f.hitTestable());
-      await t.pump();
+      // A live editor can keep animating even after this control is ready.
+      // Require two matching, unobstructed positions before a single tap.
+      final deadline = DateTime.now().add(const Duration(seconds: 15));
+      await t.pump(const Duration(milliseconds: 350));
+      while (DateTime.now().isBefore(deadline)) {
+        await wait(f);
+        await t.ensureVisible(f);
+        await t.pump(const Duration(milliseconds: 120));
+        final target = f.hitTestable();
+        final position = target.evaluate().length == 1
+            ? t.getCenter(target)
+            : null;
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 40)),
+        );
+        await t.pump(const Duration(milliseconds: 120));
+        if (position != null &&
+            target.evaluate().length == 1 &&
+            t.getCenter(target) == position &&
+            !t
+                .widgetList<LinearProgressIndicator>(
+                  find.byType(LinearProgressIndicator),
+                )
+                .any((bar) => bar.value == null)) {
+          await t.tap(target);
+          await t.pump();
+          return;
+        }
+      }
+      fail('No stable hit target for $f');
     }
 
     await t.pumpWidget(
