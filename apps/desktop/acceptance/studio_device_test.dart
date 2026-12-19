@@ -61,6 +61,11 @@ void main() {
         ),
       );
       final peer = pairing.peer;
+      final capacity = await native(
+        () => node.inspectOwnedReadiness(handle: handle, peer: peer),
+      );
+      debugPrint('STUDIO_PREFLIGHT ${capacity.state}');
+      expect(capacity.state, 'idle');
       final state = GlobalKey<StudioPanelState>();
       await t.pumpWidget(
         MaterialApp(
