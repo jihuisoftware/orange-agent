@@ -1,4 +1,10 @@
+import 'dart:async';
 import 'dart:io';
+
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/memory_controller.dart';
+import 'package:orange_desktop/src/rust/api/studio.dart';
+import 'package:orange_desktop/studio_sources.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
@@ -203,6 +209,126 @@ void main() {
       final ref = panel.chatReference()!;
       expect(ref.text, sentence);
       expect(await tester.runAsync(ref.valid), isTrue);
+      // Keep the real document open while removing a *different* directory
+      // used by the project. Both references must disappear even though the
+      // original citation and personal note are still independently readable.
+      final handle = session.handle;
+      final memory = MemoryController(NativeMemoryCommands(handle));
+      const note = 'Dispatch is at gate 37.';
+      final target = (await tester.runAsync(() async {
+        final dir = await Directory('${temp.path}/linked').create();
+        final workspace = await host.authorizeWorkspace(
+          handle: handle,
+          requestId: 'linked-grant',
+          selectedDirectory: dir.resolveSymbolicLinksSync(),
+        );
+        final scope = host.HostWorkspaceRef(
+          workspaceId: workspace.workspaceId,
+          permissionVersion: workspace.permissionVersion,
+          sessionToken: workspace.sessionToken!,
+        );
+        final project = await createStudioProject(
+          handle: handle,
+          title: 'Dispatch',
+          workspace: scope,
+        );
+        await memory.refresh();
+        await memory.createScope('private-dispatch', false);
+        await memory.chooseScope('private-dispatch');
+        await memory.open(write: true);
+        memory.beginNew();
+        await memory.prepare(title: 'Gate', content: note, enabled: true);
+        await memory.approve();
+        await memory.readEntry(memory.entries.single);
+        expect(memory.error, isNull);
+        final view = (await studioProjects(handle: handle))
+            .singleWhere((v) => v.id == project);
+        return (view, scope);
+      }))!;
+      final (project, scope) = target;
+      final selected = memory.chatReference()!;
+      expect(await tester.runAsync(selected.valid), isTrue);
+      if (!panel.mounted) fail('knowledge panel closed before review');
+      unawaited(
+        showDialog<void>(
+          context: panel.context,
+          builder: (_) => StudioSources(
+            gateway: ChatGateway(handle),
+            project: project,
+            scope: scope,
+            isCurrent: () => panel.mounted,
+            localIdentity: null,
+            protocol: 'chat_completions',
+            knowledge: panel.chatReference,
+            memory: memory.chatReference,
+          ),
+        ),
+      );
+      await tester.pump();
+      await visible(find.text('还没有可用的会话摘录。'));
+      await tester.pumpAndSettle();
+      Finder inside(String text) => find.descendant(
+        of: find.byType(StudioSources),
+        matching: find.text(text),
+      );
+      expect(inside(note), findsNothing);
+      expect(inside(sentence), findsNothing);
+      for (final (action, value) in [
+        ('引用已打开的个人记忆', note),
+        ('引用已打开的知识片段', sentence),
+      ]) {
+        await tester.ensureVisible(inside(action));
+        await tester.pumpAndSettle();
+        await tester.tap(inside(action));
+        await tester.pump();
+        await visible(inside(value));
+      }
+      expect(find.textContaining('已选 2 条'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('sources-ask')))
+            .onPressed,
+        isNull,
+      );
+      await tester.runAsync(() async {
+        expect(
+          await studioSessions(
+            handle: handle,
+            projectId: project.id,
+            query: '',
+            archived: false,
+          ),
+          isEmpty,
+        );
+        await host.revokeWorkspace(
+          handle: handle,
+          workspaceId: scope.workspaceId,
+          expectedVersion: scope.permissionVersion,
+        );
+        expect(
+          (await studioProjects(handle: handle))
+              .singleWhere((v) => v.id == project.id)
+              .locked,
+          isTrue,
+        );
+        expect(await selected.valid(), isTrue);
+        expect(await ref.valid(), isTrue);
+      });
+      await tester.pump(const Duration(seconds: 3));
+      await visible(inside('来源、项目或授权已变化，请重新读取。'));
+      expect(inside(note), findsNothing);
+      expect(inside(sentence), findsNothing);
+      if (!panel.mounted) fail('knowledge panel closed during review');
+      Navigator.of(panel.context).pop();
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        await memory.closeAccess();
+        expect(await selected.valid(), isFalse);
+        memory.dispose();
+      });
+      debugPrint(
+        'PROJECT_PRIVATE_SOURCES native=true memory=true knowledge=true explicit=true projectRevoked=true independentGrants=true hidden=true sessions=0',
+      );
       file.deleteSync();
       expect(await tester.runAsync(ref.valid), isFalse);
       await tester.pump(const Duration(seconds: 3));

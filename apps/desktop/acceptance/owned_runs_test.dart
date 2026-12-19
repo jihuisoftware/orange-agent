@@ -83,6 +83,37 @@ void main() {
   );
   Future<List<OwnedRun>> history() =>
       listOwnedRuns(handle: handle, peer: device.peer);
+  if (stage == 'unreachable') {
+    test('offline inspection preserves the original queued plan', () async {
+      final expected = jsonDecode(state.readAsStringSync());
+      final row = (await history()).single;
+      expect(row.id, expected['id']);
+      expect(row.fingerprint, expected['fp']);
+      expect(row.modelSha256, planModel);
+      expect(row.state, 'queued');
+      expect(row.waiting?.controlRevision, 2);
+      expect(row.localName, '设备日报');
+      expect(row.result, isNull);
+      for (final query in [inspectOwnedRunProgress, syncOwnedRun]) {
+        await expectLater(
+          query(handle: handle, peer: device.peer, id: row.id),
+          throwsA(
+            isA<host.BridgeError>().having(
+              (e) => e.code,
+              'code',
+              'OWNED_UNCONFIRMED',
+            ),
+          ),
+        );
+        expect((await history()).single, row);
+      }
+      expect((await listOwnedDevices(handle: handle)).single, device);
+      debugPrint(
+        'OFFLINE_PROGRESS unconfirmed=true original=true replay=false resultHidden=true',
+      );
+    });
+    return;
+  }
   if (transfer) {
     testWidgets('copy a saved goal to an independent device plan', (t) async {
       t.view.devicePixelRatio = 1;
