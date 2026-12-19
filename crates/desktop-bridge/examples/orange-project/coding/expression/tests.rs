@@ -219,3 +219,44 @@ fn split_focus_never_guesses_between_inputs_or_shadowed_names() {
         );
     }
 }
+
+#[test]
+fn local_wrapper_can_replace_only_the_constructor_path() {
+    let code =
+        "struct Shape; impl Shape {fn draw(&self) -> String { crate::Wrong(self).render() }}";
+    let files = Files::from([("src/view.rs".into(), code.into())]);
+    let choices = BTreeSet::from(["Outline".to_string(), "Solid".to_string()]);
+    let mut all = vec![];
+    super::super::targets::index_source("src/view.rs", code, "rust", &mut all);
+    let t = &all[0];
+    assert!(Edit::constructor(t, "draw_more", &choices).is_none());
+    let edit = Edit::constructor(t, "修复draw", &choices).unwrap();
+    for text in [
+        "Wrong",
+        "crate::Other",
+        "Outline(x)",
+        "Solid; exit()",
+        "Solid(self).render()",
+    ] {
+        assert!(edit.replace(t, &files, text).is_none());
+    }
+    assert_eq!(
+        edit.replace(t, &files, "Outline").unwrap()[&t.path],
+        code.replace("crate::Wrong", "Outline")
+    );
+    for s in [
+        "crate::Wrong(&self)",
+        "crate::Wrong(self).extra()",
+        "crate::Wrong(self, self)",
+        "Outline(self)",
+    ] {
+        let mut defs = vec![];
+        super::super::targets::index_source(
+            "src/view.rs",
+            &code.replace("crate::Wrong(self)", s),
+            "rust",
+            &mut defs,
+        );
+        assert!(Edit::constructor(&defs[0], "draw", &choices).is_none());
+    }
+}

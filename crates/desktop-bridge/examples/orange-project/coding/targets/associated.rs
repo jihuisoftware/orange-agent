@@ -268,6 +268,30 @@ pub(super) fn prioritize(
         let Ok(ast) = syn::parse_file(text) else {
             continue;
         };
+        // Macro-generated unit test names can be attributed to the module,
+        // not necessarily to a particular call. Only narrow explicit goals.
+        if modules.contains(path.as_str()) {
+            let local = ast
+                .items
+                .iter()
+                .filter_map(|item| {
+                    let Item::Struct(s) = item else {
+                        return None;
+                    };
+                    (super::ordinary(&s.attrs)
+                        && matches!(&s.fields, syn::Fields::Unnamed(f) if f.unnamed.len()==1))
+                    .then(|| s.ident.to_string())
+                })
+                .collect::<BTreeSet<_>>();
+            for target in targets.iter_mut().filter(|t| &t.path == path) {
+                if let Some(edit) =
+                    crate::coding::expression::Edit::constructor(target, goal, &local)
+                {
+                    target.expression = Some(edit);
+                    target.rank = 310;
+                }
+            }
+        }
         let mut examples = BTreeMap::new();
         let graph = graphs
             .entry(base)
@@ -308,7 +332,9 @@ pub(super) fn prioritize(
         let t = &mut targets[i];
         // The other side of assert_eq! may just construct the expected value.
         // Prefer a narrowly addressable input over rewriting either function.
-        t.expression = crate::coding::expression::Edit::split_input(t, goal);
+        if t.expression.is_none() {
+            t.expression = crate::coding::expression::Edit::split_input(t, goal);
+        }
         // Keep the explicit user-goal and diagnostic bonuses even for an
         // assertion spanning multiple lines where lexical ranking missed it.
         let rank = if t.expression.is_some() { 300 } else { 125 };

@@ -235,6 +235,19 @@ fn ordinary(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+// A bare crate-level no_std changes the prelude, not which source modules
+// are in scope. Do not admit cfg_attr, attribute arguments or item annotations.
+fn file_attributes(path: &str, attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().all(|a| {
+        ordinary(std::slice::from_ref(a))
+            || (matches!(
+                cargo_layout::relative(path),
+                Some("src/lib.rs" | "src/main.rs")
+            ) && matches!(a.style, syn::AttrStyle::Inner(_))
+                && matches!(&a.meta, syn::Meta::Path(p) if p.is_ident("no_std")))
+    })
+}
+
 // Follow production module declarations only. A separate source under a
 // #[cfg(test)] module must never be treated as a production function.
 pub(crate) fn production(files: &Files) -> BTreeSet<String> {
@@ -256,7 +269,7 @@ pub(crate) fn production(files: &Files) -> BTreeSet<String> {
         let Ok(ast) = syn::parse_file(text) else {
             continue;
         };
-        if !ordinary(&ast.attrs) || !seen.insert(path) {
+        if !file_attributes(&path, &ast.attrs) || !seen.insert(path) {
             continue;
         }
         for item in ast.items {
@@ -366,7 +379,7 @@ pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec
                 end,
             );
         };
-        if !ordinary(&ast.attrs) {
+        if !file_attributes(path, &ast.attrs) {
             return;
         }
         for item in ast.items {
@@ -610,5 +623,29 @@ mod tests {
         ] {
             assert!(dart_body(bad, "f").is_none());
         }
+    }
+}
+
+#[test]
+fn no_std_keeps_static_modules_without_enabling_conditional_files() {
+    let mut files = Files::from([
+        (
+            "src/lib.rs".into(),
+            "#![no_std]\n#![forbid(unsafe_code)]\nmod value; #[cfg(test)] mod hidden;".into(),
+        ),
+        ("src/value.rs".into(), "pub fn value() -> u8 { 0 }".into()),
+        ("src/hidden.rs".into(), "fn hidden() {}".into()),
+    ]);
+    assert_eq!(
+        production(&files),
+        BTreeSet::from(["src/lib.rs".into(), "src/value.rs".into()])
+    );
+    for attr in [
+        "#![no_std(x)]",
+        "#![cfg_attr(test,no_std)]",
+        "#![no_std]\n#![cfg(test)]",
+    ] {
+        files.insert("src/lib.rs".into(), format!("{attr}\nmod value;"));
+        assert!(production(&files).is_empty());
     }
 }

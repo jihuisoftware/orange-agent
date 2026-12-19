@@ -238,7 +238,7 @@ impl Routes {
             let Ok(ast) = syn::parse_file(text) else {
                 continue;
             };
-            if !ordinary(&ast.attrs) {
+            if !super::super::file_attributes(file, &ast.attrs) {
                 continue;
             }
             let declared: BTreeSet<_> = ast

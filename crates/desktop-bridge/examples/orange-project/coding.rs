@@ -381,7 +381,7 @@ fn search_with(
         if scoped_input && retries.contains_key(&target.key()) {
             // A rejected input edit never widens into an entire body rewrite.
             if let Some(edit) = &mut target.expression {
-                edit.prompt.insert_str(0, "Retry: use one method on the original variable. Do not change any other characters.\n");
+                edit.retry();
             }
         } else if lang == "rust" && retries.get(&target.key()) == Some(&1) {
             target.expression = expression::Edit::plan(&target, &trace.goal);

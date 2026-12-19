@@ -19,6 +19,7 @@ pub(super) struct Edit {
 #[derive(Clone, Debug)]
 enum Focus {
     Return,
+    Constructor(BTreeSet<String>),
     Integer(String),
     ParseInput,
     SplitInput(&'static str),
@@ -147,6 +148,72 @@ impl<'a> Visit<'a> for CountOperand<'_> {
 }
 
 impl Edit {
+    // Keep the argument, method and surrounding function byte-for-byte.
+    // An explicit method name and a failing test in this module are required.
+    pub fn constructor(target: &Target, goal: &str, local: &BTreeSet<String>) -> Option<Self> {
+        if local.is_empty() || local.len() > 12 || !super::intent::mentions(goal, &target.symbol) {
+            return None;
+        }
+        let f = syn::parse_str::<syn::ImplItemFn>(&target.definition).ok()?;
+        if f.sig.inputs.len() != 1 || f.sig.receiver()?.mutability.is_some() {
+            return None;
+        }
+        let [Stmt::Expr(Expr::MethodCall(m), None)] = f.block.stmts.as_slice() else {
+            return None;
+        };
+        if !m.args.is_empty() || m.turbofish.is_some() || !m.attrs.is_empty() {
+            return None;
+        }
+        let Expr::Call(call) = m.receiver.as_ref() else {
+            return None;
+        };
+        let Expr::Path(path) = call.func.as_ref() else {
+            return None;
+        };
+        if call.args.len() != 1
+            || !matches!(call.args.first(),Some(Expr::Path(v)) if v.path.is_ident("self"))
+            || path.qself.is_some()
+            || !path.attrs.is_empty()
+            || !call.attrs.is_empty()
+            || !path.path.segments.iter().all(|s| s.arguments.is_empty())
+        {
+            return None;
+        }
+        let name = path.path.segments.last()?.ident.to_string();
+        if !name.starts_with(char::is_uppercase) || local.contains(&name) {
+            return None;
+        }
+        let original = fragment(&target.definition, path)?;
+        if original.contains(['/', '*']) {
+            return None;
+        }
+        let start = f.block.brace_token.span.open().byte_range().start;
+        let range = path.span().byte_range();
+        let span = range.start.checked_sub(start)?..range.end.checked_sub(start)?;
+        let choices = local.iter().cloned().collect::<Vec<_>>().join(", ");
+        let task = target.task(goal);
+        let prompt = format!(
+            "Task: {task}\nFunction: {}\nChoose the correct local tuple struct for {}(self).{}(). Reply only with one identifier from this list: {choices}\nIdentifier:",
+            target.symbol, original, m.method
+        );
+        Some(Self {
+            span,
+            original,
+            variables: BTreeSet::new(),
+            prompt,
+            focus: Focus::Constructor(local.clone()),
+        })
+    }
+
+    pub fn retry(&mut self) {
+        let hint = if matches!(self.focus, Focus::Constructor(_)) {
+            "Retry: answer with the local type name only, without parentheses.\n"
+        } else {
+            "Retry: use one method on the original variable. Do not change any other characters.\n"
+        };
+        self.prompt.insert_str(0, hint);
+    }
+
     pub fn split_input(target: &Target, goal: &str) -> Option<Self> {
         let task = target.task(goal);
         let direction = super::intent::split_hint(&task)?;
@@ -332,12 +399,23 @@ impl Edit {
         match self.focus {
             Focus::Integer(_) => "model_conversion",
             Focus::ParseInput | Focus::SplitInput(_) => "model_text",
-            Focus::Return => "model_expression",
+            Focus::Return | Focus::Constructor(_) => "model_expression",
         }
     }
     pub fn replace(&self, t: &Target, files: &Files, raw: &str) -> Option<Files> {
         let raw = super::targets::unfence(raw)?;
         let text = raw.strip_suffix(';').unwrap_or(raw).trim();
+        if let Focus::Constructor(choices) = &self.focus {
+            if !choices.contains(text) {
+                return None;
+            }
+            let mut body = files.get(&t.path)?.get(t.body.clone())?.to_owned();
+            if body.get(self.span.clone())? != self.original {
+                return None;
+            }
+            body.replace_range(self.span.clone(), text);
+            return t.replace(files, &body, "rust");
+        }
         let parsed = syn::parse_str::<Expr>(text).ok()?;
         // Some local models return "input = value;". Extract only a single
         // expression for that input. Never execute the assignment.
@@ -378,7 +456,7 @@ impl Edit {
         if let Some(input) = match &self.focus {
             Focus::ParseInput | Focus::SplitInput(_) => Some(&self.original),
             Focus::Integer(s) => Some(s),
-            Focus::Return => None,
+            Focus::Return | Focus::Constructor(_) => None,
         } {
             let mut probe = CountOperand {
                 source: text,
