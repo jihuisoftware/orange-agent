@@ -148,6 +148,7 @@ struct Node {
     tickets: pool::Tickets,
     waiting: Option<schedule::Blocked>,
     pool_enabled: bool,
+    pool_nine: bool,
     active: Option<Active>,
     workspace: Option<Active>,
     workspace_enabled: bool,
@@ -526,6 +527,7 @@ fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
     let ordinary = if pool_enabled {
         ordinary
             .route("/v4/pool", get(pool::probe))
+            .route("/v4/pool/profiles", get(pool::profiles))
             .route("/v4/pool/tasks", post(pool::submit))
     } else {
         ordinary
@@ -764,7 +766,10 @@ pub async fn serve_with_vm(
     }
     let studio = studio_model(root, &config).await?;
     store.configure_plan_nine(studio.is_some() && nine_opt_in(&root.join("plan-9b.enabled"))?)?;
+    // Chat, schedules and pool dispatch each have an independent grant.
+    let pool_nine = pool_enabled && studio.is_some() && nine_opt_in(&root.join("pool-9b.enabled"))?;
     let state = Shared(Arc::new(Mutex::new(Node {
+        pool_nine,
         studio,
         store,
         tickets: pool::Tickets::default(),

@@ -209,16 +209,26 @@ impl Store {
     pub fn scheduled_due(&self, at: i64) -> Result<bool> {
         Ok(self.front(at)?.is_some())
     }
+    #[cfg(test)]
     pub fn admit_pool(
         &self,
         peer: &str,
         req: &super::pool_wire::Dispatch,
         at: i64,
     ) -> Result<(Receipt, bool)> {
+        self.admit_pool_for(peer, req, at, self.model)
+    }
+    pub fn admit_pool_for(
+        &self,
+        peer: &str,
+        req: &super::pool_wire::Dispatch,
+        at: i64,
+        profile: super::PersonalModel,
+    ) -> Result<(Receipt, bool)> {
         if !req.valid() || req.question.peer != peer || req.question.device != self.device {
             return Err(Error::Denied);
         }
-        self.start(peer, &req.question, &req.approval, at, self.model)
+        self.start(peer, &req.question, &req.approval, at, profile)
     }
     #[cfg(test)]
     pub fn admit(&self, peer: &str, req: &Submission, at: i64) -> Result<(Receipt, bool)> {

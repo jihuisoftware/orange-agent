@@ -254,6 +254,24 @@ def identity(s):
             s.get('model_sha256','74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db')]
 
 
+def check_optional_access(target,status):
+    # These are operator approvals of an exact executable, not preferences.
+    # Never rewrite one to authorize a new node on the operator's behalf.
+    changed=any(sha(LIVE/name)!=sha(target/name) for name in (NODE,ENTRY))
+    for capability in ('workspaces','pool'):
+        flag=LIVE/('allow-'+capability)
+        exists=os.path.lexists(flag)
+        require(exists==bool(status.get(capability)),'Optional grant and running node disagree')
+        if not exists:
+            continue
+        require(not changed,'A new node or launcher needs a separate review of optional grants')
+        meta=flag.lstat()
+        require(flag.is_file() and not flag.is_symlink() and meta.st_uid==os.getuid()
+                and meta.st_nlink==1 and meta.st_mode&0o077==0 and meta.st_size==64
+                and flag.read_bytes()==sha(target/NODE).encode(),'Invalid optional grant')
+    return not changed
+
+
 def read_pointer(pointer):
     if not pointer.is_symlink():
         require(not pointer.exists(),'Manual release pointer detected')
@@ -318,6 +336,10 @@ def idle(s):
         if db.execute("SELECT 1 FROM sqlite_schema WHERE name='scheduled_runs'").fetchone():
             require(not db.execute("SELECT 1 FROM scheduled_runs WHERE state IN ('queued','running','cancelling') OR plan IS NOT NULL OR answer IS NOT NULL").fetchone(),
                     'Pending schedule or retained result; defer deployment')
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE name='workspaces'").fetchone():
+            require(not db.execute("SELECT 1 FROM workspaces WHERE state IN ('uploading','queued','running') OR manifest IS NOT NULL OR output IS NOT NULL").fetchone()
+                    and not db.execute('SELECT 1 FROM workspace_parts').fetchone(),
+                    'Pending workspace or retained result; defer deployment')
 
 
 def menu(data):
@@ -354,6 +376,14 @@ def swap(target,expected_keys):
     with (state/'node.lock').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         check['idle'](state)
+        extra=state/'studio9/broker.sqlite'
+        if os.path.lexists(extra):
+            check['private'](extra.parent)
+            check['regular'](extra)
+            from contextlib import closing
+            with closing(sqlite3.connect(extra.as_uri()+'?mode=ro',uri=True)) as broker:
+                broker.execute('PRAGMA trusted_schema=OFF')
+                require(broker.execute('SELECT state FROM slots').fetchall()==[('idle',)], 'Secondary model not released')
         for name in (NODE,ENTRY):
             require(sha(LIVE/name) in {sha(k/name) for k in expected_keys},'Unexpected deployment input')
         for name in (NODE,ENTRY):
@@ -416,8 +446,7 @@ def transition(key):
     if (target/'app').exists():
         dependencies(target)
         preflight(target)
-    require(not any(os.path.lexists(LIVE/f) for f in ('allow-workspaces','allow-pool')),
-            'Optional grants require a separately reviewed deployment')
+    same_node=check_optional_access(target,status)
     menu('validate')
     idle(status)
     plan=dict(before=before,after=key,previous=read_pointer(PREVIOUS),identity=identity(status),paused=status['paused'])
@@ -428,10 +457,17 @@ def transition(key):
         paused=health()
         require(paused['paused'] and identity(paused)==plan['identity'],'Admission fence not established')
         idle(paused)
-        service('stop')
-        swap(target,[old])
-        service('start')
+        require(check_optional_access(target,paused)==same_node,'Node files changed during preflight')
+        if not same_node:
+            service('stop')
+            swap(target,[old])
+            service('start')
+        else:
+            # Preserve the running service, operator grants and model ownership
+            # when only desktop files change. Recovery uses the original pointers.
+            exact(target)
         ready(plan['identity'],True)
+        check_optional_access(target,health())
         menu((target/'app').is_dir())
         link(PREVIOUS,before)
         link(CURRENT,key)
@@ -465,7 +501,9 @@ def report(verify):
     status=health()
     print(json.dumps(dict(release=key,previous=read_pointer(PREVIOUS),healthy=True,
         paired=len(status['peers']),active=status['active'] is not None,paused=status['paused'],
-        pending_switch=PENDING.exists(),backend=status['backend'],node=sha(LIVE/NODE)),sort_keys=True))
+        pending_switch=PENDING.exists(),backend=status['backend'],node=sha(LIVE/NODE),
+        pool=status.get('pool',False),pool_nine=status.get('pool_nine',False),
+        workspaces=status.get('workspaces',False)),sort_keys=True))
 
 
 def main():
