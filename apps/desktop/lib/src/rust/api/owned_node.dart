@@ -431,17 +431,19 @@ Future<PoolObservation> inspectOwnedReadiness({
 Future<List<PoolObservation>> probeOwnedPool({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeProbeOwnedPool(handle: handle);
 
-Future<OwnedReview> reviewPoolTask({
+Future<OwnedReview> reviewPoolProfile({
   required String handle,
   required String peer,
   required String observation,
+  required String modelSha256,
   required String text,
   required int outputLimit,
   String? extensionTransfer,
-}) => RustLib.instance.api.crateApiOwnedNodeReviewPoolTask(
+}) => RustLib.instance.api.crateApiOwnedNodeReviewPoolProfile(
   handle: handle,
   peer: peer,
   observation: observation,
+  modelSha256: modelSha256,
   text: text,
   outputLimit: outputLimit,
   extensionTransfer: extensionTransfer,
@@ -795,6 +797,7 @@ class OwnedRunWait {
 }
 
 class OwnedTask {
+  final String? poolModel;
   final String id;
   final String peer;
   final String phase;
@@ -803,6 +806,7 @@ class OwnedTask {
   final String? expiresUnix;
 
   const OwnedTask({
+    this.poolModel,
     required this.id,
     required this.peer,
     required this.phase,
@@ -813,6 +817,7 @@ class OwnedTask {
 
   @override
   int get hashCode =>
+      poolModel.hashCode ^
       id.hashCode ^
       peer.hashCode ^
       phase.hashCode ^
@@ -825,6 +830,7 @@ class OwnedTask {
       identical(this, other) ||
       other is OwnedTask &&
           runtimeType == other.runtimeType &&
+          poolModel == other.poolModel &&
           id == other.id &&
           peer == other.peer &&
           phase == other.phase &&
@@ -862,6 +868,7 @@ class PoolMember {
 }
 
 class PoolObservation {
+  final String modelSha256;
   final int? freeMib;
   final int? totalMib;
   final int? minimumMib;
@@ -873,6 +880,7 @@ class PoolObservation {
   final String? expiresUnix;
 
   const PoolObservation({
+    required this.modelSha256,
     this.freeMib,
     this.totalMib,
     this.minimumMib,
@@ -886,6 +894,7 @@ class PoolObservation {
 
   @override
   int get hashCode =>
+      modelSha256.hashCode ^
       freeMib.hashCode ^
       totalMib.hashCode ^
       minimumMib.hashCode ^
@@ -901,6 +910,7 @@ class PoolObservation {
       identical(this, other) ||
       other is PoolObservation &&
           runtimeType == other.runtimeType &&
+          modelSha256 == other.modelSha256 &&
           freeMib == other.freeMib &&
           totalMib == other.totalMib &&
           minimumMib == other.minimumMib &&

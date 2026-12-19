@@ -14,6 +14,7 @@ void main() {
             home: Scaffold(
               body: NodeMemory(
                 reading: PoolObservation(
+                  modelSha256: "primary",
                   peer: 'gpu',
                   revision: '1',
                   state: free < 2048 ? 'memory_low' : 'idle',
@@ -64,12 +65,35 @@ void main() {
     int deadline = 101,
     String state = 'idle',
   }) => PoolObservation(
+    modelSha256: member(peer).device.modelSha256,
     peer: peer,
     revision: revision,
     observation: 'opaque',
     state: state,
     latencyMs: latency,
     expiresUnix: deadline.toString(),
+  );
+  test(
+    'matching only the requested model never substitutes the paired profile',
+    () {
+      final members = [member('gpu', gpu: true), member('cpu')];
+      final primary = [check('gpu', 3), check('cpu', 2)];
+      const nine = PoolObservation(
+        modelSha256: 'nine',
+        peer: 'gpu',
+        revision: 'v1',
+        state: 'memory_low',
+        observation: 'b',
+        latencyMs: 3,
+      );
+      final readings = [...primary, nine];
+      expect(poolReadings(members, readings, null).length, 2);
+      final limited = poolReadings(members, readings, 'nine');
+      expect(limited.keys, ['gpu']);
+      expect(rankPool(members, limited, '', 100), isEmpty);
+      expect(poolReadings(members, primary, 'nine'), isEmpty);
+      expect(poolReadings(members, [...readings, nine], 'nine'), isEmpty);
+    },
   );
   test(
     'preserves explicit preference but excludes stale or unavailable members',

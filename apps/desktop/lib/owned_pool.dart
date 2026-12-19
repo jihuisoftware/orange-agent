@@ -50,6 +50,29 @@ String _problem(Object e) => switch (e) {
   _ => '未能确认操作结果。请在原设备上同步记录，不会自动重发。',
 };
 
+/// One physical member per row. A missing model must not silently select
+/// another offer, even if the same peer has an idle profile.
+Map<String, PoolObservation> poolReadings(
+  List<PoolMember> members,
+  List<PoolObservation> readings,
+  String? requiredModel,
+) {
+  final selected = <String, PoolObservation>{};
+  for (final member in members) {
+    if (!member.included) continue;
+    final d = member.device;
+    final model = requiredModel ?? d.modelSha256;
+    final rows = readings.where(
+      (r) =>
+          r.peer == d.peer &&
+          r.revision == member.revision &&
+          r.modelSha256 == model,
+    );
+    if (rows.length == 1) selected[d.peer] = rows.single;
+  }
+  return selected;
+}
+
 /// Suggest a destination but never authorize one. Ties remain deterministic.
 List<PoolMember> rankPool(
   List<PoolMember> members,
@@ -92,7 +115,10 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
   final prompt = TextEditingController();
   final scroller = ScrollController();
   List<PoolMember> members = [];
-  Map<String, PoolObservation> checks = {};
+  List<PoolObservation> profiles = [];
+  String? requiredModel;
+  Map<String, PoolObservation> get checks =>
+      poolReadings(members, profiles, requiredModel);
   List<OwnedTask> jobs = [];
   OwnedReview? review;
   late final display = OwnedAnswerGuard(
@@ -130,7 +156,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     review = null;
     members = [];
     jobs = [];
-    checks = {};
+    profiles = [];
     chosen = null;
     note = null;
     busy = false;
@@ -206,7 +232,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
         unawaited(abandon(r));
       }
       review = null;
-      checks = {};
+      profiles = [];
       chosen = null;
       members = [];
       jobs = [];
@@ -290,7 +316,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
       if (!live(i)) {
         return;
       }
-      checks = {};
+      profiles = [];
       chosen = null;
       await load(i);
     });
@@ -302,14 +328,14 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     if (!live(n)) {
       return;
     }
-    checks = {for (final r in results) r.peer: r};
+    profiles = results;
     chosen = null;
     note = candidates.isEmpty
         ? '没有空闲设备。可在原设备检查连接和启动选项。'
         : '请选择接收问题的设备。显存为检查时的快照，发送前会重新核对。';
     deadline?.cancel();
     deadline = Timer.periodic(const Duration(seconds: 1), (t) {
-      if (!mounted || hidden || checks.isEmpty) {
+      if (!mounted || hidden || profiles.isEmpty) {
         t.cancel();
         return;
       }
@@ -334,17 +360,19 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     }
     review = null;
     chosen = null;
-    checks = {};
+    profiles = [];
   }
 
   Future<void> preview() => run((n) async {
     final m = candidates.singleWhere((m) => m.device.peer == chosen);
     final d = m.device;
-    final r = await reviewPoolTask(
+    final reading = checks[d.peer]!;
+    final r = await reviewPoolProfile(
       extensionTransfer: widget.extensionInput?.transferId,
       handle: handle,
       peer: d.peer,
-      observation: checks[d.peer]!.observation,
+      observation: reading.observation,
+      modelSha256: reading.modelSha256,
       text: prompt.text,
       outputLimit: limit,
     );
@@ -356,7 +384,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
         r.device != d.device ||
         r.peer != d.peer ||
         r.backend != d.backend ||
-        r.modelSha256 != d.modelSha256 ||
+        r.modelSha256 != reading.modelSha256 ||
         r.question != prompt.text ||
         r.outputLimit != limit) {
       await abandon(r);
@@ -381,6 +409,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
                 j.peer == result.peer &&
                 j.id == result.id &&
                 j.approval == result.approval &&
+                (result.poolModel == null || j.poolModel == result.poolModel) &&
                 j.phase == 'completed',
           )) {
         throw const FormatException();
@@ -404,11 +433,12 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
     }
     if (ack.peer != r.peer ||
         ack.id != r.reviewId ||
+        ack.poolModel != r.modelSha256 ||
         ack.approval != r.digest) {
       throw const FormatException();
     }
     review = null;
-    checks = {};
+    profiles = [];
     chosen = null;
     prompt.clear();
     await load(n);
@@ -486,7 +516,9 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
         ? '请在节点上核对版本，并确认已启用算力池。'
         : availabilityHelp(o?.state ?? '');
     final status = o == null
-        ? '尚未检查'
+        ? profiles.isEmpty
+              ? '尚未检查'
+              : '此设备没有所选模型的可核对状态'
         : o.state == 'idle'
         ? (usable ? '空闲 · ${int.parse(o.expiresUnix!) - now} 秒' : '凭证过期')
         : availabilityText(o);
@@ -516,7 +548,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
               ],
             ),
             Text(
-              '${poolBackend(d)} · ${ownedModelLabel(d.modelSha256)} · ${d.endpoint} · ${d.device.substring(0, 12)}…',
+              '${poolBackend(d)} · ${o != null ? ownedModelLabel(o.modelSha256) : '配对模型 ${ownedModelLabel(d.modelSha256)}'} · ${d.endpoint} · ${d.device.substring(0, 12)}…',
             ),
             if (m.included)
               Text(
@@ -571,6 +603,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
         '${poolTitle(m)} · ${taskStateLabel(t.phase) ?? _statuses[t.phase] ?? "待核对"}',
         style: Theme.of(context).textTheme.titleSmall,
       ),
+      if (t.poolModel != null) Text('执行模型 ${ownedModelLabel(t.poolModel!)}'),
       SelectableText('${m.device.endpoint}\n${t.id}'),
       if (taskGuidance(t.phase) case final String hint)
         Text(hint, key: ValueKey('task-guidance-${t.id}')),
@@ -602,6 +635,10 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
         ready = candidates,
         joined = members.where((m) => m.included).length;
     final theme = Theme.of(context).textTheme;
+    final models = <String>{
+      ?requiredModel,
+      for (final r in profiles) r.modelSha256,
+    }.toList()..sort();
     return [
       if (busy) const LinearProgressIndicator(),
       if (note != null)
@@ -648,9 +685,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
           '已加入 $joined / 8  ·  当前空闲 ${ready.length}',
           style: theme.titleMedium,
         ),
-        const Text(
-          '仅用于自己的文本节点，模型随设备配对固定，不使用积分。节点须开启 --pool。手动检查只查询已加入的设备，不发送问题。',
-        ),
+        const Text('节点须单独开启 --pool。检查时只查询已加入的设备和允许的模型，不发送问题。指定模型后不自动切换，不使用积分。'),
         const SizedBox(height: 10),
         Wrap(
           spacing: 12,
@@ -681,6 +716,34 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
             ),
           ],
         ),
+        if (models.length > 1 || requiredModel != null) ...[
+          Text('执行模型', style: theme.titleSmall),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final model in <String?>[null, ...models])
+                ChoiceChip(
+                  key: ValueKey('pool-profile-${model ?? "default"}'),
+                  selected: model == requiredModel,
+                  label: Text(
+                    model == null ? '各设备配对模型' : ownedModelLabel(model),
+                  ),
+                  onSelected: locked
+                      ? null
+                      : (value) {
+                          if (!value) return;
+                          setState(() {
+                            requiredModel = model;
+                            chosen = null;
+                            note = candidates.isEmpty
+                                ? '当前选择没有空闲设备，请刷新或手动选择其他模型。'
+                                : '请核对所选模型的容量，再选择设备。';
+                          });
+                        },
+                ),
+            ],
+          ),
+        ],
         if (members.isEmpty && !busy) const Text('请先在自有设备推理页配对。'),
         for (final m in [...ready, ...members.where((m) => !ready.contains(m))])
           member(m, ready.firstOrNull),

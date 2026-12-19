@@ -113,23 +113,64 @@ fn matching(c: &Connection, d: &OwnedDevice, rev: &str) -> Result<Access> {
          params![d.peer,rev],|r|r.get::<_,bool>(0)).map_err(storage)?{return Err(stale());}
     Ok(a)
 }
-async fn capacity(a: &Access) -> Result<Capacity> {
-    query(a, true).await
-}
-async fn query(a: &Access, pool: bool) -> Result<Capacity> {
-    let route = if pool { "v4/pool" } else { "v1/readiness" };
+async fn query<T: serde::de::DeserializeOwned>(a: &Access, route: &str) -> Result<T> {
     let req = transport(&a.view.endpoint, &a.cert, &a.view.device)?
         .get(format!("{}/{route}", a.view.endpoint))
         .bearer_auth(&a.key)
         .timeout(Duration::from_secs(8));
-    let v: Capacity = response(req).await?;
-    a.verify(&v.device)?;
-    let valid = if pool {
-        v.valid(now()?)
-    } else {
-        v.valid_readiness()
+    response(req).await
+}
+
+async fn capacities(a: &Access) -> Result<Vec<Capacity>> {
+    let entries: Vec<Capacity> = match query(a, "v4/pool/profiles").await {
+        // A pre-profile peer may only advertise its original pairing model.
+        Err(e) if e.code == "OWNED_NOT_FOUND" => vec![query(a, "v4/pool").await?],
+        value => value?,
     };
-    if !valid {
+    let primary = entries.first().ok_or_else(stale)?;
+    a.verify(&primary.device)?;
+    validate_profiles(&entries, now()?)?;
+    Ok(entries)
+}
+fn validate_profiles(entries: &[Capacity], at: i64) -> Result<()> {
+    if !(1..=2).contains(&entries.len()) || entries.iter().any(|v| !v.valid(at)) {
+        return Err(stale());
+    }
+    if let [primary, extra] = entries {
+        let mut expected = primary.device.clone();
+        if expected.backend != "nvidia-llama.cpp" || expected.model_sha256 != MODEL {
+            return Err(stale());
+        }
+        expected.model_sha256 = QWEN35_9B.to_string();
+        if extra.device != expected
+            || primary
+                .ticket
+                .as_ref()
+                .zip(extra.ticket.as_ref())
+                .is_some_and(|(a, b)| a.nonce == b.nonce)
+            || primary.memory.is_some() != extra.memory.is_some()
+            || primary
+                .memory
+                .as_ref()
+                .zip(extra.memory.as_ref())
+                .is_some_and(|(a, b)| {
+                    a.free_mib != b.free_mib
+                        || a.total_mib != b.total_mib
+                        || b.minimum_mib < a.minimum_mib
+                })
+            || (primary.state != extra.state
+                && !(matches!(primary.state, Availability::Idle | Availability::GpuBusy)
+                    && extra.state == Availability::MemoryLow))
+        {
+            return Err(stale());
+        }
+    }
+    Ok(())
+}
+async fn ready_state(a: &Access) -> Result<Capacity> {
+    let v: Capacity = query(a, "v1/readiness").await?;
+    a.verify(&v.device)?;
+    if !v.valid_readiness() {
         return Err(stale());
     }
     Ok(v)
@@ -157,6 +198,7 @@ fn label(v: &Result<Capacity>) -> &'static str {
 }
 fn observation(
     peer: String,
+    model_sha256: String,
     revision: String,
     latency_ms: u32,
     result: &Result<Capacity>,
@@ -164,6 +206,7 @@ fn observation(
     let reading = result.as_ref().ok();
     let memory = reading.and_then(|v| v.memory.as_ref());
     PoolObservation {
+        model_sha256,
         peer,
         revision,
         latency_ms,
@@ -184,7 +227,7 @@ pub(crate) async fn readiness(handle: String, peer: String) -> Result<PoolObserv
         return Err(changed());
     }
     let start = Instant::now();
-    let reading = query(&a, false).await;
+    let reading = ready_state(&a).await;
     let elapsed = start.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
     if reading.as_ref().is_err_and(|e| e.code == "OWNED_DENIED") {
         clear_access(&handle, a.view.peer).await?;
@@ -202,7 +245,13 @@ pub(crate) async fn readiness(handle: String, peer: String) -> Result<PoolObserv
         {
             return Err(changed());
         }
-        Ok(observation(a.view.peer, String::new(), elapsed, &reading))
+        Ok(observation(
+            a.view.peer,
+            a.view.model_sha256,
+            String::new(),
+            elapsed,
+            &reading,
+        ))
     })
     .await
 }
@@ -225,7 +274,7 @@ pub(crate) async fn probe(handle: String) -> Result<Vec<PoolObservation>> {
     for (a, revision) in requests {
         queries.spawn(async move {
             let seen = Instant::now();
-            let r = capacity(&a).await;
+            let r = capacities(&a).await;
             let ms = seen.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
             (a.view, revision, seen, ms, r)
         });
@@ -248,20 +297,40 @@ pub(crate) async fn probe(handle: String) -> Result<Vec<PoolObservation>> {
         let mut offers = HashMap::new();
         for (device, revision, seen, latency_ms, result) in results {
             matching(&c, &device, &revision)?;
-            let row = observation(device.peer.clone(), revision, latency_ms, &result);
-            let ticket = result.ok().and_then(|v| v.ticket);
-            if let Some(ticket) = ticket {
-                offers.insert(
+            let values = match result {
+                Ok(v) => v,
+                Err(e) => {
+                    out.push(observation(
+                        device.peer.clone(),
+                        device.model_sha256.clone(),
+                        revision,
+                        latency_ms,
+                        &Err(e),
+                    ));
+                    continue;
+                }
+            };
+            for value in values {
+                let row = observation(
                     device.peer.clone(),
-                    Ready {
-                        observation: row.clone(),
-                        device,
-                        ticket,
-                        seen,
-                    },
+                    value.device.model_sha256.clone(),
+                    revision.clone(),
+                    latency_ms,
+                    &Ok(value.clone()),
                 );
+                if let Some(ticket) = value.ticket {
+                    offers.insert(
+                        row.observation.clone(),
+                        Ready {
+                            observation: row.clone(),
+                            device: device.clone(),
+                            ticket,
+                            seen,
+                        },
+                    );
+                }
+                out.push(row);
             }
-            out.push(row);
         }
         out.sort_by_key(|v| (v.state != "idle", v.latency_ms, v.peer.clone()));
         h.device_pool.offers = offers;
@@ -281,6 +350,7 @@ pub(crate) async fn review(
     handle: String,
     peer: String,
     observation: String,
+    model_sha256: String,
     text: String,
     limit: u32,
     extension_transfer: Option<String>,
@@ -290,12 +360,14 @@ pub(crate) async fn review(
         compute::check(h, extension_transfer.as_deref(), Destination::Pool, &text)?;
         h.device_pool.pending = None;
         h.device_pool.confirming = None;
-        let ready = h
-            .device_pool
-            .offers
-            .remove(&peer)
-            .filter(|r| r.observation.observation == observation)
-            .ok_or_else(stale)?;
+        let offers = &mut h.device_pool.offers;
+        if !offers
+            .get(&observation)
+            .is_some_and(|v| v.device.peer == peer && v.observation.model_sha256 == model_sha256)
+        {
+            return Err(stale());
+        }
+        let ready = offers.remove(&observation).ok_or_else(stale)?;
         current(&ready, &db(h)?)?;
         let d = &ready.device;
         let q = Question {
@@ -304,7 +376,7 @@ pub(crate) async fn review(
             peer,
             purpose: PURPOSE.into(),
             backend: d.backend.clone(),
-            model_sha256: d.model_sha256.clone(),
+            model_sha256: ready.observation.model_sha256.clone(),
             text,
             max_tokens: limit,
             expires: ready.ticket.expires,
@@ -368,8 +440,8 @@ fn record(c: &mut Connection, r: &Review) -> Result<Access> {
     )
     .map_err(storage)?;
     tx.execute(
-        "INSERT INTO owned_pool_jobs(id,peer) VALUES(?,?)",
-        params![v.review_id, v.peer],
+        "INSERT INTO owned_pool_jobs(id,peer,model) VALUES(?,?,?)",
+        params![v.review_id, v.peer, v.model_sha256],
     )
     .map_err(storage)?;
     tx.commit().map_err(storage)?;
@@ -398,8 +470,11 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
     .await?;
     // Refresh only the chosen peer. A failed check or a different ticket
     // cannot switch the destination or authorize an automatic second POST.
-    let fresh = match capacity(&a).await {
-        Ok(v) => v,
+    let fresh = match capacities(&a).await {
+        Ok(rows) => rows
+            .into_iter()
+            .find(|v| v.device.model_sha256 == r.view.model_sha256)
+            .ok_or_else(stale)?,
         Err(e) if e.code == "OWNED_DENIED" => {
             clear_access(&handle, a.view.peer).await?;
             return Err(e);
@@ -449,12 +524,59 @@ pub(crate) async fn history(handle: String) -> Result<Vec<OwnedTask>> {
     local(&handle,|h|{
         let c=db(h)?;
         let mut stmt=c.prepare("SELECT t.id,t.peer,t.approval,
-          CASE WHEN t.phase='unknown' AND t.revision=0 THEN 'unconfirmed' ELSE t.phase END FROM owned_tasks t
+          CASE WHEN t.phase='unknown' AND t.revision=0 THEN 'unconfirmed' ELSE t.phase END,coalesce(j.model,p.model_sha256) FROM owned_tasks t
           JOIN owned_pool_jobs j ON t.id=j.id AND t.peer=j.peer
           JOIN owned_peers p ON t.peer=p.peer AND p.state='ready'
           JOIN owned_pool_members m ON m.peer=t.peer AND m.enabled=1
           ORDER BY t.phase IN ('unconfirmed','running','cancelling','cancel_pending','delete_pending') DESC,t.rowid DESC LIMIT 100").map_err(storage)?;
-        stmt.query_map([],|r|Ok(OwnedTask{id:r.get(0)?,peer:r.get(1)?,approval:r.get(2)?,phase:r.get(3)?,result:None,expires_unix:None}))
+        stmt.query_map([],|r|Ok(OwnedTask{pool_model:r.get(4)?,id:r.get(0)?,peer:r.get(1)?,approval:r.get(2)?,phase:r.get(3)?,result:None,expires_unix:None}))
         .map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pool_wire::{POOL_PROTOCOL, VideoMemory};
+    use super::*;
+
+    #[test]
+    fn profiles_require_the_same_device_sample_and_distinct_authority() {
+        let primary = Capacity {
+            protocol: POOL_PROTOCOL.into(),
+            device: Device {
+                peer: uid(),
+                device: digest("node"),
+                model_sha256: MODEL.into(),
+                backend: "nvidia-llama.cpp".into(),
+                protocol: PROTOCOL.into(),
+                context: 4096,
+            },
+            state: Availability::Idle,
+            ticket: Some(Ticket {
+                nonce: uid(),
+                expires: 180,
+            }),
+            memory: Some(VideoMemory {
+                free_mib: 12400,
+                total_mib: 16384,
+                minimum_mib: 2048,
+            }),
+        };
+        let mut nine = primary.clone();
+        nine.device.model_sha256 = QWEN35_9B.into();
+        nine.memory.as_mut().unwrap().minimum_mib = 10500;
+        let mut both = [primary, nine];
+        assert!(validate_profiles(&both, 100).is_err());
+        both[1].ticket.as_mut().unwrap().nonce = uid();
+        assert!(validate_profiles(&both, 100).is_ok());
+        assert!(validate_profiles(&both, 181).is_err());
+        both[1].memory.as_mut().unwrap().free_mib = 9000;
+        both[1].state = Availability::MemoryLow;
+        both[1].ticket = None;
+        assert!(validate_profiles(&both, 100).is_err());
+        both[0].memory.as_mut().unwrap().free_mib = 9000;
+        assert!(validate_profiles(&both, 100).is_ok());
+        both[1].device.peer = uid();
+        assert!(validate_profiles(&both, 100).is_err());
+    }
 }

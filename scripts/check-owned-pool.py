@@ -73,6 +73,7 @@ def main():
     p.add_argument('--node',type=Path,required=True)
     p.add_argument('--runtime',type=Path,required=True)
     p.add_argument('--extension',action='store_true')
+    p.add_argument('--pool-nine',action='store_true',help='Select 9B on a disposable dual-profile GPU peer and verify cancellation')
     p.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     p.add_argument('--pair',type=Path,help='Disposable GPU node pairing; revoked when this test completes')
     p.add_argument('--device')
@@ -87,6 +88,10 @@ def main():
     cfg=dict(bind='127.0.0.1:0',allow_private_lan=False,executable=str(folder/'build/bin/llama-server'),
              executable_sha256=build['executable_sha256'],model=str(folder/(MODEL+'.gguf')))
     env,tools=tool_environment()
+    env.pop('ORANGE_POOL_MODEL',None)
+    if args.pool_nine:
+        assert args.pair
+        env['ORANGE_POOL_MODEL']='02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d'
     from extensions_fixture import serve,companion
     with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='oa-pool-test-') as tmp, (serve(companion['Handler']) if args.extension else nullcontext()) as port:
         env.pop('OA_COMPUTE_PORT',None)

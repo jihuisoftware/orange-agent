@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1423039914;
+  int get rustContentHash => 1924484577;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1920,10 +1920,11 @@ abstract class RustLibApi extends BaseApi {
     required String text,
   });
 
-  Future<OwnedReview> crateApiOwnedNodeReviewPoolTask({
+  Future<OwnedReview> crateApiOwnedNodeReviewPoolProfile({
     required String handle,
     required String peer,
     required String observation,
+    required String modelSha256,
     required String text,
     required int outputLimit,
     String? extensionTransfer,
@@ -13700,10 +13701,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<OwnedReview> crateApiOwnedNodeReviewPoolTask({
+  Future<OwnedReview> crateApiOwnedNodeReviewPoolProfile({
     required String handle,
     required String peer,
     required String observation,
+    required String modelSha256,
     required String text,
     required int outputLimit,
     String? extensionTransfer,
@@ -13715,6 +13717,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(handle, serializer);
           sse_encode_String(peer, serializer);
           sse_encode_String(observation, serializer);
+          sse_encode_String(modelSha256, serializer);
           sse_encode_String(text, serializer);
           sse_encode_u_32(outputLimit, serializer);
           sse_encode_opt_String(extensionTransfer, serializer);
@@ -13729,11 +13732,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_owned_review,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiOwnedNodeReviewPoolTaskConstMeta,
+        constMeta: kCrateApiOwnedNodeReviewPoolProfileConstMeta,
         argValues: [
           handle,
           peer,
           observation,
+          modelSha256,
           text,
           outputLimit,
           extensionTransfer,
@@ -13743,13 +13747,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
   }
 
-  TaskConstMeta get kCrateApiOwnedNodeReviewPoolTaskConstMeta =>
+  TaskConstMeta get kCrateApiOwnedNodeReviewPoolProfileConstMeta =>
       const TaskConstMeta(
-        debugName: "review_pool_task",
+        debugName: "review_pool_profile",
         argNames: [
           "handle",
           "peer",
           "observation",
+          "modelSha256",
           "text",
           "outputLimit",
           "extensionTransfer",
@@ -19805,15 +19810,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OwnedTask dco_decode_owned_task(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return OwnedTask(
-      id: dco_decode_String(arr[0]),
-      peer: dco_decode_String(arr[1]),
-      phase: dco_decode_String(arr[2]),
-      approval: dco_decode_String(arr[3]),
-      result: dco_decode_opt_String(arr[4]),
-      expiresUnix: dco_decode_opt_String(arr[5]),
+      poolModel: dco_decode_opt_String(arr[0]),
+      id: dco_decode_String(arr[1]),
+      peer: dco_decode_String(arr[2]),
+      phase: dco_decode_String(arr[3]),
+      approval: dco_decode_String(arr[4]),
+      result: dco_decode_opt_String(arr[5]),
+      expiresUnix: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -19890,18 +19896,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PoolObservation dco_decode_pool_observation(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return PoolObservation(
-      freeMib: dco_decode_opt_box_autoadd_u_32(arr[0]),
-      totalMib: dco_decode_opt_box_autoadd_u_32(arr[1]),
-      minimumMib: dco_decode_opt_box_autoadd_u_32(arr[2]),
-      peer: dco_decode_String(arr[3]),
-      revision: dco_decode_String(arr[4]),
-      state: dco_decode_String(arr[5]),
-      latencyMs: dco_decode_u_32(arr[6]),
-      observation: dco_decode_String(arr[7]),
-      expiresUnix: dco_decode_opt_String(arr[8]),
+      modelSha256: dco_decode_String(arr[0]),
+      freeMib: dco_decode_opt_box_autoadd_u_32(arr[1]),
+      totalMib: dco_decode_opt_box_autoadd_u_32(arr[2]),
+      minimumMib: dco_decode_opt_box_autoadd_u_32(arr[3]),
+      peer: dco_decode_String(arr[4]),
+      revision: dco_decode_String(arr[5]),
+      state: dco_decode_String(arr[6]),
+      latencyMs: dco_decode_u_32(arr[7]),
+      observation: dco_decode_String(arr[8]),
+      expiresUnix: dco_decode_opt_String(arr[9]),
     );
   }
 
@@ -25738,6 +25745,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   OwnedTask sse_decode_owned_task(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_poolModel = sse_decode_opt_String(deserializer);
     var var_id = sse_decode_String(deserializer);
     var var_peer = sse_decode_String(deserializer);
     var var_phase = sse_decode_String(deserializer);
@@ -25745,6 +25753,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_result = sse_decode_opt_String(deserializer);
     var var_expiresUnix = sse_decode_opt_String(deserializer);
     return OwnedTask(
+      poolModel: var_poolModel,
       id: var_id,
       peer: var_peer,
       phase: var_phase,
@@ -25833,6 +25842,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   PoolObservation sse_decode_pool_observation(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_modelSha256 = sse_decode_String(deserializer);
     var var_freeMib = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_totalMib = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_minimumMib = sse_decode_opt_box_autoadd_u_32(deserializer);
@@ -25843,6 +25853,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_observation = sse_decode_String(deserializer);
     var var_expiresUnix = sse_decode_opt_String(deserializer);
     return PoolObservation(
+      modelSha256: var_modelSha256,
       freeMib: var_freeMib,
       totalMib: var_totalMib,
       minimumMib: var_minimumMib,
@@ -31273,6 +31284,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_owned_task(OwnedTask self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.poolModel, serializer);
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.peer, serializer);
     sse_encode_String(self.phase, serializer);
@@ -31340,6 +31352,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.modelSha256, serializer);
     sse_encode_opt_box_autoadd_u_32(self.freeMib, serializer);
     sse_encode_opt_box_autoadd_u_32(self.totalMib, serializer);
     sse_encode_opt_box_autoadd_u_32(self.minimumMib, serializer);

@@ -140,6 +140,17 @@ fn db(host: &Host) -> Result<Connection> {
         db.execute_batch("ALTER TABLE owned_runs ADD COLUMN run_model TEXT")
             .map_err(storage)?;
     }
+    if !db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_pool_jobs') WHERE name='model')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(storage)?
+    {
+        db.execute_batch("ALTER TABLE owned_pool_jobs ADD COLUMN model TEXT")
+            .map_err(storage)?;
+    }
     let backend: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_peers') WHERE name='backend')",
@@ -643,9 +654,9 @@ pub(crate) async fn tasks(handle: String, peer: String) -> Result<Vec<OwnedTask>
     local(&handle,move|h|{
         let db=db(h)?;
         if access(&db,&peer)?.view.state!="ready"{return Err(changed())}
-        let mut stmt=db.prepare("SELECT id,CASE WHEN phase='unknown' AND revision=0 THEN 'unconfirmed' ELSE phase END,approval
+        let mut stmt=db.prepare("SELECT id,CASE WHEN phase='unknown' AND revision=0 THEN 'unconfirmed' ELSE phase END,approval,(SELECT model FROM owned_pool_jobs j WHERE j.id=owned_tasks.id AND j.peer=owned_tasks.peer)
             FROM owned_tasks WHERE peer=? ORDER BY phase IN ('unconfirmed','running','cancelling','cancel_pending','delete_pending') DESC,rowid DESC LIMIT 100").map_err(storage)?;
-        stmt.query_map([&peer],|r|Ok(OwnedTask{id:r.get(0)?,peer:peer.clone(),phase:r.get(1)?,approval:r.get(2)?,result:None,expires_unix:None}))
+        stmt.query_map([&peer],|r|Ok(OwnedTask{pool_model:r.get(3)?,id:r.get(0)?,peer:peer.clone(),phase:r.get(1)?,approval:r.get(2)?,result:None,expires_unix:None}))
             .map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
 }
@@ -763,7 +774,19 @@ async fn save_receipt(
     r: Receipt,
 ) -> Result<OwnedTask> {
     local(handle, move |h| {
-        receipts::commit(&db(h)?, &device, id, proof, revision, r)
+        let c = db(h)?;
+        let pool_model = c
+            .query_row(
+                "SELECT model FROM owned_pool_jobs WHERE id=? AND peer=?",
+                params![id, device.peer],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(storage)?
+            .flatten();
+        let mut task = receipts::commit(&c, &device, id, proof, revision, r)?;
+        task.pool_model = pool_model;
+        Ok(task)
     })
     .await
 }

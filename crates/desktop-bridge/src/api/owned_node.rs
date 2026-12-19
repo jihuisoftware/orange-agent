@@ -26,6 +26,7 @@ pub struct OwnedReview {
 }
 #[derive(Clone, Debug)]
 pub struct OwnedTask {
+    pub pool_model: Option<String>,
     pub id: String,
     pub peer: String,
     pub phase: String,
@@ -437,6 +438,7 @@ pub struct PoolMember {
 
 #[derive(Clone, Debug)]
 pub struct PoolObservation {
+    pub model_sha256: String,
     pub free_mib: Option<u32>,
     pub total_mib: Option<u32>,
     pub minimum_mib: Option<u32>,
@@ -469,10 +471,11 @@ pub async fn inspect_owned_readiness(
 pub async fn probe_owned_pool(handle: String) -> Result<Vec<PoolObservation>, BridgeError> {
     node::pool::probe(handle).await
 }
-pub async fn review_pool_task(
+pub async fn review_pool_profile(
     handle: String,
     peer: String,
     observation: String,
+    model_sha256: String,
     text: String,
     output_limit: u32,
     extension_transfer: Option<String>,
@@ -481,6 +484,7 @@ pub async fn review_pool_task(
         handle,
         peer,
         observation,
+        model_sha256,
         text,
         output_limit,
         extension_transfer,

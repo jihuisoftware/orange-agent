@@ -103,6 +103,7 @@ pub(super) fn commit(
         .ok_or_else(changed)?;
     let pending = phase == "delete_pending";
     Ok(OwnedTask {
+        pool_model: None,
         id,
         peer: r.peer,
         approval: proof,

@@ -507,7 +507,7 @@
         "configurePoolMember",
         "inspectOwnedReadiness",
         "probeOwnedPool",
-        "reviewPoolTask",
+        "reviewPoolProfile",
         "confirmPoolTask",
         "discardPoolTask",
         "listPoolTasks"

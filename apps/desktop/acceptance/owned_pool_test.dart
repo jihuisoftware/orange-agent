@@ -28,20 +28,27 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final dir = Platform.environment['ORANGE_POOL_DIR']!;
   final stage = Platform.environment['ORANGE_POOL_STAGE']!;
+  final requested = Platform.environment['ORANGE_POOL_MODEL'];
   final marker = File('$dir/state.json');
   late String h, a, b, code;
   final denied = throwsA(isA<host.BridgeError>());
   Future<List<PoolMember>> members() => ownedPoolMembers(handle: h);
   Future<List<OwnedTask>> jobs() => listPoolTasks(handle: h);
   Future<PoolObservation> probe(String peer) async =>
-      (await probeOwnedPool(handle: h)).singleWhere((r) => r.peer == peer);
-  Future<OwnedReview> review(PoolObservation o, String text) => reviewPoolTask(
-    handle: h,
-    peer: o.peer,
-    observation: o.observation,
-    text: text,
-    outputLimit: 64,
-  );
+      (await probeOwnedPool(handle: h)).singleWhere(
+        (r) =>
+            r.peer == peer &&
+            (requested == null || peer != b || r.modelSha256 == requested),
+      );
+  Future<OwnedReview> review(PoolObservation o, String text) =>
+      reviewPoolProfile(
+        handle: h,
+        peer: o.peer,
+        observation: o.observation,
+        modelSha256: o.modelSha256,
+        text: text,
+        outputLimit: 64,
+      );
   Future<OwnedTask> send(OwnedReview r) =>
       confirmPoolTask(handle: h, reviewId: r.reviewId, digest: r.digest);
   Future<void> include(PoolMember m, bool enabled, String name) =>
@@ -171,15 +178,35 @@ void main() {
       await include(m2, true, 'Second');
       final o = await probe(b);
       await expectLater(
-        reviewPoolTask(
+        reviewPoolProfile(
           handle: h,
           peer: a,
           observation: o.observation,
+          modelSha256: o.modelSha256,
           text: 'not transferable',
           outputLimit: 64,
         ),
         denied,
       );
+      if (requested != null) {
+        final secondary = (await members()).singleWhere(
+          (m) => m.device.peer == b,
+        );
+        expect(o.modelSha256, requested);
+        expect(o.minimumMib, greaterThanOrEqualTo(10500));
+        expect(o.modelSha256, isNot(secondary.device.modelSha256));
+        await expectLater(
+          reviewPoolProfile(
+            handle: h,
+            peer: b,
+            observation: o.observation,
+            modelSha256: secondary.device.modelSha256,
+            text: 'mismatched profile',
+            outputLimit: 64,
+          ),
+          denied,
+        );
+      }
       final bad = await review(o, 'wrong proof');
       await expectLater(
         confirmPoolTask(handle: h, reviewId: bad.reviewId, digest: '0' * 64),
@@ -303,10 +330,11 @@ void main() {
             );
             expect(o.state, 'idle');
             expect(o.expiresUnix, isNotNull);
-            Future<OwnedReview> use(String value) => reviewPoolTask(
+            Future<OwnedReview> use(String value) => reviewPoolProfile(
               handle: h,
               peer: b,
               observation: o.observation,
+              modelSha256: o.modelSha256,
               text: value,
               outputLimit: 64,
               extensionTransfer: first.transferId,
@@ -369,6 +397,15 @@ void main() {
         }
         expect(find.textContaining('已暂停'), findsOneWidget);
         expect(key('choose-$a'), findsNothing);
+        if (requested != null) {
+          await tap(key('pool-profile-$requested'));
+          await wait(key('choose-$b'));
+          expect(key('choose-$a'), findsNothing);
+          expect(
+            t.widget<ChoiceChip>(key('pool-profile-$requested')).selected,
+            isTrue,
+          );
+        }
         await tap(key('choose-$b'));
         if (preview != null) {
           t.view.physicalSize = const Size(760, 910);
@@ -401,6 +438,9 @@ void main() {
         await t.pump();
         await tap(find.text('预览单次分配'));
         await wait(key('pool-preview'));
+        if (requested != null) {
+          expect(find.textContaining(requested), findsOneWidget);
+        }
         if (extensionPort != null) {
           expect(
             t.widget<SelectableText>(key('pool-preview')).data,
@@ -412,6 +452,7 @@ void main() {
         await wait(find.text('同步原设备'));
         final submitted = (await t.runAsync(jobs))!.single;
         expect(submitted.peer, b);
+        expect(submitted.poolModel, requested ?? target.device.modelSha256);
         expect(submitted.phase, anyOf('running', 'completed'));
         if (extensionPort != null) {
           final used = t
@@ -419,10 +460,11 @@ void main() {
               .extensionInput!;
           await t.runAsync(() async {
             await expectLater(
-              reviewPoolTask(
+              reviewPoolProfile(
                 handle: h,
                 peer: b,
                 observation: 'stale',
+                modelSha256: submitted.poolModel!,
                 text: used.prompt,
                 outputLimit: 64,
                 extensionTransfer: used.transferId,
@@ -454,6 +496,12 @@ void main() {
         final rows = await probeOwnedPool(handle: h);
         expect(rows.singleWhere((r) => r.peer == a).state, 'unreachable');
         task = (await jobs()).single;
+        if (requested != null) {
+          expect(task.poolModel, requested);
+          debugPrint(
+            'POOL_PROFILE ticketBound=true pinnedOnReopen=true model=9B',
+          );
+        }
         expect(task.peer, b);
         expect(task.result, isNull);
         await expectLater(
@@ -509,7 +557,11 @@ void main() {
         await t.runAsync(() async {
           expect(stage, 'return');
           final rows = await probeOwnedPool(handle: h);
-          expect(rows.where((r) => r.state == 'idle'), hasLength(2));
+          expect(
+            rows.where((r) => r.state == 'idle'),
+            hasLength(requested == null ? 2 : 3),
+          );
+          expect(rows.map((r) => r.peer).toSet(), {a, b});
           fresh = 'ORANGE_${Random.secure().nextInt(90000) + 10000}';
           final r = await review(
             rows.singleWhere((r) => r.peer == a),
@@ -519,6 +571,59 @@ void main() {
           await expectLater(send(r), denied);
           await answer(result, fresh);
           expect(await jobs(), hasLength(2));
+          if (requested != null) {
+            final original = (await members()).singleWhere(
+              (m) => m.device.peer == b,
+            );
+            final stop = await review(
+              await probe(b),
+              'Generate a long numbered list of vegetables, one per line.',
+            );
+            expect(stop.modelSha256, requested);
+            final accepted = await send(stop);
+            expect(accepted.phase, 'running');
+            await expectLater(send(stop), denied);
+            final shutdown = await cancelOwnedTask(
+              handle: h,
+              peer: b,
+              id: accepted.id,
+            );
+            expect(shutdown.phase, anyOf('cancelling', 'cancelled'));
+            var status = shutdown;
+            final timeout = DateTime.now().add(const Duration(seconds: 60));
+            while (status.phase == 'cancelling' &&
+                DateTime.now().isBefore(timeout)) {
+              await Future<void>.delayed(const Duration(milliseconds: 200));
+              status = await inspectOwnedTask(
+                handle: h,
+                peer: b,
+                id: accepted.id,
+              );
+            }
+            expect(status.phase, 'cancelled');
+            expect(status.result, isNull);
+            expect(status.poolModel, requested);
+            expect(
+              (await forgetOwnedTask(
+                handle: h,
+                peer: b,
+                id: accepted.id,
+              )).phase,
+              'deleted',
+            );
+            final clean = await probeOwnedPool(handle: h);
+            expect(
+              clean.where((v) => v.peer == b && v.state == 'idle'),
+              hasLength(2),
+            );
+            expect(
+              (await members()).singleWhere((m) => m.device.peer == b),
+              original,
+            );
+            debugPrint(
+              'POOL_CANCEL cancelled=true noAnswer=true released=true pairingPreserved=true',
+            );
+          }
           await revokeOwnedDevice(handle: h, peer: b);
           local = (await members()).single.device;
           expect(local.peer, a);

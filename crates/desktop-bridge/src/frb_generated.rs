@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1423039914;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1924484577;
 
 // Section: executor
 
@@ -12646,7 +12646,7 @@ fn wire__crate__api__owned_node__review_owned_text_impl(
         },
     )
 }
-fn wire__crate__api__owned_node__review_pool_task_impl(
+fn wire__crate__api__owned_node__review_pool_profile_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -12654,7 +12654,7 @@ fn wire__crate__api__owned_node__review_pool_task_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "review_pool_task",
+            debug_name: "review_pool_profile",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -12671,6 +12671,7 @@ fn wire__crate__api__owned_node__review_pool_task_impl(
             let api_handle = <String>::sse_decode(&mut deserializer);
             let api_peer = <String>::sse_decode(&mut deserializer);
             let api_observation = <String>::sse_decode(&mut deserializer);
+            let api_model_sha256 = <String>::sse_decode(&mut deserializer);
             let api_text = <String>::sse_decode(&mut deserializer);
             let api_output_limit = <u32>::sse_decode(&mut deserializer);
             let api_extension_transfer = <Option<String>>::sse_decode(&mut deserializer);
@@ -12678,10 +12679,11 @@ fn wire__crate__api__owned_node__review_pool_task_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::owned_node::review_pool_task(
+                        let output_ok = crate::api::owned_node::review_pool_profile(
                             api_handle,
                             api_peer,
                             api_observation,
+                            api_model_sha256,
                             api_text,
                             api_output_limit,
                             api_extension_transfer,
@@ -19861,6 +19863,7 @@ impl SseDecode for crate::api::owned_node::OwnedRunWait {
 impl SseDecode for crate::api::owned_node::OwnedTask {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_poolModel = <Option<String>>::sse_decode(deserializer);
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_peer = <String>::sse_decode(deserializer);
         let mut var_phase = <String>::sse_decode(deserializer);
@@ -19868,6 +19871,7 @@ impl SseDecode for crate::api::owned_node::OwnedTask {
         let mut var_result = <Option<String>>::sse_decode(deserializer);
         let mut var_expiresUnix = <Option<String>>::sse_decode(deserializer);
         return crate::api::owned_node::OwnedTask {
+            pool_model: var_poolModel,
             id: var_id,
             peer: var_peer,
             phase: var_phase,
@@ -19959,6 +19963,7 @@ impl SseDecode for crate::api::owned_node::PoolMember {
 impl SseDecode for crate::api::owned_node::PoolObservation {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_modelSha256 = <String>::sse_decode(deserializer);
         let mut var_freeMib = <Option<u32>>::sse_decode(deserializer);
         let mut var_totalMib = <Option<u32>>::sse_decode(deserializer);
         let mut var_minimumMib = <Option<u32>>::sse_decode(deserializer);
@@ -19969,6 +19974,7 @@ impl SseDecode for crate::api::owned_node::PoolObservation {
         let mut var_observation = <String>::sse_decode(deserializer);
         let mut var_expiresUnix = <Option<String>>::sse_decode(deserializer);
         return crate::api::owned_node::PoolObservation {
+            model_sha256: var_modelSha256,
             free_mib: var_freeMib,
             total_mib: var_totalMib,
             minimum_mib: var_minimumMib,
@@ -23191,9 +23197,12 @@ fn pde_ffi_dispatcher_primary_impl(
         296 => {
             wire__crate__api__owned_node__review_owned_text_impl(port, ptr, rust_vec_len, data_len)
         }
-        297 => {
-            wire__crate__api__owned_node__review_pool_task_impl(port, ptr, rust_vec_len, data_len)
-        }
+        297 => wire__crate__api__owned_node__review_pool_profile_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         298 => wire__crate__api__repository__review_repository_read_v2_impl(
             port,
             ptr,
@@ -26352,6 +26361,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::owned_node::OwnedRunWait>
 impl flutter_rust_bridge::IntoDart for crate::api::owned_node::OwnedTask {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.pool_model.into_into_dart().into_dart(),
             self.id.into_into_dart().into_dart(),
             self.peer.into_into_dart().into_dart(),
             self.phase.into_into_dart().into_dart(),
@@ -26493,6 +26503,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::owned_node::PoolMember>
 impl flutter_rust_bridge::IntoDart for crate::api::owned_node::PoolObservation {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.model_sha256.into_into_dart().into_dart(),
             self.free_mib.into_into_dart().into_dart(),
             self.total_mib.into_into_dart().into_dart(),
             self.minimum_mib.into_into_dart().into_dart(),
@@ -31527,6 +31538,7 @@ impl SseEncode for crate::api::owned_node::OwnedRunWait {
 impl SseEncode for crate::api::owned_node::OwnedTask {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.pool_model, serializer);
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.peer, serializer);
         <String>::sse_encode(self.phase, serializer);
@@ -31588,6 +31600,7 @@ impl SseEncode for crate::api::owned_node::PoolMember {
 impl SseEncode for crate::api::owned_node::PoolObservation {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.model_sha256, serializer);
         <Option<u32>>::sse_encode(self.free_mib, serializer);
         <Option<u32>>::sse_encode(self.total_mib, serializer);
         <Option<u32>>::sse_encode(self.minimum_mib, serializer);
