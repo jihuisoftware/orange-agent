@@ -4,6 +4,7 @@ pub(crate) mod device;
 pub(crate) mod editor;
 pub(crate) mod references;
 pub(crate) mod snapshots;
+pub(crate) mod source;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
 use crate::api::{host::HostWorkspaceRef, studio::*};
 use orange_agent_runtime::workspace::{WorkspaceGrant, WorkspaceRequest, WorkspaceResult};

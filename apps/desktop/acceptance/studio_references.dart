@@ -11,6 +11,8 @@ import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/studio_attachment.dart';
+import 'package:orange_desktop/studio_search.dart';
+import 'package:orange_desktop/chat_reference.dart';
 import 'package:orange_desktop/studio_markdown.dart';
 
 void registerReferences(
@@ -152,6 +154,131 @@ void registerReferences(
     }
   });
   if (create) {
+    testWidgets(
+      'source location and reference are bound to grant and file digest',
+      (t) async {
+        final file = File('${dir.path}/lib/route.rs');
+        await t.runAsync(() async {
+          await file.parent.create();
+          await file.writeAsString(
+            '// sample\nfn find_route() -> i32 {\n  42\n}\n',
+          );
+          await File('${dir.path}/lib/.secret.rs')
+              .writeAsString('fn find_route(){}');
+        });
+        ChatReference? citation;
+        await t.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () async {
+                    citation = await showDialog<ChatReference>(
+                      context: context,
+                      builder: (_) => StudioSearchDialog(
+                        handle: host(),
+                        projectId: project,
+                        scope: scope,
+                        authorized: () => true,
+                      ),
+                    );
+                  },
+                  child: const Text('打开'),
+                ),
+              ),
+            ),
+          ),
+        );
+        Future<void> tap(Finder finder) async {
+          final until = DateTime.now().add(const Duration(seconds: 15));
+          while (finder.evaluate().isEmpty) {
+            if (DateTime.now().isAfter(until)) fail('Missing $finder');
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 50)),
+            );
+            await t.pump(const Duration(milliseconds: 100));
+          }
+          await t.ensureVisible(finder);
+          await t.tap(finder);
+          do {
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 40)),
+            );
+            await t.pump(const Duration(milliseconds: 110));
+            if (DateTime.now().isAfter(until)) fail('Search did not settle');
+          } while (t.binding.hasScheduledFrame ||
+              find.byType(LinearProgressIndicator).evaluate().isNotEmpty);
+        }
+
+        Finder key(String n) => find.byKey(ValueKey(n));
+        await tap(find.text('打开'));
+        await t.enterText(key('repo-query'), 'find_route');
+        await t.pump();
+        await tap(key('repo-search'));
+        await tap(key('repo-match-0'));
+        expect(find.textContaining('.secret'), findsNothing);
+        await tap(key('repo-attach'));
+        expect(citation!.title, contains('lib/route.rs:2'));
+        expect(citation!.text, contains('42'));
+        expect(await t.runAsync(citation!.valid), isTrue);
+        await t.runAsync(
+          () => file.writeAsString(
+            '// different\nfn find_route() -> i32 {\n  42\n}\n',
+          ),
+        );
+        expect(await t.runAsync(citation!.valid), isFalse);
+        await t.runAsync(hasNoSession);
+        await t.pumpWidget(const SizedBox());
+        debugPrint(
+          'REPO_SOURCE bound=true line=2 staleDenied=true hiddenDenied=true',
+        );
+      },
+    );
+    test(
+      'the same model lookup can be traced across two real Rust modules',
+      () async {
+        final src = await Directory('${dir.path}/repo').create();
+        for (final path in ['host/owned_node.rs', 'api/studio.rs']) {
+          await File('../../crates/desktop-bridge/src/$path')
+              .copy('${src.path}/${path.split('/').last}');
+        }
+        Future<StudioSearch> find(String id) => searchStudioSource(
+          handle: host(),
+          projectId: id,
+          scope: scope,
+          directory: 'repo',
+          pattern: '**/*.rs',
+          query: 'studio_models',
+          caseSensitive: true,
+        );
+        await expectLater(find('personal'), denied);
+        final locations = await find(project);
+        expect(locations.files, 2);
+        expect(locations.incomplete, isFalse);
+        final declaration = locations.hits.singleWhere(
+          (r) => sourceHint(r, 'studio_models') == '声明线索',
+        );
+        final call = locations.hits.singleWhere(
+          (r) =>
+              r.path.endsWith('/studio.rs') &&
+              sourceHint(r, 'studio_models') == '调用线索',
+        );
+        for (final hit in [declaration, call]) {
+          final actual = await readStudioSource(
+            handle: host(),
+            projectId: project,
+            scope: scope,
+            hit: hit,
+          );
+          final lines = await File('${dir.path}/${hit.path}').readAsLines();
+          expect(actual.text.split('\n').first, lines[hit.line - 1]);
+          expect(actual.text, contains('studio_models('));
+        }
+        await hasNoSession();
+        debugPrint('REPO_MODULES rust=true exactLines=2 foreignDenied=true');
+      },
+    );
+
     test(
       'reference plans bind ordered versions and one local question',
       () async {

@@ -216,6 +216,54 @@ pub struct StudioAttachment {
     pub truncated: bool,
 }
 
+/// An untrusted source location. Reread the pinned file before using the match.
+#[derive(Clone, Debug)]
+pub struct StudioMatch {
+    pub path: String,
+    pub sha256: String,
+    pub line: u32,
+    pub excerpt: String,
+    pub shortened: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct StudioSearch {
+    pub hits: Vec<StudioMatch>,
+    pub files: u32,
+    pub bytes: String,
+    pub incomplete: bool,
+}
+
+pub async fn search_studio_source(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    directory: String,
+    pattern: String,
+    query: String,
+    case_sensitive: bool,
+) -> Result<StudioSearch, BridgeError> {
+    studio::source::find(
+        handle,
+        project_id,
+        scope,
+        directory,
+        pattern,
+        query,
+        case_sensitive,
+    )
+    .await
+}
+
+pub async fn read_studio_source(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    hit: StudioMatch,
+) -> Result<StudioAttachment, BridgeError> {
+    studio::source::excerpt(handle, project_id, scope, hit).await
+}
+
 pub async fn studio_files(
     handle: String,
     project_id: String,

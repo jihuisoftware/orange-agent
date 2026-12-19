@@ -7,6 +7,8 @@ import 'chat_gateway.dart';
 import 'chat_reference.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_markdown.dart';
+import 'studio_search.dart';
+import 'src/rust/api/host.dart' show HostWorkspaceRef;
 
 /// Only committed turns from this exact project and revision are eligible.
 class ProjectExcerpt {
@@ -70,10 +72,12 @@ class StudioSources extends StatefulWidget {
     required this.isCurrent,
     required this.localIdentity,
     required this.protocol,
+    this.scope,
     this.memory,
     this.knowledge,
   });
   final ChatGateway gateway;
+  final HostWorkspaceRef? scope;
   final StudioProject project;
   final bool Function() isCurrent;
   final String? localIdentity;
@@ -234,6 +238,24 @@ class _StudioSourcesState extends State<StudioSources>
     } catch (_) {
       if (live(n)) clear('无法读取当前项目。请检查目录授权或刷新会话。');
     }
+  }
+
+  Future<void> search(HostWorkspaceRef scope) async {
+    final n = epoch;
+    if (!widget.isCurrent() ||
+        widget.project.workspaceId != scope.workspaceId) {
+      return;
+    }
+    final source = await showDialog<ChatReference>(
+      context: context,
+      builder: (_) => StudioSearchDialog(
+        handle: handle,
+        projectId: widget.project.id,
+        scope: scope,
+        authorized: () => live(n) && widget.isCurrent(),
+      ),
+    );
+    if (source != null && live(n) && widget.isCurrent()) await attach(source);
   }
 
   Future<void> attach(ChatReference? ref) async {
@@ -402,6 +424,13 @@ class _StudioSourcesState extends State<StudioSources>
                 spacing: 6,
                 runSpacing: 4,
                 children: [
+                  if (widget.scope case final scope?)
+                    OutlinedButton.icon(
+                      key: const ValueKey('sources-search'),
+                      onPressed: busy ? null : () => search(scope),
+                      icon: const Icon(Icons.manage_search),
+                      label: const Text('搜索项目源码'),
+                    ),
                   OutlinedButton(
                     onPressed: busy
                         ? null

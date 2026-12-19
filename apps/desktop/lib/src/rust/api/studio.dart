@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<StudioSession> checkpointStudioEditor({
   required String handle,
@@ -183,6 +183,36 @@ Future<String?> studioPreview({
 }) => RustLib.instance.api.crateApiStudioStudioPreview(
   handle: handle,
   requestId: requestId,
+);
+
+Future<StudioSearch> searchStudioSource({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required String directory,
+  required String pattern,
+  required String query,
+  required bool caseSensitive,
+}) => RustLib.instance.api.crateApiStudioSearchStudioSource(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  directory: directory,
+  pattern: pattern,
+  query: query,
+  caseSensitive: caseSensitive,
+);
+
+Future<StudioAttachment> readStudioSource({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required StudioMatch hit,
+}) => RustLib.instance.api.crateApiStudioReadStudioSource(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  hit: hit,
 );
 
 Future<List<String>> studioFiles({
@@ -398,6 +428,42 @@ class StudioDeviceProgress {
           preview == other.preview;
 }
 
+/// An untrusted source location. Reread the pinned file before using the match.
+class StudioMatch {
+  final String path;
+  final String sha256;
+  final int line;
+  final String excerpt;
+  final bool shortened;
+
+  const StudioMatch({
+    required this.path,
+    required this.sha256,
+    required this.line,
+    required this.excerpt,
+    required this.shortened,
+  });
+
+  @override
+  int get hashCode =>
+      path.hashCode ^
+      sha256.hashCode ^
+      line.hashCode ^
+      excerpt.hashCode ^
+      shortened.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioMatch &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          sha256 == other.sha256 &&
+          line == other.line &&
+          excerpt == other.excerpt &&
+          shortened == other.shortened;
+}
+
 /// Saved editor defaults. Contains no credential, consent, or selected text.
 class StudioPreferences {
   final OwnedDevice? device;
@@ -507,6 +573,34 @@ class StudioReferencePlan {
           fingerprint == other.fingerprint &&
           usedBytes == other.usedBytes &&
           limitBytes == other.limitBytes;
+}
+
+class StudioSearch {
+  final List<StudioMatch> hits;
+  final int files;
+  final String bytes;
+  final bool incomplete;
+
+  const StudioSearch({
+    required this.hits,
+    required this.files,
+    required this.bytes,
+    required this.incomplete,
+  });
+
+  @override
+  int get hashCode =>
+      hits.hashCode ^ files.hashCode ^ bytes.hashCode ^ incomplete.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioSearch &&
+          runtimeType == other.runtimeType &&
+          hits == other.hits &&
+          files == other.files &&
+          bytes == other.bytes &&
+          incomplete == other.incomplete;
 }
 
 class StudioSession {

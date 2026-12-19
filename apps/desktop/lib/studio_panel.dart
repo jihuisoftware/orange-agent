@@ -224,6 +224,9 @@ class StudioPanelState extends State<StudioPanel> {
     if (!mounted || c.busy || c.hidden || c.project?.locked != false) return;
     _saveTimer?.cancel();
     final project = c.project!;
+    final workspace = scopes
+        .where((w) => w.workspaceId == project.workspaceId)
+        .firstOrNull;
     final identity =
         remote == null && !widget.coder && !differentModel && !_wrongProfile
         ? connection?.modelId
@@ -233,10 +236,18 @@ class StudioPanelState extends State<StudioPanel> {
       builder: (_) => StudioSources(
         gateway: widget.gateway,
         project: project,
+        scope: workspace == null
+            ? null
+            : HostWorkspaceRef(
+                workspaceId: workspace.workspaceId,
+                permissionVersion: workspace.permissionVersion,
+                sessionToken: workspace.sessionToken!,
+              ),
         isCurrent: () =>
             mounted &&
             !c.hidden &&
             c.project == project &&
+            (workspace == null || scopes.contains(workspace)) &&
             (identity == null || connection?.modelId == identity),
         localIdentity: identity,
         protocol: choices.protocol,
