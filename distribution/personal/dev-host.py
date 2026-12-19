@@ -125,6 +125,16 @@ def build_node():
 
 def build_app():
     env=environment('1.98.1')
+    # Flutter's hooks preserve PATH but filter Cargo/Rustup environment variables.
+    # Keep their caches private and the exact real rustup executable in the chain.
+    import shlex
+    bindir=TOOLS/'hooks-bin'
+    bindir.mkdir(exist_ok=True)
+    keep=('RUSTUP_HOME','RUSTUP_TOOLCHAIN','CARGO_HOME','CARGO_NET_OFFLINE','CARGO_BUILD_JOBS','PROTOC')
+    launcher='#!/bin/sh\nset -eu\n'+''.join('export '+k+'='+shlex.quote(env[k])+'\n' for k in keep)
+    launcher+='exec '+shlex.quote(str(TOOLS/'rustup'))+' "$@"\n'
+    write(bindir/'rustup',launcher.encode(),0o700)
+    env['PATH']=str(bindir)+':'+env['PATH']
     require(cmd('rustc','-V',env=env).startswith(b'rustc 1.98.1 '),'Desktop compiler changed')
     rev=cmd('git','-C',TOOLS/'flutter','rev-parse','HEAD').decode().strip()
     pin=json.loads((SRC/'desktop/config/flutter.lock.json').read_bytes())
