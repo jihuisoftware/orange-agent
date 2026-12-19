@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'model_controller.dart';
 import 'agent_controller.dart';
 import 'studio_activity.dart';
 import 'text_goal_session.dart';
@@ -25,6 +26,7 @@ class StudioPanel extends StatefulWidget {
     required this.gateway,
     required this.workspaces,
     this.modelReady = true,
+    this.localModel,
     this.modelInstance,
     this.coder = false,
     this.onTask,
@@ -42,6 +44,7 @@ class StudioPanel extends StatefulWidget {
   final MissionDriver? missions;
   final List<WorkspaceView> workspaces;
   final bool modelReady;
+  final ModelController? localModel;
   final String? modelInstance;
   final bool coder;
   final bool Function(WorkspaceView)? onTask;
@@ -63,6 +66,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   ModelConnectionView? connection;
   String? editingModel;
   int identityTicket = 0;
+  bool inspecting = false;
   String? get sourceModel => c.room?.modelId ?? editingModel;
   bool get differentModel =>
       connection != null &&
@@ -74,20 +78,20 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   Future<void> inspectModel() async {
     final ticket = ++identityTicket;
     connection = null;
-    if (!widget.modelReady) return;
+    inspecting = widget.modelReady;
+    if (!inspecting) return;
     try {
       final actual = await widget.gateway.localModel();
-      if (!mounted ||
-          ticket != identityTicket ||
-          (actual.displayName == 'orange-local-qwen-coder-v1') !=
-              widget.coder) {
-        return;
+      if (!mounted || ticket != identityTicket) return;
+      if ((actual.displayName == 'orange-local-qwen-coder-v1') ==
+          widget.coder) {
+        connection = actual;
       }
-      setState(() => connection = actual);
     } catch (_) {
-      // Reading history and saving drafts remain available without a model.
+      // Keep the draft available. Only a verified connection enables sending.
+    } finally {
       if (mounted && ticket == identityTicket) {
-        setState(() => connection = null);
+        setState(() => inspecting = false);
       }
     }
   }
@@ -1208,9 +1212,90 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
             onPressed: c.busy ? null : () => sessionAction('restore'),
             child: const Text('移出归档后继续'),
           )
-        else if (!locked)
+        else if (!locked) ...[
+          if (connection == null && !c.sending && widget.localModel != null)
+            modelPrompt(widget.localModel!),
           composer(),
+        ],
       ],
+    );
+  }
+
+  Widget modelPrompt(ModelController model) {
+    final view = model.view;
+    final file = view?.modelName;
+    final known =
+        file == ModelController.generalFile ||
+        file == ModelController.coderFile;
+    final uncertain =
+        model.error != null || view?.failure != null || model.startUnconfirmed;
+    final canStart =
+        !uncertain && known && model.canStart && view?.phase != 'ready';
+    final retry = !inspecting && model.readyForStudio;
+    final (message, action) = switch (model) {
+      ModelController(stopping: true) => ('正在停止本地模型…', null),
+      ModelController(starting: true) => ('正在启动$modelLabel…', null),
+      ModelController(importing: true) => ('正在导入$modelLabel…', '查看进度'),
+      ModelController(downloading: true) => ('正在下载$modelLabel…', '查看进度'),
+      _ when model.busy || inspecting => ('正在核对本地模型…', null),
+      _ when retry => ('未能连接$modelLabel', '重新连接'),
+      _ when uncertain => ('本地模型状态待确认', '检查模型'),
+      _ when model.canInstall => ('$modelLabel 尚未导入', '配置模型'),
+      _ when canStart => ('$modelLabel 未启动', '启动本地模型'),
+      _ => ('本地模型暂不可用', '检查模型'),
+    };
+    Future<void> act() async {
+      if (c.busy || c.hidden || model != widget.localModel) return;
+      if (canStart) {
+        // Bind this click to the displayed local file. Never submit a draft.
+        if (!model.canStart ||
+            model.view?.modelName != file ||
+            model.startUnconfirmed ||
+            model.error != null ||
+            model.view?.failure != null) {
+          return;
+        }
+        try {
+          await model.start();
+        } catch (_) {
+          // The controller publishes failure details on the model page.
+          if (mounted && !c.hidden) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(content: Text('启动未成功，请在模型设置中核对状态。')),
+            );
+          }
+        }
+      } else if (retry) {
+        if (!model.readyForStudio || inspecting) return;
+        setState(() => inspecting = true);
+        await inspectModel();
+      } else {
+        PersonalNavigation.jumpTo(context, PersonalSection.models);
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          Icon(Icons.memory_outlined, size: 18, color: colors.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
+          if (action != null)
+            TextButton(
+              key: const ValueKey('studio-model-action'),
+              onPressed: c.busy ? null : act,
+              child: Text(action),
+            ),
+        ],
+      ),
     );
   }
 

@@ -244,8 +244,7 @@ class FirstRunGuideState extends State<FirstRunGuide> {
       LocalModelState.external => '本次使用独立的本地模型服务。可在会话中连接已启动的服务。',
       LocalModelState.checking => '正在核对本地模型组件。你可以先写下任务。',
       LocalModelState.missing => '尚未导入模型。有审核过的 GGUF 文件时，选择“配置本地模型” → “导入模型文件”，无需登录或联网。没有文件可确认后下载通用模型。校验完成后，点“启动本地模型” → “返回工作台提问”。',
-      LocalModelState.installed =>
-        '模型文件已校验。点击“配置本地模型” → “启动本地模型” → “返回工作台提问”。无需联网或登录。',
+      LocalModelState.installed => '模型文件已校验。打开工作台，点击“启动本地模型”，就绪后手动发送。无需联网或登录。',
       LocalModelState.ready => '本地模型服务已就绪。打开工作台，输入问题后点发送。纯文字对话无需授权工作区。',
       LocalModelState.unavailable => '本地模型状态尚未确认。请在模型面板核对，任务不会自动转到远端。',
     };

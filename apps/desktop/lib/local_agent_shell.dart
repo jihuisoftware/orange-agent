@@ -250,6 +250,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
   LocalModelState get _modelState {
     final model = models;
     if (model == null) return LocalModelState.external;
+    if (model.starting || model.stopping) return LocalModelState.checking;
     if (model.error != null ||
         model.view?.failure != null ||
         model.startUnconfirmed) {
@@ -312,6 +313,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
         return true;
       },
       modelReady: models == null || _modelState == LocalModelState.ready,
+      localModel: models,
       modelInstance: models?.view?.instanceId,
       coder: models?.coder ?? false,
     );

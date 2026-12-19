@@ -171,6 +171,30 @@ void main() {
       expect(fresh.readyForStudio, isFalse);
       await noGrants();
       debugPrint('FIRST_REOPEN dismissed=true turns=1 autoStart=false');
+
+      const draft = 'Keep this unsent text in the editor';
+      final input = key('studio-input');
+      await t.enterText(input, draft);
+      await t.pumpAndSettle();
+      expect(t.widget<IconButton>(send).onPressed, isNull);
+      final action = key('studio-model-action');
+      expect(
+        find.descendant(of: action, matching: find.text('启动本地模型')),
+        findsOneWidget,
+      );
+      await tap(action);
+      await waitFor(
+        'workbench reconnect',
+        () =>
+            fresh.readyForStudio &&
+            t.widget<IconButton>(send).onPressed != null,
+      );
+      expect(action, findsNothing);
+      expect(t.widget<TextField>(input).controller!.text, draft);
+      expect((await session()).turns.length, 1);
+      await noGrants();
+      debugPrint('FIRST_QUICK_START ready=true draftKept=true autoSend=false');
+      await fresh.stop();
     } catch (error) {
       primary = error;
       debugPrint('First local failure: ${failureFacts(error)}');
