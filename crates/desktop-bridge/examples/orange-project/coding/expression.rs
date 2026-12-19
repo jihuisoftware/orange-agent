@@ -8,6 +8,7 @@ pub(super) mod normalize;
 pub(super) mod sites;
 #[cfg(test)]
 mod tests;
+mod text_flow;
 
 #[derive(Clone, Debug)]
 pub(super) struct Edit {
@@ -23,6 +24,7 @@ enum Focus {
     Return,
     Related(sites::Group),
     Normalize(normalize::Input),
+    TextFlow(text_flow::Plan),
     Constructor(BTreeSet<String>),
     Integer(String),
     ParseInput,
@@ -210,6 +212,10 @@ impl Edit {
     }
 
     pub fn retry(&mut self) {
+        if let Focus::TextFlow(plan) = &self.focus {
+            self.prompt = plan.retry();
+            return;
+        }
         if let Focus::Related(group) = &self.focus {
             self.prompt = group.retry_prompt();
             return;
@@ -406,7 +412,9 @@ impl Edit {
     pub fn method(&self) -> &'static str {
         match self.focus {
             Focus::Integer(_) => "model_conversion",
-            Focus::ParseInput | Focus::SplitInput(_) | Focus::Normalize(_) => "model_text",
+            Focus::ParseInput | Focus::SplitInput(_) | Focus::Normalize(_) | Focus::TextFlow(_) => {
+                "model_text"
+            }
             Focus::Return | Focus::Constructor(_) => "model_expression",
             Focus::Related(_) => "model_guard",
         }
@@ -414,6 +422,9 @@ impl Edit {
     pub fn replace(&self, t: &Target, files: &Files, raw: &str) -> Option<Files> {
         let raw = super::targets::unfence(raw)?;
         let text = raw.strip_suffix(';').unwrap_or(raw).trim();
+        if let Focus::TextFlow(plan) = &self.focus {
+            return plan.apply(t, files, text);
+        }
         if let Focus::Normalize(input) = &self.focus {
             return input.replace(t, files, text);
         }
@@ -471,7 +482,11 @@ impl Edit {
         if let Some(input) = match &self.focus {
             Focus::ParseInput | Focus::SplitInput(_) => Some(&self.original),
             Focus::Integer(s) => Some(s),
-            Focus::Return | Focus::Related(_) | Focus::Normalize(_) | Focus::Constructor(_) => None,
+            Focus::Return
+            | Focus::Related(_)
+            | Focus::Normalize(_)
+            | Focus::TextFlow(_)
+            | Focus::Constructor(_) => None,
         } {
             let mut probe = CountOperand {
                 source: text,

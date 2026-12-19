@@ -105,3 +105,64 @@ List<ProjectLocation> projectLocations(
   }
   return out;
 }
+
+/// A diagnostic is just a navigation hint. Only offer integration-test
+/// paths that are also members of the current verified project report.
+typedef AssertionLocation = ({String name, String path, int line, int column});
+
+final _panic = RegExp(
+  r"^thread '([A-Za-z0-9_:]{1,160})'(?: \([0-9]+\))? panicked at ([a-zA-Z0-9_./-]{1,220}):([1-9][0-9]{0,5}):([1-9][0-9]{0,4}):$",
+);
+
+List<AssertionLocation> projectAssertions(
+  String diagnostics,
+  List<String> paths,
+) {
+  final rows = diagnostics.split('\n');
+  final seen = <String>{};
+  final assertions = <AssertionLocation>[];
+  for (var i = 0; i + 3 < rows.length && assertions.length < 12; i++) {
+    final match = _panic.firstMatch(rows[i]);
+    if (match == null ||
+        !rows[i + 1].startsWith('assertion `left == right` failed') ||
+        !rows[i + 2].trimLeft().startsWith('left: ') ||
+        !rows[i + 3].trimLeft().startsWith('right: ')) {
+      continue;
+    }
+    final path = match[2]!,
+        line = int.parse(match[3]!),
+        column = int.parse(match[4]!);
+    final parts = path.split('/');
+    if (!paths.contains(path) ||
+        !path.endsWith('.rs') ||
+        !parts.contains('tests') ||
+        parts.any((s) => s.isEmpty || s.startsWith('.')) ||
+        !seen.add('$path:$line:$column')) {
+      continue;
+    }
+    assertions.add((name: match[1]!, path: path, line: line, column: column));
+  }
+  return assertions;
+}
+
+ProjectLocation? assertionSource(AssertionLocation failure, String row) {
+  if (row.length > 400 || row.contains('\r') || row.contains('\n')) return null;
+  final start = failure.column - 1;
+  if (start < 0 ||
+      start >= row.length ||
+      row.substring(0, start).trim().isNotEmpty ||
+      !row.startsWith('assert_eq!', start)) {
+    return null;
+  }
+  final symbols = <String>{};
+  for (final match in _reference.allMatches(row.substring(start + 10))) {
+    symbols.add(match[1]!);
+    if (symbols.length == 8) break;
+  }
+  return (
+    path: failure.path,
+    line: failure.line,
+    text: row,
+    symbols: symbols.toList(growable: false),
+  );
+}

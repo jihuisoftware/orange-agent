@@ -21,7 +21,7 @@ fn unique<T>(map: &mut BTreeMap<Name, Option<T>>, key: Name, value: Option<T>) {
         .or_insert(value);
 }
 
-fn parts(path: &syn::Path) -> Option<Name> {
+pub(super) fn parts(path: &syn::Path) -> Option<Name> {
     (path.leading_colon.is_none()
         && path.segments.len() <= 16
         && path.segments.iter().all(|s| s.arguments.is_empty()))
@@ -103,6 +103,26 @@ fn bind(tree: &UseTree, prefix: &mut Name, scope: &Name, library: &str, aliases:
         child(scope, alias),
         qualify(scope, library, &path, true),
     );
+}
+
+// Only explicitly exported names participate in a local glob. Never infer
+// the contents of another glob or an undeclared dependency.
+fn exported(tree: &UseTree, names: &mut BTreeSet<String>) {
+    match tree {
+        UseTree::Path(path) => exported(&path.tree, names),
+        UseTree::Group(group) => {
+            for entry in &group.items {
+                exported(entry, names)
+            }
+        }
+        UseTree::Rename(rename) => {
+            names.insert(rename.rename.to_string());
+        }
+        UseTree::Name(name) if name.ident != "self" => {
+            names.insert(name.ident.to_string());
+        }
+        _ => (),
+    }
 }
 
 fn binding(pat: &Pat) -> Option<&syn::Ident> {
@@ -226,7 +246,7 @@ impl Routes {
             return graph;
         }
         let mut globs = Vec::new();
-        let mut types: BTreeMap<Name, BTreeSet<String>> = BTreeMap::new();
+        let mut exports: BTreeMap<Name, BTreeSet<String>> = BTreeMap::new();
         for (file, text) in files {
             if package(file) != Some(base)
                 || (!modules.contains(file)
@@ -254,7 +274,7 @@ impl Routes {
             for item in &ast.items {
                 match item {
                     Item::Use(u) if ordinary(&u.attrs) && u.leading_colon.is_none() => {
-                        // Public one-level re-exports of types from declared
+                        // Public one-level re-exports of names from declared
                         // local modules (also common in edition 2015 crates).
                         if let UseTree::Path(p) = &u.tree
                             && matches!(*p.tree, UseTree::Glob(_))
@@ -262,6 +282,9 @@ impl Routes {
                             && declared.contains(&p.ident.to_string())
                         {
                             globs.push((scope.clone(), child(&scope, &p.ident)));
+                        }
+                        if matches!(u.vis, syn::Visibility::Public(_)) {
+                            exported(&u.tree, exports.entry(scope.clone()).or_default());
                         }
                         bind(&u.tree, &mut vec![], &scope, library, &mut graph.imports);
                     }
@@ -271,12 +294,18 @@ impl Routes {
                                 a.path().is_ident("derive") || ordinary(std::slice::from_ref(a))
                             }) =>
                     {
-                        types
+                        exports
                             .entry(scope.clone())
                             .or_default()
                             .insert(s.ident.to_string());
                     }
                     Item::Fn(f) => {
+                        if matches!(f.vis, syn::Visibility::Public(_)) && ordinary(&f.attrs) {
+                            exports
+                                .entry(scope.clone())
+                                .or_default()
+                                .insert(f.sig.ident.to_string());
+                        }
                         if let Some(call) = forwarding(f) {
                             unique(
                                 &mut graph.forward,
@@ -290,7 +319,7 @@ impl Routes {
             }
         }
         for (to, from) in globs {
-            if let Some(symbols) = types.get(&from) {
+            if let Some(symbols) = exports.get(&from) {
                 for symbol in symbols {
                     unique(
                         &mut graph.imports,

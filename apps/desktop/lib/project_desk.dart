@@ -992,6 +992,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     ProjectReportView? report,
     ProjectLocation location, {
     ProjectGitView? snapshot,
+    String? expected,
   }) async {
     final project = linkedProject;
     final ticket = epoch;
@@ -1012,9 +1013,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         projectId: project,
         scope: access,
         location: location,
-        expectedSha256: snapshot?.files
-            .singleWhere((e) => e.path == location.path)
-            .sha256,
+        expectedSha256:
+            expected ??
+            snapshot?.files.singleWhere((e) => e.path == location.path).sha256,
         authorized: () =>
             live(ticket) &&
             session == link &&
@@ -1024,6 +1025,73 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             workspace.permissionActive,
       ),
     );
+  }
+
+  bool _openingAssertion = false;
+  Future<void> inspectAssertion(
+    ProjectReportView report,
+    AssertionLocation failure,
+  ) async {
+    final ticket = epoch, link = session, project = linkedProject;
+    bool current() =>
+        live(ticket) &&
+        session == link &&
+        linkedProject == project &&
+        result == report &&
+        busy == null &&
+        !confirming &&
+        workspace.permissionActive;
+    if (link == null ||
+        project == null ||
+        !current() ||
+        _openingAssertion ||
+        !report.paths.contains(failure.path)) {
+      return;
+    }
+    _openingAssertion = true;
+    final handle = widget.handle, access = scope;
+    try {
+      final file = await studio.studioAttachment(
+        handle: handle,
+        projectId: project,
+        scope: access,
+        path: failure.path,
+      );
+      if (!current()) return;
+      final value = await studio.readStudioSource(
+        handle: handle,
+        projectId: project,
+        scope: access,
+        hit: studio.StudioMatch(
+          path: failure.path,
+          line: failure.line,
+          sha256: file.sha256,
+          excerpt: 'assert_eq!',
+          shortened: false,
+        ),
+      );
+      if (!current()) return;
+      final at = assertionSource(
+        failure,
+        const LineSplitter().convert(value.text).first,
+      );
+      if (at == null || file.sha256 != value.sha256) {
+        throw StateError('changed');
+      }
+      // A correct excerpt alone cannot prove the rest of the snapshot.
+      await issue('validate', hash: report.fingerprint);
+      if (!current()) return;
+      await inspectLocation(report, at, expected: file.sha256);
+    } catch (_) {
+      if (current()) {
+        setState(() {
+          reviewed.clear();
+          note = '无法核对原始断言。请检查授权与当前源码，重新运行测试。';
+        });
+      }
+    } finally {
+      _openingAssertion = false;
+    }
   }
 
   Future<void> compareHead() async {
@@ -1168,6 +1236,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   }
 
   Widget review(ProjectReportView r) {
+    final assertions =
+        linkedProject != null && r.language == 'rust' && r.failed > 0
+        ? projectAssertions(r.diagnostics, r.paths)
+        : const <AssertionLocation>[];
     final next = nextPath(r);
     final undo = r.phase == 'applied', writable = undo || r.phase == 'proposed';
     final files = r.coding?.created.map((c) => c.path).toSet() ?? <String>{};
@@ -1199,6 +1271,27 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             r.recheckedPassed == 0 && r.recheckedFailed == 0
                 ? '原始编译错误已还原。'
                 : '复测通过 ${r.recheckedPassed}，失败 ${r.recheckedFailed}。',
+          ),
+        if (assertions.isNotEmpty)
+          ExpansionTile(
+            key: const ValueKey('desk-assertions'),
+            title: Text('定位原始失败断言 · ${assertions.length}'),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('只读打开授权目录内的当前测试源码。查看断言不会批准修改。'),
+              for (final failure in assertions)
+                ListTile(
+                  key: ValueKey('desk-assert-${failure.path}-${failure.line}'),
+                  title: Text(failure.name),
+                  subtitle: Text(
+                    '${failure.path}:${failure.line}:${failure.column}',
+                  ),
+                  trailing: const Icon(Icons.manage_search),
+                  onTap: busy != null || confirming
+                      ? null
+                      : () => inspectAssertion(r, failure),
+                ),
+            ],
           ),
         if (r.coding != null) CodingReview(project: r),
         ExpansionTile(

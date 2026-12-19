@@ -2,6 +2,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/project_location.dart';
 
 void main() {
+  test('assertion hints require an authorized test and matching column', () {
+    String message(String name) =>
+        "thread 'names::edge' (209) panicked at $name:23:5:\nassertion `left == right` failed\n  left: 9\n right: 3";
+    const path = 'crates/parser/tests/read.rs';
+    final line = message(path);
+    expect(projectAssertions(line, []), isEmpty);
+    for (final invalid in [
+      'src/read.rs',
+      'tests/../src/read.rs',
+      '/tests/read.rs',
+      'tests/.secret.rs',
+    ]) {
+      expect(projectAssertions(message(invalid), [invalid]), isEmpty);
+    }
+    final item = projectAssertions('$line\n$line', [path]).single;
+    expect(
+      (item.name, item.path, item.line, item.column),
+      ('names::edge', path, 23, 5),
+    );
+    final at = assertionSource(item, '    assert_eq!(parser::score(a,b),3);')!;
+    expect(at.symbols, contains('score'));
+    expect(assertionSource(item, '//  assert_eq!(mistake(),3);'), isNull);
+    expect(
+      assertionSource(item, '   assert_eq!(parser::score(a,b),3);'),
+      isNull,
+    );
+    expect(assertionSource(item, '    panic!();'), isNull);
+  });
   const file = 'src/status.rs';
   const patch = '''diff --git a/old/src/status.rs b/new/src/status.rs
 --- a/old/src/status.rs

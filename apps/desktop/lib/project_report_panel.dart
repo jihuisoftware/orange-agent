@@ -11,6 +11,7 @@ import 'project_steps.dart';
 import 'studio_search.dart';
 import 'src/rust/api/checks.dart';
 import 'src/rust/api/host.dart';
+import 'src/rust/api/studio.dart' as studio;
 import 'src/rust/api/owned_node.dart' as node;
 import 'virtual_project_dialog.dart';
 

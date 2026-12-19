@@ -335,12 +335,17 @@ pub(super) fn prioritize(
     }
     for (i, samples) in inputs {
         let target = &mut targets[i];
-        if target.owner.is_none()
-            && let Some(edit) =
-                crate::coding::expression::Edit::padded_input(target, goal, &samples)
-        {
-            target.expression = Some(edit);
-            target.rank += 400;
+        // Rank the outer call named by the panic above constructors in its
+        // arguments and functions merely mentioned in the expected value.
+        target.rank = target.rank.max(220);
+        if target.owner.is_none() {
+            use crate::coding::expression::Edit;
+            if let Some(edit) = Edit::padded_input(target, goal, &samples.padded)
+                .or_else(|| Edit::text_flow(target, goal, &samples.text, &samples.non_ascii))
+            {
+                target.expression = Some(edit);
+                target.rank += 400;
+            }
         }
     }
     for (i, examples) in evidence {
