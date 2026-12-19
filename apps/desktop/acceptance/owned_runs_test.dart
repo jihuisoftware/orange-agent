@@ -440,6 +440,19 @@ void main() {
           key('prompt-1'),
           'Repeat just the five digit code in the previous answer.',
         );
+        // The model picker adds a row. Scroll the lazy list until both
+        // the second step's controls and the final review action are built.
+        await t.scrollUntilVisible(
+          key('carry-1'),
+          135,
+          scrollable: find
+              .descendant(
+                of: find.byType(Dialog),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await t.pumpAndSettle();
         await tap(key('carry-1'));
         if (planModel != null) {
           await tap(find.text('不等待'));
