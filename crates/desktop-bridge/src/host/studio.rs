@@ -1,5 +1,6 @@
 //! The saved session journal is separate from temporary chat, workspace grants
 //! and the remote task ledger. Opening it never starts or retries inference.
+pub(crate) mod device;
 pub(crate) mod references;
 pub(crate) mod snapshots;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
@@ -47,6 +48,11 @@ fn db(root: &Path) -> Result<Connection> {
       session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
       ordinal INTEGER NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,
       PRIMARY KEY(session,ordinal));
+    CREATE TABLE IF NOT EXISTS studio_device_pending_v1(
+      session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
+      task TEXT UNIQUE NOT NULL,peer TEXT NOT NULL,proof TEXT NOT NULL,selection TEXT NOT NULL,started INTEGER NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS studio_end_device AFTER UPDATE OF pending ON studio_sessions_v1
+      WHEN NEW.pending IS NULL BEGIN DELETE FROM studio_device_pending_v1 WHERE session=NEW.id; END;
     CREATE TABLE IF NOT EXISTS studio_usage_v1(
       session TEXT NOT NULL,ordinal INTEGER NOT NULL,usage TEXT NOT NULL,
       PRIMARY KEY(session,ordinal),
@@ -252,7 +258,16 @@ fn read(c: &Connection, id: &str) -> Result<StudioSession> {
         .map_err(storage)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(storage)?;
+    let pending_peer = c
+        .query_row(
+            "SELECT peer FROM studio_device_pending_v1 WHERE session=?",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(storage)?;
     Ok(StudioSession {
+        pending_peer,
         head: meta,
         draft,
         model_id,
@@ -417,7 +432,11 @@ fn reserve(
     if room.turns.len() >= 64 {
         return Err(failure("STUDIO_LIMIT"));
     }
-    if room.model_id.as_deref().is_some_and(|old| old != model) {
+    if room
+        .model_id
+        .as_deref()
+        .is_some_and(|old| old != model && !old.starts_with("owned:"))
+    {
         return Err(failure("CHAT_MODEL_CHANGED"));
     }
     if question.trim().is_empty()

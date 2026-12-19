@@ -1,4 +1,4 @@
-//! Local conversation library. No network destinations or tool grants.
+//! Local conversation library with explicit, paired-device text turns.
 use super::host::{BridgeError, HostWorkspaceRef};
 use crate::host::studio;
 
@@ -53,7 +53,46 @@ pub struct StudioSession {
     pub draft: String,
     pub turns: Vec<StudioTurn>,
     pub model_id: Option<String>,
+    pub pending_peer: Option<String>,
 }
+#[derive(Debug, Clone)]
+pub struct StudioDeviceProgress {
+    pub session: StudioSession,
+    pub phase: String,
+    pub preview: Option<String>,
+}
+
+pub async fn review_studio_device(
+    handle: String,
+    id: String,
+    revision: String,
+    peer: String,
+    question: String,
+    selection: StudioContext,
+) -> Result<super::owned_node::OwnedReview, BridgeError> {
+    studio::device::review(handle, id, revision, peer, question, selection).await
+}
+
+pub async fn submit_studio_device(
+    handle: String,
+    id: String,
+    review_id: String,
+    digest: String,
+) -> Result<StudioSession, BridgeError> {
+    crate::host::owned_node::confirm_bound(handle.clone(), review_id, digest, Some(id.clone()))
+        .await?;
+    studio::open(handle, id).await
+}
+
+pub async fn sync_studio_device(
+    handle: String,
+    id: String,
+    revision: String,
+    cancel: bool,
+) -> Result<StudioDeviceProgress, BridgeError> {
+    studio::device::sync(handle, id, revision, cancel).await
+}
+
 pub async fn studio_projects(handle: String) -> Result<Vec<StudioProject>, BridgeError> {
     studio::projects(handle).await
 }

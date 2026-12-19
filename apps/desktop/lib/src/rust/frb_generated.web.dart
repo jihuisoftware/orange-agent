@@ -1128,6 +1128,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioContext dco_decode_studio_context(dynamic raw);
 
   @protected
+  StudioDeviceProgress dco_decode_studio_device_progress(dynamic raw);
+
+  @protected
   StudioProject dco_decode_studio_project(dynamic raw);
 
   @protected
@@ -2646,6 +2649,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioContext sse_decode_studio_context(SseDeserializer deserializer);
+
+  @protected
+  StudioDeviceProgress sse_decode_studio_device_progress(
+    SseDeserializer deserializer,
+  );
 
   @protected
   StudioProject sse_decode_studio_project(SseDeserializer deserializer);
@@ -4611,6 +4619,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_context(StudioContext self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_device_progress(
+    StudioDeviceProgress self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_project(StudioProject self, SseSerializer serializer);

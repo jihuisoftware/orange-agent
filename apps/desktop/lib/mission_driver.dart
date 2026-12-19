@@ -81,15 +81,19 @@ class MissionDriver extends ChangeNotifier with WidgetsBindingObserver {
     if (_disposed || _observing) return;
     _observing = true;
     WidgetsBinding.instance.addObserver(this);
-    _foreground =
-        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
-        AppLifecycleState.resumed;
+    _foreground = _runnable(WidgetsBinding.instance.lifecycleState);
     unawaited(refresh());
   }
 
+  // A desktop losing focus or being minimized is still running. Only
+  // previously authorized automatic steps are eligible for _schedule.
+  bool _runnable(AppLifecycleState? state) =>
+      state != AppLifecycleState.paused && state != AppLifecycleState.detached;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground == _runnable(state)) return;
+    _foreground = _runnable(state);
     if (!_foreground) {
       _generation++;
       _view++;

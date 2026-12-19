@@ -84,6 +84,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
   final taskPanel = GlobalKey<AgentPanelState>();
   final memoryPanel = GlobalKey<MemoryPanelState>();
   final deviceEntry = GlobalKey();
+  final workbench = GlobalKey<StudioPanelState>();
   final mediaEntry = GlobalKey();
   final accountPanel = GlobalKey<PersonalAccountAreaState>();
   final knowledgePanel = GlobalKey<KnowledgePanelState>();
@@ -287,7 +288,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
       goalSession: goalSession,
       missions: missions,
       agent: controller,
-      key: ValueKey(widget.host.handle),
+      key: workbench,
       gateway: ChatGateway(widget.host.handle),
       workspaces: workspaces,
       onProjectDraft: (request) {
@@ -480,6 +481,18 @@ class _LocalAgentShellState extends State<LocalAgentShell>
               children: [
                 if (Platform.isLinux) const LinuxNodePanel(),
                 OwnedNodePanel(
+                  onChat: (d) {
+                    if (workbench.currentState?.selectDevice(d) == true) {
+                      PersonalNavigation.jumpTo(
+                        context,
+                        PersonalSection.studio,
+                      );
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('请先在工作台处理当前任务。')),
+                      );
+                    }
+                  },
                   toWorkspaceDraft: stageReference,
                   workspaces: workspaces,
                   key: ValueKey(widget.host.handle),

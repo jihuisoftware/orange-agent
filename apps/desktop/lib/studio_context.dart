@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'chat_routes.dart';
+import 'owned_model.dart';
 import 'src/rust/api/studio.dart';
 
 /// Draft-only choices. Rust resolves the ordinal list against the journal revision.
@@ -52,10 +53,12 @@ class ContextPicker extends StatelessWidget {
     required this.turns,
     required this.draft,
     required this.options,
+    this.remote = false,
     required this.onUpdate,
     required this.onClose,
   });
   final TurnChoices options;
+  final bool remote;
   final List<StudioTurn> turns;
   final String draft;
   final VoidCallback onUpdate, onClose;
@@ -75,9 +78,13 @@ class ContextPicker extends StatelessWidget {
             TextButton(onPressed: onClose, child: const Text('返回对话')),
           ],
         ),
-        const Text('仅发送到当前会话的本机模型。设置只用于这一轮，不随草稿保存。单独选中的回答可能包含更早的信息。'),
+        Text(
+          remote
+              ? '默认只发送本轮问题。选中的历史将与本轮问题一起发到设备，发送前可核对全文。'
+              : '仅发送到当前会话的本机模型。设置只用于这一轮，不随草稿保存。单独选中的回答可能包含更早的信息。',
+        ),
         RouteControls(
-          protocol: options.protocol,
+          protocol: remote ? null : options.protocol,
           limit: options.outputLimit,
           onProtocol: (p) {
             options.protocol = p;
@@ -163,7 +170,9 @@ class TurnUsage extends StatelessWidget {
     final history = s.ordinals.isEmpty
         ? '未引用历史'
         : '引用第 ${s.ordinals.join("、")} 轮';
-    final protocol = s.protocol == 'responses'
+    final protocol = s.protocol.startsWith('owned:')
+        ? '自有设备 · ${ownedModelLabel(s.protocol.split(":").last)}'
+        : s.protocol == 'responses'
         ? 'Responses'
         : 'Chat Completions';
     return Text(

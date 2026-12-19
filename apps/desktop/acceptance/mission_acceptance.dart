@@ -387,10 +387,12 @@ void registerMissions(String stage, String root, String Function() session) {
     });
     driver.start();
     await driver.refresh();
-    driver.didChangeAppLifecycleState(AppLifecycleState.inactive);
+    driver.didChangeAppLifecycleState(AppLifecycleState.paused);
     await Future<void>.delayed(const Duration(milliseconds: 2250));
     expect((await reload()).spent, 0);
     driver.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    driver.didChangeAppLifecycleState(AppLifecycleState.inactive);
+    expect(driver.foreground, isTrue);
     final result = await paused.future.timeout(const Duration(seconds: 30));
     expect(result.state, 'paused');
     expect(result.progress.first.state, 'passed');

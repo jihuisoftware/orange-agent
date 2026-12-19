@@ -7,8 +7,9 @@ import 'chat_gateway.dart';
 import 'studio_context.dart';
 import 'src/rust/api/host.dart' show BridgeError, HostWorkspaceRef;
 import 'src/rust/api/studio.dart';
+import 'src/rust/api/owned_node.dart';
 
-/// All operations are local. A generation change fences late UI responses.
+/// Changing models never submits work. A generation change fences late UI responses.
 class StudioController extends ChangeNotifier {
   StudioController(this.gateway);
   final ChatGateway gateway;
@@ -73,6 +74,11 @@ class StudioController extends ChangeNotifier {
   bool live(int n) => _alive && !hidden && n == _epoch;
   int get generation => _epoch;
   String describe(Object e) => switch (e) {
+    BridgeError(code: 'OWNED_DENIED' || 'OWNED_CHANGED') =>
+      '设备授权已变化，请在自有设备中核对配对。',
+    BridgeError(code: 'OWNED_NOT_FOUND') => '原设备上没有该任务记录。未自动重发。',
+    BridgeError(code: 'OWNED_UNCONFIRMED') => '未能确认设备响应。请查询原任务，未自动重发。',
+    BridgeError(code: 'OWNED_INVALID') => '请检查设备模型、问题长度和上下文。',
     BridgeError(code: 'RESOURCE_DISK_LOW') => '磁盘空间不足，尚未开始执行。请在“存储与备份”中核对可用空间。',
     BridgeError(code: 'RESOURCE_STORAGE') => '无法核对本机存储，已停止本次操作。',
     BridgeError(code: 'STUDIO_LIMIT') => '已达到保存上限。请删除不再需要的记录，或新建会话继续。',
@@ -154,6 +160,7 @@ class StudioController extends ChangeNotifier {
         _clearStream();
         request = null;
         busy = false;
+        deviceTurn = false;
         sending = false;
         stopping = false;
         notifyListeners();
@@ -168,6 +175,7 @@ class StudioController extends ChangeNotifier {
     final id = request;
     if (id != null) unawaited(_cancel(id));
     hidden = true;
+    deviceTurn = false;
     busy = false;
     sending = false;
     stopping = false;
@@ -314,6 +322,149 @@ class StudioController extends ChangeNotifier {
       room = value;
     }
   });
+  bool deviceTurn = false;
+
+  Future<void> sendToDevice(
+    OwnedDevice device,
+    String text,
+    TurnChoices choices,
+    Future<bool> Function(OwnedReview) approve,
+  ) => _run((n) async {
+    if (room?.head.unconfirmed == true || room?.head.archived == true) return;
+    final plan = choices.plan(room?.turns ?? const [], text);
+    if (!plan.valid || text.trim().isEmpty) {
+      notice = '请减少引用或缩短问题。';
+      return;
+    }
+    final fresh = room == null;
+    final value =
+        room ?? await createStudioSession(handle: handle, projectId: projectId);
+    if (!live(n)) return;
+    final head = value.head;
+    OwnedReview? preview;
+    var dispatched = false;
+    try {
+      final result = await reviewStudioDevice(
+        handle: handle,
+        id: head.id,
+        revision: head.revision,
+        peer: device.peer,
+        question: text.trim(),
+        selection: plan.selection,
+      );
+      preview = result;
+      if (!live(n)) return;
+      if (device.state != 'ready' ||
+          result.peer != device.peer ||
+          result.device != device.device ||
+          device.endpoint != result.endpoint ||
+          result.backend != device.backend ||
+          result.modelSha256 != device.modelSha256 ||
+          result.outputLimit != plan.selection.outputLimit ||
+          result.question == null) {
+        notice = '配对或模型已变化，请重新选择设备。';
+        return;
+      }
+      if (!await approve(result) || !live(n)) return;
+      room = value;
+      deviceTurn = true;
+      sending = true;
+      pendingQuestion = text.trim();
+      notifyListeners();
+      dispatched = true;
+      final saved = await submitStudioDevice(
+        handle: handle,
+        id: head.id,
+        reviewId: result.reviewId,
+        digest: result.digest,
+      );
+      if (!live(n)) return;
+      room = saved;
+      await _receive(n);
+    } finally {
+      if (!dispatched) {
+        if (preview != null) {
+          await discardOwnedReview(handle: handle, reviewId: preview.reviewId);
+        }
+        if (fresh && live(n)) {
+          await changeStudioSession(
+            handle: handle,
+            id: head.id,
+            revision: head.revision,
+            action: 'delete',
+            value: '',
+          );
+        }
+      }
+    }
+  });
+
+  Future<void> resumeDevice() => _run((n) async {
+    if (room?.pendingPeer == null) return;
+    deviceTurn = true;
+    sending = true;
+    pendingQuestion = room!.draft;
+    notifyListeners();
+    await _receive(n);
+  });
+
+  Future<void> _receive(int n) async {
+    final elapsed = Stopwatch()..start();
+    var cancelSent = false;
+    var failures = 0;
+    while (live(n) && room?.pendingPeer != null) {
+      final head = room!.head;
+      final cancel = stopping && !cancelSent;
+      if (cancel) cancelSent = true;
+      StudioDeviceProgress progress;
+      try {
+        progress = await syncStudioDevice(
+          handle: handle,
+          id: head.id,
+          revision: head.revision,
+          cancel: cancel,
+        );
+      } on BridgeError catch (e) {
+        if (!live(n)) return;
+        if (e.code != 'OWNED_UNCONFIRMED' || ++failures > 2) rethrow;
+        await Future<void>.delayed(Duration(seconds: failures));
+        continue;
+      }
+      if (!live(n)) return;
+      failures = 0;
+      room = progress.session;
+      if (progress.phase == 'completed') {
+        query = '';
+        archived = false;
+        return;
+      }
+      if (!{
+        'running',
+        'cancelling',
+        'cancel_pending',
+      }.contains(progress.phase)) {
+        notice = switch (progress.phase) {
+          'cancelled' => '设备已停止回答，原问题保留为草稿。',
+          'failed' => '设备执行失败，原问题保留为草稿。',
+          'expired' || 'deleted' => '原结果已过期或删除。',
+          _ => '结果未确认，请查询原任务，不会自动重发。',
+        };
+        return;
+      }
+      if (elapsed.elapsed > const Duration(minutes: 4)) {
+        notice = '已停止等待。稍后可查询原任务。';
+        return;
+      }
+      if (progress.phase == 'cancelling') stopping = true;
+      final delta = progress.preview;
+      if (!stopping && delta != null && delta.startsWith(preview)) {
+        preview = delta;
+      }
+      notifyListeners();
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+    }
+  }
+
   Future<void> compose(
     String text, {
     required bool send,
@@ -336,7 +487,9 @@ class StudioController extends ChangeNotifier {
     if (!live(n)) return;
     if (model != null &&
         ((expectedModel != null && expectedModel != model.modelId) ||
-            (room?.modelId != null && room!.modelId != model.modelId))) {
+            (room?.modelId != null &&
+                !room!.modelId!.startsWith('owned:') &&
+                room!.modelId != model.modelId))) {
       notice = '本机模型已变化，请切回原模型或另开会话。';
       return;
     }

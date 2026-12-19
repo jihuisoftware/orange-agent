@@ -56,6 +56,7 @@ pub(super) struct Pending {
     view: OwnedReview,
     issued: Instant,
     action: Command,
+    studio: Option<super::studio::device::Link>,
 }
 enum Command {
     Pair(Offer),
@@ -292,6 +293,7 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
             view: view.clone(),
             issued: Instant::now(),
             action: Command::Pair(offer),
+            studio: None,
         });
         Ok(view)
     })
@@ -305,6 +307,15 @@ pub(crate) async fn review_limited(
     peer: String,
     text: String,
     limit: u32,
+) -> Result<OwnedReview> {
+    review_bound(handle, peer, text, limit, None).await
+}
+pub(super) async fn review_bound(
+    handle: String,
+    peer: String,
+    text: String,
+    limit: u32,
+    studio: Option<super::studio::device::Link>,
 ) -> Result<OwnedReview> {
     super::gateway::budget(limit)?;
     local(&handle, move |h| {
@@ -343,6 +354,7 @@ pub(crate) async fn review_limited(
             view: view.clone(),
             issued: Instant::now(),
             action: Command::Submit(q),
+            studio,
         });
         Ok(view)
     })
@@ -361,13 +373,24 @@ pub(crate) async fn discard(handle: String, id: String) -> Result<()> {
     .await
 }
 pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result<()> {
+    confirm_bound(handle, id, proof, None).await
+}
+pub(crate) async fn confirm_bound(
+    handle: String,
+    id: String,
+    proof: String,
+    session: Option<String>,
+) -> Result<()> {
     let (action,a)=local(&handle,move|h|{
         if h.owned_review.as_ref().is_none_or(|p|p.view.review_id!=id){return Err(changed())}
         let pending=h.owned_review.take().ok_or_else(changed)?;
+        if pending.studio.as_ref().map(|s| &s.id)!=session.as_ref(){return Err(changed())}
         let v=pending.view;
         if proof!=v.digest||pending.issued.elapsed()>=Duration::from_secs(CLIENT_TTL as u64)||
             v.expires_unix.parse::<i64>().map_err(storage)?<=now()?{return Err(changed())}
-        let db=db(h)?;
+        let mut database=db(h)?;
+        database.pragma_update(None, "foreign_keys", true).map_err(storage)?;
+        let db=database.transaction().map_err(storage)?;
         match &pending.action{
             Command::Pair(offer)=>{
                 let key=format!("{}{}",Uuid::new_v4().simple(),Uuid::new_v4().simple());
@@ -376,13 +399,18 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
                 if n!=1{return Err(changed())}
             }
             Command::Submit(q)=>{
+                if let Some(link)=pending.studio {
+                    super::studio::device::reserve_turn(h,&db,link,&v)?;
+                }
                 let n=db.execute("INSERT INTO owned_tasks(id,peer,approval,phase)
                    SELECT ?1,peer,?2,'unconfirmed' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND model_sha256=?7 AND state='ready'",
                     params![q.id,v.digest,v.peer,v.device,v.endpoint,v.backend,q.model_sha256]).map_err(storage)?;
                 if n!=1{return Err(changed())}
             }
         }
-        Ok((pending.action,access(&db,&v.peer)?))
+        let auth=access(&db,&v.peer)?;
+        db.commit().map_err(storage)?;
+        Ok((pending.action,auth))
     }).await?;
     match action {
         Command::Pair(offer) => {
@@ -529,6 +557,19 @@ pub(crate) async fn task(
         Err(e) => return Err(e),
     };
     save_receipt(&handle, a.view, id, proof, revision, receipt).await
+}
+pub(super) async fn prefix(handle: &str, peer: &str, id: &str) -> Option<String> {
+    let peer = peer.to_owned();
+    let a = local(handle, move |h| access(&db(h)?, &peer)).await.ok()?;
+    if !uuid4(id) || a.view.state != "ready" {
+        return None;
+    }
+    let req = a
+        .request(Method::GET, &format!("tasks/{id}/preview"))
+        .ok()?
+        .timeout(Duration::from_millis(900));
+    let value: String = response(req).await.ok()?;
+    (!value.is_empty() && value.len() <= 32768 && !value.contains('\0')).then_some(value)
 }
 async fn save_receipt(
     handle: &str,

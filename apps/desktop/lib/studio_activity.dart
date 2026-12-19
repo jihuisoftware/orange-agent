@@ -23,6 +23,7 @@ class StudioActivity extends StatefulWidget {
     required this.agent,
     required this.ready,
     this.coder = false,
+    this.deviceLabel,
     required this.close,
     this.goalSession,
     this.workspace,
@@ -43,6 +44,7 @@ class StudioActivity extends StatefulWidget {
   final AgentController? agent;
   final bool ready;
   final bool coder;
+  final String? deviceLabel;
   final VoidCallback close;
   @override
   State<StudioActivity> createState() => _StudioActivityState();
@@ -88,7 +90,7 @@ class _StudioActivityState extends State<StudioActivity> {
                 ? (c.stopping
                       ? '正在停止'
                       : c.preview.isEmpty
-                      ? '等待本机模型'
+                      ? (c.deviceTurn ? '等待设备回答' : '等待本机模型')
                       : '生成中 · ${c.preview.runes.length} 个字符')
                 : room?.head.unconfirmed == true
                 ? '上次回答未确认'
@@ -98,9 +100,10 @@ class _StudioActivityState extends State<StudioActivity> {
           ),
           const SizedBox(height: 6),
           Text(
-            widget.ready
-                ? (widget.coder ? '本机代码模型已连接' : '本机通用模型已连接')
-                : '本机模型未就绪',
+            widget.deviceLabel ??
+                (widget.ready
+                    ? (widget.coder ? '本机代码模型已连接' : '本机通用模型已连接')
+                    : '本机模型未就绪'),
             style: theme.textTheme.bodySmall,
           ),
           if (c.sending)

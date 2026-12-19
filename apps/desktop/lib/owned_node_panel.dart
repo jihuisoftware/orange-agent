@@ -21,12 +21,14 @@ class OwnedNodePanel extends StatefulWidget {
   const OwnedNodePanel({
     super.key,
     required this.handle,
+    this.onChat,
     this.workspaces = const [],
     this.toWorkspaceDraft,
   });
   final List<WorkspaceView> workspaces;
   final bool Function(String)? toWorkspaceDraft;
   final String handle;
+  final ValueChanged<OwnedDevice>? onChat;
   @override
   State<OwnedNodePanel> createState() => _OwnedNodePanelState();
 }
@@ -681,7 +683,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                   label: const Text('我的算力池'),
                 ),
               ),
-              const Text('默认在本机工作。此处可单独把一条文本发到自己的设备，发送前请核对设备和模型。无积分或交易。'),
+              const Text('在这里管理配对和设备。问答请在“项目与会话”选择模型。自有设备不使用积分。'),
               const SizedBox(height: 12),
               if (r == null) ...[
                 if (Theme.of(context).platform == TargetPlatform.macOS) ...[
@@ -845,7 +847,13 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                       ),
                   ],
                 ),
-                if (d.state == 'ready') ...[
+                if (d.state == 'ready' && widget.onChat != null)
+                  FilledButton.icon(
+                    onPressed: busy ? null : () => widget.onChat!(d),
+                    icon: const Icon(Icons.chat_outlined),
+                    label: const Text('在项目与会话中使用'),
+                  )
+                else if (d.state == 'ready') ...[
                   TextField(
                     controller: question,
                     minLines: 2,

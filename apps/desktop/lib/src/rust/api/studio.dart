@@ -5,10 +5,51 @@
 
 import '../frb_generated.dart';
 import 'host.dart';
+import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+Future<OwnedReview> reviewStudioDevice({
+  required String handle,
+  required String id,
+  required String revision,
+  required String peer,
+  required String question,
+  required StudioContext selection,
+}) => RustLib.instance.api.crateApiStudioReviewStudioDevice(
+  handle: handle,
+  id: id,
+  revision: revision,
+  peer: peer,
+  question: question,
+  selection: selection,
+);
+
+Future<StudioSession> submitStudioDevice({
+  required String handle,
+  required String id,
+  required String reviewId,
+  required String digest,
+}) => RustLib.instance.api.crateApiStudioSubmitStudioDevice(
+  handle: handle,
+  id: id,
+  reviewId: reviewId,
+  digest: digest,
+);
+
+Future<StudioDeviceProgress> syncStudioDevice({
+  required String handle,
+  required String id,
+  required String revision,
+  required bool cancel,
+}) => RustLib.instance.api.crateApiStudioSyncStudioDevice(
+  handle: handle,
+  id: id,
+  revision: revision,
+  cancel: cancel,
+);
 
 Future<List<StudioProject>> studioProjects({required String handle}) =>
     RustLib.instance.api.crateApiStudioStudioProjects(handle: handle);
@@ -307,6 +348,30 @@ class StudioContext {
           outputLimit == other.outputLimit;
 }
 
+class StudioDeviceProgress {
+  final StudioSession session;
+  final String phase;
+  final String? preview;
+
+  const StudioDeviceProgress({
+    required this.session,
+    required this.phase,
+    this.preview,
+  });
+
+  @override
+  int get hashCode => session.hashCode ^ phase.hashCode ^ preview.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioDeviceProgress &&
+          runtimeType == other.runtimeType &&
+          session == other.session &&
+          phase == other.phase &&
+          preview == other.preview;
+}
+
 class StudioProject {
   final String id;
   final String revision;
@@ -387,17 +452,23 @@ class StudioSession {
   final String draft;
   final List<StudioTurn> turns;
   final String? modelId;
+  final String? pendingPeer;
 
   const StudioSession({
     required this.head,
     required this.draft,
     required this.turns,
     this.modelId,
+    this.pendingPeer,
   });
 
   @override
   int get hashCode =>
-      head.hashCode ^ draft.hashCode ^ turns.hashCode ^ modelId.hashCode;
+      head.hashCode ^
+      draft.hashCode ^
+      turns.hashCode ^
+      modelId.hashCode ^
+      pendingPeer.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -407,7 +478,8 @@ class StudioSession {
           head == other.head &&
           draft == other.draft &&
           turns == other.turns &&
-          modelId == other.modelId;
+          modelId == other.modelId &&
+          pendingPeer == other.pendingPeer;
 }
 
 class StudioTurn {

@@ -203,7 +203,7 @@ void registerStudio(
     return;
   }
   testWidgets(
-    'responsive workbench, editable draft, background privacy and project deletion',
+    'responsive workbench, editable draft, focus continuity and project deletion',
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(1180, 720);
@@ -369,10 +369,11 @@ void registerStudio(
       await take('dark');
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await settle();
-      expect(find.text('示例草稿'), findsNothing);
+      expect(t.widget<TextField>(key('input')).controller!.text, '示例草稿');
       t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await t.pump();
-      await tap(find.text('重新显示项目与会话'));
+      expect(t.widget<TextField>(key('input')).controller!.text, '示例草稿');
+      expect(find.text('重新显示项目与会话'), findsNothing);
       await wait(find.text('设计备忘'));
       await tap(find.byTooltip('管理项目'));
       await tap(find.text('删除项目'));
@@ -387,7 +388,7 @@ void registerStudio(
       expect(t.widget<TextField>(key('search')).focusNode!.hasFocus, isTrue);
       await t.pumpWidget(const SizedBox());
       debugPrint(
-        'STUDIO_UI sizes=3 draft=true privacy=true dark=true search=true',
+        'STUDIO_UI sizes=3 draft=true focusKept=true dark=true search=true',
       );
     },
   );

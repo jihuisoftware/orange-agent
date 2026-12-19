@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'chat_gateway.dart';
+import 'owned_model.dart';
+import 'src/rust/api/owned_node.dart';
 import 'model_controller.dart';
 import 'agent_controller.dart';
 import 'studio_activity.dart';
@@ -51,10 +53,10 @@ class StudioPanel extends StatefulWidget {
   final ValueChanged<WorkspaceView>? onProjectDesk;
   final ValueChanged<ProjectDraft>? onProjectDraft;
   @override
-  State<StudioPanel> createState() => _StudioPanelState();
+  State<StudioPanel> createState() => StudioPanelState();
 }
 
-class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
+class StudioPanelState extends State<StudioPanel> {
   late final c = StudioController(widget.gateway);
   final search = TextEditingController(), draft = TextEditingController();
   final editor = FocusNode(), finder = FocusNode();
@@ -69,11 +71,172 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   bool inspecting = false;
   String? get sourceModel => c.room?.modelId ?? editingModel;
   bool get differentModel =>
+      remote == null &&
       connection != null &&
+      !(sourceModel?.startsWith("owned:") ?? false) &&
       sourceModel != null &&
       sourceModel != connection!.modelId;
-  bool get canSend => connection != null && !differentModel;
+  bool get canSend => remote != null || (connection != null && !differentModel);
   String get modelLabel => widget.coder ? '代码 0.5B' : '通用 0.5B';
+
+  OwnedDevice? remote;
+
+  String get deviceName {
+    final d = remote;
+    if (d == null) return '';
+    return '${d.backend == 'nvidia-llama.cpp' ? 'GPU' : 'CPU'} · ${ownedModelLabel(d.modelSha256)}';
+  }
+
+  String get pickerLabel => remote == null
+      ? (connection == null ? '选择模型' : '本机 · $modelLabel')
+      : deviceName;
+
+  bool selectDevice(OwnedDevice? device) {
+    if (!mounted || c.busy || c.hidden || c.room?.head.unconfirmed == true) {
+      return false;
+    }
+    setState(() {
+      remote = device;
+      resetChoices();
+      showList = false;
+      activity = false;
+    });
+    return true;
+  }
+
+  Future<void> chooseModel() async {
+    if (c.busy) return;
+    final devices = listOwnedDevices(handle: c.handle);
+    final target = await showDialog<Object>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('选择模型'),
+        children: [
+          SizedBox(
+            width: 420,
+            child: ListTile(
+              key: const ValueKey('studio-local-model'),
+              leading: const Icon(Icons.laptop_outlined),
+              title: Text(
+                widget.localModel == null && connection == null
+                    ? '本机'
+                    : '本机 · $modelLabel',
+              ),
+              subtitle: Text(
+                connection != null
+                    ? '已连接'
+                    : widget.localModel == null
+                    ? '本机服务未连接'
+                    : '返回本机配置或启动模型',
+              ),
+              trailing: remote == null ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(ctx, 'local'),
+            ),
+          ),
+          if (widget.localModel != null)
+            ListTile(
+              leading: const Icon(Icons.tune),
+              title: const Text('本机模型设置'),
+              onTap: () => Navigator.pop(ctx, 'settings'),
+            ),
+          const Divider(),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 6, 20, 6),
+            child: Text('已配对设备 · 发送前核对内容'),
+          ),
+          FutureBuilder<List<OwnedDevice>>(
+            future: devices,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return const ListTile(title: Text('无法读取配对记录'));
+              }
+              if (!snapshot.hasData) return const LinearProgressIndicator();
+              final ready = snapshot.data!
+                  .where((d) => d.state == 'ready')
+                  .toList();
+              if (ready.isEmpty) return const ListTile(title: Text('还没有已配对设备'));
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final d in ready)
+                    ListTile(
+                      key: ValueKey('studio-device-${d.peer}'),
+                      leading: const Icon(Icons.dns_outlined),
+                      title: Text(ownedModelLabel(d.modelSha256)),
+                      subtitle: Text(
+                        '${d.backend == "nvidia-llama.cpp" ? "NVIDIA GPU" : "CPU"} · ${d.endpoint}',
+                      ),
+                      trailing: remote?.peer == d.peer
+                          ? const Icon(Icons.check)
+                          : null,
+                      onTap: () => Navigator.pop(ctx, d),
+                    ),
+                ],
+              );
+            },
+          ),
+          ListTile(
+            title: const Text('管理自有设备'),
+            leading: const Icon(Icons.devices),
+            onTap: () => Navigator.pop(ctx, 'devices'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || c.hidden || c.busy || target == null) return;
+    if (target is OwnedDevice) {
+      selectDevice(target);
+    } else if (target == 'local') {
+      selectDevice(null);
+    } else {
+      PersonalNavigation.jumpTo(
+        context,
+        target == 'devices' ? PersonalSection.devices : PersonalSection.models,
+      );
+    }
+  }
+
+  Future<bool> approveDevice(OwnedReview review) async {
+    if (!mounted || c.hidden || remote?.peer != review.peer) return false;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('发送到自有设备？'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('$deviceName · 最多 ${review.outputLimit} tokens'),
+                Text(review.endpoint),
+                const Divider(),
+                SelectableText(review.question!),
+                const Divider(),
+                const Text('只发送上方文本。回答会保存到本机会话，设备端最多保留 24 小时。'),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey('studio-approve-device'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认发送'),
+          ),
+        ],
+      ),
+    );
+    return mounted &&
+        !c.hidden &&
+        remote?.peer == review.peer &&
+        result == true;
+  }
 
   Future<void> inspectModel() async {
     final ticket = ++identityTicket;
@@ -100,6 +263,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   void resetChoices() {
     choosing = false;
     choices = TurnChoices();
+    if (remote != null) choices.manual = {};
   }
 
   List<StudioTurn> get turns => c.room?.turns ?? const <StudioTurn>[];
@@ -116,7 +280,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+
     HardwareKeyboard.instance.addHandler(shortcuts);
     c.addListener(sync);
     unawaited(inspectModel());
@@ -150,7 +314,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
     if (widget.modelReady != oldWidget.modelReady ||
         widget.modelInstance != oldWidget.modelInstance ||
         widget.coder != oldWidget.coder) {
-      resetChoices();
+      if (remote == null) resetChoices();
       unawaited(inspectModel());
     }
     final id = c.project?.workspaceId;
@@ -158,6 +322,9 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
         oldWidget.workspaces.where((w) => w.workspaceId == id).firstOrNull !=
             widget.workspaces.where((w) => w.workspaceId == id).firstOrNull) {
       hide();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && c.hidden) unawaited(c.refresh());
+      });
     } else if (!c.busy &&
         !c.hidden &&
         !identical(oldWidget.workspaces, widget.workspaces)) {
@@ -210,16 +377,9 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && !c.hidden) {
-      setState(hide);
-    }
-  }
-
-  @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(shortcuts);
-    WidgetsBinding.instance.removeObserver(this);
+
     debounce?.cancel();
     c.removeListener(sync);
     c.dispose();
@@ -306,12 +466,17 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
       return;
     }
     if (send) setState(() => choosing = false);
-    await c.compose(
-      before,
-      send: send,
-      choices: choices,
-      expectedModel: connection?.modelId,
-    );
+    final target = remote;
+    if (send && target != null) {
+      await c.sendToDevice(target, before, choices, approveDevice);
+    } else {
+      await c.compose(
+        before,
+        send: send,
+        choices: choices,
+        expectedModel: connection?.modelId,
+      );
+    }
     if (!mounted || c.hidden) return;
     if (c.notice != null &&
         previous == null &&
@@ -521,15 +686,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (c.hidden) {
-      return Center(
-        child: FilledButton.icon(
-          onPressed: c.refresh,
-          icon: const Icon(Icons.visibility_outlined),
-          label: const Text('重新显示项目与会话'),
-        ),
-      );
-    }
+    if (c.hidden) return const SizedBox.shrink();
     return Focus(
       skipTraversal: true,
       child: LayoutBuilder(
@@ -571,6 +728,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
             studio: c,
             agent: widget.agent,
             ready: connection != null,
+            deviceLabel: remote == null ? null : deviceName,
             coder: widget.coder,
             close: () => setState(() => activity = false),
           );
@@ -938,30 +1096,25 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
               if (!compact)
                 TextButton.icon(
                   key: const ValueKey('studio-model'),
-                  onPressed: c.busy
+                  onPressed: c.busy || h?.unconfirmed == true
                       ? null
-                      : () => PersonalNavigation.jumpTo(
-                          context,
-                          PersonalSection.models,
-                        ),
+                      : chooseModel,
                   icon: Icon(
-                    Icons.circle,
-                    size: 9,
-                    color: connection != null ? Colors.green : colors.outline,
+                    remote != null ? Icons.dns_outlined : Icons.memory_outlined,
+                    size: 18,
                   ),
-                  label: Text(connection != null ? modelLabel : '模型设置'),
-                ),
-              if (compact)
+                  label: Text('$pickerLabel ▾'),
+                )
+              else
                 IconButton(
                   key: const ValueKey('studio-model'),
-                  tooltip: connection != null ? modelLabel : '模型设置',
-                  onPressed: c.busy
+                  tooltip: pickerLabel,
+                  onPressed: c.busy || h?.unconfirmed == true
                       ? null
-                      : () => PersonalNavigation.jumpTo(
-                          context,
-                          PersonalSection.models,
-                        ),
-                  icon: Icon(widget.coder ? Icons.code : Icons.memory_outlined),
+                      : chooseModel,
+                  icon: Icon(
+                    remote != null ? Icons.dns_outlined : Icons.memory_outlined,
+                  ),
                 ),
               if (compact)
                 IconButton(
@@ -1041,6 +1194,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                     turns: rows,
                     draft: draft.text,
                     options: choices,
+                    remote: remote != null,
                     onUpdate: () => setState(() {}),
                     onClose: () => setState(() => choosing = false),
                   ),
@@ -1093,7 +1247,9 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                                   c.stopping
                                       ? '正在停止…'
                                       : c.preview.isEmpty
-                                      ? '正在等待本机模型…'
+                                      ? (c.deviceTurn
+                                            ? '正在等待设备回答…'
+                                            : '正在等待本机模型…')
                                       : '生成中 · 未保存',
                                   style: Theme.of(context).textTheme.labelLarge,
                                 ),
@@ -1202,7 +1358,13 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
             icon: const Icon(Icons.add_comment_outlined),
             label: Text('此会话绑定其他模型。用$modelLabel 新建空白会话'),
           ),
-        if (h?.unconfirmed == true)
+        if (c.room?.pendingPeer != null && !c.sending && !locked)
+          FilledButton.tonalIcon(
+            onPressed: c.busy ? null : c.resumeDevice,
+            icon: const Icon(Icons.sync),
+            label: const Text('查询原设备回答'),
+          ),
+        if (h?.unconfirmed == true && !c.sending)
           TextButton(
             onPressed: c.busy ? null : () => sessionAction('clear_pending'),
             child: const Text('上次结果未确认 · 恢复草稿'),
@@ -1213,7 +1375,16 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
             child: const Text('移出归档后继续'),
           )
         else if (!locked) ...[
-          if (connection == null && !c.sending && widget.localModel != null)
+          if (remote != null && !c.sending)
+            Text(
+              '$deviceName · ${remote!.endpoint}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            )
+          else if (connection == null &&
+              !c.sending &&
+              widget.localModel != null)
             modelPrompt(widget.localModel!),
           composer(),
         ],
@@ -1382,7 +1553,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                 if (text.isEmpty) {
                   editingModel = null;
                 } else {
-                  editingModel ??= connection?.modelId;
+                  if (remote == null) editingModel ??= connection?.modelId;
                 }
               }),
             ),
@@ -1402,7 +1573,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                         ? null
                         : () => setState(() => choosing = !choosing),
                   ),
-                if (!c.sending)
+                if (!c.sending && remote == null)
                   IconButton(
                     key: const ValueKey('studio-vision'),
                     tooltip: '本机图片问答与文字提取',
@@ -1417,6 +1588,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                           ),
                   ),
                 if (!c.sending &&
+                    remote == null &&
                     !widget.coder &&
                     c.project?.workspaceId != null)
                   IconButton(
@@ -1464,7 +1636,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                 Expanded(
                   child: Text(
                     c.sending
-                        ? '本机正在回答…'
+                        ? (c.deviceTurn ? '设备正在回答…' : '本机正在回答…')
                         : dirty
                         ? '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 未保存'
                         : turns.isNotEmpty
@@ -1484,7 +1656,7 @@ class _StudioPanelState extends State<StudioPanel> with WidgetsBindingObserver {
                 else
                   IconButton.filled(
                     key: const ValueKey('studio-send'),
-                    tooltip: '发送',
+                    tooltip: remote == null ? '发送' : '核对并发送到自有设备',
                     onPressed:
                         c.busy ||
                             !canSend ||

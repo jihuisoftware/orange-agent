@@ -19,6 +19,7 @@ def main():
     parser.add_argument('--node',type=Path,required=True)
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--flutter',action='store_true')
+    parser.add_argument('--studio',action='store_true')
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     args=parser.parse_args()
     if not __debug__:raise RuntimeError('Assertions required')
@@ -42,18 +43,23 @@ def main():
                 assert selector.select(12)
                 hello=json.loads(node.stdout.readline())
             assert hello['endpoint'].startswith('https://127.0.0.1:')
-            if args.flutter:
+            if args.flutter or args.studio:
                 from environment import tool_environment,APP
                 env,tools=tool_environment()
                 env.update(ORANGE_OWNED_FIXTURE=str(root),ORANGE_OWNED_BRIDGE=str(args.bridge.resolve(strict=True)))
                 test=subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test',
-                    '--no-pub','--reporter','expanded','acceptance/owned_node_test.dart'],env=env,cwd=APP,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=480)
+                    '--no-pub','--reporter','expanded','acceptance/studio_device_test.dart' if args.studio else 'acceptance/owned_node_test.dart'],env=env,cwd=APP,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=480)
                 output=test.stdout
                 if test.returncode:
+                    if args.studio:print(output[-3000:])
                     print('\n'.join(line[:240] for line in output.splitlines() if 'Expected:' in line or 'Actual:' in line or 'Error:' in line or 'owned_node_test.dart:' in line or 'Timed out' in line))
                     test.check_returncode()
-                assert 'OWNED_TEXT realBridge=true sourceChecked=true hidden=true removed=true revoked=true' in output
-                assert 'PAIRED_ROUTE limit=64 replayDenied=true deleted=true revoked=true' in output
+                if args.studio:
+                    marker,=[l for l in output.splitlines() if 'STUDIO_DEVICE persisted=true inactive=true approved=1 draft=true preview=' in l]
+                    print(marker)
+                else:
+                    assert 'OWNED_TEXT realBridge=true sourceChecked=true hidden=true removed=true revoked=true' in output
+                    assert 'PAIRED_ROUTE limit=64 replayDenied=true deleted=true revoked=true' in output
                 assert 'All tests passed!' in output
                 proof=dict(passed=True,flutter_tester=True,actual_ui_approval=True,actual_bridge=True)
             else:
@@ -68,7 +74,7 @@ def main():
                 node.kill()
                 node.wait()
                 raise
-        expected_tasks = 2 if args.flutter else 1
+        expected_tasks = 2 if args.flutter and not args.studio else 1
         with sqlite3.connect((root/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
             assert db.execute('SELECT count(*),count(answer) FROM tasks').fetchone()==(expected_tasks,0)
         assert json.loads((root/'engine/process.json').read_bytes())['phase']=='stopped'

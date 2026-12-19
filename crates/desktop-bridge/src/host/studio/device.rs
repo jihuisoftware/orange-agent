@@ -1,0 +1,165 @@
+//! A device review holds its selected input in memory. Persist the original
+//! question and task identity atomically before POST. Recovery performs GET only.
+use super::*;
+use crate::{api::owned_node::OwnedReview, host::owned_node};
+
+pub(crate) struct Link {
+    pub id: String,
+    revision: String,
+    question: String,
+    selection: StudioContext,
+}
+
+fn payload(room: &StudioSession, link: &Link) -> Result<String> {
+    if room.head.revision != link.revision || room.head.archived || room.head.unconfirmed {
+        return Err(changed());
+    }
+    if link.question.trim().is_empty() || link.question.contains('\0') || link.question.len() > 3000
+    {
+        return Err(invalid());
+    }
+    let history = selected_history(&room.turns, &link.question, &link.selection)?;
+    if history.is_empty() {
+        return Ok(link.question.clone());
+    }
+    let mut out = String::new();
+    for pair in history.chunks_exact(2) {
+        out.push_str(&format!("用户：{}\n助手：{}\n\n", pair[0], pair[1]));
+    }
+    out.push_str("用户：");
+    out.push_str(&link.question);
+    if out.len() > 3000 {
+        return Err(failure("CHAT_LIMIT"));
+    }
+    Ok(out)
+}
+
+pub(crate) async fn review(
+    handle: String,
+    id: String,
+    revision: String,
+    peer: String,
+    question: String,
+    selection: StudioContext,
+) -> Result<OwnedReview> {
+    let link = Link {
+        id,
+        revision,
+        question,
+        selection,
+    };
+    let (link, text) = local(handle.clone(), move |h, c| {
+        let room = load(h, c, &link.id)?;
+        let text = payload(&room, &link)?;
+        Ok((link, text))
+    })
+    .await?;
+    owned_node::review_bound(handle, peer, text, link.selection.output_limit, Some(link)).await
+}
+
+pub(in crate::host) fn reserve_turn(
+    h: &Host,
+    c: &Connection,
+    link: Link,
+    v: &OwnedReview,
+) -> Result<()> {
+    let room = load(h, c, &link.id)?;
+    if v.question.as_deref() != Some(payload(&room, &link)?.as_str())
+        || v.output_limit != Some(link.selection.output_limit)
+    {
+        return Err(changed());
+    }
+    super::super::resources::before_dispatch(c)?;
+    // A local conversation keeps its original local-model constraint. A first
+    // device turn is tagged separately and never treated as local inference.
+    let model = room.model_id.unwrap_or_else(|| format!("owned:{}", v.peer));
+    reserve(
+        c,
+        &link.id,
+        &link.revision,
+        &v.review_id,
+        &model,
+        &link.question,
+        &link.selection,
+    )?;
+    c.execute(
+        "INSERT INTO studio_device_pending_v1 VALUES(?,?,?,?,?,?)",
+        params![
+            link.id,
+            v.review_id,
+            v.peer,
+            v.digest,
+            serde_json::to_string(&link.selection).map_err(storage)?,
+            runs::now()?
+        ],
+    )
+    .map_err(storage)?;
+    Ok(())
+}
+
+pub(crate) async fn sync(
+    handle: String,
+    id: String,
+    revision: String,
+    cancel: bool,
+) -> Result<StudioDeviceProgress> {
+    let sid = id.clone();
+    let rev = revision.clone();
+    let (peer, task, phase): (String, String, String) = local(handle.clone(), move |h, c| {
+        let room = load(h, c, &sid)?;
+        if room.head.revision != rev || !room.head.unconfirmed || room.head.archived {
+            return Err(changed());
+        }
+        c.query_row(
+            "SELECT d.peer,d.task,t.phase FROM studio_device_pending_v1 d
+            JOIN owned_tasks t ON t.id=d.task AND t.peer=d.peer AND t.approval=d.proof
+            JOIN studio_sessions_v1 s ON s.id=d.session AND s.pending=d.task
+            WHERE d.session=?",
+            [sid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(storage)?
+        .ok_or_else(changed)
+    })
+    .await?;
+    let action = if cancel && phase == "running" {
+        owned_node::Action::Cancel
+    } else {
+        owned_node::Action::Read
+    };
+    let receipt = owned_node::task(handle.clone(), peer.clone(), task.clone(), action).await?;
+    let preview = if !cancel && receipt.phase == "running" {
+        owned_node::prefix(&handle, &peer, &task).await
+    } else {
+        None
+    };
+    local(handle,move|h,c|{
+        let room=load(h,c,&id)?;
+        if room.head.revision!=revision || room.head.archived || room.pending_peer.as_ref()!=Some(&peer){return Err(changed())}
+        let (encoded,start,sha):(String,i64,String)=c.query_row(
+            "SELECT d.selection,d.started,p.model_sha256 FROM studio_device_pending_v1 d
+             JOIN owned_tasks t ON t.id=d.task AND t.peer=d.peer AND t.approval=d.proof
+             JOIN owned_peers p ON p.peer=d.peer AND p.state='ready'
+             WHERE d.session=? AND d.task=? AND d.peer=? AND d.proof=? AND t.phase=?",
+             params![id,task,peer,receipt.approval,receipt.phase],
+             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(storage)?.ok_or_else(changed)?;
+        let session=match receipt.phase.as_str(){
+            "completed"=>{
+                let answer=receipt.result.ok_or_else(changed)?;
+                let mut selection:StudioContext=serde_json::from_str(&encoded).map_err(storage)?;
+                selection.protocol=format!("owned:{peer}:{sha}");
+                let usage=StudioUsage{selection,input_tokens:None,output_tokens:None,
+                    elapsed_ms:runs::now()?.saturating_sub(start).clamp(0,4294967) as u32 * 1000};
+                finish(c,&id,&revision,&task,room.model_id.as_deref().ok_or_else(changed)?,&answer,&usage)?
+            }
+            "cancelled"|"expired"|"failed"|"deleted"=>{
+                ensure(c.execute("UPDATE studio_sessions_v1 SET pending=NULL,revision=? WHERE id=? AND pending=? AND revision=?",
+                    params![key(),id,task,revision]).map_err(storage)?)?;
+                read(c,&id)?
+            }
+            _=>room
+        };
+        Ok(StudioDeviceProgress{session,phase:receipt.phase,preview})
+    }).await
+}
