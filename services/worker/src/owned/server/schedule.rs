@@ -205,7 +205,9 @@ impl Shared {
             .map_or_else(|| q.id.clone(), |d| d.id.clone());
         node.waiting = None;
         node.tickets.invalidate();
+        let (preview, prefixes) = watch::channel(String::new());
         node.active = Some(Active {
+            preview: dispatch.is_none().then_some(prefixes),
             peer: q.peer.clone(),
             id: id.clone(),
             cancel: cancel.clone(),
@@ -218,7 +220,16 @@ impl Shared {
             node.config.clone(),
         );
         tokio::spawn(async move {
-            let mut task = tokio::spawn(leased(slot, permit, cfg, engine, q, rx, cancel.clone()));
+            let mut task = tokio::spawn(leased(
+                slot,
+                permit,
+                cfg,
+                engine,
+                q,
+                rx,
+                cancel.clone(),
+                preview,
+            ));
             let result = if let Some(d) = &dispatch {
                 // Deadline is also checked on commit. Always wait for slot cleanup.
                 let until = Duration::from_secs(

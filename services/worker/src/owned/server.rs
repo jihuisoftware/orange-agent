@@ -66,6 +66,7 @@ impl axum::serve::Listener for Listener {
     }
 }
 struct Active {
+    preview: Option<watch::Receiver<String>>,
     scheduled: bool,
     peer: String,
     id: String,
@@ -165,6 +166,30 @@ async fn inspect(
     let node = shared.lock()?;
     Ok(Json(node.store.read(&node.peer(&h)?, &id, now()?)?))
 }
+// A prefix is never a receipt. It exists only while its original single
+// task is active, and is never written to the device database.
+async fn preview(
+    State(shared): State<Shared>,
+    h: HeaderMap,
+    Route(id): Route<String>,
+) -> Result<impl IntoResponse> {
+    let node = shared.lock()?;
+    let peer = node.peer(&h)?;
+    let active = node
+        .active
+        .as_ref()
+        .filter(|a| {
+            !a.scheduled && a.id == id && a.peer == peer && !*a.cancel.borrow() && !node.closing
+        })
+        .ok_or(Error::Missing)?;
+    let text = active
+        .preview
+        .as_ref()
+        .ok_or(Error::Missing)?
+        .borrow()
+        .clone();
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(text)))
+}
 async fn cancel(
     State(shared): State<Shared>,
     h: HeaderMap,
@@ -245,12 +270,13 @@ async fn leased(
     question: Question,
     rx: watch::Receiver<bool>,
     interrupt: watch::Sender<bool>,
+    preview: watch::Sender<String>,
 ) -> (Option<String>, bool) {
     let mut slot = resources.lock().await;
     let Ok((grant, baseline)) = slot.reserve(&question.id, permit) else {
         return (None, false);
     };
-    let mut work = Box::pin(engine.run(cfg, question, rx, baseline));
+    let mut work = Box::pin(engine.run(cfg, question, rx, baseline, preview));
     let mut heartbeat = tokio::time::interval(Duration::from_secs(4));
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (answer, stopped) = loop {
@@ -279,6 +305,7 @@ async fn infer(
     q: Question,
     rx: watch::Receiver<bool>,
     baseline: Option<u32>,
+    preview: watch::Sender<String>,
 ) -> (Option<String>, bool) {
     if !config.accepts(&q) || config.validate_model().is_err() {
         return (None, false);
@@ -323,11 +350,12 @@ async fn infer(
     let candidate = if let Ok(client) = engine.client() {
         timeout(
             Duration::from_secs(120),
-            client.generate(&request, rx.clone()),
+            client.generate_observed(&request, rx.clone(), Some(preview)),
         )
         .await
         .ok()
         .and_then(|v| v.ok())
+        .map(|(answer, _)| answer)
     } else {
         None
     };
@@ -361,6 +389,7 @@ fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
         .route("/v2/runs/{id}/hold", post(schedule::hold))
         .route("/v2/runs/{id}/cancel", post(schedule::cancel))
         .route("/v1/tasks/{id}", get(inspect).delete(forget))
+        .route("/v1/tasks/{id}/preview", get(preview))
         .route("/v1/tasks/{id}/cancel", post(cancel));
     let ordinary = if pool_enabled {
         ordinary

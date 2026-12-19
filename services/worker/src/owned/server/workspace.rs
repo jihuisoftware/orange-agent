@@ -206,6 +206,7 @@ impl Shared {
         };
         let (cancel, rx) = watch::channel(false);
         node.workspace = Some(Active {
+            preview: None,
             peer: work.peer.clone(),
             id: work.id.clone(),
             scheduled: false,

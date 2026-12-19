@@ -78,8 +78,33 @@ async fn receive<T: serde::de::DeserializeOwned>(
     serde_json::from_slice(&data).map_err(|_| Error::Config)
 }
 
-async fn reply(mut reader: impl AsyncRead + Unpin) -> Result<Outcome> {
-    let result = receive(&mut reader, OUTPUT).await?;
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Frame {
+    Final(Outcome),
+    Prefix(String),
+}
+
+#[cfg(test)]
+async fn reply(reader: impl AsyncRead + Unpin) -> Result<Outcome> {
+    read_frames(reader, watch::channel(String::new()).0).await
+}
+
+async fn read_frames(
+    mut reader: impl AsyncRead + Unpin,
+    preview: watch::Sender<String>,
+) -> Result<Outcome> {
+    let result = loop {
+        match receive(&mut reader, OUTPUT).await? {
+            Frame::Final(outcome) => break outcome,
+            Frame::Prefix(s) => {
+                if s.len() > 32768 || !s.starts_with(preview.borrow().as_str()) {
+                    return Err(Error::Config);
+                }
+                preview.send_replace(s);
+            }
+        }
+    };
     if reader.read(&mut [0u8; 1]).await? != 0 {
         return Err(Error::Config);
     }
@@ -106,6 +131,7 @@ impl Engine {
         question: Question,
         rx: watch::Receiver<bool>,
         baseline: Option<u32>,
+        preview: watch::Sender<String>,
     ) -> (Option<String>, bool) {
         if *rx.borrow() || rx.has_changed().is_err() {
             return (None, true);
@@ -116,13 +142,16 @@ impl Engine {
             question,
             baseline,
         };
-        self.exchange(job, rx).await.unwrap_or((None, false))
+        self.exchange(job, rx, preview)
+            .await
+            .unwrap_or((None, false))
     }
 
     async fn exchange(
         &self,
         job: Invocation,
         mut rx: watch::Receiver<bool>,
+        preview: watch::Sender<String>,
     ) -> Result<(Option<String>, bool)> {
         let (parent, child) = LocalSocket::pair()?;
         parent.set_nonblocking(true)?;
@@ -141,7 +170,7 @@ impl Engine {
         let (read, mut write) = stream.into_split();
         let communication = async {
             send(&mut write, &job, INPUT).await?;
-            let mut receipt = std::pin::pin!(reply(read));
+            let mut receipt = std::pin::pin!(read_frames(read, preview));
             tokio::select! {
                 biased;
                 _ = rx.changed() => {
@@ -230,22 +259,37 @@ pub async fn inference_guard() -> Result<()> {
     }
     let id = job.question.id.clone();
     let (cancel, rx) = watch::channel(false);
+    let (preview, mut prefixes) = watch::channel(String::new());
     let mut work = std::pin::pin!(infer(
         job.config,
         job.engine,
         job.question,
         rx,
-        job.baseline
+        job.baseline,
+        preview
     ));
-    let (answer, stopped) = tokio::select! {
-        biased;
-        // EOF, read errors and extra input are all termination signals.
-        _ = stream.read_u8() => {
-            cancel.send_replace(true);
-            let (_,stopped) = work.await;
-            (None, stopped)
+    let mut forwarding = true;
+    let (answer, stopped) = loop {
+        tokio::select! {
+            biased;
+            // EOF, read errors and extra input are all termination signals.
+            _ = stream.read_u8() => {
+                cancel.send_replace(true);
+                let (_,stopped) = work.await;
+                break (None, stopped)
+            }
+            outcome = &mut work => break outcome,
+            update = prefixes.changed(), if forwarding => {
+                if update.is_err() {forwarding=false;continue;}
+                let text=prefixes.borrow_and_update().clone();
+                if !text.is_empty() && text.len()<=32768 &&
+                    !matches!(timeout(Duration::from_secs(2),send(&mut stream,&text,OUTPUT)).await, Ok(Ok(()))) {
+                    cancel.send_replace(true);
+                    let _=work.await;
+                    return Err(Error::Busy)
+                }
+            }
         }
-        outcome = &mut work => outcome,
     };
     send(
         &mut stream,
