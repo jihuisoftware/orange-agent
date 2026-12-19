@@ -228,6 +228,85 @@ void main() {
       );
       debugPrint('CAP_REACHED phase=failed draft=true partialCommitted=false');
     }
+    final continuity = Platform.environment['ORANGE_TEST_CONTINUITY'] == '1';
+    if (continuity) {
+      expect(Platform.environment['ORANGE_TEST_TRUNCATION'], '1');
+      Future<void> gate(String action) async {
+        await t.runAsync(() async {
+          final request = File('$folder/$action')..createSync(exclusive: true);
+          final ack = File('${request.path}.ready');
+          final end = DateTime.now().add(const Duration(seconds: 18));
+          while (!ack.existsSync()) {
+            if (DateTime.now().isAfter(end)) fail('route change not confirmed');
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          }
+        });
+      }
+
+      const question = 'Name four fruits in a short English sentence.';
+      state.currentState!.choices.outputLimit = 256;
+      await t.enterText(key('studio-input'), question);
+      await click('studio-send');
+      await wait('accepted', () => c.room?.pendingPeer == peer || !c.busy);
+      expect(c.room?.pendingPeer, peer, reason: c.notice);
+      expect(c.room?.head.id, saved.head.id);
+      final pending = (await native(
+        () => node.listOwnedTasks(handle: handle, peer: peer),
+      )).singleWhere((v) => v.phase == 'running');
+      await gate('cut');
+      await wait('response unconfirmed', () => !c.busy);
+      expect(c.notice, contains('未自动重发'));
+      expect(c.preview, isEmpty);
+      expect(c.room?.head.unconfirmed, isTrue);
+      expect(c.room?.pendingPeer, peer);
+      expect(c.room?.draft, question);
+      expect(c.room?.turns.length, 1);
+      final disconnected = await native(
+        () => openStudioSession(handle: handle, id: saved.head.id),
+      );
+      expect(disconnected.head.unconfirmed, isTrue);
+      expect(disconnected.pendingPeer, peer);
+      expect(disconnected.turns.length, 1);
+      expect(disconnected.draft, question);
+      expect(key('studio-send'), findsNothing);
+      final before = (await native(
+        () => node.listOwnedTasks(handle: handle, peer: peer),
+      )).singleWhere((v) => v.id == pending.id);
+      expect(before.approval, pending.approval);
+      expect(before.result, isNull);
+      await gate('restore');
+      final button = find.text('查询原设备回答');
+      await t.ensureVisible(button);
+      await t.tap(button);
+      await t.pump();
+      await wait('recover original', () => !c.busy);
+      expect(c.notice, isNull);
+      final recovered = await native(
+        () => openStudioSession(handle: handle, id: saved.head.id),
+      );
+      expect(recovered.head.unconfirmed, isFalse);
+      expect(recovered.pendingPeer, isNull);
+      expect(recovered.turns.length, 2);
+      expect(recovered.turns.first.answer, saved.turns.single.answer);
+      expect(recovered.turns.last.question, question);
+      expect(recovered.turns.last.answer, isNotEmpty);
+      expect(
+        recovered.turns.last.usage?.selection.protocol,
+        'owned:$peer:$digest',
+      );
+      expect(recovered.turns.last.usage?.selection.ordinals, [1]);
+      final complete = (await native(
+        () => node.listOwnedTasks(handle: handle, peer: peer),
+      )).singleWhere((v) => v.id == pending.id);
+      expect(complete.approval, pending.approval);
+      expect(complete.phase, 'completed');
+      await native(
+        () => node.forgetOwnedTask(handle: handle, peer: peer, id: pending.id),
+      );
+      debugPrint(
+        'STUDIO_RECOVER sameSession=true originalId=true sameApproval=true selectedHistory=1 partialSaved=false successfulTurns=2',
+      );
+    }
     await native(
       () =>
           node.forgetOwnedTask(handle: handle, peer: peer, id: tasks.single.id),
@@ -242,7 +321,9 @@ void main() {
     debugPrint(
       'EDITOR_CHECKPOINT restored=true sameDevice=true freshLocal=true revokedBlocked=true noReplay=true',
     );
-    final submitted = Platform.environment['ORANGE_TEST_TRUNCATION'] == '1'
+    final submitted = continuity
+        ? 3
+        : Platform.environment['ORANGE_TEST_TRUNCATION'] == '1'
         ? 2
         : 1;
     debugPrint(
