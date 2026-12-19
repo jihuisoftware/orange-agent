@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'linux_node_panel.dart';
 
 import 'package:flutter/material.dart';
 
@@ -472,11 +475,17 @@ class _LocalAgentShellState extends State<LocalAgentShell>
           PersonalSection.devices,
           child: KeyedSubtree(
             key: deviceEntry,
-            child: OwnedNodePanel(
-              toWorkspaceDraft: stageReference,
-              workspaces: workspaces,
-              key: ValueKey(widget.host.handle),
-              handle: widget.host.handle,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (Platform.isLinux) const LinuxNodePanel(),
+                OwnedNodePanel(
+                  toWorkspaceDraft: stageReference,
+                  workspaces: workspaces,
+                  key: ValueKey(widget.host.handle),
+                  handle: widget.host.handle,
+                ),
+              ],
             ),
           ),
         ),

@@ -242,7 +242,9 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
                 final info = snapshot.requireData;
                 return PersonalNavigation(
                   key: ValueKey(info.handle),
-                  showModels: widget.modelServiceDirectory == null,
+                  showModels:
+                      !Platform.isLinux && widget.modelServiceDirectory == null,
+                  startOnDevices: Platform.isLinux,
                   guideEnabled: true,
                   workbench: true,
                   startInStudio: true,
@@ -282,7 +284,9 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
                             host: info,
                             studioHeight: viewport.maxHeight - 6,
                             guidePreference: widget.guidePreference,
-                            manageService: widget.modelServiceDirectory == null,
+                            manageService:
+                                !Platform.isLinux &&
+                                widget.modelServiceDirectory == null,
                             serviceDirectory:
                                 widget.modelServiceDirectory ??
                                 () async =>

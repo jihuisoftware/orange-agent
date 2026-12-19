@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <libayatana-appindicator/app-indicator.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -9,6 +10,7 @@
 
 struct _MyApplication {
   GtkApplication parent_instance;
+  AppIndicator* indicator;
   char** dart_entrypoint_arguments;
 };
 
@@ -19,9 +21,51 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+static void show_agent(GtkMenuItem*, gpointer data) {
+  g_application_activate(G_APPLICATION(data));
+}
+
+static void pair_once(GtkMenuItem*, gpointer) {
+  g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
+  if (!exe) return;
+  g_autofree gchar* dir = g_path_get_dirname(exe);
+  g_autofree gchar* helper = g_build_filename(dir, "libexec", "nearby-pair.py", nullptr);
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(GSubprocess) child = g_subprocess_new(
+      G_SUBPROCESS_FLAGS_NONE, &error, "/usr/bin/python3", "-I", helper, nullptr);
+  if (!child) g_warning("Could not open the pairing window");
+}
+
+static void quit_agent(GtkMenuItem*, gpointer data) {
+  g_application_quit(G_APPLICATION(data));
+}
+
+static void add_item(GtkWidget* menu, const char* text, GCallback action, gpointer app) {
+  GtkWidget* item = gtk_menu_item_new_with_label(text);
+  g_signal_connect(item, "activate", action, app);
+  gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
+}
+
+static void setup_indicator(MyApplication* self) {
+  self->indicator = app_indicator_new("orange-agent", "network-workgroup",
+                                      APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
+  GtkWidget* menu = gtk_menu_new();
+  add_item(menu, "打开 Orange Agent", G_CALLBACK(show_agent), self);
+  add_item(menu, "允许配对 5 分钟", G_CALLBACK(pair_once), self);
+  add_item(menu, "退出桌面，保留节点", G_CALLBACK(quit_agent), self);
+  gtk_widget_show_all(menu);
+  app_indicator_set_menu(self->indicator, GTK_MENU(menu));
+  app_indicator_set_status(self->indicator, APP_INDICATOR_STATUS_ACTIVE);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  GtkWindow* existing = gtk_application_get_active_window(GTK_APPLICATION(application));
+  if (existing) {
+    gtk_window_present(existing);
+    return;
+  }
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
 
@@ -45,11 +89,11 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "orange_desktop");
+    gtk_header_bar_set_title(header_bar, "Orange Agent");
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
-    gtk_window_set_title(window, "orange_desktop");
+    gtk_window_set_title(window, "Orange Agent");
   }
 
   gtk_window_set_default_size(window, 1280, 720);
@@ -106,6 +150,7 @@ static void my_application_startup(GApplication* application) {
   // Perform any actions required at application startup.
 
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+  setup_indicator(MY_APPLICATION(application));
 }
 
 // Implements GApplication::shutdown.
@@ -120,6 +165,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->indicator);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
@@ -144,5 +190,5 @@ MyApplication* my_application_new() {
 
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     G_APPLICATION_DEFAULT_FLAGS, nullptr));
 }

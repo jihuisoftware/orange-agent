@@ -55,12 +55,14 @@ class PersonalNavigation extends StatefulWidget {
     this.guideEnabled = false,
     this.workbench = false,
     this.startInStudio = false,
+    this.startOnDevices = false,
     required this.child,
   });
   final bool showModels;
   final bool guideEnabled;
   final bool workbench;
   final bool startInStudio;
+  final bool startOnDevices;
   static PersonalSection? current(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_SectionNodes>()?.active;
   static GlobalKey<FirstRunGuideState>? guideOf(BuildContext context) =>
@@ -76,7 +78,9 @@ class PersonalNavigation extends StatefulWidget {
 }
 
 class _PersonalNavigationState extends State<PersonalNavigation> {
-  late PersonalSection active = widget.startInStudio
+  late PersonalSection active = widget.startOnDevices
+      ? PersonalSection.devices
+      : widget.startInStudio
       ? PersonalSection.studio
       : PersonalSection.task;
   final guide = GlobalKey<FirstRunGuideState>();

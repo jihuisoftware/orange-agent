@@ -7,7 +7,7 @@
     "config/runtime.lock.json": "3b8a8380052ed0dad1a1c77eca558a45437c5306e51d6182068d177dde86c68c",
     "config/bridge-tools.lock.json": "fd933a13e98d435fea59a8e49cb59bb9ccf3b21c7b3f7300a12d066d824e29e5",
     "crates/desktop-bridge/Cargo.toml": "3c76db273dc123861901e89d4f3da1ba838f3f0c769a8294dc2d8cc3c77b5bb7",
-    "crates/desktop-bridge/rust-toolchain.toml": "3855acb0e4bf2e1d78cd8c4a5223d3f628e0a6f193de415a7a5ef94daae953c1",
+    "crates/desktop-bridge/rust-toolchain.toml": "da14ef633977768244c8092c4907126ba7bfa25e790f114294b982fb8c8703aa",
     "crates/desktop-bridge/src/lib.rs": "8a5b5974984b34364f44ef94da46d1ccd87fe900056715286c706281e4710b9c",
     "crates/desktop-bridge/src/host.rs": "f4d347fcdb9086311db5a28afbf7d2e0a9cca09d736eb146df6276ce09d7d69b",
     "crates/desktop-bridge/src/actor.rs": "c0c2b6a89e02f0df37ec2eb7dbfd6d2cb4f14bbd7cdeac1bf5c3da2d88e40def",
