@@ -9,7 +9,23 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+Future<StudioSession> checkpointStudioEditor({
+  required String handle,
+  required String projectId,
+  String? id,
+  String? revision,
+  required String draft,
+  required StudioPreferences preferences,
+}) => RustLib.instance.api.crateApiStudioCheckpointStudioEditor(
+  handle: handle,
+  projectId: projectId,
+  id: id,
+  revision: revision,
+  draft: draft,
+  preferences: preferences,
+);
 
 Future<List<OwnedDevice>> studioDeviceModels({
   required String handle,
@@ -382,6 +398,42 @@ class StudioDeviceProgress {
           preview == other.preview;
 }
 
+/// Saved editor defaults. Contains no credential, consent, or selected text.
+class StudioPreferences {
+  final OwnedDevice? device;
+  final String localProfile;
+  final String protocol;
+  final int outputLimit;
+  final bool recentDevice;
+
+  const StudioPreferences({
+    this.device,
+    required this.localProfile,
+    required this.protocol,
+    required this.outputLimit,
+    required this.recentDevice,
+  });
+
+  @override
+  int get hashCode =>
+      device.hashCode ^
+      localProfile.hashCode ^
+      protocol.hashCode ^
+      outputLimit.hashCode ^
+      recentDevice.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioPreferences &&
+          runtimeType == other.runtimeType &&
+          device == other.device &&
+          localProfile == other.localProfile &&
+          protocol == other.protocol &&
+          outputLimit == other.outputLimit &&
+          recentDevice == other.recentDevice;
+}
+
 class StudioProject {
   final String id;
   final String revision;
@@ -463,6 +515,7 @@ class StudioSession {
   final List<StudioTurn> turns;
   final String? modelId;
   final String? pendingPeer;
+  final StudioPreferences? preferences;
 
   const StudioSession({
     required this.head,
@@ -470,6 +523,7 @@ class StudioSession {
     required this.turns,
     this.modelId,
     this.pendingPeer,
+    this.preferences,
   });
 
   @override
@@ -478,7 +532,8 @@ class StudioSession {
       draft.hashCode ^
       turns.hashCode ^
       modelId.hashCode ^
-      pendingPeer.hashCode;
+      pendingPeer.hashCode ^
+      preferences.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -489,7 +544,8 @@ class StudioSession {
           draft == other.draft &&
           turns == other.turns &&
           modelId == other.modelId &&
-          pendingPeer == other.pendingPeer;
+          pendingPeer == other.pendingPeer &&
+          preferences == other.preferences;
 }
 
 class StudioTurn {

@@ -1,6 +1,7 @@
 //! The saved session journal is separate from temporary chat, workspace grants
 //! and the remote task ledger. Opening it never starts or retries inference.
 pub(crate) mod device;
+pub(crate) mod editor;
 pub(crate) mod references;
 pub(crate) mod snapshots;
 use super::{BridgeError, Host, chat, failure, personal_jobs, runs, selected_workspace_grant};
@@ -44,6 +45,11 @@ fn db(root: &Path) -> Result<Connection> {
       archived INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL,draft TEXT NOT NULL DEFAULT '',
       pending TEXT,model TEXT);
     CREATE INDEX IF NOT EXISTS studio_directory_v1 ON studio_sessions_v1(project,archived,pinned,updated);
+    CREATE TABLE IF NOT EXISTS studio_editor_v1(
+      session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
+      peer TEXT,device TEXT,model_sha TEXT,local_profile TEXT NOT NULL,protocol TEXT NOT NULL,
+      output_limit INTEGER NOT NULL, recent_device INTEGER NOT NULL CHECK(recent_device IN (0,1)),
+      CHECK((peer IS NULL)=(model_sha IS NULL) AND (peer IS NULL)=(device IS NULL)));
     CREATE TABLE IF NOT EXISTS studio_turns_v1(
       session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
       ordinal INTEGER NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,
@@ -267,6 +273,7 @@ fn read(c: &Connection, id: &str) -> Result<StudioSession> {
         .optional()
         .map_err(storage)?;
     Ok(StudioSession {
+        preferences: editor::read_defaults(c, id)?,
         pending_peer,
         head: meta,
         draft,

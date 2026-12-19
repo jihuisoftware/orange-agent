@@ -655,7 +655,8 @@
         "SessionHead",
         "StudioAttachment",
         "StudioReferencePlan",
-        "StudioDeviceProgress"
+        "StudioDeviceProgress",
+        "StudioPreferences"
       ],
       "functions": [
         "studioProjects",
@@ -668,6 +669,7 @@
         "forkStudioSession",
         "sendStudioTurn",
         "studioPreview",
+        "checkpointStudioEditor",
         "studioDeviceModels",
         "reviewStudioDevice",
         "submitStudioDevice",

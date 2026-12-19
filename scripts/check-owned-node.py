@@ -56,6 +56,9 @@ def main():
                     test.check_returncode()
                 if args.studio:
                     marker,=[l for l in output.splitlines() if 'STUDIO_DEVICE persisted=true inactive=true approved=1 draft=true preview=' in l]
+                    editor='EDITOR_CHECKPOINT restored=true sameDevice=true freshLocal=true revokedBlocked=true noReplay=true'
+                    assert editor in output
+                    print(editor)
                     print(marker)
                 else:
                     assert 'OWNED_TEXT realBridge=true sourceChecked=true hidden=true removed=true revoked=true' in output

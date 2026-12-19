@@ -156,6 +156,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OrderDraft dco_decode_box_autoadd_order_draft(dynamic raw);
 
   @protected
+  OwnedDevice dco_decode_box_autoadd_owned_device(dynamic raw);
+
+  @protected
   OwnedRunWait dco_decode_box_autoadd_owned_run_wait(dynamic raw);
 
   @protected
@@ -220,6 +223,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioContext dco_decode_box_autoadd_studio_context(dynamic raw);
+
+  @protected
+  StudioPreferences dco_decode_box_autoadd_studio_preferences(dynamic raw);
 
   @protected
   StudioReferencePlan dco_decode_box_autoadd_studio_reference_plan(dynamic raw);
@@ -833,6 +839,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MemoryOutcome? dco_decode_opt_box_autoadd_memory_outcome(dynamic raw);
 
   @protected
+  OwnedDevice? dco_decode_opt_box_autoadd_owned_device(dynamic raw);
+
+  @protected
   OwnedRunWait? dco_decode_opt_box_autoadd_owned_run_wait(dynamic raw);
 
   @protected
@@ -878,6 +887,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RunPermissionSelection? dco_decode_opt_box_autoadd_run_permission_selection(
     dynamic raw,
   );
+
+  @protected
+  StudioPreferences? dco_decode_opt_box_autoadd_studio_preferences(dynamic raw);
 
   @protected
   StudioUsage? dco_decode_opt_box_autoadd_studio_usage(dynamic raw);
@@ -1127,6 +1139,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioDeviceProgress dco_decode_studio_device_progress(dynamic raw);
+
+  @protected
+  StudioPreferences dco_decode_studio_preferences(dynamic raw);
 
   @protected
   StudioProject dco_decode_studio_project(dynamic raw);
@@ -1415,6 +1430,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OrderDraft sse_decode_box_autoadd_order_draft(SseDeserializer deserializer);
 
   @protected
+  OwnedDevice sse_decode_box_autoadd_owned_device(SseDeserializer deserializer);
+
+  @protected
   OwnedRunWait sse_decode_box_autoadd_owned_run_wait(
     SseDeserializer deserializer,
   );
@@ -1511,6 +1529,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioContext sse_decode_box_autoadd_studio_context(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioPreferences sse_decode_box_autoadd_studio_preferences(
     SseDeserializer deserializer,
   );
 
@@ -2288,6 +2311,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OwnedDevice? sse_decode_opt_box_autoadd_owned_device(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OwnedRunWait? sse_decode_opt_box_autoadd_owned_run_wait(
     SseDeserializer deserializer,
   );
@@ -2339,6 +2367,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RunPermissionSelection? sse_decode_opt_box_autoadd_run_permission_selection(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioPreferences? sse_decode_opt_box_autoadd_studio_preferences(
     SseDeserializer deserializer,
   );
 
@@ -2652,6 +2685,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioDeviceProgress sse_decode_studio_device_progress(
     SseDeserializer deserializer,
   );
+
+  @protected
+  StudioPreferences sse_decode_studio_preferences(SseDeserializer deserializer);
 
   @protected
   StudioProject sse_decode_studio_project(SseDeserializer deserializer);
@@ -3011,6 +3047,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_owned_device(
+    OwnedDevice self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_owned_run_wait(
     OwnedRunWait self,
     SseSerializer serializer,
@@ -3127,6 +3169,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_studio_context(
     StudioContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_preferences(
+    StudioPreferences self,
     SseSerializer serializer,
   );
 
@@ -4166,6 +4214,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_owned_device(
+    OwnedDevice? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_owned_run_wait(
     OwnedRunWait? self,
     SseSerializer serializer,
@@ -4228,6 +4282,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_run_permission_selection(
     RunPermissionSelection? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_studio_preferences(
+    StudioPreferences? self,
     SseSerializer serializer,
   );
 
@@ -4621,6 +4681,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_studio_device_progress(
     StudioDeviceProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_studio_preferences(
+    StudioPreferences self,
     SseSerializer serializer,
   );
 

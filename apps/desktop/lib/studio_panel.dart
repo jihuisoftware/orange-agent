@@ -76,14 +76,97 @@ class StudioPanelState extends State<StudioPanel> {
       !(sourceModel?.startsWith("owned:") ?? false) &&
       sourceModel != null &&
       sourceModel != connection!.modelId;
-  bool get canSend => remote != null || (connection != null && !differentModel);
+  bool get canSend =>
+      !_unavailable &&
+      !_wrongProfile &&
+      (remote != null || (connection != null && !differentModel));
   String get modelLabel => widget.coder ? '代码 0.5B' : '通用 0.5B';
 
   OwnedDevice? remote;
+  Timer? _saveTimer;
+  int _observedWrites = 0;
+  bool _dispatching = false;
+  String _preferredLocal = 'current';
+  String get _localProfile =>
+      widget.localModel == null || widget.localModel?.view == null
+      ? 'current'
+      : widget.coder
+      ? 'coder'
+      : 'general';
+  bool get _wrongProfile =>
+      remote == null &&
+      _preferredLocal != 'current' &&
+      _localProfile != 'current' &&
+      _localProfile != _preferredLocal;
+  bool get _unavailable => remote != null && remote!.state != 'ready';
+  StudioPreferences get _preferences => StudioPreferences(
+    device: remote,
+    localProfile: remote == null
+        ? (_preferredLocal == 'current' ? _localProfile : _preferredLocal)
+        : 'current',
+    protocol: choices.protocol,
+    outputLimit: choices.outputLimit,
+    recentDevice: remote != null && choices.recentDevice,
+  );
+
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    if (c.hidden || c.sending || _dispatching) return;
+    _saveTimer = Timer(const Duration(milliseconds: 650), () {
+      if (!mounted || c.hidden || c.sending || _dispatching) return;
+      if (c.busy ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          draft.value.composing.isValid && !draft.value.composing.isCollapsed) {
+        _scheduleSave();
+        return;
+      }
+      unawaited(_saveEditor());
+    });
+  }
+
+  Future<bool> _saveEditor() async {
+    _saveTimer?.cancel();
+    if (c.busy ||
+        c.hidden ||
+        c.project?.locked != false ||
+        c.room?.head.unconfirmed == true ||
+        c.room?.head.archived == true) {
+      return false;
+    }
+    if (!dirty && (c.room == null || c.room?.preferences == _preferences)) {
+      return true;
+    }
+    if (_wrongProfile || differentModel && c.room?.modelId == null) {
+      return false;
+    }
+    return c.checkpoint(draft.text, _preferences);
+  }
+
+  void _restoreDefaults(StudioPreferences? saved) {
+    remote = saved?.device;
+    _preferredLocal = saved?.localProfile ?? 'current';
+    choices = TurnChoices();
+    choosing = false;
+    if (saved != null) {
+      choices.outputLimit = saved.outputLimit;
+      choices.protocol = saved.protocol;
+    }
+    final d = remote;
+    if (d != null) {
+      choices.recentSource = 'owned:${d.peer}:${d.modelSha256}';
+      choices.useRecentDevice(saved?.recentDevice == true);
+    }
+  }
+
+  void _updateChoices() {
+    setState(() {});
+    _scheduleSave();
+  }
 
   String get deviceName {
     final d = remote;
     if (d == null) return '';
+    if (_unavailable) return '原设备不可用';
     return '${d.backend == 'nvidia-llama.cpp' ? 'GPU' : 'CPU'} · ${ownedModelLabel(d.modelSha256)}';
   }
 
@@ -97,7 +180,9 @@ class StudioPanelState extends State<StudioPanel> {
     }
     setState(() {
       remote = device;
+      _preferredLocal = device == null ? _localProfile : 'current';
       resetChoices();
+      _scheduleSave();
       showList = false;
       activity = false;
     });
@@ -252,7 +337,10 @@ class StudioPanelState extends State<StudioPanel> {
   void resetChoices() {
     choosing = false;
     choices = TurnChoices();
-    if (remote != null) choices.manual = {};
+    if (remote case final d?) {
+      choices.recentSource = 'owned:${d.peer}:${d.modelSha256}';
+      choices.useRecentDevice(false);
+    }
   }
 
   List<StudioTurn> get turns => c.room?.turns ?? const <StudioTurn>[];
@@ -303,7 +391,10 @@ class StudioPanelState extends State<StudioPanel> {
     if (widget.modelReady != oldWidget.modelReady ||
         widget.modelInstance != oldWidget.modelInstance ||
         widget.coder != oldWidget.coder) {
-      if (remote == null) resetChoices();
+      if (remote == null) {
+        choices.manual = null;
+        choosing = false;
+      }
       unawaited(inspectModel());
     }
     final id = c.project?.workspaceId;
@@ -334,11 +425,19 @@ class StudioPanelState extends State<StudioPanel> {
         }
       });
     }
-    if (!c.busy &&
+    if (!c.busy && _observedWrites != c.editorWrites && room != null) {
+      // A user may still be typing while the checkpoint is in flight.
+      // Only update the saved baseline. Never replace the live editor here.
+      _observedWrites = c.editorWrites;
+      displayed = room.head.id;
+      count = room.turns.length;
+      if (dirty) _scheduleSave();
+    } else if (!c.busy &&
         (displayed != room?.head.id ||
             count != (room?.turns.length ?? 0) ||
             room?.head.unconfirmed == true)) {
-      resetChoices();
+      _saveTimer?.cancel();
+      _restoreDefaults(room?.preferences);
       displayed = room?.head.id;
       count = room?.turns.length ?? 0;
       editingModel = null;
@@ -353,10 +452,12 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   void hide() {
+    _saveTimer?.cancel();
     debounce?.cancel();
     c.suspend();
+    _observedWrites = c.editorWrites;
     editingModel = null;
-    resetChoices();
+    _restoreDefaults(null);
     activity = false;
     displayed = null;
     count = 0;
@@ -370,6 +471,7 @@ class StudioPanelState extends State<StudioPanel> {
     HardwareKeyboard.instance.removeHandler(shortcuts);
 
     debounce?.cancel();
+    _saveTimer?.cancel();
     c.removeListener(sync);
     c.dispose();
     search.dispose();
@@ -402,11 +504,19 @@ class StudioPanelState extends State<StudioPanel> {
     return yes == true && mounted && c.live(generation);
   }
 
-  Future<bool> leave() async =>
-      !dirty || await confirm('舍弃未保存的草稿？', '切换后将丢失当前编辑内容。你可以先保存草稿再继续。', '舍弃草稿');
+  Future<bool> leave() async {
+    if (c.room?.head.unconfirmed == true || c.room?.head.archived == true) {
+      return true;
+    }
+    if (await _saveEditor() && !dirty) return true;
+    if (!mounted || c.hidden || c.busy) return false;
+    return !dirty || await confirm('舍弃未保存的草稿？', '保存未完成，切换后会丢失当前编辑内容。', '舍弃草稿');
+  }
+
   void cleanEditor() {
+    _saveTimer?.cancel();
     editingModel = null;
-    resetChoices();
+    _restoreDefaults(null);
     draft.clear();
     displayed = null;
     count = 0;
@@ -449,33 +559,48 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     final before = draft.text;
-    final previous = c.room?.head.id;
-    if (send && !choices.plan(turns, before).valid) {
+    if (!send) {
+      await _saveEditor();
+      return;
+    }
+    if (_dispatching) return;
+    if (!choices.plan(turns, before).valid) {
       setState(() => choosing = true);
       return;
     }
-    if (send) setState(() => choosing = false);
     final target = remote;
-    if (send && target != null) {
-      await c.sendToDevice(target, before, choices);
-    } else {
-      await c.compose(
-        before,
-        send: send,
-        choices: choices,
-        expectedModel: connection?.modelId,
-      );
+    final localId = connection?.modelId;
+    final options = choices;
+    setState(() {
+      choosing = false;
+      _dispatching = true;
+    });
+    try {
+      if (!await _saveEditor() ||
+          !mounted ||
+          c.hidden ||
+          c.busy ||
+          draft.text != before ||
+          remote != target ||
+          !identical(choices, options) ||
+          !canSend) {
+        return;
+      }
+      if (target != null) {
+        await c.sendToDevice(target, before, options);
+      } else {
+        if (connection?.modelId != localId) return;
+        await c.compose(
+          before,
+          send: true,
+          choices: options,
+          expectedModel: localId,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _dispatching = false);
     }
     if (!mounted || c.hidden) return;
-    if (c.notice != null &&
-        previous == null &&
-        (c.room == null ||
-            (c.room!.turns.isEmpty &&
-                !c.room!.head.unconfirmed &&
-                c.room!.draft.isEmpty)) &&
-        c.project?.locked == false) {
-      draft.text = before;
-    }
     if (c.query.isEmpty) clearSearch();
     if (!c.hidden && c.room?.head.unconfirmed != true) editor.requestFocus();
   }
@@ -1169,12 +1294,13 @@ class StudioPanelState extends State<StudioPanel> {
           ),
         ),
         const Divider(height: 1),
-        if (c.busy) const LinearProgressIndicator(minHeight: 2),
+        if (c.busy && !c.savingEditor)
+          const LinearProgressIndicator(minHeight: 2),
         Expanded(
           child: locked
               ? const Center(child: Text('项目已锁定'))
               : choosing &&
-                    !c.busy &&
+                    (!c.busy || c.savingEditor) &&
                     h?.archived != true &&
                     h?.unconfirmed != true
               ? Material(
@@ -1184,7 +1310,7 @@ class StudioPanelState extends State<StudioPanel> {
                     draft: draft.text,
                     options: choices,
                     remote: remote != null,
-                    onUpdate: () => setState(() {}),
+                    onUpdate: _updateChoices,
                     onClose: () => setState(() => choosing = false),
                   ),
                 )
@@ -1364,7 +1490,15 @@ class StudioPanelState extends State<StudioPanel> {
             child: const Text('移出归档后继续'),
           )
         else if (!locked) ...[
-          if (remote != null && !c.sending)
+          if ((_unavailable || _wrongProfile) && !c.sending)
+            TextButton.icon(
+              icon: const Icon(Icons.link_off),
+              onPressed: c.busy ? null : chooseModel,
+              label: Text(
+                _unavailable ? '原设备已断开，请重新选择模型' : '此会话使用其他本机模型，请切回原模型',
+              ),
+            )
+          else if (remote != null && !c.sending)
             Text(
               '发送到 $deviceName · ${remote!.endpoint} · ${choices.plan(turns, draft.text).selection.ordinals.isEmpty ? "仅本条" : "含已选历史"}',
               maxLines: 1,
@@ -1530,7 +1664,7 @@ class StudioPanelState extends State<StudioPanel> {
               key: const ValueKey('studio-input'),
               controller: draft,
               focusNode: editor,
-              readOnly: c.busy,
+              readOnly: _dispatching || (c.busy && !c.savingEditor),
               minLines: 1,
               maxLines: 4,
               decoration: const InputDecoration(
@@ -1539,6 +1673,7 @@ class StudioPanelState extends State<StudioPanel> {
                 hintText: '输入问题，⌘/Ctrl + Enter 发送',
               ),
               onChanged: (text) => setState(() {
+                _scheduleSave();
                 if (text.isEmpty) {
                   editingModel = null;
                 } else {
@@ -1626,8 +1761,12 @@ class StudioPanelState extends State<StudioPanel> {
                   child: Text(
                     c.sending
                         ? (c.deviceTurn ? '设备正在回答…' : '本机正在回答…')
+                        : c.savingEditor
+                        ? '正在保存到本机…'
                         : dirty
                         ? '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 未保存'
+                        : draft.text.isNotEmpty
+                        ? '草稿已保存在本机'
                         : turns.isNotEmpty
                         ? '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 本机会话'
                         : '会话保存在本机',

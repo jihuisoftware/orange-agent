@@ -12,6 +12,15 @@ class TurnChoices {
   String protocol = 'chat_completions';
   int outputLimit = 256;
   Set<int>? manual;
+  // A durable remote history choice may include only contiguous turns made
+  // by the same peer and weight. One-off manual picks are never persisted.
+  String? recentSource;
+  bool recentDevice = false;
+  void useRecentDevice(bool enabled) {
+    recentDevice = enabled;
+    manual = enabled ? null : <int>{};
+  }
+
   static int cost(StudioTurn t) =>
       utf8.encode(t.question).length + utf8.encode(t.answer).length + 64;
   ({StudioContext selection, int bytes, bool valid}) plan(
@@ -28,6 +37,11 @@ class TurnChoices {
       }
     } else {
       for (int i = turns.length; i > 0 && indices.length < 8; i--) {
+        if (recentSource != null &&
+            (!recentDevice ||
+                turns[i - 1].usage?.selection.protocol != recentSource)) {
+          break;
+        }
         final delta = cost(turns[i - 1]);
         if (used + delta > 3000) break;
         indices.insert(0, i);
@@ -80,9 +94,21 @@ class ContextPicker extends StatelessWidget {
         ),
         Text(
           remote
-              ? '默认只发送本轮问题。只有主动选中的历史才随本轮问题一起发送。'
-              : '仅发送到当前会话的本机模型。设置只用于这一轮，不随草稿保存。单独选中的回答可能包含更早的信息。',
+              ? '默认只发本条。开启连续对话后，这条会话会引用同一设备、同一模型最近的连续问答。手选历史只对本轮有效。'
+              : '协议和输出上限随会话保存。手选历史只对本轮有效。单独选中的回答可能包含更早的信息。',
         ),
+        if (remote)
+          SwitchListTile(
+            key: const ValueKey('studio-same-device-context'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('在这条会话中连续对话'),
+            subtitle: const Text('仅自动引用这台设备上此模型最近的问答'),
+            value: options.recentDevice,
+            onChanged: (enabled) {
+              options.useRecentDevice(enabled);
+              onUpdate();
+            },
+          ),
         RouteControls(
           protocol: remote ? null : options.protocol,
           limit: options.outputLimit,
@@ -110,19 +136,20 @@ class ContextPicker extends StatelessWidget {
           Wrap(
             spacing: 8,
             children: [
-              ChoiceChip(
-                label: const Text('自动选最近几轮'),
-                selected: options.manual == null,
-                onSelected: (_) {
-                  options.manual = null;
-                  onUpdate();
-                },
-              ),
+              if (!remote)
+                ChoiceChip(
+                  label: const Text('自动选最近几轮'),
+                  selected: options.manual == null,
+                  onSelected: (_) {
+                    options.manual = null;
+                    onUpdate();
+                  },
+                ),
               ChoiceChip(
                 label: const Text('不引用历史'),
                 selected: options.manual?.isEmpty == true,
                 onSelected: (_) {
-                  options.manual = {};
+                  options.useRecentDevice(false);
                   onUpdate();
                 },
               ),
@@ -137,6 +164,7 @@ class ContextPicker extends StatelessWidget {
                   ? null
                   : (v) {
                       final picked = options.manual ??= picks.toSet();
+                      options.recentDevice = false;
                       if (v == true) {
                         picked.add(n);
                       } else {

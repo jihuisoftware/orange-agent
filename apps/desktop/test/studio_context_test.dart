@@ -1,9 +1,46 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/studio_context.dart';
 
 void main() {
+  test('automatic device context stays within a contiguous peer and model', () {
+    StudioTurn turn(String source) => StudioTurn(
+      question: 'q',
+      answer: 'a',
+      usage: StudioUsage(
+        selection: StudioContext(
+          protocol: source,
+          ordinals: Uint32List(0),
+          outputLimit: 64,
+        ),
+        elapsedMs: 1,
+      ),
+    );
+    final choices = TurnChoices()..recentSource = 'owned:a:9b';
+    final turns = [
+      turn('owned:a:9b'),
+      turn('chat_completions'),
+      turn('owned:a:9b'),
+      turn('owned:a:9b'),
+    ];
+    expect(choices.plan(turns, 'next').selection.ordinals, isEmpty);
+    choices.useRecentDevice(true);
+    expect(choices.plan(turns, 'next').selection.ordinals, [3, 4]);
+    expect(
+      choices.plan([...turns, turn('owned:b:9b')], 'next').selection.ordinals,
+      isEmpty,
+    );
+    expect(
+      choices.plan([...turns, turn('owned:a:05b')], 'next').selection.ordinals,
+      isEmpty,
+    );
+    choices.useRecentDevice(false);
+    expect(choices.plan(turns, 'next').selection.ordinals, isEmpty);
+  });
+
   final turns = List.generate(
     12,
     (i) => StudioTurn(question: 'q$i', answer: 'a$i'),

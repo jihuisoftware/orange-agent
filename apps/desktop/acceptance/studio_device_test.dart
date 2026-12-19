@@ -167,6 +167,47 @@ void main() {
             .length,
         1,
       );
+      await t.pump(const Duration(milliseconds: 800));
+      await wait(
+        'editor saved',
+        () => !c.busy && c.room?.draft == 'second question',
+      );
+      expect(c.room!.preferences!.device!.modelSha256, digest);
+      await click('studio-context');
+      await click('studio-same-device-context');
+      await t.pump(const Duration(milliseconds: 800));
+      await wait(
+        'context saved',
+        () => !c.busy && c.room?.preferences?.recentDevice == true,
+      );
+      await t.tap(find.text('返回对话'));
+      await t.pump();
+      await click('studio-new');
+      await wait(
+        'new session',
+        () => !c.busy && c.room?.head.id != saved.head.id,
+      );
+      expect(state.currentState!.remote, isNull);
+      expect(state.currentState!.choices.recentDevice, isFalse);
+      await click('studio-row-${saved.head.id}');
+      await wait('restore', () => !c.busy && c.room?.head.id == saved.head.id);
+      expect(
+        t.widget<TextField>(key('studio-input')).controller!.text,
+        'second question',
+      );
+      expect(state.currentState!.remote?.modelSha256, digest);
+      expect(
+        state.currentState!.choices
+            .plan(saved.turns, 'second question')
+            .selection
+            .ordinals,
+        [1],
+      );
+      expect(
+        (await native(() => node.listOwnedTasks(handle: handle, peer: peer)))
+            .length,
+        1,
+      );
       await native(
         () => node.forgetOwnedTask(
           handle: handle,
@@ -176,6 +217,15 @@ void main() {
       );
       await t.runAsync(
         () => node.revokeOwnedDevice(handle: handle, peer: peer),
+      );
+      final after = await native(
+        () => openStudioSession(handle: handle, id: saved.head.id),
+      );
+      expect(after.preferences?.device?.state, 'unavailable');
+      expect(after.preferences?.device?.endpoint, isEmpty);
+      await t.pumpWidget(const SizedBox.shrink());
+      debugPrint(
+        'EDITOR_CHECKPOINT restored=true sameDevice=true freshLocal=true revokedBlocked=true noReplay=true',
       );
       debugPrint(
         'STUDIO_DEVICE persisted=true inactive=true approved=1 draft=true preview=${preview.length}',

@@ -158,7 +158,10 @@ async fn local<T: Send + 'static>(
     let id = handle.to_string();
     crate::actor::call(id.clone(), move |registry, _| f(registry.current(&id)?)).await
 }
-fn public(row: &rusqlite::Row<'_>) -> rusqlite::Result<OwnedDevice> {
+pub(super) fn valid_alternate(device: &OwnedDevice, sha: &str) -> bool {
+    device.backend == "nvidia-llama.cpp" && device.model_sha256 == MODEL && sha == QWEN35_9B
+}
+pub(super) fn public(row: &rusqlite::Row<'_>) -> rusqlite::Result<OwnedDevice> {
     Ok(OwnedDevice {
         peer: row.get(0)?,
         device: row.get(1)?,

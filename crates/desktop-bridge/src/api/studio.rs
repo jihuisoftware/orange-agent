@@ -54,6 +54,28 @@ pub struct StudioSession {
     pub turns: Vec<StudioTurn>,
     pub model_id: Option<String>,
     pub pending_peer: Option<String>,
+    pub preferences: Option<StudioPreferences>,
+}
+
+/// Saved editor defaults. Contains no credential, consent, or selected text.
+#[derive(Debug, Clone)]
+pub struct StudioPreferences {
+    pub device: Option<super::owned_node::OwnedDevice>,
+    pub local_profile: String,
+    pub protocol: String,
+    pub output_limit: u32,
+    pub recent_device: bool,
+}
+
+pub async fn checkpoint_studio_editor(
+    handle: String,
+    project_id: String,
+    id: Option<String>,
+    revision: Option<String>,
+    draft: String,
+    preferences: StudioPreferences,
+) -> Result<StudioSession, BridgeError> {
+    studio::editor::checkpoint(handle, project_id, id, revision, draft, preferences).await
 }
 #[derive(Debug, Clone)]
 pub struct StudioDeviceProgress {

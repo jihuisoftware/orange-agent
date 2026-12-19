@@ -100,6 +100,7 @@ class StudioController extends ChangeNotifier {
           'WORKSPACE_PERMISSION_CHANGED',
     ) =>
       '请先在工作区重新授权原目录。',
+    BridgeError(code: 'STUDIO_DEVICE_UNAVAILABLE') => '原设备已不可用，请手动选择其他模型。',
     BridgeError(code: 'STUDIO_CHANGED') => '记录已变更。请重新打开后核对。',
     BridgeError(code: 'STUDIO_INVALID') => '请核对标题或输入内容的长度。',
     BridgeError(code: 'CHAT_MODEL_CHANGED') => '本机模型与会话记录不同，请切回原模型或另开会话。',
@@ -136,6 +137,65 @@ class StudioController extends ChangeNotifier {
       archived: archived,
     );
     if (live(ticket)) sessions = found;
+  }
+
+  bool savingEditor = false;
+  int editorWrites = 0;
+
+  Future<bool> checkpoint(String text, StudioPreferences preferences) async {
+    if (busy ||
+        hidden ||
+        !_alive ||
+        room?.head.archived == true ||
+        room?.head.unconfirmed == true ||
+        project?.locked != false) {
+      return false;
+    }
+    if (utf8.encode(text).length > 3000 || text.contains('\u0000')) {
+      notice = '草稿未保存。请缩短到 3000 个 UTF-8 字节以内。';
+      notifyListeners();
+      return false;
+    }
+    if (room == null && text.isEmpty) return true;
+    final n = ++_epoch;
+    ++_search;
+    busy = true;
+    savingEditor = true;
+    notifyListeners();
+    try {
+      final saved = await checkpointStudioEditor(
+        handle: handle,
+        projectId: projectId,
+        id: room?.head.id,
+        revision: room?.head.revision,
+        draft: text,
+        preferences: preferences,
+      );
+      if (!live(n)) return false;
+      room = saved;
+      editorWrites++;
+      notice = null;
+      await _index(n);
+      return live(n) &&
+          room?.head.id == saved.head.id &&
+          project?.locked == false;
+    } catch (e) {
+      if (live(n)) {
+        notice = '未能保存草稿。${describe(e)}';
+        if (e is BridgeError && e.code == 'STUDIO_LOCKED') {
+          room = null;
+          sessions = const [];
+          projects = const [];
+        }
+      }
+      return false;
+    } finally {
+      if (live(n)) {
+        savingEditor = false;
+        busy = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> _run(Future<void> Function(int ticket) action) async {
@@ -187,6 +247,7 @@ class StudioController extends ChangeNotifier {
     final id = request;
     if (id != null) unawaited(_cancel(id));
     hidden = true;
+    savingEditor = false;
     deviceTurn = false;
     busy = false;
     sending = false;
