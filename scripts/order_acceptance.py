@@ -47,10 +47,12 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
         assert selection and market
         env['ORANGE_QUALITY']='1'
     env.pop("ORANGE_COMPARE",None)
+    pricing_fault=selection and selection.get('pricing_fault',False)
+    if pricing_fault:assert not extension and market and not stream and not cancel_hooks
     if selection:
         assert market
         env["ORANGE_COMPARE"]=json.dumps(dict(primary=selection['primary'],secondary=selection['secondary'],
-                                                 invited=selection.get('invited',False)))
+                                                 invited=selection.get('invited',False),orderFaults=bool(pricing_fault)))
     if market:
         assert not stream and not read_reply and not cancel_hooks
         env["ORANGE_MARKET_TEST"]="1"
@@ -160,7 +162,8 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                     signal("extension-empty")
                 if take("reviewed"):
                     expected_count="2" if selection else "1"
-                    assert sql(f"SELECT count(*) FROM artifacts WHERE owner_id='{owner}' AND state='available'")==expected_count
+                    expected_artifacts='3' if pricing_fault else expected_count
+                    assert sql(f"SELECT count(*) FROM artifacts WHERE owner_id='{owner}' AND state='available'")==expected_artifacts
                     assert sql("SELECT count(*) FROM personal_text_previews")==expected_count
                     if extension:
                         verify_selection(sql,owner,stream,bool(cancel_hooks),int(expected_count))
@@ -275,6 +278,9 @@ def qualify(sql,login,tls,bridge,user,owner,on_delivery,*,read_reply=False,cance
                 assert sql("SELECT count(*) FROM personal_review_closures WHERE action='accepted'")=="1"
                 assert sql("SELECT count(*) FROM personal_delivery_reviews WHERE disposition='verified'")=="1"
                 assert sql("SELECT count(*) FROM job_settlements")=="1"
+            if pricing_fault:
+                assert 'ORDER_RECOVERY preflight=true review=true reselected=true submit=unconfirmed readOnly=true' in text
+                facts.update(approved_uploads=3,lookup_after_receipt_loss=True)
             assert stages==expected+["revoked"]
             for file in (tmp/"host").rglob("*.sqlite*"):
                 data=file.read_bytes()

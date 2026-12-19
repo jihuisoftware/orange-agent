@@ -354,6 +354,12 @@ class Orders implements RustLibApi {
     if (revoked) {
       throw const BridgeError(code: 'ACCOUNT_KEY_INACTIVE', correlationId: 'x');
     }
+    if (failRefresh && submits > 0) {
+      throw const BridgeError(
+        code: 'ACCOUNT_CONNECTION_FAILED',
+        correlationId: 'unavailable',
+      );
+    }
     return OrderContext(
       userId: 'alice',
       ownerId: 'personal',
@@ -407,7 +413,8 @@ class Orders implements RustLibApi {
   ];
   bool multiple = false, wrongDevice = false, wrongUnits = false;
   int probes = 0;
-  String? lastSelection;
+  String? lastSelection, reviewFailure;
+  bool failRefresh = false;
   @override
   Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffers({
     required String handle,
@@ -449,6 +456,9 @@ class Orders implements RustLibApi {
         : 'device';
     expect(draft.selectionId, '$selected-$probes');
     uploads++;
+    if (reviewFailure case final code?) {
+      throw BridgeError(code: code, correlationId: 'not-shown');
+    }
     return OrderQuote(
       priceVersion: 'price-$selected',
       confirmation: 'one-use',
@@ -849,6 +859,54 @@ void main() {
       expect(api.retired, 1);
     },
   );
+  for (final (code, expected) in [
+    ('ORDER_PRICING_PREFLIGHT', '本次未上传文本'),
+    ('ORDER_PRICE_CHANGED_PREFLIGHT', '本次未上传文本'),
+    ('ORDER_PRICING_REVIEW', '文本可能已上传'),
+    ('ORDER_PRICE_CHANGED_REVIEW', '文本可能已上传'),
+    ('ORDER_REVIEW_UNCONFIRMED', '不会自动重复上传'),
+  ]) {
+    testWidgets('quote failure preserves consent boundaries $code', (t) async {
+      final api = await start(t)
+        ..reviewFailure = code;
+      await fill(t);
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(t.widget<SelectableText>(key('notice')).data, contains(expected));
+      expect(key('upload'), findsNothing);
+      expect(key('submit'), findsNothing);
+      expect(key('recover-original'), findsNothing);
+      expect(api.discarded, 1);
+      await t.pump(const Duration(seconds: 11));
+      await t.pumpAndSettle();
+      expect(api.uploads, 1);
+      expect(api.submits, 0);
+      expect(api.reads, 0);
+      expect(api.probes, 1);
+      await finish(t);
+    });
+  }
+  testWidgets(
+    'unconfirmed order remains visible as a warning if refresh fails',
+    (t) async {
+      final api = await start(t)
+        ..unconfirmed = true
+        ..failRefresh = true;
+      await fill(t);
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      await tap(t, key('submit'));
+      await t.pumpAndSettle();
+      final text = t.widget<SelectableText>(key('notice')).data!;
+      expect(text, contains('只读查询'));
+      expect(text, isNot(contains('original')));
+      expect(key('recover-original'), findsNothing);
+      expect(key('submit'), findsNothing);
+      expect(api.submits, 1);
+      expect(api.reads, 0);
+      await finish(t);
+    },
+  );
   testWidgets(
     'lost reply is reconciled through a read, never a second submit',
     (t) async {
@@ -861,8 +919,10 @@ void main() {
       await t.pumpAndSettle();
       expect(find.textContaining('不要重复下单'), findsOneWidget);
       expect(find.text('服务端订单回执'), findsNothing);
+      expect(key('recover-original'), findsOneWidget);
       await tap(t, key('read-original'));
       await t.pumpAndSettle();
+      expect(key('recover-original'), findsNothing);
       expect(api.reads, 1);
       expect(api.submits, 1);
       expect(find.text('服务端订单回执'), findsOneWidget);

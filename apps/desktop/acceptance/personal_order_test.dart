@@ -21,6 +21,7 @@ void main() {
   final cancelling = Platform.environment['ORANGE_CANCEL_RUNNING'] == '1';
   final market = Platform.environment['ORANGE_MARKET_TEST'] == '1';
   final compare = Platform.environment['ORANGE_COMPARE'];
+  final fault = compare != null && jsonDecode(compare)['orderFaults'] == true;
   final invited = compare != null && jsonDecode(compare)['invited'] == true;
   final streaming = Platform.environment['ORANGE_STREAM_TEXT'] == '1';
   final fromTool = extensionPort != null;
@@ -253,7 +254,30 @@ void main() {
         key('order-ceiling'),
         (cancelling || streaming) ? '4990' : '990',
       );
+      Future<void> checkFailure(String expected) async {
+        await waitFor(find.textContaining(expected, findRichText: true));
+        await waitFor(
+          find.byWidgetPredicate(
+            (w) =>
+                w is FilledButton &&
+                w.key == const ValueKey('order-preview') &&
+                w.onPressed != null,
+          ),
+        );
+        expect(key('order-upload'), findsNothing);
+        expect(key('order-submit'), findsNothing);
+        expect(key('order-recover-original'), findsNothing);
+        expect(
+          t.widget<TextField>(key('order-prompt')).controller!.text,
+          'Say a short greeting.',
+        );
+      }
+
       await tap('核对上传内容');
+      if (fault) {
+        await checkFailure('本次未上传文本，未冻结积分');
+        await tap('核对上传内容');
+      }
       await waitFor(key('order-upload'));
       if (fromTool) {
         expect(t.widget<SelectableText>(key('order-exact-input')).data, exact);
@@ -300,6 +324,14 @@ void main() {
         await tap('核对上传内容');
         await selectOffer(choices['secondary']);
         await tap('同意上传并询价');
+        if (fault) {
+          await checkFailure('报价服务暂不可用（503）。文本可能已上传，未提交订单，未冻结积分');
+          await tap('核对上传内容');
+          await waitFor(key('order-upload'));
+          expect(t.widget<FilledButton>(key('order-upload')).onPressed, isNull);
+          await selectOffer(choices['secondary']);
+          await tap('同意上传并询价');
+        }
         await waitFor(key('order-submit'));
         expect(find.text('价格版本 ${choices['secondary']}'), findsOneWidget);
         File('${tmp.path}/first-quote').createSync();
@@ -361,6 +393,27 @@ void main() {
         findsOneWidget,
       );
       await tap('确认冻结并提交');
+      if (fault) {
+        await waitFor(
+          find.textContaining('提交结果待核对。请只读查询原编号', findRichText: true),
+        );
+        await waitFor(
+          find.byWidgetPredicate(
+            (w) =>
+                w is OutlinedButton &&
+                w.key == const ValueKey('order-recover-original') &&
+                w.onPressed != null,
+          ),
+        );
+        expect(find.text('服务端订单回执'), findsNothing);
+        expect(key('order-submit'), findsNothing);
+        await tap('只读查询原订单');
+        await waitFor(find.text('服务端订单回执'));
+        expect(key('order-recover-original'), findsNothing);
+        debugPrint(
+          'ORDER_RECOVERY preflight=true review=true reselected=true submit=unconfirmed readOnly=true',
+        );
+      }
       await waitFor(find.text('服务端订单回执'));
       if (fromTool) {
         await tap('断开配对');

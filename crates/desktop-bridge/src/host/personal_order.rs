@@ -67,6 +67,22 @@ struct Access {
     auth: header::HeaderValue,
     service: String,
 }
+// A failed capacity lookup cannot have sent the prompt. By contrast, a
+// review may already have stored it before checking the live price. Neither
+// is a submit. Never interpret a submit failure as a definitive rejection.
+fn price_failure(route: &str, status: u16, code: &str) -> Option<&'static str> {
+    if code != "PRICING_UNAVAILABLE" {
+        return None;
+    }
+    match (route, status) {
+        ("models" | "capacity", 503) => Some("ORDER_PRICING_PREFLIGHT"),
+        ("models" | "capacity", 409) => Some("ORDER_PRICE_CHANGED_PREFLIGHT"),
+        ("review", 503) => Some("ORDER_PRICING_REVIEW"),
+        ("review", 409) => Some("ORDER_PRICE_CHANGED_REVIEW"),
+        _ => None,
+    }
+}
+
 impl Access {
     async fn open(handle: String, reference: String) -> Result<Self> {
         actor::call(handle.clone(), move |registry, _| {
@@ -100,7 +116,7 @@ impl Access {
         if !pairs.is_empty() {
             url.query_pairs_mut().extend_pairs(pairs);
         }
-        self.send(self.client.get(url)).await
+        self.send(route, self.client.get(url)).await
     }
     async fn post<T: DeserializeOwned>(
         &self,
@@ -110,6 +126,7 @@ impl Access {
     ) -> Result<T> {
         let bytes = serde_json::to_vec(body).map_err(|_| invalid())?;
         self.send(
+            route,
             self.client
                 .post(endpoint(route)?)
                 .header("idempotency-key", id)
@@ -118,7 +135,11 @@ impl Access {
         )
         .await
     }
-    async fn send<T: DeserializeOwned>(&self, builder: reqwest::RequestBuilder) -> Result<T> {
+    async fn send<T: DeserializeOwned>(
+        &self,
+        route: &str,
+        builder: reqwest::RequestBuilder,
+    ) -> Result<T> {
         let mut response = builder
             .header(header::AUTHORIZATION, self.auth.clone())
             .header(header::ACCEPT, "application/json")
@@ -153,6 +174,9 @@ impl Access {
         }
         if code != 200 {
             let err: ApiError = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            if let Some(reason) = price_failure(route, code, &err.code) {
+                return Err(failure(reason));
+            }
             return Err(failure(match (code, err.code.as_str()) {
                 (409, "FUNDING_CHANGED") => "ORDER_FUNDING_CHANGED",
                 (409, "QUOTE_EXPIRED") => "ORDER_EXPIRED",
@@ -578,7 +602,13 @@ pub(crate) async fn prepare(
     let started = Instant::now();
     let review: Review = access
         .post("review", &request.invocation_id, &request)
-        .await?;
+        .await
+        .map_err(|e| match e.code.as_str() {
+            "ACCOUNT_CONNECTION_FAILED" | "ORDER_UNAVAILABLE" | "ORDER_RESPONSE_INVALID" => {
+                failure("ORDER_REVIEW_UNCONFIRMED")
+            }
+            _ => e,
+        })?;
     checked_review(&request, &price, &review)?;
     let confirmation = Uuid::new_v4().to_string();
     access
@@ -836,6 +866,23 @@ mod tests {
     use orange_protocol::pricing::TextQuoteView;
     fn money(v: &str) -> Money {
         Money::try_from(v.to_owned()).expect("canonical credits")
+    }
+    #[test]
+    fn pricing_errors_never_authorize_submit_replay() {
+        let kind = |route, code| price_failure(route, code, "PRICING_UNAVAILABLE");
+        for before in ["models", "capacity"] {
+            assert_eq!(kind(before, 503), Some("ORDER_PRICING_PREFLIGHT"));
+            assert_eq!(kind(before, 409), Some("ORDER_PRICE_CHANGED_PREFLIGHT"));
+        }
+        assert_eq!(kind("review", 503), Some("ORDER_PRICING_REVIEW"));
+        assert_eq!(kind("review", 409), Some("ORDER_PRICE_CHANGED_REVIEW"));
+        for code in [409, 503] {
+            for route in ["submit", "orders/abc", "sharing", "budgets"] {
+                assert_eq!(kind(route, code), None);
+            }
+        }
+        assert_eq!(kind("review", 401), None);
+        assert_eq!(price_failure("review", 503, "SOME_OTHER_ERROR"), None);
     }
     fn sample() -> (Prepare, TextPriceView, State) {
         let placement = TextPlacement {

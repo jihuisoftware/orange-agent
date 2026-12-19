@@ -885,6 +885,18 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           if ((!_statement && !_review) || _login == null)
             const Text('查看本人已登记的设备。接单通道就绪仅表示调度条件满足，模型、硬件和实际容量仍需单独核验。'),
           if (_login == null) ...[
+            const ExpansionTile(
+              key: ValueKey('supply-sharing-guide'),
+              title: Text('如何开启或停止共享'),
+              tilePadding: EdgeInsets.zero,
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('这里管理个人测试市场。配对自有设备后仍需单独登记供给节点。试点邀请和挂牌由本地试点工具管理。'),
+                Text('先用“只读查看设备”核对节点，再单独授权设置时段与最低净价。手动接单还需在供给机上授权本次任务。'),
+                Text('在“管理接单策略”中暂停新派单或排空任务。如需取消正在执行的任务，请另选“授权中断当前任务”，并核对回收状态。'),
+                Text('断开桌面授权只结束本次管理会话。停止接单后，还请撤回试点邀请或挂牌。'),
+              ],
+            ),
             if (endpoint.allowLocalDevelopmentCertificate)
               TextField(
                 key: const ValueKey('supply-ca'),

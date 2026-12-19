@@ -69,6 +69,9 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   OrderOffer? _choice;
   OrderQuote? _quote;
   OrderReceipt? _receipt;
+  // The native bookmark is authoritative. This shortcut never retains an
+  // approval, prompt or credential and is cleared on account changes.
+  String? _pendingLookup;
   TextResultKey? _selected;
   _Mode _mode = _Mode.order;
   CancellationReview? _cancellation;
@@ -229,7 +232,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _expiry?.cancel();
     _countdown?.cancel();
     _refresh?.cancel();
-    _notice = _sending ? '提交结果待核对。请重新登录后查询原调用编号。' : message;
+    _notice = _sending || _pendingLookup != null
+        ? '提交结果待核对。请重新登录同一账户，在本机订单中按原调用编号只读查询，不要重复下单。'
+        : message;
+    _pendingLookup = null;
     final login = _login;
     final mode = _mode;
     if (_cancelInFlight) {
@@ -376,6 +382,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
 
   String _error(Object e) => switch (e is BridgeError ? e.code : '') {
     'MCP_TRANSFER_CHANGED' => '工具选段已失效或已使用。请回到工具结果重新选择，已上传的内容无法撤回。',
+    'ORDER_PRICING_PREFLIGHT' => '设备询价暂不可用（503）。本次未上传文本，未冻结积分。请稍后重新核对设备。',
+    'ORDER_PRICE_CHANGED_PREFLIGHT' => '设备费率已变化（409）。本次未上传文本，未冻结积分。请重新选择设备。',
+    'ORDER_PRICING_REVIEW' =>
+      '报价服务暂不可用（503）。文本可能已上传，未提交订单，未冻结积分。请重新核对后再决定是否上传。',
+    'ORDER_PRICE_CHANGED_REVIEW' =>
+      '报价时费率已变化（409）。文本可能已上传，未提交订单，未冻结积分。请重新核对设备和费率。',
+    'ORDER_REVIEW_UNCONFIRMED' => '未收到可核对的报价。文本可能已上传，未提交订单，未冻结积分。不会自动重复上传。',
     'ORDER_TRIAL_EXPIRED' => '邀请、可用时段或积分额度已变化。请核对原任务和最新共享额度。',
     'ORDER_OFFER_CHANGED' => '原报价已失效、费率改变或设备不可用。本次未上传，请重新选择。',
     'ORDER_NO_CAPACITY' => '所选地区没有符合上限的可用设备。请检查地区、额度和输出长度。',
@@ -991,7 +1004,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           _reset(message: '个人下单授权或预算查询失败，请重新登录。');
         } else {
           _busy = false;
-          _notice = message ?? '当前无法获取模型，仍可查询原订单。';
+          _notice =
+              message ??
+              switch (e is BridgeError ? e.code : '') {
+                'ORDER_PRICING_PREFLIGHT' => '模型报价暂不可用（503）。仍可查询原订单。',
+                'ORDER_PRICE_CHANGED_PREFLIGHT' => '模型费率已变化（409）。仍可查询原订单。',
+                _ => '当前无法获取模型，仍可查询原订单。',
+              };
         }
       });
     }
@@ -1230,7 +1249,12 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       }
       await _edit(
         _error(e),
-        e is! BridgeError || e.code != 'ORDER_OFFER_CHANGED',
+        e is! BridgeError ||
+            !const {
+              'ORDER_OFFER_CHANGED',
+              'ORDER_PRICING_PREFLIGHT',
+              'ORDER_PRICE_CHANGED_PREFLIGHT',
+            }.contains(e.code),
       );
     }
     if (_current(epoch)) _poll();
@@ -1307,18 +1331,20 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         setState(() => _reset());
         return;
       }
-      message =
+      final refused =
           e is BridgeError &&
-              const {
-                'ORDER_REJECTED',
-                'ORDER_EXPIRED',
-                'ORDER_FUNDING_CHANGED',
-                'MCP_TRANSFER_CHANGED',
-                'ORDER_PAUSED',
-                'ORDER_BUDGET',
-                'ORDER_BALANCE',
-                'ORDER_INPUT_INVALID',
-              }.contains(e.code)
+          const {
+            'ORDER_REJECTED',
+            'ORDER_EXPIRED',
+            'ORDER_FUNDING_CHANGED',
+            'MCP_TRANSFER_CHANGED',
+            'ORDER_PAUSED',
+            'ORDER_BUDGET',
+            'ORDER_BALANCE',
+            'ORDER_INPUT_INVALID',
+          }.contains(e.code);
+      if (!refused) _pendingLookup = quote.invocationId;
+      message = refused
           ? _error(e)
           : '提交结果待核对。请只读查询原编号 ${quote.invocationId}，不要重复下单。';
     }
@@ -1395,6 +1421,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         return;
       }
       _receipt = job;
+      if (_pendingLookup == invocation) _pendingLookup = null;
     } catch (e) {
       if (!_current(epoch)) return;
       if (_denied(e)) {
@@ -1873,6 +1900,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           if (_draft case final d?)
             _reviewCard(d, _quote)
           else if (!_sending) ...[
+            if (_pendingLookup case final invocation?)
+              OutlinedButton.icon(
+                key: const ValueKey('order-recover-original'),
+                onPressed: _busy ? null : () => _recover(invocation),
+                icon: const Icon(Icons.receipt_long_outlined),
+                label: const Text('只读查询原订单'),
+              ),
             if (p.recent.isNotEmpty)
               _block('本机最近的订单', [
                 OrderHistory(
