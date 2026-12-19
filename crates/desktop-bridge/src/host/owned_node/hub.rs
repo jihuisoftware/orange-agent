@@ -9,7 +9,7 @@ use rusqlite::params;
 const LIMIT: u32 = 12;
 const INDEX: &str = "WITH plans AS (
     SELECT r.id,r.peer,r.fingerprint,r.state,r.completed,r.total,r.deadline,r.next_at,
-           r.expires,r.waiting,r.local_name,r.rowid AS position,
+           r.expires,r.waiting,r.local_name,r.run_model,r.rowid AS position,
            CASE
              WHEN r.state IN ('queued','running','cancelling') THEN 'active'
              WHEN r.state IN ('completed','cancelled','expired') THEN 'finished'
@@ -100,7 +100,7 @@ fn read_page(
         _ => active.saturating_add(attention).saturating_add(finished),
     };
     let page = page.min(total.saturating_sub(1) / LIMIT);
-    let mut stmt=txn.prepare(&format!("{INDEX} SELECT id,fingerprint,state,completed,total,deadline,next_at,expires,waiting,peer,local_name
+    let mut stmt=txn.prepare(&format!("{INDEX} SELECT id,fingerprint,state,completed,total,deadline,next_at,expires,waiting,peer,local_name,run_model
          FROM plans WHERE ?3='all' OR category=?3
          ORDER BY CASE category WHEN 'attention' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,
                   CASE WHEN category='active' THEN deadline END ASC,position DESC LIMIT ?4 OFFSET ?5")).map_err(storage)?;
@@ -143,7 +143,7 @@ pub(crate) async fn selected(
     }
     local(&handle,move|host|{
         let db=db(host)?;
-        db.query_row("SELECT r.id,r.fingerprint,r.state,r.completed,r.total,r.deadline,r.next_at,r.expires,r.waiting,p.backend,p.model_sha256,r.local_name
+        db.query_row("SELECT r.id,r.fingerprint,r.state,r.completed,r.total,r.deadline,r.next_at,r.expires,r.waiting,p.backend,p.model_sha256,r.local_name,r.run_model
             FROM owned_runs r JOIN owned_peers p ON p.peer=r.peer
             WHERE p.state='ready' AND p.device=? AND r.peer=? AND r.id=? AND r.fingerprint=? AND r.state!='deleted'",
             params![device,peer,id,fingerprint],|r|schedule::metadata(r,&peer,&r.get::<_,String>(9)?,&r.get::<_,String>(10)?))
@@ -160,18 +160,18 @@ mod tests {
         let db = Connection::open_in_memory().expect("local");
         db.execute_batch("CREATE TABLE owned_peers(peer TEXT PRIMARY KEY,device TEXT,endpoint TEXT,state TEXT,backend TEXT,model_sha256 TEXT);
             CREATE TABLE owned_pool_members(peer TEXT PRIMARY KEY,revision TEXT,enabled INTEGER,label TEXT);
-            CREATE TABLE owned_runs(id TEXT PRIMARY KEY,peer TEXT,fingerprint TEXT,state TEXT,completed INTEGER,total INTEGER,deadline INTEGER,next_at INTEGER,expires INTEGER,waiting TEXT,local_name TEXT);
+            CREATE TABLE owned_runs(id TEXT PRIMARY KEY,peer TEXT,fingerprint TEXT,state TEXT,completed INTEGER,total INTEGER,deadline INTEGER,next_at INTEGER,expires INTEGER,waiting TEXT,local_name TEXT,run_model TEXT);
             INSERT INTO owned_peers VALUES ('one','mac','local','ready','cpu-llama.cpp','m'),
                ('two','laptop','remote','ready','nvidia-llama.cpp','n'),
                ('old','stale','old','revoked','cpu-llama.cpp','x');
-            INSERT INTO owned_runs VALUES ('ffaa','two','b','unknown',0,1,7,NULL,NULL,NULL,NULL),
-               ('ffab','two','b','queued',0,1,23,20,NULL,NULL,'周报'),
-               ('ffac','one','a','queued',0,2,17,14,NULL,NULL,NULL),
-               ('ffad','old','c','completed',1,1,20,NULL,21,NULL,NULL),
-               ('ffae','one','d','deleted',1,1,22,NULL,24,NULL,NULL);").expect("schema");
+            INSERT INTO owned_runs VALUES ('ffaa','two','b','unknown',0,1,7,NULL,NULL,NULL,NULL,NULL),
+               ('ffab','two','b','queued',0,1,23,20,NULL,NULL,'周报','explicit'),
+               ('ffac','one','a','queued',0,2,17,14,NULL,NULL,NULL,NULL),
+               ('ffad','old','c','completed',1,1,20,NULL,21,NULL,NULL,NULL),
+               ('ffae','one','d','deleted',1,1,22,NULL,24,NULL,NULL,NULL);").expect("schema");
         for i in 0..105 {
             db.execute(
-                "INSERT INTO owned_runs VALUES(?1,'one','a','completed',1,1,18,NULL,28,NULL,NULL)",
+                "INSERT INTO owned_runs VALUES(?1,'one','a','completed',1,1,18,NULL,28,NULL,NULL,NULL)",
                 [format!("{i:08x}")],
             )
             .expect("prior");
@@ -187,6 +187,8 @@ mod tests {
         assert_eq!(filtered.page, 0);
         assert_eq!(filtered.runs.len(), 1);
         assert_eq!(filtered.runs[0].id, "ffab");
+        assert_eq!(filtered.runs[0].model_sha256, "explicit");
+        assert_eq!(first.runs[1].model_sha256, "m");
         let names = read_page(&db, None, "all", "周报", 0).expect("local label");
         assert_eq!(names.runs.len(), 1);
         assert_eq!(names.runs[0].local_name.as_deref(), Some("周报"));

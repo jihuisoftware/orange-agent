@@ -478,6 +478,7 @@
         "cancelOwnedTask",
         "forgetOwnedTask",
         "draftOwnedGoal",
+        "ownedPlanModels",
         "reviewOwnedRun",
         "discardOwnedRun",
         "submitOwnedRun",

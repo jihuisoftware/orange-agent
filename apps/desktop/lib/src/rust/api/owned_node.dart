@@ -158,12 +158,22 @@ Future<List<OwnedRunStep>> draftOwnedGoal({
   revision: revision,
 );
 
+/// Authenticated plan profiles. Separate from chat and private pool admission.
+Future<List<OwnedDevice>> ownedPlanModels({
+  required String handle,
+  required String peer,
+}) => RustLib.instance.api.crateApiOwnedNodeOwnedPlanModels(
+  handle: handle,
+  peer: peer,
+);
+
 Future<OwnedRunReview> reviewOwnedRun({
   required String handle,
   required String peer,
   required List<OwnedRunStep> steps,
   required int startDelay,
   required int windowSeconds,
+  String? modelSha256,
   String? goalId,
   String? goalRevision,
 }) => RustLib.instance.api.crateApiOwnedNodeReviewOwnedRun(
@@ -172,6 +182,7 @@ Future<OwnedRunReview> reviewOwnedRun({
   steps: steps,
   startDelay: startDelay,
   windowSeconds: windowSeconds,
+  modelSha256: modelSha256,
   goalId: goalId,
   goalRevision: goalRevision,
 );
@@ -596,6 +607,7 @@ class OwnedReview {
 }
 
 class OwnedRun {
+  final String modelSha256;
   final String? localName;
   final OwnedRunWait? waiting;
   final String id;
@@ -610,6 +622,7 @@ class OwnedRun {
   final String? result;
 
   const OwnedRun({
+    required this.modelSha256,
     this.localName,
     this.waiting,
     required this.id,
@@ -626,6 +639,7 @@ class OwnedRun {
 
   @override
   int get hashCode =>
+      modelSha256.hashCode ^
       localName.hashCode ^
       waiting.hashCode ^
       id.hashCode ^
@@ -644,6 +658,7 @@ class OwnedRun {
       identical(this, other) ||
       other is OwnedRun &&
           runtimeType == other.runtimeType &&
+          modelSha256 == other.modelSha256 &&
           localName == other.localName &&
           waiting == other.waiting &&
           id == other.id &&

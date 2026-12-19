@@ -24,6 +24,7 @@ void main() {
   final env = Platform.environment;
   final root = env['ORANGE_RUN_ROOT']!;
   final stage = env['ORANGE_RUN_STAGE'];
+  final planModel = env['ORANGE_RUN_MODEL'];
   final capacity = stage == 'capacity' || stage == 'capacity-resume';
   final transfer = stage == 'transfer';
   final create = transfer || stage == 'create' || stage == 'capacity';
@@ -418,6 +419,15 @@ void main() {
       }
       if (create) {
         await tap(find.text('新建计划'));
+        if (planModel != null) {
+          expect(device.modelSha256, isNot(planModel));
+          await tap(key('models'));
+          await tap(key('model-$planModel'));
+          expect(
+            t.widget<ChoiceChip>(key('model-$planModel')).selected,
+            isTrue,
+          );
+        }
         await tap(find.text('批准后尽快').first);
         await tap(find.text('1 分钟后').last);
         await t.enterText(
@@ -431,7 +441,14 @@ void main() {
           'Repeat just the five digit code in the previous answer.',
         );
         await tap(key('carry-1'));
+        if (planModel != null) {
+          await tap(find.text('不等待'));
+          await tap(find.text('1 分钟').last);
+        }
         await tap(find.text('预览计划'));
+        if (planModel != null) {
+          expect(find.textContaining(planModel), findsOneWidget);
+        }
         expect(t.widget<FilledButton>(key('submit')).onPressed, isNull);
         await tap(key('approve-0'));
         expect(t.widget<FilledButton>(key('submit')).onPressed, isNull);
@@ -442,6 +459,7 @@ void main() {
         final r = (await t.runAsync(history))!.single;
         expect(r.result, isNull);
         expect(r.total, 2);
+        expect(r.modelSha256, planModel ?? device.modelSha256);
         expect(r.state, 'queued');
         expect(r.waiting?.reason, 'scheduled');
         expect(find.textContaining('等待定时启动'), findsOneWidget);
@@ -484,6 +502,7 @@ void main() {
         final expected = jsonDecode(state.readAsStringSync());
         final r = (await t.runAsync(history))!.single;
         expect(r.id, expected['id']);
+        expect(r.modelSha256, planModel ?? device.modelSha256);
         expect(r.fingerprint, expected['fp']);
         expect(r.waiting?.controlRevision, 2);
         expect(r.result, isNull);
@@ -493,6 +512,18 @@ void main() {
         await wait(() => find.textContaining('计划已完成。点击').evaluate().isNotEmpty);
         final status = (await t.runAsync(history))!.single;
         expect(status.id, r.id);
+        expect(status.modelSha256, r.modelSha256);
+        if (planModel != null) {
+          expect(
+            (await t.runAsync(() => listOwnedDevices(handle: handle)))!
+                .single
+                .modelSha256,
+            device.modelSha256,
+          );
+          debugPrint(
+            'PLAN_PROFILE pairingUnchanged=true pinnedAfterRestart=true',
+          );
+        }
         expect(status.state, 'completed');
         expect(status.waiting, isNull);
         expect(status.localName, '设备日报');

@@ -28,6 +28,7 @@ class _Runs implements RustLibApi {
     String id = 'original',
     String state = 'completed',
   }) => OwnedRun(
+    modelSha256: _Runs.device.modelSha256,
     id: id,
     peer: 'mine',
     fingerprint: 'pinned',
@@ -88,6 +89,7 @@ class _LostControl extends _Runs {
   final bool applied;
   int controls = 0, progress = 0;
   OwnedRun pending(bool held) => OwnedRun(
+    modelSha256: _Runs.device.modelSha256,
     id: 'original',
     peer: 'mine',
     fingerprint: 'pinned',

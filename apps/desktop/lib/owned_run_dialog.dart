@@ -257,6 +257,51 @@ class _RunTimingState extends State<_RunTiming> {
 class _RunState extends State<_RunSession> with WidgetsBindingObserver {
   late final String handle = widget.handle;
   String get peer => widget.device.peer;
+  String? selectedModel;
+  List<OwnedDevice> profiles = const [];
+  String get chosen => selectedModel ?? widget.device.modelSha256;
+
+  Future<void> loadProfiles() async {
+    if (busy || review != null || !editing) return;
+    final n = ++epoch;
+    setState(() {
+      busy = true;
+      note = null;
+    });
+    try {
+      final list = await ownedPlanModels(handle: handle, peer: peer);
+      if (!current(n)) return;
+      if (!list.contains(widget.device) ||
+          list.any(
+            (v) =>
+                v.peer != peer ||
+                v.device != widget.device.device ||
+                v.endpoint != widget.device.endpoint ||
+                v.backend != widget.device.backend ||
+                v.state != 'ready',
+          )) {
+        throw const FormatException();
+      }
+      setState(() {
+        busy = false;
+        profiles = list;
+        if (!list.any((v) => v.modelSha256 == chosen)) {
+          note = '之前选用的模型不可用。请重新选择，不会自动换模型。';
+        } else if (list.length == 1) {
+          note = '该节点目前只为计划开放了配对模型。';
+        }
+      });
+    } catch (_) {
+      if (current(n)) {
+        setState(() {
+          busy = false;
+          profiles = const [];
+          note = '无法核对计划模型，请检查连接及配对。未切换模型。';
+        });
+      }
+    }
+  }
+
   List<OwnedRun> rows = [];
   List<_Draft> drafts = [_Draft()];
   DeviceGoalDraft? source;
@@ -302,6 +347,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     );
     if (update.id != row.id ||
         update.peer != peer ||
+        update.modelSha256 != row.modelSha256 ||
         update.fingerprint != row.fingerprint ||
         update.total != row.total ||
         update.completed < row.completed ||
@@ -483,6 +529,8 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
 
   void hide() {
     clear();
+    selectedModel = null;
+    profiles = const [];
     source = null;
     drafts = [_Draft()];
     editing = false;
@@ -585,6 +633,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
     });
     try {
       final r = await reviewOwnedRun(
+        modelSha256: selectedModel,
         goalId: source?.id,
         goalRevision: source?.revision,
         handle: handle,
@@ -598,7 +647,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
         return;
       }
       if (r.device != widget.device ||
-          r.modelSha256 != widget.device.modelSha256 ||
+          r.modelSha256 != chosen ||
           !listEquals(r.steps, steps) ||
           r.approvals.length != steps.length ||
           r.approvals.toSet().length != steps.length) {
@@ -625,9 +674,11 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       if (current(n)) {
         setState(() {
           busy = false;
-          note = e is BridgeError && e.code == 'GOAL_CHANGED'
-              ? '原目标已变更，请关闭并重新打开。'
-              : '无法生成预览，请检查输入与配对权限。';
+          note = switch (e is BridgeError ? e.code : '') {
+            'GOAL_CHANGED' => '原目标已变更，请关闭并重新打开。',
+            'OWNED_PLAN_MODEL_MISSING' => '所选计划模型已停用，请刷新计划模型。未提交。',
+            _ => '无法生成预览，请检查设备、输入与配对权限。',
+          };
         });
       }
     }
@@ -657,6 +708,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       if (!current(n)) return;
       if (row.id != r.id ||
           row.peer != peer ||
+          row.modelSha256 != r.modelSha256 ||
           row.fingerprint != r.fingerprint) {
         throw const FormatException();
       }
@@ -785,6 +837,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       }
       setState(() {
         final meta = OwnedRun(
+          modelSha256: result.modelSha256,
           localName: result.localName,
           waiting: result.waiting,
           id: result.id,
@@ -899,7 +952,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
                 children: [
                   Text(
-                    '${widget.device.endpoint} · ${widget.device.backend} · ${ownedModelLabel(widget.device.modelSha256)}',
+                    '${widget.device.endpoint} · ${widget.device.backend} · 配对模型 ${ownedModelLabel(widget.device.modelSha256)}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   if (note != null)
@@ -935,6 +988,8 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
                 : () => setState(() {
                     clear();
                     editing = true;
+                    selectedModel = null;
+                    profiles = const [];
                     start = 0;
                     window = 3600;
                   }),
@@ -1009,6 +1064,7 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text('执行模型 ${ownedModelLabel(row.modelSha256)}'),
                 if (row.localName case final name?)
                   Text(name, style: Theme.of(context).textTheme.titleSmall),
                 Text(
@@ -1154,6 +1210,49 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
           ? '请核对下方完整文本和检查词。后续步骤会附带这台设备上一步的回答。可在此调整时间和输出上限，修改文本请返回原目标。切后台会清除设备草稿。'
           : '最多 4 步，仅发送下方文本。请勿输入密钥。切后台会清除未提交的内容。',
     );
+    yield Wrap(
+      spacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          '整份计划使用 ${ownedModelLabel(chosen)}',
+          key: const ValueKey('run-current-model'),
+        ),
+        if (widget.device.backend == 'nvidia-llama.cpp')
+          TextButton.icon(
+            key: const ValueKey('run-models'),
+            onPressed: busy ? null : loadProfiles,
+            icon: const Icon(Icons.refresh),
+            label: Text(profiles.isEmpty ? '选择计划模型' : '刷新计划模型'),
+          ),
+      ],
+    );
+    if (profiles.isNotEmpty) {
+      yield Wrap(
+        spacing: 8,
+        children: [
+          for (final device in profiles)
+            ChoiceChip(
+              key: ValueKey('run-model-${device.modelSha256}'),
+              label: Text(ownedModelLabel(device.modelSha256)),
+              selected: chosen == device.modelSha256,
+              onSelected: busy
+                  ? null
+                  : (value) {
+                      if (value) {
+                        setState(() {
+                          selectedModel =
+                              device.modelSha256 == widget.device.modelSha256
+                              ? null
+                              : device.modelSha256;
+                          note = null;
+                        });
+                      }
+                    },
+            ),
+        ],
+      );
+    }
     yield Wrap(
       spacing: 16,
       children: [

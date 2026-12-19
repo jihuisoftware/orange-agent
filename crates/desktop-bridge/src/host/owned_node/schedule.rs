@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct Pending {
     plan: Plan,
+    primary: String,
     endpoint: String,
     issued: Instant,
     source: Option<(String, String)>,
@@ -35,11 +36,31 @@ pub(crate) async fn review(
     delay: u32,
     window: u32,
     source: Option<(String, String)>,
+    model_sha256: Option<String>,
 ) -> Result<OwnedRunReview> {
+    let selected = if let Some(model) = model_sha256 {
+        Some(
+            super::plan_models(handle.clone(), peer.clone())
+                .await?
+                .into_iter()
+                .find(|v| v.model_sha256 == model)
+                .ok_or_else(|| super::failure("OWNED_PLAN_MODEL_MISSING"))?,
+        )
+    } else {
+        None
+    };
     local(&handle, move |h| {
         h.owned_plan = None;
         let db = db(h)?;
         let device = access(&db, &peer)?.view;
+        if selected.as_ref().is_some_and(|v| {
+            v.backend != device.backend
+                || v.device != device.device
+                || v.peer != device.peer
+                || v.endpoint != device.endpoint
+        }) {
+            return Err(changed());
+        }
         if let Some((id, revision)) = &source {
             let expected =
                 super::super::goals::device_draft(&db, id, revision, super::run_wire::MAX_STEPS)?;
@@ -66,7 +87,7 @@ pub(crate) async fn review(
             peer,
             device: device.device.clone(),
             backend: device.backend.clone(),
-            model_sha256: device.model_sha256.clone(),
+            model_sha256: selected.map_or_else(|| device.model_sha256.clone(), |v| v.model_sha256),
             purpose: PURPOSE.into(),
             approve_by: super::approval_deadline(t),
             start_at,
@@ -98,6 +119,7 @@ pub(crate) async fn review(
         };
         h.owned_plan = Some(Pending {
             plan,
+            primary: device.model_sha256,
             endpoint: device.endpoint,
             issued: Instant::now(),
             source,
@@ -147,21 +169,22 @@ pub(crate) async fn submit(handle: String, id: String, approvals: Vec<String>) -
             || a.view.device != plan.device
             || a.view.endpoint != pending.endpoint
             || a.view.backend != plan.backend
-            || a.view.model_sha256 != plan.model_sha256
+            || a.view.model_sha256 != pending.primary
         {
             return Err(changed());
         }
         let proof = plan.fingerprint();
         db.execute(
-            "INSERT INTO owned_runs(id,peer,fingerprint,state,completed,total,deadline,next_at)
-            VALUES(?,?,?,'unconfirmed',0,?,?,?)",
+            "INSERT INTO owned_runs(id,peer,fingerprint,state,completed,total,deadline,next_at,run_model)
+            VALUES(?,?,?,'unconfirmed',0,?,?,?,?)",
             params![
                 plan.id,
                 plan.peer,
                 proof,
                 plan.steps.len() as u32,
                 plan.deadline,
-                plan.start_at
+                plan.start_at,
+                plan.model_sha256
             ],
         )
         .map_err(storage)?;
@@ -262,6 +285,9 @@ pub(super) fn metadata(
     backend: &str,
     model: &str,
 ) -> rusqlite::Result<OwnedRun> {
+    let model = r
+        .get::<_, Option<String>>("run_model")?
+        .unwrap_or_else(|| model.to_owned());
     let state: String = r.get(2)?;
     let completed = r.get(3)?;
     let deadline: i64 = r.get(5)?;
@@ -271,10 +297,11 @@ pub(super) fn metadata(
         .and_then(|raw| serde_json::from_str::<Wait>(&raw).ok())
         .filter(|w| {
             state == "queued"
-                && next.is_some_and(|due| w.valid(due, deadline, completed, backend, model))
+                && next.is_some_and(|due| w.valid(due, deadline, completed, backend, &model))
         })
         .map(wait_view);
     Ok(OwnedRun {
+        model_sha256: model,
         local_name: r.get("local_name")?,
         id: r.get(0)?,
         peer: peer.to_owned(),
@@ -294,7 +321,7 @@ pub(crate) async fn list(handle: String, peer: String) -> Result<Vec<OwnedRun>> 
     local(&handle,move|h|{
         let db=db(h)?;
         let device=access(&db,&peer)?.view; if device.state!="ready"{return Err(changed());}
-        let mut stmt=db.prepare("SELECT id,fingerprint,state,completed,total,deadline,next_at,expires,waiting,local_name FROM owned_runs WHERE peer=?
+        let mut stmt=db.prepare("SELECT id,fingerprint,state,completed,total,deadline,next_at,expires,waiting,local_name,run_model FROM owned_runs WHERE peer=?
             ORDER BY state IN ('queued','running','cancelling','unconfirmed','cancel_pending','delete_pending') DESC,rowid DESC LIMIT 100").map_err(storage)?;
         stmt.query_map([&peer],|r|metadata(r,&peer,&device.backend,&device.model_sha256)).map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await
@@ -426,17 +453,6 @@ async fn accept(
         || (r.state == State::Queued) != r.next_at.is_some()
         || r.next_at.is_some_and(|next| next >= r.deadline || next < 0)
         || (r.state == State::Completed && !metadata_only) != r.result.is_some()
-        || r.waiting.is_some_and(|w| {
-            !r.next_at.is_some_and(|n| {
-                w.valid(
-                    n,
-                    r.deadline,
-                    r.completed,
-                    &device.backend,
-                    &device.model_sha256,
-                )
-            })
-        })
         || (metadata_only && r.state == State::Queued && r.waiting.is_none())
         || (r.state == State::Completed
             && (r.completed != r.total || r.expires > r.deadline.saturating_add(WINDOW)))
@@ -456,14 +472,18 @@ async fn accept(
         if r.state==State::Completed && r.expires<=now()?{return Err(changed());}
         let state=serde_json::to_value(r.state).map_err(storage)?.as_str().ok_or_else(invalid)?.to_owned();
         let db=db(h)?;
-        let (old,local_name):(String,Option<String>)=db.query_row("SELECT state,local_name FROM owned_runs WHERE id=? AND peer=? AND revision=?",params![id,r.peer,revision],|row|Ok((row.get(0)?,row.get(1)?))).map_err(|_|changed())?;
+        let (old,local_name,run_model):(String,Option<String>,Option<String>)=db.query_row("SELECT state,local_name,run_model FROM owned_runs WHERE id=? AND peer=? AND revision=?",params![id,r.peer,revision],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(|_|changed())?;
+        let model=run_model.unwrap_or_else(||device.model_sha256.clone());
+        if !super::wire::supported_model(&device.backend,&model) || r.waiting.is_some_and(|w| !r.next_at.is_some_and(|n| w.valid(n,r.deadline,r.completed,&device.backend,&model))) {
+            return Err(invalid());
+        }
         if !transition(&old,&state){return Err(changed());}
         let waiting=r.waiting.map(|w|serde_json::to_string(&w)).transpose().map_err(storage)?;
         if db.execute("UPDATE owned_runs SET state=?1,completed=?2,next_at=?3,expires=?4,revision=revision+1,waiting=?13,local_name=CASE WHEN ?1!='deleted' THEN local_name END
             WHERE id=?5 AND peer=?6 AND fingerprint=?7 AND revision=?8 AND deadline=?9 AND total=?10 AND completed<=?2
             AND EXISTS(SELECT 1 FROM owned_peers WHERE peer=?6 AND device=?11 AND model_sha256=?12 AND state='ready')",
             params![state,r.completed,r.next_at,r.expires,id,r.peer,proof,revision,r.deadline,r.total,device.device,device.model_sha256,waiting]).map_err(storage)?!=1{return Err(changed());}
-        Ok(OwnedRun{id,peer:r.peer,fingerprint:proof,local_name:if state=="deleted"{None}else{local_name},state,waiting:r.waiting.map(wait_view),total:r.total,completed:r.completed,deadline_unix:r.deadline.to_string(),
+        Ok(OwnedRun{model_sha256:model,id,peer:r.peer,fingerprint:proof,local_name:if state=="deleted"{None}else{local_name},state,waiting:r.waiting.map(wait_view),total:r.total,completed:r.completed,deadline_unix:r.deadline.to_string(),
             next_unix:r.next_at.map(|v|v.to_string()),expires_unix:Some(r.expires.to_string()),
             result:if old=="delete_pending" || old=="cancel_pending"{None}else{r.result}})
     }).await

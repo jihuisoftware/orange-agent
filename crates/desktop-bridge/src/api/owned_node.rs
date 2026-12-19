@@ -123,6 +123,7 @@ pub struct OwnedRunWait {
 }
 #[derive(Clone, Debug)]
 pub struct OwnedRun {
+    pub model_sha256: String,
     pub local_name: Option<String>,
     pub waiting: Option<OwnedRunWait>,
     pub id: String,
@@ -188,12 +189,20 @@ pub async fn draft_owned_goal(
     node::schedule::draft(handle, id, revision).await
 }
 
+/// Authenticated plan profiles. Separate from chat and private pool admission.
+pub async fn owned_plan_models(
+    handle: String,
+    peer: String,
+) -> Result<Vec<OwnedDevice>, BridgeError> {
+    node::plan_models(handle, peer).await
+}
 pub async fn review_owned_run(
     handle: String,
     peer: String,
     steps: Vec<OwnedRunStep>,
     start_delay: u32,
     window_seconds: u32,
+    model_sha256: Option<String>,
     goal_id: Option<String>,
     goal_revision: Option<String>,
 ) -> Result<OwnedRunReview, BridgeError> {
@@ -202,7 +211,16 @@ pub async fn review_owned_run(
         (Some(id), Some(revision)) => Some((id, revision)),
         _ => return Err(crate::host::failure("GOAL_CHANGED")),
     };
-    node::schedule::review(handle, peer, steps, start_delay, window_seconds, source).await
+    node::schedule::review(
+        handle,
+        peer,
+        steps,
+        start_delay,
+        window_seconds,
+        source,
+        model_sha256,
+    )
+    .await
 }
 pub async fn discard_owned_run(handle: String, id: String) -> Result<(), BridgeError> {
     node::schedule::discard(handle, id).await

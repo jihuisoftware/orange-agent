@@ -128,6 +128,18 @@ fn db(host: &Host) -> Result<Connection> {
         db.execute_batch("ALTER TABLE owned_runs ADD COLUMN local_name TEXT")
             .map_err(storage)?;
     }
+    if !db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_runs') WHERE name='run_model')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(storage)?
+    {
+        // Old plans could only refer to the pairing profile.
+        db.execute_batch("ALTER TABLE owned_runs ADD COLUMN run_model TEXT")
+            .map_err(storage)?;
+    }
     let backend: bool = db
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('owned_peers') WHERE name='backend')",
@@ -264,12 +276,22 @@ pub(crate) async fn devices(handle: String) -> Result<Vec<OwnedDevice>> {
 /// Discover model choices only on an explicitly opened picker. The paired
 /// device identity and primary profile remain pinned and immutable.
 pub(crate) async fn studio_models(handle: String, peer: String) -> Result<Vec<OwnedDevice>> {
+    model_catalog(handle, peer, "studio-models").await
+}
+pub(crate) async fn plan_models(handle: String, peer: String) -> Result<Vec<OwnedDevice>> {
+    model_catalog(handle, peer, "plan-models").await
+}
+async fn model_catalog(
+    handle: String,
+    peer: String,
+    route: &'static str,
+) -> Result<Vec<OwnedDevice>> {
     let a = local(&handle, move |h| access(&db(h)?, &peer)).await?;
     if a.view.state != "ready" {
         return Err(changed());
     }
     let req = a
-        .request(Method::GET, "studio-models")?
+        .request(Method::GET, route)?
         .timeout(Duration::from_secs(5));
     let profiles: Vec<Device> = match response(req).await {
         Ok(list) => list,
@@ -315,6 +337,9 @@ pub(crate) async fn studio_models(handle: String, peer: String) -> Result<Vec<Ow
             || current.key != a.key
             || current.cert != a.cert
             || current.view.endpoint != a.view.endpoint
+            || current.view.device != a.view.device
+            || current.view.backend != a.view.backend
+            || current.view.model_sha256 != a.view.model_sha256
         {
             return Err(changed());
         }

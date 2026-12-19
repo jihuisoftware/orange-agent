@@ -530,7 +530,7 @@ class _PlanTile extends StatelessWidget {
                 style: theme.textTheme.bodyMedium,
               ),
               Text(
-                '${ownedModelLabel(device.modelSha256)} · ${row.completed}/${row.total} 步',
+                '${ownedModelLabel(row.modelSha256)} · ${row.completed}/${row.total} 步',
                 style: theme.textTheme.bodySmall,
               ),
               if (!compact && active)
