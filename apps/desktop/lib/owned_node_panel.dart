@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'node_availability.dart';
+import 'nearby_pair.dart';
 import 'owned_model.dart';
 
 import 'owned_task_watch.dart';
@@ -173,7 +174,101 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
     }
   }
 
+  List<NearbyNode> nearby = [];
+  NearbyRequest? pendingPair;
+  int searchId = 0;
+  bool searching = false;
+  String? discoveryHint;
+
+  Future<void> discover() async {
+    if (!expanded ||
+        searching ||
+        Theme.of(context).platform != TargetPlatform.macOS) {
+      return;
+    }
+    final id = ++searchId;
+    setState(() {
+      searching = true;
+      nearby = [];
+      discoveryHint = null;
+    });
+    try {
+      final result = await NearbyNode.browse();
+      if (!mounted || searchId != id) return;
+      setState(() {
+        nearby = result;
+        if (result.isEmpty) {
+          discoveryHint = '在 Ubuntu 应用菜单打开“Orange Agent 配对”，然后刷新。';
+        }
+      });
+    } catch (_) {
+      if (mounted && searchId == id) {
+        setState(() => discoveryHint = '无法查找设备，请检查本地网络权限，或使用配对文件。');
+      }
+    } finally {
+      if (mounted && searchId == id) setState(() => searching = false);
+    }
+  }
+
+  Future<void> requestNearby(NearbyNode node) => run((ticket) async {
+    if (review != null ||
+        !nearby.contains(node) ||
+        devices.any((d) => d.device == node.device)) {
+      return;
+    }
+    final request = NearbyRequest(node);
+    setState(() => pendingPair = request);
+    String? payload;
+    try {
+      payload = await request.receive().timeout(const Duration(seconds: 58));
+    } catch (_) {
+      if (live(ticket)) {
+        setState(() => message = '配对窗口已关闭或连接失败。请在 Ubuntu 重新打开后刷新。');
+      }
+      return;
+    } finally {
+      request.cancel();
+      if (live(ticket)) {
+        setState(() {
+          pendingPair = null;
+          nearby.remove(node);
+        });
+      }
+    }
+    if (!live(ticket)) return;
+    if (payload == null) {
+      setState(() => message = '对方已拒绝，或等待同意超时。');
+      return;
+    }
+    final pair = await reviewOwnedModelPair(handle: handle, offerJson: payload);
+    if (!live(ticket) || !node.accepts(pair)) {
+      await discard(pair.reviewId);
+      if (live(ticket)) setState(() => message = '设备或模型发生变化，已停止配对。');
+      return;
+    }
+    await confirmOwnedAction(
+      handle: handle,
+      reviewId: pair.reviewId,
+      digest: pair.digest,
+    );
+    if (!live(ticket)) return;
+    await load(ticket, pair.peer);
+    if (live(ticket)) {
+      setState(
+        () => message = selected?.state == 'ready'
+            ? '配对成功。现在可以向这台设备提问。'
+            : '配对状态待核对。',
+      );
+    }
+  });
+
   void reset() {
+    searchId++;
+    searching = false;
+    nearby = [];
+    pendingPair?.cancel();
+    pendingPair = null;
+    discoveryHint = null;
     watch.stop();
     forgetCheck();
     ++epoch;
@@ -559,7 +654,10 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                   expanded = !expanded;
                   reset();
                 });
-                if (expanded) unawaited(run((ticket) => load(ticket, null)));
+                if (expanded) {
+                  unawaited(run((ticket) => load(ticket, null)));
+                  unawaited(discover());
+                }
               },
               icon: Icon(expanded ? Icons.expand_less : Icons.devices_outlined),
               label: const Text('自有设备推理'),
@@ -587,7 +685,46 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               const SizedBox(height: 12),
               if (r == null) ...[
                 if (Theme.of(context).platform == TargetPlatform.macOS) ...[
-                  const Text('配对文件含一次性凭据，请勿分享。仅在本机核对，确认前不会联网。'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          searching ? '正在查找附近设备…' : '附近的设备',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '刷新附近设备',
+                        onPressed: busy || searching ? null : discover,
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    ],
+                  ),
+                  if (pendingPair case final pending?)
+                    Text(
+                      '等待 Ubuntu 同意 · ${pending.label}\n两端标识应一致。无需输入，请保持此窗口打开。',
+                    )
+                  else ...[
+                    if (discoveryHint != null) Text(discoveryHint!),
+                    for (final node in nearby)
+                      if (!devices.any((d) => d.device == node.device))
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.computer),
+                          title: Text(
+                            'Ubuntu · ${ownedModelLabel(node.model)}',
+                          ),
+                          subtitle: Text(
+                            '${node.ip} · ${node.device.substring(0, 12)}',
+                          ),
+                          trailing: FilledButton(
+                            onPressed: busy ? null : () => requestNearby(node),
+                            child: const Text('请求连接'),
+                          ),
+                        ),
+                  ],
+                  const Divider(),
+                  const Text('也可手动配对。配对文件含一次性凭据，请勿分享。'),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: OutlinedButton.icon(

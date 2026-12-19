@@ -74,6 +74,7 @@ void main() {
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {
+      if (call.method == 'browseNearbyNodes') return <Object>[];
       expect(call.method, 'chooseOwnedPair');
       expect(call.arguments, isNull);
       return api.picker.future;

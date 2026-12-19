@@ -4,6 +4,7 @@ import FlutterMacOS
 import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow {
+  private var nearbyPair: NearbyPair?
   private var platformChannel: FlutterMethodChannel?
   private var modelActivityChannel: FlutterMethodChannel?
   private var imageTextChannel: FlutterMethodChannel?
@@ -223,6 +224,17 @@ class MainFlutterWindow: NSWindow {
               DesktopUpdate.check(confirmed: hash, destination: url, completion: finish)
             }
           }
+        }
+        return
+      }
+      if call.method == "browseNearbyNodes" {
+        guard self.nearbyPair == nil else { result(FlutterError(code: "BUSY", message: nil, details: nil)); return }
+        let discovery = NearbyPair()
+        self.nearbyPair = discovery
+        discovery.browse { [weak self] rows in
+          self?.nearbyPair = nil
+          if let rows = rows { result(rows) }
+          else { result(FlutterError(code: "LAN_DISCOVERY", message: nil, details: nil)) }
         }
         return
       }
