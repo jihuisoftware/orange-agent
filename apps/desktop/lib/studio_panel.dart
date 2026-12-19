@@ -108,7 +108,9 @@ class StudioPanelState extends State<StudioPanel> {
   StudioPreferences get _preferences => StudioPreferences(
     device: remote,
     localProfile: remote == null
-        ? (_preferredLocal == 'current' ? _localProfile : _preferredLocal)
+        ? (_preferredLocal == 'current' && !differentModel
+              ? _localProfile
+              : _preferredLocal)
         : 'current',
     protocol: choices.protocol,
     outputLimit: choices.outputLimit,
@@ -154,13 +156,20 @@ class StudioPanelState extends State<StudioPanel> {
         c.room?.head.archived == true) {
       return false;
     }
-    if (!dirty && (c.room == null || c.room?.preferences == _preferences)) {
+    final prefs = _preferences;
+    if (!dirty &&
+        (c.room == null ||
+            !choices.preferencesChanged(
+              c.room?.preferences,
+              prefs,
+              selectedLocal: _preferredLocal,
+            ))) {
       return true;
     }
     if (_wrongProfile || differentModel && c.room?.modelId == null) {
       return false;
     }
-    return c.checkpoint(draft.text, _preferences);
+    return c.checkpoint(draft.text, prefs);
   }
 
   void _restoreDefaults(StudioPreferences? saved) {

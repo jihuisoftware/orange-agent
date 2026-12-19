@@ -6,6 +6,37 @@ import 'package:orange_desktop/src/rust/api/studio.dart';
 import 'package:orange_desktop/studio_context.dart';
 
 void main() {
+  test('leaving a session does not persist implicit defaults or a changed running model', () {
+    final choices = TurnChoices();
+    StudioPreferences prefs(String local) => StudioPreferences(
+      localProfile: local,
+      outputLimit: choices.outputLimit,
+      protocol: choices.protocol,
+      recentDevice: false,
+    );
+    final original = prefs('current');
+    bool changed(StudioPreferences? saved, {String selected = 'current'}) =>
+        choices.preferencesChanged(
+          saved,
+          prefs('coder'),
+          selectedLocal: selected,
+        );
+    expect(changed(null), isFalse);
+    expect(changed(original), isFalse);
+    choices.manual = {1};
+    expect(changed(null), isFalse);
+    expect(changed(original), isFalse);
+    expect(changed(null, selected: 'coder'), isTrue);
+    expect(changed(original, selected: 'coder'), isTrue);
+    choices.outputLimit = 128;
+    expect(changed(null), isTrue);
+    expect(changed(original), isTrue);
+    expect(changed(prefs('coder')), isFalse);
+    choices.outputLimit = TurnChoices.defaultOutputLimit;
+    choices.protocol = 'responses';
+    expect(changed(null), isTrue);
+    expect(changed(original), isTrue);
+  });
   test('automatic device context stays within a contiguous peer and model', () {
     StudioTurn turn(String source) => StudioTurn(
       question: 'q',

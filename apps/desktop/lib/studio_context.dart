@@ -9,8 +9,26 @@ import 'src/rust/api/studio.dart';
 
 /// Draft-only choices. Rust resolves the ordinal list against the journal revision.
 class TurnChoices {
-  String protocol = 'chat_completions';
-  int outputLimit = 256;
+  static const defaultProtocol = 'chat_completions';
+  static const defaultOutputLimit = 256;
+  String protocol = defaultProtocol;
+  int outputLimit = defaultOutputLimit;
+
+  // Opening or leaving a session does not mean the user selected whichever
+  // model happens to be running. One-off history selections stay transient.
+  bool preferencesChanged(
+    StudioPreferences? saved,
+    StudioPreferences current, {
+    required String selectedLocal,
+  }) {
+    if (saved == current) return false;
+    return current.device != saved?.device ||
+        (selectedLocal != 'current' && selectedLocal != saved?.localProfile) ||
+        protocol != (saved?.protocol ?? defaultProtocol) ||
+        outputLimit != (saved?.outputLimit ?? defaultOutputLimit) ||
+        current.recentDevice != (saved?.recentDevice ?? false);
+  }
+
   Set<int>? manual;
   // A durable remote history choice may include only contiguous turns made
   // by the same peer and weight. One-off manual picks are never persisted.
