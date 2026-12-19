@@ -15,7 +15,9 @@ use std::{
     time::Duration,
 };
 use workspace::WorkspaceGrant;
+mod git;
 pub(crate) mod goals;
+pub(crate) use git::compare;
 
 type Result<T> = std::result::Result<T, BridgeError>;
 pub(super) struct Session {
@@ -315,7 +317,9 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Complet
                     _ => "DESK_TASK_FAILED",
                 })));
             }
-            Reply::Ready { .. } | Reply::Assessment { .. } => return Err(invalid()),
+            Reply::Ready { .. } | Reply::Assessment { .. } | Reply::Comparison(_) => {
+                return Err(invalid());
+            }
         }
     }
 }

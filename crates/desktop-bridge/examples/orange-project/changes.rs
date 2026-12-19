@@ -108,7 +108,7 @@ pub(super) fn save(path: &Path, data: &impl Serialize) -> Result<()> {
     File::open(parent)?.sync_all()?;
     Ok(())
 }
-fn git_diff(before: &Files, after: &Files) -> Result<String> {
+pub(super) fn git_diff(before: &Files, after: &Files) -> Result<String> {
     let tmp = tempfile::tempdir_in("/private/tmp")?;
     let base = tmp.path();
     fs::create_dir(base.join("old"))?;

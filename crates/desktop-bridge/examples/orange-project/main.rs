@@ -16,6 +16,7 @@ use schema::*;
 mod changes;
 mod coding;
 mod desk;
+mod git;
 mod runner;
 #[path = "../../src/host/project_wire.rs"]
 mod wire;

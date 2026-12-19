@@ -42,7 +42,20 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   String? note, busy;
   int epoch = 0;
   bool confirming = false;
-  Timer? timer, expiry;
+  Timer? timer, expiry, gitWatch;
+  ProjectGitView? comparison;
+  String? gitError;
+  void forgetGit() {
+    gitWatch?.cancel();
+    gitError = null;
+    comparison = null;
+  }
+
+  int advanceEpoch() {
+    forgetGit();
+    return ++epoch;
+  }
+
   WorkspaceView get workspace => widget.workspace;
   HostWorkspaceRef get scope => HostWorkspaceRef(
     workspaceId: workspace.workspaceId,
@@ -78,8 +91,12 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     if (request != null &&
         request.workspace == workspace &&
         request.handle == widget.handle &&
-        validProjectInput(request.text)) {
-      staged = request;
+        (request.text.isEmpty || validProjectInput(request.text))) {
+      if (request.text.isEmpty) {
+        linkedProject = request.project;
+      } else {
+        staged = request;
+      }
     }
   }
 
@@ -127,7 +144,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   }
 
   void release(String handle) {
-    ++epoch;
+    advanceEpoch();
     timer?.cancel();
     expiry?.cancel();
     final prev = session;
@@ -154,7 +171,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   Future<void> pair() async {
     if (busy != null) return;
-    final value = code.text.trim(), handle = widget.handle, ticket = ++epoch;
+    final value = code.text.trim(),
+        handle = widget.handle,
+        ticket = advanceEpoch();
     code.clear();
     setState(() {
       busy = '正在核对目录与配对码';
@@ -176,7 +195,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       final request = staged;
       staged = null;
       if (request != null) {
-        if (active != null || !connection.coder || goal.text.isNotEmpty) {
+        if (active != null || goal.text.isNotEmpty) {
           note = active != null ? '已有编程目标，未覆盖。' : '未填入需求，请检查编程模型和已有输入。';
         } else {
           final existing = await inspectProjectActivity(
@@ -188,8 +207,12 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           if (!live(ticket)) return;
           if (existing == null) {
             linkedProject = request.project;
-            goal.text = request.text;
-            note = null;
+            if (connection.coder) {
+              goal.text = request.text;
+              note = null;
+            } else {
+              note = '未启用编程模型。可比较 Git 版本和核对源码，需求保留在项目输入框。';
+            }
           } else {
             release(handle);
             setState(() => note = '编程目标已变化，请重新连接。');
@@ -238,7 +261,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         session?.language != 'rust') {
       return;
     }
-    final ticket = ++epoch;
+    final ticket = advanceEpoch();
     timer?.cancel();
     expiry?.cancel();
     setState(() {
@@ -446,7 +469,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         deleting) {
       return;
     }
-    final ticket = ++epoch;
+    final ticket = advanceEpoch();
     timer?.cancel();
     setState(() {
       busy = '正在核对调度计划';
@@ -517,7 +540,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   Future<void> roles(bool continuous) async {
     final r = result;
     if (r == null || r.phase != 'applied') return;
-    final ticket = ++epoch;
+    final ticket = advanceEpoch();
     timer?.cancel();
     expiry?.cancel();
     autoRoles = continuous;
@@ -615,7 +638,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       setState(() => note = '请先填写编程需求，最多 800 个 UTF-8 字节。');
       return;
     }
-    final ticket = ++epoch;
+    final ticket = advanceEpoch();
     timer?.cancel();
     setState(() {
       busy = '正在保存目标进度';
@@ -737,7 +760,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       setState(() => note = '请填写单行需求，最多 800 个 UTF-8 字节。');
       return;
     }
-    final ticket = ++epoch;
+    final ticket = advanceEpoch();
     timer?.cancel();
     expiry?.cancel();
     setState(() {
@@ -818,7 +841,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     }
   }
 
-  List<String> sections(ProjectReportView r) => r.diff
+  List<String> sections(ProjectReportView r) => chunks(r.diff);
+  List<String> chunks(String patch) => patch
       .split(RegExp(r'(?=^diff --git )', multiLine: true))
       .where((v) => v.isNotEmpty)
       .toList();
@@ -837,6 +861,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   void confirm() {
     expiry?.cancel();
+    forgetGit();
     setState(() => confirming = true);
     expiry = Timer(const Duration(seconds: 60), () {
       if (mounted) {
@@ -964,9 +989,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   }
 
   Future<void> inspectLocation(
-    ProjectReportView report,
-    ProjectLocation location,
-  ) async {
+    ProjectReportView? report,
+    ProjectLocation location, {
+    ProjectGitView? snapshot,
+  }) async {
     final project = linkedProject;
     final ticket = epoch;
     final link = session;
@@ -974,7 +1000,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         confirming ||
         project == null ||
         link == null ||
-        result != report) {
+        result != report ||
+        (snapshot != null && comparison != snapshot)) {
       return;
     }
     final handle = widget.handle, access = scope;
@@ -985,13 +1012,158 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         projectId: project,
         scope: access,
         location: location,
+        expectedSha256: snapshot?.files
+            .singleWhere((e) => e.path == location.path)
+            .sha256,
         authorized: () =>
             live(ticket) &&
             session == link &&
             linkedProject == project &&
             result == report &&
+            (snapshot == null || comparison == snapshot) &&
             workspace.permissionActive,
       ),
+    );
+  }
+
+  Future<void> compareHead() async {
+    final link = session;
+    if (link == null || busy != null || confirming) return;
+    final ticket = advanceEpoch();
+    timer?.cancel();
+    setState(() {
+      busy = '正在读取本机 Git HEAD';
+      reviewed.clear();
+    });
+    try {
+      final view = await inspectProjectHead(
+        handle: widget.handle,
+        scope: scope,
+        session: link.id,
+      );
+      if (!live(ticket)) return;
+      setState(() => comparison = view);
+      monitorGit(ticket, view, 60);
+    } catch (e) {
+      if (!live(ticket)) return;
+      setState(() {
+        final code = e is BridgeError ? e.code : '';
+        switch (code) {
+          case 'DESK_GIT_LIMIT':
+            gitError = '差异超过预览上限。请在本机 Git 工具中核对。';
+          case 'DESK_GIT_UNAVAILABLE':
+            gitError = '无法读取本机版本。请检查项目根目录的独立 .git、首次提交、源码范围和 Xcode。';
+          case 'DESK_BUSY':
+            gitError = '工具正在忙，请稍后比较。';
+          default:
+            release(widget.handle);
+            note = '项目、权限或连接已变化，已隐藏结果。请重新配对。';
+        }
+      });
+    } finally {
+      if (live(ticket)) {
+        setState(() => busy = null);
+        if (result != null) {
+          monitor(ticket, result!.fingerprint);
+        } else if (plan != null) {
+          watchPlan(ticket);
+        }
+      }
+    }
+  }
+
+  void monitorGit(int ticket, ProjectGitView view, int remaining) {
+    gitWatch = Timer(const Duration(seconds: 1), () async {
+      if (!live(ticket) || comparison != view) return;
+      if (remaining <= 1) {
+        setState(forgetGit);
+        return;
+      }
+      try {
+        final active = await listWorkspaces(
+          handle: widget.handle,
+          includeRevoked: false,
+        );
+        if (!live(ticket) || comparison != view) return;
+        if (active.contains(workspace)) {
+          monitorGit(ticket, view, remaining - 1);
+          return;
+        }
+      } catch (_) {
+        if (!live(ticket) || comparison != view) return;
+      }
+      setState(() {
+        release(widget.handle);
+        note = '目录权限无法确认，已断开。';
+      });
+    });
+  }
+
+  Widget gitPanel() {
+    final view = comparison;
+    final parts = chunks(view?.patch ?? '');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton.icon(
+              key: const ValueKey('desk-git'),
+              onPressed: compareHead,
+              icon: const Icon(Icons.difference_outlined),
+              label: Text(view == null ? '只读比较 HEAD' : '重新比较 HEAD'),
+            ),
+            if (view != null)
+              TextButton(
+                onPressed: () => setState(forgetGit),
+                child: const Text('隐藏差异'),
+              ),
+            const Text('仅在本机读取当前源码与清单的 Git 版本，不发送给模型。'),
+          ],
+        ),
+        if (gitError != null) Text(gitError!),
+        if (view != null) ...[
+          Text(
+            'HEAD ${view.head.substring(0, 12)} · 核对 ${view.files.length} 个文件 · 差异 ${parts.length}',
+            key: const ValueKey('git-summary'),
+          ),
+          const Text(
+            '已暂存和未暂存合并显示。含 HEAD 中没有的文件（包括忽略项），不含已删除文件与权限变化。快照约一分钟后隐藏。',
+          ),
+          if (parts.isEmpty) const Text('当前范围内文件内容一致。'),
+          for (final part in parts)
+            if (path(part) case final file?)
+              ExpansionTile(
+                key: ValueKey('git-file-$file'),
+                title: Text(file),
+                subtitle: Text(
+                  part.startsWith('diff --git a/new/') ? 'HEAD 中无此文件' : '已修改',
+                ),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SelectableText(
+                    part,
+                    style: const TextStyle(fontFamily: 'monospace'),
+                  ),
+                  if (linkedProject != null)
+                    for (final at in projectLocations(
+                      part,
+                      file,
+                      applied: true,
+                      targets: const [],
+                    ))
+                      TextButton.icon(
+                        key: ValueKey('git-source-$file-${at.line}'),
+                        onPressed: () =>
+                            inspectLocation(result, at, snapshot: view),
+                        icon: const Icon(Icons.manage_search),
+                        label: Text('核对当前源码与引用 · $file:${at.line}'),
+                      ),
+                ],
+              ),
+        ],
+      ],
     );
   }
 
@@ -1229,12 +1401,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 syncFailures = 0;
                 note = null;
               });
-              watchPlan(++epoch);
+              watchPlan(advanceEpoch());
             },
             child: const Text('恢复查询原任务'),
           ),
         if (link != null && busy == null) ...[
           const Text('测试在隔离副本中执行。离开页面或切到后台会断开连接。修改源码需要单独批准。'),
+          if (!confirming) gitPanel(),
           if (!confirming && plan != null)
             _ProjectGoalPlan(
               plan: plan!,

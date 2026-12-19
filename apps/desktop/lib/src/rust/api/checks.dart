@@ -54,6 +54,16 @@ Future<ProjectReportView> inspectProjectReportV4({
   scope: scope,
 );
 
+Future<ProjectGitView> inspectProjectHead({
+  required String handle,
+  required HostWorkspaceRef scope,
+  required String session,
+}) => RustLib.instance.api.crateApiChecksInspectProjectHead(
+  handle: handle,
+  scope: scope,
+  session: session,
+);
+
 Future<ProjectDeskView> pairProjectDesk({
   required String handle,
   required HostWorkspaceRef scope,
@@ -498,6 +508,48 @@ class ProjectDeskView {
           id == other.id &&
           language == other.language &&
           coder == other.coder;
+}
+
+class ProjectGitFile {
+  final String path;
+  final String sha256;
+
+  const ProjectGitFile({required this.path, required this.sha256});
+
+  @override
+  int get hashCode => path.hashCode ^ sha256.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectGitFile &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          sha256 == other.sha256;
+}
+
+class ProjectGitView {
+  final String head;
+  final List<ProjectGitFile> files;
+  final String patch;
+
+  const ProjectGitView({
+    required this.head,
+    required this.files,
+    required this.patch,
+  });
+
+  @override
+  int get hashCode => head.hashCode ^ files.hashCode ^ patch.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectGitView &&
+          runtimeType == other.runtimeType &&
+          head == other.head &&
+          files == other.files &&
+          patch == other.patch;
 }
 
 /// Project goals require a live, paired workspace, even when reading a checkpoint.

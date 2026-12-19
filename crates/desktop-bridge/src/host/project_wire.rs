@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LABEL: &[u8] = b"orange.project.desk/4";
+const LABEL: &[u8] = b"orange.project.desk/5";
 const MAX: usize = 512 * 1024;
 pub const LIFE: Duration = Duration::from_secs(1800);
 
@@ -33,6 +33,7 @@ pub struct Envelope {
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub enum Request {
+    CompareHead,
     Assess {
         fingerprint: String,
         request: String,
@@ -58,6 +59,7 @@ pub enum Request {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Reply<T> {
+    Comparison(Comparison),
     Ready {
         language: String,
         coder: bool,
@@ -256,5 +258,38 @@ impl Wire {
             )
             .map_err(|_| invalid())?;
         Ok(serde_json::from_slice(msg)?)
+    }
+}
+
+/// A one-shot local view. It never carries an approval receipt or model budget.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Comparison {
+    pub head: String,
+    pub files: std::collections::BTreeMap<String, String>,
+    pub patch: String,
+}
+impl Comparison {
+    pub fn valid(&self) -> bool {
+        self.head.len() == 40
+            && self.head.bytes().all(|b| b.is_ascii_hexdigit())
+            && self.patch.len() <= 32768
+            && (self.patch.is_empty() || self.patch.starts_with("diff --git "))
+            && !self.patch.chars().any(|c| {
+                c.is_control() && !matches!(c, '\t' | '\r' | '\n')
+                    || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            })
+            && self
+                .patch
+                .lines()
+                .filter_map(|s| s.strip_prefix("diff --git "))
+                .all(|line| {
+                    let Some((a, b)) = line.split_once(" b/new/") else {
+                        return false;
+                    };
+                    self.files.contains_key(b)
+                        && (a.strip_prefix("a/old/") == Some(b)
+                            || a.strip_prefix("a/new/") == Some(b))
+                })
     }
 }

@@ -91,7 +91,21 @@ class _ProjectActivityState extends State<ProjectActivity>
         busy = false;
         if ((open || copy != null) && old != row) issue = '进度已更新，请重新核对。';
       });
-      if (open && old == row) widget.open?.call(w);
+      if (open && old == row) {
+        // Carry the project binding only. Never copy the composer on ordinary open.
+        final link = widget.copy;
+        if (link == null) {
+          widget.open?.call(w);
+        } else {
+          link((
+            handle: widget.handle,
+            project: widget.project.id,
+            revision: widget.project.revision,
+            workspace: w,
+            text: '',
+          ));
+        }
+      }
       if (copy != null &&
           old == null &&
           row == null &&
@@ -185,7 +199,7 @@ class _ProjectActivityState extends State<ProjectActivity>
           Text('本机记录 · 未检查文件或远端', style: Theme.of(context).textTheme.bodySmall),
         ] else if (!busy && issue == null)
           const Text(
-            '暂无已保存的编程目标。先在 Orange-Project.command 选择同一目录和操作 10，启用编程并复制配对码，再回来填写需求。',
+            '暂无已保存的编程目标。请在 Orange-Project.command 选择同一目录和操作 10，复制配对码后打开项目工具。比较 Git 版本无需启用模型。',
           ),
         if (!busy &&
             issue == null &&
@@ -211,10 +225,10 @@ class _ProjectActivityState extends State<ProjectActivity>
               ],
             ],
           ),
-        if (widget.open != null && (issue == null || g != null))
+        if (!busy && widget.open != null && (issue == null || g != null))
           TextButton.icon(
             key: const ValueKey('activity-project-open'),
-            onPressed: busy ? null : () => read(open: true),
+            onPressed: () => read(open: true),
             icon: const Icon(Icons.code),
             label: const Text('打开项目工具'),
           ),

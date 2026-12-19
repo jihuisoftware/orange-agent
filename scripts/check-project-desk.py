@@ -25,7 +25,22 @@ def exercise(base,args):
        ORANGE_CARGO=str(tools['cargo'].resolve()),ORANGE_LLAMA_SERVER=str(model/'build/bin/llama-server'),
        ORANGE_CODER_GGUF=str(model/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
     command=[tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded','acceptance/project_desk_test.dart']
-    if args.schedule:
+    if args.git:
+        repo=kit/'examples/rust'
+        assert not (repo/'.git').exists() and repo.resolve().is_relative_to(base.resolve())
+        def git(*argv):
+            return subprocess.check_output(['/usr/bin/git','-c','core.hooksPath=/dev/null',
+                '-c','core.fsmonitor=false','-c','commit.gpgSign=false',*argv],cwd=repo)
+        git('init','-q')
+        git('add','Cargo.toml','Cargo.lock','src','tests')
+        git('commit','-qm','isolated project desk fixture')
+        env['OA_GIT_BASE']=git('rev-parse','HEAD').decode().strip()
+        source=repo/'src/sum.rs'
+        source.write_text('pub fn sum(a:i32,b:i32)->i32 { a + b }\\n')
+        (repo/'src/local.rs').write_text('pub fn local() {}\\n')
+        subprocess.run([*command,'--name','Git comparison from project session'],
+            cwd=ROOT/'apps/desktop',env=env,timeout=135,check=True)
+    elif args.schedule:
         assert args.package and (kit/'application/Cargo.toml').is_file()
         for phase in ('draft','generate','approve','finish','interrupt','revoke'):
             subprocess.run([*command,'--name','Durable project schedule across paired processes'],
@@ -53,6 +68,7 @@ if __name__=='__main__':
     parser.add_argument('--runtime',type=Path,required=True)
     parser.add_argument('--package',type=Path)
     tests=parser.add_mutually_exclusive_group()
+    tests.add_argument("--git",action="store_true")
     tests.add_argument('--name')
     tests.add_argument('--restart',action='store_true')
     tests.add_argument('--schedule',action='store_true',help='Real packaged Rust app schedule across separate paired clients')

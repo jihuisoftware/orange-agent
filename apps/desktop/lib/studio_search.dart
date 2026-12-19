@@ -39,11 +39,13 @@ class StudioSearchDialog extends StatefulWidget {
     required this.scope,
     required this.authorized,
     this.location,
+    this.expectedSha256,
   });
   final String handle, projectId;
   final HostWorkspaceRef scope;
   final bool Function() authorized;
   final ProjectLocation? location;
+  final String? expectedSha256;
 
   @override
   State<StudioSearchDialog> createState() => _StudioSearchDialogState();
@@ -128,6 +130,10 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
         path: at.path,
       );
       if (!mounted || n != epoch || !widget.authorized()) return;
+      if (widget.expectedSha256 != null &&
+          current.sha256 != widget.expectedSha256) {
+        throw StateError('changed');
+      }
       final hit = StudioMatch(
         path: at.path,
         line: at.line,

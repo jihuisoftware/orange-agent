@@ -979,6 +979,86 @@ void main() {
       slow.writeAsStringSync(old);
     }
   });
+  if (env.containsKey('OA_GIT_BASE')) {
+    testWidgets('Git comparison from project session', (t) async {
+      root = '$base/tool/examples/rust';
+      w = (await t.runAsync(() => grant(root, 'git-root')))!;
+      final before = snapshot();
+      final project = (await t.runAsync(() async {
+        final id = await createStudioProject(
+          handle: handle,
+          title: 'Git example',
+          workspace: scope(w),
+        );
+        return (await studioProjects(handle: handle))
+            .singleWhere((p) => p.id == id);
+      }))!;
+      final (tap, wait) = await openLinkedProject(t, project.title);
+      await wait(by('studio-input'));
+      await tap(by('studio-activity'));
+      await wait(find.textContaining('暂无已保存的编程目标'));
+      await tap(by('activity-project-open'));
+      await wait(by('desk-key'));
+      expect(find.textContaining('已暂存单行需求'), findsNothing);
+      expect(t.widget<TextField>(by('desk-key')).controller!.text, isEmpty);
+      final code = (await t.runAsync(() => start(1, model: false)))!;
+      await t.enterText(by('desk-key'), code);
+      await tap(by('desk-pair'));
+      await wait(by('desk-check'));
+
+      await tap(by('desk-git'));
+      await wait(by('git-summary'));
+      final summary = t.widget<Text>(by('git-summary')).data!;
+      expect(summary, contains(env['OA_GIT_BASE']!.substring(0, 12)));
+      expect(summary, endsWith('差异 2'));
+      expect(by('git-file-src/local.rs'), findsOneWidget);
+      expect(by('desk-review'), findsNothing);
+      await tap(by('git-file-src/sum.rs'));
+      await tap(by('git-source-src/sum.rs-1'));
+      await wait(by('repo-context'));
+      expect(
+        t.widget<SelectableText>(by('repo-context')).data,
+        contains('a + b'),
+      );
+      expect(by('repo-attach'), findsNothing);
+      Future<void> dismiss() async {
+        await tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('关闭'),
+          ),
+        );
+        await t.pumpAndSettle();
+      }
+
+      await dismiss();
+      expect(snapshot(), before);
+      final source = File('$root/src/sum.rs');
+      final original = source.readAsStringSync();
+      source.writeAsStringSync('$original// unrelated update\n');
+      await tap(by('git-source-src/sum.rs-1'));
+      await wait(find.text('授权或差异行已变化。请重新检查源码和候选。'));
+      expect(by('repo-context'), findsNothing);
+      await dismiss();
+      source.writeAsStringSync(original);
+      await t.runAsync(
+        () => revokeWorkspace(
+          handle: handle,
+          workspaceId: w.workspaceId,
+          expectedVersion: w.permissionVersion,
+        ),
+      );
+      await t.pump(const Duration(seconds: 2));
+      await wait(by('desk-key'));
+      expect(by('git-summary'), findsNothing);
+      expect(by('desk-review'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      expect(snapshot(), before);
+      debugPrint(
+        'DESK_GIT head=true changed=2 source=true staleRejected=true revoked=true unchanged=true',
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  }
   testWidgets('explicit studio input becomes an idle coding draft', (t) async {
     root = '$base/tool/examples/rust';
     w = (await t.runAsync(() => grant(root, 'input-root')))!;

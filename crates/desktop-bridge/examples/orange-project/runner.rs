@@ -34,7 +34,7 @@ fn profile(work: &Path, tools: &Path) -> Result<String> {
         literal(work)?
     ))
 }
-fn xcrun(args: &[&str]) -> Result<PathBuf> {
+pub(super) fn xcrun(args: &[&str]) -> Result<PathBuf> {
     let out = Command::new("/usr/bin/xcrun")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")

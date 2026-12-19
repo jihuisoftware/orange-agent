@@ -93,7 +93,9 @@ fn operate(
     let state = changes::State::open(root)?;
     let last = previous.take();
     let report = match req {
-        Request::Assess { .. } => return Err("review must be read-only".into()),
+        Request::CompareHead | Request::Assess { .. } => {
+            return Err("review must be read-only".into());
+        }
         Request::Review => state.review(root)?,
         Request::Check => preview(root, lang, &state, "check", None, Default::default())?,
         Request::Code { input } if coder => preview(
@@ -155,6 +157,7 @@ fn operate(
 }
 fn reason(error: &str) -> String {
     match error {
+        "Git budget" | "no reviewable Git diff" => "LIMIT",
         "no active change" => "EMPTY",
         "no model" => "MODEL",
         "model budget exhausted" => "BUDGET",
@@ -227,6 +230,12 @@ fn respond(
     last: &mut Option<(String, String)>,
     coder: bool,
 ) -> Result<Reply<Report>> {
+    if req == Request::CompareHead {
+        if owner().is_some() {
+            return Err("not a goal action".into());
+        }
+        return git::compare(root, lang).map(Reply::Comparison);
+    }
     let Request::Assess {
         fingerprint,
         request,
@@ -287,10 +296,13 @@ fn run(root: &Path, lang: &str, coder: bool) -> Result<()> {
                 active.goal = request.goal;
             }
         });
+        let reading = request.request == Request::CompareHead;
         let answer = match respond(root, lang, request.request, &mut last, coder) {
             Ok(done) => done,
             Err(e) => {
-                last = None;
+                if !reading {
+                    last = None;
+                }
                 eprintln!("项目任务未完成，未自动重试。{e}");
                 if let Some(fault) = e.downcast_ref::<wire::ModelFault>().filter(|v| v.valid()) {
                     Reply::ModelFailure(*fault)

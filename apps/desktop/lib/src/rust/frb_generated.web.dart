@@ -606,6 +606,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ProjectGitFile> dco_decode_list_project_git_file(dynamic raw);
+
+  @protected
   List<ProjectReviewStep> dco_decode_list_project_review_step(dynamic raw);
 
   @protected
@@ -1007,6 +1010,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectDeskView dco_decode_project_desk_view(dynamic raw);
+
+  @protected
+  ProjectGitFile dco_decode_project_git_file(dynamic raw);
+
+  @protected
+  ProjectGitView dco_decode_project_git_view(dynamic raw);
 
   @protected
   ProjectGoalCommand dco_decode_project_goal_command(dynamic raw);
@@ -2022,6 +2031,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ProjectGitFile> sse_decode_list_project_git_file(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProjectReviewStep> sse_decode_list_project_review_step(
     SseDeserializer deserializer,
   );
@@ -2519,6 +2533,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectDeskView sse_decode_project_desk_view(SseDeserializer deserializer);
+
+  @protected
+  ProjectGitFile sse_decode_project_git_file(SseDeserializer deserializer);
+
+  @protected
+  ProjectGitView sse_decode_project_git_view(SseDeserializer deserializer);
 
   @protected
   ProjectGoalCommand sse_decode_project_goal_command(
@@ -3841,6 +3861,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_project_git_file(
+    List<ProjectGitFile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_project_review_step(
     List<ProjectReviewStep> self,
     SseSerializer serializer,
@@ -4479,6 +4505,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_desk_view(
     ProjectDeskView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_git_file(
+    ProjectGitFile self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_git_view(
+    ProjectGitView self,
     SseSerializer serializer,
   );
 

@@ -154,6 +154,31 @@ pub struct ProjectDeskRequest {
     pub creation_token: Option<String>,
 }
 
+pub struct ProjectGitFile {
+    pub path: String,
+    pub sha256: String,
+}
+pub struct ProjectGitView {
+    pub head: String,
+    pub files: Vec<ProjectGitFile>,
+    pub patch: String,
+}
+
+pub async fn inspect_project_head(
+    handle: String,
+    scope: HostWorkspaceRef,
+    session: String,
+) -> Result<ProjectGitView, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::compare(handle, scope, session).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, scope, session);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
 pub async fn pair_project_desk(
     handle: String,
     scope: HostWorkspaceRef,

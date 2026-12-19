@@ -152,32 +152,7 @@ pub(super) async fn cargo_inputs(
     Ok(contents)
 }
 pub(super) async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
-    let mut expected = BTreeSet::new();
-    let mut layout = None;
-    match r.language.as_str() {
-        "rust" => {
-            let hash = r.files.get("Cargo.toml").ok_or_else(changed)?;
-            layout = Some(cargo_inventory(g, Some(hash), &mut expected).await?);
-        }
-        "dart" => {
-            listing(g, ".").await?;
-            expected.insert("pubspec.yaml".to_string());
-            if !r
-                .files
-                .keys()
-                .any(|k| k.starts_with("test/") && k.ends_with("_test.dart"))
-            {
-                return Err(changed());
-            }
-            for dir in ["lib", "test"] {
-                inventory(g, dir.to_string(), &mut expected).await?;
-            }
-        }
-        _ => return Err(changed()),
-    }
-    if !expected.iter().eq(r.files.keys()) {
-        return Err(changed());
-    }
+    validate_files(g, &r.language, &r.files).await?;
     if let Some(c) = &r.coding
         && r.phase != "applied"
     {
@@ -194,9 +169,41 @@ pub(super) async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> 
             }
         }
     }
+    Ok(())
+}
+pub(super) async fn validate_files(
+    g: &WorkspaceGrant,
+    language: &str,
+    files: &std::collections::BTreeMap<String, String>,
+) -> Result<()> {
+    let mut expected = BTreeSet::new();
+    let mut layout = None;
+    match language {
+        "rust" => {
+            let hash = files.get("Cargo.toml").ok_or_else(changed)?;
+            layout = Some(cargo_inventory(g, Some(hash), &mut expected).await?);
+        }
+        "dart" => {
+            listing(g, ".").await?;
+            expected.insert("pubspec.yaml".to_string());
+            if !files
+                .keys()
+                .any(|k| k.starts_with("test/") && k.ends_with("_test.dart"))
+            {
+                return Err(changed());
+            }
+            for dir in ["lib", "test"] {
+                inventory(g, dir.to_string(), &mut expected).await?;
+            }
+        }
+        _ => return Err(changed()),
+    }
+    if !expected.iter().eq(files.keys()) {
+        return Err(changed());
+    }
     let mut remaining = TOTAL_LIMIT;
     let mut contents = std::collections::BTreeMap::new();
-    for (name, hash) in &r.files {
+    for (name, hash) in files {
         let data = file(g, name, Some(hash), FILE_LIMIT).await?;
         remaining = remaining.checked_sub(data.len()).ok_or_else(changed)?;
         contents.insert(name.clone(), data);
