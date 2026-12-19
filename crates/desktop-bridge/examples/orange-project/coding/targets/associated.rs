@@ -3,6 +3,7 @@
 use super::{Outcome, Target, cargo_layout, clip};
 use std::collections::{BTreeMap, BTreeSet};
 use syn::{Expr, Item, UseTree, spanned::Spanned, visit::Visit};
+mod input;
 mod routes;
 
 // None marks an import that cannot be attributed to the current crate.
@@ -218,6 +219,7 @@ pub(super) fn prioritize(
     }
     let mut evidence = BTreeMap::<usize, String>::new();
     let mut graphs = BTreeMap::new();
+    let mut inputs = BTreeMap::new();
     for &(path, text) in tests {
         let Some(base) = package(path) else { continue };
         let manifest = files
@@ -296,6 +298,9 @@ pub(super) fn prioritize(
         let graph = graphs
             .entry(base)
             .or_insert_with(|| routes::Routes::build(files, modules, base, &crate_name, targets));
+        if cargo_layout::relative(path).is_some_and(|p| p.starts_with("tests/")) {
+            input::observe(&ast, graph, path, outcome, &mut inputs);
+        }
         for prefix in prefixes {
             collect(
                 &ast.items,
@@ -326,6 +331,16 @@ pub(super) fn prioritize(
                     sample.push_str(&example)
                 }
             }
+        }
+    }
+    for (i, samples) in inputs {
+        let target = &mut targets[i];
+        if target.owner.is_none()
+            && let Some(edit) =
+                crate::coding::expression::Edit::padded_input(target, goal, &samples)
+        {
+            target.expression = Some(edit);
+            target.rank += 400;
         }
     }
     for (i, examples) in evidence {

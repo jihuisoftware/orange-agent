@@ -4,6 +4,7 @@ use super::{Files, literals, targets::Target};
 use std::{collections::BTreeSet, ops::Range};
 use syn::{Expr, Stmt, spanned::Spanned, visit::Visit};
 
+pub(super) mod normalize;
 pub(super) mod sites;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ pub(super) struct Edit {
 enum Focus {
     Return,
     Related(sites::Group),
+    Normalize(normalize::Input),
     Constructor(BTreeSet<String>),
     Integer(String),
     ParseInput,
@@ -404,7 +406,7 @@ impl Edit {
     pub fn method(&self) -> &'static str {
         match self.focus {
             Focus::Integer(_) => "model_conversion",
-            Focus::ParseInput | Focus::SplitInput(_) => "model_text",
+            Focus::ParseInput | Focus::SplitInput(_) | Focus::Normalize(_) => "model_text",
             Focus::Return | Focus::Constructor(_) => "model_expression",
             Focus::Related(_) => "model_guard",
         }
@@ -412,6 +414,9 @@ impl Edit {
     pub fn replace(&self, t: &Target, files: &Files, raw: &str) -> Option<Files> {
         let raw = super::targets::unfence(raw)?;
         let text = raw.strip_suffix(';').unwrap_or(raw).trim();
+        if let Focus::Normalize(input) = &self.focus {
+            return input.replace(t, files, text);
+        }
         if let Focus::Related(sites) = &self.focus {
             return sites.replace(t, files, text);
         }
@@ -466,7 +471,7 @@ impl Edit {
         if let Some(input) = match &self.focus {
             Focus::ParseInput | Focus::SplitInput(_) => Some(&self.original),
             Focus::Integer(s) => Some(s),
-            Focus::Return | Focus::Related(_) | Focus::Constructor(_) => None,
+            Focus::Return | Focus::Related(_) | Focus::Normalize(_) | Focus::Constructor(_) => None,
         } {
             let mut probe = CountOperand {
                 source: text,

@@ -32,6 +32,44 @@ void main() {
       expect(after.last.text, '++raw');
     },
   );
+  test('insertion and deletion use the exact available adjacent row', () {
+    const added = '''diff --git a/old/src/status.rs b/new/src/status.rs
+@@ -7,2 +7,3 @@
+ fn check(){
++    prepare();
+     run();''';
+    final before = projectLocations(
+      added,
+      file,
+      applied: false,
+      targets: [],
+    ).single;
+    expect((before.line, before.text), (7, 'fn check(){'));
+    final applied = projectLocations(
+      added,
+      file,
+      applied: true,
+      targets: [],
+    ).single;
+    expect((applied.line, applied.text), (8, '    prepare();'));
+    final removed = added
+        .replaceFirst('-7,2 +7,3', '-7,3 +7,2')
+        .replaceFirst('+    prepare', '-    prepare');
+    final after = projectLocations(
+      removed,
+      file,
+      applied: true,
+      targets: [],
+    ).single;
+    expect((after.line, after.text), (7, 'fn check(){'));
+    const created = '''diff --git a/new/src/status.rs b/new/src/status.rs
+@@ -0,0 +1 @@
++pub fn entry(){}''';
+    expect(
+      projectLocations(created, file, applied: false, targets: []),
+      isEmpty,
+    );
+  });
   test('never infer positions for mismatched or incomplete snapshots', () {
     expect(
       projectLocations(patch, 'other', applied: false, targets: []),

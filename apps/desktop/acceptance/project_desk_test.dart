@@ -253,19 +253,29 @@ void main() {
   }
 
   final replan = env['OA_REPLAN_TASK'];
+  final external = replan != null && env['OA_REPLAN_LANGUAGE'] == 'external'
+      ? jsonDecode(env['OA_EXPECTED_REVIEW']!) as Map<String, dynamic>
+      : null;
   final blind = replan != null && env['OA_REPLAN_LANGUAGE'] == 'blind';
   final formatter = replan != null && env['OA_REPLAN_LANGUAGE'] == 'formatter';
   final methods =
       replan != null &&
-      (formatter || blind || env['OA_REPLAN_LANGUAGE'] == 'method-inputs');
-  final baseline = blind
+      (formatter ||
+          blind ||
+          external != null ||
+          env['OA_REPLAN_LANGUAGE'] == 'method-inputs');
+  final baseline = external != null
+      ? '原始测试通过 ${external["passed"]}，失败 ${external["failed"]}。'
+      : blind
       ? '原始测试通过 13，失败 4。'
       : formatter
       ? '原始测试通过 77，失败 34。'
       : '原始测试通过 12，失败 2。';
   for (final planned in replan == null ? [false, true] : [false]) {
     testWidgets(
-      blind
+      external != null
+          ? 'Review external project by behavior'
+          : blind
           ? 'Rust blind diff export from an unchanged library'
           : formatter
           ? 'Rust display wrappers on the published formatter crate'
@@ -431,7 +441,9 @@ void main() {
         }
         await wait(find.text('复测通过 · 等待逐文件核对'));
         expect(snapshot(), before);
-        final files = blind
+        final files = external != null
+            ? (external['paths'] as List).cast<String>()
+            : blind
             ? ['src/lib.rs', 'src/sequencematcher.rs']
             : formatter
             ? ['src/kebab.rs', 'src/snake.rs']
@@ -440,7 +452,29 @@ void main() {
             : replan == null
             ? ['lib/label.dart', 'lib/review.dart', 'lib/size.dart']
             : ['query/src/lib.rs', 'src/main.rs', 'utils/elapsed/src/lib.rs'];
-        if (blind) {
+        if (external != null) {
+          expect(find.text(baseline), findsOneWidget);
+          expect(find.text('复测通过 ${external["total"]}，失败 0。'), findsOneWidget);
+          final trace = t
+              .widget<CodingReview>(find.byType(CodingReview))
+              .report;
+          expect(trace.goal, replan);
+          expect(files.length, greaterThanOrEqualTo(2));
+          expect(trace.steps.map((s) => s.path).toSet(), files.toSet());
+          final useful = trace.steps.where(
+            (s) => s.state == 'improved' || s.state == 'verified',
+          );
+          expect(
+            useful.map((s) => s.symbol).toSet(),
+            (external['symbols'] as List).toSet(),
+          );
+          expect(useful.last.state, 'verified');
+          expect(useful.last.passed, external['total']);
+          for (final step in trace.steps) {
+            expect(replan, isNot(contains(step.symbol)));
+            expect(replan, isNot(contains(step.path)));
+          }
+        } else if (blind) {
           expect(find.text(baseline), findsOneWidget);
           expect(find.text('复测通过 17，失败 0。'), findsOneWidget);
           final trace = t
@@ -550,7 +584,7 @@ void main() {
             }
             await click(by('desk-file-$f'));
             await t.pumpAndSettle();
-            if (blind) {
+            if (blind || external != null) {
               final buttons = find.byWidgetPredicate(
                 (widget) =>
                     widget is TextButton &&
@@ -736,7 +770,9 @@ void main() {
             'STUDIO_REPAIR linked=true original=true baseline=true located=4 manualPair=true',
           );
           debugPrint(
-            blind
+            external != null
+                ? 'EXTERNAL_REVIEW files=${files.length} hints=0 sourceLookups=${files.length * 2} cancelled=true approved=true rolledBack=true'
+                : blind
                 ? 'BLIND_REVIEW nameHints=0 files=2 functions=3 sourceLookups=4 cancelled=true applied=true rolledBack=true'
                 : formatter
                 ? 'FORMATTER_REVIEW cases=77,88,111 files=2 sourceLookups=4 cancelled=true applied=true rolledBack=true exported=false'

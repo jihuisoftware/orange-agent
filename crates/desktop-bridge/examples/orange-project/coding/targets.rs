@@ -327,7 +327,8 @@ pub(super) fn body_changes_only(
         if old[a.body.clone()] != *body
             && (!allowed(&a.symbol)
                 || (a.definition.len() > FULL_LIMIT
-                    && !super::expression::sites::authorized(a, &old[a.body.clone()], body))
+                    && !super::expression::sites::authorized(a, &old[a.body.clone()], body)
+                    && !super::expression::normalize::authorized(a, &old[a.body.clone()], body))
                 || if lang == "rust" {
                     rust_body(body, &a.symbol).as_deref() != Some(body)
                 } else {
@@ -515,6 +516,9 @@ pub(super) fn all(files: &Files, lang: &str, goal: &str, outcome: &Outcome) -> R
                 true
             } else {
                 t.definition.len() <= FULL_LIMIT
+                    || t.expression
+                        .as_ref()
+                        .is_some_and(|edit| edit.normalizes_input())
             }
         });
     }

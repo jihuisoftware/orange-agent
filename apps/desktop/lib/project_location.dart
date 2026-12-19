@@ -11,8 +11,9 @@ final _hunk = RegExp(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@');
 final _identifier = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,127}$');
 final _reference = RegExp(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|::)');
 
-/// Return one exact non-empty changed line per hunk on the *current* side.
-/// For additions before apply or deletions after apply the side can be absent.
+/// Prefer a changed line on the current side. For a pure insertion or deletion
+/// use an exact adjacent context line if that side contains no changed row.
+/// Never guess a line for an absent file or a hunk without context.
 List<ProjectLocation> projectLocations(
   String part,
   String path, {
@@ -37,6 +38,8 @@ List<ProjectLocation> projectLocations(
     final symbols = targets.where(_identifier.hasMatch).take(6).toSet();
     String? text;
     var line = 0;
+    var changed = false;
+    ({String text, int line})? adjacent;
     while (left != 0 || right != 0) {
       if (++i >= rows.length || rows[i].isEmpty) return [];
       final row = rows[i];
@@ -44,6 +47,13 @@ List<ProjectLocation> projectLocations(
       final kind = row[0];
       if (![' ', '+', '-'].contains(kind)) return [];
       final content = row.substring(1).replaceFirst(RegExp(r'\r$'), '');
+      if (kind != ' ') {
+        changed = true;
+      } else if ((!changed || adjacent == null) &&
+          content.trim().isNotEmpty &&
+          content.length <= 400) {
+        adjacent = (text: content, line: applied ? fresh : old);
+      }
       if (kind != ' ' && symbols.length < 10) {
         for (final ref in _reference.allMatches(content)) {
           final name = ref[1]!;
@@ -79,6 +89,10 @@ List<ProjectLocation> projectLocations(
         right--;
       }
       if (left < 0 || right < 0) return [];
+    }
+    if (changed && text == null && adjacent != null) {
+      text = adjacent.text;
+      line = adjacent.line;
     }
     if (text != null && line > 0) {
       out.add((

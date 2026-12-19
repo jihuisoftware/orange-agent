@@ -317,6 +317,17 @@ impl Routes {
     }
 
     pub(super) fn trace(&self, path: &str, call: &[String]) -> Option<usize> {
+        self.resolve(path, call, true)
+    }
+
+    // A failed assertion with a known coordinate can also bind a direct
+    // call. Ordinary relevance ranking continues to require a forwarder.
+    pub(super) fn resolve(
+        &self,
+        path: &str,
+        call: &[String],
+        require_forward: bool,
+    ) -> Option<usize> {
         let mut current = qualify(&module(path)?, &self.library, call, false)?;
         let mut visited = BTreeSet::new();
         let mut forwarded = false;
@@ -335,7 +346,7 @@ impl Routes {
                 current = next.clone()?;
                 forwarded = true;
             } else {
-                return if forwarded {
+                return if forwarded || !require_forward {
                     self.leaves.get(&current).copied().flatten()
                 } else {
                     None
