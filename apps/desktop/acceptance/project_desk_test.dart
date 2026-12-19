@@ -229,6 +229,10 @@ void main() {
 
     Future<void> tap(Finder f) async {
       await wait(f);
+      // The draft checkpoint can change layout while the requirement tile
+      // is still expanding. Scroll to its final, visible hit target.
+      await t.pumpAndSettle();
+      await wait(f);
       await t.ensureVisible(f);
       await t.pumpAndSettle();
       await t.tap(f.hitTestable());
@@ -249,11 +253,16 @@ void main() {
   }
 
   final replan = env['OA_REPLAN_TASK'];
+  final formatter = replan != null && env['OA_REPLAN_LANGUAGE'] == 'formatter';
   final methods =
-      replan != null && env['OA_REPLAN_LANGUAGE'] == 'method-inputs';
+      replan != null &&
+      (formatter || env['OA_REPLAN_LANGUAGE'] == 'method-inputs');
+  final baseline = formatter ? '原始测试通过 77，失败 34。' : '原始测试通过 12，失败 2。';
   for (final planned in replan == null ? [false, true] : [false]) {
     testWidgets(
-      methods
+      formatter
+          ? 'Rust display wrappers on the published formatter crate'
+          : methods
           ? 'Rust associated methods on the published parser crate'
           : replan != null
           ? 'Rust project replans three files and rolls back after independent review'
@@ -300,7 +309,9 @@ void main() {
         }
 
         if (methods) {
-          const title = 'Linked parser library';
+          final title = formatter
+              ? 'Linked formatter library'
+              : 'Linked parser library';
           await t.runAsync(
             () => createStudioProject(
               handle: handle,
@@ -357,7 +368,7 @@ void main() {
           await click(by('desk-check'));
           await wait(by('desk-phase'));
           expect(find.text('核对需求，生成候选修改'), findsOneWidget);
-          expect(find.text('原始测试通过 12，失败 2。'), findsOneWidget);
+          expect(find.text(baseline), findsOneWidget);
           expect(snapshot(), before);
         } else {
           await t.enterText(by('desk-goal'), replan ?? objective);
@@ -401,13 +412,33 @@ void main() {
         }
         await wait(find.text('复测通过 · 等待逐文件核对'));
         expect(snapshot(), before);
-        final files = methods
+        final files = formatter
+            ? ['src/kebab.rs', 'src/snake.rs']
+            : methods
             ? ['src/date.rs', 'src/version.rs']
             : replan == null
             ? ['lib/label.dart', 'lib/review.dart', 'lib/size.dart']
             : ['query/src/lib.rs', 'src/main.rs', 'utils/elapsed/src/lib.rs'];
-        if (methods) {
-          expect(find.text('原始测试通过 12，失败 2。'), findsOneWidget);
+        if (formatter) {
+          expect(find.text(baseline), findsOneWidget);
+          expect(find.text('复测通过 111，失败 0。'), findsOneWidget);
+          final trace = t
+              .widget<CodingReview>(find.byType(CodingReview))
+              .report;
+          expect(trace.goal, replan);
+          expect(trace.steps.map((s) => s.path), files);
+          expect(trace.steps.map((s) => s.symbol), [
+            'to_kebab_case',
+            'to_snake_case',
+          ]);
+          expect(trace.steps.map((s) => s.method), [
+            'model_expression',
+            'model_expression',
+          ]);
+          expect(trace.steps.map((s) => s.state), ['improved', 'verified']);
+          expect(trace.steps.map((s) => s.passed), [88, 111]);
+        } else if (methods) {
+          expect(find.text(baseline), findsOneWidget);
           expect(find.text('复测通过 14，失败 0。'), findsOneWidget);
           final trace = t
               .widget<CodingReview>(find.byType(CodingReview))
@@ -461,7 +492,7 @@ void main() {
                 : 'REPLAN_UI tests=17,18,19,20 calls=6 expressions=1 guided=2 rules=0',
           );
         }
-        Future<void> select() async {
+        Future<void> select({bool applied = false}) async {
           for (final f in files) {
             expect(t.widget<FilledButton>(by('desk-review')).onPressed, isNull);
             if (methods) {
@@ -475,6 +506,40 @@ void main() {
             }
             await click(by('desk-file-$f'));
             await t.pumpAndSettle();
+            if (formatter) {
+              final name = f == 'src/kebab.rs' ? 'AsKebabCase' : 'AsSnakeCase';
+              final expected = applied ? name : 'crate::AsTitleCase';
+              final rows = File('$root/$f').readAsLinesSync();
+              final line =
+                  rows.indexWhere(
+                    (row) => row.trim() == '$expected(self).to_string()',
+                  ) +
+                  1;
+              expect(line, greaterThan(0));
+              await click(by('desk-source-$f-$line'));
+              await wait(by('repo-context'));
+              expect(
+                t.widget<SelectableText>(by('repo-context')).data,
+                startsWith('$line  ${rows[line - 1]}'),
+              );
+              expect(by('repo-attach'), findsNothing);
+              await click(by('repo-pivot-$name'));
+              await wait(by('repo-match-0'));
+              expect(find.textContaining('声明线索'), findsWidgets);
+              await click(by('repo-match-0'));
+              await wait(by('repo-context'));
+              await click(
+                find.descendant(
+                  of: find.byType(AlertDialog),
+                  matching: find.text('关闭'),
+                ),
+              );
+              await t.pumpAndSettle();
+              expect(
+                t.widget<CheckboxListTile>(by('desk-accept-$f')).value,
+                isFalse,
+              );
+            }
             await click(by('desk-accept-$f'));
             await t.pumpAndSettle();
           }
@@ -567,7 +632,7 @@ void main() {
             out.writeAsBytesSync(base64Decode(entry.value));
           }
         }
-        await select();
+        await select(applied: true);
         await click(by('desk-confirm'));
         await wait(find.text('已回滚并复测原件'));
         expect(snapshot(), before);
@@ -594,7 +659,9 @@ void main() {
             'STUDIO_REPAIR linked=true original=true baseline=true located=4 manualPair=true',
           );
           debugPrint(
-            'METHOD_REVIEW cases=12,13,14 files=2 cancelled=true applied=true rolledBack=true exported=false',
+            formatter
+                ? 'FORMATTER_REVIEW cases=77,88,111 files=2 sourceLookups=4 cancelled=true applied=true rolledBack=true exported=false'
+                : 'METHOD_REVIEW cases=12,13,14 files=2 cancelled=true applied=true rolledBack=true exported=false',
           );
           return;
         }

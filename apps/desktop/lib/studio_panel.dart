@@ -114,6 +114,21 @@ class StudioPanelState extends State<StudioPanel> {
     recentDevice: remote != null && choices.recentDevice,
   );
 
+  void _toggleActivity() {
+    final opening = !activity;
+    setState(() => activity = opening);
+    // Saving a new session changes the project revision. Start that write
+    // before presenting a hand-off tied to the previous revision.
+    if (opening &&
+        dirty &&
+        !c.busy &&
+        !c.hidden &&
+        !_dispatching &&
+        (!draft.value.composing.isValid || draft.value.composing.isCollapsed)) {
+      unawaited(_saveEditor());
+    }
+  }
+
   void _scheduleSave() {
     _saveTimer?.cancel();
     if (c.hidden || c.sending || _dispatching) return;
@@ -895,7 +910,7 @@ class StudioPanelState extends State<StudioPanel> {
             agent: widget.agent,
             ready: connection != null,
             deviceLabel: remote == null ? null : deviceName,
-            onSources: !c.busy && c.project?.locked == false
+            onSources: (!c.busy || c.savingEditor) && c.project?.locked == false
                 ? openSources
                 : null,
             coder: widget.coder,
@@ -1294,7 +1309,7 @@ class StudioPanelState extends State<StudioPanel> {
               IconButton(
                 key: const ValueKey('studio-activity'),
                 tooltip: '任务进度',
-                onPressed: () => setState(() => activity = !activity),
+                onPressed: _toggleActivity,
                 icon: Icon(
                   activity
                       ? Icons.view_sidebar_rounded

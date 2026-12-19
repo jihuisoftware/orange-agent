@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
 import 'chat_reference.dart';
+import 'project_location.dart';
 import 'src/rust/api/host.dart' show HostWorkspaceRef;
 import 'src/rust/api/studio.dart';
 
@@ -36,10 +38,12 @@ class StudioSearchDialog extends StatefulWidget {
     required this.projectId,
     required this.scope,
     required this.authorized,
+    this.location,
   });
   final String handle, projectId;
   final HostWorkspaceRef scope;
   final bool Function() authorized;
+  final ProjectLocation? location;
 
   @override
   State<StudioSearchDialog> createState() => _StudioSearchDialogState();
@@ -62,8 +66,14 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.location case final location?) {
+      pattern.text = location.path.endsWith('.dart') ? '**/*.dart' : '**/*.rs';
+      unawaited(openLocation(location));
+    }
     monitor = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && !widget.authorized() && (busy || results != null)) {
+      if (mounted &&
+          !widget.authorized() &&
+          (busy || results != null || preview != null)) {
         reset('当前项目授权已变化，请重新打开。');
       }
     });
@@ -100,6 +110,55 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
     });
   }
 
+  Future<void> openLocation(ProjectLocation at) async {
+    if (!widget.authorized() || busy) return;
+    final n = ++epoch;
+    setState(() {
+      busy = true;
+      selected = null;
+      results = null;
+      message = null;
+      preview = null;
+    });
+    try {
+      final current = await studioAttachment(
+        handle: widget.handle,
+        projectId: widget.projectId,
+        scope: widget.scope,
+        path: at.path,
+      );
+      if (!mounted || n != epoch || !widget.authorized()) return;
+      final hit = StudioMatch(
+        path: at.path,
+        line: at.line,
+        sha256: current.sha256,
+        excerpt: at.text,
+        shortened: false,
+      );
+      final value = await readStudioSource(
+        handle: widget.handle,
+        projectId: widget.projectId,
+        scope: widget.scope,
+        hit: hit,
+      );
+      if (!mounted || n != epoch) return;
+      if (!widget.authorized() ||
+          value.sha256 != current.sha256 ||
+          const LineSplitter().convert(value.text).first != at.text) {
+        throw StateError('changed');
+      }
+      setState(() {
+        busy = false;
+        selected = hit;
+        preview = value;
+      });
+    } catch (_) {
+      if (mounted && n == epoch) reset('授权或差异行已变化。请重新检查源码和候选。');
+    } finally {
+      if (mounted && n == epoch && busy) reset('授权已变化。');
+    }
+  }
+
   Future<void> search() async {
     if (busy || !widget.authorized() || query.text.trim().isEmpty) return;
     reset();
@@ -121,7 +180,22 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
         return;
       }
       setState(() {
-        results = response;
+        if (widget.location == null) {
+          results = response;
+        } else {
+          final declarations = <StudioMatch>[], rest = <StudioMatch>[];
+          for (final row in response.hits) {
+            (sourceHint(row, query.text) == '声明线索' ? declarations : rest).add(
+              row,
+            );
+          }
+          results = StudioSearch(
+            hits: [...declarations, ...rest],
+            files: response.files,
+            bytes: response.bytes,
+            incomplete: response.incomplete,
+          );
+        }
         busy = false;
       });
     } catch (_) {
@@ -179,13 +253,44 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
     final response = results, hit = selected, excerpt = preview;
     final theme = Theme.of(context);
     return AlertDialog(
-      title: const Text('在项目中查找源码'),
+      title: Text(widget.location == null ? '在项目中查找源码' : '核对当前源码与引用'),
       content: SizedBox(
         width: 680,
         height: 500,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.location case final at? when widget.authorized()) ...[
+              const Text('只读核对当前目录。符号查找使用文本匹配，不会批准修改或发送源码。'),
+              SizedBox(
+                height: 48,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      TextButton(
+                        onPressed: busy ? null : () => openLocation(at),
+                        child: Text('差异行 ${at.line}'),
+                      ),
+                      for (final symbol in at.symbols)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ActionChip(
+                            key: ValueKey('repo-pivot-$symbol'),
+                            label: Text(symbol),
+                            onPressed: busy
+                                ? null
+                                : () {
+                                    query.text = symbol;
+                                    unawaited(search());
+                                  },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             if (hit == null) ...[
               TextField(
                 controller: query,
@@ -270,6 +375,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
                         )
                         .map((e) => '${hit.line + e.key}  ${e.value}')
                         .join('\n'),
+                    key: const ValueKey('repo-context'),
                     style: const TextStyle(
                       fontFamily: 'monospace',
                       height: 1.6,
@@ -336,13 +442,14 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
                     selected = null;
                     preview = null;
                   }),
-            child: const Text('返回列表'),
+            child: Text(results == null ? '查找其他符号' : '返回列表'),
           ),
-          FilledButton(
-            key: const ValueKey('repo-attach'),
-            onPressed: busy ? null : () => read(hit, attach: true),
-            child: const Text('引用这一段'),
-          ),
+          if (widget.location == null)
+            FilledButton(
+              key: const ValueKey('repo-attach'),
+              onPressed: busy ? null : () => read(hit, attach: true),
+              child: const Text('引用这一段'),
+            ),
         ],
       ],
     );

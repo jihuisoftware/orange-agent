@@ -116,7 +116,7 @@ class _StudioActivityState extends State<StudioActivity> {
           if (widget.onSources != null)
             TextButton.icon(
               key: const ValueKey('studio-sources'),
-              onPressed: widget.onSources,
+              onPressed: c.busy ? null : widget.onSources,
               icon: const Icon(Icons.library_books_outlined, size: 18),
               label: const Text('项目摘要与引用'),
             ),
@@ -174,7 +174,7 @@ class _StudioActivityState extends State<StudioActivity> {
             const Divider(height: 28),
           ],
           DevicePlanCenter(
-            key: ValueKey(c.handle),
+            key: ValueKey(('device-plans', c.handle)),
             handle: c.handle,
             toWorkspaceDraft: widget.toWorkspaceDraft,
           ),
@@ -192,7 +192,7 @@ class _StudioActivityState extends State<StudioActivity> {
             const Divider(height: 28),
           ],
           _TextGoals(
-            key: ValueKey(c.handle),
+            key: ValueKey(('text-goals', c.handle)),
             studio: c,
             session: widget.goalSession,
             open: () => go(PersonalSection.goal),

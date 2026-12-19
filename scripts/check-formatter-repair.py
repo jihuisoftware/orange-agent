@@ -10,6 +10,7 @@ import tempfile
 import tomllib
 
 from environment import ROOT, tool_environment
+from project_review_case import review
 
 DIGEST = '2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea'
 REV = '070693322aee7c5c7fbee7c9964bf8d7d3a29c96'
@@ -128,6 +129,8 @@ def run(args, base):
     undo = call('rollback', applied['receipt'])
     assert undo['phase'] == 'reverted' and inventory(project) == before
     assert undo['verified']['failed'] == failed
+    if args.bridge:
+        review(exe, project, args.bridge, env, tools, GOAL, original, formatter=True)
     print(json.dumps(dict(crate='heck-0.5.0', archive=DIGEST, revision=REV,
                           injected=True, passed=passed, failed=failed, verified=passed+failed,
                           independent=checks['passed'], restored=True, steps=trace)))
@@ -137,6 +140,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     for option in ('binary', 'runtime', 'crate'):
         parser.add_argument('--'+option, required=True, type=Path)
+    parser.add_argument('--bridge', type=Path)
     if not __debug__:
         raise RuntimeError('assertions required')
     with tempfile.TemporaryDirectory(prefix='oa-formatter-', dir='/private/tmp') as tmp:

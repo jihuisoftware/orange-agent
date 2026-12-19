@@ -29,6 +29,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   final reviewButton = GlobalKey();
   ProjectDeskView? session;
   ProjectDraft? staged;
+  String? linkedProject;
   ProjectGoalView? plan;
   int budget = 6;
   bool deleting = false;
@@ -132,6 +133,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     final prev = session;
     session = null;
     staged = null;
+    linkedProject = null;
     remoteOpen = false;
     autoRoles = pauseAfterRole = false;
     plan = null;
@@ -185,6 +187,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           );
           if (!live(ticket)) return;
           if (existing == null) {
+            linkedProject = request.project;
             goal.text = request.text;
             note = null;
           } else {
@@ -960,6 +963,38 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> inspectLocation(
+    ProjectReportView report,
+    ProjectLocation location,
+  ) async {
+    final project = linkedProject;
+    final ticket = epoch;
+    final link = session;
+    if (busy != null ||
+        confirming ||
+        project == null ||
+        link == null ||
+        result != report) {
+      return;
+    }
+    final handle = widget.handle, access = scope;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => StudioSearchDialog(
+        handle: handle,
+        projectId: project,
+        scope: access,
+        location: location,
+        authorized: () =>
+            live(ticket) &&
+            session == link &&
+            linkedProject == project &&
+            result == report &&
+            workspace.permissionActive,
+      ),
+    );
+  }
+
   Widget review(ProjectReportView r) {
     final next = nextPath(r);
     final undo = r.phase == 'applied', writable = undo || r.phase == 'proposed';
@@ -1023,6 +1058,30 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                     part,
                     style: const TextStyle(fontFamily: 'monospace'),
                   ),
+                  if (writable && file != null && linkedProject != null)
+                    for (final at in projectLocations(
+                      part,
+                      file,
+                      applied: undo,
+                      targets:
+                          r.coding?.steps
+                              .where(
+                                (s) =>
+                                    s.path == file &&
+                                    (s.state == 'improved' ||
+                                        s.state == 'verified'),
+                              )
+                              .map((s) => s.symbol) ??
+                          const <String>[],
+                    ))
+                      TextButton.icon(
+                        key: ValueKey('desk-source-$file-${at.line}'),
+                        onPressed: busy != null || confirming
+                            ? null
+                            : () => inspectLocation(r, at),
+                        icon: const Icon(Icons.manage_search),
+                        label: Text('核对当前源码与引用 · $file:${at.line}'),
+                      ),
                   if (writable && file != null)
                     CheckboxListTile(
                       key: ValueKey('desk-accept-$file'),

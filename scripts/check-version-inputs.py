@@ -17,7 +17,8 @@ import tarfile
 import tempfile
 import tomllib
 
-from environment import APP, ROOT, tool_environment
+from environment import ROOT, tool_environment
+from project_review_case import review
 
 VERSION = '0.9.5'
 DIGEST = '0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a'
@@ -191,38 +192,6 @@ def setup(archive, root, checks):
         (root/'Cargo.toml').write_bytes(read('Cargo.toml.orig'))
     (root/'Cargo.lock').write_text('version = 4\n\n[[package]]\nname = "version_check"\nversion = "0.9.5"\n')
     (root/'tests/padded.rs').write_text(checks)
-
-
-def review(exe, project, bridge, env, tools, goal, after):
-    """Run the real desktop panel and launcher with a fresh private copy."""
-    with tempfile.TemporaryDirectory(prefix='oa-desk-case-',dir='/private/tmp') as tmp:
-        base=Path(tmp)
-        kit=base/'tool'
-        kit.mkdir()
-        (base/'home').mkdir()
-        source=exe.parent
-        subprocess.run(['shasum','-a','256','-c','SHA256SUMS'],cwd=source,
-                       stdout=subprocess.DEVNULL,check=True)
-        for name in ('orange-project','Orange-Project.command','PROGRAMS.sha256'):
-            shutil.copy2(source/name,kit/name)
-        for name in ('archives','bin'):
-            shutil.copytree(source/name,kit/name)
-        shutil.copytree(project,kit/'application',ignore=shutil.ignore_patterns('orange-project.json'))
-        ui,_=tool_environment()
-        ui.pop('ORANGE_EXPORT_REPORT',None)
-        ui.update(OA_DESK_ROOT=str(base),OA_DESK_BRIDGE=str(bridge.resolve(strict=True)),
-                  OA_REPLAN_TASK=goal,OA_REPLAN_LANGUAGE='method-inputs',
-                  ORANGE_CARGO=env['ORANGE_CARGO'],ORANGE_CRATE_DIR=str(kit/'archives'),
-                  ORANGE_CODER_GGUF=env['ORANGE_CODER_GGUF'],ORANGE_LLAMA_SERVER=env['ORANGE_LLAMA_SERVER'])
-        subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
-                        '--reporter','expanded','acceptance/project_desk_test.dart',
-                        '--name','Rust associated methods on the published parser crate'],
-                       cwd=APP,env=ui,timeout=420,check=True)
-        actual=base/'verified'
-        assert actual.is_dir()
-        assert {p.relative_to(actual).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in actual.rglob('*') if p.is_file()}==after
-        assert not (kit/'application/orange-project.json').exists()
 
 
 def run(args, folder):
