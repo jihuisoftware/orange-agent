@@ -78,26 +78,36 @@ struct StudioModel {
     slot: Arc<tokio::sync::Mutex<Slot>>,
 }
 
-// A second model is enabled only by the node owner. Do not accept paths,
-// memory requirements or runner options supplied by a paired client.
-async fn studio_model(root: &Path, primary: &Config) -> Result<Option<StudioModel>> {
-    use std::os::unix::fs::DirBuilderExt;
-    let marker = root.join("studio-9b.enabled");
-    if !marker.try_exists()? {
-        return Ok(None);
-    }
-    let meta = marker.symlink_metadata()?;
+fn nine_opt_in(marker: &Path) -> Result<bool> {
+    let meta = match marker.symlink_metadata() {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
     if !meta.is_file()
         || meta.nlink() != 1
         || meta.mode() & 0o077 != 0
         || meta.uid() != rustix::process::geteuid().as_raw()
         || meta.len() != 64
         || fs::read_to_string(marker)? != QWEN35_9B
-        || primary.model_id != super::PersonalModel::Half
     {
         return Err(Error::Config);
     }
+    Ok(true)
+}
+
+// A second model is enabled only by the node owner. Do not accept paths,
+// memory requirements or runner options supplied by a paired client.
+async fn studio_model(root: &Path, primary: &Config) -> Result<Option<StudioModel>> {
+    use std::os::unix::fs::DirBuilderExt;
+    if !nine_opt_in(&root.join("studio-9b.enabled"))? {
+        return Ok(None);
+    }
+    if primary.model_id != super::PersonalModel::Half {
+        return Err(Error::Config);
+    }
     let mut config = primary.clone();
+
     config.model_id = super::PersonalModel::Nine;
     config.model =
         Path::new("/var/snap/ollama/common/models/blobs").join(format!("sha256-{QWEN35_9B}"));
@@ -204,16 +214,23 @@ async fn status(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Devic
 }
 async fn models(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Vec<Device>>> {
     let node = shared.lock()?;
-    let mut primary = node.store.info(&node.peer(&h)?);
-    primary.backend = node.config.backend().into();
-    let mut list = vec![primary.clone()];
-    if let Some(extra) = &node.studio {
-        primary.model_sha256 = extra.config.model_id.digest().into();
-        list.insert(0, primary);
-    }
-    Ok(Json(list))
+    node.profiles(&h, true)
+}
+async fn plan_models(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<Vec<Device>>> {
+    let node = shared.lock()?;
+    node.profiles(&h, node.store.plan_nine_enabled())
 }
 impl Node {
+    fn profiles(&self, h: &HeaderMap, extra_allowed: bool) -> Result<Json<Vec<Device>>> {
+        let mut primary = self.store.info(&self.peer(h)?);
+        primary.backend = self.config.backend().into();
+        let mut list = vec![primary.clone()];
+        if extra_allowed && let Some(extra) = &self.studio {
+            primary.model_sha256 = extra.config.model_id.digest().into();
+            list.insert(0, primary);
+        }
+        Ok(Json(list))
+    }
     fn text_profile(&self, q: &Question) -> Result<&Config> {
         if self.config.accepts(q) {
             return Ok(&self.config);
@@ -492,6 +509,7 @@ fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
         .route("/v1/pair", post(pair))
         .route("/v1/device", get(status).delete(revoke))
         .route("/v1/studio-models", get(models))
+        .route("/v1/plan-models", get(plan_models))
         .route("/v1/readiness", get(pool::readiness))
         .route("/v1/tasks", post(submit))
         .route("/v2/runs", post(schedule::enqueue))
@@ -714,7 +732,7 @@ pub async fn serve_with_vm(
     let endpoint = format!("https://{}", listener.0.local_addr()?);
     let db = root.join("node.sqlite");
     private(&db)?;
-    let store = Store::open_for(&db, device.clone(), config.model_id)?;
+    let mut store = Store::open_for(&db, device.clone(), config.model_id)?;
     let engine = root.join("engine");
     if !engine.try_exists()? {
         use std::os::unix::fs::DirBuilderExt;
@@ -745,6 +763,7 @@ pub async fn serve_with_vm(
         fs::remove_file(&offer)?;
     }
     let studio = studio_model(root, &config).await?;
+    store.configure_plan_nine(studio.is_some() && nine_opt_in(&root.join("plan-9b.enabled"))?)?;
     let state = Shared(Arc::new(Mutex::new(Node {
         studio,
         store,

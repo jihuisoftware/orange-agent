@@ -10,6 +10,7 @@ pub(super) struct Store {
     db: Connection,
     pub device: String,
     pub model: super::PersonalModel,
+    plan_nine: bool,
 }
 impl Store {
     #[cfg(test)]
@@ -66,7 +67,12 @@ impl Store {
         schedule::open(&db)?;
         workspace::open(&db)?;
         db.execute("DELETE FROM offers", [])?;
-        Ok(Self { db, device, model })
+        Ok(Self {
+            db,
+            device,
+            model,
+            plan_nine: false,
+        })
     }
     pub fn paused(&self) -> Result<bool> {
         Ok(self.db.query_row(

@@ -51,7 +51,7 @@ impl Node {
                 receipt.deadline,
                 receipt.completed,
                 self.config.backend(),
-                self.config.model_id.digest(),
+                &self.store.queued_model(&receipt.id)?,
             ) {
                 return Err(Error::Config);
             }
@@ -144,7 +144,7 @@ pub(super) async fn forget(
 
 impl Shared {
     pub(super) async fn dispatch(&self) -> Result<()> {
-        let (gpu, front) = {
+        let (gpu, front, model) = {
             let mut node = self.lock()?;
             let at = now()?;
             if node.active.is_some() || node.closing || node.quarantined {
@@ -159,7 +159,18 @@ impl Shared {
                 node.waiting = None;
                 return Ok(());
             };
-            (node.config.nvidia.clone(), front)
+            let model = node.store.queued_model(&front.0)?;
+            let config = if model == node.config.model_id.digest() {
+                &node.config
+            } else {
+                &node
+                    .studio
+                    .as_ref()
+                    .filter(|s| s.config.model_id.digest() == model)
+                    .ok_or(Error::Config)?
+                    .config
+            };
+            (config.nvidia.clone(), front, model)
         };
         // No step has been claimed yet. Preserve the original deadline and
         // durable queued state while another process holds the GPU.
@@ -186,7 +197,7 @@ impl Shared {
             }
         };
         node.waiting = None;
-        if let Some(d) = node.store.claim(node.config.backend(), at)? {
+        if let Some(d) = node.store.claim_for(node.config.backend(), &model, at)? {
             let q = d.question.clone();
             self.launch(&mut node, q, Some(d), permit);
         }
@@ -215,11 +226,16 @@ impl Shared {
         });
         let state = self.clone();
         let (slot, engine, cfg) = match &node.studio {
-            Some(extra) if dispatch.is_none() && extra.config.accepts(&q) => (
-                extra.slot.clone(),
-                extra.engine.clone(),
-                extra.config.clone(),
-            ),
+            Some(extra)
+                if extra.config.accepts(&q)
+                    && (dispatch.is_none() || node.store.plan_nine_enabled()) =>
+            {
+                (
+                    extra.slot.clone(),
+                    extra.engine.clone(),
+                    extra.config.clone(),
+                )
+            }
             _ => (node.slot.clone(), node.engine.clone(), node.config.clone()),
         };
         tokio::spawn(async move {

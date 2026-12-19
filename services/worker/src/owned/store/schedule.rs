@@ -38,6 +38,66 @@ pub(in crate::owned) struct Dispatch {
 }
 
 impl Store {
+    // Configured once, before the HTTP listener and scheduler start. An
+    // owner removing a profile cancels its unstarted work, even on hold.
+    pub fn configure_plan_nine(&mut self, enabled: bool) -> Result<()> {
+        use crate::owned::PersonalModel;
+        if enabled && self.model != PersonalModel::Half {
+            return Err(Error::Config);
+        }
+        let tx = self.db.transaction()?;
+        let mut denied = Vec::new();
+        {
+            let mut stmt =
+                tx.prepare("SELECT id,plan,fingerprint FROM scheduled_runs WHERE state='queued'")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let p: Plan =
+                    serde_json::from_str(&row.get::<_, String>(1)?).map_err(|_| Error::Config)?;
+                if !p.valid() || p.id != id || p.fingerprint() != row.get::<_, String>(2)? {
+                    return Err(Error::Config);
+                }
+                if p.model_sha256 != self.model.digest()
+                    && !(enabled && p.model_sha256 == PersonalModel::Nine.digest())
+                {
+                    denied.push(id);
+                }
+            }
+        }
+        for id in denied {
+            tx.execute("UPDATE scheduled_runs SET state='failed',plan=NULL,answer=NULL WHERE id=? AND state='queued'",[id])?;
+        }
+        tx.commit()?;
+        self.plan_nine = enabled;
+        Ok(())
+    }
+    pub fn plan_nine_enabled(&self) -> bool {
+        self.plan_nine
+    }
+    fn plan_allowed(&self, p: &Plan) -> bool {
+        p.model_sha256 == self.model.digest()
+            || (self.plan_nine && p.model_sha256 == crate::owned::PersonalModel::Nine.digest())
+    }
+    // The profile for admission comes from the persisted, approved manifest.
+    // The TLS peer's default model is only an identity, not a reservation.
+    pub fn queued_model(&self, id: &str) -> Result<String> {
+        let (raw, binding): (String, String) = self.db.query_row(
+            "SELECT plan,fingerprint FROM scheduled_runs WHERE id=? AND state='queued'",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let p: Plan = serde_json::from_str(&raw).map_err(|_| Error::Config)?;
+        if !p.valid()
+            || !self.plan_allowed(&p)
+            || p.device != self.device
+            || p.id != id
+            || p.fingerprint() != binding
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(p.model_sha256)
+    }
     pub fn expire_runs(&self, at: i64) -> Result<()> {
         self.db.execute(
             "UPDATE scheduled_runs SET state='expired',plan=NULL,answer=NULL
@@ -99,7 +159,7 @@ impl Store {
     pub fn enqueue(&self, peer: &str, req: &Submit, backend: &str, at: i64) -> Result<Receipt> {
         let p = &req.plan;
         if !p.valid()
-            || p.model_sha256 != self.model.digest()
+            || !self.plan_allowed(p)
             || p.device != self.device
             || p.peer != peer
             || p.backend != backend
@@ -203,7 +263,11 @@ impl Store {
         )?;
         self.run(peer, id, at)
     }
+    #[cfg(test)]
     pub fn claim(&self, backend: &str, at: i64) -> Result<Option<Dispatch>> {
+        self.claim_for(backend, self.model.digest(), at)
+    }
+    pub fn claim_for(&self, backend: &str, admitted: &str, at: i64) -> Result<Option<Dispatch>> {
         self.expire_runs(at)?;
         if self.paused()? {
             return Ok(None);
@@ -220,7 +284,8 @@ impl Store {
         };
         let p: Plan = serde_json::from_str(&raw).map_err(|_| Error::Config)?;
         if !p.valid()
-            || p.model_sha256 != self.model.digest()
+            || !self.plan_allowed(&p)
+            || p.model_sha256 != admitted
             || p.id != id
             || p.peer != peer
             || p.device != self.device
@@ -380,6 +445,55 @@ mod tests {
             approvals: plan.approvals(),
             plan,
         }
+    }
+    #[test]
+    fn scheduled_secondary_is_separate_from_pairing_and_never_downgrades_after_restart() {
+        use crate::owned::wire::{MODEL, QWEN35_9B};
+        let (dir, mut s, old) = fixture();
+        let backend = "nvidia-llama.cpp";
+        let peer = old.question.peer;
+        let device = s.device.clone();
+        let mut req = request(&peer, &device);
+        req.plan.backend = backend.into();
+        req.plan.model_sha256 = QWEN35_9B.into();
+        req.approvals = req.plan.approvals();
+        assert!(s.enqueue(&peer, &req, backend, 1200).is_err());
+        s.configure_plan_nine(true).unwrap();
+        assert_eq!(s.info(&peer).model_sha256, MODEL);
+        s.enqueue(&peer, &req, backend, 1200).unwrap();
+        let id = &req.plan.id;
+        assert_eq!(s.queued_model(id).unwrap(), QWEN35_9B);
+        assert!(s.claim_for(backend, MODEL, 1400).is_err());
+        let first = s.claim_for(backend, QWEN35_9B, 1400).unwrap().unwrap();
+        s.finish_run(&first, Some("apple"), true, 1401).unwrap();
+        drop(s);
+        let mut s = Store::open(&dir.path().join("node.sqlite"), device.clone()).unwrap();
+        s.configure_plan_nine(true).unwrap();
+        let next = s.claim_for(backend, QWEN35_9B, 1406).unwrap().unwrap();
+        assert_eq!(next.question.model_sha256, QWEN35_9B);
+        assert!(next.question.text.contains("apple"));
+        s.finish_run(&next, Some("ok"), true, 1407).unwrap();
+        req.plan.id = Uuid::new_v4().to_string();
+        req.plan.approve_by = 1500;
+        req.plan.start_at = 1510;
+        req.approvals = req.plan.approvals();
+        s.enqueue(&peer, &req, backend, 1450).unwrap();
+        let mut primary = request(&peer, &device);
+        primary.plan.backend = backend.into();
+        primary.plan.approve_by = 1500;
+        primary.plan.start_at = 1510;
+        primary.approvals = primary.plan.approvals();
+        s.enqueue(&peer, &primary, backend, 1450).unwrap();
+        drop(s);
+        let mut s = Store::open(&dir.path().join("node.sqlite"), device).unwrap();
+        s.configure_plan_nine(false).unwrap();
+        assert_eq!(
+            s.run(&peer, &req.plan.id, 1510).unwrap().state,
+            State::Failed
+        );
+        let work = s.claim_for(backend, MODEL, 1510).unwrap().unwrap();
+        assert_eq!(work.id, primary.plan.id);
+        assert_eq!(work.question.model_sha256, MODEL);
     }
     #[test]
     fn gpu_model_is_bound_before_acceptance_and_through_restart() {
