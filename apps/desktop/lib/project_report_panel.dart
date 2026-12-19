@@ -517,6 +517,7 @@ class CodingReview extends StatelessWidget {
     'test_literal' => '测试常量搜索',
     'bounded_cast' => '整数转换上限检查',
     'model_expression' => '本机模型 · 返回表达式',
+    'model_guard' => '本机模型选方法 · 宿主限定修改位置',
     'model_conversion' => '本机模型 · 带类型转换提示',
     'model_text' => '本机模型 · 带文本处理提示',
     'operator' => '运算符纠错',

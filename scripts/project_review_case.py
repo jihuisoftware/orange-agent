@@ -8,7 +8,7 @@ import tempfile
 from environment import APP, tool_environment
 
 
-def review(exe, project, bridge, env, tools, goal, after, *, formatter=False):
+def review(exe, project, bridge, env, tools, goal, after, *, formatter=False, blind=False):
     """Run the real desktop panel and launcher with a fresh private copy."""
     with tempfile.TemporaryDirectory(prefix='oa-desk-case-',dir='/private/tmp') as tmp:
         base=Path(tmp)
@@ -26,12 +26,13 @@ def review(exe, project, bridge, env, tools, goal, after, *, formatter=False):
         ui,_=tool_environment()
         ui.pop('ORANGE_EXPORT_REPORT',None)
         ui.update(OA_DESK_ROOT=str(base),OA_DESK_BRIDGE=str(bridge.resolve(strict=True)),
-                  OA_REPLAN_TASK=goal,OA_REPLAN_LANGUAGE='formatter' if formatter else 'method-inputs',
+                  OA_REPLAN_TASK=goal,OA_REPLAN_LANGUAGE='blind' if blind else 'formatter' if formatter else 'method-inputs',
                   ORANGE_CARGO=env['ORANGE_CARGO'],ORANGE_CRATE_DIR=str(kit/'archives'),
                   ORANGE_CODER_GGUF=env['ORANGE_CODER_GGUF'],ORANGE_LLAMA_SERVER=env['ORANGE_LLAMA_SERVER'])
         subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
                         '--reporter','expanded','acceptance/project_desk_test.dart',
-                        '--name','Rust display wrappers on the published formatter crate' if formatter else
+                        '--name','Rust blind diff export from an unchanged library' if blind else
+                        'Rust display wrappers on the published formatter crate' if formatter else
                         'Rust associated methods on the published parser crate'],
                        cwd=APP,env=ui,timeout=420,check=True)
         actual=base/'verified'

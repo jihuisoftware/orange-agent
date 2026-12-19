@@ -365,6 +365,7 @@ impl Report {
                                     t.method.as_str(),
                                     "bounded_cast"
                                         | "model_expression"
+                                        | "model_guard"
                                         | "model_conversion"
                                         | "model_text"
                                 ))

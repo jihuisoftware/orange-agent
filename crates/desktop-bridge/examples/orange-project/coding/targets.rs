@@ -2,6 +2,8 @@ use super::*;
 use std::ops::Range;
 use syn::visit::Visit;
 mod associated;
+const FULL_LIMIT: usize = 1900;
+const INDEX_LIMIT: usize = 4096;
 
 /// A replacement can address only this body. No path or source offset is accepted from the model.
 #[derive(Debug, Clone)]
@@ -308,8 +310,8 @@ pub(super) fn body_changes_only(
     }
     let mut before = vec![];
     let mut after = vec![];
-    index_source(path, old, lang, &mut before);
-    index_source(path, new, lang, &mut after);
+    index_with_limit(path, old, lang, &mut before, INDEX_LIMIT);
+    index_with_limit(path, new, lang, &mut after, INDEX_LIMIT);
     if before.is_empty() || before.len() != after.len() {
         return false;
     }
@@ -324,6 +326,8 @@ pub(super) fn body_changes_only(
         let body = &new[b.body.clone()];
         if old[a.body.clone()] != *body
             && (!allowed(&a.symbol)
+                || (a.definition.len() > FULL_LIMIT
+                    && !super::expression::sites::authorized(a, &old[a.body.clone()], body))
                 || if lang == "rust" {
                     rust_body(body, &a.symbol).as_deref() != Some(body)
                 } else {
@@ -339,9 +343,16 @@ pub(super) fn body_changes_only(
 }
 
 pub(super) fn index_source(path: &str, text: &str, lang: &str, targets: &mut Vec<Target>) {
+    index_with_limit(path, text, lang, targets, FULL_LIMIT)
+}
+
+fn index_with_limit(path: &str, text: &str, lang: &str, targets: &mut Vec<Target>, limit: usize) {
     let mut add =
         |owner: Option<String>, symbol: String, start: usize, body: Range<usize>, end: usize| {
-            if symbol.len() > 128 || end - start > 1900 || symbol == "main" {
+            if symbol.len() > 128
+                || end - start > if lang == "rust" { limit } else { FULL_LIMIT }
+                || symbol == "main"
+            {
                 return;
             }
             if let Some(code) = text.get(start..end) {
@@ -420,7 +431,7 @@ pub(super) fn all(files: &Files, lang: &str, goal: &str, outcome: &Outcome) -> R
     };
     for (path, text) in files {
         if modules.contains(path) || (lang == "dart" && is_editable(path, text)) {
-            index_source(path, text, lang, &mut targets);
+            index_with_limit(path, text, lang, &mut targets, INDEX_LIMIT);
         }
         if targets.len() > 256 {
             return Err("project symbol budget exceeded".into());
@@ -488,6 +499,24 @@ pub(super) fn all(files: &Files, lang: &str, goal: &str, outcome: &Outcome) -> R
     }
     if lang == "rust" {
         associated::prioritize(&mut targets, &tests, outcome, goal, files, &modules);
+        // A long body can only be addressed through a bounded, evidence-backed
+        // expression change. Never include it in a full function prompt.
+        let failures = super::expression::sites::failed_assertions(files, outcome);
+        targets.retain_mut(|t| {
+            if let Some(edit) = super::expression::Edit::at_failure(
+                t,
+                &files[&t.path],
+                &outcome.diagnostics,
+                &failures,
+                goal,
+            ) {
+                t.expression = Some(edit);
+                t.rank += 400;
+                true
+            } else {
+                t.definition.len() <= FULL_LIMIT
+            }
+        });
     }
     Ok(targets)
 }

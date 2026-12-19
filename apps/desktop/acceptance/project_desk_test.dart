@@ -253,14 +253,21 @@ void main() {
   }
 
   final replan = env['OA_REPLAN_TASK'];
+  final blind = replan != null && env['OA_REPLAN_LANGUAGE'] == 'blind';
   final formatter = replan != null && env['OA_REPLAN_LANGUAGE'] == 'formatter';
   final methods =
       replan != null &&
-      (formatter || env['OA_REPLAN_LANGUAGE'] == 'method-inputs');
-  final baseline = formatter ? '原始测试通过 77，失败 34。' : '原始测试通过 12，失败 2。';
+      (formatter || blind || env['OA_REPLAN_LANGUAGE'] == 'method-inputs');
+  final baseline = blind
+      ? '原始测试通过 13，失败 4。'
+      : formatter
+      ? '原始测试通过 77，失败 34。'
+      : '原始测试通过 12，失败 2。';
   for (final planned in replan == null ? [false, true] : [false]) {
     testWidgets(
-      formatter
+      blind
+          ? 'Rust blind diff export from an unchanged library'
+          : formatter
           ? 'Rust display wrappers on the published formatter crate'
           : methods
           ? 'Rust associated methods on the published parser crate'
@@ -309,7 +316,9 @@ void main() {
         }
 
         if (methods) {
-          final title = formatter
+          final title = blind
+              ? 'Change review'
+              : formatter
               ? 'Linked formatter library'
               : 'Linked parser library';
           await t.runAsync(
@@ -422,14 +431,39 @@ void main() {
         }
         await wait(find.text('复测通过 · 等待逐文件核对'));
         expect(snapshot(), before);
-        final files = formatter
+        final files = blind
+            ? ['src/lib.rs', 'src/sequencematcher.rs']
+            : formatter
             ? ['src/kebab.rs', 'src/snake.rs']
             : methods
             ? ['src/date.rs', 'src/version.rs']
             : replan == null
             ? ['lib/label.dart', 'lib/review.dart', 'lib/size.dart']
             : ['query/src/lib.rs', 'src/main.rs', 'utils/elapsed/src/lib.rs'];
-        if (formatter) {
+        if (blind) {
+          expect(find.text(baseline), findsOneWidget);
+          expect(find.text('复测通过 17，失败 0。'), findsOneWidget);
+          final trace = t
+              .widget<CodingReview>(find.byType(CodingReview))
+              .report;
+          expect(trace.goal, replan);
+          expect(trace.steps.map((v) => v.path).toSet(), files.toSet());
+          expect(trace.steps.every((v) => v.method == 'model_guard'), isTrue);
+          for (final step in trace.steps) {
+            expect(trace.goal, isNot(contains(step.path)));
+            expect(trace.goal, isNot(contains(step.symbol)));
+          }
+          final useful = trace.steps.where(
+            (v) => v.state == 'improved' || v.state == 'verified',
+          );
+          expect(useful.map((v) => v.symbol).toSet(), {
+            'unified_diff',
+            'context_diff',
+            'get_grouped_opcodes',
+          });
+          expect(useful.last.passed, 17);
+          expect(useful.last.state, 'verified');
+        } else if (formatter) {
           expect(find.text(baseline), findsOneWidget);
           expect(find.text('复测通过 111，失败 0。'), findsOneWidget);
           final trace = t
@@ -516,7 +550,40 @@ void main() {
             }
             await click(by('desk-file-$f'));
             await t.pumpAndSettle();
-            if (formatter) {
+            if (blind) {
+              final buttons = find.byWidgetPredicate(
+                (widget) =>
+                    widget is TextButton &&
+                    widget.key is ValueKey<String> &&
+                    (widget.key! as ValueKey<String>).value.startsWith(
+                      'desk-source-$f-',
+                    ),
+              );
+              expect(buttons, findsWidgets);
+              final key =
+                  (t.widget<TextButton>(buttons.first).key! as ValueKey<String>)
+                      .value;
+              final line = int.parse(key.split('-').last);
+              final rows = File('$root/$f').readAsLinesSync();
+              await click(buttons.first);
+              await wait(by('repo-context'));
+              expect(
+                t.widget<SelectableText>(by('repo-context')).data,
+                startsWith('$line  ${rows[line - 1]}'),
+              );
+              expect(by('repo-attach'), findsNothing);
+              await click(
+                find.descendant(
+                  of: find.byType(AlertDialog),
+                  matching: find.text('关闭'),
+                ),
+              );
+              await t.pumpAndSettle();
+              expect(
+                t.widget<CheckboxListTile>(by('desk-accept-$f')).value,
+                isFalse,
+              );
+            } else if (formatter) {
               final name = f == 'src/kebab.rs' ? 'AsKebabCase' : 'AsSnakeCase';
               final expected = applied ? name : 'crate::AsTitleCase';
               final rows = File('$root/$f').readAsLinesSync();
@@ -669,7 +736,9 @@ void main() {
             'STUDIO_REPAIR linked=true original=true baseline=true located=4 manualPair=true',
           );
           debugPrint(
-            formatter
+            blind
+                ? 'BLIND_REVIEW nameHints=0 files=2 functions=3 sourceLookups=4 cancelled=true applied=true rolledBack=true'
+                : formatter
                 ? 'FORMATTER_REVIEW cases=77,88,111 files=2 sourceLookups=4 cancelled=true applied=true rolledBack=true exported=false'
                 : 'METHOD_REVIEW cases=12,13,14 files=2 cancelled=true applied=true rolledBack=true exported=false',
           );

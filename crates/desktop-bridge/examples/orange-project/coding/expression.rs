@@ -4,6 +4,7 @@ use super::{Files, literals, targets::Target};
 use std::{collections::BTreeSet, ops::Range};
 use syn::{Expr, Stmt, spanned::Spanned, visit::Visit};
 
+pub(super) mod sites;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,7 @@ pub(super) struct Edit {
 #[derive(Clone, Debug)]
 enum Focus {
     Return,
+    Related(sites::Group),
     Constructor(BTreeSet<String>),
     Integer(String),
     ParseInput,
@@ -206,6 +208,10 @@ impl Edit {
     }
 
     pub fn retry(&mut self) {
+        if let Focus::Related(group) = &self.focus {
+            self.prompt = group.retry_prompt();
+            return;
+        }
         let hint = if matches!(self.focus, Focus::Constructor(_)) {
             "Retry: answer with the local type name only, without parentheses.\n"
         } else {
@@ -400,11 +406,15 @@ impl Edit {
             Focus::Integer(_) => "model_conversion",
             Focus::ParseInput | Focus::SplitInput(_) => "model_text",
             Focus::Return | Focus::Constructor(_) => "model_expression",
+            Focus::Related(_) => "model_guard",
         }
     }
     pub fn replace(&self, t: &Target, files: &Files, raw: &str) -> Option<Files> {
         let raw = super::targets::unfence(raw)?;
         let text = raw.strip_suffix(';').unwrap_or(raw).trim();
+        if let Focus::Related(sites) = &self.focus {
+            return sites.replace(t, files, text);
+        }
         if let Focus::Constructor(choices) = &self.focus {
             if !choices.contains(text) {
                 return None;
@@ -456,7 +466,7 @@ impl Edit {
         if let Some(input) = match &self.focus {
             Focus::ParseInput | Focus::SplitInput(_) => Some(&self.original),
             Focus::Integer(s) => Some(s),
-            Focus::Return | Focus::Constructor(_) => None,
+            Focus::Return | Focus::Related(_) | Focus::Constructor(_) => None,
         } {
             let mut probe = CountOperand {
                 source: text,
