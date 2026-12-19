@@ -298,7 +298,9 @@ pub(super) fn prioritize(
         let graph = graphs
             .entry(base)
             .or_insert_with(|| routes::Routes::build(files, modules, base, &crate_name, targets));
-        if cargo_layout::relative(path).is_some_and(|p| p.starts_with("tests/")) {
+        if modules.contains(path.as_str())
+            || cargo_layout::relative(path).is_some_and(|p| p.starts_with("tests/"))
+        {
             input::observe(&ast, graph, path, outcome, &mut inputs);
         }
         for prefix in prefixes {

@@ -2,6 +2,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/project_location.dart';
 
 void main() {
+  test('Rust unit assertions stay within the failed harness and module', () {
+    const path = 'core/src/input/units/mod.rs';
+    const target = 'core/src/lib.rs';
+    const log = """     Running unittests core/src/lib.rs
+test input::units::tests::pasted ... FAILED
+thread 'input::units::tests::pasted' (53) panicked at core/src/input/units/mod.rs:21:5:
+assertion `left == right` failed
+  left: None
+ right: Some(4)""";
+    final rows = projectAssertions(log, [target, path]);
+    expect(rows.single.name, 'input::units::tests::pasted');
+    expect(rows.single.line, 21);
+    expect(projectAssertions(log, [path]), isEmpty);
+    for (final invalid in [
+      log.replaceFirst('... FAILED', '... ok'),
+      log.replaceFirst(target, 'other/src/lib.rs'),
+      log.replaceFirst("thread 'input", "thread 'copy"),
+      log.replaceFirst("thread '", "Running tests/other.rs\nthread '"),
+    ]) {
+      expect(
+        projectAssertions(invalid, [target, path, 'other/src/lib.rs']),
+        isEmpty,
+      );
+    }
+  });
   test('Dart assertion navigation requires an in-scope test and the reported argument column', () {
     const p = 'test/scale_test.dart';
     const log =

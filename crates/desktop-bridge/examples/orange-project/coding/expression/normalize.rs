@@ -1,12 +1,90 @@
-//! Closed edits for parsers with an early literal case or a byte-length
-//! precondition. A literal case retains the original buffer for diagnostics.
+//! Restrict edits to one parser input, a literal comparison or the slice
+//! used by a byte parser. Numeric conversions retain the original buffer
+//! for other branches, including diagnostic offsets.
 use super::*;
 use syn::{BinOp, FnArg, ItemFn, Lit, Pat, ReturnType, Type};
 
 #[derive(Clone, Debug)]
 pub(super) struct Input {
     variable: String,
-    case: Option<(String, Range<usize>)>,
+    site: Site,
+}
+
+#[derive(Clone, Debug)]
+enum Site {
+    Literal(String, Range<usize>),
+    Number(String, Range<usize>),
+    ByteGuard,
+}
+
+// Match explicit primitive conversions only. The input must be exactly the
+// immutable function argument and have a single eligible conversion site.
+struct Conversions<'a> {
+    input: &'a syn::Ident,
+    shadowed: bool,
+    found: Vec<(String, Range<usize>)>,
+}
+impl Conversions<'_> {
+    fn record(&mut self, receiver: &Expr, ty: &syn::Ident) {
+        if matches!(receiver,Expr::Path(p) if p.attrs.is_empty() && p.qself.is_none() && p.path.is_ident(self.input))
+        {
+            self.found
+                .push((ty.to_string(), receiver.span().byte_range()));
+        }
+    }
+}
+impl<'a> Visit<'a> for Conversions<'_> {
+    fn visit_item(&mut self, _: &'a syn::Item) {}
+    fn visit_expr_closure(&mut self, _: &'a syn::ExprClosure) {}
+    fn visit_expr_async(&mut self, _: &'a syn::ExprAsync) {}
+    fn visit_pat_ident(&mut self, p: &'a syn::PatIdent) {
+        self.shadowed |= p.ident == *self.input;
+        syn::visit::visit_pat_ident(self, p)
+    }
+    fn visit_expr_method_call(&mut self, call: &'a syn::ExprMethodCall) {
+        if call.method == "parse"
+            && call.args.is_empty()
+            && call.attrs.is_empty()
+            && let Some(params) = &call.turbofish
+            && params.args.len() == 1
+            && let Some(syn::GenericArgument::Type(Type::Path(p))) = params.args.first()
+            && p.qself.is_none()
+            && let Some(ty) = p.path.get_ident()
+        {
+            self.record(&call.receiver, ty);
+        }
+        syn::visit::visit_expr_method_call(self, call)
+    }
+    fn visit_expr_call(&mut self, call: &'a syn::ExprCall) {
+        if call.args.len() == 1
+            && call.attrs.is_empty()
+            && let Expr::Path(p) = &*call.func
+            && p.qself.is_none()
+            && p.path.leading_colon.is_none()
+            && p.path.segments.len() == 2
+            && p.path.segments.iter().all(|v| v.arguments.is_empty())
+            && p.path.segments[1].ident == "from_str"
+        {
+            self.record(&call.args[0], &p.path.segments[0].ident);
+        }
+        syn::visit::visit_expr_call(self, call)
+    }
+}
+
+fn fits(ty: &str, value: &str) -> bool {
+    macro_rules! integers {
+        ($($n:ty),+) => {
+            match ty {
+                $(stringify!($n)=>value.parse::<$n>().is_ok(),)+
+                "f32"=>value.parse::<f32>().is_ok_and(f32::is_finite),
+                "f64"=>value.parse::<f64>().is_ok_and(f64::is_finite),
+                _=>false,
+            }
+        }
+    }
+    integers!(
+        u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
+    )
 }
 
 fn requested(goal: &str) -> bool {
@@ -72,7 +150,7 @@ impl Input {
         };
         if f.sig.inputs.len() != 1
             || !f.sig.generics.params.is_empty()
-            || !matches!(ty.as_ref(),Type::Path(p) if p.path.segments.last()?.ident=="Result")
+            || !matches!(ty.as_ref(),Type::Path(p) if matches!(p.path.segments.last()?.ident.to_string().as_str(),"Result"|"Option"))
         {
             return None;
         }
@@ -96,6 +174,28 @@ impl Input {
             return None;
         }
         let variable = p.ident.to_string();
+        let mut conversions = Conversions {
+            input: &p.ident,
+            shadowed: false,
+            found: Vec::new(),
+        };
+        conversions.visit_block(&f.block);
+        if conversions.shadowed || conversions.found.len() > 1 {
+            return None;
+        }
+        if let Some((ty, span)) = conversions.found.pop() {
+            if !fits(&ty, "0") {
+                return None;
+            }
+            let start = f.block.brace_token.span.open().byte_range().start;
+            return Some(Self {
+                variable,
+                site: Site::Number(
+                    ty,
+                    span.start.checked_sub(start)?..span.end.checked_sub(start)?,
+                ),
+            });
+        }
         let Stmt::Expr(Expr::If(branch), _) = f.block.stmts.first()? else {
             return None;
         };
@@ -132,10 +232,10 @@ impl Input {
             let range = value.span().byte_range();
             return Some(Self {
                 variable,
-                case: Some((
+                site: Site::Literal(
                     lit.value(),
                     range.start.checked_sub(start)?..range.end.checked_sub(start)?,
-                )),
+                ),
             });
         }
         // All positional reads have to agree on a single slice. Only admit
@@ -154,14 +254,14 @@ impl Input {
         }
         Some(Self {
             variable,
-            case: None,
+            site: Site::ByteGuard,
         })
     }
 
     fn render(&self, body: &str) -> Option<String> {
         let name = &self.variable;
         let mut out = body.to_owned();
-        if let Some((_, span)) = &self.case {
+        if let Site::Literal(_, span) | Site::Number(_, span) = &self.site {
             if body.get(span.clone())? != name {
                 return None;
             }
@@ -205,10 +305,12 @@ impl Edit {
             return None;
         }
         let input = Input::parse(target)?;
-        if let Some((value, _)) = &input.case
-            && (samples.len() != 1 || !samples.contains(value))
-        {
-            return None;
+        match &input.site {
+            Site::Literal(value, _) if samples.len() != 1 || !samples.contains(value) => {
+                return None;
+            }
+            Site::Number(ty, _) if !samples.iter().all(|s| fits(ty, s)) => return None,
+            _ => (),
         }
         let var = &input.variable;
         let prompt = format!(
@@ -321,6 +423,115 @@ mod tests {
             );
         }
     }
+    fn unit(declaration: &str, nested: bool) -> (Files, Outcome) {
+        let (mut files, mut out) = fixture(declaration);
+        files.remove("tests/input.rs");
+        let module = if nested { "unit::checks" } else { "unit" };
+        let (open, close) = if nested {
+            ("#[cfg(test)] mod checks { use super::*;", "}")
+        } else {
+            ("", "")
+        };
+        files.insert("src/unit.rs".into(),format!("{declaration}\n{open} #[test] fn pasted() {{\n    assert_eq!(read(\" 42 \"), Some(42));\n}}{close}"));
+        out.cases = vec![(format!("unittests src/lib.rs::{module}::pasted"), false)];
+        out.diagnostics = format!(
+            "thread '{module}::pasted' (9) panicked at src/unit.rs:3:5:\nassertion `left == right` failed\n  left: None\n right: Some(42)"
+        );
+        (files, out)
+    }
+
+    #[test]
+    fn both_inline_and_module_tests_select_only_the_number_receiver() {
+        for (code, needle) in [
+            (
+                "fn read(v:&str)->Option<u32>{if let Ok(n)=v.parse::<u32>(){return Some(n)}fallback(v)}",
+                "v.parse",
+            ),
+            (
+                "fn read(v:&str)->Option<u8>{v.parse::<u8>().ok().filter(|x|*x>0)}",
+                "v.parse",
+            ),
+            (
+                "fn read(v:&str)->Option<usize>{usize::from_str(v).ok()}",
+                "_str(v)",
+            ),
+        ] {
+            for nested in [true, false] {
+                let (files, r) = unit(code, nested);
+                let list = all(
+                    &files,
+                    "rust",
+                    "Trim leading and trailing whitespace before parsing integers.",
+                    &r,
+                )
+                .unwrap();
+                let focused: Vec<_> = list.iter().filter(|t| t.expression.is_some()).collect();
+                assert_eq!(focused.len(), 1);
+                let t = focused[0];
+                assert_eq!(t.path, "src/unit.rs");
+                let e = t.expression.as_ref().unwrap();
+                assert!(e.replace(t, &files, "v.trim().parse()").is_none());
+                let edited = e.replace(t, &files, "v.trim()").unwrap();
+                let change = if needle == "v.parse" {
+                    "v.trim().parse"
+                } else {
+                    "_str(v.trim())"
+                };
+                assert_eq!(
+                    edited["src/unit.rs"],
+                    files["src/unit.rs"].replacen(needle, change, 1)
+                );
+                assert_eq!(edited["src/ignored.rs"], code);
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_receiver_shadow_and_non_numeric_values_are_not_focused() {
+        for body in [
+            "let v = other(); v.parse::<u32>().ok()",
+            "let _=v.parse::<u8>(); v.parse::<u32>().ok()",
+            "let later=||v.parse::<u32>(); later().ok()",
+            "other(v).parse::<u32>().ok()",
+            "v.parse::<Custom>().ok()",
+        ] {
+            let (f, o) = unit(&format!("fn read(v:&str)->Option<u32>{{{body}}}"), true);
+            assert!(
+                all(&f, "rust", TASK, &o)
+                    .unwrap()
+                    .iter()
+                    .all(|t| t.expression.is_none())
+            );
+        }
+        let code = "fn read(v:&str)->Option<u8>{v.parse::<u8>().ok()}";
+        for (from, to) in [
+            (" 42 ", " 256 "),
+            (" 42 ", " 4 2 "),
+            ("use super::*;", "use other::*;"),
+            ("use super::*;", "fn read(x:&str)->Option<u8>{None}"),
+            ("Some(42)", "None"),
+        ] {
+            let (mut f, o) = unit(code, true);
+            let source = f.get_mut("src/unit.rs").unwrap();
+            *source = source.replace(from, to);
+            assert!(
+                all(&f, "rust", TASK, &o)
+                    .unwrap()
+                    .iter()
+                    .all(|t| t.expression.is_none()),
+                "{to}"
+            );
+        }
+        let (f, mut o) = unit(code, true);
+        o.cases[0].0 = "unittests src/lib.rs::ignored::checks::pasted".into();
+        assert!(
+            all(&f, "rust", TASK, &o)
+                .unwrap()
+                .iter()
+                .all(|t| t.expression.is_none())
+        );
+    }
+
     #[test]
     fn large_byte_parser_accepts_only_the_normalization() {
         let src = format!(

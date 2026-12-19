@@ -106,8 +106,8 @@ List<ProjectLocation> projectLocations(
   return out;
 }
 
-/// A diagnostic is just a navigation hint. Only offer integration-test
-/// paths that are also members of the current verified project report.
+/// A diagnostic is just a navigation hint. Require the path to be present
+/// in the current verified report and match the Rust harness when applicable.
 typedef AssertionLocation = ({String name, String path, int line, int column});
 
 final _panic = RegExp(
@@ -118,6 +118,28 @@ final _dartFailure = RegExp(
   r"^'file://<project>/(test/[a-zA-Z0-9_./-]{1,210}_test\.dart)': Failed assertion: line ([1-9][0-9]{0,5}) pos ([1-9][0-9]{0,4}): '.+': is not true\.$",
 );
 
+// Unit tests may be inside a production file. Bind them to Cargo's
+// package-specific harness and the exact failed test, including module path.
+bool _unitFailure(
+  String? harness,
+  String name,
+  String path,
+  List<String> paths,
+  Set<String> failed,
+) {
+  if (harness == null || !paths.contains(harness) || !failed.contains(name)) {
+    return false;
+  }
+  final root = RegExp(r'^((?:[^/]+/)*src/)(?:lib|main)\.rs$')
+      .firstMatch(harness);
+  if (root == null || !path.startsWith(root[1]!)) return false;
+  if (path == harness) return true;
+  final leaf = path
+      .substring(root[1]!.length)
+      .replaceFirst(RegExp(r'(/mod)?\.rs$'), '');
+  return leaf.isNotEmpty && name.startsWith('${leaf.replaceAll('/', '::')}::');
+}
+
 List<AssertionLocation> projectAssertions(
   String diagnostics,
   List<String> paths,
@@ -125,7 +147,19 @@ List<AssertionLocation> projectAssertions(
   final rows = diagnostics.split('\n');
   final seen = <String>{};
   final assertions = <AssertionLocation>[];
+  String? harness;
+  final failed = <String>{};
   for (var i = 0; i < rows.length && assertions.length < 12; i++) {
+    final row = rows[i].trimLeft();
+    if (row.startsWith('Running ')) {
+      const prefix = 'Running unittests ';
+      harness = row.startsWith(prefix) ? row.substring(prefix.length) : null;
+      failed.clear();
+    } else if (row.length > 16 &&
+        row.startsWith('test ') &&
+        row.endsWith(' ... FAILED')) {
+      failed.add(row.substring(5, row.length - ' ... FAILED'.length));
+    }
     if (_dartFailure.firstMatch(rows[i]) case final dart?) {
       final path = dart[1]!,
           line = int.parse(dart[2]!),
@@ -157,7 +191,8 @@ List<AssertionLocation> projectAssertions(
     final parts = path.split('/');
     if (!paths.contains(path) ||
         !path.endsWith('.rs') ||
-        !parts.contains('tests') ||
+        !(parts.contains('tests') ||
+            _unitFailure(harness, match[1]!, path, paths, failed)) ||
         parts.any((s) => s.isEmpty || s.startsWith('.')) ||
         !seen.add('$path:$line:$column')) {
       continue;
