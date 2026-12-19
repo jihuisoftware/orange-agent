@@ -84,6 +84,18 @@ impl Journal {
     /// Trusted Host startup hook for private IPC/cache areas. Register before
     /// writing secrets or restoring workspace access. Never removes protection.
     pub fn reserve_private_directory(&mut self, path: &Path) -> Result<(), WorkspaceStoreError> {
+        self.reserve_directory(path, false)
+    }
+
+    /// A sandboxed host loses OS folder access at process exit. Reserve its own
+    /// private storage without granting access to a dormant external folder.
+    /// Every later grant must still pass open_scoped against the enlarged root set.
+    #[cfg(target_os = "macos")]
+    pub fn reserve_sandbox_directory(&mut self, path: &Path) -> Result<(), WorkspaceStoreError> {
+        self.reserve_directory(path, true)
+    }
+
+    fn reserve_directory(&mut self, path: &Path, sandbox: bool) -> Result<(), WorkspaceStoreError> {
         if path.is_symlink() {
             return Err(WorkspaceStoreError::Invalid);
         }
@@ -130,11 +142,27 @@ impl Journal {
                 })?
                 .collect::<Result<Vec<_>, _>>()?
         };
+        // A durable consent is not an open directory capability. Read, create
+        // and edit grants all register their signal before the first scoped
+        // open. Never defer an identity mismatch, a live grant or an overlap.
+        let dormant = |id: &str, root: &str, error: &std::io::Error| {
+            let root = Path::new(root);
+            sandbox
+                && matches!(
+                    error.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+                )
+                && root.is_absolute()
+                && !root.starts_with(&path)
+                && !path.starts_with(root)
+                && !self.workspace_signals.borrow().contains_key(id)
+        };
         for (owner, id, policy, root, environment, resource) in rows {
             match WorkspaceGrant::open(&owner, &id, &policy, Path::new(&root), &roots) {
                 Ok(grant)
                     if grant.environment() == environment
                         && grant.resource_identity() == resource => {}
+                Err(WorkspaceError::Io(ref error)) if dormant(&id, &root, error) => {}
                 _ => return Err(WorkspaceStoreError::Conflict),
             }
         }
@@ -155,6 +183,7 @@ impl Journal {
         for (owner, id, policy, root, resource) in mutation_rows {
             match WorkspaceGrant::open(&owner, &id, &policy, Path::new(&root), &roots) {
                 Ok(grant) if grant.resource_identity() == resource => {}
+                Err(WorkspaceError::Io(ref error)) if dormant(&id, &root, error) => {}
                 _ => return Err(WorkspaceStoreError::Conflict),
             }
         }

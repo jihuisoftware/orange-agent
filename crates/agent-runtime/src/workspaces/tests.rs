@@ -449,6 +449,39 @@ fn macos_data_volume_alias_cannot_include_private_host_state() {
     ));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn sandbox_reservation_does_not_restore_or_bypass_an_unavailable_grant() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let mut j = f.journal();
+    let view = f.authorize(&mut j);
+    let _live = j.open_workspace("alice", &view.workspace_id).unwrap();
+    let ipc = f.private.with_file_name("private-ipc");
+    std::fs::create_dir(&ipc).unwrap();
+    let mode = |bits| std::fs::Permissions::from_mode(bits);
+    std::fs::set_permissions(&ipc, mode(0o700)).unwrap();
+    std::fs::set_permissions(&f.root, mode(0)).unwrap();
+    assert!(matches!(
+        j.reserve_sandbox_directory(&ipc),
+        Err(WorkspaceStoreError::Conflict)
+    ));
+    drop(j);
+    let mut j = f.journal();
+    assert!(matches!(
+        j.reserve_private_directory(&ipc),
+        Err(WorkspaceStoreError::Conflict)
+    ));
+    j.reserve_sandbox_directory(&ipc).unwrap();
+    assert!(j.workspace("alice", &view.workspace_id).unwrap().active);
+    assert!(
+        j.authorize_workspace("alice", "forbidden", &ipc, "read-only-v1")
+            .is_err()
+    );
+    std::fs::set_permissions(&f.root, mode(0o700)).unwrap();
+    assert!(j.open_workspace("alice", &view.workspace_id).is_ok());
+}
+
 #[test]
 fn private_ipc_area_cannot_overlap_active_consent_or_be_granted_later() {
     let f = Fixture::new();
