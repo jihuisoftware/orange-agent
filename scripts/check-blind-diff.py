@@ -171,7 +171,7 @@ def exercise(a,base):
         review(exe,project,a.bridge,env,tools,TASK,changed,blind=True)
     print(json.dumps(dict(before={k:v for k,v in before.items() if changed[k]!=v},
         after={k:v for k,v in changed.items() if before[k]!=v},
-        model=proposal['coding']['model_sha256'],upstream_tests=upstream['passed'],failures=failed,
+        model=proposal['coding']['model_sha256'],upstream_tests=upstream['passed'],failures=baseline['failed'],
         ui=a.bridge is not None,bridge=sha(a.bridge) if a.bridge else None,crate='difflib-0.4.0',source=PIN,input_unchanged=True,task=TASK,steps=trace,
         tests=17,independent=count,oracle='Python difflib',no_source_hints=True,
         runner=sha(exe),restored=True,stale_refused=True,replay_refused=True),ensure_ascii=False))
