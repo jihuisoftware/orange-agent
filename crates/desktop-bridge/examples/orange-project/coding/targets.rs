@@ -31,6 +31,14 @@ impl Target {
             None => format!("{}::{}", self.path, self.symbol),
         }
     }
+    pub fn repeats_dart_body(&self, files: &Files, answer: &str) -> bool {
+        let Some(old) = files.get(&self.path).and_then(|s| s.get(self.body.clone())) else {
+            return false;
+        };
+        unfence(answer)
+            .and_then(|s| dart_body(s, &self.symbol))
+            .is_some_and(|s| s.trim() == old.trim())
+    }
     pub fn replace(&self, files: &Files, text: &str, lang: &str) -> Option<Files> {
         let answer = unfence(text)?;
         let old = &files[&self.path];

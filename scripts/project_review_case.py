@@ -24,7 +24,7 @@ def review(exe, project, bridge, env, tools, goal, after, *, formatter=False, bl
             shutil.copy2(source/name,kit/name)
         for name in ('archives','bin'):
             shutil.copytree(source/name,kit/name)
-        if external is not None:
+        if external is not None and (project/'Cargo.toml').exists():
             # The lock is fixed before analysis. Never copy Cargo config, index
             # or credentials. Only approved, checksum-matching dependencies.
             for pkg in tomllib.loads((project/'Cargo.lock').read_text())['package']:
@@ -41,6 +41,8 @@ def review(exe, project, bridge, env, tools, goal, after, *, formatter=False, bl
                   OA_REPLAN_TASK=goal,OA_REPLAN_LANGUAGE='blind' if blind else 'formatter' if formatter else 'method-inputs',
                   ORANGE_CARGO=env['ORANGE_CARGO'],ORANGE_CRATE_DIR=str(kit/'archives'),
                   ORANGE_CODER_GGUF=env['ORANGE_CODER_GGUF'],ORANGE_LLAMA_SERVER=env['ORANGE_LLAMA_SERVER'])
+        if (project/'pubspec.yaml').exists():
+            ui.update(ORANGE_DART=str(Path(env['ORANGE_DART']).resolve(strict=True)))
         if external is not None:
             ui.update(OA_REPLAN_LANGUAGE='external',OA_EXPECTED_REVIEW=json.dumps(external))
         subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',

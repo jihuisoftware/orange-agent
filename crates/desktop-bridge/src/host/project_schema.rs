@@ -369,6 +369,20 @@ impl Report {
                                         | "model_conversion"
                                         | "model_text"
                                 ))
+                            || (self.language == "dart"
+                                && t.method == "model_echo"
+                                && t.state == "rejected"
+                                && t.passed.is_none())
+                            || (self.language == "dart"
+                                && t.method == "regroup"
+                                && matches!(
+                                    t.state.as_str(),
+                                    "compile_failed"
+                                        | "regression"
+                                        | "unchanged"
+                                        | "improved"
+                                        | "verified"
+                                ))
                             || (matches!(self.version, 4 | 5)
                                 && self.language == "dart"
                                 && t.method == "operator")

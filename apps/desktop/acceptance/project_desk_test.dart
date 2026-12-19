@@ -412,40 +412,50 @@ void main() {
           await wait(by('desk-phase'));
           expect(find.text('核对需求，生成候选修改'), findsOneWidget);
           expect(find.text(baseline), findsOneWidget);
-          if (external?['assertion'] case final String path) {
+          if (external?['assertion'] != null ||
+              external?['assertions'] != null) {
+            final multi = external!['assertions'] as List?;
+            final paths =
+                multi?.cast<String>() ?? [external['assertion'] as String];
             await click(by('desk-assertions'));
             await t.pumpAndSettle();
-            final entries = find.byWidgetPredicate(
-              (w) =>
-                  w is ListTile &&
-                  w.key is ValueKey<String> &&
-                  (w.key! as ValueKey<String>).value.startsWith(
-                    'desk-assert-$path-',
-                  ),
-            );
-            expect(entries, findsNWidgets(external!['failed'] as int));
-            final id =
-                (t.widget<ListTile>(entries.first).key! as ValueKey<String>)
-                    .value;
-            final line = int.parse(id.split('-').last);
-            final text = File('$root/$path').readAsLinesSync()[line - 1];
-            await click(entries.first);
-            await wait(by('repo-context'));
-            expect(
-              t.widget<SelectableText>(by('repo-context')).data,
-              startsWith('$line  $text'),
-            );
-            expect(by('repo-attach'), findsNothing);
-            await click(
-              find.descendant(
-                of: find.byType(AlertDialog),
-                matching: find.text('关闭'),
-              ),
-            );
-            await t.pumpAndSettle();
-            expect(by('desk-confirm'), findsNothing);
+            for (final path in paths) {
+              final entries = find.byWidgetPredicate(
+                (w) =>
+                    w is ListTile &&
+                    w.key is ValueKey<String> &&
+                    (w.key! as ValueKey<String>).value.startsWith(
+                      'desk-assert-$path-',
+                    ),
+              );
+              expect(
+                entries,
+                findsNWidgets(multi == null ? external['failed'] as int : 1),
+              );
+              final id =
+                  (t.widget<ListTile>(entries.first).key! as ValueKey<String>)
+                      .value;
+              final line = int.parse(id.split('-').last);
+              final text = File('$root/$path').readAsLinesSync()[line - 1];
+              await click(entries.first);
+              await wait(by('repo-context'));
+              expect(
+                t.widget<SelectableText>(by('repo-context')).data,
+                startsWith('$line  $text'),
+              );
+              expect(by('repo-attach'), findsNothing);
+              await click(
+                find.descendant(
+                  of: find.byType(AlertDialog),
+                  matching: find.text('关闭'),
+                ),
+              );
+              await t.pumpAndSettle();
+              expect(by('desk-confirm'), findsNothing);
+            }
             await click(by('desk-assertions'));
             await t.pumpAndSettle();
+            debugPrint('ASSERTION_COUNT paths=${paths.length}');
             debugPrint(
               'ASSERTION_SOURCE checked=true linked=true approval=false',
             );
@@ -532,6 +542,11 @@ void main() {
           );
           expect(useful.last.state, 'verified');
           expect(useful.last.passed, external['total']);
+          if (external['numeric'] == true) {
+            expect(by('desk-numeric-review'), findsOneWidget);
+            expect(useful.map((s) => s.method), ['regroup', 'regroup']);
+            expect(useful.map((s) => s.passed), [1, 2]);
+          }
           for (final step in trace.steps) {
             expect(replan, isNot(contains(step.symbol)));
             expect(replan, isNot(contains(step.path)));

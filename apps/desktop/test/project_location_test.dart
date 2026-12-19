@@ -2,6 +2,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/project_location.dart';
 
 void main() {
+  test('Dart assertion navigation requires an in-scope test and the reported argument column', () {
+    const p = 'test/scale_test.dart';
+    const log =
+        "'file://<project>/$p': Failed assertion: line 7 pos 10: 'scale(3)==2': is not true.";
+    final hit = projectAssertions(log, [p]).single;
+    expect((hit.path, hit.line, hit.column), (p, 7, 10));
+    expect(
+      assertionSource(hit, '  assert(scale(3)==2);')!.symbols,
+      contains('scale'),
+    );
+    expect(assertionSource(hit, ' assert(scale(3)==2);'), isNull);
+    expect(assertionSource(hit, '//assert(scale(3)==2);'), isNull);
+    expect(projectAssertions(log, []), isEmpty);
+    for (final alt in [
+      'lib/scale_test.dart',
+      'test/../scale_test.dart',
+      'test/.private_test.dart',
+    ]) {
+      expect(projectAssertions(log.replaceFirst(p, alt), [alt]), isEmpty);
+    }
+  });
   test('assertion hints require an authorized test and matching column', () {
     String message(String name) =>
         "thread 'names::edge' (209) panicked at $name:23:5:\nassertion `left == right` failed\n  left: 9\n right: 3";

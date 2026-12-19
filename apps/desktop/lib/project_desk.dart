@@ -1066,7 +1066,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           path: failure.path,
           line: failure.line,
           sha256: file.sha256,
-          excerpt: 'assert_eq!',
+          excerpt: failure.path.endsWith('.dart') ? 'assert(' : 'assert_eq!',
           shortened: false,
         ),
       );
@@ -1236,8 +1236,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   }
 
   Widget review(ProjectReportView r) {
-    final assertions =
-        linkedProject != null && r.language == 'rust' && r.failed > 0
+    final assertions = linkedProject != null && r.failed > 0
         ? projectAssertions(r.diagnostics, r.paths)
         : const <AssertionLocation>[];
     final next = nextPath(r);
@@ -1292,6 +1291,16 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                       : () => inspectAssertion(r, failure),
                 ),
             ],
+          ),
+        if (r.coding?.steps.any(
+              (s) =>
+                  s.method == 'regroup' &&
+                  (s.state == 'improved' || s.state == 'verified'),
+            ) ==
+            true)
+          const Text(
+            '本机按代数规则调整了运算顺序。浮点舍入可能变化，写入前请核对极值和精度要求。',
+            key: ValueKey('desk-numeric-review'),
           ),
         if (r.coding != null) CodingReview(project: r),
         ExpansionTile(

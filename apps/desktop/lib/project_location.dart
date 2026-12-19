@@ -114,6 +114,10 @@ final _panic = RegExp(
   r"^thread '([A-Za-z0-9_:]{1,160})'(?: \([0-9]+\))? panicked at ([a-zA-Z0-9_./-]{1,220}):([1-9][0-9]{0,5}):([1-9][0-9]{0,4}):$",
 );
 
+final _dartFailure = RegExp(
+  r"^'file://<project>/(test/[a-zA-Z0-9_./-]{1,210}_test\.dart)': Failed assertion: line ([1-9][0-9]{0,5}) pos ([1-9][0-9]{0,4}): '.+': is not true\.$",
+);
+
 List<AssertionLocation> projectAssertions(
   String diagnostics,
   List<String> paths,
@@ -121,7 +125,25 @@ List<AssertionLocation> projectAssertions(
   final rows = diagnostics.split('\n');
   final seen = <String>{};
   final assertions = <AssertionLocation>[];
-  for (var i = 0; i + 3 < rows.length && assertions.length < 12; i++) {
+  for (var i = 0; i < rows.length && assertions.length < 12; i++) {
+    if (_dartFailure.firstMatch(rows[i]) case final dart?) {
+      final path = dart[1]!,
+          line = int.parse(dart[2]!),
+          column = int.parse(dart[3]!);
+      if (column >= 8 &&
+          paths.contains(path) &&
+          !path.split('/').any((s) => s.isEmpty || s.startsWith('.')) &&
+          seen.add('$path:$line:$column')) {
+        assertions.add((
+          name: path.split('/').last,
+          path: path,
+          line: line,
+          column: column,
+        ));
+      }
+      continue;
+    }
+    if (i + 3 >= rows.length) continue;
     final match = _panic.firstMatch(rows[i]);
     if (match == null ||
         !rows[i + 1].startsWith('assertion `left == right` failed') ||
@@ -147,15 +169,20 @@ List<AssertionLocation> projectAssertions(
 
 ProjectLocation? assertionSource(AssertionLocation failure, String row) {
   if (row.length > 400 || row.contains('\r') || row.contains('\n')) return null;
-  final start = failure.column - 1;
+  final dart = failure.path.endsWith('.dart');
+  final marker = dart ? 'assert(' : 'assert_eq!';
+  // Dart reports the argument column. Rust reports the macro name.
+  final start = failure.column - 1 - (dart ? marker.length : 0);
   if (start < 0 ||
       start >= row.length ||
       row.substring(0, start).trim().isNotEmpty ||
-      !row.startsWith('assert_eq!', start)) {
+      !row.startsWith(marker, start)) {
     return null;
   }
   final symbols = <String>{};
-  for (final match in _reference.allMatches(row.substring(start + 10))) {
+  for (final match in _reference.allMatches(
+    row.substring(start + marker.length),
+  )) {
     symbols.add(match[1]!);
     if (symbols.length == 8) break;
   }

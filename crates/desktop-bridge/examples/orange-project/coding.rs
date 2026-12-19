@@ -398,6 +398,17 @@ fn search_with(
         } else {
             t.replace(&files, &raw, lang)
         };
+        // Only a completed, parseable echo may activate arithmetic search.
+        // A failed generation or invalid answer does not authorize a change.
+        if lang == "dart" && candidate.is_none() && t.repeats_dart_body(&files, &raw) {
+            method = "model_echo";
+            if let Some(next) = dart::numeric::repair(t, &files, &last, &trace.goal)
+                && !seen.contains(&hashes(&next))
+            {
+                candidate = Some(next);
+                method = "regroup";
+            }
+        }
         if lang == "rust"
             && !scoped_input
             && retries[&key] > 1
@@ -544,7 +555,18 @@ fn search_with(
             }
         }
         eprintln!("trial {} {} {}", trace.steps.len() + 1, key, step.state);
-        let retry = if lang == "rust" && step.state == "rejected" {
+        let retry = if method == "model_echo" {
+            // A second unchanged answer to the same diagnostic must not
+            // consume a third model call on an identical prompt.
+            let hint = format!(
+                "Previous attempt: unchanged expression. Return a different expression that satisfies this failure.\n{}",
+                clip(&hints(&last), 240)
+            );
+            if advice.get(&key) == Some(&hint) {
+                retries.insert(key.clone(), 3);
+            }
+            hint
+        } else if lang == "rust" && step.state == "rejected" {
             format!(
                 "Previous attempt: no usable change. Implement the requested behavior.\n{}",
                 clip(&hints(&last), 240)

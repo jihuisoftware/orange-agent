@@ -1,6 +1,7 @@
 //! Deliberately narrow top-level Dart index. Only the returned expression is
 //! replaceable. Imports, declarations, scopes and other statements stay intact.
 use super::*;
+pub(super) mod numeric;
 use std::ops::Range;
 
 fn name(s: &str) -> bool {

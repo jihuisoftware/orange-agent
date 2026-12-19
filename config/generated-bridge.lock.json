@@ -118,7 +118,7 @@
     "crates/desktop-bridge/src/host/project_desk/goals.rs": "b36e312888af4f457e15a959e4498ac728721c2aeea36154aecef9c287dd29e0",
     "crates/desktop-bridge/src/host/project_desk.rs": "033fb5b516b2c9cf2e474d0c538e03cf0ab6d289db3ceb755ddaabfb626f37ff",
     "crates/desktop-bridge/src/host/project_report.rs": "3efedaef3465a9c878f7f56a67000697fc9778d8fe321d14a9f6f287c26cbd5c",
-    "crates/desktop-bridge/src/host/project_schema.rs": "5ecd73423975948cd64693a7693d1a9431873655a89bbd4c16a01db834e3b567",
+    "crates/desktop-bridge/src/host/project_schema.rs": "228fd9407690f436ecd93b5fc56206f04f89de910d2069503ad60f3bc630d3a9",
     "crates/desktop-bridge/src/host/project_wire.rs": "dbd96ee004f90bf5244b969de0f6ca1118f0814d78e5899638d8fdefe63359d8",
     "crates/desktop-bridge/src/host/recovery/writing.rs": "ab929700a36c94453738885c06a40fa6abc5fbd9bb8fabd9c2252bca46b3c3a0",
     "crates/desktop-bridge/src/host/recovery.rs": "edfa2e3c3f75d91052c3681797c5635cfdb540a1555bcc504790ca01dd9fd363",
