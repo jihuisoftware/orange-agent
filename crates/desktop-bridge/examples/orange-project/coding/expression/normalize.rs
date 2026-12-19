@@ -37,6 +37,16 @@ impl<'a> Visit<'a> for Conversions<'_> {
     fn visit_item(&mut self, _: &'a syn::Item) {}
     fn visit_expr_closure(&mut self, _: &'a syn::ExprClosure) {}
     fn visit_expr_async(&mut self, _: &'a syn::ExprAsync) {}
+    fn visit_arm(&mut self, arm: &'a syn::Arm) {
+        // An arm's bindings cannot shadow the scrutinee or its siblings.
+        // Keep any ambiguity that affects an actual conversion in this arm.
+        let outer = self.shadowed;
+        let start = self.found.len();
+        syn::visit::visit_arm(self, arm);
+        if self.found.len() == start {
+            self.shadowed = outer;
+        }
+    }
     fn visit_pat_ident(&mut self, p: &'a syn::PatIdent) {
         self.shadowed |= p.ident == *self.input;
         syn::visit::visit_pat_ident(self, p)
@@ -116,25 +126,18 @@ fn requested(goal: &str) -> bool {
         return false;
     }
     if matches!(
-        crate::coding::intent::split_hint(goal),
+        crate::coding::intent::parser_hint(goal),
         Some(crate::coding::intent::Trim::Both)
     ) {
         return true;
     }
-    (["首尾", "两端", "前后", "头尾"]
+    ["首尾", "两端", "前后", "头尾"]
         .iter()
         .any(|s| goal.contains(s))
         && (goal.contains("空白") || goal.contains("空格"))
         && ["应与原值等价", "允许", "兼容", "容忍", "接受"]
             .iter()
-            .any(|s| goal.contains(s)))
-        || [
-            "accept surrounding whitespace",
-            "allow surrounding spaces",
-            "tolerate surrounding whitespace",
-        ]
-        .iter()
-        .any(|s| lower.contains(s))
+            .any(|s| goal.contains(s))
 }
 
 fn method_of(e: &Expr, variable: &str, name: &str) -> bool {
@@ -487,9 +490,44 @@ mod tests {
     }
 
     #[test]
+    fn conversion_in_match_input_is_outside_arm_bindings() {
+        let code = "fn read(v:&str)->Option<u32>{ match v.parse::<u32>() { Ok(0)=>None, Ok(v)=>Some(v), Err(_)=>fallback(v) } }";
+        let (files, observation) = unit(code, false);
+        for verb in ["Allow", "Accept", "Tolerate"] {
+            for noun in ["whitespace", "spaces"] {
+                let goal = format!("{verb} surrounding {noun}. Preserve zero validation.");
+                let candidates = all(&files, "rust", &goal, &observation).unwrap();
+                let t = candidates.iter().find(|t| t.expression.is_some()).unwrap();
+                let changed = t
+                    .expression
+                    .as_ref()
+                    .unwrap()
+                    .replace(t, &files, "v.trim()")
+                    .unwrap();
+                assert_eq!(
+                    changed["src/unit.rs"],
+                    files["src/unit.rs"].replacen("v.parse", "v.trim().parse", 1)
+                );
+            }
+        }
+        for goal in [
+            "Disallow surrounding whitespace",
+            "Never allow surrounding spaces",
+            "Allow surrounding spaces after splitting",
+            "Allow surrounding whitespace but preserve leading spaces",
+            "Accept surrounding spaces. Trim trailing whitespace only.",
+        ] {
+            assert!(!super::requested(goal), "{goal}");
+        }
+    }
+
+    #[test]
     fn ambiguous_receiver_shadow_and_non_numeric_values_are_not_focused() {
         for body in [
             "let v = other(); v.parse::<u32>().ok()",
+            "match other() { Some(v) => v.parse::<u32>().ok(), None=>None }",
+            "match other() { Some(v) if v.parse::<u32>().is_ok()=>Some(1), _=>None }",
+            "match other() { Some(v) => v.parse::<u32>().ok(), None=>v.parse::<u32>().ok() }",
             "let _=v.parse::<u8>(); v.parse::<u32>().ok()",
             "let later=||v.parse::<u32>(); later().ok()",
             "other(v).parse::<u32>().ok()",

@@ -156,9 +156,17 @@ impl Trim {
     }
 }
 
-// Only the split receiver path has evidence for a whole-input English
-// request. A trim requested after decoding or field extraction is different.
 pub(super) fn split_hint(task: &str) -> Option<Trim> {
+    whole_input(task, false)
+}
+
+pub(super) fn parser_hint(task: &str) -> Option<Trim> {
+    whole_input(task, true)
+}
+
+// Accepting padding implies trimming only with failed parser evidence.
+// Preserve the stricter one-command policy for ordinary split receivers.
+fn whole_input(task: &str, parser: bool) -> Option<Trim> {
     let english = task.to_ascii_lowercase();
     if any(
         &english,
@@ -193,7 +201,7 @@ pub(super) fn split_hint(task: &str) -> Option<Trim> {
         {
             return None;
         }
-        // Require one explicit instruction. A reference to spaces elsewhere
+        // Require an explicit instruction. A reference to spaces elsewhere
         // (or a function named trim) does not authorize a parser hint.
         let words: Vec<_> = english
             .split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -202,6 +210,18 @@ pub(super) fn split_hint(task: &str) -> Option<Trim> {
         let mut requested = None;
         for i in 0..words.len() {
             let direction = match &words[i..] {
+                [
+                    "accept" | "allow" | "tolerate",
+                    "surrounding",
+                    "spaces" | "whitespace",
+                    ..,
+                ] if parser => Trim::Both,
+                [
+                    "keep" | "preserve" | "reject" | "disallow",
+                    "surrounding" | "leading" | "trailing",
+                    "spaces" | "whitespace",
+                    ..,
+                ] if parser => return None,
                 [
                     "trim" | "strip" | "remove" | "ignore",
                     "leading",
@@ -230,7 +250,9 @@ pub(super) fn split_hint(task: &str) -> Option<Trim> {
                 ] => Trim::End,
                 _ => continue,
             };
-            if requested.replace(direction).is_some() {
+            if let Some(previous) = requested.replace(direction)
+                && !(parser && matches!((previous, direction), (Trim::Both, Trim::Both)))
+            {
                 return None;
             }
         }
