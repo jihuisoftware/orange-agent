@@ -109,12 +109,16 @@ impl Nvidia {
         }
         Ok(())
     }
-    async fn idle(&self, baseline: Option<u32>) -> Result<u32> {
+    // A clean broker may come online and report MemoryLow. A previous
+    // grant or live baseline still requires full release evidence.
+    fn recovered(&self, available: u32, baseline: Option<u32>, prior: bool) -> bool {
+        (!prior && baseline.is_none())
+            || (available >= self.min_free_mib
+                && baseline.is_none_or(|old| available.saturating_add(64) >= old))
+    }
+    async fn idle(&self, baseline: Option<u32>, prior: bool) -> Result<u32> {
         let available = self.memory().await?.free_mib;
-        if available < self.min_free_mib
-            || baseline.is_some_and(|old| available.saturating_add(64) < old)
-            || !self.processes().await?.is_empty()
-        {
+        if !self.recovered(available, baseline, prior) || !self.processes().await?.is_empty() {
             return Err(BrokerError::Occupied);
         }
         Ok(available)
@@ -157,6 +161,7 @@ fn account_lease() -> Result<File> {
 /// Owned exclusively from the final hardware check until broker release.
 /// A capacity observation never holds this permit while waiting for approval.
 pub(super) struct Permit {
+    board: Option<String>,
     lease: Option<File>,
     sample: Option<VideoMemory>,
 }
@@ -171,6 +176,7 @@ impl Permit {
         use super::run_wire::WaitReason;
         let Some(board) = gpu else {
             return Ok(Self {
+                board: None,
                 lease: None,
                 sample: None,
             });
@@ -188,6 +194,7 @@ impl Permit {
             _ => WaitReason::ProbeUnavailable,
         })?;
         Ok(Self {
+            board: Some(board.uuid.clone()),
             lease: Some(lease),
             sample: Some(sample),
         })
@@ -286,7 +293,7 @@ impl ResourceProbe for Probe {
             }
             let (lock, saved) = self.evidence()?;
             let available = match &self.gpu {
-                Some(board) => Some(board.idle(self.baseline).await?),
+                Some(board) => Some(board.idle(self.baseline, c.prior_grant.is_some()).await?),
                 None => None,
             };
             let prior = c.prior_grant.as_ref().map(|g| g.grant_id.clone());
@@ -381,10 +388,20 @@ impl Slot {
     }
     pub fn reserve(&mut self, id: &str, permit: Permit) -> Result<(Grant, Option<u32>)> {
         let Permit {
+            board,
             lease: gpu_lease,
             sample,
         } = permit;
-        if self.probe.gpu.is_some() != gpu_lease.is_some()
+        if board.as_deref() != self.probe.gpu.as_ref().map(|g| g.uuid.as_str())
+            || self
+                .probe
+                .gpu
+                .as_ref()
+                .zip(sample.as_ref())
+                .is_some_and(|(g, m)| {
+                    m.minimum_mib != g.min_free_mib || m.free_mib < g.min_free_mib
+                })
+            || self.probe.gpu.is_some() != gpu_lease.is_some()
             || gpu_lease.is_some() != sample.is_some()
         {
             return Err(BrokerError::Invalid);
@@ -422,6 +439,19 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_start_can_report_low_memory_but_release_cannot_ignore_a_grant_or_baseline() {
+        let gpu = Nvidia {
+            uuid: "test".into(),
+            min_free_mib: 10500,
+        };
+        assert!(gpu.recovered(9600, None, false));
+        assert!(!gpu.recovered(9600, None, true));
+        assert!(!gpu.recovered(9600, Some(9600), false));
+        assert!(!gpu.recovered(13000, Some(15000), true));
+        assert!(gpu.recovered(14950, Some(15000), true));
+    }
+
     #[test]
     fn account_gpu_lease_refuses_overlap_and_link_substitution() {
         use std::os::unix::fs::{PermissionsExt, symlink};
