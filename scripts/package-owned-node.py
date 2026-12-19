@@ -31,7 +31,7 @@ def main():
     args=p.parse_args()
     if not __debug__ or (platform.system(),platform.machine())!=('Darwin','arm64'):
         raise RuntimeError('macOS ARM64 with assertions required')
-    pin='84da71f8e47341c7a3551fc71ea6888b4137bf96'
+    pin='d36742fcd2103e35b332ea742034841c89fd9567'
     revision=git('rev-parse','HEAD').decode().strip()
     git('merge-base','--is-ancestor',pin,revision)
     changes=set(git('diff','--name-only',pin,revision).decode().splitlines())
@@ -57,7 +57,7 @@ def main():
     for key,path in [('orange-personal-node',args.node),('llama-server',args.standalone_backend)]:
         if path.is_symlink() or not path.is_file():
             raise ValueError(key)
-        if key=='orange-personal-node' and sha(path.read_bytes())!='f6b86cd3b92ce1d4e62e07de849d23e183e2951b47d7829f2c352a7b903af30b':raise ValueError('Unreviewed personal pool binary')
+        if key=='orange-personal-node' and sha(path.read_bytes())!='8ba4586f811102f3760261032e955c9251b276b13cb4581d8e8de5beb9e80acf':raise ValueError('Unreviewed personal pool binary')
         assert subprocess.check_output(['xcrun','lipo','-archs',path],text=True).split()==['arm64']
         subprocess.run(['codesign','--verify','--strict',path],check=True)
         files['bin/'+key]=path.read_bytes()
