@@ -1372,16 +1372,34 @@ class StudioPanelState extends State<StudioPanel> {
                 ),
               ),
               if (!compact)
-                TextButton.icon(
-                  key: const ValueKey('studio-model'),
-                  onPressed: c.busy || h?.unconfirmed == true
-                      ? null
-                      : chooseModel,
-                  icon: Icon(
-                    remote != null ? Icons.dns_outlined : Icons.memory_outlined,
-                    size: 18,
+                // The activity pane can leave less than 500 px for this
+                // header, including all workspace and session actions.
+                Expanded(
+                  flex: 2,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Tooltip(
+                      message: pickerLabel,
+                      child: TextButton.icon(
+                        key: const ValueKey('studio-model'),
+                        onPressed: c.busy || h?.unconfirmed == true
+                            ? null
+                            : chooseModel,
+                        icon: Icon(
+                          remote != null
+                              ? Icons.dns_outlined
+                              : Icons.memory_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          '$pickerLabel ▾',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
                   ),
-                  label: Text('$pickerLabel ▾'),
                 )
               else
                 IconButton(
