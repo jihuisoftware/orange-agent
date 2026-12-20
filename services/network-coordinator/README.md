@@ -42,3 +42,13 @@ SSH 只将 Ubuntu 上的回环端口转向本机临时中继。GPU 节点和授�
 2. 机主以 `network-status` 核对申请。协调器用 `propose` 绑定两端公钥。仅从可信本地操作员接收 `Approval`，保存至节点私有目录的 `network-<请求编号>.json`，权限 0600。机主确认后调用 `network-approve <请求编号>`。不会根据调用方传入的地址连接中继。批准一次后登记窗口关闭。
 3. 调用方经原连接 `GET /v1/network/requests/{id}` 获取公开路由，核对后向协调器批准。仅允许单条推理、模型和就绪查询、按原编号查询或取消及清除结果。计划、工作区、文件和设备管理没有网络转发入口。默认仅用指定中继，重启恢复连接时不提交历史任务。
 4. `network-revoke <请求编号>` 或已配对端在原连接 `DELETE /v1/network/requests/{id}` 立即阻断网络请求，保留局域网配对。总撤销同时阻断网络路径。未确认时显示 `revoking`，不把断线当作成功。单设备最多保留八个未终结登记，每个 LAN 配对只允许一条。
+
+## 真实桌面桥接测试
+
+在桌面工作树使用固定工具链构建 `orange-desktop-bridge`，在服务端构建上述个人节点与协调器。带入已验证的 Flutter、Cargo 工具路径，执行
+
+```sh
+python3.12 -B scripts/check-network-desktop.py --runtime "$MODEL_RUNTIME" --desktop "$DESKTOP" --bridge "$BRIDGE_LIBRARY"
+```
+
+测试在私有临时目录建立配对和登记。只在配对阶段保留固定回环 TLS 通道，核对公开路由后先关闭该通道，再通过真实 Flutter 原生桥接启用中继、查询工作台目录和执行受审单条任务。重开原应用资料按原编号取回结果。测试只验证调试桥接与本机链路，不代表已验证签名 GUI 或两地 NAT。
