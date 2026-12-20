@@ -77,6 +77,15 @@ pub struct Candidate {
     pub valid_until: i64,
 }
 
+/// Discovery is strictly advisory. An offer is not an approved order.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Directory {
+    pub candidates: Vec<Candidate>,
+    pub observed_unix: i64,
+    pub more: bool,
+}
+
 /// Snapshot assembled by a trusted store. It must never be deserialized
 /// from a client. Visibility of an offer is not a capacity reservation.
 #[derive(Clone, Debug)]

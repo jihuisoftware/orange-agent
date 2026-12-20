@@ -44,6 +44,9 @@ macro_rules! eligible_price_sql {
     };
 }
 
+#[path = "personal_directory.rs"]
+mod personal_directory;
+
 async fn price_in(
     tx: &mut Tx<'_>,
     version: &str,

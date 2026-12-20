@@ -1,0 +1,167 @@
+//! A read-only view of reviewed capacity in the isolated personal pilot.
+//! The two branches below are independent; listing-derived trial records
+//! never establish friend access. A search result cannot authorize payment.
+use super::*;
+use orange_protocol::personal_sharing::{Candidate, Directory, Policy, Preference, Search, Source};
+
+impl ArtifactStore {
+    pub(crate) async fn personal_directory(
+        &self,
+        actor: &ArtifactActor,
+        owner: &str,
+        spec: &Search,
+    ) -> Result<Directory, ArtifactError> {
+        if !spec.valid() {
+            return Err(ArtifactError::Invalid);
+        }
+        if actor.order.is_none() {
+            return Err(ArtifactError::Forbidden);
+        }
+        let mut tx = self.inner.pool.begin().await?;
+        authority::scope(&mut tx, actor, owner, false).await?;
+        let at: i64 =
+            sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+                .fetch_one(&mut *tx)
+                .await?;
+        let mut page = Directory {
+            candidates: vec![],
+            observed_unix: at,
+            more: false,
+        };
+        if !spec.scope.public && !spec.scope.friends {
+            authority::finish(tx, actor).await?;
+            return Ok(page);
+        }
+        let meter = self
+            .inner
+            .meter
+            .as_ref()
+            .filter(|m| m.available())
+            .ok_or(ArtifactError::PricingUnavailable)?;
+        let d = meter.descriptor();
+        if d.model_version != spec.model_version
+            || spec.input_units + spec.output_limit > d.context_tokens
+        {
+            authority::finish(tx, actor).await?;
+            return Ok(page);
+        }
+        let rows=sqlx::query(concat!(
+            "WITH eligible AS (",eligible_price_sql!(
+            "SELECT p.price_version,p.node_id,p.input_price,p.output_price,p.output_limit,
+                    n.owner_id AS provider,n.region_id,n.version,r.execution_profile_id,
+                    div($7::bigint*p.input_price::numeric+999,1000)+div($8::bigint*p.output_price::numeric+999,1000) AS estimate ",
+            " AND n.region_id=$6 AND u.personal_owner_id=n.owner_id AND n.owner_id<>$10
+              AND p.output_limit>=$8 AND (p.input_price>0 OR p.output_price>0)
+              AND c.node_id=n.node_id AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
+              AND public.orange_inference_candidate($10,n.node_id)
+              AND personal_gate_allows(n.node_id,clock_timestamp())
+              AND s.last_seen_at BETWEEN clock_timestamp()-interval '45 seconds' AND clock_timestamp()
+              AND EXISTS(SELECT 1 FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=p.execution_profile_id
+                         AND cpu.context_tokens>=$7+$8)
+              AND NOT EXISTS(SELECT FROM worker_execution_attempts a WHERE a.node_id=n.node_id
+                         AND a.state IN ('offered','started','unknown'))
+              AND NOT EXISTS(SELECT FROM quote_execution_plans qp JOIN jobs j USING(quote_id) WHERE qp.target_node_id=n.node_id
+                         AND j.execution_state='queued' AND j.settlement_state='pending' AND qp.job_deadline>clock_timestamp())"
+            ),"), sources AS (
+              SELECT i.node_id,i.provider,true AS friend,i.invite_id AS origin,i.not_before AS begins,
+                     least(i.expires_at,t.ends_at) AS ends,i.max_jobs-i.used_jobs AS left_jobs,
+                     i.max_credits-i.held-i.spent AS left_amount
+              FROM personal_invites i CROSS JOIN personal_trial t
+              WHERE $11 AND i.buyer=$10 AND i.listing_id IS NULL AND i.revoked_at IS NULL
+                    AND personal_invitation_live(i.invite_id,$10,i.node_id)
+              UNION ALL
+              SELECT l.node_id,l.provider,false,l.listing_id,l.begins,least(l.ends,t.ends_at),
+                     l.max_jobs-l.used_jobs,l.max_credits-l.held-l.spent
+              FROM personal_listings l CROSS JOIN personal_trial t
+              WHERE $12 AND personal_listing_live(l.listing_id,$10,l.node_id)
+                    AND NOT EXISTS(SELECT FROM personal_invites i WHERE i.listing_id=l.listing_id
+                                AND i.buyer=$10 AND i.revoked_at IS NOT NULL)
+            ), candidates AS (
+              SELECT e.*,s.friend,s.origin::text AS source_id,s.left_jobs,s.left_amount,
+                     floor(extract(epoch FROM s.begins))::bigint AS begins,
+                     floor(extract(epoch FROM s.ends))::bigint AS ends,
+                     coalesce(policy.revision,0)+1 AS policy_epoch,
+                     stats.ms
+              FROM eligible e JOIN sources s USING(node_id,provider)
+              LEFT JOIN personal_supply_policy policy ON policy.node_id=e.node_id AND policy.owner_id=e.provider
+              LEFT JOIN LATERAL(
+                SELECT CASE WHEN count(*)>=3 THEN percentile_disc(0.5) WITHIN GROUP (ORDER BY recent.ms) END AS ms
+                FROM (
+                  SELECT floor(extract(epoch FROM (o.created_at-a.created_at))*1000)::bigint AS ms
+                  FROM worker_execution_attempts a JOIN worker_output_uploads o USING(attempt_id,job_id,node_id)
+                  JOIN jobs j ON j.job_id=a.job_id JOIN quote_execution_plans qp ON qp.quote_id=j.quote_id
+                  WHERE a.node_id=e.node_id AND a.state='closed' AND j.execution_state='succeeded'
+                    AND qp.execution_profile_id=e.execution_profile_id AND o.created_at>a.created_at
+                    AND a.created_at>=clock_timestamp()-interval '7 days'
+                  ORDER BY a.created_at DESC LIMIT 32
+                ) recent
+              ) stats ON true
+              WHERE coalesce(policy.mode,'enabled')='enabled' AND s.left_jobs>0 AND e.estimate<=s.left_amount
+                    AND e.estimate<=$9::bigint
+            )
+            SELECT * FROM candidates
+            ORDER BY CASE WHEN $13='speed' THEN ms END ASC NULLS LAST,
+                     CASE WHEN $13='balanced' THEN friend END DESC,
+                     estimate,ms ASC NULLS LAST,friend DESC,source_id,price_version
+            LIMIT 11"
+        )).bind(&d.profile_digest).bind(serde_json::to_value(d).map_err(|_|ArtifactError::Integrity)?)
+            .bind(&d.execution_digest).bind(&d.model_sha256).bind(&d.model_version).bind(&spec.region)
+            .bind(i64::from(spec.input_units)).bind(i64::from(spec.output_limit)).bind(spec.maximum.0.units())
+            .bind(owner).bind(spec.scope.friends).bind(spec.scope.public)
+            .bind(match spec.preference {Preference::Speed=>"speed", Preference::Cost=>"cost",Preference::Balanced=>"balanced"})
+            .fetch_all(&mut *tx).await?;
+        for row in rows {
+            let friend: bool = row.try_get("friend")?;
+            let policy = Policy {
+                provider: row.try_get("provider")?,
+                node: row.try_get("node_id")?,
+                model_version: d.model_version.clone(),
+                model_sha256: d.model_sha256.clone(),
+                region: row.try_get("region_id")?,
+                policy_epoch: row.try_get("policy_epoch")?,
+                enabled: true,
+                stopped: false,
+                source: if friend {
+                    Source::FriendGrant
+                } else {
+                    Source::PublicListing
+                },
+                source_id: row.try_get("source_id")?,
+                // Trial grants/listings are immutable. Terms change by replacement.
+                source_revision: 1,
+                subject: friend.then(|| owner.to_owned()),
+                start: row.try_get("begins")?,
+                end: row.try_get("ends")?,
+                jobs_left: u32::try_from(row.try_get::<i32, _>("left_jobs")?)
+                    .map_err(|_| ArtifactError::Integrity)?,
+                credits_left: money(row.try_get("left_amount")?)?,
+                input_price: money(row.try_get("input_price")?)?,
+                output_price: money(row.try_get("output_price")?)?,
+                output_limit: u32::try_from(row.try_get::<i64, _>("output_limit")?)
+                    .map_err(|_| ArtifactError::Integrity)?,
+                context_tokens: d.context_tokens,
+                price_version: row.try_get("price_version")?,
+                meter_digest: d.profile_digest.clone(),
+                // The legacy pilot rejects non-positive holds. No synthetic free orders.
+                approved_free: false,
+            };
+            let Ok((placement, cost)) = policy.eligible(owner, spec, at) else {
+                continue;
+            };
+            let deadline = policy.end.min(at + 30);
+            let offer = request_digest("personal-directory-v1", &(&placement, spec, deadline))
+                .map_err(|_| ArtifactError::Integrity)?;
+            let ms = row
+                .try_get::<Option<i64>, _>("ms")?
+                .and_then(|v| u32::try_from(v).ok());
+            let item: Candidate = placement.project(offer, cost, ms, deadline);
+            if page.candidates.len() == 10 {
+                page.more = true;
+                break;
+            }
+            page.candidates.push(item);
+        }
+        authority::finish(tx, actor).await?;
+        Ok(page)
+    }
+}

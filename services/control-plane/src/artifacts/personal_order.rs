@@ -16,6 +16,7 @@ use orange_protocol::{
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
+        .route("/network/v1/offers/search", post(offers))
         .route("/api/v1/automation/text-order/budgets", get(budgets))
         .route("/api/v1/automation/text-order/sharing", get(sharing))
         .route(
@@ -70,6 +71,21 @@ async fn models(State(api): State<Api>, headers: HeaderMap) -> Result<Response, 
         Json(api.store.market_models(&actor).await?).into_response(),
     ))
 }
+/// This endpoint cannot accept a message, mint a quote, or create a job.
+async fn offers(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    body: Result<Json<orange_protocol::personal_sharing::Search>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let Json(search) = body.map_err(|_| ArtifactError::Invalid)?;
+    let candidates = api
+        .store
+        .personal_directory(&actor, &owner, &search)
+        .await?;
+    Ok(private(Json(candidates).into_response()))
+}
+
 async fn capacity(
     State(api): State<Api>,
     headers: HeaderMap,

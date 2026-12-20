@@ -1,0 +1,228 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Compute Directory",
+    "version": "0.1.0",
+    "description": "Read-only pilot. No prompt, stable node identifiers, input grant, job reservation or settlement. One region per query. Empty scope never expands."
+  },
+  "paths": {
+    "/network/v1/offers/search": {
+      "post": {
+        "operationId": "searchPersonalOffers",
+        "security": [
+          {
+            "personalOrder": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Search"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Short-lived, advisory offers for this principal only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Directory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "default": {
+            "description": "Unavailable or rejected"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "personalOrder": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "ot1"
+      }
+    },
+    "schemas": {
+      "Scope": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "friends": {
+            "type": "boolean"
+          },
+          "public": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "friends",
+          "public"
+        ]
+      },
+      "Search": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/Scope"
+          },
+          "region": {
+            "type": "string",
+            "enum": [
+              "cn",
+              "hk",
+              "jp",
+              "us"
+            ]
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]+$"
+          },
+          "input_units": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "output_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096
+          },
+          "maximum": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Integer microcredits in signed 64-bit range"
+          },
+          "preference": {
+            "type": "string",
+            "enum": [
+              "balanced",
+              "speed",
+              "cost"
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "region",
+          "model_version",
+          "input_units",
+          "output_limit",
+          "maximum",
+          "preference"
+        ]
+      },
+      "Candidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "friend_grant",
+              "public_listing"
+            ]
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]+$"
+          },
+          "model_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "region": {
+            "type": "string",
+            "enum": [
+              "cn",
+              "hk",
+              "jp",
+              "us"
+            ]
+          },
+          "estimated_maximum": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Integer microcredits in signed 64-bit range"
+          },
+          "estimated_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 4294967295,
+            "description": "Median time from offer to output upload, null with fewer than three successful samples."
+          },
+          "valid_until": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "offer_id",
+          "source",
+          "model_version",
+          "model_sha256",
+          "region",
+          "estimated_maximum",
+          "estimated_ms",
+          "valid_until"
+        ]
+      },
+      "Directory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            }
+          },
+          "observed_unix": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "candidates",
+          "observed_unix",
+          "more"
+        ]
+      }
+    }
+  }
+}

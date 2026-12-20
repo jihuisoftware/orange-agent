@@ -14,8 +14,13 @@ pub(super) async fn call(
 ) -> (u16, Value) {
     let app =
         orange_control_plane::artifacts::http::router(c.f.identity.clone(), c.f.objects.clone());
+    let uri = if route == "offers/search" {
+        "/network/v1/offers/search".to_owned()
+    } else {
+        format!("/api/v1/automation/text-order/{route}")
+    };
     let mut b = axum::http::Request::builder()
-        .uri(format!("/api/v1/automation/text-order/{route}"))
+        .uri(uri)
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/json");
     if let Some(k) = key {
@@ -685,4 +690,114 @@ async fn invited_only_reservations_and_recovery() {
     gateway.stop().await;
     c.meter.shutdown().await.expect("stop meter");
     c.f.objects.drain().await.expect("drain objects");
+}
+
+#[tokio::test]
+async fn personal_directory_visibility() {
+    let (c, _gateway, _connection, _node, _journal, token, id) = trial_fixture().await;
+    let pool = c.f.d.store.pool();
+    let query = |friends: bool, public: bool| {
+        json!({
+            "scope":{"friends":friends,"public":public},
+            "model_version":c.f.request.model_version,"region":"jp","maximum":"990",
+            "input_units":11,"output_limit":32,"preference":"balanced"
+        })
+    };
+    let lookup = async |f: bool, p: bool| {
+        let (code, view) = call(
+            &c,
+            &token,
+            "offers/search",
+            Some("read-directory"),
+            &query(f, p),
+        )
+        .await;
+        assert_eq!(code, 200, "{view}");
+        let rows = view["candidates"].as_array().expect("candidates");
+        for r in rows {
+            assert!(
+                r["offer_id"]
+                    .as_str()
+                    .is_some_and(orange_protocol::valid_digest)
+            );
+            assert!(
+                r["valid_until"].as_i64().expect("deadline")
+                    > view["observed_unix"].as_i64().expect("observed")
+            );
+            for hidden in [
+                "provider",
+                "node_id",
+                "endpoint",
+                "source_id",
+                "buyer",
+                "price_version",
+                "peer",
+            ] {
+                assert!(r.get(hidden).is_none());
+            }
+        }
+        rows.iter()
+            .map(|r| r["source"].as_str().expect("source").to_owned())
+            .collect::<Vec<_>>()
+    };
+    let counts = || async {
+        sqlx::query_as::<_,(i64,i64,i64,i64,i64)>("SELECT (SELECT count(*) FROM artifacts),(SELECT count(*) FROM jobs),
+         (SELECT count(*) FROM quotes),(SELECT count(*) FROM ledger_transactions),(SELECT count(*) FROM personal_trial_holds)")
+        .fetch_one(pool).await.expect("count side effects")
+    };
+    let before = counts().await;
+    assert!(lookup(true, true).await.is_empty());
+    operator(&["start", "--days", "14"]);
+    assert!(lookup(true, true).await.is_empty());
+    let grant = invite(&c, 1000);
+    assert_eq!(lookup(true, true).await, ["friend_grant"]);
+    assert!(lookup(false, true).await.is_empty());
+    let offer = operator(&[
+        "list-node",
+        "--provider",
+        &c.f.d.owner,
+        "--node",
+        &c.f.d.node,
+        "--max-credits",
+        "900",
+        "--hours",
+        "1",
+        "--max-jobs",
+        "5",
+    ]);
+    assert_eq!(lookup(true, true).await, ["friend_grant", "public_listing"]);
+    assert_eq!(lookup(false, true).await, ["public_listing"]);
+    assert_eq!(lookup(true, false).await, ["friend_grant"]);
+    assert!(lookup(false, false).await.is_empty());
+    operator(&["pause"]);
+    assert!(lookup(true, true).await.is_empty());
+    operator(&["resume"]);
+    operator(&["withdraw", &grant]);
+    assert_eq!(lookup(true, true).await, ["public_listing"]);
+    assert!(lookup(true, false).await.is_empty());
+    let _replacement = invite(&c, 1000);
+    operator(&["unlist", offer["listing_id"].as_str().expect("listing")]);
+    assert_eq!(lookup(true, true).await, ["friend_grant"]);
+    let mut invalid = query(true, true);
+    invalid["prompt"] = "must not be accepted".into();
+    let (code, reason) = call(&c, &token, "offers/search", Some("invalid"), &invalid).await;
+    assert_eq!(code, 422);
+    assert_eq!(reason["code"], "VALIDATION_ERROR");
+    sqlx::query("UPDATE personal_job_grants SET revoked=true WHERE grant_id=$1::text::uuid")
+        .bind(id)
+        .execute(pool)
+        .await
+        .expect("revoke");
+    let code = call(
+        &c,
+        &token,
+        "offers/search",
+        Some("revoked"),
+        &query(true, true),
+    )
+    .await
+    .0;
+    assert!([401, 403].contains(&code), "{code}");
+    assert_eq!(counts().await, before);
+    println!("PERSONAL_DIRECTORY scopes=4 independent=true replayAfterRevoke=false side_effects=0");
 }
