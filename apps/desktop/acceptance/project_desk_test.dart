@@ -2018,14 +2018,17 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 3)));
   }
 
-  testWidgets('explicit studio input becomes an idle coding draft', (t) async {
+  Future<void> composerCase(
+    WidgetTester t, {
+    required bool returnFromTerminal,
+  }) async {
     root = '$base/tool/examples/rust';
     w = (await t.runAsync(() => grant(root, 'input-root')))!;
     final before = snapshot();
     final project = (await t.runAsync(() async {
       final id = await createStudioProject(
         handle: handle,
-        title: 'Input example',
+        title: returnFromTerminal ? 'Terminal example' : 'Input example',
         workspace: scope(w),
       );
       return (await studioProjects(handle: handle))
@@ -2042,20 +2045,25 @@ void main() {
     await wait(by('desk-key'));
     expect(find.textContaining('已暂存单行需求'), findsOneWidget);
     expect(t.widget<TextField>(by('desk-key')).controller!.text, isEmpty);
+    if (returnFromTerminal) {
+      await t.enterText(by('desk-key'), 'discard-me');
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await t.pump();
+      expect(find.textContaining('已暂存单行需求'), findsNothing);
+      expect(by('desk-restore-input'), findsNothing);
+      t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await wait(by('desk-key'));
+      expect(t.widget<TextField>(by('desk-key')).controller!.text, isEmpty);
+      expect(find.textContaining('已暂存单行需求'), findsNothing);
+      await tap(by('desk-restore-input'));
+      await wait(find.textContaining('已暂存单行需求'));
+      expect(by('desk-phase'), findsNothing);
+    }
     final code = (await t.runAsync(() => start(1)))!;
     await t.enterText(by('desk-key'), code);
     await tap(by('desk-pair'));
     await wait(by('desk-goal'));
     expect(t.widget<TextField>(by('desk-goal')).controller!.text, text);
-    expect(
-      t
-          .widget<TextField>(
-            find.byKey(const ValueKey('studio-input'), skipOffstage: false),
-          )
-          .controller!
-          .text,
-      text,
-    );
     expect(by('desk-phase'), findsNothing);
     await t.runAsync(() async {
       // Saving the first draft creates a session and advances the project.
@@ -2079,12 +2087,35 @@ void main() {
       findsNothing,
     );
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tap(find.text('返回会话'));
+    await wait(by('studio-input'));
+    expect(
+      t
+          .widget<TextField>(
+            find.byKey(const ValueKey('studio-input'), skipOffstage: false),
+          )
+          .controller!
+          .text,
+      text,
+    );
     await t.pumpWidget(const SizedBox());
     expect(snapshot(), before);
     debugPrint(
-      'PROJECT_INPUT manualPair=true exact=true original=true idle=true unchanged=true backgroundCleared=true',
+      'PROJECT_INPUT returned=$returnFromTerminal manualPair=true exact=true original=true idle=true unchanged=true backgroundCleared=true',
     );
-  }, timeout: const Timeout(Duration(minutes: 2)));
+  }
+
+  testWidgets(
+    'explicit studio input becomes an idle coding draft',
+    (t) => composerCase(t, returnFromTerminal: false),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+  testWidgets(
+    'Terminal handoff rechecks a saved draft before connecting',
+    (t) => composerCase(t, returnFromTerminal: true),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   testWidgets('workbench reads a detached project goal without dispatch', (
     t,
   ) async {
@@ -2173,6 +2204,11 @@ void main() {
     expect(find.textContaining('重新配对后需再次确认'), findsOneWidget);
     expect(find.textContaining('Private example objective'), findsNothing);
     await tap(by('activity-project-open'));
+    await wait(by('desk-key'));
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await t.pump();
+    expect(find.textContaining(expected.taskId.split('-').first), findsNothing);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await wait(by('desk-key'));
     expect(find.text(root), findsOneWidget);
     expect(t.widget<TextField>(by('desk-key')).controller!.text, isEmpty);

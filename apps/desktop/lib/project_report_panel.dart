@@ -136,7 +136,16 @@ class _ProjectReportPanelState extends State<ProjectReportPanel>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) {
-      setState(() => reset(widget.gateway));
+      // Opening Terminal changes focus. Keep the route to the authorized
+      // folder only. The child tears down the live connection and approvals.
+      final folder = desk && roots.contains(selected) ? selected : null;
+      setState(() {
+        reset(widget.gateway);
+        if (folder != null) {
+          selected = folder;
+          desk = true;
+        }
+      });
     }
   }
 

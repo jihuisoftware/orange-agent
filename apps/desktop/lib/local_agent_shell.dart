@@ -336,6 +336,8 @@ class _LocalAgentShellState extends State<LocalAgentShell>
               handle: widget.host.handle,
               workspace: deskWorkspace!,
               takeDraft: takeProjectDraft,
+              savedInput: (request) =>
+                  workbench.currentState?.savedProjectInput(request),
               editings: editings,
               creations: creations,
               onExit: () => setState(() {

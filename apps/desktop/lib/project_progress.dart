@@ -51,6 +51,15 @@ Future<bool> projectInputCurrent(
   return projectInputFor(project, current, '') == input;
 }
 
+/// Short-lived reference to a saved composer or a completed question.
+/// No text, file names, pairing secret or authority crosses the focus change.
+typedef ProjectInputRef = ({
+  String project,
+  String revision,
+  QuestionOrigin session,
+  bool question,
+});
+
 /// An in-memory draft carries no permission or model-generated instructions.
 typedef ProjectDraft = ({
   String handle,

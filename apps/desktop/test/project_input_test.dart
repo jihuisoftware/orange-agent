@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/project_activity.dart';
 import 'package:orange_desktop/project_progress.dart';
+import 'package:orange_desktop/project_report_panel.dart';
 import 'package:orange_desktop/src/rust/api/checks.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
 import 'package:orange_desktop/src/rust/api/studio.dart';
@@ -110,6 +111,102 @@ void main() {
       expect(validProjectInput('字' * 267), isFalse);
     },
   );
+
+  for (final outcome in [
+    'ready',
+    'changed',
+    'revoked',
+    'expired',
+    'interrupted',
+    'switched',
+  ]) {
+    testWidgets('return from Terminal · $outcome', (t) async {
+      final api = Reader();
+      RustLib.initMock(api: api);
+      addTearDown(RustLib.dispose);
+      var current = true;
+      const source = (
+        project: 'p',
+        revision: '5',
+        session: (id: 's', revision: '2'),
+        question: true,
+      );
+      final ProjectDraft request = (
+        project: 'p',
+        revision: '5',
+        handle: 'h',
+        workspace: folder,
+        checkpoint: null,
+        text: '修复容量换算',
+        origin: source.session,
+        tests: ['test/private_test.dart'],
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ProjectDeskPanel(
+                handle: 'h',
+                workspace: folder,
+                editings: const [],
+                creations: const [],
+                onExit: () => fail('unexpected exit'),
+                takeDraft: () => request,
+                savedInput: (draft) =>
+                    current && draft.text == request.text ? source : null,
+              ),
+            ),
+          ),
+        ),
+      );
+      final button = find.byKey(const ValueKey('desk-restore-input'));
+      Future<void> focus(AppLifecycleState state) async {
+        t.binding.handleAppLifecycleStateChanged(state);
+        await t.pump();
+      }
+
+      expect(find.textContaining('配对后在本机隔离运行'), findsOneWidget);
+      await focus(AppLifecycleState.inactive);
+      await focus(AppLifecycleState.hidden);
+      await focus(AppLifecycleState.inactive);
+      await focus(AppLifecycleState.resumed);
+      expect(api.reads, 0);
+      expect(find.textContaining(request.text), findsNothing);
+      expect(find.text('test/private_test.dart'), findsNothing);
+      expect(button, findsOneWidget);
+      if (outcome == 'expired') {
+        await t.pump(const Duration(seconds: 75));
+        await focus(AppLifecycleState.inactive);
+        await focus(AppLifecycleState.resumed);
+        await t.pump(const Duration(seconds: 46));
+        expect(button, findsNothing);
+        expect(api.reads, 0);
+        return;
+      }
+      if (outcome == 'changed') api.session = completed(revision: '3');
+      if (outcome == 'revoked') api.revoked = true;
+      if (outcome == 'switched') current = false;
+      if (outcome == 'interrupted') api.pending = Completer<StudioSession>();
+      await t.ensureVisible(button);
+      await t.tap(button);
+      await t.pump();
+      if (outcome == 'interrupted') {
+        await focus(AppLifecycleState.inactive);
+        await focus(AppLifecycleState.resumed);
+        api.pending!.complete(api.session);
+      }
+      await t.pumpAndSettle();
+      expect(api.reads, outcome == 'revoked' ? 0 : 1);
+      expect(
+        find.textContaining(request.text),
+        outcome == 'ready' ? findsOneWidget : findsNothing,
+      );
+      expect(find.textContaining('do not execute this answer'), findsNothing);
+      expect(find.text('test/private_test.dart'), findsNothing);
+      expect(find.text('粘贴配对码并连接'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   for (final variant in [
     'normal',

@@ -9,6 +9,7 @@ class ProjectDeskPanel extends StatefulWidget {
     required this.creations,
     required this.onExit,
     this.takeDraft,
+    this.savedInput,
   });
   final String handle;
   final WorkspaceView workspace;
@@ -16,6 +17,7 @@ class ProjectDeskPanel extends StatefulWidget {
   final List<CreationAccessView> creations;
   final VoidCallback onExit;
   final ProjectDraft? Function()? takeDraft;
+  final ProjectInputRef? Function(ProjectDraft)? savedInput;
   @override
   State<ProjectDeskPanel> createState() => _DeskState();
 }
@@ -83,6 +85,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   ProjectDraft? staged;
   ProjectDraft? opening;
+  ProjectInputRef? recoverable;
+  ProjectInputRef? restored;
+  Timer? recoveryTimeout;
+  bool away = false;
   String? linkedProject;
   ProjectGoalView? plan;
   int budget = 6;
@@ -172,13 +178,33 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && mounted) {
-      final picker = devicePicker;
-      if (picker != null && picker.isCurrent) {
-        picker.navigator?.pop();
-      }
-      setState(() => release(widget.handle));
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      if (away) setState(() => away = false);
+      return;
     }
+    if (away) return;
+    away = true;
+    final picker = devicePicker;
+    if (picker != null && picker.isCurrent) picker.navigator?.pop();
+    // Switching to Terminal before pairing must never detach an expected
+    // task, carry test consent across focus loss or restore a live session.
+    final waiting = session == null;
+    final link = waiting ? opening : null;
+    final input = staged;
+    final source = waiting && input != null
+        ? widget.savedInput?.call(input)
+        : null;
+    setState(() {
+      release(widget.handle, keepReference: waiting && recoverable != null);
+      opening = link;
+      if (source != null) {
+        recoverable = source;
+        recoveryTimeout = Timer(const Duration(minutes: 2), () {
+          if (mounted) setState(() => recoverable = null);
+        });
+      }
+    });
   }
 
   @override
@@ -201,10 +227,15 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     }
   }
 
-  void release(String handle) {
+  void release(String handle, {bool keepReference = false}) {
     advanceEpoch();
     timer?.cancel();
     expiry?.cancel();
+    if (!keepReference) {
+      recoveryTimeout?.cancel();
+      recoverable = null;
+    }
+    restored = null;
     final prev = session;
     session = null;
     staged = null;
@@ -231,8 +262,76 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     if (prev != null) unawaited(close(handle, prev.id));
   }
 
+  Future<ProjectDraft?> readSaved(ProjectInputRef ref, int ticket) async {
+    final room = await studio.openStudioSession(
+      handle: widget.handle,
+      id: ref.session.id,
+    );
+    if (!live(ticket) ||
+        away ||
+        (id: room.head.id, revision: room.head.revision) != ref.session) {
+      return null;
+    }
+    final input = projectInputFor(ref.project, room, room.draft);
+    if (input == null ||
+        (input.origin != null) != ref.question ||
+        !validProjectInput(input.text)) {
+      return null;
+    }
+    final ProjectDraft candidate = (
+      handle: widget.handle,
+      workspace: workspace,
+      project: ref.project,
+      revision: ref.revision,
+      text: input.text,
+      origin: input.origin,
+      checkpoint: null,
+      tests: const [],
+    );
+    return widget.savedInput?.call(candidate) == ref ? candidate : null;
+  }
+
+  Future<void> restoreInput() async {
+    final ref = recoverable;
+    if (ref == null || away || session != null || busy != null) return;
+    final ticket = advanceEpoch();
+    setState(() {
+      busy = '正在核对原会话与项目授权';
+      note = null;
+    });
+    ProjectDraft? candidate;
+    try {
+      final active = await inspectProjectActivity(
+        handle: widget.handle,
+        project: ref.project,
+        revision: ref.revision,
+        scope: scope,
+      );
+      if (active == null && live(ticket) && recoverable == ref) {
+        candidate = await readSaved(ref, ticket);
+      }
+    } on BridgeError {
+      // A stale session, revoked scope or changed project cannot be restored.
+    } finally {
+      if (live(ticket)) {
+        setState(() {
+          if (candidate != null && recoverable == ref && !away) {
+            staged = candidate;
+            restored = ref;
+            note = '已从原会话重新带入需求。测试范围和写入需重新确认。';
+          } else {
+            note = '无法核对原会话或项目授权，请返回会话重新选择需求。';
+          }
+          recoveryTimeout?.cancel();
+          recoverable = null;
+          busy = null;
+        });
+      }
+    }
+  }
+
   Future<void> openProjectTools() async {
-    if (busy != null || session != null) return;
+    if (away || busy != null || session != null) return;
     final ticket = epoch;
     setState(() {
       busy = '正在核对项目工具';
@@ -262,7 +361,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   }
 
   Future<void> pastePairing() async {
-    if (busy != null || session != null) return;
+    if (away || busy != null || session != null) return;
     final ticket = epoch, prior = code.text;
     try {
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text
@@ -286,7 +385,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   }
 
   Future<void> pair() async {
-    if (busy != null) return;
+    if (busy != null || away || session != null) return;
+    recoveryTimeout?.cancel();
+    recoverable = null;
     final value = code.text.trim(),
         handle = widget.handle,
         ticket = advanceEpoch();
@@ -339,10 +440,14 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         if (goal.text.isNotEmpty) {
           note = '未填入需求，请检查编程模型和已有输入。';
         } else {
-          final current = await projectInputCurrent(handle, request.project, (
-            text: request.text,
-            origin: request.origin,
-          ));
+          final ref = restored;
+          restored = null;
+          final current = ref != null
+              ? (await readSaved(ref, ticket))?.text == request.text
+              : await projectInputCurrent(handle, request.project, (
+                  text: request.text,
+                  origin: request.origin,
+                ));
           if (!live(ticket)) return;
           if (!current) {
             release(handle);
@@ -1730,6 +1835,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (away) return const SizedBox.shrink();
     final link = session;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1777,16 +1883,28 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           const SizedBox(height: 12),
           if (opening?.checkpoint case final checkpoint?)
             Text('待核对 · ${taskLabel(checkpoint.id)}'),
+          if (recoverable != null)
+            OutlinedButton.icon(
+              key: const ValueKey('desk-restore-input'),
+              onPressed: restoreInput,
+              icon: const Icon(Icons.restore),
+              label: const Text('从原会话重新带入需求'),
+            ),
           if (staged != null) ...[
             if (staged!.tests.isEmpty)
-              Text('已暂存单行需求 · ${staged!.text}\n连接前切到后台或离开本页会清除暂存，会话草稿保留。')
+              Text(
+                '已暂存单行需求 · ${staged!.text}\n切到后台会清除暂存。回到此页后可在两分钟内重新带入已保存的需求。',
+              )
             else ...[
               Text('已暂存单行需求 · ${staged!.text}'),
               const Text('配对后在本机隔离运行以下测试，源码不会自动外发。'),
               for (final path in staged!.tests) Text(path),
             ],
             TextButton(
-              onPressed: () => setState(() => staged = null),
+              onPressed: () => setState(() {
+                staged = null;
+                restored = null;
+              }),
               child: const Text('丢弃暂存需求'),
             ),
           ],

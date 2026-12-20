@@ -958,6 +958,29 @@ class StudioPanelState extends State<StudioPanel> {
     );
   }
 
+  ProjectInputRef? savedProjectInput(ProjectDraft request) {
+    final room = c.room;
+    if (!mounted ||
+        room == null ||
+        c.busy ||
+        c.hidden ||
+        dirty ||
+        c.handle != request.handle ||
+        c.projectId != request.project ||
+        c.project?.revision != request.revision ||
+        linkedFolder != request.workspace ||
+        projectInputFor(request.project, room, draft.text) !=
+            (text: request.text, origin: request.origin)) {
+      return null;
+    }
+    return (
+      project: request.project,
+      revision: request.revision,
+      session: (id: room.head.id, revision: room.head.revision),
+      question: request.origin != null,
+    );
+  }
+
   Future<void> enterDesk(WorkspaceView folder) async {
     if (c.busy || c.hidden || !scopes.contains(folder)) return;
     final text = draft.text;
