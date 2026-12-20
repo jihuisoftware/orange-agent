@@ -9,6 +9,7 @@ pub(crate) struct Link {
     revision: String,
     question: String,
     selection: StudioContext,
+    lookup: Option<StudioLookupScope>,
 }
 
 fn payload(room: &StudioSession, link: &Link) -> Result<String> {
@@ -20,6 +21,12 @@ fn payload(room: &StudioSession, link: &Link) -> Result<String> {
         return Err(invalid());
     }
     let history = selected_history(&room.turns, &link.question, &link.selection)?;
+    if let Some(roots) = &link.lookup {
+        if !history.is_empty() || roots.project != room.head.project_id {
+            return Err(changed());
+        }
+        return lookup::prompt(&link.question, roots);
+    }
     if history.is_empty() {
         return Ok(link.question.clone());
     }
@@ -55,7 +62,42 @@ pub(crate) async fn review(
         revision,
         question,
         selection,
+        lookup: None,
     };
+    prepare(handle, peer, link).await
+}
+pub(crate) async fn review_lookup(
+    handle: String,
+    id: String,
+    revision: String,
+    peer: String,
+    model_sha256: String,
+    question: String,
+    roots: StudioLookupScope,
+) -> Result<OwnedReview> {
+    lookup::prompt(&question, &roots)?;
+    linked(
+        handle.clone(),
+        roots.project.clone(),
+        roots.workspace.clone(),
+    )
+    .await?;
+    owned_node::preflight(&handle, &peer, &model_sha256).await?;
+    let link = Link {
+        id,
+        revision,
+        model_sha256,
+        question,
+        lookup: Some(roots),
+        selection: StudioContext {
+            protocol: super::super::gateway::CHAT.into(),
+            ordinals: Vec::new(),
+            output_limit: 256,
+        },
+    };
+    prepare(handle, peer, link).await
+}
+async fn prepare(handle: String, peer: String, link: Link) -> Result<OwnedReview> {
     let (link, text) = local(handle.clone(), move |h, c| {
         let room = load(h, c, &link.id)?;
         let text = payload(&room, &link)?;
@@ -77,6 +119,12 @@ pub(in crate::host) fn reserve_turn(
         || v.model_sha256 != link.model_sha256
     {
         return Err(changed());
+    }
+    if let Some(roots) = &link.lookup {
+        lookup::reserve(h, c, &room, v, roots)?;
+    } else {
+        c.execute("DELETE FROM studio_lookups_v1 WHERE session=?", [&link.id])
+            .map_err(storage)?;
     }
     super::super::resources::before_dispatch(c)?;
     // A local conversation keeps its original local-model constraint. A first

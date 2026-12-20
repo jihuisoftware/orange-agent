@@ -667,6 +667,8 @@
         "StudioMatch",
         "StudioSearch",
         "StudioSymbolIndex",
+        "StudioLookupScope",
+        "StudioLookupResult",
         "StudioDeviceProgress",
         "StudioPreferences"
       ],
@@ -688,6 +690,8 @@
         "syncStudioDevice",
         "studioFiles",
         "indexStudioSymbols",
+        "reviewStudioLookup",
+        "runStudioLookup",
         "searchStudioSource",
         "readStudioSource",
         "studioAttachment",

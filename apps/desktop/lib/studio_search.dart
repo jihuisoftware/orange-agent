@@ -46,12 +46,14 @@ class StudioSearchDialog extends StatefulWidget {
     required this.scope,
     required this.authorized,
     this.location,
+    this.initialHit,
     this.expectedSha256,
   });
   final String handle, projectId;
   final HostWorkspaceRef scope;
   final bool Function() authorized;
   final ProjectLocation? location;
+  final StudioMatch? initialHit;
   final String? expectedSha256;
 
   @override
@@ -81,7 +83,9 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.location case final location?) {
+    if (widget.initialHit case final hit?) {
+      unawaited(read(hit));
+    } else if (widget.location case final location?) {
       pattern.text = location.path.endsWith('.dart') ? '**/*.dart' : '**/*.rs';
       unawaited(openLocation(location));
     }
@@ -621,7 +625,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
                   }),
             child: Text(results == null ? '查找其他符号' : '返回列表'),
           ),
-          if (widget.location == null)
+          if (widget.location == null && widget.initialHit == null)
             FilledButton(
               key: const ValueKey('repo-attach'),
               onPressed: busy ? null : () => read(hit, attach: true),

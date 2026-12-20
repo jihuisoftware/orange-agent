@@ -12,6 +12,7 @@ import 'src/rust/api/owned_node.dart';
 import 'model_controller.dart';
 import 'agent_controller.dart';
 import 'studio_activity.dart';
+import 'studio_lookup.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
 import 'personal_navigation.dart';
@@ -709,7 +710,28 @@ class StudioPanelState extends State<StudioPanel> {
     await c.open(id);
   }
 
-  Future<void> compose(bool send) async {
+  Future<void> locate(WorkspaceView folder) async {
+    final project = c.projectId, text = draft.text, target = remote;
+    if (target == null || !validProjectInput(text) || _dispatching || c.busy) {
+      return;
+    }
+    final roots = await showDialog<StudioLookupScope>(
+      context: context,
+      builder: (_) => LookupRoots(project: project, folder: folder),
+    );
+    if (!mounted ||
+        roots == null ||
+        c.hidden ||
+        c.projectId != project ||
+        remote != target ||
+        !scopes.contains(folder) ||
+        draft.text != text) {
+      return;
+    }
+    await compose(true, lookup: roots);
+  }
+
+  Future<void> compose(bool send, {StudioLookupScope? lookup}) async {
     if (c.busy ||
         c.hidden ||
         c.project == null ||
@@ -724,13 +746,29 @@ class StudioPanelState extends State<StudioPanel> {
       return;
     }
     if (_dispatching) return;
-    if (!choices.plan(turns, before).valid) {
+    if (lookup == null && !choices.plan(turns, before).valid) {
       setState(() => choosing = true);
       return;
     }
     final target = remote;
     final localId = connection?.modelId;
     final options = choices;
+    StudioLookupResult? lookupResult;
+    bool authorized() =>
+        mounted &&
+        !c.hidden &&
+        target != null &&
+        remote == target &&
+        lookup != null &&
+        c.projectId == lookup.project &&
+        c.project?.locked == false &&
+        scopes.any(
+          (w) =>
+              w.workspaceId == lookup.workspace.workspaceId &&
+              w.permissionVersion == lookup.workspace.permissionVersion &&
+              w.sessionToken == lookup.workspace.sessionToken,
+        );
+    if (lookup != null && !authorized()) return;
     setState(() {
       choosing = false;
       _dispatching = true;
@@ -747,7 +785,21 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       if (target != null) {
-        await c.sendToDevice(target, before, options);
+        await c.sendToDevice(
+          target,
+          before,
+          options,
+          lookup: lookup,
+          approveLookup: (review) async {
+            if (!authorized() || draft.text != before) return false;
+            final yes = await showDialog<bool>(
+              context: context,
+              builder: (_) => LookupApproval(review: review, roots: lookup!),
+            );
+            return yes == true && authorized() && draft.text == before;
+          },
+          onLookup: (value) => lookupResult = value,
+        );
       } else {
         if (connection?.modelId != localId) return;
         await c.compose(
@@ -762,7 +814,22 @@ class StudioPanelState extends State<StudioPanel> {
     }
     if (!mounted || c.hidden) return;
     if (c.query.isEmpty) clearSearch();
-    if (!c.hidden && c.room?.head.unconfirmed != true) editor.requestFocus();
+    if (lookup != null && lookupResult != null && authorized()) {
+      final head = c.room?.head;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => LookupResults(
+          response: lookupResult!,
+          handle: c.handle,
+          roots: lookup,
+          authorized: () =>
+              authorized() && head != null && c.room?.head == head,
+        ),
+      );
+    }
+    if (mounted && !c.hidden && c.room?.head.unconfirmed != true) {
+      editor.requestFocus();
+    }
   }
 
   Future<({String title, HostWorkspaceRef? scope})?> askTitle(
@@ -1883,6 +1950,23 @@ class StudioPanelState extends State<StudioPanel> {
                         ? null
                         : () => setState(() => choosing = !choosing),
                   ),
+                if (!c.sending && remote != null && c.project?.locked == false)
+                  if (scopes
+                          .where((w) => w.workspaceId == c.project?.workspaceId)
+                          .firstOrNull
+                      case final folder?)
+                    IconButton(
+                      key: const ValueKey('studio-locate'),
+                      tooltip: '设备规划 · 本机查找源码（单行需求，最多 800 字节）',
+                      onPressed:
+                          c.busy ||
+                              _dispatching ||
+                              !canSend ||
+                              !validProjectInput(draft.text)
+                          ? null
+                          : () => locate(folder),
+                      icon: const Icon(Icons.manage_search, size: 20),
+                    ),
                 if (!c.sending && remote == null)
                   IconButton(
                     key: const ValueKey('studio-vision'),

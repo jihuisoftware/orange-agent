@@ -400,10 +400,21 @@ class StudioController extends ChangeNotifier {
   Future<void> sendToDevice(
     OwnedDevice device,
     String text,
-    TurnChoices choices,
-  ) => _run((n) async {
+    TurnChoices choices, {
+    StudioLookupScope? lookup,
+    Future<bool> Function(OwnedReview)? approveLookup,
+    void Function(StudioLookupResult)? onLookup,
+  }) => _run((n) async {
     if (room?.head.unconfirmed == true || room?.head.archived == true) return;
-    final plan = choices.plan(room?.turns ?? const [], text);
+    final plan = lookup == null
+        ? choices.plan(room?.turns ?? const [], text)
+        : (TurnChoices()..manual = <int>{}).plan(const [], text);
+    if (lookup != null &&
+        (approveLookup == null ||
+            onLookup == null ||
+            projectId != lookup.project)) {
+      return;
+    }
     if (!plan.valid || text.trim().isEmpty) {
       notice = '请减少引用或缩短问题。';
       return;
@@ -416,15 +427,25 @@ class StudioController extends ChangeNotifier {
     OwnedReview? preview;
     var dispatched = false;
     try {
-      final result = await reviewStudioDevice(
-        handle: handle,
-        id: head.id,
-        revision: head.revision,
-        peer: device.peer,
-        modelSha256: device.modelSha256,
-        question: text.trim(),
-        selection: plan.selection,
-      );
+      final result = lookup != null
+          ? await reviewStudioLookup(
+              handle: handle,
+              id: head.id,
+              revision: head.revision,
+              peer: device.peer,
+              modelSha256: device.modelSha256,
+              question: text.trim(),
+              roots: lookup,
+            )
+          : await reviewStudioDevice(
+              handle: handle,
+              id: head.id,
+              revision: head.revision,
+              peer: device.peer,
+              modelSha256: device.modelSha256,
+              question: text.trim(),
+              selection: plan.selection,
+            );
       preview = result;
       if (!live(n)) return;
       if (device.state != 'ready' ||
@@ -447,7 +468,14 @@ class StudioController extends ChangeNotifier {
       }
       if (expected.isNotEmpty) expected.write('用户：');
       expected.write(text.trim());
-      if (result.question != expected.toString()) {
+      if (lookup != null) {
+        if (!result.question!.endsWith('\n${text.trim()}') ||
+            !await approveLookup!(result) ||
+            !live(n) ||
+            projectId != lookup.project) {
+          return;
+        }
+      } else if (result.question != expected.toString()) {
         notice = '待发送内容有变化，未发送。';
         return;
       }
@@ -466,6 +494,32 @@ class StudioController extends ChangeNotifier {
       if (!live(n)) return;
       room = saved;
       await _receive(n);
+      final completed = room;
+      if (lookup != null &&
+          live(n) &&
+          !stopping &&
+          notice == null &&
+          completed != null &&
+          completed.head.id == head.id &&
+          !completed.head.unconfirmed &&
+          completed.turns.length == value.turns.length + 1) {
+        try {
+          final action = await runStudioLookup(
+            handle: handle,
+            id: head.id,
+            revision: completed.head.revision,
+            task: result.reviewId,
+            roots: lookup,
+          );
+          if (live(n) && !stopping) onLookup!(action);
+        } on BridgeError catch (e) {
+          if (live(n)) {
+            notice = e.code == 'STUDIO_TOOL_INVALID'
+                ? '设备回答不符合只读工具格式，未执行。'
+                : '无法完成本机查找。请检查目录与授权，设备请求不会重发。';
+          }
+        }
+      }
     } finally {
       if (!dispatched) {
         if (preview != null) {

@@ -230,6 +230,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioContext dco_decode_box_autoadd_studio_context(dynamic raw);
 
   @protected
+  StudioLookupScope dco_decode_box_autoadd_studio_lookup_scope(dynamic raw);
+
+  @protected
   StudioMatch dco_decode_box_autoadd_studio_match(dynamic raw);
 
   @protected
@@ -1170,6 +1173,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StudioDeviceProgress dco_decode_studio_device_progress(dynamic raw);
 
   @protected
+  StudioLookupResult dco_decode_studio_lookup_result(dynamic raw);
+
+  @protected
+  StudioLookupScope dco_decode_studio_lookup_scope(dynamic raw);
+
+  @protected
   StudioMatch dco_decode_studio_match(dynamic raw);
 
   @protected
@@ -1572,6 +1581,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioContext sse_decode_box_autoadd_studio_context(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioLookupScope sse_decode_box_autoadd_studio_lookup_scope(
     SseDeserializer deserializer,
   );
 
@@ -2758,6 +2772,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  StudioLookupResult sse_decode_studio_lookup_result(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  StudioLookupScope sse_decode_studio_lookup_scope(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StudioMatch sse_decode_studio_match(SseDeserializer deserializer);
 
   @protected
@@ -3257,6 +3281,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_studio_context(
     StudioContext self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_studio_lookup_scope(
+    StudioLookupScope self,
     SseSerializer serializer,
   );
 
@@ -4814,6 +4844,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_studio_device_progress(
     StudioDeviceProgress self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_studio_lookup_result(
+    StudioLookupResult self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_studio_lookup_scope(
+    StudioLookupScope self,
     SseSerializer serializer,
   );
 

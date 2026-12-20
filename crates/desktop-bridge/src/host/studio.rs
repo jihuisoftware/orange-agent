@@ -3,6 +3,7 @@
 pub(crate) mod device;
 pub(crate) mod editor;
 pub(crate) mod index;
+pub(crate) mod lookup;
 pub(crate) mod references;
 pub(crate) mod snapshots;
 pub(crate) mod source;
@@ -56,6 +57,10 @@ fn db(root: &Path) -> Result<Connection> {
       session TEXT NOT NULL REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
       ordinal INTEGER NOT NULL,question TEXT NOT NULL,answer TEXT NOT NULL,
       PRIMARY KEY(session,ordinal));
+    CREATE TABLE IF NOT EXISTS studio_lookups_v1(
+      session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
+      task TEXT NOT NULL UNIQUE, approval TEXT NOT NULL, binding TEXT NOT NULL,
+      ordinal INTEGER NOT NULL, expires INTEGER NOT NULL, claimed INTEGER NOT NULL CHECK(claimed IN (0,1)));
     CREATE TABLE IF NOT EXISTS studio_device_pending_v1(
       session TEXT PRIMARY KEY REFERENCES studio_sessions_v1(id) ON DELETE CASCADE,
       task TEXT UNIQUE NOT NULL,peer TEXT NOT NULL,proof TEXT NOT NULL,selection TEXT NOT NULL,started INTEGER NOT NULL);

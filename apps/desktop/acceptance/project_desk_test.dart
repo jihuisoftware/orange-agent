@@ -8,6 +8,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/studio_panel.dart';
+import 'package:orange_desktop/studio_lookup.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart' as node;
 import 'package:orange_desktop/studio_search.dart';
 import 'package:orange_desktop/bridge_symbol_search.dart';
 import 'package:orange_desktop/src/rust/api/collaboration.dart'
@@ -301,6 +303,156 @@ void main() {
     await tap(by('studio-projects'));
     await tap(find.text(title).last);
     return (tap, wait);
+  }
+
+  if (env['OA_LIVE_LOOKUP'] == '1') {
+    testWidgets('approved device selects one authorized local lookup', (
+      t,
+    ) async {
+      root = '$base/source';
+      w = (await t.runAsync(() => grant(root, 'lookup')))!;
+      Future<X> native<X>(Future<X> Function() f) async {
+        final x = await t.runAsync(f);
+        if (x == null) throw StateError('No native result');
+        return x;
+      }
+
+      final offer = File('$base/pair.json').readAsStringSync();
+      final pairing = await native(
+        () => node.reviewOwnedModelPair(handle: handle, offerJson: offer),
+      );
+      await t.runAsync(
+        () => node.confirmOwnedAction(
+          handle: handle,
+          reviewId: pairing.reviewId,
+          digest: pairing.digest,
+        ),
+      );
+      final peer = pairing.peer, digest = env['OA_REMOTE_MODEL']!;
+      final title = '设备规划与本地检索';
+      final id = await native(
+        () => createStudioProject(
+          handle: handle,
+          title: title,
+          workspace: scope(w),
+        ),
+      );
+      addTearDown(() async {
+        final jobs = await node.listOwnedTasks(handle: handle, peer: peer);
+        for (final job in jobs) {
+          if (job.phase == 'completed') {
+            await node.forgetOwnedTask(handle: handle, peer: peer, id: job.id);
+          }
+        }
+        await node.revokeOwnedDevice(handle: handle, peer: peer);
+      });
+      final (tap, wait) = await openLinkedProject(t, title);
+      await tap(by('studio-model'));
+      await tap(by('studio-device-$peer-$digest'));
+      const text = '请在 Rust 端定位 studio_device_models 函数，查看哪里加载了自有设备的模型列表。';
+      await t.enterText(by('studio-input'), text);
+      await t.pump();
+      final c = t.state<StudioPanelState>(find.byType(StudioPanel)).c;
+      Future<void> preview() async {
+        await tap(by('studio-locate'));
+        await t.enterText(by('lookup-rust'), 'crates/desktop-bridge/src');
+        await t.enterText(by('lookup-dart'), 'apps/desktop/lib');
+        await t.pump();
+        await tap(by('lookup-preview'));
+        final until = DateTime.now().add(const Duration(seconds: 32));
+        while (by('lookup-approve').evaluate().isEmpty) {
+          if (DateTime.now().isAfter(until)) {
+            fail('Missing preview: ${c.notice}');
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 45)),
+          );
+          await t.pump(const Duration(milliseconds: 80));
+        }
+        final card = t.widget<LookupApproval>(find.byType(LookupApproval));
+        expect(card.review.modelSha256, digest);
+        expect(card.review.question, endsWith(text));
+        expect(card.review.question, isNot(contains('crates/desktop-bridge')));
+        expect(card.review.question, isNot(contains('apps/desktop/lib')));
+      }
+
+      Future<void> press(String key) async {
+        final target = by(key);
+        await t.ensureVisible(target);
+        await t.pump(const Duration(milliseconds: 400));
+        await t.tap(target);
+        await t.pump(const Duration(milliseconds: 350));
+      }
+
+      await preview();
+      await press('lookup-cancel');
+      await wait(by('studio-input'));
+      expect(
+        await native(() => node.listOwnedTasks(handle: handle, peer: peer)),
+        isEmpty,
+      );
+      await preview();
+      await press('lookup-approve');
+      final deadline = DateTime.now().add(const Duration(seconds: 115));
+      while (find.byType(LookupResults).evaluate().isEmpty) {
+        if (DateTime.now().isAfter(deadline) || !c.busy && c.notice != null) {
+          fail(
+            'No lookup. User notice: ${c.notice}, turns: ${c.room?.turns.length}',
+          );
+        }
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await t.pump(const Duration(milliseconds: 90));
+      }
+      final response = t
+          .widget<LookupResults>(find.byType(LookupResults))
+          .response;
+      expect(response.tool, 'rust_symbol');
+      expect(response.symbol, 'studio_device_models');
+      final hits = response.index.matches.hits;
+      final hit = hits.indexWhere((h) => h.path.endsWith('/api/studio.rs'));
+      expect(hit, greaterThanOrEqualTo(0));
+      final tasks = await native(
+        () => node.listOwnedTasks(handle: handle, peer: peer),
+      );
+      expect(tasks.single.phase, 'completed');
+      final room = c.room!;
+      expect(room.head.projectId, id);
+      expect(room.turns.single.question, text);
+      expect(room.turns.single.usage!.selection.ordinals, isEmpty);
+      await t.runAsync(() async {
+        await expectLater(
+          runStudioLookup(
+            handle: handle,
+            id: room.head.id,
+            revision: room.head.revision,
+            task: tasks.single.id,
+            roots: StudioLookupScope(
+              project: id,
+              workspace: scope(w),
+              rust: 'crates/desktop-bridge/src',
+              dart: 'apps/desktop/lib',
+            ),
+          ),
+          throwsA(isA<BridgeError>()),
+        );
+      });
+      await tap(by('lookup-hit-$hit'));
+      await wait(by('repo-context'));
+      expect(
+        find.textContaining(
+          'pub async fn studio_device_models',
+          findRichText: true,
+        ),
+        findsWidgets,
+      );
+      expect(by('repo-attach'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      debugPrint(
+        'LOOKUP_LIVE previews=2 submissions=1 history=0 tool=rust_symbol replayDenied=true located=true',
+      );
+    }, timeout: const Timeout(Duration(minutes: 4)));
   }
 
   if (env['OA_SYMBOL_TEST'] == '1') {

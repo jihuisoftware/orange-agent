@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<StudioSession> checkpointStudioEditor({
   required String handle,
@@ -33,6 +33,38 @@ Future<List<OwnedDevice>> studioDeviceModels({
 }) => RustLib.instance.api.crateApiStudioStudioDeviceModels(
   handle: handle,
   peer: peer,
+);
+
+Future<OwnedReview> reviewStudioLookup({
+  required String handle,
+  required String id,
+  required String revision,
+  required String peer,
+  required String modelSha256,
+  required String question,
+  required StudioLookupScope roots,
+}) => RustLib.instance.api.crateApiStudioReviewStudioLookup(
+  handle: handle,
+  id: id,
+  revision: revision,
+  peer: peer,
+  modelSha256: modelSha256,
+  question: question,
+  roots: roots,
+);
+
+Future<StudioLookupResult> runStudioLookup({
+  required String handle,
+  required String id,
+  required String revision,
+  required String task,
+  required StudioLookupScope roots,
+}) => RustLib.instance.api.crateApiStudioRunStudioLookup(
+  handle: handle,
+  id: id,
+  revision: revision,
+  task: task,
+  roots: roots,
 );
 
 Future<OwnedReview> reviewStudioDevice({
@@ -442,6 +474,63 @@ class StudioDeviceProgress {
           session == other.session &&
           phase == other.phase &&
           preview == other.preview;
+}
+
+class StudioLookupResult {
+  final String plan;
+  final String tool;
+  final String symbol;
+  final StudioSymbolIndex index;
+
+  const StudioLookupResult({
+    required this.plan,
+    required this.tool,
+    required this.symbol,
+    required this.index,
+  });
+
+  @override
+  int get hashCode =>
+      plan.hashCode ^ tool.hashCode ^ symbol.hashCode ^ index.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioLookupResult &&
+          runtimeType == other.runtimeType &&
+          plan == other.plan &&
+          tool == other.tool &&
+          symbol == other.symbol &&
+          index == other.index;
+}
+
+/// Exact user-selected local roots. Never part of the remote question.
+class StudioLookupScope {
+  final String project;
+  final HostWorkspaceRef workspace;
+  final String rust;
+  final String dart;
+
+  const StudioLookupScope({
+    required this.project,
+    required this.workspace,
+    required this.rust,
+    required this.dart,
+  });
+
+  @override
+  int get hashCode =>
+      project.hashCode ^ workspace.hashCode ^ rust.hashCode ^ dart.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioLookupScope &&
+          runtimeType == other.runtimeType &&
+          project == other.project &&
+          workspace == other.workspace &&
+          rust == other.rust &&
+          dart == other.dart;
 }
 
 /// An untrusted source location. Reread the pinned file before using the match.
