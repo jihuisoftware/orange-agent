@@ -289,7 +289,8 @@ fn operator(args: &[&str]) -> Value {
             .expect("run private trial helper");
     assert!(
         output.status.success(),
-        "{}",
+        "trial action {}: {}",
+        args[0],
         String::from_utf8_lossy(&output.stderr)
     );
     serde_json::from_slice(&output.stdout).expect("operator response")
@@ -826,16 +827,16 @@ async fn selected(c: &Case, token: &str, public: bool) -> (String, Value) {
     };
     let candidate = d["candidates"]
         .as_array()
-        .unwrap()
+        .expect("candidate array")
         .iter()
         .find(|v| v["source"] == source)
-        .unwrap_or_else(|| panic!("{d}"));
+        .expect("expected scope available");
     let view: orange_protocol::personal_sharing::Candidate =
-        serde_json::from_value(candidate.clone()).unwrap();
+        serde_json::from_value(candidate.clone()).expect("selected candidate");
     let (status, models) = call(c, token, "models", None, &Value::Null).await;
     assert_eq!(status, 200, "{models}");
     let catalog: orange_protocol::pricing::MarketModelList =
-        serde_json::from_value(models).unwrap();
+        serde_json::from_value(models).expect("model catalog");
     assert_eq!(
         catalog
             .data
@@ -856,11 +857,11 @@ async fn approve_selection(c: &Case, token: &str, key: &str, input: &Value) -> V
     assert_eq!(code, 200, "{data}");
     assert_eq!(data["terms"]["selection"], input["selection"]);
     assert_ne!(data["terms"]["node_id"], c.f.d.node);
-    let review: Review = serde_json::from_value(data).unwrap();
+    let review: Review = serde_json::from_value(data).expect("approved review");
     json!(Approval {
         hold: review
             .preview(&c.f.user, &c.f.owner, Duration::ZERO)
-            .unwrap(),
+            .expect("source allocation"),
         terms: review.terms,
         consent: Consent::RemoteTextAndPersonalHoldV1
     })
@@ -890,7 +891,7 @@ async fn selected_order() {
             "2",
         ])["listing_id"]
             .as_str()
-            .unwrap()
+            .expect("listing id")
             .to_owned()
     };
     let first = list();
@@ -898,7 +899,7 @@ async fn selected_order() {
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM artifacts")
             .fetch_one(pool)
             .await
-            .unwrap()
+            .expect("artifact count")
     };
     let before = artifacts().await;
     let (key, req) = selected(&c, &token, true).await;
@@ -922,7 +923,7 @@ async fn selected_order() {
         .bind(&c.f.owner)
         .execute(pool)
         .await
-        .unwrap();
+        .expect("test balances");
     let (key, req) = selected(&c, &token, true).await;
     let old = approve_selection(&c, &token, &key, &req).await;
     let (friend, req) = selected(&c, &token, false).await;
@@ -947,14 +948,14 @@ async fn selected_order() {
             .bind(&grant)
             .fetch_one(pool)
             .await
-            .unwrap();
+            .expect("friend hold");
     let ready = || async {
         sqlx::query_scalar::<_, bool>("SELECT personal_trial_dispatch($1,$2)")
             .bind(&job)
             .bind(&c.f.d.node)
             .fetch_one(pool)
             .await
-            .unwrap()
+            .expect("dispatch permission")
     };
     assert!(ready().await);
     operator(&["withdraw", &grant]);
@@ -963,9 +964,9 @@ async fn selected_order() {
         .store
         .cancel_queued(&c.f.owner, &job, "selection-cancel")
         .await
-        .unwrap();
+        .expect("cancel queued friend job");
     let stats = || async {
-        sqlx::query_as::<_,(i64,i64,i64,i64,i64,i64)>("SELECT gift,earned,purchased,reserved_gift,reserved_earned,reserved_purchased FROM wallets WHERE owner_id=$1").bind(&c.f.owner).fetch_one(pool).await.unwrap()
+        sqlx::query_as::<_,(i64,i64,i64,i64,i64,i64)>("SELECT gift,earned,purchased,reserved_gift,reserved_earned,reserved_purchased FROM wallets WHERE owner_id=$1").bind(&c.f.owner).fetch_one(pool).await.expect("wallet balances")
     };
     assert_eq!(stats().await, (1, 1, 1000, 0, 0, 0));
     let _replacement = invite(&c, 1000);
@@ -990,7 +991,7 @@ async fn selected_order() {
         .bind(&second)
         .fetch_one(pool)
         .await
-        .unwrap();
+        .expect("public settlement");
     assert!(verified && charge > 0);
     assert_eq!((used, held, spent, links, slots), (1, 0, charge, 0, 0));
     assert_eq!(stats().await, (0, 0, 1002 - charge, 0, 0, 0));
@@ -1005,5 +1006,103 @@ async fn selected_order() {
     gateway.stop().await;
     println!(
         "PERSONAL_SELECTION stale=denied fallback=denied slots=1 public_links=0 mixed_fixture=true charge={charge} receipt=true"
+    );
+}
+
+#[tokio::test]
+async fn free_order() {
+    let (c, gateway, connection, node, journal, token, _) = trial_fixture().await;
+    let pool = c.f.d.store.pool();
+    operator(&["start", "--sandbox-funds"]);
+    sqlx::query("UPDATE wallets SET gift=0,earned=0,purchased=0 WHERE owner_id=$1")
+        .bind(&c.f.owner)
+        .execute(pool)
+        .await
+        .expect("zero wallet");
+    let free = Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO text_prices(price_version,node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,fee_bps)
+        SELECT $1,node_id,execution_profile_id,meter_profile_digest,0,0,output_limit,0 FROM text_prices WHERE price_version=$2")
+        .bind(&free).bind(&c.price).execute(pool).await.expect("reviewed zero tariff");
+    // A paid listing does not authorize the zero tariff on the same node.
+    operator(&[
+        "list-node",
+        "--provider",
+        &c.f.d.owner,
+        "--node",
+        &c.f.d.node,
+        "--max-credits",
+        "900",
+        "--max-jobs",
+        "1",
+        "--hours",
+        "1",
+        "--price-version",
+        &c.price,
+    ]);
+    let query = json!({"scope":{"friends":true,"public":true},"model_version":c.f.request.model_version,
+        "region":"jp","maximum":"0","input_units":11,"output_limit":32,"preference":"balanced"});
+    let lookup = || async {
+        let (code, view) = call(&c, &token, "offers/search", Some("free"), &query).await;
+        assert_eq!(code, 200, "{view}");
+        view["candidates"].as_array().expect("directory").clone()
+    };
+    assert!(lookup().await.is_empty());
+    let grant = operator(&[
+        "invite",
+        "--node",
+        &c.f.d.node,
+        "--buyer",
+        &c.f.owner,
+        "--hours",
+        "1",
+        "--max-jobs",
+        "1",
+        "--max-credits",
+        "0",
+        "--price-version",
+        &free,
+        "--approve-free",
+    ]);
+    let rows = lookup().await;
+    assert_eq!(rows.len(), 1);
+    let candidate: orange_protocol::personal_sharing::Candidate =
+        serde_json::from_value(rows[0].clone()).expect("free projection");
+    assert_eq!(
+        candidate.source,
+        orange_protocol::personal_sharing::Source::FriendGrant
+    );
+    let key = Uuid::new_v4().to_string();
+    let req = json!({"user_id":c.f.user,"owner_id":c.f.owner,"invocation_id":key,"root_budget_id":c.budget,
+        "prompt":"Reply only with the word orange.","search":query,"selection":candidate.selection(),
+        "consent":"upload_single_message_for_quote_v1"});
+    let approval = approve_selection(&c, &token, &key, &req).await;
+    assert_eq!(approval["terms"]["quote"]["max_amount"], "0");
+    assert_eq!(
+        approval["hold"],
+        json!({"gift":"0","earned":"0","purchased":"0"})
+    );
+    let (code, job) = call(&c, &token, "submit", Some(&key), &approval).await;
+    assert_eq!(code, 200, "{job}");
+    let id = job["job_id"].as_str().expect("original job");
+    let live = execute_trial(&c, connection, node, journal).await;
+    let correct:bool=sqlx::query_scalar("SELECT r.verified AND r.charge=0 AND r.reserved=0 AND r.provider_pending=0 AND r.platform_fee=0
+        AND i.used_jobs=1 AND i.held=0 AND i.spent=0 AND i.max_credits=0
+        AND w.gift+w.earned+w.purchased+w.reserved_gift+w.reserved_earned+w.reserved_purchased=0
+        AND NOT EXISTS(SELECT FROM ledger_transactions WHERE business_key='reserve:'||r.job_id)
+        AND NOT EXISTS(SELECT FROM provider_earning_origins WHERE job_id=r.job_id)
+        AND NOT EXISTS(SELECT FROM personal_selected_slots WHERE job_id=r.job_id)
+        FROM personal_trial_receipts r JOIN personal_trial_holds h USING(job_id)
+        JOIN personal_invites i USING(invite_id) JOIN wallets w ON w.owner_id=r.buyer
+        WHERE r.job_id=$1 AND i.invite_id=$2::text::uuid").bind(id).bind(grant["invite_id"].as_str().expect("friend id"))
+        .fetch_one(pool).await.expect("zero receipt");
+    assert!(correct);
+    assert!(lookup().await.is_empty());
+    let (code, replay) = call(&c, &token, "submit", Some(&key), &approval).await;
+    assert_eq!(code, 200);
+    assert_eq!(replay["job_id"], id);
+    live.close();
+    gateway.stop().await;
+    println!(
+        "PERSONAL_FREE initial=0 charged=0 reserve_postings=0 consumed_jobs=1 receipt=true earnings=0 replay=original"
     );
 }

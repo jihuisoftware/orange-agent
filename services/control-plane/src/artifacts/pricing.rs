@@ -112,11 +112,12 @@ async fn owner_price_in(
 ) -> Result<sqlx::postgres::PgRow, ArtifactError> {
     let row = price_in(tx, version, meter, placement).await?;
     let allowed: bool = sqlx::query_scalar(
-        "SELECT public.orange_inference_candidate($1,$2) AND (personal_trial_candidate($1,$2) OR ($3 AND personal_public_candidate($1,$2)))",
+        "SELECT public.orange_inference_candidate($1,$2) AND (personal_trial_candidate($1,$2) OR ($3 AND (personal_public_candidate($1,$2) OR personal_free_candidate($1,$2,$4))))",
     )
     .bind(owner)
     .bind(row.try_get::<&str, _>("node_id")?)
     .bind(personal_order)
+    .bind(version)
     .fetch_one(&mut **tx)
     .await?;
     if !allowed {
@@ -283,7 +284,7 @@ impl ArtifactStore {
         let d = meter.descriptor();
         let versions: Vec<String> = sqlx::query_scalar(eligible_price_sql!(
             "SELECT p.price_version ",
-            " AND public.orange_inference_candidate($6,n.node_id) AND (personal_trial_candidate($6,n.node_id) OR ($7 AND personal_public_candidate($6,n.node_id))) ORDER BY p.price_version LIMIT 100"
+            " AND public.orange_inference_candidate($6,n.node_id) AND (personal_trial_candidate($6,n.node_id) OR ($7 AND (personal_public_candidate($6,n.node_id) OR personal_free_candidate($6,n.node_id,p.price_version)))) ORDER BY p.price_version LIMIT 100"
         ))
         .bind(&d.profile_digest)
         .bind(serde_json::to_value(d).map_err(|_| ArtifactError::Invalid)?)

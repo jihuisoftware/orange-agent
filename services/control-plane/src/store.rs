@@ -457,24 +457,32 @@ impl Store {
         let purchased: i64 = wallet.try_get("purchased")?;
         let [hg, he, hp] = allocate(maximum.units(), [gift, earned, purchased])?;
         origin.check_hold([hg, he, hp])?;
-        sqlx::query("UPDATE wallets SET gift=gift-$2,earned=earned-$3,purchased=purchased-$4,reserved_gift=reserved_gift+$2,reserved_earned=reserved_earned+$3,reserved_purchased=reserved_purchased+$4 WHERE owner_id=$1")
+        // A selected, explicitly free personal order has an immutable usage
+        // receipt and a job quota but no balance freeze or reserve posting.
+        let free_selection = maximum.units() == 0
+            && matches!(origin,Origin::Personal(a) if a.terms.selection.is_some());
+        if !free_selection {
+            sqlx::query("UPDATE wallets SET gift=gift-$2,earned=earned-$3,purchased=purchased-$4,reserved_gift=reserved_gift+$2,reserved_earned=reserved_earned+$3,reserved_purchased=reserved_purchased+$4 WHERE owner_id=$1")
             .bind(owner).bind(hg).bind(he).bind(hp).execute(&mut *tx).await?;
-        sqlx::query("UPDATE budget_roots SET reserved=$2 WHERE root_budget_id=$1")
-            .bind(&req.root_budget_id)
-            .bind(next.reserved.units())
-            .execute(&mut *tx)
-            .await?;
+            sqlx::query("UPDATE budget_roots SET reserved=$2 WHERE root_budget_id=$1")
+                .bind(&req.root_budget_id)
+                .bind(next.reserved.units())
+                .execute(&mut *tx)
+                .await?;
+        }
         let job = Uuid::new_v4().to_string();
         let purpose = serde_json::to_value(&req.purpose).map_err(|_| StoreError::Invalid)?;
         let row = sqlx::query("INSERT INTO jobs(job_id,owner_id,root_budget_id,invocation_id,purpose,quote_id,request_digest,execution_state,reserved,held_gift,held_earned,held_purchased,submitting_user_id,input_required) VALUES($1,$2,$3,$4,$5,$6,$7,'queued',$8,$9,$10,$11,$12,$13) RETURNING job_id,root_budget_id,invocation_id,execution_state,settlement_state,reserved,charge")
             .bind(&job).bind(owner).bind(&req.root_budget_id).bind(&req.invocation_id).bind(purpose.as_str().ok_or(StoreError::Invalid)?)
             .bind(&req.quote_id).bind(&digest).bind(maximum.units()).bind(hg).bind(he).bind(hp).bind(actor.map(|a|a.user.as_str())).bind(actor.is_some()).fetch_one(&mut *tx).await?;
-        let mut entries = Vec::new();
-        for (bucket, held) in ["gift", "earned", "purchased"].iter().zip([hg, he, hp]) {
-            entries.push((format!("{owner}:{bucket}:available"), -held));
-            entries.push((format!("{owner}:{bucket}:reserved"), held));
+        if !free_selection {
+            let mut entries = Vec::new();
+            for (bucket, held) in ["gift", "earned", "purchased"].iter().zip([hg, he, hp]) {
+                entries.push((format!("{owner}:{bucket}:available"), -held));
+                entries.push((format!("{owner}:{bucket}:reserved"), held));
+            }
+            ledger(&mut tx, owner, &format!("reserve:{job}"), entries).await?;
         }
-        ledger(&mut tx, owner, &format!("reserve:{job}"), entries).await?;
         record_key(&mut tx, owner, "submit_job", key, &digest, &job).await?;
         emit(&mut tx, owner, &job, "job.queued", &digest).await?;
         origin.bind(&mut tx, &job).await?;

@@ -22,6 +22,7 @@ def main():
     mode.add_argument("--cancel",action="store_true",help="Exercise reviewed personal cancellations")
     mode.add_argument("--stream",action="store_true",help="Check temporary previews and the commit boundary")
     mode.add_argument("--result",action="store_true",help="Check personal answer access with a committed text fixture")
+    mode.add_argument("--free-order",action="store_true",help="Explicitly free offer, single job quota, no reserve")
     mode.add_argument("--first-order",action="store_true",help="New buyer, local merchant protocol fixture, purchase lot and first inference")
     mode.add_argument("--selection",action="store_true",help="Isolated explicit source orders, mixed test balances and real local CPU inference")
     mode.add_argument("--directory",action="store_true",help="Read only personal offers with independent friend and public scopes")
@@ -44,16 +45,19 @@ def main():
     if issuer.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("Local identity required")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ORANGE_", "STRIPE_"))}
-    env.update(CARGO_NET_OFFLINE="true", ORANGE_PERSONAL_ORDER_TEST="first" if args.first_order else "selection" if args.selection else "directory" if args.directory else "trial" if args.trial else "stream" if args.stream else "cancel" if args.cancel else "result" if args.result else "1",
+    individual_modes = ("free_order", "first_order", "selection", "directory", "trial", "stream", "cancel", "result")
+    selected = next((mode for mode in individual_modes if getattr(args, mode)), "1")
+    pilot = selected in {"free_order", "first_order", "selection", "directory", "trial"}
+    env.update(CARGO_NET_OFFLINE="true", ORANGE_PERSONAL_ORDER_TEST=selected.removesuffix("_order"),
                ORANGE_TEST_USER_CONFIG_FILE=str(config), ORANGE_TEST_MODEL_RUNTIME_ROOT=str(runtime))
     weight = runtime / (model["sha256"] + ".gguf")
-    with weight_slot(weight, model), database(private / "database-url", "orange_trial_" if args.trial or args.directory or args.selection or args.first_order else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
+    with weight_slot(weight, model), database(private / "database-url", "orange_trial_" if pilot else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
         env["ORANGE_TEST_DATABASE_URL"] = url
         if args.review_desktop:
             env.update(ORANGE_TRIAL_DESKTOP=str(args.review_desktop.resolve(strict=True)),ORANGE_TRIAL_BRIDGE=str(args.review_bridge.resolve(strict=True)))
         if args.dialogue:
             env["ORANGE_TRIAL_DIALOGUE"]=args.dialogue
-        if args.trial or args.directory or args.selection or args.first_order:
+        if pilot:
             private_url=Path(work)/"database-url"
             private_url.touch(mode=0o600)
             private_url.write_text(url)

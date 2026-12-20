@@ -40,7 +40,7 @@ def connection(path):
 
 def operate(path,sql,**parameters):
     exe=shutil.which('psql') or '/opt/homebrew/opt/postgresql@17/bin/psql'
-    cmd=[exe,'-X','-A','-t','-q','-w','-v','ON_ERROR_STOP=1']
+    cmd=[exe,'-X','-A','-t','-q','-w','-v','ON_ERROR_STOP=1','-v','VERBOSITY=sqlstate']
     for key,value in parameters.items():
         cmd+=['-v',key+'='+str(value)]
     # Never include the database password in the command or a child exception.
@@ -49,7 +49,7 @@ def operate(path,sql,**parameters):
     SELECT pg_advisory_xact_lock(hashtextextended('personal-trial-operator',84));
     DO $$ BEGIN
         IF EXISTS (SELECT FROM public.nodes WHERE environment<>'dev') OR
-           NOT EXISTS(SELECT FROM public._sqlx_migrations WHERE version=141 AND success) THEN
+           NOT EXISTS(SELECT FROM public._sqlx_migrations WHERE version=142 AND success) THEN
             RAISE EXCEPTION 'Only migrated isolated development nodes may participate';
         END IF;
     END $$;
@@ -57,7 +57,9 @@ def operate(path,sql,**parameters):
     result=subprocess.run(cmd,env=connection(path),input=transaction,text=True,stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE,timeout=20)
     if result.returncode:
-        raise ValueError('Trial action refused. Verify development database, parties, window and limits.')
+        state=re.search(r'(?m)^ERROR:\s+([A-Z0-9]{5})\s*$',result.stderr)
+        code=state.group(1) if state else 'unavailable'
+        raise ValueError(f'Trial action refused ({code}). Verify development database, parties, window and limits.')
     lines=result.stdout.strip().splitlines()
     if len(lines)!=1:
         raise ValueError('No eligible record. Check the existing trial or invitation before retrying.')
@@ -75,44 +77,50 @@ def main():
     invite.add_argument('--buyer',required=True,type=identifier)
     invite.add_argument('--node',required=True,type=identifier)
     invite.add_argument('--max-jobs',type=amount(100000),required=True)
-    invite.add_argument('--max-credits',type=amount(10**12),required=True)
+    invite.add_argument('--max-credits',type=lambda raw:0 if raw=="0" else amount(10**12)(raw),required=True)
     invite.add_argument('--hours',type=amount(2160),required=True)
     invite.add_argument('--invite-id',type=uuid.UUID)
     listing=verbs.add_parser('list-node')
     listing.add_argument('--node',required=True,type=identifier)
     listing.add_argument('--provider',required=True,type=identifier)
     listing.add_argument('--max-jobs',type=amount(100000),required=True)
-    listing.add_argument('--max-credits',type=amount(10**12),required=True)
+    listing.add_argument('--max-credits',type=lambda raw:0 if raw=="0" else amount(10**12)(raw),required=True)
     listing.add_argument('--hours',type=amount(2160),required=True)
+    for source in (invite,listing):
+        source.add_argument('--price-version',type=identifier)
+        source.add_argument('--approve-free',action='store_true')
     verbs.add_parser('unlist').add_argument('id',type=uuid.UUID)
     withdraw=verbs.add_parser('withdraw')
     withdraw.add_argument('id',type=uuid.UUID)
     for name in ['pause','resume','status','report']:verbs.add_parser(name)
     a=p.parse_args()
     path=a.database_url_file
+    if a.action in ('list-node','invite'):
+        if a.approve_free!=(a.max_credits==0) or (a.approve_free and not a.price_version):
+            p.error('Free access requires --approve-free, --price-version and --max-credits 0')
     if a.action=='start':
         result=operate(path,"""INSERT INTO personal_trial(started_at,ends_at,sandbox_funds)
            SELECT transaction_timestamp(),transaction_timestamp()+:'days'::int*interval '1 day',:'mixed'::boolean
            WHERE NOT EXISTS(SELECT FROM jobs WHERE settlement_state='pending')
            ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_trial)""",days=a.days,mixed=str(a.sandbox_funds).lower())
     elif a.action=='invite':
-        result=operate(path,"""INSERT INTO personal_invites(invite_id,buyer,provider,node_id,not_before,expires_at,max_jobs,max_credits)
+        result=operate(path,"""INSERT INTO personal_invites(invite_id,buyer,provider,node_id,not_before,expires_at,max_jobs,max_credits,price_pin,allow_free)
           SELECT :'id'::uuid,:'buyer',n.owner_id,n.node_id,transaction_timestamp(),
-            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint
+            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint,nullif(:'price',''),:'free'::boolean
           FROM personal_trial t CROSS JOIN nodes n JOIN users u ON u.personal_owner_id=n.owner_id AND u.active
           JOIN users b ON b.personal_owner_id=:'buyer' AND b.active
           WHERE n.node_id=:'node' AND NOT t.paused AND t.ends_at>clock_timestamp() AND n.environment='dev'
           ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_invites)""",id=a.invite_id or uuid.uuid4(),
-          buyer=a.buyer,node=a.node,hours=a.hours,jobs=a.max_jobs,credits=a.max_credits)
+          buyer=a.buyer,node=a.node,hours=a.hours,jobs=a.max_jobs,credits=a.max_credits,price=a.price_version or "",free=str(a.approve_free).lower())
     elif a.action=='list-node':
-        result=operate(path,"""INSERT INTO personal_listings(listing_id,node_id,provider,begins,ends,max_jobs,max_credits)
+        result=operate(path,"""INSERT INTO personal_listings(listing_id,node_id,provider,begins,ends,max_jobs,max_credits,price_pin,allow_free)
             SELECT gen_random_uuid(),n.node_id,n.owner_id,transaction_timestamp(),
-            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint
+            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint,nullif(:'price',''),:'free'::boolean
             FROM personal_trial t CROSS JOIN nodes n JOIN users u ON u.personal_owner_id=n.owner_id AND u.active
             WHERE n.node_id=:'node' AND n.owner_id=:'provider' AND n.environment='dev'
               AND t.ends_at>clock_timestamp() AND NOT t.paused
             ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_listings)""",node=a.node,provider=a.provider,
-            hours=a.hours,jobs=a.max_jobs,credits=a.max_credits)
+            hours=a.hours,jobs=a.max_jobs,credits=a.max_credits,price=a.price_version or "",free=str(a.approve_free).lower())
     elif a.action=='unlist':
         result=operate(path,"""UPDATE personal_listings SET stopped=coalesce(stopped,clock_timestamp())
             WHERE listing_id=:'id'::uuid RETURNING to_jsonb(personal_listings)""",id=a.id)

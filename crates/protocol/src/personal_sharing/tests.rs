@@ -104,7 +104,7 @@ fn amounts_visibility_and_delegation_fail_closed() {
     let (placement, estimate) = l.eligible("charlie", &q, 100).expect("visible");
     let view = placement
         .project("temporary".into(), estimate, None, 200)
-        .unwrap();
+        .expect("directory projection");
     assert_eq!(view.valid_until, 180);
     let mut tariff = crate::pricing::TextPriceView {
         price_version: placement.price_version.clone(),

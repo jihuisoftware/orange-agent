@@ -81,7 +81,7 @@ impl ArtifactStore {
                     n.owner_id AS provider,n.region_id,n.version,r.execution_profile_id,
                     div($7::bigint*p.input_price::numeric+999,1000)+div($8::bigint*p.output_price::numeric+999,1000) AS estimate ",
             " AND n.region_id=$6 AND u.personal_owner_id=n.owner_id AND n.owner_id<>$10
-              AND p.output_limit>=$8 AND (p.input_price>0 OR p.output_price>0)
+              AND p.output_limit>=$8
               AND c.node_id=n.node_id AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
               AND public.orange_inference_candidate($10,n.node_id)
               AND personal_gate_allows(n.node_id,clock_timestamp())
@@ -96,19 +96,19 @@ impl ArtifactStore {
             ),"), sources AS (
               SELECT i.node_id,i.provider,true AS friend,i.invite_id AS origin,i.not_before AS begins,
                      least(i.expires_at,t.ends_at) AS ends,i.max_jobs-i.used_jobs AS left_jobs,
-                     i.max_credits-i.held-i.spent AS left_amount
+                     i.max_credits-i.held-i.spent AS left_amount,i.price_pin,i.allow_free
               FROM personal_invites i CROSS JOIN personal_trial t
               WHERE $11 AND i.buyer=$10 AND i.listing_id IS NULL AND i.revoked_at IS NULL
                     AND personal_invitation_live(i.invite_id,$10,i.node_id)
               UNION ALL
               SELECT l.node_id,l.provider,false,l.listing_id,l.begins,least(l.ends,t.ends_at),
-                     l.max_jobs-l.used_jobs,l.max_credits-l.held-l.spent
+                     l.max_jobs-l.used_jobs,l.max_credits-l.held-l.spent,l.price_pin,l.allow_free
               FROM personal_listings l CROSS JOIN personal_trial t
               WHERE $12 AND personal_listing_live(l.listing_id,$10,l.node_id)
                     AND NOT EXISTS(SELECT FROM personal_invites i WHERE i.listing_id=l.listing_id
                                 AND i.buyer=$10 AND i.revoked_at IS NOT NULL)
             ), candidates AS (
-              SELECT e.*,s.friend,s.origin::text AS source_id,s.left_jobs,s.left_amount,
+              SELECT e.*,s.friend,s.allow_free,s.origin::text AS source_id,s.left_jobs,s.left_amount,
                      floor(extract(epoch FROM s.begins))::bigint AS begins,
                      floor(extract(epoch FROM s.ends))::bigint AS ends,
                      coalesce(policy.revision,0)+1 AS policy_epoch,
@@ -129,6 +129,8 @@ impl ArtifactStore {
                 ) recent
               ) stats ON true
               WHERE coalesce(policy.mode,'enabled')='enabled' AND s.left_jobs>0 AND e.estimate<=s.left_amount
+                    AND (s.price_pin IS NULL OR s.price_pin=e.price_version)
+                    AND s.allow_free=(e.input_price=0 AND e.output_price=0)
                     AND e.estimate<=$9::bigint
             )
             SELECT * FROM candidates
@@ -176,8 +178,7 @@ impl ArtifactStore {
                     .map_err(|_| ArtifactError::Integrity)?,
                 price_version: row.try_get("price_version")?,
                 meter_digest: d.profile_digest.clone(),
-                // The legacy pilot rejects non-positive holds. No synthetic free orders.
-                approved_free: false,
+                approved_free: row.try_get("allow_free")?,
             };
             let Ok((placement, cost)) = policy.eligible(owner, spec, at) else {
                 continue;

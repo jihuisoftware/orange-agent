@@ -22,16 +22,26 @@ async fn checkout(app: &Router, token: &str, path: &str, body: Value, status: u1
         r = r
             .method("POST")
             .header("content-type", "application/json")
-            .header("idempotency-key", body["order_id"].as_str().unwrap());
+            .header(
+                "idempotency-key",
+                body["order_id"].as_str().expect("checkout order id"),
+            );
     }
     let response = app
         .clone()
-        .oneshot(r.body(Body::from(body.to_string())).unwrap())
+        .oneshot(
+            r.body(Body::from(body.to_string()))
+                .expect("checkout request"),
+        )
         .await
-        .unwrap();
+        .expect("checkout handler");
     let code = response.status().as_u16();
-    let value: Value =
-        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    let value: Value = serde_json::from_slice(
+        &to_bytes(response.into_body(), 65536)
+            .await
+            .expect("checkout body"),
+    )
+    .expect("checkout response");
     assert_eq!(code, status, "{path}: {value}");
     value
 }
@@ -41,7 +51,7 @@ async fn buy(c: &Case) -> String {
     let (remote, addr, stop, server) = merchant::start().await;
     let app = Payments::new(
         c.f.identity.clone(),
-        Sandbox::loopback_fixture(merchant::config(), addr).unwrap(),
+        Sandbox::loopback_fixture(merchant::config(), addr).expect("sandbox provider"),
     )
     .router();
     sqlx::query(
@@ -50,7 +60,7 @@ async fn buy(c: &Case) -> String {
     .bind(merchant::MERCHANT)
     .execute(pool)
     .await
-    .unwrap();
+    .expect("test offer");
     let (_, token) = grant(c, "checkout:test", "op1", &c.f.user, false).await;
     let catalog = checkout(&app, &token, "catalog", Value::Null, 200).await;
     assert_eq!(catalog["test_mode"], true);
@@ -69,7 +79,7 @@ async fn buy(c: &Case) -> String {
             .bind(&c.f.owner)
             .fetch_one(pool)
             .await
-            .unwrap()
+            .expect("purchased balance")
     };
     assert_eq!(balance().await, 0);
     let reconcile = format!("orders/{order}/reconcile");
@@ -83,8 +93,8 @@ async fn buy(c: &Case) -> String {
         assert_eq!(balance().await, 9000);
     }
     assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
-    stop.send(()).unwrap();
-    server.await.unwrap();
+    stop.send(()).expect("stop merchant");
+    server.await.expect("merchant exit");
     order
 }
 
@@ -101,16 +111,16 @@ async fn zero_balance_purchase() {
         .bind(&c.f.owner)
         .execute(pool)
         .await
-        .unwrap();
+        .expect("create owner");
     sqlx::query("INSERT INTO wallets(owner_id) VALUES($1)")
         .bind(&c.f.owner)
         .execute(pool)
         .await
-        .unwrap();
+        .expect("create wallet");
     sqlx::query("INSERT INTO users(user_id,issuer,subject,personal_owner_id) VALUES($1,'purchase-fixture',$1,$2)")
-        .bind(&c.f.user).bind(&c.f.owner).execute(pool).await.unwrap();
+        .bind(&c.f.user).bind(&c.f.owner).execute(pool).await.expect("create user");
     sqlx::query("INSERT INTO budget_roots(root_budget_id,owner_id,scope_id,limit_amount) VALUES($1,$2,$1,9000)")
-        .bind(&c.budget).bind(&c.f.owner).execute(pool).await.unwrap();
+        .bind(&c.budget).bind(&c.f.owner).execute(pool).await.expect("create budget");
     let empty: bool = sqlx::query_scalar(
         "SELECT gift+earned+purchased=0 AND NOT EXISTS(SELECT FROM nodes WHERE owner_id=$1)
         AND NOT EXISTS(SELECT FROM jobs WHERE owner_id=$1) FROM wallets WHERE owner_id=$1",
@@ -118,7 +128,7 @@ async fn zero_balance_purchase() {
     .bind(&c.f.owner)
     .fetch_one(pool)
     .await
-    .unwrap();
+    .expect("empty account");
     assert!(empty);
     operator(&["start", "--sandbox-funds"]);
     let order = buy(&c).await;
@@ -139,7 +149,7 @@ async fn zero_balance_purchase() {
     );
     let (code, job) = call(&c, &token, "submit", Some(&key), &approved).await;
     assert_eq!(code, 200, "{job}");
-    let id = job["job_id"].as_str().unwrap();
+    let id = job["job_id"].as_str().expect("first job id");
     let current = execute_trial(&c, connection, node, journal).await;
     let (charge,pending,fee,available,spent,verified):(i64,i64,i64,i64,i64,bool)=sqlx::query_as(
         "SELECT r.charge,r.provider_pending,r.platform_fee,l.available,l.spent,r.verified AND l.job_held=0
@@ -148,7 +158,7 @@ async fn zero_balance_purchase() {
           FROM personal_trial_receipts r JOIN test_job_lot_allocations a USING(job_id)
           JOIN test_purchase_lots l ON l.order_id=a.order_id AND l.owner_id=r.buyer
           JOIN wallets w ON w.owner_id=r.buyer JOIN wallets v ON v.owner_id=r.provider
-          WHERE r.job_id=$1 AND a.order_id=$4").bind(id).bind(&c.f.owner).bind(&c.f.d.owner).bind(&order).fetch_one(pool).await.unwrap();
+          WHERE r.job_id=$1 AND a.order_id=$4").bind(id).bind(&c.f.owner).bind(&c.f.d.owner).bind(&order).fetch_one(pool).await.expect("purchase receipt");
     assert!(verified && charge > 0 && pending > 0);
     assert_eq!(
         (spent, available, pending + fee),
@@ -161,7 +171,7 @@ async fn zero_balance_purchase() {
     assert!(
         result["text"]
             .as_str()
-            .unwrap()
+            .expect("committed text")
             .to_lowercase()
             .contains("orange")
     );
