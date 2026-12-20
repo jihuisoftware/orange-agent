@@ -54,6 +54,18 @@ Future<ProjectReportView> inspectProjectReportV4({
   scope: scope,
 );
 
+Future<ProjectIndexDiff> inspectIndexedHead({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required String session,
+}) => RustLib.instance.api.crateApiChecksInspectIndexedHead(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  session: session,
+);
+
 Future<ProjectGitView> inspectProjectHead({
   required String handle,
   required HostWorkspaceRef scope,
@@ -696,6 +708,36 @@ class ProjectGoalView {
           verifiedPassed == other.verifiedPassed &&
           snapshot == other.snapshot &&
           suite == other.suite;
+}
+
+/// Changes among extant source files in the two most recent authorized
+/// directory indexes. This does not include deletions or a staged-only delta.
+class ProjectIndexDiff {
+  final String head;
+  final int checked;
+  final List<ProjectGitFile> added;
+  final List<ProjectGitFile> modified;
+
+  const ProjectIndexDiff({
+    required this.head,
+    required this.checked,
+    required this.added,
+    required this.modified,
+  });
+
+  @override
+  int get hashCode =>
+      head.hashCode ^ checked.hashCode ^ added.hashCode ^ modified.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectIndexDiff &&
+          runtimeType == other.runtimeType &&
+          head == other.head &&
+          checked == other.checked &&
+          added == other.added &&
+          modified == other.modified;
 }
 
 /// Redacted diagnostic facts. Confirmation is not permission to run the model.

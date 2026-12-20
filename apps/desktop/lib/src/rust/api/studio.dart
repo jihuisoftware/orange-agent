@@ -185,6 +185,22 @@ Future<String?> studioPreview({
   requestId: requestId,
 );
 
+Future<StudioSymbolIndex> indexStudioSymbols({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+  required String directory,
+  required String language,
+  required String symbol,
+}) => RustLib.instance.api.crateApiStudioIndexStudioSymbols(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+  directory: directory,
+  language: language,
+  symbol: symbol,
+);
+
 Future<StudioSearch> searchStudioSource({
   required String handle,
   required String projectId,
@@ -640,6 +656,42 @@ class StudioSession {
           modelId == other.modelId &&
           pendingPeer == other.pendingPeer &&
           preferences == other.preferences;
+}
+
+/// Per-query view of the in-memory index. Location hints grant no authority.
+class StudioSymbolIndex {
+  final StudioSearch matches;
+  final List<StudioMatch> imports;
+  final int reused;
+  final String snapshot;
+  final bool importsTruncated;
+
+  const StudioSymbolIndex({
+    required this.matches,
+    required this.imports,
+    required this.reused,
+    required this.snapshot,
+    required this.importsTruncated,
+  });
+
+  @override
+  int get hashCode =>
+      matches.hashCode ^
+      imports.hashCode ^
+      reused.hashCode ^
+      snapshot.hashCode ^
+      importsTruncated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioSymbolIndex &&
+          runtimeType == other.runtimeType &&
+          matches == other.matches &&
+          imports == other.imports &&
+          reused == other.reused &&
+          snapshot == other.snapshot &&
+          importsTruncated == other.importsTruncated;
 }
 
 class StudioTurn {

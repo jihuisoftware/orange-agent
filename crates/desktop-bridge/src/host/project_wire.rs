@@ -34,6 +34,9 @@ pub struct Envelope {
 #[serde(deny_unknown_fields)]
 pub enum Request {
     CompareHead,
+    // Only hashes of paths from the authorized index. No project paths,
+    // executable names, source text or external Git arguments.
+    IndexedHead,
     Assess {
         fingerprint: String,
         request: String,
@@ -60,6 +63,11 @@ pub enum Request {
 #[serde(deny_unknown_fields)]
 pub enum Reply<T> {
     Comparison(Comparison),
+    IndexKeys,
+    IndexedHead {
+        head: String,
+        versions: Vec<Option<String>>,
+    },
     Ready {
         language: String,
         coder: bool,

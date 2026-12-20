@@ -234,6 +234,26 @@ pub struct StudioSearch {
     pub incomplete: bool,
 }
 
+/// Per-query view of the in-memory index. Location hints grant no authority.
+pub struct StudioSymbolIndex {
+    pub matches: StudioSearch,
+    pub imports: Vec<StudioMatch>,
+    pub reused: u32,
+    pub snapshot: String,
+    pub imports_truncated: bool,
+}
+
+pub async fn index_studio_symbols(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    directory: String,
+    language: String,
+    symbol: String,
+) -> Result<StudioSymbolIndex, BridgeError> {
+    studio::index::query(handle, project_id, scope, directory, language, symbol).await
+}
+
 pub async fn search_studio_source(
     handle: String,
     project_id: String,

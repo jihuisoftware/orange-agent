@@ -3,7 +3,7 @@
 use super::*;
 use orange_protocol::tools::SearchTextArgs;
 
-fn search_path(dir: &str) -> bool {
+pub(super) fn search_path(dir: &str) -> bool {
     dir == "."
         || !dir.is_empty()
             && dir.len() <= 512

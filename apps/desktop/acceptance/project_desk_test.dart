@@ -70,9 +70,10 @@ void main() {
     if (corrupt) {
       invalid.writeAsStringSync('GGUF-invalid-fixture');
     }
+    final helper = env['OA_SYMBOL_HELPER'];
     final process = await Process.start(
-      '$base/tool/Orange-Project.command',
-      [],
+      helper ?? '$base/tool/Orange-Project.command',
+      helper == null ? [] : ['desk', root],
       workingDirectory: base,
       environment: {
         'HOME': '$base/home',
@@ -95,7 +96,9 @@ void main() {
             debugPrint(s);
           }
         });
-    process.stdin.write('$index\n10\n${model ? "y" : "t"}\n');
+    if (helper == null) {
+      process.stdin.write('$index\n10\n${model ? "y" : "t"}\n');
+    }
     await process.stdin.close();
     return key.future.timeout(const Duration(seconds: 10));
   }
@@ -309,21 +312,25 @@ void main() {
         title: '全仓库',
         workspace: scope(w),
       );
+      final pages = <StudioSymbolIndex>[];
       Future<StudioSearch> search(String project, String name) =>
           findBridgeSymbol(
             symbol: bridgeSymbol(name)!,
             rust: 'crates/desktop-bridge/src',
             dart: 'apps/desktop/lib',
             active: () => true,
-            search: (dir, glob, term) => searchStudioSource(
-              handle: handle,
-              projectId: project,
-              scope: scope(w),
-              directory: dir,
-              pattern: glob,
-              query: term,
-              caseSensitive: true,
-            ),
+            search: (dir, glob, term) async {
+              final page = await indexStudioSymbols(
+                handle: handle,
+                projectId: project,
+                scope: scope(w),
+                directory: dir,
+                language: glob == '**/*.rs' ? 'rust' : 'dart',
+                symbol: term,
+              );
+              pages.add(page);
+              return page.matches;
+            },
           );
       Future<StudioAttachment> read(StudioMatch hit) => readStudioSource(
         handle: handle,
@@ -335,8 +342,23 @@ void main() {
         search('personal', 'studioDeviceModels'),
         throwsA(isA<BridgeError>()),
       );
+      final desk = await pair(await start(0, model: false));
+      Future<ProjectIndexDiff> compare(String project) => inspectIndexedHead(
+        handle: handle,
+        projectId: project,
+        scope: scope(w),
+        session: desk.id,
+      );
+      await denied(compare(id), 'DESK_INDEX_REQUIRED');
       final result = await search(id, 'studioDeviceModels');
       expect(result.files, greaterThan(200));
+      expect(result.incomplete, isFalse);
+      expect(pages, hasLength(2));
+      expect(pages.every((p) => p.reused == 0), isTrue);
+      final dependency = pages.last.imports.firstWhere(
+        (m) => m.path.endsWith('/studio_panel.dart'),
+      );
+      expect((await read(dependency)).text, contains('import '));
       expect(int.parse(result.bytes), greaterThan(2 * 1024 * 1024));
       final rust = result.hits.singleWhere(
         (r) => r.path.endsWith('/api/studio.rs'),
@@ -356,18 +378,45 @@ void main() {
         expect(excerpt.text.split('\n').first, original[hit.line - 1]);
         expect(excerpt.sha256, hit.sha256);
       }
+      final clean = await compare(id);
+      expect(clean.checked, result.files);
+      expect(clean.modified, isEmpty);
+      expect(clean.added, isEmpty);
       await File('$root/${dart.path}')
           .writeAsString('\n', mode: FileMode.append);
       await denied(read(dart), 'STUDIO_FILE_CHANGED');
       final updated = await search(id, 'studio_device_models');
+      expect(pages, hasLength(4));
+      expect(pages[0].snapshot, pages[2].snapshot);
+      expect(pages[1].snapshot, isNot(pages[3].snapshot));
+      expect(pages[2].reused + pages[3].reused, result.files - 1);
+      debugPrint(
+        'INCREMENTAL reused=${pages[2].reused + pages[3].reused} reparsed=1 imports=true',
+      );
       expect(
         updated.hits.singleWhere((r) => r.path == dart.path).sha256,
         isNot(dart.sha256),
       );
+      const added = 'apps/desktop/lib/added_for_index.dart';
+      await File('$root/$added').writeAsString('class NewIndexItem {}');
+      final changed = await compare(id);
+      expect(changed.head, clean.head);
+      expect(changed.checked, clean.checked + 1);
+      expect(changed.added.single.path, added);
+      expect(changed.modified.single.path, dart.path);
+      expect(
+        changed.modified.single.sha256,
+        updated.hits.singleWhere((r) => r.path == dart.path).sha256,
+      );
+      await expectLater(compare('personal'), throwsA(isA<BridgeError>()));
       await revokeWorkspace(
         handle: handle,
         workspaceId: w.workspaceId,
         expectedVersion: w.permissionVersion,
+      );
+      await expectLater(compare(id), throwsA(isA<BridgeError>()));
+      debugPrint(
+        'INDEX_GIT checked=${changed.checked} added=1 modified=1 revoked=true',
       );
       await expectLater(read(rust), throwsA(isA<BridgeError>()));
       await expectLater(

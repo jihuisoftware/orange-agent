@@ -243,27 +243,114 @@ impl Store {
     }
 }
 
+fn stamp(git: &Path, objects: &Path) -> Result<((Vec<u8>, Vec<u8>), String)> {
+    let ids = (wire::identity(git)?, wire::identity(objects)?);
+    let info = objects.join("info");
+    if info.try_exists()? {
+        wire::identity(&info)?;
+    }
+    for file in ["alternates", "http-alternates"] {
+        if !info
+            .join(file)
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        {
+            return Err("external objects disabled".into());
+        }
+    }
+    Ok((ids, head(git)?))
+}
+
+// Only object IDs parsed from the sandboxed tree may be passed to cat-file.
+// If HEAD changes or a read fails, never report the missing values as additions.
+pub(super) fn indexed(root: &Path, keys: &[String]) -> Result<(String, Vec<Option<String>>)> {
+    use std::collections::HashMap;
+    if keys.is_empty()
+        || keys.len() > 4096
+        || keys.iter().any(|s| !orange_protocol::valid_digest(s))
+    {
+        return Err("Git budget".into());
+    }
+    let wanted: HashMap<_, _> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| (k.as_str(), i))
+        .collect();
+    if wanted.len() != keys.len() {
+        return Err("duplicate keys".into());
+    }
+    desk::guard()?;
+    let git = root.join(".git");
+    let objects = git.join("objects");
+    let original = stamp(&git, &objects)?;
+    let store = Store::open(&objects)?;
+    let raw = store.run(
+        &["ls-tree", "-rz", "--full-tree", &original.1],
+        b"",
+        8 * 1024 * 1024,
+    )?;
+    let mut matches = vec![];
+    for row in raw.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+        let split = row.iter().position(|b| *b == b'\t').ok_or("bad Git tree")?;
+        let path = &row[split + 1..];
+        if !(path.ends_with(b".rs") || path.ends_with(b".dart")) {
+            continue;
+        }
+        let Some(&i) = wanted.get(digest(path).as_str()) else {
+            continue;
+        };
+        let fields = std::str::from_utf8(&row[..split])?
+            .split_ascii_whitespace()
+            .collect::<Vec<_>>();
+        let ["100644" | "100755", "blob", id] = fields.as_slice() else {
+            return Err("unexpected blob".into());
+        };
+        if !oid(id) {
+            return Err("invalid object".into());
+        }
+        matches.push((i, *id));
+    }
+    let mut versions = vec![None; keys.len()];
+    let mut remaining = 64 * 1024 * 1024;
+    for group in matches.chunks(256) {
+        let input: String = group.iter().map(|(_, id)| format!("{id}\n")).collect();
+        let batch = store.run(&["cat-file", "--batch"], input.as_bytes(), remaining)?;
+        remaining -= batch.len();
+        let mut data = batch.as_slice();
+        for &(i, id) in group {
+            let raw = data
+                .strip_prefix(format!("{id} blob ").as_bytes())
+                .ok_or("bad Git reply")?;
+            let n = raw
+                .iter()
+                .take(16)
+                .position(|c| *c == b'\n')
+                .ok_or("bad blob length")?;
+            let size = std::str::from_utf8(&raw[..n])?.parse::<usize>()?;
+            let (body, tail) = raw[n + 1..]
+                .split_at_checked(size)
+                .ok_or("truncated Git reply")?;
+            if versions[i].replace(digest(body)).is_some() {
+                return Err("duplicate object".into());
+            }
+            data = tail.strip_prefix(b"\n").ok_or("bad Git terminator")?;
+        }
+        if !data.is_empty() {
+            return Err("extra Git data".into());
+        }
+    }
+    desk::guard()?;
+    if original != stamp(&git, &objects)? {
+        return Err("stale change".into());
+    }
+    Ok((original.1, versions))
+}
+
 pub(super) fn compare(root: &Path, lang: &str) -> Result<wire::Comparison> {
     desk::guard()?;
     let git = root.join(".git");
     let objects = git.join("objects");
-    let stamp = || -> Result<_> {
-        let ids = (wire::identity(&git)?, wire::identity(&objects)?);
-        let info = objects.join("info");
-        if info.try_exists()? {
-            wire::identity(&info)?;
-        }
-        for file in ["alternates", "http-alternates"] {
-            if !info
-                .join(file)
-                .symlink_metadata()
-                .is_err_and(|e| e.kind() == ErrorKind::NotFound)
-            {
-                return Err("external objects disabled".into());
-            }
-        }
-        Ok((ids, head(&git)?))
-    };
+    let stamp = || stamp(&git, &objects);
     let original = stamp()?;
     let current = read_tree(root, lang)?;
     let previous = Store::open(&objects)?.previous(&original.1, &current)?;

@@ -45,11 +45,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   bool confirming = false;
   Timer? timer, expiry, gitWatch;
   ProjectGitView? comparison;
+  ProjectIndexDiff? indexedChanges;
   String? gitError;
   void forgetGit() {
     gitWatch?.cancel();
     gitError = null;
     comparison = null;
+    indexedChanges = null;
   }
 
   int advanceEpoch() {
@@ -1138,8 +1140,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> compareHead() async {
+  Future<void> compareHead({bool indexed = false}) async {
     final link = session;
+    final project = linkedProject;
+    if (indexed && project == null) return;
     if (link == null || busy != null || confirming) return;
     final ticket = advanceEpoch();
     timer?.cancel();
@@ -1148,6 +1152,18 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       reviewed.clear();
     });
     try {
+      if (indexed && project != null) {
+        final diff = await inspectIndexedHead(
+          handle: widget.handle,
+          projectId: project,
+          scope: scope,
+          session: link.id,
+        );
+        if (!live(ticket)) return;
+        setState(() => indexedChanges = diff);
+        monitorGit(ticket, diff, 60);
+        return;
+      }
       final view = await inspectProjectHead(
         handle: widget.handle,
         scope: scope,
@@ -1161,6 +1177,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       setState(() {
         final code = e is BridgeError ? e.code : '';
         switch (code) {
+          case 'DESK_INDEX_REQUIRED':
+            gitError = '请先在此项目的“搜索项目源码”中使用 Rust ↔ Dart 查找，再比较索引范围。';
+          case 'DESK_INDEX_PARTIAL':
+            gitError = '索引范围过大或包含不支持的文件，请缩小两个源码目录后重新查找。';
           case 'DESK_GIT_LIMIT':
             gitError = '差异超过预览上限。请在本机 Git 工具中核对。';
           case 'DESK_GIT_UNAVAILABLE':
@@ -1184,9 +1204,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     }
   }
 
-  void monitorGit(int ticket, ProjectGitView view, int remaining) {
+  void monitorGit(int ticket, Object view, int remaining) {
+    bool current() =>
+        live(ticket) && (comparison == view || indexedChanges == view);
     gitWatch = Timer(const Duration(seconds: 1), () async {
-      if (!live(ticket) || comparison != view) return;
+      if (!current()) return;
       if (remaining <= 1) {
         setState(forgetGit);
         return;
@@ -1196,13 +1218,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           handle: widget.handle,
           includeRevoked: false,
         );
-        if (!live(ticket) || comparison != view) return;
+        if (!current()) return;
         if (active.contains(workspace)) {
           monitorGit(ticket, view, remaining - 1);
           return;
         }
       } catch (_) {
-        if (!live(ticket) || comparison != view) return;
+        if (!current()) return;
       }
       setState(() {
         release(widget.handle);
@@ -1213,6 +1235,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
 
   Widget gitPanel() {
     final view = comparison;
+    final indexed = indexedChanges;
     final parts = chunks(view?.patch ?? '');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1226,7 +1249,14 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               icon: const Icon(Icons.difference_outlined),
               label: Text(view == null ? '只读比较 HEAD' : '重新比较 HEAD'),
             ),
-            if (view != null)
+            if (linkedProject != null)
+              TextButton.icon(
+                key: const ValueKey('desk-index-head'),
+                onPressed: () => compareHead(indexed: true),
+                icon: const Icon(Icons.account_tree_outlined),
+                label: const Text('比较索引与 HEAD'),
+              ),
+            if (view != null || indexed != null)
               TextButton(
                 onPressed: () => setState(forgetGit),
                 child: const Text('隐藏差异'),
@@ -1235,6 +1265,19 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           ],
         ),
         if (gitError != null) Text(gitError!),
+        if (indexed != null) ...[
+          Text(
+            'HEAD ${indexed.head.substring(0, 12)} · 核对 ${indexed.checked} 个文件 · 修改 ${indexed.modified.length} · 新增 ${indexed.added.length}',
+            key: const ValueKey('index-summary'),
+          ),
+          const Text('只比较本次会话最近索引目录内的现有源码，不含删除、权限与单独的暂存变化。'),
+          for (final file in indexed.modified.take(30))
+            SelectableText('修改 · ${file.path}'),
+          for (final file in indexed.added.take(30))
+            SelectableText('新增 · ${file.path}'),
+          if (indexed.modified.length > 30 || indexed.added.length > 30)
+            const Text('每类仅列前 30 个文件。'),
+        ],
         if (view != null) ...[
           Text(
             'HEAD ${view.head.substring(0, 12)} · 核对 ${view.files.length} 个文件 · 差异 ${parts.length}',

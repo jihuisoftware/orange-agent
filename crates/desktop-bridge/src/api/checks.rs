@@ -164,6 +164,32 @@ pub struct ProjectGitView {
     pub patch: String,
 }
 
+/// Changes among extant source files in the two most recent authorized
+/// directory indexes. This does not include deletions or a staged-only delta.
+pub struct ProjectIndexDiff {
+    pub head: String,
+    pub checked: u32,
+    pub added: Vec<ProjectGitFile>,
+    pub modified: Vec<ProjectGitFile>,
+}
+
+pub async fn inspect_indexed_head(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+    session: String,
+) -> Result<ProjectIndexDiff, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::compare_index(handle, project_id, scope, session).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, project_id, scope, session);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
 pub async fn inspect_project_head(
     handle: String,
     scope: HostWorkspaceRef,

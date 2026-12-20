@@ -93,7 +93,7 @@ fn operate(
     let state = changes::State::open(root)?;
     let last = previous.take();
     let report = match req {
-        Request::CompareHead | Request::Assess { .. } => {
+        Request::CompareHead | Request::IndexedHead | Request::Assess { .. } => {
             return Err("review must be read-only".into());
         }
         Request::Review => state.review(root)?,
@@ -230,6 +230,18 @@ fn respond(
     last: &mut Option<(String, String)>,
     coder: bool,
 ) -> Result<Reply<Report>> {
+    if req == Request::IndexedHead {
+        if owner().is_some() {
+            return Err("not a goal action".into());
+        }
+        let keys = ACTIVE.with_borrow_mut(|slot| -> Result<Vec<String>> {
+            let active = slot.as_mut().ok_or("missing session")?;
+            active.wire.send(&Reply::<Report>::IndexKeys)?;
+            Ok(active.wire.receive(Duration::from_secs(5), 300 * 1024)?)
+        })?;
+        let (head, versions) = git::indexed(root, &keys)?;
+        return Ok(Reply::IndexedHead { head, versions });
+    }
     if req == Request::CompareHead {
         if owner().is_some() {
             return Err("not a goal action".into());
@@ -296,7 +308,7 @@ fn run(root: &Path, lang: &str, coder: bool) -> Result<()> {
                 active.goal = request.goal;
             }
         });
-        let reading = request.request == Request::CompareHead;
+        let reading = matches!(request.request, Request::CompareHead | Request::IndexedHead);
         let answer = match respond(root, lang, request.request, &mut last, coder) {
             Ok(done) => done,
             Err(e) => {

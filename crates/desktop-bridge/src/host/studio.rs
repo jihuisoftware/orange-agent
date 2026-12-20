@@ -2,6 +2,7 @@
 //! and the remote task ledger. Opening it never starts or retries inference.
 pub(crate) mod device;
 pub(crate) mod editor;
+pub(crate) mod index;
 pub(crate) mod references;
 pub(crate) mod snapshots;
 pub(crate) mod source;
@@ -185,6 +186,7 @@ pub(crate) async fn change_project(
             return Err(invalid());
         }
         if action == "delete" {
+            index::forget_project(h, &id);
             return ensure(
                 c.execute(
                     "DELETE FROM studio_projects_v1 WHERE id=? AND revision=?",

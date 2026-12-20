@@ -67,6 +67,9 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
   final query = TextEditingController();
   final pattern = TextEditingController(text: '**/*.rs');
   StudioSearch? results;
+  List<StudioMatch> dependencies = const [];
+  bool showImports = false, importsIncomplete = false;
+  int reused = 0;
   StudioMatch? selected;
   StudioAttachment? preview;
   bool busy = false, sensitive = true;
@@ -121,6 +124,10 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
       epoch++;
       message = notice;
       results = null;
+      dependencies = const [];
+      showImports = false;
+      importsIncomplete = false;
+      reused = 0;
       selected = null;
       preview = null;
       busy = false;
@@ -134,6 +141,10 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
       busy = true;
       selected = null;
       results = null;
+      dependencies = const [];
+      showImports = false;
+      importsIncomplete = false;
+      reused = 0;
       message = null;
       preview = null;
     });
@@ -223,6 +234,24 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
             query: text,
             caseSensitive: pairedSymbols || sensitive,
           );
+      final pages = <StudioSymbolIndex>[];
+      Future<StudioSearch> indexed(
+        String folder,
+        String glob,
+        String text,
+      ) async {
+        final page = await indexStudioSymbols(
+          handle: widget.handle,
+          projectId: widget.projectId,
+          scope: widget.scope,
+          directory: folder,
+          language: glob == '**/*.rs' ? 'rust' : 'dart',
+          symbol: text,
+        );
+        pages.add(page);
+        return page.matches;
+      }
+
       final response = symbol == null
           ? await lookup(directory.text.trim(), pattern.text.trim(), query.text)
           : await findBridgeSymbol(
@@ -230,7 +259,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
               rust: rust,
               dart: dart,
               active: () => mounted && n == epoch && widget.authorized(),
-              search: lookup,
+              search: indexed,
             );
       if (!mounted || n != epoch) return;
       if (!widget.authorized()) {
@@ -240,6 +269,9 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
       setState(() {
         if (widget.location == null) {
           results = response;
+          dependencies = [for (final page in pages) ...page.imports];
+          importsIncomplete = pages.any((p) => p.importsTruncated);
+          reused = pages.fold<int>(0, (n, p) => n + p.reused);
         } else {
           final declarations = <StudioMatch>[], rest = <StudioMatch>[];
           for (final row in response.hits) {
@@ -319,6 +351,9 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
     final response = results, hit = selected, excerpt = preview;
     final symbol = pairedSymbols ? bridgeSymbol(query.text) : null;
     final theme = Theme.of(context);
+    final locations = showImports
+        ? dependencies
+        : response?.hits ?? const <StudioMatch>[];
     return AlertDialog(
       title: Text(widget.location == null ? '在项目中查找源码' : '核对当前源码与引用'),
       content: SizedBox(
@@ -495,19 +530,39 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
               Text(
                 '读取 ${response.files} 个文件 · ${response.bytes} 字节 · ${response.hits.length} 处匹配',
               ),
-              if (response.incomplete)
+              if (pairedSymbols)
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('复用 $reused 个文件的索引'),
+                    if (dependencies.isNotEmpty)
+                      TextButton(
+                        key: const ValueKey('repo-switch-imports'),
+                        onPressed: busy
+                            ? null
+                            : () => setState(() => showImports = !showImports),
+                        child: Text(
+                          showImports
+                              ? '返回符号'
+                              : '查看相关导入（${dependencies.length}）',
+                        ),
+                      ),
+                  ],
+                ),
+              if (response.incomplete || (showImports && importsIncomplete))
                 const Text('部分文件被跳过或结果已截断，请缩小搜索目录或文件范围。'),
               Expanded(
                 child: ListView.builder(
-                  itemCount: response.hits.length,
+                  key: ValueKey(showImports),
+                  itemCount: locations.length,
                   itemBuilder: (context, i) {
-                    final row = response.hits[i];
+                    final row = locations[i];
                     final name = symbol == null
                         ? query.text
                         : row.path.endsWith('.rs')
                         ? symbol.rust
                         : symbol.dart;
-                    final hint = sourceHint(row, name);
+                    final hint = showImports ? '导入线索' : sourceHint(row, name);
                     return ListTile(
                       key: ValueKey('repo-match-$i'),
                       contentPadding: EdgeInsets.zero,
@@ -536,7 +591,7 @@ class _StudioSearchDialogState extends State<StudioSearchDialog>
                   child: Text(
                     symbol == null
                         ? '输入函数名和两个源码目录，再点搜索。只读本机已授权文件。'
-                        : '查找 Rust 的 ${symbol.rust} 与 Dart 的 ${symbol.dart}。每端最多扫描 200 个候选文件，合计最多显示 60 行。按名称匹配，调用关系需要核对。',
+                        : '查找 Rust 的 ${symbol.rust} 与 Dart 的 ${symbol.dart}。按文件摘要更新本机索引。每端最多 2048 个文件、32 MiB，合计最多显示 60 个匹配行。按名称匹配，调用关系需要核对。',
                   ),
                 ),
               )

@@ -132,6 +132,7 @@ fn selected_workspace_grant(
         .ok_or_else(|| failure("WORKSPACE_SESSION_ACCESS_REQUIRED"))
 }
 struct Host {
+    source_index: Mutex<studio::index::Cache>,
     #[cfg(target_os = "macos")]
     project_desk: Option<project_desk::Session>,
     root: PathBuf,
@@ -267,6 +268,7 @@ impl HostRegistry {
                 .collect(),
         };
         self.host = Some(Host {
+            source_index: Mutex::default(),
             #[cfg(target_os = "macos")]
             project_desk: None,
             root,
@@ -425,6 +427,7 @@ impl HostRegistry {
             return Ok(project_workspace(host, view));
         }
         if host.access_tokens.get(&view.workspace_id) != Some(&session_token) {
+            studio::index::forget(host, &view.workspace_id);
             knowledge::forget_workspace(host, &view.workspace_id);
         }
         #[cfg(target_os = "macos")]
@@ -468,6 +471,7 @@ impl HostRegistry {
         project_desk::release(host, id);
         local_txt::release(host, id);
         workflows::release(host, id);
+        studio::index::forget(host, id);
         knowledge::forget_workspace(host, id);
         host.grants.insert(id.into(), grant.clone());
         let session_token = Uuid::new_v4().to_string();
@@ -518,6 +522,7 @@ impl HostRegistry {
         project_desk::release(host, id);
         local_txt::release(host, id);
         workflows::release(host, id);
+        studio::index::forget(host, id);
         knowledge::forget_workspace(host, id);
         host.knowledge_cleanup_pending = host.journal.reconcile_saved_knowledge().is_err();
         signals
@@ -585,6 +590,7 @@ impl HostRegistry {
         project_desk::release(host, id);
         local_txt::release(host, id);
         workflows::release(host, id);
+        studio::index::forget(host, id);
         knowledge::forget_workspace(host, id);
         let mut controls = signals.lock().map_err(|_| failure("HOST_INTERNAL"))?;
         controls.workspaces.remove(id);

@@ -20,7 +20,17 @@ def exercise(base,args):
             archive.seek(0)
             with tarfile.open(fileobj=archive) as snapshot:
                 snapshot.extractall(base/'repository',filter='data')
-        env.update(OA_DESK_ROOT=str(base),OA_DESK_BRIDGE=str(args.bridge.resolve(strict=True)),OA_SYMBOL_TEST='1')
+        repo=base/'repository'
+        def seed(*argv):
+            subprocess.run(['/usr/bin/git','-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
+                '-c','commit.gpgSign=false','-c','core.autocrlf=false',*argv],cwd=repo,check=True)
+        seed('init','-q')
+        seed('add','-f','--','apps/desktop/lib','crates/desktop-bridge/src')
+        seed('commit','-qm','Local read-only index fixture')
+        (base/'home').mkdir()
+        helper=(args.package or ROOT/'target/debug/examples')/'orange-project'
+        env.update(OA_DESK_ROOT=str(base),OA_DESK_BRIDGE=str(args.bridge.resolve(strict=True)),
+                   OA_SYMBOL_TEST='1', OA_SYMBOL_HELPER=str(helper.resolve(strict=True)))
         subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
                         '--reporter','expanded','acceptance/project_desk_test.dart','--name','cross-language symbols'],
                        cwd=ROOT/'apps/desktop',env=env,timeout=150,check=True)

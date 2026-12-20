@@ -1024,6 +1024,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectGoalView dco_decode_project_goal_view(dynamic raw);
 
   @protected
+  ProjectIndexDiff dco_decode_project_index_diff(dynamic raw);
+
+  @protected
   ProjectModelIssue dco_decode_project_model_issue(dynamic raw);
 
   @protected
@@ -1174,6 +1177,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioSession dco_decode_studio_session(dynamic raw);
+
+  @protected
+  StudioSymbolIndex dco_decode_studio_symbol_index(dynamic raw);
 
   @protected
   StudioTurn dco_decode_studio_turn(dynamic raw);
@@ -2549,6 +2555,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectGoalView sse_decode_project_goal_view(SseDeserializer deserializer);
 
   @protected
+  ProjectIndexDiff sse_decode_project_index_diff(SseDeserializer deserializer);
+
+  @protected
   ProjectModelIssue sse_decode_project_model_issue(
     SseDeserializer deserializer,
   );
@@ -2745,6 +2754,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioSession sse_decode_studio_session(SseDeserializer deserializer);
+
+  @protected
+  StudioSymbolIndex sse_decode_studio_symbol_index(
+    SseDeserializer deserializer,
+  );
 
   @protected
   StudioTurn sse_decode_studio_turn(SseDeserializer deserializer);
@@ -4533,6 +4547,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_project_index_diff(
+    ProjectIndexDiff self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_project_model_issue(
     ProjectModelIssue self,
     SseSerializer serializer,
@@ -4783,6 +4803,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_session(StudioSession self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_symbol_index(
+    StudioSymbolIndex self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_turn(StudioTurn self, SseSerializer serializer);
