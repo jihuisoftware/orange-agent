@@ -1,0 +1,73 @@
+#[cfg(unix)]
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use network_coordinator::{Authority, provisioning as local, serve};
+    use orange_network::{
+        Destination, Network, Role,
+        protocol::{Control, Decision},
+    };
+    use std::path::Path;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let [command, folder, params @ ..] = args.as_slice() else {
+        return Err("expected COMMAND PRIVATE_DIR [parameters]".into());
+    };
+    let dir = Path::new(folder);
+    local::root(dir)?;
+    let db = dir.join("bindings.sqlite");
+    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | serve DIR RELAY | \
+        approve/revoke DIR RELAY COORDINATOR_ID BINDING_JSON EXPECTED_PARTNER";
+    match (command.as_str(), params) {
+        ("keygen", []) => println!("{}", local::create(dir)?),
+        ("id", []) => println!("{}", local::key(dir)?.public()),
+        ("propose", [caller, node]) => {
+            let coordinator = local::key(dir)?.public().to_string();
+            for id in [caller, node] {
+                if *id == coordinator {
+                    return Err("coordinator cannot be a party".into());
+                }
+                orange_network::identity(id)?;
+            }
+            let b = Authority::open(&db)?.propose(caller.clone(), node.clone())?;
+            println!("{}", serde_json::to_string(&b)?);
+        }
+        ("serve", [relay]) => {
+            let auth = Authority::open(&db)?;
+            let net = Network::relay_only(local::key(dir)?, Role::Coordinator, relay).await?;
+            println!("READY {}", net.id());
+            tokio::select! { result=serve(&net,auth)=>result?, sig=tokio::signal::ctrl_c()=>sig?, }
+            net.close().await;
+        }
+        ("approve" | "revoke", [relay, coordinator, binding, expected]) => {
+            let b = local::binding(Path::new(binding))?;
+            let key = local::key(dir)?;
+            let id = key.public().to_string();
+            if !((id == b.caller && *expected == b.node) || (id == b.node && *expected == b.caller))
+            {
+                return Err("binding does not match the selected partner".into());
+            }
+            let server = Destination::relayed(coordinator, relay)?;
+            let net = Network::relay_only(key, Role::Caller, relay).await?;
+            let request = if command == "approve" {
+                Control::Approve { binding: b }
+            } else {
+                Control::Revoke { binding: b }
+            };
+            let reply = net.control(&server, request).await?;
+            net.close().await;
+            if !matches!(
+                (&reply, command.as_str()),
+                (Decision::Ready | Decision::Pending, "approve") | (Decision::Revoked, "revoke")
+            ) {
+                return Err("unexpected decision".into());
+            }
+            println!("{}", serde_json::to_string(&reply)?);
+        }
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn main() -> Result<(), &'static str> {
+    Err("private provisioning requires a Unix host")
+}

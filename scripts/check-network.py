@@ -1,0 +1,132 @@
+"""Real isolated CPU node + authenticated relayed control and inference.
+No external network, user profile, or credential in argv. Ephemeral keys only.
+"""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import runpy
+import selectors
+import signal
+import sqlite3
+import subprocess
+import tempfile
+import time
+
+from local_test_model_memory import check_budget, weight_slot
+
+ROOT = Path(__file__).resolve().parents[1]
+owned = runpy.run_path(str(ROOT / 'scripts/check-owned-node.py'))
+wire = owned['wire']
+
+
+@contextmanager
+def serving(*args):
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
+        try:
+            with selectors.DefaultSelector() as ready:
+                ready.register(proc.stdout, selectors.EVENT_READ)
+                assert ready.select(16), 'startup timeout'
+            greeting = proc.stdout.readline(180).decode().strip()
+            assert greeting and proc.poll() is None, 'failed to start test endpoint'
+            yield greeting
+        finally:
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGINT)
+            assert proc.wait(timeout=12) in (0, -signal.SIGINT)
+
+
+def exercise(base, runtime, binaries):
+    model = owned['MODEL']
+    manifest = json.loads((runtime / 'build.json').read_bytes())
+    assert manifest['model_sha256'] == model and manifest['gpu_enabled'] is False
+    worker = binaries / 'orange-personal-node'
+    control = binaries / 'network-coordinator'
+    relay = binaries / 'network-relay'
+    adapter = binaries / 'examples/owned-link'
+    coord, node, client, origin = (base / name for name in ['coordinator','node','client','origin'])
+    for folder in [coord,node,client,origin]:
+        folder.mkdir(mode=0o700)
+    authority, provider, consumer = [
+        subprocess.check_output([control, 'keygen', folder], text=True).strip()
+        for folder in [coord,node,client]
+    ]
+    binding = base / 'binding.json'
+    binding.write_bytes(subprocess.check_output([control,'propose',coord,consumer,provider]))
+    cfg = dict(bind='127.0.0.1:0', allow_private_lan=False,
+               executable=str(runtime/'build/bin/llama-server'),
+               executable_sha256=manifest['executable_sha256'],model=str(runtime/(model+'.gguf')))
+    (origin/'config.json').write_bytes(wire(cfg))
+    with owned['running'](worker,origin,cfg) as (offer,send):
+        peer,key=owned['pair'](send,offer)
+        (node/'target.json').write_bytes(wire(dict(
+            binding=json.loads(binding.read_bytes()),peer=peer,key=key,device=offer['device'],
+            cert_hex=offer['cert_hex'],endpoint=offer['endpoint'])))
+        with serving(relay,'0','300',authority,consumer,provider) as url:
+            assert url.startswith('http://127.0.0.1:')
+            args=[url,authority,binding]
+            with serving(control,'serve',coord,url) as state:
+                assert state=='READY '+authority
+                def action(op,folder,other):
+                    return json.loads(subprocess.check_output([control,op,folder,*args,other],timeout=25))['state']
+                def call(op,payload='',refused=False):
+                    request=wire(dict(operation=op,payload=payload))
+                    r=subprocess.run([adapter,'call',client,*args],input=request,capture_output=True,timeout=45)
+                    if refused:
+                        assert r.returncode!=0 and b'Rejected' in r.stderr, (op,r.returncode,r.stderr[:100])
+                        return
+                    assert r.returncode==0, (op,r.returncode,r.stderr[:100])
+                    return json.loads(r.stdout)
+                assert action('approve',client,provider)=='pending'
+                call('describe',refused=True)
+                assert action('approve',node,consumer)=='ready'
+                with serving(adapter,'serve',node,*args) as opened:
+                    assert opened=='READY'
+                    status=call('describe')
+                    assert status['peer']==peer and status['device']==offer['device']
+                    assert call('models')==[status]
+                    assert call('readiness')['state']=='idle'
+                    print('NETWORK_PAIR mutual=true scope=owned-only models=1 path=relay',flush=True)
+                    marker='ORANGE_NETWORK_503'
+                    task=owned['question'](offer,peer,'Repeat this exact verification token without commentary: '+marker)
+                    call('submit',wire(dict(task,approval='0'*64)).decode(),refused=True)
+                    call('get','../pair',refused=True)
+                    # New caller process and connection for every request, including recovery.
+                    uid=task['question']['id']
+                    proof=task['approval']
+                    first=call('submit',wire(task).decode())
+                    assert first['approval']==proof and first['id']==uid
+                    until=time.monotonic()+145
+                    while time.monotonic()<until:
+                        answer=call('get',uid)
+                        assert answer['approval']==proof and answer['id']==uid and answer['peer']==peer
+                        if answer['phase']!='running':
+                            break
+                        time.sleep(.3)
+                    assert answer['phase']=='completed' and marker in answer['result']
+                    assert call('forget',uid)['phase']=='deleted'
+                    assert action('revoke',client,provider)=='revoked'
+                    call('describe',refused=True)
+                    with sqlite3.connect((origin/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                        assert db.execute('select id,state,answer from tasks').fetchall()==[(uid,'deleted',None)]
+                    assert send('GET','device',200,key)==status
+                    send('DELETE','device',204,key)
+                    print('NETWORK_MODEL real=0.5B submissions=1 freshClientRead=true revoked=true answers=0',flush=True)
+
+
+if __name__=='__main__':
+    if not __debug__:
+        raise RuntimeError('Assertions required')
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--runtime',required=True,type=Path)
+    parser.add_argument('--bin',type=Path,default=ROOT/'target/debug')
+    opts=parser.parse_args()
+    runtime=opts.runtime.resolve(strict=True)
+    lock=json.loads((ROOT/'config/local-model.lock.json').read_bytes())['model']
+    assert lock['sha256']==owned['MODEL']
+    check_budget(lock)
+    os.umask(0o077)
+    with weight_slot(runtime/(owned['MODEL']+'.gguf'),lock),tempfile.TemporaryDirectory(
+            dir='/private/tmp' if Path('/private/tmp').is_dir() else '/tmp',prefix='oa-net-model-') as temp:
+        exercise(Path(temp),runtime,opts.bin.resolve(strict=True))

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/domain", "crates/protocol", "crates/agent-runtime", "crates/model-runtime", "crates/platform-files", "services/worker", "services/control-plane"]
+members = ["crates/domain", "crates/protocol", "crates/agent-runtime", "crates/model-runtime", "crates/platform-files", "services/worker", "services/control-plane", "crates/orange-network-protocol", "crates/orange-network", "services/network-coordinator", "services/network-relay"]
 resolver = "2"
 
 [workspace.package]
@@ -9,6 +9,10 @@ rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
+orange-network-protocol = { path = "crates/orange-network-protocol", version = "=0.1.0" }
+orange-network = { path = "crates/orange-network", version = "=0.1.0" }
+iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring"] }
+iroh-relay = { version = "=1.5.0", default-features = false, features = ["server", "tls-ring"] }
 opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["metrics"] }
 opentelemetry-prometheus = { version = "=0.33.1", default-features = false }
