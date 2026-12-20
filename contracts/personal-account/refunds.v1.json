@@ -1,0 +1,453 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange personal sandbox refund requests",
+    "version": "0.1.0",
+    "description": "A request only freezes test credits from the original unused purchase. No dispatch or approval authority."
+  },
+  "paths": {
+    "/api/v1/auth/desktop-test-refund": {
+      "get": {
+        "operationId": "beginRefundPairing",
+        "parameters": [
+          {
+            "in": "query",
+            "required": true,
+            "name": "grant",
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "required": true,
+            "name": "verifier",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        ],
+        "description": "Launch in the system browser. The registered OIDC callback returns a short plain-text pairing proof. Never place a credential or proof in this URL.",
+        "responses": {
+          "303": {
+            "description": "Redirect to the configured issuer with PKCE"
+          },
+          "422": {
+            "description": "Invalid challenge"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-refund-pairing": {
+      "post": {
+        "operationId": "confirmRefundPairing",
+        "security": [
+          {
+            "RefundBearer": []
+          }
+        ],
+        "description": "Native clients supply the proposed or1 key as bearer and a single-use proof. Browser cookies and Origin are refused.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundConfirmation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authorized until the indicated timestamp",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundApproval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unavailable or expired proof"
+          },
+          "409": {
+            "description": "Grant identifier conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnectRefundPairing",
+        "security": [
+          {
+            "RefundBearer": []
+          }
+        ],
+        "description": "Cancel a pending pairing or invalidate only the dedicated desktop session. Ordinary grants and sign-ins are not affected.",
+        "responses": {
+          "204": {
+            "description": "Disconnected or already absent"
+          },
+          "401": {
+            "description": "Invalid native request"
+          }
+        }
+      }
+    },
+    "/api/v1/automation/test-refunds/{order}": {
+      "get": {
+        "operationId": "readTestRefund",
+        "description": "Only a credited desktop order belonging to the current buyer. Optional positive integer in original minor units returns the exact cumulative rounded hold. No writes.",
+        "security": [
+          {
+            "RefundBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "amount_minor",
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,7}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current refundable balance and most recent personal request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unauthorized, stale lot, dispute, insufficient refundable amount or unavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "decideTestRefund",
+        "description": "Key equals refund_id. Confirm the original amount and exact hold. No provider call. Read the original order on an ambiguous response. An accepted hold still requires independent approval.",
+        "security": [
+          {
+            "RefundBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundIntent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Original request receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundEntry"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Original cancellation receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundEntry"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Unauthorized, stale lot, dispute, insufficient refundable amount or unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "RefundBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "or1.<uuid-v4>.<64-lowercase-hex>"
+      }
+    },
+    "schemas": {
+      "RefundConfirmation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "proof"
+        ],
+        "properties": {
+          "scope": {
+            "const": "refund:test"
+          },
+          "proof": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{32}$"
+          }
+        }
+      },
+      "RefundApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "grant_id",
+          "expires_unix"
+        ],
+        "properties": {
+          "scope": {
+            "const": "refund:test"
+          },
+          "grant_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          }
+        }
+      },
+      "RefundEntry": {
+        "type": "object",
+        "required": [
+          "refund_id",
+          "order_id",
+          "owner_id",
+          "currency",
+          "amount_minor",
+          "held_microcredits",
+          "case_id",
+          "state"
+        ],
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[a-z]{3}$"
+          },
+          "amount_minor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,7}$"
+          },
+          "held_microcredits": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "case_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "state": {
+            "enum": [
+              "held",
+              "authorized",
+              "approval_lost",
+              "dispatching",
+              "unknown",
+              "pending",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "review_required"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RefundSnapshot": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "owner_id",
+          "order_id",
+          "currency",
+          "maximum_minor",
+          "amount_minor",
+          "held_microcredits",
+          "basis",
+          "disputed",
+          "latest"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[a-z]{3}$"
+          },
+          "maximum_minor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})$"
+          },
+          "amount_minor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})$"
+          },
+          "held_microcredits": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$"
+          },
+          "basis": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "disputed": {
+            "type": "boolean"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RefundEntry"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "RefundIntent": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "owner_id",
+          "order_id",
+          "currency",
+          "refund_id",
+          "amount_minor",
+          "held_microcredits",
+          "basis",
+          "confirmed",
+          "action"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "owner_id": {
+            "type": "string",
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "order_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[a-z]{3}$"
+          },
+          "refund_id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "amount_minor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,7}$"
+          },
+          "held_microcredits": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "basis": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "confirmed": {
+            "const": true
+          },
+          "action": {
+            "enum": [
+              "request",
+              "cancel"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

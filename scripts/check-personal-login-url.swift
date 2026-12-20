@@ -6,7 +6,7 @@ import Foundation
     let start = service + "/api/v1/auth/desktop-job?grant=" + UUID().uuidString.lowercased() + "&verifier="
     let safe = start + String(repeating: "b", count: 64)
     precondition(PersonalLoginURL.checked(safe, origin: service)?.absoluteString == safe)
-    for route in ["desktop-supply","desktop-supply-control", "desktop-supply-interrupt", "desktop-supply-settings","desktop-supply-statement", "desktop-delivery-review", "desktop-supply-sharing", "desktop-text-order", "desktop-text-result", "desktop-text-stream", "desktop-media", "desktop-text-cancel", "desktop-test-checkout", "desktop-wallet-activity"] {
+    for route in ["desktop-supply","desktop-supply-control", "desktop-supply-interrupt", "desktop-supply-settings","desktop-supply-statement", "desktop-delivery-review", "desktop-supply-sharing", "desktop-text-order", "desktop-text-result", "desktop-text-stream", "desktop-media", "desktop-text-cancel", "desktop-test-checkout", "desktop-test-refund", "desktop-wallet-activity"] {
       let personal = safe.replacingOccurrences(of: "desktop-job", with: route)
       precondition(PersonalLoginURL.checked(personal, origin: service)?.absoluteString == personal)
       precondition(PersonalLoginURL.checked(personal + "&grant=x", origin: service) == nil)

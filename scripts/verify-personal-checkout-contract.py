@@ -66,10 +66,46 @@ def check(api):
             raise ValueError("Unresolved reference")
 
 
+def check_refunds(repo):
+    lock=json.loads((ROOT/"config/personal-refunds-api.lock.json").read_bytes(),object_pairs_hook=unique)
+    commit=lock["producer_commit"]
+    if (lock["producer_repository"]!="orange-agent-server" or not re.fullmatch("[a-f0-9]{40}",commit)
+            or lock["source"]!="contracts/openapi/personal-refunds.v1.json"
+            or lock["snapshot"]!="contracts/personal-account/refunds.v1.json"):
+        raise ValueError("Invalid refund provenance")
+    raw=(ROOT/lock["snapshot"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=lock["sha256"] or (repo and
+            raw!=subprocess.check_output(["git","show",commit+":"+lock["source"]],cwd=repo)):
+        raise ValueError("Refund contract changed")
+    document=json.loads(raw,object_pairs_hook=unique)
+    paths=document['paths']
+    if {route:set(value) for route,value in paths.items()}!={
+        "/api/v1/auth/desktop-test-refund":{"get"},
+        "/api/v1/automation/test-refund-pairing":{"post","delete"},
+        "/api/v1/automation/test-refunds/{order}":{"get","post"},
+    }:
+        raise ValueError("Unexpected refund operation")
+    schemas=document["components"]["schemas"]
+    for route,methods in paths.items():
+        if route.startswith("/api/v1/automation/") and any(v["security"]!=[{"RefundBearer":[]}] for v in methods.values()):
+            raise ValueError("Refund must use a dedicated grant")
+    for name in ["RefundApproval","RefundConfirmation"]:
+        if schemas[name]["properties"]["scope"]!={"const":"refund:test"}:
+            raise ValueError("Refund scope changed")
+    intent=schemas["RefundIntent"]
+    expected=set("user_id owner_id order_id refund_id currency amount_minor held_microcredits basis action confirmed".split())
+    if (set(intent["required"])!=expected or set(intent["properties"])!=expected or intent["additionalProperties"]
+            or intent["properties"]["confirmed"]!={"const":True}
+            or set(intent["properties"]["action"]["enum"])!={"request","cancel"}):
+        raise ValueError("Refund approval no longer bound to the original purchase")
+    print("PASS separate refund intent without dispatch permissions",commit)
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--server-repo",type=Path)
     repo=parser.parse_args().server_repo
+    check_refunds(repo)
     lock=json.loads((ROOT/"config/personal-checkout-api.lock.json").read_bytes(),object_pairs_hook=unique)
     commit=lock["producer_commit"]
     if (lock["producer_repository"]!="orange-agent-server" or not re.fullmatch("[a-f0-9]{40}",commit)

@@ -1,5 +1,6 @@
 //! Checkout is scoped to one short-lived personal grant. Only the explicit
 //! browser action can return a hosted URL. History and recovery never do.
+pub(crate) mod refund;
 use super::{account, failure, personal_jobs::checkout_session};
 use crate::{
     actor,

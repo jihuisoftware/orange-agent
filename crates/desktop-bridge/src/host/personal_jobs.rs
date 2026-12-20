@@ -402,6 +402,7 @@ pub(crate) enum Purpose {
     TextResult,
     Checkout,
     Activity,
+    Refund,
 }
 impl Purpose {
     pub(super) fn scope(self) -> &'static str {
@@ -421,6 +422,7 @@ impl Purpose {
             Self::TextResult => "text:result",
             Self::Checkout => "checkout:test",
             Self::Activity => "wallet:activity",
+            Self::Refund => "refund:test",
         }
     }
     fn prefix(self) -> &'static str {
@@ -440,6 +442,7 @@ impl Purpose {
             Self::TextResult => "oy1.",
             Self::Checkout => "op1.",
             Self::Activity => "ov1.",
+            Self::Refund => "or1.",
         }
     }
     fn route(self) -> &'static str {
@@ -459,11 +462,14 @@ impl Purpose {
             Self::TextResult => "text-result",
             Self::Checkout => "test-checkout",
             Self::Activity => "wallet-activity",
+            Self::Refund => "test-refund",
         }
     }
     fn slot(self, host: &mut super::Host) -> &mut Option<Pairing> {
         if self == Self::Job {
             &mut host.job_login
+        } else if self == Self::Refund {
+            &mut host.refund_login
         } else if self == Self::Activity {
             &mut host.activity_login
         } else if self == Self::Checkout {
@@ -887,4 +893,21 @@ pub(super) fn media_session(
         pair.header.clone(),
         pair.service.clone(),
     ))
+}
+pub(super) async fn refund_access(
+    handle: &str,
+    reference: &str,
+) -> Result<(Client, header::HeaderValue)> {
+    let handle = handle.to_owned();
+    let reference = reference.to_owned();
+    actor::call(handle.clone(), move |registry, _| {
+        let p = registry
+            .current(&handle)?
+            .refund_login
+            .as_ref()
+            .filter(|p| p.active && p.purpose == Purpose::Refund && p.reference == reference)
+            .ok_or_else(|| failure("CHECKOUT_SESSION_CHANGED"))?;
+        Ok((p.client.clone(), p.header.clone()))
+    })
+    .await
 }

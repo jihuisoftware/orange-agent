@@ -210,6 +210,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectScheduleView dco_decode_box_autoadd_project_schedule_view(dynamic raw);
 
   @protected
+  RefundEntry dco_decode_box_autoadd_refund_entry(dynamic raw);
+
+  @protected
+  RefundSnapshot dco_decode_box_autoadd_refund_snapshot(dynamic raw);
+
+  @protected
   RemovalReview dco_decode_box_autoadd_removal_review(dynamic raw);
 
   @protected
@@ -938,6 +944,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RefundEntry? dco_decode_opt_box_autoadd_refund_entry(dynamic raw);
+
+  @protected
   RemovalReview? dco_decode_opt_box_autoadd_removal_review(dynamic raw);
 
   @protected
@@ -1135,6 +1144,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RecoveryWriteAccessView dco_decode_recovery_write_access_view(dynamic raw);
+
+  @protected
+  RefundEntry dco_decode_refund_entry(dynamic raw);
+
+  @protected
+  RefundSnapshot dco_decode_refund_snapshot(dynamic raw);
 
   @protected
   RemoteBudgetClosure dco_decode_remote_budget_closure(dynamic raw);
@@ -1620,6 +1635,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectScheduleView sse_decode_box_autoadd_project_schedule_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RefundEntry sse_decode_box_autoadd_refund_entry(SseDeserializer deserializer);
+
+  @protected
+  RefundSnapshot sse_decode_box_autoadd_refund_snapshot(
     SseDeserializer deserializer,
   );
 
@@ -2552,6 +2575,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RefundEntry? sse_decode_opt_box_autoadd_refund_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RemovalReview? sse_decode_opt_box_autoadd_removal_review(
     SseDeserializer deserializer,
   );
@@ -2801,6 +2829,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RecoveryWriteAccessView sse_decode_recovery_write_access_view(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RefundEntry sse_decode_refund_entry(SseDeserializer deserializer);
+
+  @protected
+  RefundSnapshot sse_decode_refund_snapshot(SseDeserializer deserializer);
 
   @protected
   RemoteBudgetClosure sse_decode_remote_budget_closure(
@@ -3405,6 +3439,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_project_schedule_view(
     ProjectScheduleView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_refund_entry(
+    RefundEntry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_refund_snapshot(
+    RefundSnapshot self,
     SseSerializer serializer,
   );
 
@@ -4639,6 +4685,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_refund_entry(
+    RefundEntry? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_removal_review(
     RemovalReview? self,
     SseSerializer serializer,
@@ -4950,6 +5002,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_recovery_write_access_view(
     RecoveryWriteAccessView self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_refund_entry(RefundEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_refund_snapshot(
+    RefundSnapshot self,
     SseSerializer serializer,
   );
 

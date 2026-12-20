@@ -126,3 +126,67 @@ pub async fn reconcile_test_checkout(
             .record,
     )
 }
+
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefundEntry {
+    pub refund_id: String,
+    pub order_id: String,
+    pub owner_id: String,
+    pub currency: String,
+    pub amount_minor: String,
+    pub held_microcredits: String,
+    pub case_id: String,
+    pub state: String,
+}
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefundSnapshot {
+    pub user_id: String,
+    pub owner_id: String,
+    pub order_id: String,
+    pub currency: String,
+    pub maximum_minor: String,
+    pub amount_minor: String,
+    pub held_microcredits: String,
+    pub basis: String,
+    pub disputed: bool,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub latest: Option<RefundEntry>,
+}
+pub async fn begin_refund_login(
+    handle: String,
+    local_certificate_pem: Option<String>,
+) -> Result<JobLogin, BridgeError> {
+    personal_jobs::begin(Purpose::Refund, handle, local_certificate_pem).await
+}
+pub async fn confirm_refund_login(
+    handle: String,
+    pairing_handle: String,
+    proof: String,
+) -> Result<u32, BridgeError> {
+    personal_jobs::confirm(Purpose::Refund, handle, pairing_handle, proof).await
+}
+pub async fn disconnect_refund_login(
+    handle: String,
+    pairing_handle: String,
+) -> Result<(), BridgeError> {
+    personal_jobs::disconnect(Purpose::Refund, handle, pairing_handle).await
+}
+pub async fn read_test_refund(
+    handle: String,
+    pairing_handle: String,
+    order_id: String,
+    amount_minor: Option<String>,
+) -> Result<RefundSnapshot, BridgeError> {
+    checkout::refund::read(&handle, &pairing_handle, &order_id, amount_minor.as_deref()).await
+}
+pub async fn decide_test_refund(
+    handle: String,
+    pairing_handle: String,
+    snapshot: RefundSnapshot,
+    cancel: bool,
+    confirmed: bool,
+) -> Result<RefundEntry, BridgeError> {
+    checkout::refund::decide(&handle, &pairing_handle, snapshot, cancel, confirmed).await
+}

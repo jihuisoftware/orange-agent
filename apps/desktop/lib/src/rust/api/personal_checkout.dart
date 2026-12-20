@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'personal_jobs.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`
 
 Future<JobLogin> beginCheckoutLogin({
   required String handle,
@@ -98,6 +98,58 @@ Future<CheckoutRecord> reconcileTestCheckout({
   handle: handle,
   pairingHandle: pairingHandle,
   orderId: orderId,
+);
+
+Future<JobLogin> beginRefundLogin({
+  required String handle,
+  String? localCertificatePem,
+}) => RustLib.instance.api.crateApiPersonalCheckoutBeginRefundLogin(
+  handle: handle,
+  localCertificatePem: localCertificatePem,
+);
+
+Future<int> confirmRefundLogin({
+  required String handle,
+  required String pairingHandle,
+  required String proof,
+}) => RustLib.instance.api.crateApiPersonalCheckoutConfirmRefundLogin(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  proof: proof,
+);
+
+Future<void> disconnectRefundLogin({
+  required String handle,
+  required String pairingHandle,
+}) => RustLib.instance.api.crateApiPersonalCheckoutDisconnectRefundLogin(
+  handle: handle,
+  pairingHandle: pairingHandle,
+);
+
+Future<RefundSnapshot> readTestRefund({
+  required String handle,
+  required String pairingHandle,
+  required String orderId,
+  String? amountMinor,
+}) => RustLib.instance.api.crateApiPersonalCheckoutReadTestRefund(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  orderId: orderId,
+  amountMinor: amountMinor,
+);
+
+Future<RefundEntry> decideTestRefund({
+  required String handle,
+  required String pairingHandle,
+  required RefundSnapshot snapshot,
+  required bool cancel,
+  required bool confirmed,
+}) => RustLib.instance.api.crateApiPersonalCheckoutDecideTestRefund(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  snapshot: snapshot,
+  cancel: cancel,
+  confirmed: confirmed,
 );
 
 class CheckoutOffer {
@@ -285,4 +337,106 @@ class CheckoutReply {
           runtimeType == other.runtimeType &&
           record == other.record &&
           checkoutUrl == other.checkoutUrl;
+}
+
+class RefundEntry {
+  final String refundId;
+  final String orderId;
+  final String ownerId;
+  final String currency;
+  final String amountMinor;
+  final String heldMicrocredits;
+  final String caseId;
+  final String state;
+
+  const RefundEntry({
+    required this.refundId,
+    required this.orderId,
+    required this.ownerId,
+    required this.currency,
+    required this.amountMinor,
+    required this.heldMicrocredits,
+    required this.caseId,
+    required this.state,
+  });
+
+  @override
+  int get hashCode =>
+      refundId.hashCode ^
+      orderId.hashCode ^
+      ownerId.hashCode ^
+      currency.hashCode ^
+      amountMinor.hashCode ^
+      heldMicrocredits.hashCode ^
+      caseId.hashCode ^
+      state.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RefundEntry &&
+          runtimeType == other.runtimeType &&
+          refundId == other.refundId &&
+          orderId == other.orderId &&
+          ownerId == other.ownerId &&
+          currency == other.currency &&
+          amountMinor == other.amountMinor &&
+          heldMicrocredits == other.heldMicrocredits &&
+          caseId == other.caseId &&
+          state == other.state;
+}
+
+class RefundSnapshot {
+  final String userId;
+  final String ownerId;
+  final String orderId;
+  final String currency;
+  final String maximumMinor;
+  final String amountMinor;
+  final String heldMicrocredits;
+  final String basis;
+  final bool disputed;
+  final RefundEntry? latest;
+
+  const RefundSnapshot({
+    required this.userId,
+    required this.ownerId,
+    required this.orderId,
+    required this.currency,
+    required this.maximumMinor,
+    required this.amountMinor,
+    required this.heldMicrocredits,
+    required this.basis,
+    required this.disputed,
+    this.latest,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      ownerId.hashCode ^
+      orderId.hashCode ^
+      currency.hashCode ^
+      maximumMinor.hashCode ^
+      amountMinor.hashCode ^
+      heldMicrocredits.hashCode ^
+      basis.hashCode ^
+      disputed.hashCode ^
+      latest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RefundSnapshot &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          orderId == other.orderId &&
+          currency == other.currency &&
+          maximumMinor == other.maximumMinor &&
+          amountMinor == other.amountMinor &&
+          heldMicrocredits == other.heldMicrocredits &&
+          basis == other.basis &&
+          disputed == other.disputed &&
+          latest == other.latest;
 }

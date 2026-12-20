@@ -350,6 +350,8 @@
     },
     "personal_checkout": {
       "classes": [
+        "RefundEntry",
+        "RefundSnapshot",
         "CheckoutRate",
         "CheckoutOffer",
         "CheckoutRecord",
@@ -360,6 +362,11 @@
         "beginCheckoutLogin",
         "confirmCheckoutLogin",
         "disconnectCheckoutLogin",
+        "beginRefundLogin",
+        "confirmRefundLogin",
+        "disconnectRefundLogin",
+        "readTestRefund",
+        "decideTestRefund",
         "readCheckoutCatalog",
         "createTestCheckout",
         "readTestCheckout",

@@ -22,3 +22,19 @@ String checkoutAmount(String currency, String minor) {
   final end = parts.length - digits;
   return '$tag ${parts.substring(0, end)}.${parts.substring(end)}';
 }
+
+/// Convert a user-entered local amount without accepting exponents, signs,
+/// currency-dependent rounding or fractional zero-decimal units.
+String? checkoutMinorInput(String unit, String text) {
+  final digits = checkoutMinorDigits[unit];
+  if (digits == null ||
+      !RegExp(r'^(0|[1-9][0-9]{0,7})(\.[0-9]{1,2})?$').hasMatch(text)) {
+    return null;
+  }
+  final values = text.split('.');
+  final fraction = values.length > 1 ? values.last : '';
+  if (fraction.length > digits) return null;
+  final amount = BigInt.parse(values.first + fraction.padRight(digits, '0'));
+  if (amount == BigInt.zero || amount > BigInt.from(99999999)) return null;
+  return amount.toString();
+}

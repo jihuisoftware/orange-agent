@@ -283,6 +283,25 @@ void main() {
     },
   );
 
+  test('refund input does not round fractional yen or cents', () {
+    expect(checkoutMinorInput('usd', '1.25'), '125');
+    expect(checkoutMinorInput('usd', '1.2'), '120');
+    expect(checkoutMinorInput('jpy', '500'), '500');
+    for (final invalid in [
+      '0',
+      '00',
+      '01',
+      '1.0',
+      '-1',
+      '1e2',
+      '2.001',
+      '100000000',
+    ]) {
+      expect(checkoutMinorInput('jpy', invalid), isNull);
+    }
+    expect(checkoutMinorInput('usd', '0.001'), isNull);
+  });
+
   testWidgets('regional terms show the exact local breakdown before purchase', (
     t,
   ) async {

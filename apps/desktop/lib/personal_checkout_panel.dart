@@ -37,6 +37,10 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
   PersonalApiEndpoint? _endpoint;
   JobLogin? _login;
   CheckoutPage? _page;
+  ({PersonalIdentity who, String order, String unit})? _refundTarget;
+  RefundSnapshot? _snapshotRefund;
+  final _amount = TextEditingController();
+  bool _cancelPreview = false;
   CheckoutOffer? _selected;
   String? _currency;
   CheckoutRecord? _order;
@@ -50,8 +54,9 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       _uncertain = false;
   int _generation = 0;
   String get _ref => _login!.pairingHandle;
-  PersonalIdentity? get visibleIdentity =>
-      _page == null ? null : (userId: _page!.userId, ownerId: _page!.ownerId);
+  PersonalIdentity? get visibleIdentity => _page == null
+      ? (_snapshotRefund == null ? null : _refundTarget?.who)
+      : (userId: _page!.userId, ownerId: _page!.ownerId);
   bool _active(int g) => mounted && _expanded && g == _generation;
   bool _compatible() =>
       _page != null &&
@@ -93,6 +98,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     _clear();
     _pem.dispose();
     _proof.dispose();
+    _amount.dispose();
     _expand.dispose();
     _focus.dispose();
     super.dispose();
@@ -137,9 +143,14 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     }
   }
 
-  Future<void> _retire(String handle, JobLogin login, int generation) async {
+  Future<void> _retire(
+    String handle,
+    JobLogin login,
+    int generation,
+    bool refund,
+  ) async {
     try {
-      await disconnectCheckoutLogin(
+      await (refund ? disconnectRefundLogin : disconnectCheckoutLogin)(
         handle: handle,
         pairingHandle: login.pairingHandle,
       );
@@ -155,6 +166,11 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     _expiry?.cancel();
     _refresh?.cancel();
     final login = _login;
+    final refund = _refundTarget != null;
+    _refundTarget = null;
+    _snapshotRefund = null;
+    _cancelPreview = false;
+    _amount.clear();
     _pem.clear();
     _proof.clear();
     _linked = false;
@@ -170,7 +186,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     _login = null;
     _notice = message;
     if (login != null) {
-      unawaited(_retire(handle ?? widget.handle, login, _generation));
+      unawaited(_retire(handle ?? widget.handle, login, _generation, refund));
     }
   }
 
@@ -196,18 +212,19 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     final g = ++_generation;
     final handle = widget.handle;
     final origin = _endpoint!.origin;
+    final refund = _refundTarget != null;
     final pem = _pem.text.trim();
     setState(() {
       _busy = true;
       _notice = null;
     });
     try {
-      final login = await beginCheckoutLogin(
+      final login = await (refund ? beginRefundLogin : beginCheckoutLogin)(
         handle: handle,
         localCertificatePem: pem.isEmpty ? null : pem,
       );
       final prefix =
-          '$origin/api/v1/auth/desktop-test-checkout?grant=${login.pairingId}&verifier=';
+          '$origin/api/v1/auth/desktop-test-${refund ? 'refund' : 'checkout'}?grant=${login.pairingId}&verifier=';
       if (!_active(g) ||
           !RegExp(
             r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$',
@@ -215,7 +232,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
           !login.loginUrl.startsWith(prefix) ||
           !RegExp(r'^[a-f0-9]{64}$')
               .hasMatch(login.loginUrl.substring(prefix.length))) {
-        await _retire(handle, login, g);
+        await _retire(handle, login, g, refund);
         throw StateError('Invalid checkout login');
       }
       setState(() {
@@ -246,18 +263,26 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       _proof.clear();
     });
     try {
-      final seconds = await confirmCheckoutLogin(
-        handle: widget.handle,
-        pairingHandle: _ref,
-        proof: proof,
-      );
+      final seconds =
+          await (_refundTarget != null
+              ? confirmRefundLogin
+              : confirmCheckoutLogin)(
+            handle: widget.handle,
+            pairingHandle: _ref,
+            proof: proof,
+          );
       if (!_active(g)) return;
       if (seconds <= 0 || seconds > 600) {
         throw StateError('Invalid grant expiry');
       }
       _linked = true;
       _expire(seconds);
-      await _load();
+      if (_refundTarget != null) {
+        _busy = false;
+        await _readRefund();
+      } else {
+        await _load();
+      }
     } catch (_) {
       if (_active(g)) setState(() => _clear(message: '测试充值授权失败。'));
     }
@@ -548,6 +573,201 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     );
   }
 
+  void _switchToRefund(CheckoutRecord order) {
+    if (_busy ||
+        !_compatible() ||
+        _order != order ||
+        order.state != 'credited') {
+      return;
+    }
+    final who = visibleIdentity!;
+    setState(() {
+      _clear();
+      _refundTarget = (
+        who: who,
+        order: order.orderId,
+        unit: order.offer.currency,
+      );
+    });
+  }
+
+  Future<void> _readRefund({String? amount, String? notice}) async {
+    final target = _refundTarget;
+    if (target == null || !_linked || _busy) return;
+    final g = ++_generation;
+    setState(() {
+      _busy = true;
+      _snapshotRefund = null;
+      _notice = notice;
+      _cancelPreview = false;
+    });
+    try {
+      final result = await readTestRefund(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        orderId: target.order,
+        amountMinor: amount,
+      );
+      if (!_active(g)) return;
+      if (target.who != (userId: result.userId, ownerId: result.ownerId) ||
+          target.unit != result.currency ||
+          result.orderId != target.order ||
+          !canDisplayPersonalRead(
+            widget.otherIdentity,
+            result.userId,
+            result.ownerId,
+          )) {
+        setState(() => _clear(message: accountConflict));
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _snapshotRefund = result;
+        if (amount == null) _amount.clear();
+      });
+    } catch (e) {
+      if (!_active(g)) return;
+      if (e is BridgeError && e.code == 'REFUND_CHANGED') {
+        setState(() {
+          _busy = false;
+          _notice = '可退金额已变化。请刷新核对原单。';
+        });
+      } else {
+        setState(() => _clear(message: '无法核对原订单，请重新授权查看。'));
+      }
+    }
+  }
+
+  Future<void> _decideRefund(RefundSnapshot quote, bool cancel) async {
+    if (_busy ||
+        !_linked ||
+        !_expanded ||
+        !identical(quote, _snapshotRefund) ||
+        (cancel ? !_cancelPreview : quote.amountMinor == '0')) {
+      return;
+    }
+    if (!canDisplayPersonalRead(
+      widget.otherIdentity,
+      quote.userId,
+      quote.ownerId,
+    )) {
+      setState(() => _clear(message: accountConflict));
+      return;
+    }
+    final current = ++_generation;
+    setState(() {
+      _busy = true;
+      _notice = null;
+      _snapshotRefund = null;
+      _amount.clear();
+      _cancelPreview = false;
+    });
+    String message;
+    try {
+      await decideTestRefund(
+        handle: widget.handle,
+        pairingHandle: _ref,
+        snapshot: quote,
+        cancel: cancel,
+        confirmed: true,
+      );
+      message = cancel ? '已撤回申请，释放原购买批次的冻结积分。' : '申请已登记，等待独立审批。尚未向商户退款。';
+    } catch (e) {
+      message = e is BridgeError && e.code == 'REFUND_CHANGED'
+          ? '退款条件已变化，请重新核对。'
+          : '结果尚未确认。仅查询原订单，未重复提交。';
+    }
+    if (!_active(current)) return;
+    _busy = false;
+    await _readRefund(notice: message);
+  }
+
+  Widget _refundDetails(RefundSnapshot q) {
+    final last = q.latest;
+    const states = {
+      'held': '已冻结，待审批',
+      'authorized': '已批准，待处理',
+      'approval_lost': '批准失效',
+      'dispatching': '正在处理',
+      'unknown': '商户结果待核对',
+      'pending': '商户处理中',
+      'succeeded': '商户已确认退款',
+      'cancelled': '申请已撤回',
+      'failed': '退款未成功',
+      'review_required': '需要复核',
+    };
+    final cancel = _cancelPreview && last != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SelectableText('个人账户 ${q.ownerId}\n原测试订单 ${q.orderId}'),
+        Text('可退上限 ${checkoutAmount(q.currency, q.maximumMinor)}'),
+        if (q.disputed) const Text('此笔购买存在争议，暂不能申请退款。'),
+        if (last != null) ...[
+          Text(
+            '最近申请 · ${states[last.state] ?? "待核对"} · ${checkoutAmount(q.currency, last.amountMinor)}',
+          ),
+          SelectableText('退款编号 ${last.refundId}'),
+          if (!cancel &&
+              const {
+                'held',
+                'authorized',
+                'approval_lost',
+              }.contains(last.state))
+            TextButton(
+              onPressed: () => setState(() => _cancelPreview = true),
+              child: const Text('撤回待处理申请'),
+            ),
+        ],
+        if (cancel || q.amountMinor != '0') ...[
+          Text(
+            cancel
+                ? '撤回后将释放原批次 ${last.heldMicrocredits} 微积分。'
+                : '本次申请 ${checkoutAmount(q.currency, q.amountMinor)}，冻结原批次 ${q.heldMicrocredits} 测试微积分。需独立审批，不代表退款成功。',
+          ),
+          Wrap(
+            children: [
+              TextButton(
+                onPressed: () => _readRefund(),
+                child: const Text('返回核对'),
+              ),
+              FilledButton(
+                key: const ValueKey('refund-confirm'),
+                onPressed: () => _decideRefund(q, cancel),
+                child: Text(cancel ? '确认撤回申请' : '确认冻结并申请测试退款'),
+              ),
+            ],
+          ),
+        ] else if (q.maximumMinor != '0') ...[
+          TextField(
+            key: const ValueKey('refund-amount'),
+            controller: _amount,
+            decoration: InputDecoration(
+              labelText: '退款金额（${q.currency.toUpperCase()}）',
+            ),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+              LengthLimitingTextInputFormatter(12),
+            ],
+          ),
+          OutlinedButton(
+            key: const ValueKey('refund-preview'),
+            onPressed: () {
+              final minor = checkoutMinorInput(q.currency, _amount.text);
+              if (minor == null ||
+                  BigInt.parse(minor) > BigInt.parse(q.maximumMinor)) {
+                setState(() => _notice = '请按原币种精度填写可退范围内的金额。');
+              } else {
+                _readRefund(amount: minor);
+              }
+            },
+            child: const Text('核对退款与冻结额度'),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _details(CheckoutRecord record) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     spacing: 10,
@@ -561,6 +781,10 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       if (record.offer.regional case final rate?) _snapshot(record.offer, rate),
       if (record.state == 'credited') ...[
         const Text('请通过个人钱包的只读授权刷新余额。'),
+        TextButton(
+          onPressed: _busy ? null : () => _switchToRefund(record),
+          child: const Text('查看可退金额或申请测试退款'),
+        ),
         if (widget.onOrders != null)
           TextButton.icon(
             onPressed: _busy ? null : widget.onOrders,
@@ -727,6 +951,8 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         const Text('仅限开发环境，请勿输入真实支付资料。浏览器返回不能证明已付款。'),
         if (_endpoint case final endpoint? when !_hidden) ...[
           Text('个人服务 · ${endpoint.origin}'),
+          if (_refundTarget != null)
+            const Text('仅核对本人的原订单，申请退款或撤回申请。退款授权不能购买或审批。'),
           if (_login == null) ...[
             if (endpoint.allowLocalDevelopmentCertificate)
               TextField(
@@ -740,7 +966,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
             FilledButton(
               key: const ValueKey('checkout-login'),
               onPressed: _busy ? null : _begin,
-              child: const Text('单独授权测试充值'),
+              child: Text(_refundTarget != null ? '单独授权测试退款' : '单独授权测试充值'),
             ),
           ] else if (!_linked) ...[
             SelectableText('配对编号 ${_login!.pairingId}'),
@@ -756,17 +982,24 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
             ),
             FilledButton(
               onPressed: _busy ? null : _confirm,
-              child: const Text('确认测试充值配对'),
+              child: Text(_refundTarget != null ? '确认测试退款配对' : '确认测试充值配对'),
             ),
           ],
-          if (_login != null)
+          if (_login != null || _refundTarget != null)
             TextButton(
               onPressed: () => setState(() => _clear()),
-              child: const Text('断开测试充值授权'),
+              child: Text(_refundTarget != null ? '退出测试退款' : '断开测试充值授权'),
             ),
         ],
         if (_busy) const LinearProgressIndicator(),
         if (!_hidden && _notice != null) Text(_notice!),
+        if (_linked && _refundTarget != null && !_busy) ...[
+          if (_snapshotRefund case final snapshot?) _refundDetails(snapshot),
+          TextButton(
+            onPressed: () => _readRefund(),
+            child: const Text('查询原退款状态'),
+          ),
+        ],
         if (_page case final page? when !_hidden) ...[
           SelectableText(
             '用户 ${page.userId} · 个人账户 ${page.ownerId}\n测试商户 ${page.merchantId}',

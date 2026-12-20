@@ -41,6 +41,8 @@ void main() {
       uri.path,
       operation == 'owner'
           ? '/api/v1/auth/desktop-supply-sharing'
+          : operation == 'refund'
+          ? '/api/v1/auth/desktop-test-refund'
           : operation == 'checkout'
           ? '/api/v1/auth/desktop-test-checkout'
           : '/api/v1/auth/desktop-text-$operation',
@@ -297,6 +299,45 @@ void main() {
       expect(answer.text.toLowerCase().contains('orange'), true);
       await disconnectResultLogin(handle: h, pairingHandle: r.pairingHandle);
       await disconnectOrderLogin(handle: h, pairingHandle: pairing);
+      final refund = await beginRefundLogin(
+        handle: h,
+        localCertificatePem: pem,
+      );
+      await confirmRefundLogin(
+        handle: h,
+        pairingHandle: refund.pairingHandle,
+        proof: await proof(refund, 'refund'),
+      );
+      Future<RefundSnapshot> status([String? minor]) => readTestRefund(
+        handle: h,
+        pairingHandle: refund.pairingHandle,
+        orderId: record.orderId,
+        amountMinor: minor,
+      );
+      final lot = await status("100");
+      expect(lot.heldMicrocredits, '1800');
+      expect(int.parse(lot.maximumMinor), lessThan(500));
+      Future<RefundEntry> decide(RefundSnapshot value, {bool cancel = false}) =>
+          decideTestRefund(
+            handle: h,
+            pairingHandle: refund.pairingHandle,
+            snapshot: value,
+            confirmed: true,
+            cancel: cancel,
+          );
+      final requested = await decide(lot);
+      expect(requested.state, 'held');
+      final active = await status();
+      expect(active.maximumMinor, '0');
+      expect(active.latest?.refundId, requested.refundId);
+      expect((await decide(active, cancel: true)).state, 'cancelled');
+      final released = await status();
+      expect(released.maximumMinor, lot.maximumMinor);
+      expect(released.latest?.state, 'cancelled');
+      await disconnectRefundLogin(
+        handle: h,
+        pairingHandle: refund.pairingHandle,
+      );
     } finally {
       await host.closeHost(handle: h);
       RustLib.dispose();
