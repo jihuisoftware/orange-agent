@@ -6,7 +6,7 @@ download is used or changed. This is not an off-LAN acceptance report.
 """
 from contextlib import contextmanager,ExitStack
 from pathlib import Path
-import argparse,json,os,re,select,shlex,signal,socket,subprocess,tempfile,time
+import argparse,hashlib,json,os,re,select,shlex,signal,socket,subprocess,tempfile,time
 ROOT=Path(__file__).resolve().parents[1]
 NINE='02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d'
 REMOTE=r"""
@@ -14,17 +14,20 @@ import os,sys,json,subprocess,sqlite3,hashlib,signal,tempfile,select
 from pathlib import Path
 from urllib.parse import urlsplit
 os.umask(0o077)
-release,digest,nine=sys.argv[1:]
+release,digest,nine,size=sys.argv[1:]
+size=int(size)
+assert 0<=size<=268435456
 parent=Path.home()/'.local/share'
 live=parent/'orange-personal'
 releases=parent/'orange-agent-dev/releases'
-matches=[p for p in releases.iterdir() if p.name.startswith(release)]
-kit,=matches
-assert kit.resolve()==kit and kit.stat().st_uid==os.getuid()
-node=kit/'node'
-assert hashlib.sha256(node.read_bytes()).hexdigest()==digest
-manifest=json.loads((kit/'app/release.json').read_bytes())
-assert manifest['id']==kit.name
+if not size:
+    matches=[p for p in releases.iterdir() if p.name.startswith(release)]
+    kit,=matches
+    assert kit.resolve()==kit and kit.stat().st_uid==os.getuid()
+    node=kit/'node'
+    assert hashlib.sha256(node.read_bytes()).hexdigest()==digest
+    manifest=json.loads((kit/'app/release.json').read_bytes())
+    assert manifest['id']==kit.name
 def idle():
     v=json.loads(subprocess.check_output([live/'node','--control',live/'state','status'],timeout=6))
     free=subprocess.check_output(['nvidia-smi','--query-gpu=memory.free','--format=csv,noheader,nounits'],timeout=6,text=True)
@@ -42,6 +45,16 @@ cfg.update(bind='127.0.0.1:0',allow_private_lan=False,model_id='qwen3.5-9b',
 cfg['nvidia']['min_free_mib']=max(cfg['nvidia']['min_free_mib'],10500)
 with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
     state=Path(temp)
+    runtime_lock=Path('/run/user')/str(os.getuid())/'orange-question.lock'
+    if size:
+        send('ready-for-node')
+        data=sys.stdin.buffer.read(size)
+        assert len(data)==size and hashlib.sha256(data).hexdigest()==digest
+        node=state/'node'
+        node.write_bytes(data)
+        node.chmod(0o700)
+        del data
+        idle()
     def owner(*parts):
         return json.loads(subprocess.check_output([node,'--control',state,*parts],timeout=8))
     (state/'config.json').write_text(json.dumps(cfg))
@@ -65,6 +78,23 @@ with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
             idle()
             assert owner('network-approve',req['request_id'])['approved']==req['request_id']
             send('approved')
+            seen=False
+            if size:
+                # Observe only this worker's grant and the account-wide
+                # marker. Never retain the engine identity or the prompt.
+                import time
+                until=time.monotonic()+215
+                while not select.select([sys.stdin],[],[],.08)[0]:
+                    assert time.monotonic()<until
+                    if seen or not runtime_lock.exists():continue
+                    try:
+                        marker=json.loads(runtime_lock.read_bytes())
+                    except ValueError:
+                        continue
+                    with sqlite3.connect((state/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                        seen=(marker['free_mib']>=10500 and db.execute(
+                            "SELECT count(*) FROM grants WHERE grant_id=? AND state='running'",
+                            (marker['grant'],)).fetchone()==(1,))
             job=receive(230)
             assert owner('status')['peers']==[req['peer']]
             owner('revoke',req['peer'])
@@ -81,11 +111,14 @@ with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
     with sqlite3.connect((state/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
         assert db.execute('SELECT state FROM slots').fetchall()==[('idle',)]
         assert db.execute('SELECT state FROM grants').fetchall()==[('released',)]
+    if size:
+        assert seen and runtime_lock.stat().st_size==0
     receipt=json.loads((state/'engine/process.json').read_bytes())
     assert receipt['model_sha256']==nine and receipt['phase']=='stopped' and receipt['cpu_only'] is False
 after=idle()
 assert after['peers']==prior['peers'] and after['device']==prior['device']
-send(dict(release=kit.name,node=digest,version=manifest['version'],gpu='released',retained=0,originalPeersPreserved=True))
+send(dict(release=release if size else kit.name,node=digest,version=None if size else manifest['version'],
+          gpu='released',marker_verified=seen if size else None,retained=0,originalPeersPreserved=True))
 """
 
 def receive(p,timeout=55):
@@ -121,7 +154,13 @@ def run(args,work):
             time.sleep(.06)
         return json.loads((work/name).read_bytes())
     ssh=['ssh','-T','-F','/dev/null','-S',str(args.socket),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no']
-    program=shlex.join(['python3','-I','-u','-c',REMOTE,args.release,args.node_sha256,NINE])
+    data=b''
+    if args.node:
+        assert args.node.is_file() and not args.node.is_symlink() and args.node.name=='orange-personal-node'
+        assert 0<args.node.stat().st_size<=268435456
+        data=args.node.read_bytes()
+        assert data.startswith(b'\x7fELF') and hashlib.sha256(data).hexdigest()==args.node_sha256
+    program=shlex.join(['python3','-I','-u','-c',REMOTE,args.release or 'temporary-node',args.node_sha256,NINE,str(len(data))])
     subprocess.run([*ssh,'-O','check',args.host],check=True,timeout=6)
     command=['flutter','--suppress-analytics','--no-version-check','test','--no-pub','-r','expanded','acceptance/network_link_test.dart']
     with subprocess.Popen(command,cwd=ROOT/'apps/desktop',env=env,start_new_session=True) as ui:
@@ -129,6 +168,10 @@ def run(args,work):
             event('ready',1200)
             with ExitStack() as lifetime,subprocess.Popen([*ssh,args.host,program],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as remote:
                 try:
+                    if data:
+                        assert json.loads(receive(remote,25))=='ready-for-node'
+                        remote.stdin.write(data)
+                        remote.stdin.flush()
                     offer=json.loads(receive(remote,85))
                     origin=urlsplit(offer['endpoint'])
                     assert origin.scheme=='https' and origin.hostname=='127.0.0.1' and origin.port>=1024 and offer['model_sha256']==NINE
@@ -182,10 +225,13 @@ def run(args,work):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for arg in ['socket','bridge','coordinator']:parser.add_argument('--'+arg,type=Path,required=True)
-    for arg in ['release','node-sha256','host']:parser.add_argument('--'+arg,required=True)
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--release')
+    mode.add_argument('--node',type=Path,help='Transfer a locally built personal node into the temporary test directory only')
+    for arg in ['node-sha256','host']:parser.add_argument('--'+arg,required=True)
     opts=parser.parse_args()
     if not __debug__ or not (opts.socket.is_socket() and opts.socket.stat().st_uid==os.getuid()
-        and re.fullmatch('[a-f0-9]{16,64}',opts.release) and re.fullmatch('[a-f0-9]{64}',opts.node_sha256)
+        and (opts.node or re.fullmatch('[a-f0-9]{16,64}',opts.release)) and re.fullmatch('[a-f0-9]{64}',opts.node_sha256)
         and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',opts.host)):raise ValueError('Private test inputs required')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='oa-link-ui-',dir='/private/tmp') as tmp:

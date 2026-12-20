@@ -13,6 +13,7 @@ import re
 import secrets
 import shlex
 import signal
+import stat
 import socket
 import subprocess as sp
 import sys
@@ -232,6 +233,12 @@ def answer(name, question):
     )
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        meta = os.fstat(fd)
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+                or meta.st_nlink != 1 or meta.st_mode & 0o077):
+            raise RuntimeError("GPU 租约文件不可核验。")
+        if meta.st_size:
+            raise RuntimeError("上一次推理的 GPU 回收尚未确认，请先恢复原节点。")
         if not idle() or gpu() < RESERVE[name]:
             raise RuntimeError("GPU 正忙或可用显存不足，未加载模型。")
         with tempfile.TemporaryDirectory(dir=runtime, prefix="oa-ask-") as directory:
