@@ -242,6 +242,17 @@ Test evidence:
         .flat_map(|(name, body)| scope::imports(name, body, package))
         .collect::<BTreeSet<_>>();
     let literals = studio::index::quoted(objective);
+    // An explicit quotation is a tighter disclosure boundary than token
+    // overlap with diagnostics, which often mention unrelated dependencies.
+    let anchored = !literals.is_empty()
+        && files.iter().any(|(p, b)| {
+            scope::editable(p)
+                && b.len() <= project_schema::FILE_LIMIT
+                && b.lines().any(|line| {
+                    !line.trim_start().starts_with("//")
+                        && literals.iter().any(|s| line.contains(*s))
+                })
+        });
     for (path, body) in files
         .iter()
         .filter(|(p, b)| scope::editable(p) && b.len() <= project_schema::FILE_LIMIT)
@@ -266,6 +277,9 @@ Test evidence:
                 .map(|n| (8 - i.abs_diff(*n)) * 4)
                 .max()
                 .unwrap_or(0);
+            if anchored && nearby == 0 {
+                continue;
+            }
             let mut score = 0;
             for token in text
                 .split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -524,6 +538,10 @@ mod tests {
     fn quoted_controls_select_local_logic_without_sensitive_rows() {
         let files = Files::from([
             (
+                "lib/unrelated.dart".into(),
+                "String extra = 'unrelated';".into(),
+            ),
+            (
                 "lib/a.dart".into(),
                 "final min = 100;\nfinal password = 'not-a-real-key';\nfinal name = '初始值';"
                     .into(),
@@ -533,8 +551,12 @@ mod tests {
                 "final max = 200;\nfinal label = '上限值';".into(),
             ),
         ]);
-        let (text, lines) =
-            prepare("修复“初始值”和“上限值”", &files, "Actual: Bearer example").unwrap();
+        let (text, lines) = prepare(
+            "修复“初始值”和“上限值”",
+            &files,
+            "Actual: Bearer example\nExpected: unrelated",
+        )
+        .unwrap();
         assert!(text.contains("min = 100") && text.contains("max = 200"));
         assert!(!text.contains("not-a-real-key") && !text.contains("Bearer"));
         assert_eq!(lines.len(), 4);
