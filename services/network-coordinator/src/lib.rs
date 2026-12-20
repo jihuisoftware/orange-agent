@@ -41,6 +41,8 @@ impl Authority {
               CHECK(caller<>node)
             ) WITHOUT ROWID;
             CREATE UNIQUE INDEX IF NOT EXISTS unique_active_pair ON bindings(caller,node) WHERE revoked=0;
+            CREATE INDEX IF NOT EXISTS pending_expiry ON bindings(expires)
+                WHERE revoked=0 AND (caller_ok=0 OR node_ok=0);
             CREATE TABLE IF NOT EXISTS permits(
               id TEXT PRIMARY KEY,binding TEXT NOT NULL REFERENCES bindings(id),
               deadline INTEGER NOT NULL, contents TEXT NOT NULL
@@ -76,7 +78,23 @@ impl Authority {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(unavailable)?;
-        tx.execute("UPDATE bindings SET revoked=1, epoch=epoch+1 WHERE revoked=0 AND expires<=? AND (caller_ok=0 OR node_ok=0)",[t]).map_err(unavailable)?;
+        // Only the same pair can block a new registration. Alleviate
+        // expired challenge backlogs without scanning every active pair.
+        tx.prepare_cached(
+            "UPDATE bindings SET revoked=1,epoch=epoch+1
+           WHERE caller=? AND node=? AND revoked=0 AND expires<=? AND (caller_ok=0 OR node_ok=0)",
+        )
+        .map_err(unavailable)?
+        .execute(params![b.caller, b.node, t])
+        .map_err(unavailable)?;
+        tx.prepare_cached(
+            "UPDATE bindings SET revoked=1,epoch=epoch+1
+           WHERE id IN (SELECT id FROM bindings WHERE revoked=0 AND expires<=?
+             AND (caller_ok=0 OR node_ok=0) ORDER BY expires LIMIT 32)",
+        )
+        .map_err(unavailable)?
+        .execute([t])
+        .map_err(unavailable)?;
         let inserted = tx
             .execute(
                 "INSERT OR IGNORE INTO bindings(id,caller,node,epoch,expires) VALUES (?,?,?,?,?)",
@@ -105,9 +123,10 @@ impl Authority {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(unavailable)?;
-        let (epoch,revoked,expires,mut c,mut n,session,seq,until)=tx.query_row(
+        let (epoch,revoked,expires,mut c,mut n,session,seq,until)=tx.prepare_cached(
             "SELECT epoch,revoked,expires,caller_ok,node_ok,presence,seq,live_until FROM bindings
-            WHERE id=? AND caller=? AND node=?",params![b.id,b.caller,b.node],|r|Ok((
+            WHERE id=? AND caller=? AND node=?").map_err(unavailable)?
+            .query_row(params![b.id,b.caller,b.node],|r|Ok((
                 r.get::<_,i64>(0)?,r.get::<_,bool>(1)?,r.get::<_,i64>(2)?,r.get::<_,bool>(3)?,
                 r.get::<_,bool>(4)?,r.get::<_,Option<String>>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?
             ))).optional().map_err(unavailable)?.ok_or(Denied)?;
@@ -117,8 +136,15 @@ impl Authority {
         if revoked || b.epoch != epoch {
             return Err(Stale);
         }
-        tx.execute("DELETE FROM permits WHERE deadline<=?", [t])
-            .map_err(unavailable)?;
+        // A burst of expired one-use permits must not make a revocation
+        // wait for an unbounded table cleanup. Claim checks its own expiry.
+        tx.prepare_cached(
+            "DELETE FROM permits WHERE id IN
+            (SELECT id FROM permits WHERE deadline<=? ORDER BY deadline LIMIT 32)",
+        )
+        .map_err(unavailable)?
+        .execute([t])
+        .map_err(unavailable)?;
         let clear = || {
             tx.execute("DELETE FROM permits WHERE binding=?", [&b.id])
                 .map_err(unavailable)
@@ -206,6 +232,12 @@ impl Authority {
                     return Err(Offline);
                 }
                 let presence = session.ok_or(Offline)?;
+                // At most sixteen per binding. Reclaim this binding's slots
+                // even if older expirations on other pairs filled the batch.
+                tx.prepare_cached("DELETE FROM permits WHERE binding=? AND deadline<=?")
+                    .map_err(unavailable)?
+                    .execute(params![b.id, t])
+                    .map_err(unavailable)?;
                 let count: u32 = tx
                     .query_row(
                         "SELECT COUNT(*) FROM permits WHERE binding=?",

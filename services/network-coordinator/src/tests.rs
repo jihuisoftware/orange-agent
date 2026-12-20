@@ -1,3 +1,4 @@
+mod capacity;
 use super::*;
 use orange_network_protocol::Operation;
 fn setup() -> (Authority, Binding) {
