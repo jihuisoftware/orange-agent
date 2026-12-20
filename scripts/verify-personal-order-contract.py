@@ -120,20 +120,24 @@ def check_directory(server, runtime):
             if subprocess.check_output(["git","show",commit+":"+path],cwd=server)!=body:
                 raise ValueError("Personal directory differs from producer")
     api=json.loads(raw,object_pairs_hook=unique)
-    if set(api["paths"])!={"/network/v1/offers/search","/network/v1/offers/review","/network/v1/offers/status"}:
+    if set(api["paths"])!={"/network/v1/offers/search","/network/v1/offers/match","/network/v1/offers/review","/network/v1/offers/status"}:
         raise ValueError("Unexpected directory operations")
     status=api["paths"]["/network/v1/offers/status"]
     if (set(status)!={"get"} or status["get"]["security"]!=[{"personalOrder":[]}]
             or "requestBody" in status["get"] or
             status["get"]["responses"]["200"]["content"]["application/json"]["schema"]!={"$ref":"#/components/schemas/QuotaStatus"}):
         raise ValueError("Quota status must be read-only and personal")
-    for suffix,kind in [("search","Search"),("review","SelectedReview")]:
+    for suffix,kind in [("search","Search"),("match","RegionalSearch"),("review","SelectedReview")]:
         path=api["paths"]["/network/v1/offers/"+suffix]
         if (set(path)!={"post"} or path["post"]["security"]!=[{"personalOrder":[]}]
                 or path["post"]["requestBody"]["content"]["application/json"]["schema"]!={"$ref":"#/components/schemas/"+kind}):
             raise ValueError("Incorrect order scope or payload")
     schemas=api["components"]["schemas"]
     for key,names in {
+            "RegionalSearch":"search additional_regions model_sha256",
+            "RegionalMatch":"regions directory model",
+            "MatchedModel":"modality model_version model_sha256 repository revision license context_tokens max_request_bytes offers",
+            "MatchedPrice":"price_version model_version node_id meter_profile_digest input_price output_price output_limit fee_bps",
             "Scope":"friends public",
             "QuotaStatus":"version user_id owner_id mode sandbox_funds routes",
             "QuotaRoute":"source provider_alias region ends_unix jobs_left amount_left held spent eligible free",
@@ -145,6 +149,15 @@ def check_directory(server, runtime):
         if (schema["additionalProperties"] is not False or set(schema["properties"])!=set(names.split())
                 or set(schema["required"])!=set(names.split())):
             raise ValueError("Unexpected directory fields: "+key)
+    match=api["paths"]["/network/v1/offers/match"]["post"]["responses"]
+    extra=schemas["RegionalSearch"]["properties"]["additional_regions"]
+    if (match["200"]["content"]["application/json"]["schema"]!={"$ref":"#/components/schemas/RegionalMatch"}
+            or "409" not in match or extra["uniqueItems"] is not True or extra["maxItems"]!=3
+            or schemas["RegionalMatch"]["properties"]["regions"]["maxItems"]!=4
+            or schemas["MatchedModel"]["properties"]["offers"]["maxItems"]!=10
+            or schemas["MatchedPrice"]["properties"]["node_id"]["pattern"]!=r"^offer\.[0-9a-f]{64}$"
+            or schemas["MatchedPrice"]["properties"]["price_version"]["pattern"]!="^[0-9a-f]{64}$"):
+        raise ValueError("Regional visibility or rate masking changed")
     fields=schemas["SelectedReview"]["properties"]
     if (fields["consent"]!={"const":"upload_single_message_for_quote_v1"}
             or fields["selection"]!={"$ref":"./personal-text-order.v1.json#/components/schemas/Selection"}):

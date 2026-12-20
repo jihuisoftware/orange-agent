@@ -269,6 +269,9 @@ void main() {
       );
       expect(q.region, offer.region);
       expect(q.nodeId, offer.nodeId);
+      expect(q.priceVersion, offer.priceVersion);
+      expect(q.nodeId, matches(RegExp(r'^offer\.[0-9a-f]{64}$')));
+      expect(q.priceVersion, matches(RegExp(r'^[0-9a-f]{64}$')));
       expect(q.purchased, q.maximum);
       expect(q.gift, '0');
       expect(q.earned, '0');

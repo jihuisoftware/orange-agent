@@ -76,8 +76,12 @@ fn price_failure(route: &str, status: u16, code: &str) -> Option<&'static str> {
         return None;
     }
     match (route, status) {
-        ("models" | "capacity" | "offers/search", 503) => Some("ORDER_PRICING_PREFLIGHT"),
-        ("models" | "capacity" | "offers/search", 409) => Some("ORDER_PRICE_CHANGED_PREFLIGHT"),
+        ("models" | "capacity" | "offers/search" | "offers/match", 503) => {
+            Some("ORDER_PRICING_PREFLIGHT")
+        }
+        ("models" | "capacity" | "offers/search" | "offers/match", 409) => {
+            Some("ORDER_PRICE_CHANGED_PREFLIGHT")
+        }
         ("review" | "offers/review", 503) => Some("ORDER_PRICING_REVIEW"),
         ("review" | "offers/review", 409) => Some("ORDER_PRICE_CHANGED_REVIEW"),
         _ => None,
@@ -197,7 +201,7 @@ impl Access {
 fn endpoint(route: &str) -> Result<Url> {
     let mut url = account::profile()?.0;
     match route {
-        "offers/search" | "offers/review" | "offers/status" => {
+        "offers/search" | "offers/review" | "offers/status" | "offers/match" => {
             url.set_path(&format!("/network/v1/{route}"))
         }
         _ => url.set_path(&format!("/api/v1/automation/text-order/{route}")),
@@ -660,6 +664,15 @@ pub(crate) async fn prepare(
     if review.terms.selection.as_ref() != pin.as_ref().map(|p| &p.selection) {
         return Err(invalid());
     }
+    let displayed_version = price.price_version.clone();
+    let mut request = request;
+    let mut price = price;
+    if let Some(p) = &pin {
+        let actual = &review.terms.quote.price_version;
+        selection::verify_rate(&p.selection, &displayed_version, actual)?;
+        request.price_version.clone_from(actual);
+        price.price_version.clone_from(actual);
+    }
     checked_review(&request, &price, &review)?;
     let confirmation = Uuid::new_v4().to_string();
     access
@@ -679,7 +692,7 @@ pub(crate) async fn prepare(
                 return Err(failure("ORDER_EXPIRED"));
             }
             let view = OrderQuote {
-                price_version: price.price_version.clone(),
+                price_version: displayed_version,
                 confirmation: confirmation.clone(),
                 invocation_id: q.invocation_id.clone(),
                 user_id: request.user_id,

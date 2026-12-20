@@ -236,46 +236,90 @@ fn project(
     Ok(rows)
 }
 
-async fn directory(
-    access: &Access,
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegionalMatch {
+    regions: Vec<String>,
+    directory: Directory,
+    model: ReviewedTextModel,
+}
+
+// Match all authorized regions against a single server snapshot. No draft,
+// budget identifier or account details are part of the discovery payload.
+async fn directory(access: &Access, d: &OrderDraft, p: &TextPlacement) -> Result<Vec<ScopedOffer>> {
+    let spec = search(d, p)?;
+    let query = serde_json::json!({"search":spec,"model_sha256":d.model_sha256,
+        "additional_regions":d.additional_regions.as_deref().unwrap_or_default()});
+    let reply: RegionalMatch = access
+        .post("offers/match", &Uuid::new_v4().to_string(), &query)
+        .await?;
+    matched(d, p, spec, reply)
+}
+
+fn matched(
     d: &OrderDraft,
     p: &TextPlacement,
-) -> Result<Vec<(TextCapacityOffer, Option<Pin>)>> {
-    let spec = search(d, p)?;
-    let market = catalog(access).await?;
-    let mut models = market
-        .data
+    spec: Search,
+    reply: RegionalMatch,
+) -> Result<Vec<ScopedOffer>> {
+    let RegionalMatch {
+        regions,
+        directory,
+        model,
+    } = reply;
+    if !regions
         .iter()
-        .filter(|m| m.model_version == d.model_version && m.model_sha256 == d.model_sha256);
-    let model = models.next().ok_or_else(unavailable)?;
-    if models.next().is_some() || d.output_limit >= model.context_tokens {
+        .eq(std::iter::once(&d.region).chain(d.additional_regions.iter().flatten()))
+        || model.model_version != d.model_version
+        || model.model_sha256 != d.model_sha256
+        || model.context_tokens <= d.output_limit
+        || !(1..=256 * 1024).contains(&model.max_request_bytes)
+        || directory.candidates.len() > 10
+        || directory.observed_unix < 0
+        || directory.candidates.len() != model.offers.len()
+        || (directory.more && directory.candidates.len() != 10)
+    {
         return Err(invalid());
     }
-    // A failed region makes this search incomplete. Do not silently
-    // recommend a different location after an uncertain response.
     let mut rows = Vec::new();
-    let mut aliases = std::collections::BTreeSet::new();
-    for region in std::iter::once(&d.region).chain(d.additional_regions.iter().flatten()) {
-        let mut request = spec.clone();
-        request.region.clone_from(region);
-        let mut local = p.clone();
-        local.region_id.clone_from(region);
-        let page: Directory = access
-            .post("offers/search", &Uuid::new_v4().to_string(), &request)
-            .await?;
-        for row in project(page, request, model, &local)? {
-            let grant = row.1.as_ref().ok_or_else(invalid)?;
-            // A rate may have moved since the preceding read. Do not
-            // offer two different regions for the same permission.
-            let key = (&grant.selection.provider_alias, &row.0.price.price_version);
-            if !aliases.insert((key.0.clone(), key.1.clone())) {
-                return Err(stale());
-            }
-            rows.push(row);
+    let mut seen = std::collections::BTreeSet::new();
+    for (candidate, price) in directory.candidates.into_iter().zip(&model.offers) {
+        if !regions.contains(&candidate.region)
+            || candidate.selection().alias() != price.node_id
+            || !valid_digest(&price.price_version)
+            || !candidate.matches_rate(price)
+            || !seen.insert(candidate.offer_id.clone())
+        {
+            return Err(invalid());
         }
+        let mut request = spec.clone();
+        request.region.clone_from(&candidate.region);
+        let mut local = p.clone();
+        local.region_id.clone_from(&candidate.region);
+        let page = Directory {
+            observed_unix: directory.observed_unix,
+            candidates: vec![candidate],
+            more: false,
+        };
+        let mut one = project(page, request, &model, &local)?;
+        // Missing or expired terms invalidate the batch, including automatic
+        // recommendations. Do not silently skip the selected provider.
+        rows.push(one.pop().ok_or_else(stale)?);
     }
     rank(&mut rows, spec.preference);
     Ok(rows)
+}
+
+// The scoped catalogue exposes only a commitment. The real version is
+// disclosed at review and must open that exact commitment before consent.
+pub(super) fn verify_rate(selection: &Selection, commitment: &str, version: &str) -> Result<()> {
+    let expected =
+        orange_protocol::request_digest("personal-match-rate-v1", &(&selection.offer_id, version))
+            .map_err(|_| invalid())?;
+    if !valid(version) || commitment != expected {
+        return Err(stale());
+    }
+    Ok(())
 }
 
 type ScopedOffer = (TextCapacityOffer, Option<Pin>);
@@ -358,6 +402,12 @@ pub(crate) async fn discover(
     };
     if offers.is_empty() {
         return Err(unavailable());
+    }
+    if offers
+        .iter()
+        .any(|(_, pin)| pin.as_ref().is_some_and(|v| issued.elapsed() >= v.ttl))
+    {
+        return Err(stale());
     }
     let mut batch = Batch {
         binding: binding(&d)?,
@@ -490,6 +540,25 @@ mod tests {
         }
     }
     #[test]
+    fn supervised_price_commitment_never_accepts_a_different_offer_or_revision() {
+        let mut selection = Selection {
+            offer_id: "a".repeat(64),
+            provider_alias: "b".repeat(64),
+            source: Source::FriendGrant,
+            valid_until: 123,
+        };
+        let reference = orange_protocol::request_digest(
+            "personal-match-rate-v1",
+            &(&selection.offer_id, "rate-v1"),
+        )
+        .expect("reference");
+        verify_rate(&selection, &reference, "rate-v1").expect("exact price");
+        assert!(verify_rate(&selection, &reference, "rate-v2").is_err());
+        selection.offer_id = "c".repeat(64);
+        assert!(verify_rate(&selection, &reference, "rate-v1").is_err());
+    }
+
+    #[test]
     fn explicit_origin_is_scoped_and_bound_to_actual_rate() {
         use orange_protocol::{personal_sharing::Placement, pricing::CatalogueModality};
         let mut d = draft();
@@ -497,7 +566,7 @@ mod tests {
         let p = placement(&d).unwrap();
         let mut spec = search(&d, &p).unwrap();
         let rate = entry("device").price;
-        let mut model = ReviewedTextModel {
+        let fixture_model = || ReviewedTextModel {
             modality: CatalogueModality::Text,
             model_version: d.model_version.clone(),
             model_sha256: d.model_sha256.clone(),
@@ -508,6 +577,7 @@ mod tests {
             max_request_bytes: 10000,
             offers: vec![rate.clone()],
         };
+        let mut model = fixture_model();
         let page = |source| {
             let route = Placement {
                 buyer: d.owner_id.clone(),
@@ -554,6 +624,39 @@ mod tests {
             )
             .is_err()
         );
+        // A partial response, a foreign region, or an unmasked physical
+        // node must never become an automatic recommendation.
+        let make = || {
+            let mut page = page(Source::FriendGrant);
+            let mut model = fixture_model();
+            let offer = &mut page.candidates[0];
+            model.offers[0].node_id = offer.selection().alias();
+            model.offers[0].price_version = "d".repeat(64);
+            offer.price_key = orange_protocol::request_digest(
+                "personal-offer-rate-v1",
+                &(&offer.offer_id, &model.offers[0]),
+            )
+            .expect("matching price");
+            RegionalMatch {
+                regions: vec![d.region.clone()],
+                directory: page,
+                model,
+            }
+        };
+        let check = |reply| matched(&d, &p, spec.clone(), reply);
+        assert_eq!(check(make()).expect("single scoped match").len(), 1);
+        let mut missing = make();
+        missing.model.offers.clear();
+        assert!(check(missing).is_err());
+        let mut swapped = make();
+        swapped.directory.candidates[0].region = "hk".into();
+        assert!(check(swapped).is_err());
+        let mut unmasked = make();
+        unmasked.model.offers[0].node_id = "stable-id".into();
+        assert!(check(unmasked).is_err());
+        let mut foreign = make();
+        foreign.regions.push("hk".into());
+        assert!(check(foreign).is_err());
         spec.scope.public = true;
         model.offers[0].fee_bps += 1;
         assert!(
