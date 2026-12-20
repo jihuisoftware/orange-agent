@@ -1701,20 +1701,22 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     ] else ...[
       const Divider(),
       Text(
-        '最高冻结 ${q.maximum} 开发微积分',
+        freeOrder(q) ? '本次免费，不冻结积分' : '最高冻结 ${q.maximum} 开发微积分',
         style: Theme.of(context).textTheme.titleLarge,
       ),
-      if (quoteBreakdown(q) case final cost?) ...[
+      if (!freeOrder(q)) ...[
+        if (quoteBreakdown(q) case final cost?) ...[
+          Text(
+            '输入 ${cost.input} + 输出上限 ${cost.output} = ${q.maximum} 开发微积分',
+            key: const ValueKey('order-cost-breakdown'),
+          ),
+          Text('按本次报价冻结后，预算预计剩余 ${cost.after} 开发微积分。'),
+        ],
+        Text('赠送 ${q.gift}  ·  供给收益 ${q.earned}  ·  购买 ${q.purchased}'),
         Text(
-          '输入 ${cost.input} + 输出上限 ${cost.output} = ${q.maximum} 开发微积分',
-          key: const ValueKey('order-cost-breakdown'),
+          '当前预算可用 ${q.remaining} 微积分。输入 ${q.inputUnits} 个 token，每千个 ${q.inputPrice} 微积分。输出每千个 ${q.outputPrice} 微积分。',
         ),
-        Text('按本次报价冻结后，预算预计剩余 ${cost.after} 开发微积分。'),
       ],
-      Text('赠送 ${q.gift}  ·  供给收益 ${q.earned}  ·  购买 ${q.purchased}'),
-      Text(
-        '当前预算可用 ${q.remaining} 微积分。输入 ${q.inputUnits} 个 token，每千个 ${q.inputPrice} 微积分。输出每千个 ${q.outputPrice} 微积分。',
-      ),
       Text('价格版本 ${q.priceVersion}'),
       if (_choice case final chosen? when chosen.source != null)
         SelectableText(
@@ -1722,7 +1724,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         )
       else
         SelectableText('设备 ${q.nodeId}\n调用编号 ${q.invocationId}'),
-      const Text('提交后第三方推理设备将收到上方文本。冻结额是费用上限，最终费用以服务端结算为准。'),
+      Text(
+        freeOrder(q)
+            ? '提交后第三方推理设备将收到上方文本，并计入一次使用。'
+            : '提交后第三方推理设备将收到上方文本。冻结额是费用上限，最终费用以服务端结算为准。',
+      ),
       Text('报价剩余 $_seconds 秒', style: Theme.of(context).textTheme.labelLarge),
     ],
     Wrap(
@@ -1738,7 +1744,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           FilledButton(
             key: const ValueKey('order-submit'),
             onPressed: _busy || _seconds <= 0 ? null : _submit,
-            child: const Text('确认冻结并提交'),
+            child: Text(freeOrder(q) ? '确认发送并使用一次' : '确认冻结并提交'),
           ),
         if (q != null && !widget.extensionOnly)
           TextButton(

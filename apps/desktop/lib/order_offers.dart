@@ -4,6 +4,9 @@ import 'src/rust/api/personal_order.dart';
 
 import 'token_cost.dart';
 
+bool freeOrder(OrderQuote q) =>
+    q.maximum == '0' && q.inputPrice == '0' && q.outputPrice == '0';
+
 String providerLabel(OrderOffer offer) {
   final source = switch (offer.source) {
     'friend_grant' => '好友授权',
@@ -183,7 +186,9 @@ class _Offers extends State<OrderOffers> {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   Text(
-                    '每千 token · 输入 ${o.inputPrice}  /  输出 ${o.outputPrice} 微积分',
+                    o.inputPrice == '0' && o.outputPrice == '0'
+                        ? '免费 · 仍受次数和时段限制'
+                        : '每千 token · 输入 ${o.inputPrice}  /  输出 ${o.outputPrice} 微积分',
                   ),
                   Text(
                     o.source == null

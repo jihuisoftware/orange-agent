@@ -413,6 +413,7 @@ class Orders implements RustLibApi {
     ),
   ];
   bool directory = false;
+  bool free = false;
   String? requestedScope;
   bool multiple = false, wrongDevice = false, wrongUnits = false;
   int probes = 0;
@@ -438,11 +439,11 @@ class Orders implements RustLibApi {
       priceVersion: directory ? 'shared-rate' : 'price-$id',
       modelVersion: draft.modelVersion,
       region: draft.region,
-      inputPrice: '2000',
-      outputPrice: '1500',
+      inputPrice: free ? '0' : '2000',
+      outputPrice: free ? '0' : '1500',
       outputLimit: '512',
       feeBps: 2000,
-      minimumHold: '194',
+      minimumHold: free ? '0' : '194',
     );
     return [entry('device'), if (multiple) entry('second')];
   }
@@ -484,12 +485,12 @@ class Orders implements RustLibApi {
           : selected,
       inputUnits: wrongUnits ? '35' : '34',
       outputLimit: '128',
-      inputPrice: '2000',
-      outputPrice: '1500',
-      maximum: '260',
-      gift: '100',
-      earned: '80',
-      purchased: '80',
+      inputPrice: free ? '0' : '2000',
+      outputPrice: free ? '0' : '1500',
+      maximum: free ? '0' : '260',
+      gift: free ? '0' : '100',
+      earned: free ? '0' : '80',
+      purchased: free ? '0' : '80',
       remainingSeconds: expired ? 3 : 55,
     );
   }
@@ -787,6 +788,23 @@ void main() {
     expect(api.submits, 0);
     await finish(t);
   });
+  testWidgets(
+    'free offer discloses data transfer and quota without a credit hold',
+    (t) async {
+      final api = await start(t, directory: true)
+        ..free = true;
+      await fill(t);
+      expect(find.text('免费 · 仍受次数和时段限制'), findsOneWidget);
+      expect(api.uploads, 0);
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(find.text('本次免费，不冻结积分'), findsOneWidget);
+      expect(find.text('确认发送并使用一次'), findsOneWidget);
+      expect(find.text('确认冻结并提交'), findsNothing);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
   testWidgets('inconsistent metering cannot unlock submission', (t) async {
     final api = await start(t)
       ..wrongUnits = true;
