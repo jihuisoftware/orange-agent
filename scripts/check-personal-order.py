@@ -22,6 +22,7 @@ def main():
     mode.add_argument("--cancel",action="store_true",help="Exercise reviewed personal cancellations")
     mode.add_argument("--stream",action="store_true",help="Check temporary previews and the commit boundary")
     mode.add_argument("--result",action="store_true",help="Check personal answer access with a committed text fixture")
+    mode.add_argument("--competition",action="store_true",help="Two buyers racing for the same final device slot")
     mode.add_argument("--free-order",action="store_true",help="Explicitly free offer, single job quota, no reserve")
     mode.add_argument("--first-order",action="store_true",help="New buyer, local merchant protocol fixture, purchase lot and first inference")
     mode.add_argument("--selection",action="store_true",help="Isolated explicit source orders, mixed test balances and real local CPU inference")
@@ -49,9 +50,9 @@ def main():
     if issuer.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("Local identity required")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ORANGE_", "STRIPE_"))}
-    individual_modes = ("free_order", "first_order", "selection", "directory", "trial", "stream", "cancel", "result")
+    individual_modes = ("competition","free_order", "first_order", "selection", "directory", "trial", "stream", "cancel", "result")
     selected = next((mode for mode in individual_modes if getattr(args, mode)), "1")
-    pilot = selected in {"free_order", "first_order", "selection", "directory", "trial"}
+    pilot = selected in {"competition","free_order", "first_order", "selection", "directory", "trial"}
     env.update(CARGO_NET_OFFLINE="true", ORANGE_PERSONAL_ORDER_TEST=selected.removesuffix("_order"),
                ORANGE_TEST_USER_CONFIG_FILE=str(config), ORANGE_TEST_MODEL_RUNTIME_ROOT=str(runtime))
     weight = runtime / (model["sha256"] + ".gguf")
