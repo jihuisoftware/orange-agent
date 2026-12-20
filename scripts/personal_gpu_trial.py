@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 REMOTE = r"""
-import sys,os,hashlib,json,select,time,signal,tempfile,subprocess,sqlite3
+import sys,os,hashlib,json,select,time,signal,tempfile,subprocess,sqlite3,fcntl,socket
 from pathlib import Path
 os.umask(0o077)
 assert os.getuid()!=0 and sys.platform=='linux'
@@ -67,15 +67,59 @@ def run(work):
     assert sys.stdin.buffer.readline(32)==b'run\n'
     assert observe()==initial
     journal=storage/'execution.sqlite'
+    contention=args['contention']
+    assert not (contention and args['recovery'])
+    def check_waiter():
+        # A separate, unarmed Worker with no route to the gateway. Do not
+        # contend with a live user: observe only our own active grant.
+        if not marker.exists() or not marker.stat().st_size:
+            return False
+        with sqlite3.connect((storage/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+            active=db.execute("SELECT grant_id FROM grants WHERE state='running'").fetchall()
+        if len(active)!=1 or json.loads(marker.read_bytes())['grant']!=active[0][0]:
+            return False
+        other=work/'waiting-worker'
+        other.mkdir(mode=0o700)
+        isolated=work/'waiting-config.json'
+        settings=json.loads(config.read_bytes())
+        with socket.socket() as unused:
+            unused.bind(('127.0.0.1',0))  # reserve only, never listen
+            settings.update(state_directory=str(other),endpoint='https://127.0.0.1:'+str(unused.getsockname()[1])+'/')
+            isolated.write_text(json.dumps(settings))
+            with subprocess.Popen([node,isolated],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,bufsize=0) as waiter:
+                try:
+                    assert select.select([waiter.stdout],[],[],5)[0]
+                    event=json.loads(waiter.stdout.readline(4096))
+                    assert event['state']=='gpu_waiting_for_account' and not event['cleanup_confirmed']
+                    assert json.loads(marker.read_bytes())['grant']==active[0][0]
+                finally:
+                    if waiter.poll() is None:waiter.send_signal(signal.SIGINT)
+                    waiter.wait(timeout=8)
+                assert waiter.returncode==0
+        with sqlite3.connect((other/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+            assert db.execute('SELECT count(*) FROM grants').fetchone()==(0,)
+        with sqlite3.connect((other/'execution.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+            assert db.execute('SELECT count(*) FROM execution_commands').fetchone()==(0,)
+        assert not (other/'model/process.json').exists()
+        return True
+
     def attempt(inject=False,restarting=False):
         command=[node,config] if restarting else [node,config,'--allow-one']
         completed=False
+        held=None
+        waiting=None
         recovered=False
         with subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,bufsize=0) as proc:
             try:
                 deadline=time.monotonic()+155
                 while time.monotonic()<deadline and proc.poll() is None:
-                    readable=select.select([proc.stdout,sys.stdin],[],[],1)[0]
+                    if args['waiter'] and waiting is None:
+                        try:
+                            if check_waiter():waiting=True
+                        except Exception:
+                            # Collect the original engine's cleanup first.
+                            waiting=False
+                    readable=select.select([proc.stdout,sys.stdin],[],[],.04 if args['waiter'] and waiting is None else 1)[0]
                     if sys.stdin in readable:break
                     if proc.stdout not in readable:continue
                     line=proc.stdout.readline(4096)
@@ -86,22 +130,56 @@ def run(work):
                             assert journal.is_file() and not journal.is_symlink()
                             with sqlite3.connect(journal) as db:
                                 db.execute("CREATE TRIGGER fixture_fail_receipt BEFORE INSERT ON cpu_cleanup_facts BEGIN SELECT RAISE(ABORT,'simulated receipt write loss'); END")
+                        if contention:
+                            # Only the temporary engine directory is locked. Never
+                            # acquire the machine's account lock on behalf of a user.
+                            lease=storage/'model/engine.lease'
+                            assert not lease.is_symlink() and lease.is_file()
+                            held=lease.open('r+b')
+                            fcntl.flock(held,fcntl.LOCK_EX|fcntl.LOCK_NB)
                         print('armed',flush=True)
+                    if event['state']=='gpu_assignment_declined':
+                        assert contention and held and event['outcome']=='resource_rejected'
+                        assert not event['cleanup_confirmed']
+                        held.close()
+                        held=None
+                        # Assert the same process stays available for heartbeats
+                        # but receives no new manual permission.
+                        assert not select.select([sys.stdin],[],[],7)[0] and proc.poll() is None
+                        completed=True
+                        break
                     if event['state'] in ('execution_stopped','cloud_cleanup_confirmed','output_unconfirmed','response_committed','gpu_cleanup_recovered'):
                         print(event['state'],event.get('outcome'),event.get('cleanup_confirmed'),file=sys.stderr,flush=True)
                     if event['state']=='gpu_cleanup_recovered':recovered=True
                     if event['state']=='cloud_cleanup_confirmed':
+                        assert not contention
                         completed=True
                         break
             finally:
+                if held:held.close()
                 if proc.poll() is None:proc.send_signal(signal.SIGINT)
                 proc.wait(timeout=70)
             if inject:
                 assert proc.returncode!=0 and not completed
             else:
                 assert proc.returncode==0 and completed and recovered==restarting
+            if args['waiter']:
+                assert waiting is True, "No confirmed second Worker wait during the active grant"
+                print("PERSONAL_GPU_WAITER active_grant=1 other_commands=0 other_grants=0 graceful_stop=1",file=sys.stderr,flush=True)
 
     attempt(inject=args['recovery'])
+    if contention:
+        with sqlite3.connect(journal.as_uri()+'?mode=ro',uri=True) as db:
+            assert db.execute('SELECT state FROM execution_commands').fetchall()==[('rejected',)]
+            assert db.execute('SELECT receipt IS NOT NULL FROM execution_rejections').fetchall()==[(1,)]
+            for table in ['cpu_runs','gpu_residency','cpu_cleanup_facts','execution_outputs']:
+                assert db.execute('SELECT count(*) FROM '+table).fetchone()==(0,)
+        with sqlite3.connect((storage/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+            assert db.execute('SELECT count(*) FROM grants').fetchone()==(0,)
+            assert db.execute('SELECT state FROM slots').fetchall()==[('idle',)]
+        assert not (storage/'model/process.json').exists() and observe()==initial
+        print('released',flush=True)
+        return
     if args['recovery']:
         # The fixture trigger aborted the transaction, not the real device.
         # No receipt, process state or lock is fabricated or manually cleared.
@@ -162,7 +240,7 @@ def main():
     forward=['-R',f'127.0.0.1:{local_port}:127.0.0.1:{local_port}',host]
     subprocess.run([*ssh,'-O','forward',*forward],check=True,timeout=10)
     try:
-        args=dict(node=node,recovery=os.getenv('ORANGE_TEST_GPU_RECOVERY')=='1',profile_id=profile_id,size=len(binary),digest=digest,port=int(local_port),
+        args=dict(node=node,waiter=os.getenv('ORANGE_TEST_GPU_WAITER')=='1',contention=os.getenv('ORANGE_TEST_GPU_CONTENTION')=='1',recovery=os.getenv('ORANGE_TEST_GPU_RECOVERY')=='1',profile_id=profile_id,size=len(binary),digest=digest,port=int(local_port),
                   model='74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db')
         for leaf in ['ca.pem','client-aa.pem','client-aa.key']:
             assert (root/leaf).is_file() and not (root/leaf).is_symlink()

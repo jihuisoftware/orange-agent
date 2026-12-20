@@ -126,3 +126,48 @@ fn development_entry_requires_explicit_contribution_and_local_endpoint() {
     write(&unknown);
     assert!(WorkerConfig::read(&path).is_err());
 }
+
+#[tokio::test]
+async fn gpu_wait_does_not_clear_an_unreleased_marker_or_admit_after_stop() {
+    use crate::account_gpu;
+    let dir = root();
+    let get = || account_gpu::gpu_lease(dir.path());
+    let owner = get().expect("exclusive owner");
+    let scope = "e".repeat(64);
+    let id = format!("grant-{}", uuid::Uuid::new_v4());
+    account_gpu::begin(&owner, &scope, &id, 15000).unwrap();
+    let (events, mut observed) = mpsc::channel(4);
+    let (shutdown, mut stopped) = watch::channel(false);
+    let waiting = wait_for_account(get, &mut stopped, &events);
+    tokio::pin!(waiting);
+    tokio::select! {
+        _=&mut waiting=>panic!("owner was still running"),
+        signal=observed.recv()=>assert_eq!(signal.unwrap().state,"gpu_waiting_for_account")
+    }
+    drop(owner);
+    let lock = tokio::time::timeout(Duration::from_secs(3), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        account_gpu::available(lock),
+        Err(BrokerError::RecoveryRequired)
+    ));
+    let owner = get().unwrap();
+    let mut stop = shutdown.subscribe();
+    let waiting = wait_for_account(get, &mut stop, &events);
+    tokio::pin!(waiting);
+    tokio::select! {
+        _=&mut waiting=>panic!("owner was still running"),
+        signal=observed.recv()=>assert_eq!(signal.unwrap().state,"gpu_waiting_for_account")
+    }
+    shutdown.send(true).unwrap();
+    assert!(waiting.await.unwrap().is_none());
+    assert_eq!(account_gpu::read(&owner).unwrap().unwrap().grant, id);
+    let (_, mut stop) = watch::channel(false);
+    assert!(matches!(
+        wait_for_account(|| Err(BrokerError::StoragePolicy), &mut stop, &events).await,
+        Err(HostError::Broker(BrokerError::StoragePolicy))
+    ));
+}

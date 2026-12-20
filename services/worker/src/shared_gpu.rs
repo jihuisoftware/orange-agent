@@ -116,8 +116,8 @@ pub(crate) async fn initialize(
     journal: &mut ExecutionJournal,
     p: &GpuProfile,
     root: &Path,
+    file: File,
 ) -> Result<bool> {
-    let file = account_gpu::account_lease()?;
     let interrupted = journal
         .pending_gpu(p)
         .map_err(|_| BrokerError::RecoveryRequired)?;

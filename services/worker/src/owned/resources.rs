@@ -226,7 +226,10 @@ impl Probe {
         if !meta.is_file() || meta.uid() != uid || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
             return Err(BrokerError::StoragePolicy);
         }
-        lock.try_lock().map_err(|_| BrokerError::Occupied)?;
+        lock.try_lock().map_err(|err| match err {
+            std::fs::TryLockError::WouldBlock => BrokerError::Occupied,
+            _ => BrokerError::StoragePolicy,
+        })?;
         let record = self.root.join("process.json");
         let saved = match record.symlink_metadata() {
             Ok(m)

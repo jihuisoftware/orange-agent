@@ -76,6 +76,34 @@ fn emit(sender: &mpsc::Sender<HostEvent>, value: HostEvent) {
     // Durable execution/Broker journals, not this best-effort stream, are truth.
     let _ = sender.try_send(value);
 }
+// Do not publish capacity while another local engine holds the account.
+// Only a live lock conflict is retryable. A released lock still needs all
+// normal journal, marker and physical-device checks in shared_gpu::initialize.
+async fn wait_for_account(
+    mut lease: impl FnMut() -> Result<File, BrokerError>,
+    stop: &mut watch::Receiver<bool>,
+    events: &mpsc::Sender<HostEvent>,
+) -> Result<Option<File>, HostError> {
+    let mut reported = false;
+    while !*stop.borrow() {
+        match lease() {
+            Ok(file) => return Ok(Some(file)),
+            Err(BrokerError::Occupied) => {
+                if !reported {
+                    emit(events, event("gpu_waiting_for_account"));
+                    reported = true;
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+        tokio::select! {
+            _ = stop.changed() => return Ok(None),
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+        }
+    }
+    Ok(None)
+}
+
 async fn flush_cleanups(
     resources: &mut CpuResources,
     config: &WorkerConfig,
@@ -284,7 +312,13 @@ pub async fn run(
     )?;
     broker.bind_enrolled_node(&config.node_id)?;
     if let Some(p) = &gpu {
-        if crate::shared_gpu::initialize(&mut broker, &mut journal, p, &model_root).await? {
+        let Some(file) =
+            wait_for_account(crate::account_gpu::account_lease, &mut stop, &events).await?
+        else {
+            emit(&events, event("stopped"));
+            return Ok(());
+        };
+        if crate::shared_gpu::initialize(&mut broker, &mut journal, p, &model_root, file).await? {
             emit(&events, event("gpu_cleanup_recovered"));
         }
     } else {
@@ -495,6 +529,23 @@ pub async fn run(
                 _=stop.changed()=>{execution.cancel();execution.wait().await?},
                 result=execution.wait()=>result?,
             };
+            if exit.gpu_declined_before_start {
+                // This is a confirmed negative ACK, not a physical release.
+                // Preserve the spent manual allowance, resample before another
+                // assignment and never redeliver the declined command.
+                resources = exit.resources;
+                resources.broker.set_remote_allowed(false)?;
+                resources.connection.local_admission = "busy";
+                emit(
+                    &events,
+                    HostEvent {
+                        command_id: Some(exit.report.command_id),
+                        outcome: Some(exit.report.outcome),
+                        ..event("gpu_assignment_declined")
+                    },
+                );
+                continue;
+            }
             emit(
                 &events,
                 HostEvent {

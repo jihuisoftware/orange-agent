@@ -24,6 +24,8 @@ def main():
     mode.add_argument("--stream",action="store_true",help="Check temporary previews and the commit boundary")
     mode.add_argument("--result",action="store_true",help="Check personal answer access with a committed text fixture")
     mode.add_argument("--gpu",action="store_true",help="Isolated personal public order on a temporary Linux mTLS contributor")
+    cli.add_argument("--gpu-waiter",action="store_true",help="Verify another temporary, unarmed Worker waits for the same account without obtaining a grant")
+    cli.add_argument("--gpu-contention",action="store_true",help="Hold only the disposable Worker engine lease before dispatch and verify a safe pre-start rejection")
     cli.add_argument("--gpu-recovery",action="store_true",help="Simulate a local receipt write failure in the disposable Worker journal")
     cli.add_argument("--gpu-host")
     cli.add_argument("--gpu-socket",type=Path)
@@ -52,6 +54,10 @@ def main():
         cli.error("--regional-indexes requires --regions")
     if not 0<=args.region_seconds<=360 or (args.region_seconds and not args.regions):
         cli.error("--region-seconds requires --regions and a duration between 0 and 360 seconds")
+    if args.gpu_waiter and (not args.gpu or args.gpu_recovery or args.gpu_contention):
+        cli.error("--gpu-waiter requires one normal GPU order")
+    if args.gpu_contention and (not args.gpu or args.gpu_recovery):
+        cli.error("--gpu-contention requires --gpu without --gpu-recovery")
     if args.gpu_recovery and not args.gpu:
         cli.error("--gpu-recovery requires --gpu")
     if bool(args.order_desktop)!=bool(args.order_bridge) or (args.order_desktop and not args.first_order):
@@ -97,6 +103,10 @@ def main():
         if args.gpu:
             if not all((args.gpu_host,args.gpu_socket,args.gpu_binary,args.gpu_sha256)):
                 cli.error("GPU test requires an existing control socket and a pinned orange-worker binary")
+            if args.gpu_waiter:
+                env["ORANGE_TEST_GPU_WAITER"]="1"
+            if args.gpu_contention:
+                env["ORANGE_TEST_GPU_CONTENTION"]="1"
             if args.gpu_recovery:
                 env["ORANGE_TEST_GPU_RECOVERY"]="1"
             env.update(ORANGE_TEST_GPU_HOST=args.gpu_host,ORANGE_TEST_GPU_SOCKET=str(args.gpu_socket.resolve(strict=True)),

@@ -105,6 +105,8 @@ pub struct CpuRunReport {
     pub error_code: Option<String>,
 }
 pub struct CpuWorkerExit {
+    /// Only set for a verified idle slot and a durably acknowledged refusal.
+    pub(crate) gpu_declined_before_start: bool,
     pub report: CpuRunReport,
     pub resources: CpuResources,
 }
@@ -432,12 +434,15 @@ async fn run(
         return Err(CpuError::Unavailable);
     }
     let device = spec.gpu.as_ref().map_or("cpu", |g| g.policy.uuid.as_str());
+    let mut gpu_busy = false;
     let gpu = if let Some(profile) = &spec.gpu {
         match crate::shared_gpu::Reservation::acquire(profile.clone(), &spec.runtime_directory)
             .await
         {
             Ok(v) => Some(v),
-            Err(_) => {
+            Err(error) => {
+                // Probe failures and quarantine are not ordinary contention.
+                gpu_busy = matches!(error, BrokerError::Occupied);
                 // Use the existing durable negative-ACK path before reserving.
                 r.broker.set_remote_allowed(false)?;
                 None
@@ -455,11 +460,31 @@ async fn run(
     )? {
         ExecutionPreparation::Reserved(grant) => grant,
         ExecutionPreparation::Rejected(decision) => {
-            r.connection
+            let receipt = r
+                .connection
                 .send_rejection(&mut r.journal, &spec.command_id)
                 .await?;
+            let gpu_declined_before_start = if let Some(profile) = &spec.gpu
+                && (gpu_busy || gpu.is_some())
+                && decision.kind == RejectionKind::Resource
+                && receipt.kind == decision.kind
+                && receipt.receipt_id.is_some()
+            {
+                let slot = r.broker.slot(device)?;
+                slot.state == "idle"
+                    && slot.grant.is_none()
+                    && r.journal.pending_gpu(profile)?.is_none()
+                    && r.journal.record(&spec.command_id)?.is_some_and(|record| {
+                        record.state == "rejected"
+                            && record.grant.is_none()
+                            && record.rejection.as_ref() == Some(&receipt)
+                    })
+            } else {
+                false
+            };
             let _ = progress.send(CpuPhase::Finished);
             return Ok(CpuWorkerExit {
+                gpu_declined_before_start,
                 report: CpuRunReport {
                     command_id: spec.command_id,
                     instance_id: String::new(),
@@ -854,6 +879,7 @@ async fn run(
     }
     let _ = progress.send(CpuPhase::Finished);
     Ok(CpuWorkerExit {
+        gpu_declined_before_start: false,
         report: CpuRunReport {
             command_id: spec.command_id,
             instance_id: instance,

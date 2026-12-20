@@ -148,9 +148,53 @@ async fn one_gpu_order() {
     // Child::wait closes a piped stdin before waiting. Keep the liveness
     // pipe open until the isolated remote worker has confirmed cleanup.
     let ownership = remote.0.stdin.take().expect("keep operator present");
+    let contention = std::env::var("ORANGE_TEST_GPU_CONTENTION").as_deref() == Ok("1");
+    if contention {
+        tokio::time::timeout(Duration::from_secs(35),async {
+            loop {
+                let waiting:bool=sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT FROM worker_execution_attempts a
+                     JOIN worker_admission h ON h.node_id=a.node_id AND h.session_id=a.session_id
+                     WHERE a.job_id=$1 AND a.state='rejected' AND a.rejection_receipt_id IS NOT NULL
+                       AND a.broker_grant_id IS NULL AND a.start_budget_ms IS NULL
+                       AND h.observation='manual_wait' AND h.observed_at>clock_timestamp()-interval '6 seconds')")
+                    .bind(job).fetch_one(pool).await.expect("observed refusal");
+                if waiting {break;}
+                assert!(remote.0.try_wait().expect("worker").is_none(),"worker stopped after refusal");
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }).await.expect("authenticated negative receipt and live, unarmed heartbeat");
+        assert!(!live().await);
+        c.f.d
+            .store
+            .cancel_queued(&c.f.owner, job, "cancel-gpu-refusal")
+            .await
+            .expect("cancel original order");
+    }
     let out = remote.0.wait().expect("contributor completion");
     drop(ownership);
     assert!(out.success(), "worker result not confirmed, never replay");
+    if contention {
+        let row:(i64,i64,i64,i64)=sqlx::query_as(
+           "SELECT h.amount,h.charge,(SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1),
+              w.reserved_gift+w.reserved_purchased+w.reserved_earned
+            FROM jobs j JOIN personal_trial_holds h USING(job_id) JOIN wallets w ON w.owner_id=j.owner_id
+            WHERE j.job_id=$1 AND j.execution_state='cancelled'
+              AND NOT EXISTS(SELECT FROM job_response_commits WHERE job_id=$1)
+              AND NOT EXISTS(SELECT FROM personal_selected_slots WHERE job_id=$1)
+              AND NOT EXISTS(SELECT FROM worker_gpu_cleanup_receipts WHERE job_id=$1)
+              AND NOT EXISTS(SELECT FROM worker_cpu_cleanup_receipts WHERE job_id=$1)
+              AND NOT EXISTS(SELECT FROM provider_earning_origins WHERE job_id=$1)")
+           .bind(job).fetch_one(pool).await.expect("one refusal, zero effects");
+        assert!(row.0 > 0);
+        assert_eq!((row.1, row.2, row.3), (0, 1, 0));
+        gateway.stop().await;
+        println!(
+            "PERSONAL_GPU_CONTENTION refusal=1 starts=0 attempts=1 manual_wait=true held_after=0 charged=0 cancelled_release={} cleanup_receipts=0",
+            row.0
+        );
+        return;
+    }
     if std::env::var("ORANGE_TEST_GPU_RECOVERY").as_deref() == Ok("1") {
         let (evidence,returned,held,attempts,balance):(Value,i64,i64,i64,i64)=sqlx::query_as(
            "SELECT c.evidence,f.released,h.charge,(SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1),
