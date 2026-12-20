@@ -1,3 +1,4 @@
+mod links;
 mod schedule;
 mod workspace;
 use super::{Error, Result, wire::*};
@@ -65,6 +66,7 @@ impl Store {
             [],
         )?;
         schedule::open(&db)?;
+        links::open(&db)?;
         workspace::open(&db)?;
         db.execute("DELETE FROM offers", [])?;
         Ok(Self {
@@ -174,6 +176,7 @@ impl Store {
         {
             return Err(Error::Denied);
         }
+        links::revoke_peer(&tx, peer)?;
         tx.execute("UPDATE scheduled_runs SET state='deleted',plan=NULL,answer=NULL,lease=NULL WHERE peer=?", [peer])?;
         tx.execute("UPDATE workspaces SET state='deleted',manifest=NULL,output=NULL,sha=NULL,lease=NULL WHERE peer=?", [peer])?;
         tx.execute("UPDATE tasks SET answer=NULL,state=CASE WHEN state IN ('running','cancelling') THEN 'cancelling' ELSE 'deleted' END WHERE peer=?",[peer])?;

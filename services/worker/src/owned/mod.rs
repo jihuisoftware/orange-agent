@@ -5,6 +5,8 @@ mod guest;
 mod resources;
 pub mod rust_vm;
 pub use guest::execute_guest;
+#[path = "../../../../contracts/personal-node/network_v1.rs"]
+pub mod network_wire;
 #[path = "../../../../contracts/personal-node/pool_v4.rs"]
 pub mod pool_wire;
 #[path = "../../../../contracts/personal-node/run_v2.rs"]

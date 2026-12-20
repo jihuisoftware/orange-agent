@@ -64,14 +64,20 @@ pub(super) async fn probe(
     State(shared): State<Shared>,
     headers: HeaderMap,
 ) -> Result<Json<Capacity>> {
-    Ok(Json(observe(shared, headers, true, false).await?.remove(0)))
+    Ok(Json(
+        observe(shared, super::link::Principal::Lan(headers), true, false)
+            .await?
+            .remove(0),
+    ))
 }
 
 pub(super) async fn profiles(
     State(shared): State<Shared>,
     headers: HeaderMap,
 ) -> Result<Json<Vec<Capacity>>> {
-    Ok(Json(observe(shared, headers, true, true).await?))
+    Ok(Json(
+        observe(shared, super::link::Principal::Lan(headers), true, true).await?,
+    ))
 }
 
 pub(super) async fn readiness(
@@ -79,7 +85,9 @@ pub(super) async fn readiness(
     headers: HeaderMap,
 ) -> Result<Json<Capacity>> {
     Ok(Json(
-        observe(shared, headers, false, false).await?.remove(0),
+        observe(shared, super::link::Principal::Lan(headers), false, false)
+            .await?
+            .remove(0),
     ))
 }
 
@@ -97,16 +105,16 @@ fn for_profile(
     }
     (state, memory)
 }
-async fn observe(
+pub(super) async fn observe(
     shared: Shared,
-    headers: HeaderMap,
+    principal: super::link::Principal,
     pool: bool,
     all: bool,
 ) -> Result<Vec<Capacity>> {
     let (peer, gpu, state) = {
         let n = shared.lock()?;
         (
-            n.peer(&headers)?,
+            principal.peer(&n)?,
             n.config.nvidia.clone(),
             n.availability(now()?)?,
         )
@@ -119,7 +127,7 @@ async fn observe(
     // Never hold the node mutex over external driver I/O. Re-authenticate
     // and re-evaluate higher priority states after the probe.
     let mut n = shared.lock()?;
-    if n.peer(&headers)? != peer {
+    if principal.peer(&n)? != peer {
         return Err(Error::Denied);
     }
     let at = now()?;

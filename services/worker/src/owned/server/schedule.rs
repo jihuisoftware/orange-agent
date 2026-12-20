@@ -245,8 +245,7 @@ impl Shared {
                 cfg,
                 engine,
                 q,
-                rx,
-                cancel.clone(),
+                (rx, cancel.clone()),
                 preview,
             ));
             let result = if let Some(d) = &dispatch {

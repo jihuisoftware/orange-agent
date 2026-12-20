@@ -3649,6 +3649,7 @@ dependencies = [
  "libc",
  "orange-domain",
  "orange-model-runtime",
+ "orange-network",
  "orange-protocol",
  "pkcs8 0.11.0",
  "prost",

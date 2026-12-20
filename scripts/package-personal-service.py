@@ -65,7 +65,7 @@ def main():
         "contracts/openapi/personal-refunds.v1.json","contracts/openapi/personal-checkout.v1.json","docs/personal-checkout.md",
         "contracts/openapi/personal-text-order.v1.json","docs/personal-text-order.md",
         "contracts/openapi/personal-sharing.v1.json","contracts/openapi/personal-directory.v1.json","contracts/openapi/personal-delivery-reviews.v1.json","docs/personal-delivery-reviews.md",
-        "crates/protocol/src/personal_sharing.rs","services/network-coordinator/README.md",
+        "contracts/personal-node/network_v1.rs","crates/protocol/src/personal_sharing.rs","services/network-coordinator/README.md",
         "crates/protocol/src/personal_order.rs","contracts/openapi/artifacts.v1.json","contracts/openapi/account.v1.json","docs/user-job-queries.md",
         "config/worker-isolation-release.v1.json","config/worker-development.example.json",
         "contracts/proto/worker.proto","crates/protocol/generation.lock.json")}

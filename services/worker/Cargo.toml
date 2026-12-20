@@ -11,6 +11,7 @@ test-control-gates = []
 
 [dependencies]
 orange-domain.workspace = true
+orange-network.workspace = true
 orange-protocol = { workspace = true, features = ["grpc"] }
 rusqlite.workspace = true
 serde.workspace = true

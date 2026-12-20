@@ -66,6 +66,26 @@ impl Node {
                 "peers":self.store.peers()?,"paused":self.store.paused()?,"quarantined":self.quarantined,
                 "pool":self.pool_enabled,"pool_nine":self.pool_nine,"workspaces":self.workspace_enabled,"cargo_vm":self.cargo_vm.as_ref().map(|vm|vm.pin()),"rust_vm":self.rust_vm.as_ref().map(|vm|vm.pin()),"workspace_active":self.workspace.is_some(),"active":self.active.as_ref().map(|job|(&job.peer,&job.id))}),
             ),
+            "network-open" if !self.store.paused()? => {
+                self.network_window = now()? + 300;
+                Ok(json!({"expires":self.network_window}))
+            }
+            "network-status" => {
+                Ok(json!({"window":self.network_window,"bindings":self.store.links(now()?)?}))
+            }
+            s if s.starts_with("network-approve ") => {
+                let id = &s["network-approve ".len()..];
+                link::approve(self, id)?;
+                Ok(json!({"approved":id}))
+            }
+            s if s.starts_with("network-revoke ") => {
+                let id = &s["network-revoke ".len()..];
+                if !uuid4(id) {
+                    return Err(Error::Config);
+                }
+                self.store.end_link(id, false)?;
+                Ok(json!({"blocked":id}))
+            }
             "pair" => Ok(json!({"expires":self.issue_offer()?,"file":"pair.json"})),
             "pause" | "resume" => {
                 let value = command == "pause";

@@ -1,4 +1,5 @@
 mod guard;
+mod link;
 mod operator;
 mod pool;
 mod schedule;
@@ -143,6 +144,8 @@ async fn studio_model(root: &Path, primary: &Config) -> Result<Option<StudioMode
 }
 
 struct Node {
+    network_window: i64,
+    monitor_links: bool,
     studio: Option<StudioModel>,
     store: Store,
     tickets: pool::Tickets,
@@ -223,7 +226,10 @@ async fn plan_models(State(shared): State<Shared>, h: HeaderMap) -> Result<Json<
 }
 impl Node {
     fn profiles(&self, h: &HeaderMap, extra_allowed: bool) -> Result<Json<Vec<Device>>> {
-        let mut primary = self.store.info(&self.peer(h)?);
+        self.profiles_for(&self.peer(h)?, extra_allowed)
+    }
+    fn profiles_for(&self, peer: &str, extra_allowed: bool) -> Result<Json<Vec<Device>>> {
+        let mut primary = self.store.info(peer);
         primary.backend = self.config.backend().into();
         let mut list = vec![primary.clone()];
         if extra_allowed && let Some(extra) = &self.studio {
@@ -340,9 +346,16 @@ async fn submit(
     h: HeaderMap,
     Json(req): Json<Submission>,
 ) -> Result<Json<Receipt>> {
+    submit_as(shared, link::Principal::Lan(h), req).await
+}
+async fn submit_as(
+    shared: Shared,
+    principal: link::Principal,
+    req: Submission,
+) -> Result<Json<Receipt>> {
     let gpu = {
         let node = shared.lock()?;
-        let peer = node.peer(&h)?;
+        let peer = principal.peer(&node)?;
         let q = &req.question;
         if !q.valid()
             || q.device != node.store.device
@@ -365,7 +378,7 @@ async fn submit(
     };
     let permit = Permit::acquire(gpu.as_ref()).await?;
     let mut node = shared.lock()?;
-    let peer = node.peer(&h)?;
+    let peer = principal.peer(&node)?;
     let profile = node.text_profile(&req.question)?.model_id;
     if node.closing || node.quarantined {
         return Err(Error::Busy);
@@ -387,8 +400,7 @@ async fn leased(
     cfg: Config,
     engine: guard::Engine,
     question: Question,
-    rx: watch::Receiver<bool>,
-    interrupt: watch::Sender<bool>,
+    (rx, interrupt): (watch::Receiver<bool>, watch::Sender<bool>),
     preview: watch::Sender<String>,
 ) -> Inference {
     let mut slot = resources.lock().await;
@@ -508,6 +520,11 @@ async fn infer(
 fn routes(state: Shared, enabled: bool, pool_enabled: bool) -> Router {
     let ordinary = Router::new()
         .route("/v1/pair", post(pair))
+        .route("/v1/network/requests", post(link::register))
+        .route(
+            "/v1/network/requests/{id}",
+            get(link::status).delete(link::withdraw),
+        )
         .route("/v1/device", get(status).delete(revoke))
         .route("/v1/studio-models", get(models))
         .route("/v1/plan-models", get(plan_models))
@@ -769,6 +786,8 @@ pub async fn serve_with_vm(
     // Chat, schedules and pool dispatch each have an independent grant.
     let pool_nine = pool_enabled && studio.is_some() && nine_opt_in(&root.join("pool-9b.enabled"))?;
     let state = Shared(Arc::new(Mutex::new(Node {
+        network_window: 0,
+        monitor_links: true,
         pool_nine,
         studio,
         store,
@@ -798,6 +817,7 @@ pub async fn serve_with_vm(
         "{}",
         serde_json::json!({"endpoint":endpoint,"device":device,"pairing":pairing,"protocol":PROTOCOL,"engine_recovered":recovered})
     );
+    let links = tokio::spawn(link::supervise(state.clone()));
     let scheduler = tokio::spawn(schedule::scheduler(state.clone()));
     let stop = state.clone();
     axum::serve(
@@ -824,6 +844,8 @@ pub async fn serve_with_vm(
     } {
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
+    links.abort();
+    let _ = links.await;
     scheduler.abort();
     let _ = scheduler.await;
     ops.abort();

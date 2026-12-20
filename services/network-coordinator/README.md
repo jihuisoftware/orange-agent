@@ -33,3 +33,12 @@ python3.12 -B scripts/check-network-ubuntu.py --host "$TEST_HOST" --socket "$CON
 `orange/network/owned/2` 在单次许可内绑定直接或中继传输方式。两端必须使用同一版网络适配器，控制协议保持 v1。切换数据通道不产生第二份授权关系，也不改变原节点。
 
 SSH 只将 Ubuntu 上的回环端口转向本机临时中继。GPU 节点和授权凭据留在 Ubuntu。此实验验证双机代码和模型执行，不代表跨运营商可达性或公网服务已启用。
+
+## 在已有配对上登记网络身份
+
+`scripts/check-network-enrollment.py --runtime "$MODEL_RUNTIME"` 使用临时资料，验证个人节点原生接入。此路径无需 `target.json` 或复制 LAN 密钥。当前使用本地操作员配置协调器，尚无首次异地账户配对。
+
+1. 提供方使用 `orange-personal-node --control "$STATE" network-open` 开放登记 5 分钟。已配对端按 `contracts/personal-node/network_v1.rs` 通过原 HTTPS 证书和个人凭据向 `POST /v1/network/requests` 提交请求编号、配对编号、设备摘要与调用端公钥。
+2. 机主以 `network-status` 核对申请。协调器用 `propose` 绑定两端公钥。仅从可信本地操作员接收 `Approval`，保存至节点私有目录的 `network-<请求编号>.json`，权限 0600。机主确认后调用 `network-approve <请求编号>`。不会根据调用方传入的地址连接中继。批准一次后登记窗口关闭。
+3. 调用方经原连接 `GET /v1/network/requests/{id}` 获取公开路由，核对后向协调器批准。仅允许单条推理、模型和就绪查询、按原编号查询或取消及清除结果。计划、工作区、文件和设备管理没有网络转发入口。默认仅用指定中继，重启恢复连接时不提交历史任务。
+4. `network-revoke <请求编号>` 或已配对端在原连接 `DELETE /v1/network/requests/{id}` 立即阻断网络请求，保留局域网配对。总撤销同时阻断网络路径。未确认时显示 `revoking`，不把断线当作成功。单设备最多保留八个未终结登记，每个 LAN 配对只允许一条。

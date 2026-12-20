@@ -210,7 +210,7 @@ impl Store {
             || row.completed != command.completed
             || command.expires <= at
             || command.expires > at.saturating_add(TTL)
-            || command.pause != (command.control_revision % 2 == 0)
+            || command.pause != (command.control_revision.is_multiple_of(2))
         {
             return Err(Error::Conflict);
         }
