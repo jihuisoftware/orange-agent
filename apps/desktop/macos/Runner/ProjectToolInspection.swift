@@ -6,9 +6,9 @@ import Foundation
 /// Only files named by the pinned program manifest, launcher, and optional
 /// default model are read. Never return a path, token, or executable handle.
 enum ProjectToolInspection {
-  // Orange-Project 734f7ad, packaged with the personal Mac development image.
-  static let manifest = "a25c07fa0d9420952b522a1be62af20bb0a1d35ca104add67259fbc03353516d"
-  static let launcher = "62827971bb08a269a0ba6c4efc0e68dbf4ec905920280c536c4fb24a6c1e8c99"
+  // Orange-Project 7172c3c, packaged with the personal Mac development image.
+  static let manifest = "4e812f20e39e3695d3eb4c1c878d05a11112e3ef0d3ccc6f3478ef96d66bbe8e"
+  static let launcher = "27e7b059c679733d1cb8230222bbad53ae9d6772065bdd1c231ecd1f9b53b988"
   static let coder = "1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32"
   static let weight = "models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
 
@@ -44,6 +44,18 @@ enum ProjectToolInspection {
     guard fstat(fd, &after) == 0, WorkerInspection.sameFile(original, after) else { throw Failure.changed }
     guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == digest else { throw Failure.mismatch }
     return (original, content)
+  }
+
+  // Re-open the exact pinned entry point at the end of an explicit picker
+  // action. A read-only inspection never reaches this handoff.
+  static func launchURL(_ root: URL, report: [String: String]) -> URL? {
+    guard root.isFileURL, report["state"] == "verified", report["volume"] == "local",
+          report["coder"] == "verified" || report["coder"] == "missing" else { return nil }
+    let command = root.appendingPathComponent("Orange-Project.command")
+    guard (try? file(command.path, digest: launcher, executable: true, limit: 65536)) != nil,
+          (try? file(root.appendingPathComponent("PROGRAMS.sha256").path,
+                     digest: manifest, limit: 4096)) != nil else { return nil }
+    return command
   }
 
   static func inspect(_ root: URL) -> [String: String] {

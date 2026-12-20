@@ -231,6 +231,36 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     if (prev != null) unawaited(close(handle, prev.id));
   }
 
+  Future<void> openProjectTools() async {
+    if (busy != null || session != null) return;
+    final ticket = epoch;
+    setState(() {
+      busy = '正在核对项目工具';
+      note = null;
+    });
+    String? message;
+    try {
+      const platform = MethodChannel('orange_agent/platform');
+      final result = await platform.invokeMapMethod<String, String>(
+        'openProjectTools',
+      );
+      message = switch (result?['state']) {
+        'opened' => '在终端输入 d 并选择同一项目目录，再核对配对码。',
+        'declined' => '没有打开工具。请确认使用本版完整工具包、位于可写目录，且未修改启动器、程序或默认模型。',
+        null => null,
+        _ => '系统没有打开启动器。请在 Finder 核对已下载的项目工具。',
+      };
+    } catch (_) {
+      message = '无法打开项目工具。可以手动打开 Orange-Project.command。';
+    }
+    if (live(ticket)) {
+      setState(() {
+        busy = null;
+        note = message;
+      });
+    }
+  }
+
   Future<void> pastePairing() async {
     if (busy != null || session != null) return;
     final ticket = epoch, prior = code.text;
@@ -364,7 +394,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           note =
               failure is BridgeError && failure.code == 'PROJECT_GOAL_CHANGED'
               ? '任务已变化，请回到项目刷新进度后重新配对。'
-              : '配对或加载目标失败。请检查目录和本地存储，重新选择操作 10 生成新码。';
+              : '配对或加载目标失败。请检查目录和本地存储，在原终端输入 r 生成新码。';
         });
       }
     } finally {
@@ -1725,6 +1755,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           ],
         ),
         if (link == null && busy == null) ...[
+          if (defaultTargetPlatform == TargetPlatform.macOS)
+            OutlinedButton.icon(
+              key: const ValueKey('desk-launch'),
+              onPressed: openProjectTools,
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('选择并打开项目工具'),
+            ),
           const Text('从 Orange-Project 复制配对码，或手动输入。两分钟内有效，仅限本机。'),
           const ExpansionTile(
             tilePadding: EdgeInsets.zero,
@@ -1732,7 +1769,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             children: [
               ListTile(
                 title: Text(
-                  '打开 Orange-Project.command，选择当前目录和操作 10。只测试时输入 t，启用本机编程模型时输入 y。保持工具运行。',
+                  '打开 Orange-Project.command，输入 d 选择当前目录。只测试输入 t，启用编程模型输入 y。断线后可在原终端输入 r 获取新码，先核对原任务。',
                 ),
               ),
             ],

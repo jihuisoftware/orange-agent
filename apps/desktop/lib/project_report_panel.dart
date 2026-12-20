@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, PlatformException;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/services.dart'
+    show Clipboard, PlatformException, MethodChannel;
 
 import 'chat_gateway.dart';
 import 'personal_navigation.dart';

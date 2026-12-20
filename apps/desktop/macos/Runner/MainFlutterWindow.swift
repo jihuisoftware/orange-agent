@@ -379,8 +379,9 @@ class MainFlutterWindow: NSWindow {
         }
         return
       }
-      if call.method == "inspectProjectTools" {
-        guard !self.pickerActive, self.attachedSheet == nil else {
+      if call.method == "inspectProjectTools" || call.method == "openProjectTools" {
+        let launch = call.method == "openProjectTools"
+        guard call.arguments == nil, !self.updateBusy, !self.pickerActive, self.attachedSheet == nil else {
           result(FlutterError(code: "PICKER_BUSY", message: nil, details: nil))
           return
         }
@@ -390,8 +391,10 @@ class MainFlutterWindow: NSWindow {
         panel.canCreateDirectories = false
         panel.allowsMultipleSelection = false
         panel.resolvesAliases = false
-        panel.prompt = "核对工具包"
-        panel.message = "选择应用映像中复制出的 Orange-Project 文件夹。只校验启动器、工具、离线依赖与默认代码模型，不执行程序，不保存目录权限。"
+        panel.prompt = launch ? "核对并打开" : "核对工具包"
+        panel.message = launch
+          ? "选择可信的 Orange-Project 工具文件夹。校验通过后将用系统打开 Orange-Project.command。不会传递项目路径、草稿或配对码。"
+          : "选择应用映像中复制出的 Orange-Project 文件夹。只校验启动器、工具、离线依赖与默认代码模型，不执行程序，不保存目录权限。"
         self.pickerActive = true
         panel.beginSheetModal(for: self) { response in
           guard response == .OK, let url = panel.url else {
@@ -402,10 +405,21 @@ class MainFlutterWindow: NSWindow {
           DispatchQueue.global(qos: .userInitiated).async {
             let scoped = url.startAccessingSecurityScopedResource()
             let report = ProjectToolInspection.inspect(url)
-            if scoped { url.stopAccessingSecurityScopedResource() }
             DispatchQueue.main.async {
-              self.pickerActive = false
-              result(report)
+              defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                self.pickerActive = false
+              }
+              guard launch else { result(report); return }
+              // Only the native picker can nominate a folder. Neither the
+              // chat nor the Dart caller can supply a path or arguments.
+              guard NSApp.isActive, self.isVisible, !self.updateBusy,
+                    let command = ProjectToolInspection.launchURL(url, report: report) else {
+                result(["state": "declined"])
+                return
+              }
+              let opened = NSWorkspace.shared.open(command)
+              result(["state": opened ? "opened" : "unavailable"])
             }
           }
         }

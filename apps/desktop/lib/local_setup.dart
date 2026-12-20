@@ -103,8 +103,8 @@ class _LocalSetupState extends State<LocalSetup> {
     }
     final volume = report['volume'] == 'readOnly' ? '当前在只读卷上，请先复制到可写目录。\n' : '';
     final model = switch (report['coder']) {
-      'verified' => '默认代码模型已校验，可用操作 10 配对。',
-      'missing' => '未发现默认代码模型。操作 10 选 y 后可手动选择原始 GGUF，选 t 可只运行测试。',
+      'verified' => '默认代码模型已校验，输入 d 可直接配对。',
+      'missing' => '未发现默认代码模型。输入 d 后选 y 可手动选择原始 GGUF，选 t 可只运行测试。',
       _ => '默认代码模型无法通过校验。请先检查上述路径的文件，或选 t 只运行测试。',
     };
     return '$volume启动器、工具和离线依赖校验通过。$model';
