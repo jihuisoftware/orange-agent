@@ -1,8 +1,10 @@
-//! Logical partitions on a single writer. Only JP has a connected worker.
+//! Four logical processing regions on one writer and four mTLS sessions.
+//! The benchmark measures Axum handler calls, not WAN or inference throughput.
 use super::*;
+use futures_util::{StreamExt, stream};
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn outage() {
-    let (c, gateway, connection, _node, _journal, token, _) = trial_fixture().await;
+    let (c, gateway, mut connection, mut node, _journal, token, _) = trial_fixture().await;
     let pool = c.f.d.store.pool();
     operator(&["start"]);
     let id = invite(&c, 1000);
@@ -23,8 +25,248 @@ async fn outage() {
         assert_eq!(row["epoch"], epoch + 1);
         assert_eq!(row["accepting"], action == "resume");
     };
+    let mut extra = Vec::new();
+    for (region, cert) in [
+        ("us", "client-ab"),
+        ("hk", "client-ac"),
+        ("cn", "client-ad"),
+    ] {
+        let d = device(cert).await;
+        sqlx::query("UPDATE nodes SET region_id=$1 WHERE node_id=$2")
+            .bind(region)
+            .bind(&d.node)
+            .execute(pool)
+            .await
+            .expect("region");
+        sqlx::query("INSERT INTO wallets(owner_id) VALUES($1) ON CONFLICT DO NOTHING")
+            .bind(&d.owner)
+            .execute(pool)
+            .await
+            .expect("provider wallet");
+        let (other, node, journal) = idle_for_device(&d, &gateway).await;
+        let version = format!("zz-{region}");
+        sqlx::query("INSERT INTO text_prices(price_version,node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,fee_bps)
+            SELECT $1,$2,execution_profile_id,meter_profile_digest,500,1000,output_limit,fee_bps
+            FROM text_prices WHERE price_version=$3")
+            .bind(&version).bind(&d.node).bind(&c.price).execute(pool).await.expect("regional rate");
+        operator(&[
+            "list-node",
+            "--provider",
+            &d.owner,
+            "--node",
+            &d.node,
+            "--hours",
+            "1",
+            "--max-jobs",
+            "2",
+            "--max-credits",
+            "1000",
+            "--price-version",
+            &version,
+        ]);
+        if region == "us" {
+            // Earlier unlisted rates must never hide the approved one behind
+            // the old 100-price global cutoff.
+            sqlx::query("INSERT INTO text_prices(price_version,node_id,execution_profile_id,meter_profile_digest,input_price,output_price,output_limit,fee_bps)
+                SELECT '000-catalog-'||seq,$1,execution_profile_id,meter_profile_digest,20,50,output_limit,fee_bps
+                FROM text_prices CROSS JOIN generate_series(1,110) seq WHERE price_version=$2")
+              .bind(&d.node).bind(&version).execute(pool).await.expect("unlisted rates");
+        }
+        extra.push((d, other, node, journal));
+    }
+    let spec = json!({"scope":{"friends":true,"public":true},"region":"hk",
+          "model_version":c.f.request.model_version,"input_units":11,"output_limit":32,
+          "maximum":"990","preference":"balanced"});
+    let all = ["us", "jp", "cn"];
+    let request = json!({"search":spec,"additional_regions":all,"model_sha256":c.f.model_sha});
+    let run = async |q: &Value| call(&c, &token, "offers/match", Some("read"), q).await;
+    let (status, models) = call(&c, &token, "models", None, &Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(models["data"][0]["offers"], json!([]));
+    let page = regional(&c, &token, &spec, &all).await;
+    assert_eq!(page["regions"], json!(["hk", "us", "jp", "cn"]));
+    assert_eq!(
+        page["directory"]["candidates"]
+            .as_array()
+            .expect("all regions")
+            .iter()
+            .map(|v| v["region"].as_str().unwrap_or(""))
+            .collect::<Vec<_>>(),
+        ["jp", "hk", "us", "cn"]
+    );
+    for (device, ..) in &extra {
+        assert!(!page.to_string().contains(&device.owner));
+        assert!(!page.to_string().contains(&device.node));
+    }
+    assert!(!page.to_string().contains("zz-"));
+    let mut cost = request.clone();
+    cost["search"]["preference"] = json!("cost");
+    let (code, sorted) = run(&cost).await;
+    assert_eq!(code, 200);
+    assert_eq!(sorted["directory"]["candidates"][0]["region"], "hk");
+    let mut public = cost.clone();
+    public["search"]["scope"]["friends"] = json!(false);
+    let (code, page) = run(&public).await;
+    assert_eq!(code, 200);
+    assert_eq!(page["model"]["offers"].as_array().expect("scoped").len(), 3);
+    assert!(
+        page["directory"]["candidates"]
+            .as_array()
+            .expect("offers")
+            .iter()
+            .all(|r| r["source"] == "public_listing")
+    );
+    let mut invalid = request.clone();
+    invalid["prompt"] = json!("must not accept private content");
+    assert_eq!(run(&invalid).await.0, 422);
+    for regions in [
+        json!(["us", "hk"]),
+        json!(["jp", "jp"]),
+        json!(["de"]),
+        json!(["us", "jp", "us", "cn"]),
+    ] {
+        let mut q = request.clone();
+        q["additional_regions"] = regions;
+        assert_eq!(run(&q).await.0, 422);
+    }
+    let mut mismatched = request.clone();
+    mismatched["model_sha256"] = json!("f".repeat(64));
+    assert_eq!(run(&mismatched).await.0, 409);
+    let mut guard = pool.begin().await.expect("regional update");
+    sqlx::query("SELECT epoch FROM personal_regions WHERE region_id='hk' FOR UPDATE")
+        .fetch_one(&mut *guard)
+        .await
+        .expect("lock");
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), run(&request))
+            .await
+            .expect("fail closed on locked region")
+            .0,
+        409
+    );
+    assert_eq!(search("jp").await.0, 200);
+    guard.rollback().await.expect("restore");
+    // Each principal sees a different permission set, even with identical
+    // model and region filters. Only authorized results enter the top ten.
+    let (_, _, _, other) = super::last_slot::other(&c).await;
+    let started = std::time::Instant::now();
+    let mut times = Vec::new();
+    let seconds = std::env::var("ORANGE_PERSONAL_MATCH_SECONDS")
+        .ok()
+        .map(|s| s.parse::<u64>().expect("seconds"))
+        .unwrap_or(0);
+    assert!(seconds <= 120);
+    let mut waves = 0_u64;
+    let mut refusals = 0;
+    let mut unaffected = 0;
+    while waves < 8 || started.elapsed() < Duration::from_secs(seconds) {
+        waves += 1;
+        connection
+            .heartbeat_node_control("priced-test", &mut node)
+            .await
+            .expect("friend heartbeat");
+        for (_, conn, peer, _) in &mut extra {
+            conn.heartbeat_node_control("priced-test", peer)
+                .await
+                .expect("public heartbeat");
+        }
+        if seconds > 0 && waves.is_multiple_of(8) {
+            // Hold one region update across two concurrent request streams:
+            // global matching must fail closed, JP-only stays serviceable.
+            let mut lock = pool.begin().await.expect("fault tx");
+            sqlx::query("SELECT epoch FROM personal_regions WHERE region_id='hk' FOR UPDATE")
+                .fetch_one(&mut *lock)
+                .await
+                .expect("changing region");
+            let outage = async |i: u32| {
+                if i.is_multiple_of(2) {
+                    let (status, body) = run(&request).await;
+                    assert_eq!(status, 409);
+                    assert!(body.get("directory").is_none() && body.get("model").is_none());
+                } else {
+                    let (status, page) = search("jp").await;
+                    assert_eq!(status, 200);
+                    assert_eq!(
+                        page["candidates"].as_array().expect("JP unaffected").len(),
+                        1
+                    );
+                }
+            };
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                stream::iter(0..16)
+                    .map(outage)
+                    .buffer_unordered(16)
+                    .collect::<Vec<_>>(),
+            )
+            .await
+            .expect("bounded outage");
+            refusals += 8;
+            unaffected += 8;
+            lock.rollback().await.expect("clear fault");
+        }
+        let read = async |n: u32| {
+            let start = std::time::Instant::now();
+            let friend = n.is_multiple_of(2);
+            let (status, page) = call(
+                &c,
+                if friend { &token } else { &other },
+                "offers/match",
+                Some("load"),
+                &request,
+            )
+            .await;
+            let elapsed = start.elapsed().as_micros();
+            assert_eq!(status, 200, "{page}");
+            let offers = page["directory"]["candidates"]
+                .as_array()
+                .expect("inventory");
+            assert_eq!(offers.len(), if friend { 4 } else { 3 });
+            assert_eq!(
+                offers
+                    .iter()
+                    .filter(|o| o["source"] == "friend_grant")
+                    .count(),
+                usize::from(friend)
+            );
+            assert_eq!(offers[0]["region"], if friend { "jp" } else { "hk" });
+            assert_eq!(
+                offers.len(),
+                page["model"]["offers"]
+                    .as_array()
+                    .expect("bounded prices")
+                    .len()
+            );
+            elapsed
+        };
+        let values: Vec<_> = stream::iter(0..32)
+            .map(read)
+            .buffer_unordered(16)
+            .collect()
+            .await;
+        times.extend(values);
+    }
+    let elapsed = started.elapsed().as_micros();
+    times.sort_unstable();
+    assert_eq!(times.len(), waves as usize * 32);
+    assert!(times.len() >= 256);
+    let percentile = |n: usize| times[(n * times.len()).div_ceil(100) - 1];
+    let side_effects:(i64,i64,i64)=sqlx::query_as("SELECT (SELECT count(*) FROM personal_trial_holds),
+        (SELECT count(*) FROM personal_text_reviews),(SELECT count(*) FROM personal_selected_slots)")
+        .fetch_one(pool).await.expect("advisory only");
+    assert_eq!(side_effects, (0, 0, 0));
+    println!(
+        "PERSONAL_REGION_LOAD samples={} buyers=2 inflight=16 elapsed_us={elapsed} p50_us={} p95_us={} p99_us={} expected_409={refusals} unaffected_jp={unaffected} errors=0 effects=0",
+        times.len(),
+        percentile(50),
+        percentile(95),
+        percentile(99)
+    );
     let (key, old) = selected(&c, &token, false).await;
     switch("hk", "pause", 1);
+    let (code, denied) = run(&request).await;
+    assert_eq!(code, 409);
+    assert!(denied.get("directory").is_none());
     assert_eq!(search("hk").await.0, 409);
     let approval = approve_selection(&c, &token, &key, &old).await;
     let (stale, request) = selected(&c, &token, false).await;
@@ -89,9 +331,12 @@ async fn outage() {
     .await
     .expect("no duplicate transaction");
     assert_eq!(snapshot, (0, 0, 1, 0, 0));
+    for (_, conn, ..) in extra {
+        conn.close();
+    }
     connection.close();
     gateway.stop().await;
     println!(
-        "PERSONAL_REGIONS logical=4 writers=1 worker=jp isolated=hk stale_search=denied old_quote=denied stale_dispatch=false replay=original held=0"
+        "PERSONAL_REGIONS logical=4 writers=1 mtls_workers=4 unlisted_prices=110 scoped_rates=true isolated=hk stale_search=denied old_quote=denied stale_dispatch=false replay=original held=0"
     );
 }

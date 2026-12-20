@@ -28,6 +28,7 @@ def main():
     cli.add_argument("--gpu-socket",type=Path)
     cli.add_argument("--gpu-binary",type=Path)
     cli.add_argument("--gpu-sha256")
+    cli.add_argument("--region-seconds",type=int,default=0,help="Continue the regional load case with repeated HK admission faults for up to 120 seconds")
     mode.add_argument("--regions",action="store_true",help="Regional outage, restore and single-writer generation checks")
     mode.add_argument("--pricing",action="store_true",help="Two approved rates with three local CPU deliveries")
     mode.add_argument("--competition",action="store_true",help="Two buyers racing for the same final device slot")
@@ -42,6 +43,8 @@ def main():
     cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order private TLS bridge check")
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     args=cli.parse_args()
+    if not 0<=args.region_seconds<=120 or (args.region_seconds and not args.regions):
+        cli.error("--region-seconds requires --regions and a duration between 0 and 120 seconds")
     if args.gpu_recovery and not args.gpu:
         cli.error("--gpu-recovery requires --gpu")
     if bool(args.order_desktop)!=bool(args.order_bridge) or (args.order_desktop and not args.first_order):
@@ -68,6 +71,8 @@ def main():
     weight = runtime / (model["sha256"] + ".gguf")
     with weight_slot(weight, model), database(private / "database-url", "orange_trial_" if pilot else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
         env["ORANGE_TEST_DATABASE_URL"] = url
+        if args.regions:
+            env["ORANGE_PERSONAL_MATCH_SECONDS"]=str(args.region_seconds)
         if args.gpu:
             if not all((args.gpu_host,args.gpu_socket,args.gpu_binary,args.gpu_sha256)):
                 cli.error("GPU test requires an existing control socket and a pinned orange-worker binary")

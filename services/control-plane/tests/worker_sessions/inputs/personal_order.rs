@@ -2,14 +2,14 @@
 mod dialogue;
 #[path = "first_order.rs"]
 mod first_order;
+#[path = "gpu.rs"]
+mod gpu;
 #[path = "last_slot.rs"]
 mod last_slot;
 #[path = "rate_bands.rs"]
 mod rate_bands;
 #[path = "regions.rs"]
 mod regions;
-#[path = "gpu.rs"]
-mod gpu;
 use super::*;
 use orange_protocol::personal_order::{Approval, Consent, Prepare, Review, UploadConsent};
 use orange_protocol::pricing::TextPlacement;
@@ -371,7 +371,12 @@ async fn invited_only_reservations_and_recovery() {
     let view = call(&c, &token, "sharing", None, &Value::Null).await;
     assert_eq!(view.1["mode"], "invited");
     assert_eq!(view.1["routes"][0]["jobs_left"], 1);
-    assert_eq!(view.1["routes"][0]["node_id"], c.f.d.node);
+    assert_eq!(
+        view.1["routes"][0]["node_id"],
+        orange_protocol::request_digest("personal-legacy-device-v1", &(&c.f.owner, &c.f.d.node))
+            .expect("audience alias")
+    );
+    assert!(!view.1.to_string().contains(&c.f.d.node));
     assert!(!view.1.to_string().contains(&c.f.d.owner));
     let approval = reviewed(&c, &token, &r).await;
     let key = Some(r.invocation_id.as_str());
@@ -525,6 +530,8 @@ async fn invited_only_reservations_and_recovery() {
     assert_eq!(bill.0, 200, "{}", bill.1);
     assert_eq!(bill.1["verified"], true, "{}", bill.1);
     assert_eq!(bill.1["evidence"]["charge"], charge.to_string());
+    assert_eq!(bill.1["evidence"]["node_id"], confirmed.terms.node_id);
+    assert!(!bill.1.to_string().contains(&c.f.d.node));
     assert_eq!(bill.1["review"], Value::Null);
     let key = Some(real.invocation_id.as_str());
     assert_eq!(operator(&["withdraw", &third])["invite_id"], third);
@@ -841,12 +848,33 @@ async fn run_delivery(
     }
     exit.resources
 }
+async fn regional(c: &Case, token: &str, spec: &Value, extra: &[&str]) -> Value {
+    let body = json!({"search":spec,"additional_regions":extra,"model_sha256":c.f.model_sha});
+    let (code, matched) = call(c, token, "offers/match", Some("regional"), &body).await;
+    assert_eq!(code, 200, "{matched}");
+    for hidden in [&c.f.d.node, &c.f.d.owner, &c.price] {
+        assert!(
+            !matched.to_string().contains(hidden),
+            "directory disclosed internal identity"
+        );
+    }
+    let page: orange_protocol::personal_sharing::Directory =
+        serde_json::from_value(matched["directory"].clone()).expect("matches");
+    let model: orange_protocol::pricing::ReviewedTextModel =
+        serde_json::from_value(matched["model"].clone()).expect("model");
+    assert_eq!(page.candidates.len(), model.offers.len());
+    for (candidate, rate) in page.candidates.iter().zip(model.offers) {
+        assert!(candidate.matches_rate(&rate));
+        assert_eq!(candidate.selection().alias(), rate.node_id);
+    }
+    matched
+}
 async fn selected(c: &Case, token: &str, public: bool) -> (String, Value) {
     let r = preparation(c);
     let spec = json!({"scope":{"friends":true,"public":true},"model_version":c.f.request.model_version,
         "region":"jp","maximum":"990","input_units":11,"output_limit":32,"preference":"balanced"});
-    let (code, d) = call(c, token, "offers/search", Some("search"), &spec).await;
-    assert_eq!(code, 200, "{d}");
+    let matched = regional(c, token, &spec, &[]).await;
+    let d = &matched["directory"];
     let source = if public {
         "public_listing"
     } else {
@@ -860,17 +888,10 @@ async fn selected(c: &Case, token: &str, public: bool) -> (String, Value) {
         .expect("expected scope available");
     let view: orange_protocol::personal_sharing::Candidate =
         serde_json::from_value(candidate.clone()).expect("selected candidate");
-    let (status, models) = call(c, token, "models", None, &Value::Null).await;
-    assert_eq!(status, 200, "{models}");
-    let catalog: orange_protocol::pricing::MarketModelList =
-        serde_json::from_value(models).expect("model catalog");
+    let model: orange_protocol::pricing::ReviewedTextModel =
+        serde_json::from_value(matched["model"].clone()).expect("matched model");
     assert_eq!(
-        catalog
-            .data
-            .iter()
-            .flat_map(|x| &x.offers)
-            .filter(|r| view.matches_rate(r))
-            .count(),
+        model.offers.iter().filter(|r| view.matches_rate(r)).count(),
         1
     );
     let selection = json!({"offer_id":candidate["offer_id"],"provider_alias":candidate["provider_alias"],"source":source,"valid_until":candidate["valid_until"]});

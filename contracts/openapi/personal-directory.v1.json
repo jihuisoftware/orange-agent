@@ -133,6 +133,54 @@
           }
         }
       }
+    },
+    "/network/v1/offers/match": {
+      "post": {
+        "operationId": "matchPersonalRegions",
+        "security": [
+          {
+            "personalOrder": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegionalSearch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Short-lived, advisory offers for this principal only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegionalMatch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "default": {
+            "description": "Unavailable or rejected"
+          },
+          "409": {
+            "description": "Region unavailable, changing, or model pin changed. Do not use partial results."
+          }
+        },
+        "description": "Single-writer regional snapshot. Fails closed if a requested region is unavailable. No prompt, account or job content in discovery. The rate reference is bound to this offer and verified against the actual version at review."
+      }
     }
   },
   "components": {
@@ -490,6 +538,183 @@
           "mode",
           "sandbox_funds",
           "routes"
+        ]
+      },
+      "RegionalSearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "search": {
+            "$ref": "#/components/schemas/Search"
+          },
+          "additional_regions": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "cn",
+                "hk",
+                "jp",
+                "us"
+              ]
+            },
+            "description": "Ordered additions. Must not repeat the primary region."
+          },
+          "model_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "search",
+          "additional_regions",
+          "model_sha256"
+        ]
+      },
+      "MatchedPrice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "price_version",
+          "model_version",
+          "node_id",
+          "meter_profile_digest",
+          "input_price",
+          "output_price",
+          "output_limit",
+          "fee_bps"
+        ],
+        "properties": {
+          "price_version": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Digest tagged personal-match-rate-v1 over [offer_id,original_price_version]."
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^offer\\.[0-9a-f]{64}$"
+          },
+          "meter_profile_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "input_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "output_price": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Canonical decimal microcredits, maximum9223372036854775807 enforced by the checked money type."
+          },
+          "output_limit": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          },
+          "fee_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          }
+        }
+      },
+      "MatchedModel": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "modality",
+          "model_version",
+          "model_sha256",
+          "repository",
+          "revision",
+          "license",
+          "context_tokens",
+          "max_request_bytes",
+          "offers"
+        ],
+        "properties": {
+          "modality": {
+            "const": "text"
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "model_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "context_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "max_request_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "offers": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/MatchedPrice"
+            },
+            "description": "One rate per candidate, in the same order."
+          }
+        }
+      },
+      "RegionalMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "regions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "cn",
+                "hk",
+                "jp",
+                "us"
+              ]
+            }
+          },
+          "directory": {
+            "$ref": "#/components/schemas/Directory"
+          },
+          "model": {
+            "$ref": "#/components/schemas/MatchedModel"
+          }
+        },
+        "required": [
+          "regions",
+          "directory",
+          "model"
         ]
       }
     }

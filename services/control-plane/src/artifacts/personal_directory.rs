@@ -6,6 +6,25 @@ use orange_protocol::personal_sharing::{
     Candidate, Directory, Placement, Policy, Preference, Search, Selection, Source,
 };
 
+use orange_protocol::pricing::TextPriceView;
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RegionalSearch {
+    search: Search,
+    additional_regions: Vec<String>,
+    model_sha256: String,
+}
+#[derive(serde::Serialize)]
+pub(crate) struct RegionalMatch {
+    regions: Vec<String>,
+    directory: Directory,
+    model: ReviewedTextModel,
+}
+struct Snapshot {
+    page: Directory,
+    selected: Option<(Placement, i64)>,
+    rates: Vec<TextPriceView>,
+}
 impl ArtifactStore {
     pub(crate) async fn personal_directory(
         &self,
@@ -13,7 +32,47 @@ impl ArtifactStore {
         owner: &str,
         spec: &Search,
     ) -> Result<Directory, ArtifactError> {
-        Ok(self.directory_snapshot(actor, owner, spec, None).await?.0)
+        Ok(self
+            .directory_snapshot(actor, owner, spec, std::slice::from_ref(&spec.region), None)
+            .await?
+            .page)
+    }
+
+    pub(crate) async fn regional_match(
+        &self,
+        actor: &ArtifactActor,
+        owner: &str,
+        query: RegionalSearch,
+    ) -> Result<RegionalMatch, ArtifactError> {
+        let spec = query.search;
+        if !spec.valid()
+            || query.additional_regions.len() > 3
+            || !orange_protocol::valid_digest(&query.model_sha256)
+        {
+            return Err(ArtifactError::Invalid);
+        }
+        let mut regions = vec![spec.region.clone()];
+        for key in query.additional_regions {
+            if !matches!(key.as_str(), "us" | "jp" | "hk" | "cn") || regions.contains(&key) {
+                return Err(ArtifactError::Invalid);
+            }
+            regions.push(key);
+        }
+        let mut model = self
+            .reviewed_text_model()?
+            .ok_or(ArtifactError::PricingUnavailable)?;
+        if model.model_version != spec.model_version || model.model_sha256 != query.model_sha256 {
+            return Err(ArtifactError::NotReady);
+        }
+        let snapshot = self
+            .directory_snapshot(actor, owner, &spec, &regions, None)
+            .await?;
+        model.offers = snapshot.rates;
+        Ok(RegionalMatch {
+            regions,
+            directory: snapshot.page,
+            model,
+        })
     }
 
     pub(crate) async fn resolve_selection(
@@ -26,10 +85,16 @@ impl ArtifactStore {
         if !selection.valid() || !spec.scope.allows(selection.source) {
             return Err(ArtifactError::Invalid);
         }
-        self.directory_snapshot(actor, owner, spec, Some(selection))
-            .await?
-            .1
-            .ok_or(ArtifactError::NotReady)
+        self.directory_snapshot(
+            actor,
+            owner,
+            spec,
+            std::slice::from_ref(&spec.region),
+            Some(selection),
+        )
+        .await?
+        .selected
+        .ok_or(ArtifactError::NotReady)
     }
 
     async fn directory_snapshot(
@@ -37,8 +102,9 @@ impl ArtifactStore {
         actor: &ArtifactActor,
         owner: &str,
         spec: &Search,
+        regions: &[String],
         chosen: Option<&Selection>,
-    ) -> Result<(Directory, Option<(Placement, i64)>), ArtifactError> {
+    ) -> Result<Snapshot, ArtifactError> {
         if !spec.valid() {
             return Err(ArtifactError::Invalid);
         }
@@ -51,6 +117,7 @@ impl ArtifactStore {
             sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
                 .fetch_one(&mut *tx)
                 .await?;
+        let mut rates = Vec::new();
         let mut page = Directory {
             candidates: vec![],
             observed_unix: at,
@@ -60,17 +127,30 @@ impl ArtifactStore {
             || chosen.is_some_and(|s| s.valid_until <= at || s.valid_until > at + 30)
         {
             authority::finish(tx, actor).await?;
-            return Ok((page, None));
+            return Ok(Snapshot {
+                page,
+                rates,
+                selected: None,
+            });
         }
         // An unavailable region is an incomplete search, never an empty
         // inventory that would let automatic matching silently move elsewhere.
-        let epoch: i64 = sqlx::query_scalar(
-            "SELECT epoch FROM personal_regions WHERE region_id=$1 AND accepting FOR SHARE",
-        )
-        .bind(&spec.region)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ArtifactError::NotReady)?;
+        // Lock in canonical order on the writer. All regions are mandatory,
+        // and a pending change fails this advisory read immediately. Bound
+        // matcher work so a slow read cannot hold off a regional pause.
+        sqlx::query("SET LOCAL statement_timeout='3s'")
+            .execute(&mut *tx)
+            .await?;
+        let epochs:Vec<(String,i64)>=sqlx::query_as(
+           "SELECT region_id,epoch FROM personal_regions WHERE region_id=ANY($1::text[]) AND accepting
+            ORDER BY region_id FOR SHARE NOWAIT")
+           .bind(regions).fetch_all(&mut *tx).await.map_err(|e|{
+                if e.as_database_error().and_then(|err|err.code()).as_deref()==Some("55P03"){ArtifactError::NotReady}
+                else{e.into()}
+           })?;
+        if epochs.len() != regions.len() {
+            return Err(ArtifactError::NotReady);
+        }
         let meter = self
             .inner
             .meter
@@ -82,14 +162,18 @@ impl ArtifactStore {
             || spec.input_units + spec.output_limit > d.context_tokens
         {
             authority::finish(tx, actor).await?;
-            return Ok((page, None));
+            return Ok(Snapshot {
+                page,
+                rates,
+                selected: None,
+            });
         }
         let rows=sqlx::query(concat!(
             "WITH eligible AS (",eligible_price_sql!(
             "SELECT p.price_version,p.node_id,p.fee_bps,p.input_price,p.output_price,p.output_limit,
                     n.owner_id AS provider,n.region_id,n.version,r.execution_profile_id,
                     div($7::bigint*p.input_price::numeric+999,1000)+div($8::bigint*p.output_price::numeric+999,1000) AS estimate ",
-            " AND n.region_id=$6 AND u.personal_owner_id=n.owner_id AND n.owner_id<>$10
+            " AND n.region_id=ANY($6::text[]) AND u.personal_owner_id=n.owner_id AND n.owner_id<>$10
               AND p.output_limit>=$8
               AND c.node_id=n.node_id AND worker_control_path_allowed(s.node_id,s.session_id,c.certificate_sha256)
               AND public.orange_inference_candidate($10,n.node_id)
@@ -151,22 +235,33 @@ impl ArtifactStore {
             SELECT * FROM candidates
             ORDER BY CASE WHEN $13='speed' THEN ms END ASC NULLS LAST,
                      CASE WHEN $13='balanced' THEN friend END DESC,
-                     estimate,ms ASC NULLS LAST,friend DESC,source_id,price_version
+                     estimate,ms ASC NULLS LAST,friend DESC,array_position($6::text[],region_id),source_id,price_version
             LIMIT 11"
         )).bind(&d.profile_digest).bind(serde_json::to_value(d).map_err(|_|ArtifactError::Integrity)?)
-            .bind(&d.execution_digest).bind(&d.model_sha256).bind(&d.model_version).bind(&spec.region)
+            .bind(&d.execution_digest).bind(&d.model_sha256).bind(&d.model_version).bind(regions)
             .bind(i64::from(spec.input_units)).bind(i64::from(spec.output_limit)).bind(spec.maximum.0.units())
             .bind(owner).bind(spec.scope.friends).bind(spec.scope.public)
             .bind(match spec.preference {Preference::Speed=>"speed", Preference::Cost=>"cost",Preference::Balanced=>"balanced"})
             .fetch_all(&mut *tx).await?;
         for row in rows {
+            let region: String = row.try_get("region_id")?;
+            let epoch = epochs
+                .iter()
+                .find(|(key, _)| key == &region)
+                .map(|(_, e)| *e)
+                .ok_or(ArtifactError::Integrity)?;
+            // Bind each result to its selected region, never an implicitly
+            // interchangeable set of possible processing destinations.
+            let mut local = spec.clone();
+            local.region.clone_from(&region);
+            let spec = &local;
             let friend: bool = row.try_get("friend")?;
             let policy = Policy {
                 provider: row.try_get("provider")?,
                 node: row.try_get("node_id")?,
                 model_version: d.model_version.clone(),
                 model_sha256: d.model_sha256.clone(),
-                region: row.try_get("region_id")?,
+                region,
                 policy_epoch: row.try_get("policy_epoch")?,
                 enabled: true,
                 stopped: false,
@@ -216,23 +311,48 @@ impl ArtifactStore {
                             .map_err(|_| ArtifactError::Integrity)?
                 {
                     authority::finish(tx, actor).await?;
-                    return Ok((page, Some((placement, epoch))));
+                    return Ok(Snapshot {
+                        page,
+                        rates,
+                        selected: Some((placement, epoch)),
+                    });
                 }
                 continue;
             }
             let ms = row
                 .try_get::<Option<i64>, _>("ms")?
                 .and_then(|v| u32::try_from(v).ok());
-            let item: Candidate = placement
-                .project(offer, cost, ms, deadline)
-                .map_err(|_| ArtifactError::Integrity)?;
             if page.candidates.len() == 10 {
                 page.more = true;
                 break;
             }
+            // The client sees only a per-offer alias and a commitment to
+            // the rate version. It verifies the original version at review.
+            let mut masked = placement;
+            masked.node = format!("offer.{offer}");
+            masked.price_version =
+                request_digest("personal-match-rate-v1", &(&offer, &masked.price_version))
+                    .map_err(|_| ArtifactError::Integrity)?;
+            let item: Candidate = masked
+                .project(offer, cost, ms, deadline)
+                .map_err(|_| ArtifactError::Integrity)?;
+            rates.push(TextPriceView {
+                price_version: masked.price_version,
+                model_version: masked.model_version,
+                node_id: masked.node,
+                meter_profile_digest: masked.meter_digest,
+                input_price: masked.input_price,
+                output_price: masked.output_price,
+                output_limit: masked.output_limit.to_string(),
+                fee_bps: masked.fee_bps,
+            });
             page.candidates.push(item);
         }
         authority::finish(tx, actor).await?;
-        Ok((page, None))
+        Ok(Snapshot {
+            page,
+            rates,
+            selected: None,
+        })
     }
 }

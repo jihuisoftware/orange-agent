@@ -46,6 +46,7 @@ macro_rules! eligible_price_sql {
 
 #[path = "personal_directory.rs"]
 mod personal_directory;
+pub(crate) use personal_directory::RegionalSearch;
 
 async fn price_in(
     tx: &mut Tx<'_>,
@@ -416,12 +417,39 @@ impl ArtifactStore {
             capacity: TextCapacityView { candidates },
         })
     }
-    /// Expose a license only when the running meter and the pinned licensed bytes agree.
-    /// Availability is taken from the same eligibility and authorization checks as quote discovery.
+    // In a pilot the model picker only needs the verified model description.
+    // Returning all node prices here could expose a private offer, and would
+    // make a global catalogue limit suppress valid prices in other regions.
     pub(super) async fn market_models(
         &self,
         actor: &ArtifactActor,
     ) -> Result<MarketModelList, ArtifactError> {
+        if actor.order.is_some() {
+            let mut tx = self.inner.pool.begin().await?;
+            authority::authenticated_personal(&mut tx, actor).await?;
+            let pilot: bool = sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_trial)")
+                .fetch_one(&mut *tx)
+                .await?;
+            authority::finish(tx, actor).await?;
+            if pilot {
+                return Ok(MarketModelList {
+                    data: self.reviewed_text_model()?.into_iter().collect(),
+                });
+            }
+        }
+        let offers = self.prices(actor).await?;
+        let mut data = vec![];
+        if !offers.is_empty()
+            && let Some(mut model) = self.reviewed_text_model()?
+        {
+            model.offers = offers;
+            data.push(model);
+        }
+        Ok(MarketModelList { data })
+    }
+
+    /// Expose a license only when the running meter and the pinned licensed bytes agree.
+    fn reviewed_text_model(&self) -> Result<Option<ReviewedTextModel>, ArtifactError> {
         #[derive(serde::Deserialize)]
         struct Pin {
             model: Weight,
@@ -433,7 +461,6 @@ impl ArtifactStore {
             license: String,
             sha256: String,
         }
-        let offers = self.prices(actor).await?;
         let meter = self
             .inner
             .meter
@@ -446,9 +473,8 @@ impl ArtifactStore {
         let pin: Pin =
             serde_json::from_str(include_str!("../../../../config/local-model.lock.json"))
                 .map_err(|_| ArtifactError::Integrity)?;
-        let mut data = Vec::new();
-        if !offers.is_empty() && descriptor.model_sha256 == pin.model.sha256 {
-            data.push(ReviewedTextModel {
+        Ok(
+            (descriptor.model_sha256 == pin.model.sha256).then_some(ReviewedTextModel {
                 modality: CatalogueModality::Text,
                 model_version: descriptor.model_version.clone(),
                 model_sha256: pin.model.sha256,
@@ -457,10 +483,9 @@ impl ArtifactStore {
                 license: pin.model.license,
                 context_tokens: descriptor.context_tokens,
                 max_request_bytes: MAX_QUOTE_REQUEST_BYTES as u32,
-                offers,
-            });
-        }
-        Ok(MarketModelList { data })
+                offers: Vec::new(),
+            }),
+        )
     }
     pub async fn create_text_quote(
         &self,

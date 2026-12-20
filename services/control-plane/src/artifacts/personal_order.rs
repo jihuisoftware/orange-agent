@@ -19,6 +19,10 @@ pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/network/v1/offers/status", get(offer_status))
         .route("/network/v1/offers/search", post(offers))
+        .route(
+            "/network/v1/offers/match",
+            post(regional_match).layer(DefaultBodyLimit::max(4096)),
+        )
         .route("/network/v1/offers/review", post(prepare_selected))
         .route("/api/v1/automation/text-order/budgets", get(budgets))
         .route("/api/v1/automation/text-order/sharing", get(sharing))
@@ -89,16 +93,63 @@ async fn offers(
     Ok(private(Json(candidates).into_response()))
 }
 
+async fn regional_match(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    body: Result<Json<crate::artifacts::pricing::RegionalSearch>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let Json(request) = body.map_err(|_| ArtifactError::Invalid)?;
+    let result = api.store.regional_match(&actor, &owner, request).await?;
+    Ok(private(Json(result).into_response()))
+}
+
 async fn capacity(
     State(api): State<Api>,
     headers: HeaderMap,
     query: Result<Query<TextCapacityQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Response, Error> {
-    let (actor, _) = text_order_actor(&api.identity, &headers).await?;
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
     let Query(q) = query.map_err(|_| ArtifactError::Invalid)?;
-    Ok(private(
-        Json(api.store.text_capacity(&actor, None, &q).await?.capacity).into_response(),
-    ))
+    let mut result = api.store.text_capacity(&actor, None, &q).await?.capacity;
+    let codes: Vec<_> = result
+        .candidates
+        .iter()
+        .map(|v| v.price.price_version.clone())
+        .collect();
+    if !codes.is_empty()
+        && let Some(allowed) = legacy_prices(&api.identity.pool, &owner, &codes).await?
+    {
+        result
+            .candidates
+            .retain(|item| allowed.contains(&item.price.price_version));
+        for item in &mut result.candidates {
+            item.price.node_id = legacy_alias(&owner, &item.price.node_id)?;
+        }
+    }
+    Ok(private(Json(result).into_response()))
+}
+// Unscoped discovery is available only to the original unpinned trial.
+// A buyer cannot use this path to enumerate other rates on a scoped node
+// or upload a message without first resolving the chosen permission.
+async fn legacy_prices(
+    pool: &PgPool,
+    owner: &str,
+    codes: &[String],
+) -> Result<Option<Vec<String>>, ArtifactError> {
+    Ok(sqlx::query_scalar("SELECT CASE WHEN NOT EXISTS(SELECT FROM personal_trial)
+      THEN NULL::text[] ELSE ARRAY(SELECT p.price_version FROM text_prices p JOIN nodes n USING(node_id)
+        JOIN personal_regions g USING(region_id)
+        WHERE p.price_version=ANY($1::text[]) AND p.enabled AND g.accepting AND n.environment='dev'
+          AND personal_trial_candidate($2,p.node_id)
+          AND NOT EXISTS(SELECT FROM personal_invites i WHERE i.buyer=$2 AND i.node_id=p.node_id
+              AND i.listing_id IS NULL AND i.revoked_at IS NULL AND i.price_pin IS NOT NULL)
+          AND NOT EXISTS(SELECT FROM personal_listings l WHERE l.node_id=p.node_id AND l.stopped IS NULL AND l.price_pin IS NOT NULL)
+        ) END").bind(codes).bind(owner).fetch_one(pool).await?)
+}
+fn legacy_alias(owner: &str, node: &str) -> Result<String, ArtifactError> {
+    request_digest("personal-legacy-device-v1", &(owner, node))
+        .map_err(|_| ArtifactError::Integrity)
 }
 fn invocation_key(headers: &HeaderMap, invocation: &str) -> Result<(), Error> {
     if headers.get_all("idempotency-key").iter().count() != 1 {
@@ -118,11 +169,14 @@ async fn prepare(
         return Err(ArtifactError::Forbidden.into());
     }
     // Check trial access before accepting any input bytes into the object store.
-    let allowed:bool=sqlx::query_scalar("SELECT NOT EXISTS(SELECT FROM personal_trial)
-        OR EXISTS(SELECT FROM text_prices WHERE price_version=$1 AND personal_trial_candidate($2,node_id))")
-        .bind(&r.price_version).bind(&owner).fetch_one(&api.identity.pool).await
-        .map_err(|_|ArtifactError::Unavailable)?;
-    if !allowed {
+    if legacy_prices(
+        &api.identity.pool,
+        &owner,
+        std::slice::from_ref(&r.price_version),
+    )
+    .await?
+    .is_some_and(|versions| versions.is_empty())
+    {
         return Err(ArtifactError::Forbidden.into());
     }
     upload_and_review(api, actor, owner, r, None).await
@@ -238,6 +292,7 @@ async fn record_review(
     authority::scope(&mut tx, actor, &r.owner_id, true).await?;
     let row=sqlx::query("SELECT w.gift,w.earned,w.purchased,b.limit_amount-b.spent-b.reserved AS remaining,
         m.input_version_id,m.input_price,m.output_price,m.fee_bps,a.sha256,p.target_node_id,m.provider_owner_id,
+        EXISTS(SELECT FROM personal_trial) AS pilot,
         floor(extract(epoch FROM clock_timestamp()))::bigint AS observed
         FROM quotes q JOIN budget_roots b USING(owner_id,root_budget_id)
         JOIN wallets w USING(owner_id) JOIN quote_metering m ON m.quote_id=q.quote_id AND m.owner_id=q.owner_id
@@ -250,6 +305,9 @@ async fn record_review(
         FOR SHARE OF a")
         .bind(&r.owner_id).bind(&quoted.quote.quote_id).bind(&actor.user).fetch_optional(&mut *tx).await?.ok_or(ArtifactError::NotReady)?;
     let mut node_id: String = row.try_get("target_node_id")?;
+    if selected.is_none() && row.try_get::<bool, _>("pilot")? {
+        node_id = legacy_alias(&r.owner_id, &node_id)?;
+    }
     let mut grant = None;
     let mut listing = None;
     if let Some((s, p, _)) = &selected {
@@ -408,13 +466,13 @@ async fn offer_status(State(api): State<Api>, headers: HeaderMap) -> Result<Resp
     ), routes AS (
        SELECT true AS friend,i.invite_id AS ref,i.provider,n.region_id,i.expires_at AS ends,
               i.max_jobs-i.used_jobs AS remaining,i.max_credits-i.held-i.spent AS amount,i.held,i.spent,i.allow_free,
-              personal_invitation_live(i.invite_id,$1,i.node_id) AS live
-         FROM personal_invites i JOIN nodes n USING(node_id)
+              (g.accepting AND personal_invitation_live(i.invite_id,$1,i.node_id)) AS live
+         FROM personal_invites i JOIN nodes n USING(node_id) JOIN personal_regions g USING(region_id)
         WHERE i.buyer=$1 AND i.listing_id IS NULL AND i.revoked_at IS NULL AND n.owner_id=i.provider AND n.environment='dev'
        UNION ALL
        SELECT false,l.listing_id,l.provider,n.region_id,l.ends,l.max_jobs-l.used_jobs,
-              l.max_credits-l.held-l.spent,0,0,l.allow_free,true
-         FROM personal_listings l JOIN nodes n USING(node_id)
+              l.max_credits-l.held-l.spent,0,0,l.allow_free,g.accepting
+         FROM personal_listings l JOIN nodes n USING(node_id) JOIN personal_regions g USING(region_id)
         WHERE personal_listing_live(l.listing_id,$1,l.node_id)
           AND NOT EXISTS(SELECT FROM personal_invites i WHERE i.buyer=$1 AND i.listing_id=l.listing_id AND i.revoked_at IS NOT NULL)
     )
@@ -482,7 +540,7 @@ async fn sharing(State(api): State<Api>, headers: HeaderMap) -> Result<Response,
         .await
         .map_err(ArtifactError::Database)?;
     authority::scope(&mut tx, &actor, &owner, false).await?;
-    let page:serde_json::Value=sqlx::query_scalar("SELECT jsonb_build_object(
+    let mut page:serde_json::Value=sqlx::query_scalar("SELECT jsonb_build_object(
          'version',1,'owner_id',$1::text,'user_id',$2::text,
          'mode',coalesce((SELECT CASE WHEN paused THEN 'paused' WHEN ends_at<=clock_timestamp() THEN 'expired' WHEN EXISTS(SELECT FROM personal_listings WHERE stopped IS NULL AND ends>clock_timestamp()) THEN 'market' ELSE 'invited' END FROM personal_trial),'unconfigured'),
          'routes',coalesce((SELECT jsonb_agg(jsonb_build_object('node_id',node_id,
@@ -501,6 +559,13 @@ async fn sharing(State(api): State<Api>, headers: HeaderMap) -> Result<Response,
                AND NOT EXISTS(SELECT FROM personal_invites i WHERE i.buyer=$1 AND i.node_id=l.node_id AND i.revoked_at IS NULL AND i.listing_id IS NULL)
               ORDER BY expires_at DESC,node_id LIMIT 32) AS recent),'[]'::jsonb))")
         .bind(&owner).bind(&actor.user).fetch_one(&mut *tx).await.map_err(ArtifactError::Database)?;
+    for route in page["routes"]
+        .as_array_mut()
+        .ok_or(ArtifactError::Integrity)?
+    {
+        let raw = route["node_id"].as_str().ok_or(ArtifactError::Integrity)?;
+        route["node_id"] = legacy_alias(&owner, raw)?.into();
+    }
     authority::finish(tx, &actor).await?;
     Ok(private(Json(page).into_response()))
 }
@@ -554,21 +619,28 @@ async fn assess(
         .map_err(ArtifactError::Database)?;
     authority::scope(&mut tx, &actor, &owner, change.is_some()).await?;
     let user = actor.user.clone();
-    let row:(String,serde_json::Value,bool)=sqlx::query_as(
+    let row:(String,serde_json::Value,bool,bool)=sqlx::query_as(
         "SELECT j.job_id,jsonb_build_object(
         'input_units',x.input_units::text,'output_units',x.output_units::text,'input_price',x.input_price::text,
         'output_price',x.output_price::text,'maximum',j.reserved::text,'charge',x.charge::text,
         'platform_fee',x.platform_fee::text,'provider_pending',x.provider_pending::text,
         'node_id',x.node_id,'price_version',x.price_version,
         'result_available',coalesce(orange_artifact_content_live(c.artifact_id),false)),
-        x.verified
+        x.verified, r.offer_id IS NULL AS legacy
         FROM jobs j JOIN personal_trial_receipts x USING(job_id)
+        JOIN personal_text_reviews r ON r.quote_id=j.quote_id
         JOIN job_response_commits c ON c.job_id=j.job_id
         WHERE j.owner_id=$1 AND j.submitting_user_id=$2 AND j.invocation_id=$3 AND j.settlement_state='settled'
         FOR UPDATE OF j")
         .bind(&owner).bind(&user).bind(&invocation).fetch_optional(&mut *tx).await
         .map_err(ArtifactError::Database)?.ok_or(ArtifactError::NotFound)?;
-    let (job, evidence, verified) = row;
+    let (job, mut evidence, verified, legacy) = row;
+    if legacy {
+        let raw = evidence["node_id"]
+            .as_str()
+            .ok_or(ArtifactError::Integrity)?;
+        evidence["node_id"] = legacy_alias(&owner, raw)?.into();
+    }
     if let Some(decision) = change {
         if decision.job_id != job {
             return Err(ArtifactError::Forbidden.into());

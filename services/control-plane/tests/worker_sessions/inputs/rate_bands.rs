@@ -35,26 +35,41 @@ async fn price_switch() {
     let query = json!({"scope":{"friends":false,"public":true},"model_version":c.f.request.model_version,
         "region":"jp","maximum":"990","input_units":11,"output_limit":32,"preference":"balanced"});
     let visible = || async {
-        let (status, view) = call(&c, &token, "offers/search", Some("check"), &query).await;
-        assert_eq!(status, 200, "{view}");
-        let rows = view["candidates"].as_array().expect("offers");
+        let view = regional(&c, &token, &query, &[]).await;
+        let rows = view["directory"]["candidates"].as_array().expect("offers");
         assert!(rows.len() <= 1);
-        let candidate: orange_protocol::personal_sharing::Candidate =
-            serde_json::from_value(rows.first()?.clone()).expect("offer");
-        let (status, models) = call(&c, &token, "models", None, &Value::Null).await;
-        assert_eq!(status, 200);
-        let catalog: orange_protocol::pricing::MarketModelList =
-            serde_json::from_value(models).expect("rates");
-        Some(json!(
-            catalog
-                .data
-                .iter()
-                .flat_map(|m| &m.offers)
-                .find(|p| candidate.matches_rate(p))
-                .expect("reviewed rate")
-                .price_version
-        ))
+        let first = rows.first()?;
+        let offer = first["offer_id"].as_str().expect("offer");
+        let version = &view["model"]["offers"][0]["price_version"];
+        assert!(!view.to_string().contains(&peak));
+        let matched = [&c.price, &peak]
+            .into_iter()
+            .find(|v| {
+                version
+                    == &orange_protocol::request_digest("personal-match-rate-v1", &(offer, v))
+                        .expect("rate pin")
+            })
+            .expect("approved version");
+        Some(json!(matched))
     };
+    let capacity = format!(
+        "capacity?region_id=jp&model_version={}&estimated_input_units=11&output_limit=32&max_amount=990",
+        c.f.request.model_version
+    );
+    let (status, legacy) = call(&c, &token, &capacity, None, &Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        legacy["candidates"],
+        json!([]),
+        "cannot enumerate unapproved rates"
+    );
+    let raw = preparation(&c);
+    assert_eq!(
+        call(&c, &token, "review", Some(&raw.invocation_id), &json!(raw))
+            .await
+            .0,
+        403
+    );
     let engine = runtime();
     let (broker, supervisor) = broker(&c.f).await;
     let mut worker = CpuResources {

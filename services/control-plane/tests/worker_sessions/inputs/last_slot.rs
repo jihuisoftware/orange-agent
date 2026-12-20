@@ -4,7 +4,7 @@ use super::super::personal_result::grant;
 use super::*;
 use futures_util::{StreamExt, stream};
 
-async fn other(c: &Case) -> (String, String, String, String) {
+pub(super) async fn other(c: &Case) -> (String, String, String, String) {
     let pool = c.f.d.store.pool();
     let user = Uuid::new_v4().to_string();
     let owner = Uuid::new_v4().to_string();
