@@ -374,19 +374,22 @@ class Orders implements RustLibApi {
   bool wrongSharing = false;
   int sharingReads = 0;
   @override
-  Future<SharingStatus> crateApiPersonalOrderReadSharingStatus({
+  Future<SharingStatus> crateApiPersonalOrderReadSharingStatusV2({
     required String handle,
     required String pairingHandle,
   }) async {
     sharingReads++;
     return SharingStatus(
-      version: 1,
+      version: 2,
+      sandboxFunds: true,
       userId: wrongSharing ? 'bob' : 'alice',
       ownerId: 'personal',
       mode: 'invited',
       routes: const [
         SharingRoute(
-          nodeId: 'trusted-peer',
+          source: 'friend_grant',
+          providerAlias: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+          free: false,
           region: 'jp',
           endsUnix: '2000000000',
           jobsLeft: 4,
@@ -914,7 +917,7 @@ void main() {
     api.wrongSharing = true;
     await tap(t, key('sharing'));
     await t.pumpAndSettle();
-    expect(find.textContaining('trusted-peer'), findsNothing);
+    expect(find.textContaining('bbbbbbbbbb'), findsNothing);
     expect(api.sharingReads, 2);
     expect(api.uploads, 0);
     expect(api.submits, 0);

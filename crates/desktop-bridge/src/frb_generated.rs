@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1993370770;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1694641255;
 
 // Section: executor
 
@@ -11413,7 +11413,7 @@ fn wire__crate__api__host__read_run_checkpoint_impl(
         },
     )
 }
-fn wire__crate__api__personal_order__read_sharing_status_impl(
+fn wire__crate__api__personal_order__read_sharing_status_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -11421,7 +11421,7 @@ fn wire__crate__api__personal_order__read_sharing_status_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "read_sharing_status",
+            debug_name: "read_sharing_status_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -11441,7 +11441,7 @@ fn wire__crate__api__personal_order__read_sharing_status_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::personal_order::read_sharing_status(
+                        let output_ok = crate::api::personal_order::read_sharing_status_v2(
                             api_handle,
                             api_pairing_handle,
                         )
@@ -21574,7 +21574,9 @@ impl SseDecode for crate::api::studio::SessionHead {
 impl SseDecode for crate::api::personal_order::SharingRoute {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_nodeId = <String>::sse_decode(deserializer);
+        let mut var_source = <String>::sse_decode(deserializer);
+        let mut var_providerAlias = <String>::sse_decode(deserializer);
+        let mut var_free = <bool>::sse_decode(deserializer);
         let mut var_region = <String>::sse_decode(deserializer);
         let mut var_endsUnix = <String>::sse_decode(deserializer);
         let mut var_jobsLeft = <u32>::sse_decode(deserializer);
@@ -21583,7 +21585,9 @@ impl SseDecode for crate::api::personal_order::SharingRoute {
         let mut var_spent = <String>::sse_decode(deserializer);
         let mut var_eligible = <bool>::sse_decode(deserializer);
         return crate::api::personal_order::SharingRoute {
-            node_id: var_nodeId,
+            source: var_source,
+            provider_alias: var_providerAlias,
+            free: var_free,
             region: var_region,
             ends_unix: var_endsUnix,
             jobs_left: var_jobsLeft,
@@ -21598,6 +21602,7 @@ impl SseDecode for crate::api::personal_order::SharingRoute {
 impl SseDecode for crate::api::personal_order::SharingStatus {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sandboxFunds = <bool>::sse_decode(deserializer);
         let mut var_version = <u32>::sse_decode(deserializer);
         let mut var_userId = <String>::sse_decode(deserializer);
         let mut var_ownerId = <String>::sse_decode(deserializer);
@@ -21605,6 +21610,7 @@ impl SseDecode for crate::api::personal_order::SharingStatus {
         let mut var_routes =
             <Vec<crate::api::personal_order::SharingRoute>>::sse_decode(deserializer);
         return crate::api::personal_order::SharingStatus {
+            sandbox_funds: var_sandboxFunds,
             version: var_version,
             user_id: var_userId,
             owner_id: var_ownerId,
@@ -23761,7 +23767,7 @@ fn pde_ffi_dispatcher_primary_impl(
             data_len,
         ),
         268 => wire__crate__api__host__read_run_checkpoint_impl(port, ptr, rust_vec_len, data_len),
-        269 => wire__crate__api__personal_order__read_sharing_status_impl(
+        269 => wire__crate__api__personal_order__read_sharing_status_v2_impl(
             port,
             ptr,
             rust_vec_len,
@@ -28534,7 +28540,9 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::SessionHead>
 impl flutter_rust_bridge::IntoDart for crate::api::personal_order::SharingRoute {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
-            self.node_id.into_into_dart().into_dart(),
+            self.source.into_into_dart().into_dart(),
+            self.provider_alias.into_into_dart().into_dart(),
+            self.free.into_into_dart().into_dart(),
             self.region.into_into_dart().into_dart(),
             self.ends_unix.into_into_dart().into_dart(),
             self.jobs_left.into_into_dart().into_dart(),
@@ -28561,6 +28569,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_order::SharingRoute>
 impl flutter_rust_bridge::IntoDart for crate::api::personal_order::SharingStatus {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.sandbox_funds.into_into_dart().into_dart(),
             self.version.into_into_dart().into_dart(),
             self.user_id.into_into_dart().into_dart(),
             self.owner_id.into_into_dart().into_dart(),
@@ -33260,7 +33269,9 @@ impl SseEncode for crate::api::studio::SessionHead {
 impl SseEncode for crate::api::personal_order::SharingRoute {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <String>::sse_encode(self.node_id, serializer);
+        <String>::sse_encode(self.source, serializer);
+        <String>::sse_encode(self.provider_alias, serializer);
+        <bool>::sse_encode(self.free, serializer);
         <String>::sse_encode(self.region, serializer);
         <String>::sse_encode(self.ends_unix, serializer);
         <u32>::sse_encode(self.jobs_left, serializer);
@@ -33274,6 +33285,7 @@ impl SseEncode for crate::api::personal_order::SharingRoute {
 impl SseEncode for crate::api::personal_order::SharingStatus {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.sandbox_funds, serializer);
         <u32>::sse_encode(self.version, serializer);
         <String>::sse_encode(self.user_id, serializer);
         <String>::sse_encode(self.owner_id, serializer);

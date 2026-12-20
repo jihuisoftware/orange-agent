@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1993370770;
+  int get rustContentHash => 1694641255;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1734,7 +1734,7 @@ abstract class RustLibApi extends BaseApi {
     required String checkpointId,
   });
 
-  Future<SharingStatus> crateApiPersonalOrderReadSharingStatus({
+  Future<SharingStatus> crateApiPersonalOrderReadSharingStatusV2({
     required String handle,
     required String pairingHandle,
   });
@@ -12675,7 +12675,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<SharingStatus> crateApiPersonalOrderReadSharingStatus({
+  Future<SharingStatus> crateApiPersonalOrderReadSharingStatusV2({
     required String handle,
     required String pairingHandle,
   }) {
@@ -12696,16 +12696,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_sharing_status,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiPersonalOrderReadSharingStatusConstMeta,
+        constMeta: kCrateApiPersonalOrderReadSharingStatusV2ConstMeta,
         argValues: [handle, pairingHandle],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPersonalOrderReadSharingStatusConstMeta =>
+  TaskConstMeta get kCrateApiPersonalOrderReadSharingStatusV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "read_sharing_status",
+        debugName: "read_sharing_status_v2",
         argNames: ["handle", "pairingHandle"],
       );
 
@@ -21287,17 +21287,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SharingRoute dco_decode_sharing_route(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return SharingRoute(
-      nodeId: dco_decode_String(arr[0]),
-      region: dco_decode_String(arr[1]),
-      endsUnix: dco_decode_String(arr[2]),
-      jobsLeft: dco_decode_u_32(arr[3]),
-      amountLeft: dco_decode_String(arr[4]),
-      held: dco_decode_String(arr[5]),
-      spent: dco_decode_String(arr[6]),
-      eligible: dco_decode_bool(arr[7]),
+      source: dco_decode_String(arr[0]),
+      providerAlias: dco_decode_String(arr[1]),
+      free: dco_decode_bool(arr[2]),
+      region: dco_decode_String(arr[3]),
+      endsUnix: dco_decode_String(arr[4]),
+      jobsLeft: dco_decode_u_32(arr[5]),
+      amountLeft: dco_decode_String(arr[6]),
+      held: dco_decode_String(arr[7]),
+      spent: dco_decode_String(arr[8]),
+      eligible: dco_decode_bool(arr[9]),
     );
   }
 
@@ -21305,14 +21307,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SharingStatus dco_decode_sharing_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return SharingStatus(
-      version: dco_decode_u_32(arr[0]),
-      userId: dco_decode_String(arr[1]),
-      ownerId: dco_decode_String(arr[2]),
-      mode: dco_decode_String(arr[3]),
-      routes: dco_decode_list_sharing_route(arr[4]),
+      sandboxFunds: dco_decode_bool(arr[0]),
+      version: dco_decode_u_32(arr[1]),
+      userId: dco_decode_String(arr[2]),
+      ownerId: dco_decode_String(arr[3]),
+      mode: dco_decode_String(arr[4]),
+      routes: dco_decode_list_sharing_route(arr[5]),
     );
   }
 
@@ -27726,7 +27729,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   SharingRoute sse_decode_sharing_route(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_nodeId = sse_decode_String(deserializer);
+    var var_source = sse_decode_String(deserializer);
+    var var_providerAlias = sse_decode_String(deserializer);
+    var var_free = sse_decode_bool(deserializer);
     var var_region = sse_decode_String(deserializer);
     var var_endsUnix = sse_decode_String(deserializer);
     var var_jobsLeft = sse_decode_u_32(deserializer);
@@ -27735,7 +27740,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_spent = sse_decode_String(deserializer);
     var var_eligible = sse_decode_bool(deserializer);
     return SharingRoute(
-      nodeId: var_nodeId,
+      source: var_source,
+      providerAlias: var_providerAlias,
+      free: var_free,
       region: var_region,
       endsUnix: var_endsUnix,
       jobsLeft: var_jobsLeft,
@@ -27749,12 +27756,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   SharingStatus sse_decode_sharing_status(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sandboxFunds = sse_decode_bool(deserializer);
     var var_version = sse_decode_u_32(deserializer);
     var var_userId = sse_decode_String(deserializer);
     var var_ownerId = sse_decode_String(deserializer);
     var var_mode = sse_decode_String(deserializer);
     var var_routes = sse_decode_list_sharing_route(deserializer);
     return SharingStatus(
+      sandboxFunds: var_sandboxFunds,
       version: var_version,
       userId: var_userId,
       ownerId: var_ownerId,
@@ -33140,7 +33149,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_sharing_route(SharingRoute self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.nodeId, serializer);
+    sse_encode_String(self.source, serializer);
+    sse_encode_String(self.providerAlias, serializer);
+    sse_encode_bool(self.free, serializer);
     sse_encode_String(self.region, serializer);
     sse_encode_String(self.endsUnix, serializer);
     sse_encode_u_32(self.jobsLeft, serializer);
@@ -33153,6 +33164,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_sharing_status(SharingStatus self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.sandboxFunds, serializer);
     sse_encode_u_32(self.version, serializer);
     sse_encode_String(self.userId, serializer);
     sse_encode_String(self.ownerId, serializer);

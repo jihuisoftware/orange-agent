@@ -122,10 +122,10 @@ Future<OrderReceipt> recoverTextOrder({
   invocationId: invocationId,
 );
 
-Future<SharingStatus> readSharingStatus({
+Future<SharingStatus> readSharingStatusV2({
   required String handle,
   required String pairingHandle,
-}) => RustLib.instance.api.crateApiPersonalOrderReadSharingStatus(
+}) => RustLib.instance.api.crateApiPersonalOrderReadSharingStatusV2(
   handle: handle,
   pairingHandle: pairingHandle,
 );
@@ -702,7 +702,9 @@ class ReviewTicket {
 
 /// Advisory snapshot only. Does not confer permission to upload or place an order.
 class SharingRoute {
-  final String nodeId;
+  final String source;
+  final String providerAlias;
+  final bool free;
   final String region;
   final String endsUnix;
   final int jobsLeft;
@@ -712,7 +714,9 @@ class SharingRoute {
   final bool eligible;
 
   const SharingRoute({
-    required this.nodeId,
+    required this.source,
+    required this.providerAlias,
+    required this.free,
     required this.region,
     required this.endsUnix,
     required this.jobsLeft,
@@ -724,7 +728,9 @@ class SharingRoute {
 
   @override
   int get hashCode =>
-      nodeId.hashCode ^
+      source.hashCode ^
+      providerAlias.hashCode ^
+      free.hashCode ^
       region.hashCode ^
       endsUnix.hashCode ^
       jobsLeft.hashCode ^
@@ -738,7 +744,9 @@ class SharingRoute {
       identical(this, other) ||
       other is SharingRoute &&
           runtimeType == other.runtimeType &&
-          nodeId == other.nodeId &&
+          source == other.source &&
+          providerAlias == other.providerAlias &&
+          free == other.free &&
           region == other.region &&
           endsUnix == other.endsUnix &&
           jobsLeft == other.jobsLeft &&
@@ -749,6 +757,7 @@ class SharingRoute {
 }
 
 class SharingStatus {
+  final bool sandboxFunds;
   final int version;
   final String userId;
   final String ownerId;
@@ -756,6 +765,7 @@ class SharingStatus {
   final List<SharingRoute> routes;
 
   const SharingStatus({
+    required this.sandboxFunds,
     required this.version,
     required this.userId,
     required this.ownerId,
@@ -765,6 +775,7 @@ class SharingStatus {
 
   @override
   int get hashCode =>
+      sandboxFunds.hashCode ^
       version.hashCode ^
       userId.hashCode ^
       ownerId.hashCode ^
@@ -776,6 +787,7 @@ class SharingStatus {
       identical(this, other) ||
       other is SharingStatus &&
           runtimeType == other.runtimeType &&
+          sandboxFunds == other.sandboxFunds &&
           version == other.version &&
           userId == other.userId &&
           ownerId == other.ownerId &&

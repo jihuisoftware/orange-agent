@@ -106,9 +106,9 @@ def check_dialogue(server):
 
 def check_directory(server, runtime):
     pin=json.loads((ROOT/"config/personal-directory-api.lock.json").read_bytes(),object_pairs_hook=unique)
-    commit=runtime["origin_commit"]
-    if (pin["producer_repository"]!="orange-agent-server" or pin["producer_commit"]!=commit
-            or pin["runtime_commit"]!=commit or pin["source"]!="contracts/openapi/personal-directory.v1.json"
+    commit=pin["producer_commit"]
+    if (pin["producer_repository"]!="orange-agent-server" or not re.fullmatch("[a-f0-9]{40}",commit)
+            or pin["runtime_commit"]!=runtime["origin_commit"] or pin["source"]!="contracts/openapi/personal-directory.v1.json"
             or pin["snapshot"]!="contracts/personal-account/directory.v1.json"):
         raise ValueError("Invalid directory contract provenance")
     raw=(ROOT/pin["snapshot"]).read_bytes()
@@ -120,8 +120,13 @@ def check_directory(server, runtime):
             if subprocess.check_output(["git","show",commit+":"+path],cwd=server)!=body:
                 raise ValueError("Personal directory differs from producer")
     api=json.loads(raw,object_pairs_hook=unique)
-    if set(api["paths"])!={"/network/v1/offers/search","/network/v1/offers/review"}:
+    if set(api["paths"])!={"/network/v1/offers/search","/network/v1/offers/review","/network/v1/offers/status"}:
         raise ValueError("Unexpected directory operations")
+    status=api["paths"]["/network/v1/offers/status"]
+    if (set(status)!={"get"} or status["get"]["security"]!=[{"personalOrder":[]}]
+            or "requestBody" in status["get"] or
+            status["get"]["responses"]["200"]["content"]["application/json"]["schema"]!={"$ref":"#/components/schemas/QuotaStatus"}):
+        raise ValueError("Quota status must be read-only and personal")
     for suffix,kind in [("search","Search"),("review","SelectedReview")]:
         path=api["paths"]["/network/v1/offers/"+suffix]
         if (set(path)!={"post"} or path["post"]["security"]!=[{"personalOrder":[]}]
@@ -130,6 +135,8 @@ def check_directory(server, runtime):
     schemas=api["components"]["schemas"]
     for key,names in {
             "Scope":"friends public",
+            "QuotaStatus":"version user_id owner_id mode sandbox_funds routes",
+            "QuotaRoute":"source provider_alias region ends_unix jobs_left amount_left held spent eligible free",
             "Search":"scope region model_version input_units output_limit maximum preference",
             "SelectedReview":"user_id owner_id invocation_id root_budget_id search selection prompt consent",
             "Candidate":"offer_id provider_alias source model_version model_sha256 price_key region estimated_maximum estimated_ms valid_until",

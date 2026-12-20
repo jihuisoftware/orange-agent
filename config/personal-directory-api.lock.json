@@ -2,7 +2,7 @@
   "producer_repository": "orange-agent-server",
   "source": "contracts/openapi/personal-directory.v1.json",
   "snapshot": "contracts/personal-account/directory.v1.json",
-  "producer_commit": "353523a9a44a2c577e59396a644d9350d0cbc660",
+  "producer_commit": "c3a9d6067e496271065859920dd1623caca16e62",
   "runtime_commit": "353523a9a44a2c577e59396a644d9350d0cbc660",
-  "sha256": "edee34e20146352f8a027e86d717f885afb6ab9d7dfa60884a5f59a271073d2c"
+  "sha256": "982896797a80cd5b921d74804300f1cbefd2fa82364eecd5fc085413b6539c94"
 }

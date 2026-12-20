@@ -179,7 +179,9 @@ pub async fn recover_text_order(
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SharingRoute {
-    pub node_id: String,
+    pub source: String,
+    pub provider_alias: String,
+    pub free: bool,
     pub region: String,
     pub ends_unix: String,
     pub jobs_left: u32,
@@ -191,13 +193,14 @@ pub struct SharingRoute {
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SharingStatus {
+    pub sandbox_funds: bool,
     pub version: u32,
     pub user_id: String,
     pub owner_id: String,
     pub mode: String,
     pub routes: Vec<SharingRoute>,
 }
-pub async fn read_sharing_status(
+pub async fn read_sharing_status_v2(
     handle: String,
     pairing_handle: String,
 ) -> Result<SharingStatus, BridgeError> {

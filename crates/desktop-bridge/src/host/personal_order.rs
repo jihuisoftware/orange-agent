@@ -197,7 +197,9 @@ impl Access {
 fn endpoint(route: &str) -> Result<Url> {
     let mut url = account::profile()?.0;
     match route {
-        "offers/search" | "offers/review" => url.set_path(&format!("/network/v1/{route}")),
+        "offers/search" | "offers/review" | "offers/status" => {
+            url.set_path(&format!("/network/v1/{route}"))
+        }
         _ => url.set_path(&format!("/api/v1/automation/text-order/{route}")),
     }
     Ok(url)
@@ -449,7 +451,7 @@ fn validate_sharing(page: &SharingStatus, user: &str, owner: &str) -> Result<()>
     if page.user_id != user || page.owner_id != owner {
         return Err(changed());
     }
-    if page.version != 1
+    if page.version != 2
         || !matches!(
             page.mode.as_str(),
             "invited" | "market" | "paused" | "expired" | "unconfigured"
@@ -461,8 +463,10 @@ fn validate_sharing(page: &SharingStatus, user: &str, owner: &str) -> Result<()>
     }
     let mut nodes = std::collections::BTreeSet::new();
     for route in &page.routes {
-        if !nodes.insert(&route.node_id)
-            || !valid(&route.node_id)
+        if !nodes.insert(&route.provider_alias)
+            || !valid_digest(&route.provider_alias)
+            || !matches!(route.source.as_str(), "friend_grant" | "public_listing")
+            || (route.source == "public_listing" && (route.held != "0" || route.spent != "0"))
             || !valid(&route.region)
             || route.jobs_left > 100_000
             || !route
@@ -472,7 +476,7 @@ fn validate_sharing(page: &SharingStatus, user: &str, owner: &str) -> Result<()>
             || (route.eligible
                 && (!matches!(page.mode.as_str(), "invited" | "market")
                     || route.jobs_left == 0
-                    || route.amount_left == "0"))
+                    || (!route.free && route.amount_left == "0")))
         {
             return Err(invalid());
         }
@@ -484,7 +488,10 @@ fn validate_sharing(page: &SharingStatus, user: &str, owner: &str) -> Result<()>
             }
             total = total.checked_add(n).ok_or_else(invalid)?;
         }
-        if !(1..=1_000_000_000_000).contains(&total) {
+        if total > 1_000_000_000_000
+            || (route.free && total != 0)
+            || (!route.free && total == 0 && (route.eligible || route.source != "public_listing"))
+        {
             return Err(invalid());
         }
     }
@@ -492,7 +499,7 @@ fn validate_sharing(page: &SharingStatus, user: &str, owner: &str) -> Result<()>
 }
 pub(crate) async fn sharing(handle: String, reference: String) -> Result<SharingStatus> {
     let access = Access::open(handle, reference).await?;
-    let page: SharingStatus = access.read("sharing", &[]).await?;
+    let page: SharingStatus = access.read("offers/status", &[]).await?;
     access
         .local(move |host| {
             let (user, owner) = host.order_state.identity.as_ref().ok_or_else(changed)?;
@@ -505,7 +512,7 @@ pub(crate) async fn sharing(handle: String, reference: String) -> Result<Sharing
 pub(crate) async fn models(handle: String, reference: String) -> Result<Vec<OrderModel>> {
     let access = Access::open(handle, reference).await?;
     let list = catalog(&access).await?;
-    let policy: SharingStatus = access.read("sharing", &[]).await?;
+    let policy: SharingStatus = access.read("offers/status", &[]).await?;
     let enabled = access
         .local(move |h| {
             let (user, owner) = h.order_state.identity.as_ref().ok_or_else(changed)?;
@@ -1241,13 +1248,16 @@ mod trial_tests {
     #[test]
     fn eligibility_requires_exact_identity_and_bounded_credits() {
         let mut p = SharingStatus {
-            version: 1,
+            version: 2,
+            sandbox_funds: false,
             user_id: "alice".into(),
             owner_id: "buyer".into(),
             mode: "invited".into(),
             routes: vec![SharingRoute {
                 region: "jp".into(),
-                node_id: "peer".into(),
+                provider_alias: "b".repeat(64),
+                source: "friend_grant".into(),
+                free: false,
                 eligible: true,
                 amount_left: "50".into(),
                 held: "2".into(),
@@ -1259,6 +1269,15 @@ mod trial_tests {
         assert!(validate_sharing(&p, "alice", "buyer").is_ok());
         assert!(validate_sharing(&p, "alice", "other").is_err());
         assert!(validate_sharing(&p, "bob", "buyer").is_err());
+        let mut free = p.clone();
+        free.routes[0].free = true;
+        assert!(validate_sharing(&free, "alice", "buyer").is_err());
+        free.routes[0].amount_left = "0".into();
+        free.routes[0].held = "0".into();
+        free.routes[0].spent = "0".into();
+        assert!(validate_sharing(&free, "alice", "buyer").is_ok());
+        free.routes[0].free = false;
+        assert!(validate_sharing(&free, "alice", "buyer").is_err());
         p.routes[0].jobs_left = 0;
         assert!(validate_sharing(&p, "alice", "buyer").is_err());
         p.routes[0].eligible = false;

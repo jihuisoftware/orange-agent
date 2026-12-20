@@ -337,7 +337,7 @@
         "submitTextOrder",
         "recoverTextOrder",
         "discardTextQuote",
-        "readSharingStatus",
+        "readSharingStatusV2",
         "deliveryAssessment",
         "discoverTextOffersV2"
       ]

@@ -1519,7 +1519,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _notice = null;
     });
     try {
-      final info = await readSharingStatus(
+      final info = await readSharingStatusV2(
         handle: widget.handle,
         pairingHandle: _ref,
       );
@@ -1557,19 +1557,29 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       'paused' => '试点已暂停，无法发起新任务。',
       'expired' => '本期试点已结束。',
       'market' => '开发市场 · 好友授权和公开挂牌分别计额。可用测试积分以本次报价为准。',
-      'invited' => '仅限受邀设备和测试赠送积分。额度快照不代表设备在线，提交前会再次核对。',
+      'invited' => '当前仅有好友授权。额度快照不代表设备在线。',
       _ => '当前服务未启用受邀试点。',
     }),
     if (info.routes.isEmpty && {'invited', 'market'}.contains(info.mode))
       const Text('当前未查到可用的邀请或挂牌。'),
+    if ({'market', 'invited'}.contains(info.mode))
+      Text(info.sandboxFunds ? '付费任务可使用赠送、已确认收益和购买的测试积分。' : '付费任务仅使用赠送的测试积分。'),
     for (final item in info.routes)
-      ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(
-          '${_regions[item.region] ?? item.region} · ${item.eligible ? "额度可用" : "不可用"}',
-        ),
-        subtitle: SelectableText(
-          '设备 ${item.nodeId}\n剩余 ${item.jobsLeft} 次 · 可用 ${item.amountLeft} 微积分\n冻结 ${item.held} · 已用 ${item.spent}\n截止 ${DateTime.fromMillisecondsSinceEpoch(int.parse(item.endsUnix) * 1000).toLocal()}',
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${item.source == 'friend_grant' ? '好友授权' : '公共算力'} · ${_regions[item.region] ?? item.region} · ${item.eligible ? "额度可用" : "不可用"}',
+            ),
+            SelectableText(
+              '提供者 ${item.providerAlias.substring(0, 10)}\n'
+              '剩余 ${item.jobsLeft} 次 · ${item.free ? '免费' : '可用 ${item.amountLeft} 微积分'}'
+              '${!item.free && item.source == "friend_grant" ? '\n冻结 ${item.held} · 已用 ${item.spent}' : ''}'
+              '\n截止 ${DateTime.fromMillisecondsSinceEpoch(int.parse(item.endsUnix) * 1000).toLocal()}',
+            ),
+          ],
         ),
       ),
   ]);
