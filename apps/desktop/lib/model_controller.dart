@@ -84,6 +84,7 @@ class ModelController extends ChangeNotifier {
   int _reads = 0;
   bool startUnconfirmed = false;
   Completer<void>? _configuration;
+  bool _workspaceConflict = false;
   bool get busy =>
       configuring ||
       importing ||
@@ -145,6 +146,7 @@ class ModelController extends ChangeNotifier {
     if (busy) return;
     final completion = Completer<void>();
     _configuration = completion;
+    _workspaceConflict = false;
     final epoch = ++_epoch;
     configuring = true;
     error = null;
@@ -167,7 +169,11 @@ class ModelController extends ChangeNotifier {
       );
       if (current(epoch)) publish(result);
     } catch (failure) {
-      if (current(epoch)) error = describeModelError(failure);
+      if (current(epoch)) {
+        _workspaceConflict =
+            failure is api.BridgeError && failure.code == 'WORKSPACE_CONFLICT';
+        error = describeModelError(failure);
+      }
     } finally {
       completion.complete();
       if (identical(_configuration, completion)) _configuration = null;
@@ -176,6 +182,22 @@ class ModelController extends ChangeNotifier {
         changed();
       }
     }
+  }
+
+  // Only recheck configuration. An authorization change is never approval
+  // to launch a model, repeat an import or resubmit a pending turn.
+  Future<void> retryAfterWorkspaceChange() async {
+    final pending = _configuration;
+    if (pending != null) await pending.future;
+    if (!_alive ||
+        busy ||
+        !_workspaceConflict ||
+        view != null ||
+        startUnconfirmed ||
+        _lastInstance != null) {
+      return;
+    }
+    await configure();
   }
 
   Future<void> refresh() async {

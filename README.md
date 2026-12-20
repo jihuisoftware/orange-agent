@@ -1,5 +1,7 @@
 # Orange Agent Desktop
 
+个人版开发使用总目录的 `./dev status` 核对桌面、服务端和 Runtime，再用 `./dev run macos` 启动。它读取此工作树的 pubspec 版本和锁定的 Flutter、Rust，离线解析依赖。加 `--stage-only` 只核对环境。Ubuntu 用 `./dev run ubuntu` 启动已部署的个人节点，用 `./dev verify ubuntu` 核验。启动不会部署新版本或恢复暂停的接单。
+
 [1.0.0 个人版单机候选使用说明](docs/personal-candidate.md)
 
 [V0.4 本机工作自动化](docs/personal-workflows.md) · [V0.3 自有设备与单机测试](docs/owned-node.md)

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/model_controller.dart';
 import 'package:orange_desktop/src/rust/api/host.dart';
@@ -40,7 +41,96 @@ class ExitApi implements RustLibApi {
       throw StateError('Unexpected command: ${invocation.memberName}');
 }
 
+class WorkspaceRecoveryApi implements RustLibApi {
+  WorkspaceRecoveryApi(this.failureCode);
+  final String failureCode;
+  int configurations = 0;
+
+  @override
+  Future<ModelServiceView> crateApiHostConfigureModelService({
+    required String handle,
+    required String contentsDirectory,
+    required String ipcDirectory,
+    required String osVersion,
+  }) async {
+    configurations++;
+    if (configurations == 1) {
+      throw BridgeError(code: failureCode, correlationId: 'workspace-recovery');
+    }
+    return const ModelServiceView(
+      phase: 'idle',
+      modelName: 'owned',
+      modelBytes: '491400032',
+      installed: true,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw StateError('Unexpected command: ${invocation.memberName}');
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final code in [
+    'WORKSPACE_CONFLICT',
+    'WORKSPACE_PRIVATE_ROOT',
+    'WORKSPACE_RECOVERY_REQUIRED',
+    'MODEL_HOST_EXITED',
+  ]) {
+    test(
+      'workspace change only retries a configuration conflict · $code',
+      () async {
+        const channel = MethodChannel('orange_agent/platform');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'modelServiceEnvironment');
+          return {
+            'contentsDirectory': '/tmp/app/Contents',
+            'ipcDirectory': '/tmp/om',
+            'osVersion': '27.2.0',
+          };
+        });
+        final api = WorkspaceRecoveryApi(code);
+        RustLib.initMock(api: api);
+        final model = ModelController(
+          'host',
+          beforeStop: () => fail('unexpected stop'),
+        );
+        try {
+          await model.configure();
+          expect(model.view, isNull);
+          final initialError = model.error;
+          expect(initialError, isNotNull);
+          model.startUnconfirmed = true;
+          await model.retryAfterWorkspaceChange();
+          expect(api.configurations, 1);
+          model.startUnconfirmed = false;
+          await Future.wait([
+            model.retryAfterWorkspaceChange(),
+            model.retryAfterWorkspaceChange(),
+          ]);
+          await model.retryAfterWorkspaceChange();
+          if (code == 'WORKSPACE_CONFLICT') {
+            expect(initialError, contains('重新选择'));
+            expect(api.configurations, 2);
+            expect(model.view?.phase, 'idle');
+            expect(model.error, isNull);
+          } else {
+            expect(api.configurations, 1);
+            expect(model.error, initialError);
+          }
+        } finally {
+          model.dispose();
+          RustLib.dispose();
+          messenger.setMockMethodCallHandler(channel, null);
+        }
+      },
+    );
+  }
+
   test('studio requires an installed, confirmed, healthy instance', () {
     final model = ModelController('host', beforeStop: () {});
     addTearDown(model.dispose);

@@ -182,6 +182,8 @@ class _LocalAgentShellState extends State<LocalAgentShell>
         memory.workspaceStopping(old.workspaceId);
       }
     }
+    final accessChanged =
+        rows.length != workspaces.length || !rows.every(workspaces.contains);
     setState(() => workspaces = rows);
     if (controller.workspaceId != null &&
         !rows.any(
@@ -192,6 +194,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
         )) {
       controller.hideContent(stoppingWorkspace: controller.workspaceId);
     }
+    if (accessChanged) unawaited(models?.retryAfterWorkspaceChange());
   }
 
   void _select(GuideTarget target) {
