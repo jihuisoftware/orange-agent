@@ -8,11 +8,17 @@ use users::DesktopScope;
 mod reviews;
 #[path = "supply/settings.rs"]
 mod settings;
+#[path = "supply/sharing.rs"]
+mod sharing;
 #[path = "supply/statement.rs"]
 mod statement;
 
 pub(super) fn router() -> Router<Arc<UserIdentity>> {
     Router::new()
+        .route(
+            "/network/v1/supply",
+            get(sharing::list).post(sharing::change),
+        )
         .route(
             "/api/v1/automation/delivery-reviews",
             get(reviews::list).post(reviews::respond),
@@ -94,7 +100,10 @@ impl Access {
         if write
             && !matches!(
                 scope,
-                DesktopScope::Control | DesktopScope::Interrupt | DesktopScope::Review
+                DesktopScope::Control
+                    | DesktopScope::Interrupt
+                    | DesktopScope::Review
+                    | DesktopScope::Sharing
             )
         {
             return Err(AuthError::Forbidden.into());

@@ -82,7 +82,11 @@ impl Desktop {
         let path = self.wait_for(&format!("{role}.json")).await;
         let dir = &self.dir;
         let pool = c.f.d.store.pool();
-        let (user, owner) = (&c.f.user, &c.f.owner);
+        let (user, owner) = if role == "owner" {
+            (&c.f.d.user, &c.f.d.owner)
+        } else {
+            (&c.f.user, &c.f.owner)
+        };
         let data: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("challenge")).expect("json");
         let id = data["grant"].as_str().expect("id");
@@ -105,6 +109,7 @@ impl Desktop {
         c: &Case,
         remote: &merchant::Provider,
     ) -> (String, String, Value) {
+        self.pair(c, "owner", "supply:sharing").await;
         self.pair(c, "checkout", "checkout:test").await;
         let opened = self.wait_for("opened.json").await;
         let order: String = serde_json::from_slice(&std::fs::read(opened).expect("open order"))
@@ -176,8 +181,10 @@ impl Desktop {
         .await
         .expect("closed test grants");
         assert_eq!(revoked, 3);
+        let owner_closed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_job_grants WHERE owner_id=$1 AND revoked AND desktop_scope='supply:sharing')").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("owner disconnected");
+        assert!(owner_closed);
         println!(
-            "PERSONAL_DESKTOP tls=true bindings=real oidc=fixture purchase_only=true original_read=true checkout=desktop grants_closed=3"
+            "PERSONAL_DESKTOP tls=true bindings=real oidc=fixture purchase_only=true original_read=true checkout=desktop owner_listing=closed grants_closed=4"
         );
     }
 }

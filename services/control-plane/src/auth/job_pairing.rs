@@ -32,6 +32,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("text-cancel", DesktopScope::TextCancel),
         ("text-result", DesktopScope::TextResult),
         ("delivery-review", DesktopScope::Review),
+        ("supply-sharing", DesktopScope::Sharing),
         ("text-order", DesktopScope::Order),
         ("test-checkout", DesktopScope::Checkout),
         ("wallet-activity", DesktopScope::Activity),
@@ -54,8 +55,10 @@ async fn begin(
     State(identity): State<Arc<UserIdentity>>,
     query: Result<Query<Challenge>, QueryRejection>,
 ) -> Result<Response, UserApiError> {
-    if matches!(scope, DesktopScope::Checkout | DesktopScope::Review)
-        && identity.config.environment != "dev"
+    if matches!(
+        scope,
+        DesktopScope::Checkout | DesktopScope::Review | DesktopScope::Sharing
+    ) && identity.config.environment != "dev"
     {
         return Err(AuthError::Forbidden.into());
     }
@@ -108,6 +111,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::TextResult => (
             "个人文本结果只读授权",
             "允许查看本人已提交并成功生成的个人文本回复。不能读取输入、浏览全部订单、发起任务或付款。仅在本人设备上确认。",
+        ),
+        DesktopScope::Sharing => (
+            "个人算力共享授权",
+            "允许查看本人设备的审核模型、试点费率与共享额度，向指定个人授权、公开挂牌或停止对应共享。每次开放须在桌面核对对象、时段、费率与上限。此权限不能读取问答、支付或执行设备命令。",
         ),
         DesktopScope::Review => (
             "个人交付复核授权",

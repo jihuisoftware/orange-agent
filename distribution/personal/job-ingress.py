@@ -40,7 +40,7 @@ def settings(tls, upstream):
     for module in ("mpm_event","unixd","authz_core","ssl","proxy","proxy_http","rewrite","headers"):
         if "mod_"+module+".c" in built or module=="unixd" and "unixd.c" in built:continue
         modules.append(f'LoadModule {module}_module "/usr/libexec/apache2/mod_{module}.so"')
-    allow=(r"^/api/v1/(?:auth/(?:desktop-(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)|callback)|automation/(?:(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)-pairing|delivery-reviews|wallet-activity|media(?:/uploads/[a-f0-9-]{36}(?:/[a-f0-9-]{36})?)?|test-checkout/(?:catalog|return|orders(?:/[a-f0-9-]{36}(?:/(?:session|cancel|reconcile))?)?)|text-cancel/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}(?:/cancel)?|text-stream/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}(?:/committed)?|text-result/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}|text-order/(?:budgets|models|capacity|sharing|review|submit|(?:assessment|orders)/[a-zA-Z0-9_.:-]{1,128})|supply-statement|supply(?:/[a-zA-Z0-9_.:-]{1,128}(?:/(?:rates|settings))?)?|job-recovery"
+    allow=(r"^/api/v1/(?:auth/(?:desktop-(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|supply-sharing|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)|callback)|automation/(?:(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|supply-sharing|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)-pairing|delivery-reviews|wallet-activity|media(?:/uploads/[a-f0-9-]{36}(?:/[a-f0-9-]{36})?)?|test-checkout/(?:catalog|return|orders(?:/[a-f0-9-]{36}(?:/(?:session|cancel|reconcile))?)?)|text-cancel/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}(?:/cancel)?|text-stream/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}(?:/committed)?|text-result/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}|text-order/(?:budgets|models|capacity|sharing|review|submit|(?:assessment|orders)/[a-zA-Z0-9_.:-]{1,128})|supply-statement|supply(?:/[a-zA-Z0-9_.:-]{1,128}(?:/(?:rates|settings))?)?|job-recovery"
            r"(?:/owners/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128})?"
            r"|account/(?:wallet|earnings|budgets(?:/[a-zA-Z0-9_.:-]{1,128}/closure)?)))$")
     return "\n".join([*modules,
@@ -55,10 +55,12 @@ def settings(tls, upstream):
         "ProxyPreserveHost Off","ProxyErrorOverride Off","ProxyAddHeaders Off","LimitRequestBody 4096",
         "RewriteEngine On",r"RewriteCond %{HTTP_HOST} !^127\.0\.0\.1:43122$",
         "RewriteRule ^ - [R=421,L]",f"RewriteCond %{{REQUEST_URI}} !{allow}",
-        "RewriteCond %{REQUEST_URI} !^/network/v1/offers/(?:status|search|review)$",
+        "RewriteCond %{REQUEST_URI} !^/network/v1/(?:supply|offers/(?:status|search|review))$",
         "RewriteRule ^ - [R=404,L]",
-        "RewriteCond %{REQUEST_URI} !^/network/v1/offers/(?:search|review)$",
-        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)-pairing$",
+        "RewriteCond %{REQUEST_URI} ^/network/v1/supply$",
+        "RewriteCond %{REQUEST_METHOD} !^(?:GET|POST)$","RewriteRule ^ - [R=405,L]",
+        "RewriteCond %{REQUEST_URI} !^/network/v1/(?:supply|offers/(?:search|review))$",
+        "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|supply-sharing|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)-pairing$",
         "RewriteCond %{REQUEST_URI} !^/api/v1/automation/supply/[^/]+(?:/settings)?$",
         "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:delivery-reviews|text-order/(?:review|submit|assessment/[a-zA-Z0-9_.:-]{1,128})|text-cancel/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}/cancel)$",
         "RewriteCond %{REQUEST_URI} !^/api/v1/automation/test-checkout/orders(?:/[a-f0-9-]{36}/(?:session|cancel|reconcile))?$",
@@ -76,7 +78,7 @@ def settings(tls, upstream):
         '<LocationMatch "^/api/v1/automation/text-order/review$">',"LimitRequestBody 307200","</LocationMatch>",
         "RewriteCond %{REQUEST_URI} ^/api/v1/automation/supply/[^/]+(?:/settings)?$",
         "RewriteCond %{REQUEST_METHOD} !^PUT$","RewriteRule ^ - [R=405,L]",
-        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)-pairing$",
+        "RewriteCond %{REQUEST_URI} ^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|supply-sharing|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)-pairing$",
         "RewriteCond %{REQUEST_METHOD} !^(?:POST|DELETE)$","RewriteRule ^ - [R=405,L]",
         "RewriteCond %{REQUEST_URI} ^/api/v1/automation/media/uploads/[a-f0-9-]{36}$",
         "RewriteCond %{REQUEST_METHOD} !^(?:GET|PUT)$","RewriteRule ^ - [R=405,L]",
@@ -96,6 +98,7 @@ def settings(tls, upstream):
         'RequestHeader edit* Cookie "(^|;)(?![[:blank:]]*__Host-orange-user-flow=)[^;]+" ""',
         'RequestHeader edit Cookie "^[;[:blank:]]+" ""',"</Location>",
         "Header always set Referrer-Policy no-referrer","Header always set Cache-Control no-store",
+        f"ProxyPass /network/v1/supply http://127.0.0.1:{upstream}/network/v1/supply",
         f"ProxyPass /network/v1/offers/ http://127.0.0.1:{upstream}/network/v1/offers/",
         f"ProxyPass /api/v1/ http://127.0.0.1:{upstream}/api/v1/","</VirtualHost>",""])
 

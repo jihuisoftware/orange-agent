@@ -15,6 +15,8 @@ use tower::ServiceExt;
 mod driver;
 #[path = "../../support/stripe_merchant.rs"]
 mod merchant;
+#[path = "sharing_owner.rs"]
+mod sharing_owner;
 use driver::Desktop;
 
 async fn checkout(app: &Router, token: &str, path: &str, body: Value, status: u16) -> Value {
@@ -133,7 +135,7 @@ async fn zero_balance_purchase() {
     .expect("test offer");
 
     let (_, token) = grant(&c, "text:order", "ot1", &c.f.user, false).await;
-    let source = invite(&c, 1000);
+    let owner = sharing_owner::Owner::authorize(&c, &token, &old_token).await;
     let (key, request) = selected(&c, &token, false).await;
     assert_eq!(
         call(&c, &old_token, "offers/review", Some(&key), &request)
@@ -204,7 +206,7 @@ async fn zero_balance_purchase() {
             .to_lowercase()
             .contains("orange")
     );
-    operator(&["withdraw", &source]);
+    owner.withdraw().await;
     invite(&c, 1000);
     assert_eq!(fetch(&c, &read, &path, false).await.0, 404);
     let bill = call(&c, &token, &format!("assessment/{key}"), None, &Value::Null).await;
