@@ -444,7 +444,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     });
     var message = '共享设置已提交。';
     try {
-      await changeOwnerSharing(
+      await changePricedSharing(
         handle: widget.handle,
         pairingHandle: _login!.pairingHandle,
         intent: intent,

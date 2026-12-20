@@ -12,6 +12,7 @@ fn valid_rate(r: &SharingRate) -> bool {
         && id(&r.model_version)
         && matches!(r.region.as_str(), "jp" | "us" | "cn" | "hk")
         && orange_protocol::valid_digest(&r.model_sha256)
+        && orange_protocol::valid_digest(&r.rate_group)
         && orange_protocol::valid_digest(&r.basis)
         && r.fee_bps <= 10000
         && (1..=4096).contains(&r.output_limit)
@@ -66,7 +67,7 @@ pub(crate) async fn read(
     }
     let page: OwnerSharing = receive(
         client.get(url).header(header::AUTHORIZATION, auth),
-        128 * 1024,
+        192 * 1024,
     )
     .await?;
     if !id(&page.user_id)
@@ -94,6 +95,9 @@ pub(crate) async fn read(
             || s.jobs_left > 100000
             || s.ends_unix == 0
             || s.price_version.as_deref().is_some_and(|p| !id(p))
+            || s.peak_price.as_deref().is_some_and(|v| {
+                s.free || !id(v) || s.price_version.as_deref().is_none_or(|p| p == v)
+            })
             || revision(&s.amount_left, 0).is_none_or(|n| n > 1_000_000_000_000)
             || (s.free && (s.price_version.is_none() || s.amount_left != "0"))
             || !match s.source.as_str() {
@@ -133,6 +137,25 @@ fn payload(i: &SharingIntent) -> Result<Value, BridgeError> {
             {
                 return Err(invalid());
             }
+            if let Some(peak) = &i.peak_rate {
+                if i.approve_free
+                    || !valid_rate(peak)
+                    || peak.rate_group != rate.rate_group
+                    || peak.price_version == rate.price_version
+                    || peak.node_id != rate.node_id
+                    || peak.model_version != rate.model_version
+                    || peak.model_sha256 != rate.model_sha256
+                    || peak.region != rate.region
+                    || peak.output_limit != rate.output_limit
+                    || peak.fee_bps != rate.fee_bps
+                    || revision(&peak.input_price, 0) < revision(&rate.input_price, 0)
+                    || revision(&peak.output_price, 0) < revision(&rate.output_price, 0)
+                    || (peak.input_price == rate.input_price
+                        && peak.output_price == rate.output_price)
+                {
+                    return Err(invalid());
+                }
+            }
             match (&i.buyer, i.action.as_str()) {
                 (Some(buyer), "grant") if id(buyer) && buyer != &i.owner_id => {
                     operation["buyer"] = json!(buyer)
@@ -142,10 +165,14 @@ fn payload(i: &SharingIntent) -> Result<Value, BridgeError> {
             }
             operation["terms"] = json!({"rate":rate,
                 "approve_free":i.approve_free,"max_credits":i.max_credits,"max_jobs":i.max_jobs,"ends_unix":i.ends_unix});
+            if let Some(peak) = &i.peak_rate {
+                operation["terms"]["peak_rate"] = json!(peak);
+            }
         }
         "withdraw" | "unlist" => {
             if i.buyer.is_some()
                 || i.rate.is_some()
+                || i.peak_rate.is_some()
                 || i.max_jobs != 0
                 || i.max_credits != "0"
                 || i.approve_free

@@ -81,10 +81,16 @@ void main() {
         pairingHandle: login.pairingHandle,
       );
       final before = await page();
-      final rate = before.rates.single;
       final friend = before.sources.single;
+      final rate = before.rates.singleWhere(
+        (r) => r.priceVersion == friend.priceVersion,
+      );
+      final upper = before.rates.singleWhere(
+        (r) => r.priceVersion == friend.peakPrice,
+      );
+      expect(rate.rateGroup, upper.rateGroup);
       expect(friend.source, 'friend_grant');
-      Future<String> write(String? id) => changeOwnerSharing(
+      Future<String> write(String? id) => changePricedSharing(
         handle: provider.handle,
         pairingHandle: login.pairingHandle,
         intent: SharingIntent(
@@ -93,6 +99,7 @@ void main() {
           nodeId: rate.nodeId,
           action: id == null ? 'publish' : 'unlist',
           rate: id == null ? rate : null,
+          peakRate: id == null ? upper : null,
           sourceId: id,
           maxJobs: id == null ? 1 : 0,
           maxCredits: id == null ? '900' : '0',
@@ -102,6 +109,12 @@ void main() {
         ),
       );
       final listed = await write(null);
+      expect(
+        (await page()).sources
+            .singleWhere((s) => s.sourceId == listed)
+            .peakPrice,
+        upper.priceVersion,
+      );
       expect(
         (await page()).sources.map((s) => s.sourceId),
         unorderedEquals([friend.sourceId, listed]),

@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 66802381;
+  int get rustContentHash => 2008968623;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -517,16 +517,16 @@ abstract class RustLibApi extends BaseApi {
     required String action,
   });
 
-  Future<String> crateApiPersonalSupplyChangeOwnerSharing({
-    required String handle,
-    required String pairingHandle,
-    required SharingIntent intent,
-  });
-
   Future<String> crateApiPersonalSupplyChangePersonalSupply({
     required String handle,
     required String pairingHandle,
     required SupplyChange change,
+  });
+
+  Future<String> crateApiPersonalSupplyChangePricedSharing({
+    required String handle,
+    required String pairingHandle,
+    required SharingIntent intent,
   });
 
   Future<void> crateApiStudioChangeStudioProject({
@@ -5071,43 +5071,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<String> crateApiPersonalSupplyChangeOwnerSharing({
-    required String handle,
-    required String pairingHandle,
-    required SharingIntent intent,
-  }) {
-    return handler.executeNormal(
-      NormalTask(
-        callFfi: (port_) {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_String(handle, serializer);
-          sse_encode_String(pairingHandle, serializer);
-          sse_encode_box_autoadd_sharing_intent(intent, serializer);
-          pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 63,
-            port: port_,
-          );
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_String,
-          decodeErrorData: sse_decode_bridge_error,
-        ),
-        constMeta: kCrateApiPersonalSupplyChangeOwnerSharingConstMeta,
-        argValues: [handle, pairingHandle, intent],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiPersonalSupplyChangeOwnerSharingConstMeta =>
-      const TaskConstMeta(
-        debugName: "change_owner_sharing",
-        argNames: ["handle", "pairingHandle", "intent"],
-      );
-
-  @override
   Future<String> crateApiPersonalSupplyChangePersonalSupply({
     required String handle,
     required String pairingHandle,
@@ -5123,7 +5086,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 64,
+            funcId: 63,
             port: port_,
           );
         },
@@ -5142,6 +5105,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "change_personal_supply",
         argNames: ["handle", "pairingHandle", "change"],
+      );
+
+  @override
+  Future<String> crateApiPersonalSupplyChangePricedSharing({
+    required String handle,
+    required String pairingHandle,
+    required SharingIntent intent,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(handle, serializer);
+          sse_encode_String(pairingHandle, serializer);
+          sse_encode_box_autoadd_sharing_intent(intent, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 64,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiPersonalSupplyChangePricedSharingConstMeta,
+        argValues: [handle, pairingHandle, intent],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPersonalSupplyChangePricedSharingConstMeta =>
+      const TaskConstMeta(
+        debugName: "change_priced_sharing",
+        argNames: ["handle", "pairingHandle", "intent"],
       );
 
   @override
@@ -22005,18 +22005,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SharedSource dco_decode_shared_source(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return SharedSource(
       source: dco_decode_String(arr[0]),
       sourceId: dco_decode_String(arr[1]),
       nodeId: dco_decode_String(arr[2]),
       buyer: dco_decode_opt_String(arr[3]),
       priceVersion: dco_decode_opt_String(arr[4]),
-      free: dco_decode_bool(arr[5]),
-      jobsLeft: dco_decode_u_32(arr[6]),
-      amountLeft: dco_decode_String(arr[7]),
-      endsUnix: dco_decode_u_32(arr[8]),
+      peakPrice: dco_decode_opt_String(arr[5]),
+      free: dco_decode_bool(arr[6]),
+      jobsLeft: dco_decode_u_32(arr[7]),
+      amountLeft: dco_decode_String(arr[8]),
+      endsUnix: dco_decode_u_32(arr[9]),
     );
   }
 
@@ -22024,8 +22025,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SharingIntent dco_decode_sharing_intent(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return SharingIntent(
       userId: dco_decode_String(arr[0]),
       ownerId: dco_decode_String(arr[1]),
@@ -22034,11 +22035,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       buyer: dco_decode_opt_String(arr[4]),
       sourceId: dco_decode_opt_String(arr[5]),
       rate: dco_decode_opt_box_autoadd_sharing_rate(arr[6]),
-      maxJobs: dco_decode_u_32(arr[7]),
-      maxCredits: dco_decode_String(arr[8]),
-      endsUnix: dco_decode_u_32(arr[9]),
-      approveFree: dco_decode_bool(arr[10]),
-      confirmed: dco_decode_bool(arr[11]),
+      peakRate: dco_decode_opt_box_autoadd_sharing_rate(arr[7]),
+      maxJobs: dco_decode_u_32(arr[8]),
+      maxCredits: dco_decode_String(arr[9]),
+      endsUnix: dco_decode_u_32(arr[10]),
+      approveFree: dco_decode_bool(arr[11]),
+      confirmed: dco_decode_bool(arr[12]),
     );
   }
 
@@ -22046,19 +22048,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SharingRate dco_decode_sharing_rate(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return SharingRate(
-      nodeId: dco_decode_String(arr[0]),
-      region: dco_decode_String(arr[1]),
-      modelVersion: dco_decode_String(arr[2]),
-      modelSha256: dco_decode_String(arr[3]),
-      priceVersion: dco_decode_String(arr[4]),
-      inputPrice: dco_decode_String(arr[5]),
-      outputPrice: dco_decode_String(arr[6]),
-      outputLimit: dco_decode_u_32(arr[7]),
-      feeBps: dco_decode_u_16(arr[8]),
-      basis: dco_decode_String(arr[9]),
+      rateGroup: dco_decode_String(arr[0]),
+      nodeId: dco_decode_String(arr[1]),
+      region: dco_decode_String(arr[2]),
+      modelVersion: dco_decode_String(arr[3]),
+      modelSha256: dco_decode_String(arr[4]),
+      priceVersion: dco_decode_String(arr[5]),
+      inputPrice: dco_decode_String(arr[6]),
+      outputPrice: dco_decode_String(arr[7]),
+      outputLimit: dco_decode_u_32(arr[8]),
+      feeBps: dco_decode_u_16(arr[9]),
+      basis: dco_decode_String(arr[10]),
     );
   }
 
@@ -28776,6 +28779,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_nodeId = sse_decode_String(deserializer);
     var var_buyer = sse_decode_opt_String(deserializer);
     var var_priceVersion = sse_decode_opt_String(deserializer);
+    var var_peakPrice = sse_decode_opt_String(deserializer);
     var var_free = sse_decode_bool(deserializer);
     var var_jobsLeft = sse_decode_u_32(deserializer);
     var var_amountLeft = sse_decode_String(deserializer);
@@ -28786,6 +28790,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       nodeId: var_nodeId,
       buyer: var_buyer,
       priceVersion: var_priceVersion,
+      peakPrice: var_peakPrice,
       free: var_free,
       jobsLeft: var_jobsLeft,
       amountLeft: var_amountLeft,
@@ -28803,6 +28808,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_buyer = sse_decode_opt_String(deserializer);
     var var_sourceId = sse_decode_opt_String(deserializer);
     var var_rate = sse_decode_opt_box_autoadd_sharing_rate(deserializer);
+    var var_peakRate = sse_decode_opt_box_autoadd_sharing_rate(deserializer);
     var var_maxJobs = sse_decode_u_32(deserializer);
     var var_maxCredits = sse_decode_String(deserializer);
     var var_endsUnix = sse_decode_u_32(deserializer);
@@ -28816,6 +28822,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       buyer: var_buyer,
       sourceId: var_sourceId,
       rate: var_rate,
+      peakRate: var_peakRate,
       maxJobs: var_maxJobs,
       maxCredits: var_maxCredits,
       endsUnix: var_endsUnix,
@@ -28827,6 +28834,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   SharingRate sse_decode_sharing_rate(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_rateGroup = sse_decode_String(deserializer);
     var var_nodeId = sse_decode_String(deserializer);
     var var_region = sse_decode_String(deserializer);
     var var_modelVersion = sse_decode_String(deserializer);
@@ -28838,6 +28846,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_feeBps = sse_decode_u_16(deserializer);
     var var_basis = sse_decode_String(deserializer);
     return SharingRate(
+      rateGroup: var_rateGroup,
       nodeId: var_nodeId,
       region: var_region,
       modelVersion: var_modelVersion,
@@ -34488,6 +34497,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.nodeId, serializer);
     sse_encode_opt_String(self.buyer, serializer);
     sse_encode_opt_String(self.priceVersion, serializer);
+    sse_encode_opt_String(self.peakPrice, serializer);
     sse_encode_bool(self.free, serializer);
     sse_encode_u_32(self.jobsLeft, serializer);
     sse_encode_String(self.amountLeft, serializer);
@@ -34504,6 +34514,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.buyer, serializer);
     sse_encode_opt_String(self.sourceId, serializer);
     sse_encode_opt_box_autoadd_sharing_rate(self.rate, serializer);
+    sse_encode_opt_box_autoadd_sharing_rate(self.peakRate, serializer);
     sse_encode_u_32(self.maxJobs, serializer);
     sse_encode_String(self.maxCredits, serializer);
     sse_encode_u_32(self.endsUnix, serializer);
@@ -34514,6 +34525,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_sharing_rate(SharingRate self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.rateGroup, serializer);
     sse_encode_String(self.nodeId, serializer);
     sse_encode_String(self.region, serializer);
     sse_encode_String(self.modelVersion, serializer);

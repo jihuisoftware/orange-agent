@@ -291,6 +291,7 @@ pub async fn submit_delivery_position(
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SharingRate {
+    pub rate_group: String,
     pub node_id: String,
     pub region: String,
     pub model_version: String,
@@ -313,6 +314,8 @@ pub struct SharedSource {
     pub buyer: Option<String>,
     #[serde(deserialize_with = "serde::Deserialize::deserialize")]
     pub price_version: Option<String>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub peak_price: Option<String>,
     pub free: bool,
     pub jobs_left: u32,
     pub amount_left: String,
@@ -342,6 +345,7 @@ pub struct SharingIntent {
     pub buyer: Option<String>,
     pub source_id: Option<String>,
     pub rate: Option<SharingRate>,
+    pub peak_rate: Option<SharingRate>,
     pub max_jobs: u32,
     pub max_credits: String,
     pub ends_unix: u32,
@@ -355,7 +359,7 @@ pub async fn read_owner_sharing(
 ) -> Result<OwnerSharing, BridgeError> {
     personal_supply::sharing::read(&handle, &pairing_handle, after).await
 }
-pub async fn change_owner_sharing(
+pub async fn change_priced_sharing(
     handle: String,
     pairing_handle: String,
     intent: SharingIntent,

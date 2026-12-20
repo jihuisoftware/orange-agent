@@ -40,6 +40,9 @@ def check_sharing(server):
             or schemas['OwnerSharingApproval']['properties']['scope']!={'const':'supply:sharing'}
             or op['confirmed']!={'const':True}
             or {s['properties']['action']['const'] for s in op['operation']['oneOf']}!={'grant','publish','withdraw','unlist'}
+            or 'peak_price' not in schemas['Source']['required']
+            or 'rate_group' not in schemas['Rate']['required']
+            or schemas['Terms']['properties']['peak_rate']!={'$ref':'#/components/schemas/Rate'}
             or schemas['Terms']['properties']['rate']!={'$ref':'#/components/schemas/Rate'}
             or any(s.get('additionalProperties') is not False for s in schemas.values())):
         raise ValueError('Grant or visibility semantics changed')

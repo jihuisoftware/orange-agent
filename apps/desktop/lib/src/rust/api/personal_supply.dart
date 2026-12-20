@@ -141,11 +141,11 @@ Future<OwnerSharing> readOwnerSharing({
   after: after,
 );
 
-Future<String> changeOwnerSharing({
+Future<String> changePricedSharing({
   required String handle,
   required String pairingHandle,
   required SharingIntent intent,
-}) => RustLib.instance.api.crateApiPersonalSupplyChangeOwnerSharing(
+}) => RustLib.instance.api.crateApiPersonalSupplyChangePricedSharing(
   handle: handle,
   pairingHandle: pairingHandle,
   intent: intent,
@@ -366,6 +366,7 @@ class SharedSource {
   final String nodeId;
   final String? buyer;
   final String? priceVersion;
+  final String? peakPrice;
   final bool free;
   final int jobsLeft;
   final String amountLeft;
@@ -377,6 +378,7 @@ class SharedSource {
     required this.nodeId,
     this.buyer,
     this.priceVersion,
+    this.peakPrice,
     required this.free,
     required this.jobsLeft,
     required this.amountLeft,
@@ -390,6 +392,7 @@ class SharedSource {
       nodeId.hashCode ^
       buyer.hashCode ^
       priceVersion.hashCode ^
+      peakPrice.hashCode ^
       free.hashCode ^
       jobsLeft.hashCode ^
       amountLeft.hashCode ^
@@ -405,6 +408,7 @@ class SharedSource {
           nodeId == other.nodeId &&
           buyer == other.buyer &&
           priceVersion == other.priceVersion &&
+          peakPrice == other.peakPrice &&
           free == other.free &&
           jobsLeft == other.jobsLeft &&
           amountLeft == other.amountLeft &&
@@ -419,6 +423,7 @@ class SharingIntent {
   final String? buyer;
   final String? sourceId;
   final SharingRate? rate;
+  final SharingRate? peakRate;
   final int maxJobs;
   final String maxCredits;
   final int endsUnix;
@@ -433,6 +438,7 @@ class SharingIntent {
     this.buyer,
     this.sourceId,
     this.rate,
+    this.peakRate,
     required this.maxJobs,
     required this.maxCredits,
     required this.endsUnix,
@@ -449,6 +455,7 @@ class SharingIntent {
       buyer.hashCode ^
       sourceId.hashCode ^
       rate.hashCode ^
+      peakRate.hashCode ^
       maxJobs.hashCode ^
       maxCredits.hashCode ^
       endsUnix.hashCode ^
@@ -467,6 +474,7 @@ class SharingIntent {
           buyer == other.buyer &&
           sourceId == other.sourceId &&
           rate == other.rate &&
+          peakRate == other.peakRate &&
           maxJobs == other.maxJobs &&
           maxCredits == other.maxCredits &&
           endsUnix == other.endsUnix &&
@@ -475,6 +483,7 @@ class SharingIntent {
 }
 
 class SharingRate {
+  final String rateGroup;
   final String nodeId;
   final String region;
   final String modelVersion;
@@ -487,6 +496,7 @@ class SharingRate {
   final String basis;
 
   const SharingRate({
+    required this.rateGroup,
     required this.nodeId,
     required this.region,
     required this.modelVersion,
@@ -501,6 +511,7 @@ class SharingRate {
 
   @override
   int get hashCode =>
+      rateGroup.hashCode ^
       nodeId.hashCode ^
       region.hashCode ^
       modelVersion.hashCode ^
@@ -517,6 +528,7 @@ class SharingRate {
       identical(this, other) ||
       other is SharingRate &&
           runtimeType == other.runtimeType &&
+          rateGroup == other.rateGroup &&
           nodeId == other.nodeId &&
           region == other.region &&
           modelVersion == other.modelVersion &&

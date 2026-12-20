@@ -310,7 +310,7 @@
         "updateSupplyWindow",
         "readDeliveryReviews",
         "readOwnerSharing",
-        "changeOwnerSharing",
+        "changePricedSharing",
         "submitDeliveryPosition"
       ]
     },

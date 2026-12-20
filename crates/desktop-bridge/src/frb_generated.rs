@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 66802381;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2008968623;
 
 // Section: executor
 
@@ -2762,50 +2762,6 @@ fn wire__crate__api__extensions__change_extension_impl(
         },
     )
 }
-fn wire__crate__api__personal_supply__change_owner_sharing_impl(
-    port_: flutter_rust_bridge::for_generated::MessagePort,
-    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
-    rust_vec_len_: i32,
-    data_len_: i32,
-) {
-    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
-        flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "change_owner_sharing",
-            port: Some(port_),
-            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
-        },
-        move || {
-            let message = unsafe {
-                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
-                    ptr_,
-                    rust_vec_len_,
-                    data_len_,
-                )
-            };
-            let mut deserializer =
-                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
-            let api_handle = <String>::sse_decode(&mut deserializer);
-            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
-            let api_intent =
-                <crate::api::personal_supply::SharingIntent>::sse_decode(&mut deserializer);
-            deserializer.end();
-            move |context| async move {
-                transform_result_sse::<_, crate::api::host::BridgeError>(
-                    (move || async move {
-                        let output_ok = crate::api::personal_supply::change_owner_sharing(
-                            api_handle,
-                            api_pairing_handle,
-                            api_intent,
-                        )
-                        .await?;
-                        std::result::Result::Ok(output_ok)
-                    })()
-                    .await,
-                )
-            }
-        },
-    )
-}
 fn wire__crate__api__personal_supply__change_personal_supply_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2840,6 +2796,50 @@ fn wire__crate__api__personal_supply__change_personal_supply_impl(
                             api_handle,
                             api_pairing_handle,
                             api_change,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__personal_supply__change_priced_sharing_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "change_priced_sharing",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_pairing_handle = <String>::sse_decode(&mut deserializer);
+            let api_intent =
+                <crate::api::personal_supply::SharingIntent>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::personal_supply::change_priced_sharing(
+                            api_handle,
+                            api_pairing_handle,
+                            api_intent,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -22324,6 +22324,7 @@ impl SseDecode for crate::api::personal_supply::SharedSource {
         let mut var_nodeId = <String>::sse_decode(deserializer);
         let mut var_buyer = <Option<String>>::sse_decode(deserializer);
         let mut var_priceVersion = <Option<String>>::sse_decode(deserializer);
+        let mut var_peakPrice = <Option<String>>::sse_decode(deserializer);
         let mut var_free = <bool>::sse_decode(deserializer);
         let mut var_jobsLeft = <u32>::sse_decode(deserializer);
         let mut var_amountLeft = <String>::sse_decode(deserializer);
@@ -22334,6 +22335,7 @@ impl SseDecode for crate::api::personal_supply::SharedSource {
             node_id: var_nodeId,
             buyer: var_buyer,
             price_version: var_priceVersion,
+            peak_price: var_peakPrice,
             free: var_free,
             jobs_left: var_jobsLeft,
             amount_left: var_amountLeft,
@@ -22353,6 +22355,8 @@ impl SseDecode for crate::api::personal_supply::SharingIntent {
         let mut var_sourceId = <Option<String>>::sse_decode(deserializer);
         let mut var_rate =
             <Option<crate::api::personal_supply::SharingRate>>::sse_decode(deserializer);
+        let mut var_peakRate =
+            <Option<crate::api::personal_supply::SharingRate>>::sse_decode(deserializer);
         let mut var_maxJobs = <u32>::sse_decode(deserializer);
         let mut var_maxCredits = <String>::sse_decode(deserializer);
         let mut var_endsUnix = <u32>::sse_decode(deserializer);
@@ -22366,6 +22370,7 @@ impl SseDecode for crate::api::personal_supply::SharingIntent {
             buyer: var_buyer,
             source_id: var_sourceId,
             rate: var_rate,
+            peak_rate: var_peakRate,
             max_jobs: var_maxJobs,
             max_credits: var_maxCredits,
             ends_unix: var_endsUnix,
@@ -22378,6 +22383,7 @@ impl SseDecode for crate::api::personal_supply::SharingIntent {
 impl SseDecode for crate::api::personal_supply::SharingRate {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_rateGroup = <String>::sse_decode(deserializer);
         let mut var_nodeId = <String>::sse_decode(deserializer);
         let mut var_region = <String>::sse_decode(deserializer);
         let mut var_modelVersion = <String>::sse_decode(deserializer);
@@ -22389,6 +22395,7 @@ impl SseDecode for crate::api::personal_supply::SharingRate {
         let mut var_feeBps = <u16>::sse_decode(deserializer);
         let mut var_basis = <String>::sse_decode(deserializer);
         return crate::api::personal_supply::SharingRate {
+            rate_group: var_rateGroup,
             node_id: var_nodeId,
             region: var_region,
             model_version: var_modelVersion,
@@ -23804,13 +23811,13 @@ fn pde_ffi_dispatcher_primary_impl(
         62 => {
             wire__crate__api__extensions__change_extension_impl(port, ptr, rust_vec_len, data_len)
         }
-        63 => wire__crate__api__personal_supply__change_owner_sharing_impl(
+        63 => wire__crate__api__personal_supply__change_personal_supply_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__personal_supply__change_personal_supply_impl(
+        64 => wire__crate__api__personal_supply__change_priced_sharing_impl(
             port,
             ptr,
             rust_vec_len,
@@ -29587,6 +29594,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SharedSource
             self.node_id.into_into_dart().into_dart(),
             self.buyer.into_into_dart().into_dart(),
             self.price_version.into_into_dart().into_dart(),
+            self.peak_price.into_into_dart().into_dart(),
             self.free.into_into_dart().into_dart(),
             self.jobs_left.into_into_dart().into_dart(),
             self.amount_left.into_into_dart().into_dart(),
@@ -29617,6 +29625,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SharingInten
             self.buyer.into_into_dart().into_dart(),
             self.source_id.into_into_dart().into_dart(),
             self.rate.into_into_dart().into_dart(),
+            self.peak_rate.into_into_dart().into_dart(),
             self.max_jobs.into_into_dart().into_dart(),
             self.max_credits.into_into_dart().into_dart(),
             self.ends_unix.into_into_dart().into_dart(),
@@ -29641,6 +29650,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_supply::SharingInten
 impl flutter_rust_bridge::IntoDart for crate::api::personal_supply::SharingRate {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.rate_group.into_into_dart().into_dart(),
             self.node_id.into_into_dart().into_dart(),
             self.region.into_into_dart().into_dart(),
             self.model_version.into_into_dart().into_dart(),
@@ -34549,6 +34559,7 @@ impl SseEncode for crate::api::personal_supply::SharedSource {
         <String>::sse_encode(self.node_id, serializer);
         <Option<String>>::sse_encode(self.buyer, serializer);
         <Option<String>>::sse_encode(self.price_version, serializer);
+        <Option<String>>::sse_encode(self.peak_price, serializer);
         <bool>::sse_encode(self.free, serializer);
         <u32>::sse_encode(self.jobs_left, serializer);
         <String>::sse_encode(self.amount_left, serializer);
@@ -34566,6 +34577,7 @@ impl SseEncode for crate::api::personal_supply::SharingIntent {
         <Option<String>>::sse_encode(self.buyer, serializer);
         <Option<String>>::sse_encode(self.source_id, serializer);
         <Option<crate::api::personal_supply::SharingRate>>::sse_encode(self.rate, serializer);
+        <Option<crate::api::personal_supply::SharingRate>>::sse_encode(self.peak_rate, serializer);
         <u32>::sse_encode(self.max_jobs, serializer);
         <String>::sse_encode(self.max_credits, serializer);
         <u32>::sse_encode(self.ends_unix, serializer);
@@ -34577,6 +34589,7 @@ impl SseEncode for crate::api::personal_supply::SharingIntent {
 impl SseEncode for crate::api::personal_supply::SharingRate {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.rate_group, serializer);
         <String>::sse_encode(self.node_id, serializer);
         <String>::sse_encode(self.region, serializer);
         <String>::sse_encode(self.model_version, serializer);

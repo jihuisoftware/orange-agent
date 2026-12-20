@@ -24,6 +24,25 @@ class _Editor extends State<OwnerSharingEditor> {
   final _credits = TextEditingController();
   late final _clock = Stopwatch()..start();
   SharingRate? _selected;
+  SharingRate? _peak;
+  static const _rule = '该设备同一执行配置近 15 分钟有至少 3 笔正额结算时使用高档，否则使用基础价。已接单不改价。';
+  List<SharingRate> _upperRates(SharingRate base) => _page.rates
+      .where(
+        (r) =>
+            r.rateGroup == base.rateGroup &&
+            r.nodeId == base.nodeId &&
+            r.modelSha256 == base.modelSha256 &&
+            r.modelVersion == base.modelVersion &&
+            r.region == base.region &&
+            r.outputLimit == base.outputLimit &&
+            r.feeBps == base.feeBps &&
+            r.priceVersion != base.priceVersion &&
+            int.parse(r.inputPrice) >= int.parse(base.inputPrice) &&
+            int.parse(r.outputPrice) >= int.parse(base.outputPrice) &&
+            (r.inputPrice != base.inputPrice ||
+                r.outputPrice != base.outputPrice),
+      )
+      .toList();
   bool _public = false;
   int _hours = 1;
   String? _error;
@@ -86,6 +105,7 @@ class _Editor extends State<OwnerSharingEditor> {
         action: _public ? 'publish' : 'grant',
         buyer: _public ? null : buyer,
         rate: rate,
+        peakRate: _peak,
         maxJobs: count,
         maxCredits: _free ? '0' : '$cap',
         endsUnix: deadline,
@@ -124,6 +144,7 @@ class _Editor extends State<OwnerSharingEditor> {
         action: decision.action,
         buyer: decision.buyer,
         rate: decision.rate,
+        peakRate: decision.peakRate,
         sourceId: decision.sourceId,
         maxJobs: decision.maxJobs,
         maxCredits: decision.maxCredits,
@@ -131,6 +152,37 @@ class _Editor extends State<OwnerSharingEditor> {
         approveFree: decision.approveFree,
         confirmed: true,
       ),
+    );
+  }
+
+  Widget _pricing(SharingRate r) {
+    final choices = _upperRates(r);
+    if (choices.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          key: ValueKey('pricing-${r.priceVersion}'),
+          initialValue: _peak?.priceVersion ?? '',
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: '定价方式'),
+          items: [
+            const DropdownMenuItem(value: '', child: Text('固定费率')),
+            for (final upper in choices)
+              DropdownMenuItem(
+                value: upper.priceVersion,
+                child: Text(
+                  '自动 · 高档 ${upper.inputPrice} / ${upper.outputPrice} · ${upper.priceVersion}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+          ],
+          onChanged: (v) => setState(
+            () => _peak = choices.where((p) => p.priceVersion == v).firstOrNull,
+          ),
+        ),
+        if (_peak != null) const Text(_rule),
+      ],
     );
   }
 
@@ -167,6 +219,10 @@ class _Editor extends State<OwnerSharingEditor> {
             ),
             SelectableText('${_label(r)}\n模型摘要 ${r.modelSha256}'),
             Text('${_charge(r)}。单次最多输出 ${r.outputLimit} 个 token。'),
+            if (decision.peakRate case final upper?) ...[
+              Text('自动定价 · 高档 ${upper.priceVersion} · ${_charge(upper)}'),
+              const Text(_rule),
+            ],
             Text(
               '最多 ${decision.maxJobs} 次 · 累计上限 ${decision.maxCredits} 测试微积分\n截止 ${_end(decision.endsUnix)}',
             ),
@@ -218,6 +274,8 @@ class _Editor extends State<OwnerSharingEditor> {
                   Text(
                     '${s.free ? "免费" : "剩余 ${s.amountLeft} 微积分"} · 余 ${s.jobsLeft} 次 · ${_end(s.endsUnix)} 到期',
                   ),
+                  if (s.peakPrice != null)
+                    Text('自动定价 · ${s.priceVersion} / ${s.peakPrice}'),
                   TextButton(
                     onPressed: () => _stop(s),
                     child: Text(s.buyer == null ? '停止公开挂牌' : '移除好友授权'),
@@ -262,6 +320,7 @@ class _Editor extends State<OwnerSharingEditor> {
             ],
             onChanged: (r) => setState(() {
               _selected = r;
+              _peak = null;
               _credits.clear();
               _error = null;
             }),
@@ -269,6 +328,7 @@ class _Editor extends State<OwnerSharingEditor> {
           if (_page.moreRates) const Text('仅列出前 100 个费率。'),
           if (_rate case final r?) ...[
             Text(_charge(r)),
+            if (!_free) _pricing(r),
             _number(_jobs, '最多接单次数', 6),
             if (!_free) _number(_credits, '累计上限（测试微积分）', 13),
             DropdownButtonFormField<int>(
