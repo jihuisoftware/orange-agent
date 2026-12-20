@@ -8,8 +8,15 @@ use opentelemetry::{
     KeyValue,
     metrics::{Counter, Gauge, Meter},
 };
-use std::{collections::BTreeMap, time::Duration};
-use tokio::{sync::watch, time::timeout};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+use tokio::{
+    sync::{OnceCell, watch},
+    time::timeout,
+};
 
 pub(super) struct Indexes(BTreeMap<String, Shard>);
 
@@ -19,6 +26,10 @@ struct SyncStats {
     remaining: Gauge<u64>,
     failures: Counter<u64>,
     wait_timeouts: Counter<u64>,
+    shared_reads: Counter<u64>,
+    read_failures: Counter<u64>,
+    pool_timeouts: Counter<u64>,
+    read_deadlines: Counter<u64>,
     labels: [KeyValue; 1],
 }
 
@@ -48,6 +59,18 @@ impl SyncStats {
                 .u64_counter("orange.personal.index.wait.timeouts")
                 .with_description("Searches whose wait for a committed revision timed out")
                 .build(),
+            shared_reads: meter
+                .u64_counter("orange.personal.index.shared.reads")
+                .build(),
+            read_failures: meter
+                .u64_counter("orange.personal.index.read.failures")
+                .build(),
+            pool_timeouts: meter
+                .u64_counter("orange.personal.index.pool.timeouts")
+                .build(),
+            read_deadlines: meter
+                .u64_counter("orange.personal.index.read.deadlines")
+                .build(),
             labels: [KeyValue::new("region", region.to_owned())],
         };
         stats.ready.record(0, &stats.labels);
@@ -64,7 +87,50 @@ impl SyncStats {
     }
 }
 
+// Keep at most one joinable in-flight statement per region. The weak
+// reference cannot retain a result and completed reads are never reused.
+// Buyer-specific filtering, pricing and authorization always happen separately.
+type Read = OnceCell<Result<Option<Page>, ()>>;
+struct InFlight {
+    revision: i64,
+    model: String,
+    limit: i64,
+    read: Weak<Read>,
+}
+
+#[derive(Default)]
+struct Reads(Mutex<Option<InFlight>>);
+
+impl Reads {
+    fn join(
+        &self,
+        revision: i64,
+        model: &str,
+        limit: i64,
+    ) -> Result<(Arc<Read>, bool), ArtifactError> {
+        let mut slot = self.0.lock().map_err(|_| Unavailable)?;
+        if let Some(current) = slot.as_ref()
+            && current.revision == revision
+            && current.model == model
+            && current.limit == limit
+            && let Some(read) = current.read.upgrade()
+            && !read.initialized()
+        {
+            return Ok((read, true));
+        }
+        let read = Arc::new(OnceCell::new());
+        *slot = Some(InFlight {
+            revision,
+            model: model.to_owned(),
+            limit,
+            read: Arc::downgrade(&read),
+        });
+        Ok((read, false))
+    }
+}
+
 struct Shard {
+    reads: Reads,
     stats: Option<SyncStats>,
     db: PgPool,
     // These are hints only. Every search still reads the shard and validates
@@ -74,6 +140,53 @@ struct Shard {
 }
 
 impl Shard {
+    async fn read(
+        &self,
+        region: &str,
+        revision: i64,
+        digest: &str,
+        limit: i64,
+        now: f64,
+    ) -> Result<Page, ArtifactError> {
+        let (cell, shared) = self.reads.join(revision, digest, limit)?;
+        if shared && let Some(stats) = &self.stats {
+            stats.shared_reads.add(1, &stats.labels);
+        }
+        // A cancelled initializer may be replaced by another waiting reader.
+        // Only this anonymous SELECT can be retried by OnceCell.
+        const READ_SQL:&str="SELECT stream::text,revision,tip::text,ARRAY(
+                    SELECT origin::text FROM orange_index.postings
+                    WHERE ends>to_timestamp($4) AND (model IS NULL OR model=$2) AND (ceiling IS NULL OR ceiling>=$3)
+                    ORDER BY origin LIMIT 4097)
+                 FROM orange_index.cursor_state WHERE region=$1 AND refreshed_at BETWEEN
+                    statement_timestamp()-interval '45 seconds' AND statement_timestamp()";
+        let page = cell
+            .get_or_init(|| async {
+                sqlx::query_as(READ_SQL)
+                    .bind(region)
+                    .bind(digest)
+                    .bind(limit)
+                    .bind(now)
+                    .fetch_optional(&self.db)
+                    .await
+                    .map_err(|error| {
+                        if let Some(stats) = &self.stats {
+                            if matches!(error, sqlx::Error::PoolTimedOut) {
+                                stats.pool_timeouts.add(1, &stats.labels);
+                            } else {
+                                stats.read_failures.add(1, &stats.labels);
+                            }
+                        }
+                    })
+            })
+            .await;
+        match page {
+            Ok(Some(row)) if row.3.len() <= 4096 => Ok(row.clone()),
+            Ok(None) => Err(NotReady),
+            _ => Err(Unavailable),
+        }
+    }
+
     async fn wait_for_revision(&self, revision: i64) {
         // No synchronizer (e.g. an offline inspection) means no waiting.
         if self.wanted.receiver_count() == 0 {
@@ -228,6 +341,7 @@ impl Indexes {
             pools.insert(
                 e.region,
                 Shard {
+                    reads: Reads::default(),
                     stats,
                     db: pool,
                     wanted: watch::channel(-1).0,
@@ -325,32 +439,20 @@ impl ArtifactStore {
         let digest = &meter.descriptor().model_sha256;
         let reads = targets.iter().map(|(region, revision, now)| async move {
             let shard = indexes.0.get(region).ok_or(Unavailable)?;
-            shard.wait_for_revision(*revision).await;
-            let db = &shard.db;
-            let page: Page = sqlx::query_as(
-                "SELECT stream::text,revision,tip::text,ARRAY(
-                    SELECT origin::text FROM orange_index.postings
-                    WHERE ends>to_timestamp($4) AND (model IS NULL OR model=$2) AND (ceiling IS NULL OR ceiling>=$3)
-                    ORDER BY origin LIMIT 4097)
-                 FROM orange_index.cursor_state WHERE region=$1 AND refreshed_at BETWEEN
-                    statement_timestamp()-interval '45 seconds' AND statement_timestamp()",
-            )
-            .bind(region)
-            .bind(digest)
-            .bind(limit)
-            .bind(now)
-            .fetch_optional(db)
+            let page = timeout(Duration::from_secs(2), async {
+                shard.wait_for_revision(*revision).await;
+                shard.read(region, *revision, digest, limit, *now).await
+            })
             .await
-            .map_err(|_| Unavailable)?
-            .ok_or(NotReady)?;
-            if page.3.len() > 4096 {
-                return Err(Unavailable);
-            }
+            .map_err(|_| {
+                if let Some(stats) = &shard.stats {
+                    stats.read_deadlines.add(1, &stats.labels);
+                }
+                Unavailable
+            })??;
             Ok::<_, ArtifactError>((region.clone(), page))
         });
-        let pages = timeout(Duration::from_secs(2), try_join_all(reads))
-            .await
-            .map_err(|_| Unavailable)??;
+        let pages = try_join_all(reads).await?;
         Ok(Some(Pages(pages.into_iter().collect())))
     }
 }
@@ -489,4 +591,26 @@ async fn refresh(primary: &PgPool, db: &PgPool, region: &str) -> Result<(i64, i6
         .bind(delta).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok((next, head))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_concurrent_identical_public_reads_can_join() {
+        let reads = Reads::default();
+        let (a, shared) = reads.join(2, "model", 32).unwrap();
+        assert!(!shared);
+        let (b, shared) = reads.join(2, "model", 32).unwrap();
+        assert!(shared && Arc::ptr_eq(&a, &b));
+        a.set(Ok(None)).unwrap();
+        assert!(!reads.join(2, "model", 32).unwrap().1);
+        for (revision, model, limit) in [(3, "model", 32), (2, "other", 32), (2, "model", 64)] {
+            let (first, _) = reads.join(2, "model", 32).unwrap();
+            let (second, shared) = reads.join(revision, model, limit).unwrap();
+            assert!(!shared && !Arc::ptr_eq(&first, &second));
+            drop(second);
+            assert!(!reads.join(revision, model, limit).unwrap().1);
+        }
+    }
 }

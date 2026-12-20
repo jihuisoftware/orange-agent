@@ -161,9 +161,35 @@ async fn outage() {
                     .execute(&mut *lock)
                     .await
                     .unwrap();
-                let (status, page) = run(&request).await;
-                assert_eq!(status, 503);
-                assert!(page.get("directory").is_none());
+                // Observe the real relation lock, not a mock call counter. Even
+                // with simultaneous requests only one SELECT should be queued.
+                let traffic = stream::iter(0..8)
+                    .map(|_| run(&request))
+                    .buffer_unordered(8)
+                    .collect::<Vec<_>>();
+                let observe = async {
+                    let mut peak = 0_i64;
+                    let deadline = std::time::Instant::now() + Duration::from_millis(650);
+                    while std::time::Instant::now() < deadline {
+                        let waiting:i64=sqlx::query_scalar("SELECT count(*) FROM pg_locks
+                            WHERE relation='orange_index.postings'::regclass AND NOT granted
+                            AND mode='AccessShareLock' AND database=(SELECT oid FROM pg_database WHERE datname=current_database())")
+                            .fetch_one(&mut *lock).await.unwrap();
+                        peak = peak.max(waiting);
+                        tokio::time::sleep(Duration::from_millis(15)).await;
+                    }
+                    peak
+                };
+                let (responses, peak) = tokio::join!(traffic, observe);
+                assert_eq!(peak, 1);
+                assert_eq!(responses.len(), 8);
+                for (status, page) in responses {
+                    assert_eq!(status, 503);
+                    assert!(page.get("directory").is_none());
+                }
+                println!(
+                    "PERSONAL_INDEX_COALESCING requests=8 locked_readers_peak={peak} denied=8"
+                );
                 assert_eq!(search("jp").await.0, 200);
                 let mut us = request.clone();
                 us["search"]["region"] = json!("us");

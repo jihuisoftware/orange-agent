@@ -90,7 +90,7 @@ def expect_metrics(port, down=None, recovered=False):
             if not line.startswith("orange_personal_index_"):
                 continue
             item = re.fullmatch(
-                r'orange_personal_index_(ready|last_sync_seconds|remaining|failures_total|wait_timeouts_total)'
+                r'orange_personal_index_(ready|last_sync_seconds|remaining|failures_total|wait_timeouts_total|shared_reads_total|read_failures_total|pool_timeouts_total|read_deadlines_total)'
                 r'\{region="(cn|hk|us|jp)"\} ([0-9.eE+-]+)', line)
             if not item:
                 raise RuntimeError("Unexpected regional series or label")
@@ -151,10 +151,18 @@ def exercise(root, args, writer, peers, config):
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--pg-bin", type=Path, default=Path("/opt/homebrew/opt/postgresql@17/bin"))
-    cli.add_argument("--binary", type=Path, default=ROOT / "target/debug/orange-user-api")
+    cli.add_argument("--binary", type=Path, help="Existing release API to test instead of building current sources")
     cli.add_argument("--runtime", type=Path, default=ROOT / ".local/model-runtime")
     cli.add_argument("--seconds", type=int, choices=range(361), default=0, metavar="0..360")
     args = cli.parse_args()
+    # The service fault test precedes the Rust handler suite. Never silently
+    # exercise a leftover executable from an older checkout.
+    if args.binary is None:
+        output = subprocess.check_output(
+            ["cargo", "build", "--locked", "--offline", "-p", "orange-control-plane",
+             "--bin", "orange-user-api", "--message-format=json-render-diagnostics"], cwd=ROOT)
+        args.binary, = [Path(record["executable"]) for record in map(json.loads, output.splitlines())
+                        if record.get("executable") and record["target"]["name"] == "orange-user-api"]
     discovery = runpy.run_path(str(ROOT / "scripts/check-personal-http-metrics.py"))["discovery"]
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="oari-", dir="/private/tmp" if sys.platform=="darwin" else "/tmp") as folder, ExitStack() as stack:
