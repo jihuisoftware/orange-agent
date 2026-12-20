@@ -232,6 +232,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let path = args
         .next()
         .ok_or("usage: orange-worker <private-development-config.json>")?;
+    if path == "review-gpu" {
+        let file = args.next().ok_or("private worker profile required")?;
+        if args.next().is_some() {
+            return Err("expected one profile".into());
+        }
+        let config = orange_worker::host::WorkerConfig::read(std::path::Path::new(&file))?;
+        serde_json::to_writer(std::io::stdout().lock(), &config.gpu_review()?)?;
+        println!();
+        return Ok(());
+    }
     if path == "probe-transcription" {
         let config = args
             .next()

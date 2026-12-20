@@ -1,23 +1,24 @@
 use super::{DeviceSession, SessionError, WorkerSessionStore, execution, sessions};
 use orange_protocol::{
-    cleanup::{CpuCleanupEvidence, cleanup_digest},
-    execution::acknowledge_digest,
-    grpc::worker,
-    request_digest,
+    cleanup::ModelCleanup, execution::acknowledge_digest, grpc::worker, request_digest,
 };
 use prost::Message;
 use sqlx::Row;
 impl WorkerSessionStore {
-    pub(crate) async fn confirm_cpu_cleanup(
+    pub(crate) async fn confirm_model_cleanup(
         &self,
         s: &DeviceSession,
         r: &worker::CpuCleanupRequest,
+        gpu: bool,
     ) -> Result<worker::CpuCleanupReceipt, SessionError> {
         if s.cpu_cleanup_version != 1 || r.session_id != s.session_id {
             return Err(SessionError::Invalid);
         }
         let ack = r.accepted.as_ref().ok_or(SessionError::Invalid)?;
-        let evidence = CpuCleanupEvidence::parse(&r.evidence_json).ok_or(SessionError::Invalid)?;
+        let evidence = ModelCleanup::parse(&r.evidence_json).ok_or(SessionError::Invalid)?;
+        if gpu != matches!(&evidence, ModelCleanup::Nvidia(_)) {
+            return Err(SessionError::Invalid);
+        }
         let mut tx = self.pool.begin().await?;
         sqlx::query("SET LOCAL lock_timeout='3s'")
             .execute(&mut *tx)
@@ -41,7 +42,9 @@ impl WorkerSessionStore {
                 .fetch_one(&mut *tx)
                 .await?;
         let a = execution::decode(&row)?;
-        let digest = cleanup_digest(ack, &a, &evidence, &r.outcome).ok_or(SessionError::Invalid)?;
+        let digest = evidence
+            .request(ack, &a, &r.outcome)
+            .ok_or(SessionError::Invalid)?;
         if digest != r.request_digest
             || row.try_get::<Option<String>, _>("ack_digest")? != acknowledge_digest(ack, &a)
         {
@@ -49,13 +52,13 @@ impl WorkerSessionStore {
         }
         if row
             .try_get::<Option<String>, _>("supervisor_instance_id")?
-            .is_some_and(|v| v != evidence.grant.supervisor_instance)
+            .is_some_and(|v| v != evidence.grant().supervisor_instance)
         {
             return Err(SessionError::Invalid);
         }
         let lease = a.lease.as_ref().ok_or(SessionError::Invalid)?;
         let prior = sqlx::query(
-            "SELECT request_digest,receipt FROM worker_cpu_cleanup_receipts WHERE attempt_id=$1",
+            "SELECT request_digest,receipt FROM worker_model_cleanup_receipts WHERE attempt_id=$1",
         )
         .bind(&lease.attempt_id)
         .fetch_optional(&mut *tx)
@@ -78,14 +81,36 @@ impl WorkerSessionStore {
         ) {
             return Err(SessionError::Stale);
         }
-        if let Some(audio) = &a.transcription_input {
+        if let ModelCleanup::Nvidia(report) = &evidence {
+            // The profile is immutable. A later unlisting or disconnected
+            // session must not prevent a cleanup receipt for the old lease.
+            let valid: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM reviewed_gpu_profiles g
+                JOIN reviewed_execution_profiles r USING(execution_profile_id)
+                JOIN personal_trial_holds h ON h.job_id=$1
+                JOIN personal_text_reviews t ON t.quote_id=h.quote_id AND t.offer_id IS NOT NULL
+                WHERE g.node_id=$2 AND g.execution_profile_id=$3 AND r.execution_profile_digest=$4
+                  AND g.profile=$5 AND g.capabilities_digest=$6)",
+            )
+            .bind(&job)
+            .bind(&s.node_id)
+            .bind(&a.execution_profile_id)
+            .bind(&a.execution_profile_digest)
+            .bind(sqlx::types::Json(&report.profile))
+            .bind(report.profile.capabilities().ok_or(SessionError::Invalid)?)
+            .fetch_one(&mut *tx)
+            .await?;
+            if !valid {
+                return Err(SessionError::Unauthorized);
+            }
+        } else if let Some(audio) = &a.transcription_input {
             let valid:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM worker_transcription_profile_observations o JOIN transcription_process_identities i USING(observation_id)
                 WHERE o.observation_id=$1 AND o.session_id=$2 AND o.connection_epoch=$3 AND o.node_id=$4 AND o.execution_profile_id=$5
                 AND o.execution_profile_digest=$6 AND o.model_version=$7 AND o.model_sha256=$8 AND i.python_sha256=$9)")
                 .bind(&audio.observation_id).bind(&a.session_id).bind(i64::try_from(lease.connection_epoch).map_err(|_|SessionError::Invalid)?)
                 .bind(&s.node_id).bind(&a.execution_profile_id).bind(&a.execution_profile_digest).bind(&a.model_version_id).bind(&a.model_sha256)
-                .bind(&evidence.process.executable_sha256).fetch_one(&mut *tx).await?;
-            if !valid || evidence.process.pid.is_none() {
+                .bind(&evidence.process().executable_sha256).fetch_one(&mut *tx).await?;
+            if !valid || evidence.process().pid.is_none() {
                 return Err(SessionError::Invalid);
             }
         } else {
@@ -93,7 +118,7 @@ impl WorkerSessionStore {
             let execution_digest=request_digest("orange-owned-cpu-v1",&serde_json::json!({"backend_sha256":profile.try_get::<String,_>("executable_sha256")?,"model_sha256":profile.try_get::<String,_>("model_sha256")?,"model_bytes":profile.try_get::<i64,_>("model_bytes")?.to_string(),"model_version":profile.try_get::<String,_>("model_version_id")?,"context_tokens":profile.try_get::<i32,_>("context_tokens")?,"startup_timeout_ms":profile.try_get::<i64,_>("startup_timeout_ms")?.to_string(),"gpu_layers":0,"parallel":1,"threads":2})).map_err(|_|SessionError::Invalid)?;
             if execution_digest != a.execution_profile_digest
                 || execution_digest != profile.try_get::<String, _>("execution_profile_digest")?
-                || evidence.process.executable_sha256
+                || evidence.process().executable_sha256
                     != profile.try_get::<String, _>("executable_sha256")?
             {
                 return Err(SessionError::Invalid);
@@ -135,7 +160,7 @@ impl WorkerSessionStore {
             outcome: outcome.into(),
             response_commit_id: response.clone().unwrap_or_default(),
         };
-        sqlx::query("INSERT INTO worker_cpu_cleanup_receipts(attempt_id,job_id,node_id,model_instance_id,request_digest,receipt_id,receipt,evidence) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&lease.attempt_id).bind(&job).bind(&s.node_id).bind(&evidence.process.instance_id).bind(&digest).bind(&receipt.receipt_id).bind(receipt.encode_to_vec()).bind(serde_json::to_value(&evidence).map_err(|_|SessionError::Invalid)?).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO worker_model_cleanup_receipts(attempt_id,job_id,node_id,model_instance_id,request_digest,receipt_id,receipt,evidence) VALUES($1,$2,$3,$4,$5,$6,$7,$8)").bind(&lease.attempt_id).bind(&job).bind(&s.node_id).bind(&evidence.process().instance_id).bind(&digest).bind(&receipt.receipt_id).bind(receipt.encode_to_vec()).bind(serde_json::to_value(&evidence).map_err(|_|SessionError::Invalid)?).execute(&mut *tx).await?;
         sqlx::query("UPDATE worker_execution_attempts SET state='closed' WHERE attempt_id=$1")
             .bind(&lease.attempt_id)
             .execute(&mut *tx)
@@ -159,7 +184,16 @@ impl WorkerSessionStore {
             )
             .await?;
         }
-        execution::event(&mut tx, &lease.attempt_id, "cpu.cleanup_confirmed").await?;
+        execution::event(
+            &mut tx,
+            &lease.attempt_id,
+            if gpu {
+                "gpu.cleanup_confirmed"
+            } else {
+                "cpu.cleanup_confirmed"
+            },
+        )
+        .await?;
         sessions::finish(tx, s).await?;
         Ok(receipt)
     }

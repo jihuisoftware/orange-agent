@@ -56,10 +56,17 @@ impl ControlConnection {
         let lease = ack.lease.as_ref().ok_or(ControlError::Invalid)?;
         let deadline = self.stop_at.min(Instant::now() + Duration::from_secs(10));
         self.active = false;
-        let result = tokio::time::timeout_at(
-            tokio::time::Instant::from_std(deadline),
-            self.input_client.confirm_cpu_cleanup(request.clone()),
-        )
+        let result = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), async {
+            // Select the operation from validated stored evidence. Never
+            // retry via the CPU path if the gateway lacks GPU support.
+            if orange_protocol::gpu_cleanup::GpuCleanupEvidence::parse(&request.evidence_json)
+                .is_some()
+            {
+                self.input_client.confirm_gpu_cleanup(request.clone()).await
+            } else {
+                self.input_client.confirm_cpu_cleanup(request.clone()).await
+            }
+        })
         .await
         .map_err(|_| ControlError::Unavailable)?
         .map_err(status)?

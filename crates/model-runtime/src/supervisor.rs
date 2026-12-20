@@ -165,6 +165,27 @@ impl ManagedCpuModel {
         cancellation: tokio::sync::watch::Receiver<bool>,
         gpu_uuid: &str,
     ) -> Result<Self, ProcessError> {
+        Self::launch_nvidia(root, profile, cancellation, gpu_uuid, None).await
+    }
+
+    /// The authenticated contributor preallocates a journal identity. It
+    /// must independently validate the board, process and memory budget.
+    pub async fn launch_contributor_nvidia(
+        root: &Path,
+        profile: CpuProfile,
+        cancellation: tokio::sync::watch::Receiver<bool>,
+        gpu_uuid: &str,
+        instance_id: String,
+    ) -> Result<Self, ProcessError> {
+        Self::launch_nvidia(root, profile, cancellation, gpu_uuid, Some(instance_id)).await
+    }
+    async fn launch_nvidia(
+        root: &Path,
+        profile: CpuProfile,
+        cancellation: tokio::sync::watch::Receiver<bool>,
+        gpu_uuid: &str,
+        instance_id: Option<String>,
+    ) -> Result<Self, ProcessError> {
         if !cfg!(target_os = "linux")
             || !gpu_uuid.strip_prefix("GPU-").is_some_and(|s| {
                 uuid::Uuid::parse_str(s).is_ok_and(|id| !id.is_nil() && id.to_string() == s)
@@ -172,7 +193,16 @@ impl ManagedCpuModel {
         {
             return Err(ProcessError::Invalid);
         }
-        Self::launch_selected(root, profile, cancellation, None, 2, Some(gpu_uuid), false).await
+        Self::launch_selected(
+            root,
+            profile,
+            cancellation,
+            instance_id,
+            2,
+            Some(gpu_uuid),
+            false,
+        )
+        .await
     }
     async fn launch_selected(
         root: &Path,

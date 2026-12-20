@@ -2,7 +2,7 @@
 #[path = "../../../../contracts/personal-node/cargo_layout.rs"]
 pub mod cargo_layout;
 mod guest;
-mod resources;
+pub(crate) mod resources;
 pub mod rust_vm;
 pub use guest::execute_guest;
 #[path = "../../../../contracts/personal-node/network_v1.rs"]

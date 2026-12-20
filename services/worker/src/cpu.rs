@@ -1,5 +1,5 @@
-//! Owned CPU execution of one authorized assignment. Model output stays an
-//! unsubmitted candidate; no cloud success, settlement or GPU-cleanup claim.
+//! Supervise one authorized CPU or explicitly reviewed NVIDIA assignment.
+//! Output remains an unsubmitted candidate until its original commit barrier.
 use crate::control::{TranscriptionDownload, VerifiedTranscriptionInput};
 use crate::{
     broker::*,
@@ -65,6 +65,7 @@ enum Backend {
     Audio(Arc<AsrClient>, Arc<Qualification>),
 }
 struct Plan {
+    gpu: Option<orange_protocol::gpu_cleanup::GpuProfile>,
     command_id: String,
     profile_id: String,
     runtime_directory: PathBuf,
@@ -143,11 +144,29 @@ pub fn spawn_cpu(resources: CpuResources, spec: CpuExecutionSpec) -> CpuWorkerHa
     spawn(
         resources,
         Plan {
+            gpu: None,
             command_id: spec.command_id,
             profile_id: spec.profile_id,
             runtime_directory: spec.runtime_directory,
             capability_snapshot: spec.capability_snapshot,
             backend: Backend::Text(spec.profile),
+        },
+    )
+}
+pub(crate) fn spawn_gpu(
+    resources: CpuResources,
+    spec: CpuExecutionSpec,
+    gpu: orange_protocol::gpu_cleanup::GpuProfile,
+) -> CpuWorkerHandle {
+    spawn(
+        resources,
+        Plan {
+            command_id: spec.command_id,
+            profile_id: spec.profile_id,
+            runtime_directory: spec.runtime_directory,
+            capability_snapshot: spec.capability_snapshot,
+            backend: Backend::Text(spec.profile),
+            gpu: Some(gpu),
         },
     )
 }
@@ -158,6 +177,7 @@ pub fn spawn_transcription(
     spawn(
         resources,
         Plan {
+            gpu: None,
             command_id: spec.command_id,
             profile_id: spec.profile_id,
             runtime_directory: spec.runtime_directory,
@@ -194,40 +214,79 @@ struct EngineResult {
 async fn engine(
     root: PathBuf,
     profile: CpuProfile,
-    instance: String,
+    launch: (String, Option<Arc<crate::shared_gpu::Monitor>>),
     request: orange_protocol::model::GenerateRequest,
     cancel: watch::Receiver<bool>,
     ready: mpsc::Sender<()>,
     preview: Option<(crate::control::preview::Publisher, watch::Sender<String>)>,
 ) -> EngineResult {
-    let mut model =
-        match ManagedCpuModel::launch_from_host(&root, profile, cancel.clone(), Some(instance))
+    let (instance, gpu) = launch;
+    let started = if let Some(m) = &gpu {
+        ManagedCpuModel::launch_contributor_nvidia(
+            &root,
+            profile,
+            cancel.clone(),
+            &m.board.uuid,
+            instance,
+        )
+        .await
+    } else {
+        ManagedCpuModel::launch_from_host(&root, profile, cancel.clone(), Some(instance)).await
+    };
+    let mut model = match started {
+        Ok(model) => model,
+        Err(_) => {
+            return EngineResult {
+                owned: None,
+                transcript: None,
+                response: None,
+                stopped: None,
+                cancelled: *cancel.borrow(),
+                error: Some("STARTUP_FAILED"),
+            };
+        }
+    };
+    let pid = model.record().pid;
+    if let Some(m) = &gpu
+        && m.sample(pid).await.is_err()
+    {
+        let stopped = model
+            .shutdown_cancelled()
             .await
-        {
-            Ok(model) => model,
-            Err(_) => {
-                return EngineResult {
-                    owned: None,
-                    transcript: None,
-                    response: None,
-                    stopped: None,
-                    cancelled: *cancel.borrow(),
-                    error: Some("STARTUP_FAILED"),
-                };
-            }
+            .is_ok()
+            .then(|| model.record().clone());
+        return EngineResult {
+            owned: None,
+            transcript: None,
+            response: None,
+            stopped,
+            cancelled: true,
+            error: Some("GPU_RESIDENCY_UNKNOWN"),
         };
+    }
     let _ = ready.send(()).await;
     let (_publisher, sender) = preview.unzip();
     let (response, error) = match model.client() {
-        Ok(client) => match client
-            .generate_observed(&request, cancel.clone(), sender)
-            .await
-        {
-            Ok(response) => (Some(response), None),
-            Err(orange_model_runtime::ModelError::Cancelled) => (None, Some("MODEL_CANCELLED")),
-            Err(orange_model_runtime::ModelError::Limit) => (None, Some("MODEL_LIMIT")),
-            Err(_) => (None, Some("MODEL_FAILED")),
-        },
+        Ok(client) => {
+            let run = client.generate_observed(&request, cancel.clone(), sender);
+            tokio::pin!(run);
+            let result = loop {
+                tokio::select! {
+                  r=&mut run=>break r,
+                  _=tokio::time::sleep(Duration::from_secs(2)),if gpu.is_some()=>{
+                      if let Some(m)=&gpu && m.sample(pid).await.is_err(){
+                         break Err(orange_model_runtime::ModelError::Cancelled);
+                      }
+                  }
+                }
+            };
+            match result {
+                Ok(response) => (Some(response), None),
+                Err(orange_model_runtime::ModelError::Cancelled) => (None, Some("MODEL_CANCELLED")),
+                Err(orange_model_runtime::ModelError::Limit) => (None, Some("MODEL_LIMIT")),
+                Err(_) => (None, Some("MODEL_FAILED")),
+            }
+        }
         Err(_) => (None, Some("MODEL_UNAVAILABLE")),
     };
     let shutdown = if error == Some("MODEL_CANCELLED") {
@@ -339,7 +398,14 @@ async fn run(
         .ok_or(CpuError::Invalid)?;
     let (profile_digest, model_sha, model_version, valid_input) = match &spec.backend {
         Backend::Text(p) => (
-            cpu_profile_digest(p)?,
+            if let Some(g) = &spec.gpu {
+                if crate::shared_gpu::profile(p, &g.policy)? != *g {
+                    return Err(CpuError::Invalid);
+                }
+                g.digest().ok_or(CpuError::Invalid)?
+            } else {
+                cpu_profile_digest(p)?
+            },
             p.model_sha256.as_str(),
             p.model_version.as_str(),
             record.assignment.transcription_input.is_none()
@@ -365,11 +431,26 @@ async fn run(
     if *user_cancel.borrow() {
         return Err(CpuError::Unavailable);
     }
+    let device = spec.gpu.as_ref().map_or("cpu", |g| g.policy.uuid.as_str());
+    let gpu = if let Some(profile) = &spec.gpu {
+        match crate::shared_gpu::Reservation::acquire(profile.clone(), &spec.runtime_directory)
+            .await
+        {
+            Ok(v) => Some(v),
+            Err(_) => {
+                // Use the existing durable negative-ACK path before reserving.
+                r.broker.set_remote_allowed(false)?;
+                None
+            }
+        }
+    } else {
+        None
+    };
     let grant = match r.connection.prepare_execution(
         &mut r.journal,
         &mut r.broker,
         &r.supervisor,
-        "cpu",
+        device,
         &spec.command_id,
     )? {
         ExecutionPreparation::Reserved(grant) => grant,
@@ -403,6 +484,9 @@ async fn run(
             });
         }
     };
+    if spec.gpu.is_some() && gpu.is_none() {
+        return Err(CpuError::Unavailable);
+    }
     let authorized = match r
         .connection
         .authorize_execution(
@@ -492,6 +576,9 @@ async fn run(
         .record(&spec.command_id)?
         .ok_or(CpuError::Invalid)?;
     let _ = progress.send(CpuPhase::Starting);
+    if let Some(lease) = &gpu {
+        lease.arm(&grant)?;
+    }
     let (ready, mut readiness) = mpsc::channel(1);
     let mut task = match (spec.backend, request) {
         (Backend::Text(p), Input::Text(req)) => {
@@ -503,7 +590,10 @@ async fn run(
             tokio::spawn(engine(
                 spec.runtime_directory.clone(),
                 p,
-                instance.clone(),
+                (
+                    instance.clone(),
+                    gpu.as_ref().map(|lease| lease.monitor.clone()),
+                ),
                 req,
                 user_cancel.clone(),
                 ready,
@@ -648,10 +738,9 @@ async fn run(
             error: Some("MODEL_TASK_FAILED"),
         })
     };
-    let cleanup = engine
-        .stopped
-        .as_ref()
-        .filter(|p| p.instance_id == instance && p.phase == "stopped" && p.cpu_only);
+    let cleanup = engine.stopped.as_ref().filter(|p| {
+        p.instance_id == instance && p.phase == "stopped" && p.cpu_only == gpu.is_none()
+    });
     let (mut response, stream_timing) =
         if !authority_lost && !engine.cancelled && !requested_cancel {
             engine.response
@@ -674,7 +763,23 @@ async fn run(
         "failed"
     };
     let mut cleanup_digest = None;
-    if let Some(record) = cleanup.filter(|_| drained) {
+    let mut gpu_evidence = None;
+    if let Some(lease) = &gpu {
+        if let Some(process) = cleanup.filter(|_| drained)
+            && let Ok(report) = lease
+                .release(
+                    &mut r.broker,
+                    &r.supervisor,
+                    &spec.runtime_directory,
+                    &grant,
+                    process,
+                )
+                .await
+        {
+            cleanup_digest = Some(report.local_cleanup_digest.clone());
+            gpu_evidence = Some(report);
+        }
+    } else if let Some(record) = cleanup.filter(|_| drained) {
         let proof = CpuCleanupProof {
             grant: grant.clone(),
             record: record.clone(),
@@ -718,7 +823,13 @@ async fn run(
         cleanup_digest.as_deref(),
         error_code,
     )?;
-    if let (Some(process), Some(digest)) = (cleanup, cleanup_digest.as_deref()) {
+    if let Some(lease) = &gpu {
+        if let Some(report) = gpu_evidence {
+            r.journal
+                .record_gpu_cleanup(&spec.command_id, &grant, &report)?;
+            lease.recorded(&grant)?;
+        }
+    } else if let (Some(process), Some(digest)) = (cleanup, cleanup_digest.as_deref()) {
         r.journal
             .record_cpu_cleanup(&spec.command_id, &grant, process, digest)?;
     }

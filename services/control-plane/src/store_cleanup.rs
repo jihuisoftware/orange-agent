@@ -7,7 +7,7 @@ pub(crate) async fn finalize(pool: &PgPool, job: &str) -> Result<(), StoreError>
     sqlx::query("SET LOCAL lock_timeout='3s'")
         .execute(&mut *tx)
         .await?;
-    let identity=sqlx::query("SELECT j.owner_id,j.root_budget_id,c.receipt_id FROM jobs j JOIN worker_cpu_cleanup_receipts c USING(job_id) WHERE j.job_id=$1").bind(job).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
+    let identity=sqlx::query("SELECT j.owner_id,j.root_budget_id,c.receipt_id FROM jobs j JOIN worker_model_cleanup_receipts c USING(job_id) WHERE j.job_id=$1").bind(job).fetch_optional(&mut *tx).await?.ok_or(StoreError::NotFound)?;
     let owner: String = identity.try_get("owner_id")?;
     let root_id: String = identity.try_get("root_budget_id")?;
     let root = sqlx::query(

@@ -183,6 +183,47 @@ fn welcome(s: &DeviceSession) -> worker::ServerFrame {
         })),
     }
 }
+impl Gateway {
+    async fn confirm_model_cleanup(
+        &self,
+        request: Request<worker::CpuCleanupRequest>,
+        gpu: bool,
+    ) -> Result<Response<worker::CpuCleanupReceipt>, Status> {
+        let _permit = self
+            .input_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| Status::resource_exhausted("cleanup request limit"))?;
+        if *self.shutdown.borrow() {
+            return Err(Status::unavailable("gateway stopping"));
+        }
+        let peer = fingerprint(&request)?;
+        let body = request.into_inner();
+        let result = tokio::time::timeout(Duration::from_secs(8), async {
+            let session = self
+                .store
+                .current_peer(&peer, &body.session_id)
+                .await
+                .map_err(status)?;
+            self.store
+                .confirm_model_cleanup(&session, &body, gpu)
+                .await
+                .map_err(status)
+        })
+        .await
+        .map_err(|_| Status::deadline_exceeded("cleanup confirmation deadline"))??;
+        if let Some(writer) = &self.writer {
+            writer
+                .settle_committed(&result.job_id)
+                .await
+                .map_err(output_error)?;
+        }
+        crate::store_cleanup::finalize(&self.store.pool, &result.job_id)
+            .await
+            .map_err(|_| Status::unavailable("cleanup financial finalization pending"))?;
+        Ok(Response::new(result))
+    }
+}
 #[tonic::async_trait]
 impl WorkerGateway for Gateway {
     type ControlStream = ReceiverStream<Result<worker::ServerFrame, Status>>;
@@ -273,39 +314,13 @@ impl WorkerGateway for Gateway {
         &self,
         request: Request<worker::CpuCleanupRequest>,
     ) -> Result<Response<worker::CpuCleanupReceipt>, Status> {
-        let _permit = self
-            .input_slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| Status::resource_exhausted("cleanup request limit"))?;
-        if *self.shutdown.borrow() {
-            return Err(Status::unavailable("gateway stopping"));
-        }
-        let peer = fingerprint(&request)?;
-        let body = request.into_inner();
-        let result = tokio::time::timeout(Duration::from_secs(8), async {
-            let session = self
-                .store
-                .current_peer(&peer, &body.session_id)
-                .await
-                .map_err(status)?;
-            self.store
-                .confirm_cpu_cleanup(&session, &body)
-                .await
-                .map_err(status)
-        })
-        .await
-        .map_err(|_| Status::deadline_exceeded("cleanup confirmation deadline"))??;
-        if let Some(writer) = &self.writer {
-            writer
-                .settle_committed(&result.job_id)
-                .await
-                .map_err(output_error)?;
-        }
-        crate::store_cleanup::finalize(&self.store.pool, &result.job_id)
-            .await
-            .map_err(|_| Status::unavailable("cleanup financial finalization pending"))?;
-        Ok(Response::new(result))
+        self.confirm_model_cleanup(request, false).await
+    }
+    async fn confirm_gpu_cleanup(
+        &self,
+        request: Request<worker::CpuCleanupRequest>,
+    ) -> Result<Response<worker::CpuCleanupReceipt>, Status> {
+        self.confirm_model_cleanup(request, true).await
     }
     async fn commit_output(
         &self,

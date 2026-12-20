@@ -25,12 +25,13 @@ async fn rates(a: &mut Access, only: Option<&str>) -> Result<Vec<Value>, UserApi
         v.execution_profile_id,v.meter_profile_digest,n.region_id,n.version,r.model_version_id,r.model_sha256,t.epoch,coalesce(s.revision,0) AS revision
         FROM text_prices v JOIN nodes n USING(node_id)
         JOIN reviewed_execution_profiles r USING(execution_profile_id)
-        JOIN reviewed_cpu_profiles cpu USING(execution_profile_id)
         JOIN trusted_meter_profiles m ON m.profile_digest=v.meter_profile_digest
         LEFT JOIN personal_supply_policy s ON s.node_id=n.node_id
         CROSS JOIN personal_trial t
         WHERE n.owner_id=$1 AND ($2::text IS NULL OR v.price_version=$2)
           AND n.environment='dev' AND n.state='online' AND v.enabled AND r.enabled AND m.enabled
+          AND ((EXISTS(SELECT FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=v.execution_profile_id) AND NOT EXISTS(SELECT FROM personal_gpu_boards gb WHERE gb.node_id=v.node_id))
+             OR personal_gpu_live(v.node_id,v.execution_profile_id,v.meter_profile_digest))
           AND v.admission='development_only' AND coalesce(s.mode,'enabled')='enabled'
           AND NOT t.paused AND t.ends_at>clock_timestamp()
           AND registry_profile_current(r.execution_profile_id)

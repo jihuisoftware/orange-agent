@@ -1,6 +1,6 @@
 //! Logical partitions on a single writer. Only JP has a connected worker.
 use super::*;
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn outage() {
     let (c, gateway, connection, _node, _journal, token, _) = trial_fixture().await;
     let pool = c.f.d.store.pool();

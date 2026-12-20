@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory(prefix='oa-worker-profile-') as directory:
     profile.write_text(json.dumps({'executable':str(backend),'executable_sha256':build['executable_sha256'],'model':str(model),'model_sha256':lock['model']['sha256'],'model_bytes':lock['model']['bytes']}));profile.chmod(0o600)
     env=os.environ.copy();env['ORANGE_REAL_WORKER_PROFILE']=str(profile)
     subprocess.run([os.sys.executable,str(ROOT/'scripts/check-worker-session.py')],cwd=ROOT,env=env,check=True)
-if os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="regions":
+if os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="gpu":
+    print("PASS isolated personal GPU order with the real Linux mTLS worker, CPU meter and PostgreSQL.")
+elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="regions":
     print("PASS processing region outage, generation and queued cancellation. Single local writer, no WAN.")
 elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="pricing":
     print("PASS automatic personal rate switch after three real 0.5B deliveries. Isolated test credits only.")

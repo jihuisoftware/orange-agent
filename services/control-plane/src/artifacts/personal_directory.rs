@@ -95,8 +95,11 @@ impl ArtifactStore {
               AND public.orange_inference_candidate($10,n.node_id)
               AND personal_gate_allows(n.node_id,clock_timestamp())
               AND s.last_seen_at BETWEEN clock_timestamp()-interval '45 seconds' AND clock_timestamp()
-              AND EXISTS(SELECT 1 FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=p.execution_profile_id
+              AND (EXISTS(SELECT 1 FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=p.execution_profile_id
                          AND cpu.context_tokens>=$7+$8)
+                   OR (personal_gpu_live(p.node_id,p.execution_profile_id,p.meter_profile_digest)
+                       AND EXISTS(SELECT FROM reviewed_gpu_profiles g WHERE g.execution_profile_id=p.execution_profile_id
+                                 AND g.context_tokens>=$7+$8)))
               AND NOT EXISTS(SELECT FROM personal_selected_slots slot WHERE slot.node_id=n.node_id)
               AND NOT EXISTS(SELECT FROM worker_execution_attempts a WHERE a.node_id=n.node_id
                          AND a.state IN ('offered','started','unknown'))

@@ -14,6 +14,8 @@ pub mod execution_journal;
 #[cfg(unix)]
 mod account_gpu;
 #[cfg(unix)]
+mod shared_gpu;
+#[cfg(unix)]
 pub mod cpu;
 #[cfg(unix)]
 pub mod host;

@@ -4,6 +4,9 @@ import "google/protobuf/timestamp.proto";
 
 // Transport peer identity comes from mTLS, never from node_id alone.
 service WorkerGateway { rpc ReportIsolationObservation(IsolationObservation) returns (IsolationObservationReceipt); rpc ReadTranscriptionInput(TranscriptionInputRead) returns (TranscriptionInputChunk); rpc ReportTranscriptionObservation(TranscriptionObservation) returns (TranscriptionObservationReceipt); rpc Control(stream WorkerFrame) returns (stream ServerFrame); rpc ReadInput(InputReadRequest) returns (InputReadReply); rpc AuthorizeInputDownload(InputDownloadRequest) returns (InputDownloadReply); rpc RenewExecution(ExecutionRenewalRequest) returns (ExecutionRenewalReply); rpc CommitOutput(stream OutputFrame) returns (OutputReceipt); rpc QueryOutput(OutputQuery) returns (OutputReceipt); rpc ConfirmCpuCleanup(CpuCleanupRequest) returns (CpuCleanupReceipt);
+  // A separate operation for reviewed Linux NVIDIA text profiles. Both
+  // operations retain the v1 cleanup envelope. Evidence types never mix.
+  rpc ConfirmGpuCleanup(CpuCleanupRequest) returns (CpuCleanupReceipt);
   // Optional, best-effort. Probe with sequence=0 and empty text before
   // sending any content. Never an execution, delivery or billing receipt.
   rpc PublishTextPreview(TextPreviewRequest) returns (TextPreviewAck);

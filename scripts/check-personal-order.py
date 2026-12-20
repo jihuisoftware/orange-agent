@@ -22,6 +22,11 @@ def main():
     mode.add_argument("--cancel",action="store_true",help="Exercise reviewed personal cancellations")
     mode.add_argument("--stream",action="store_true",help="Check temporary previews and the commit boundary")
     mode.add_argument("--result",action="store_true",help="Check personal answer access with a committed text fixture")
+    mode.add_argument("--gpu",action="store_true",help="Isolated personal public order on a temporary Linux mTLS contributor")
+    cli.add_argument("--gpu-host")
+    cli.add_argument("--gpu-socket",type=Path)
+    cli.add_argument("--gpu-binary",type=Path)
+    cli.add_argument("--gpu-sha256")
     mode.add_argument("--regions",action="store_true",help="Regional outage, restore and single-writer generation checks")
     mode.add_argument("--pricing",action="store_true",help="Two approved rates with three local CPU deliveries")
     mode.add_argument("--competition",action="store_true",help="Two buyers racing for the same final device slot")
@@ -52,14 +57,19 @@ def main():
     if issuer.hostname not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError("Local identity required")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ORANGE_", "STRIPE_"))}
-    individual_modes = ("regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial", "stream", "cancel", "result")
+    individual_modes = ("gpu","regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial", "stream", "cancel", "result")
     selected = next((mode for mode in individual_modes if getattr(args, mode)), "1")
-    pilot = selected in {"regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial"}
+    pilot = selected in {"gpu","regions","pricing","competition","free_order", "first_order", "selection", "directory", "trial"}
     env.update(CARGO_NET_OFFLINE="true", ORANGE_PERSONAL_ORDER_TEST=selected.removesuffix("_order"),
                ORANGE_TEST_USER_CONFIG_FILE=str(config), ORANGE_TEST_MODEL_RUNTIME_ROOT=str(runtime))
     weight = runtime / (model["sha256"] + ".gguf")
     with weight_slot(weight, model), database(private / "database-url", "orange_trial_" if pilot else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
         env["ORANGE_TEST_DATABASE_URL"] = url
+        if args.gpu:
+            if not all((args.gpu_host,args.gpu_socket,args.gpu_binary,args.gpu_sha256)):
+                cli.error("GPU test requires an existing control socket and a pinned orange-worker binary")
+            env.update(ORANGE_TEST_GPU_HOST=args.gpu_host,ORANGE_TEST_GPU_SOCKET=str(args.gpu_socket.resolve(strict=True)),
+                ORANGE_TEST_GPU_BINARY=str(args.gpu_binary.resolve(strict=True)),ORANGE_TEST_GPU_DIGEST=args.gpu_sha256)
         if args.order_desktop:
             env.update(ORANGE_FIRST_DESKTOP=str(args.order_desktop.resolve(strict=True)),ORANGE_FIRST_BRIDGE=str(args.order_bridge.resolve(strict=True)))
         if args.review_desktop:

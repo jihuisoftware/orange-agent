@@ -6,7 +6,7 @@ umask 077
 [[ "$ZIG_BIN" = /* && "$("$ZIG_BIN" version)" = 0.14.1 ]]
 [[ "$(rustc --version)" == 'rustc 1.97.1 '* ]]
 [[ $# -ge 1 && $# -le 2 && "$1" = /* && ! -e "$1" && ! -L "$1" ]]
-[[ $# -eq 1 || "$2" = --node-only ]]
+[[ $# -eq 1 || "$2" = --node-only || "$2" = --worker-only ]]
 out=$1
 work=$(mktemp -d /private/tmp/oa-network-cross.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -31,6 +31,9 @@ target=x86_64-unknown-linux-musl
 if [[ "${2:-}" = --node-only ]]; then
   cargo build --offline --locked -p orange-worker --bin orange-personal-node --target "$target"
   artifacts=(orange-personal-node)
+elif [[ "${2:-}" = --worker-only ]]; then
+  cargo build --offline --locked -p orange-worker --bin orange-worker --target "$target"
+  artifacts=(orange-worker)
 else
   cargo build --offline --locked -p network-coordinator --bin network-coordinator --example owned-link --target "$target"
   artifacts=(network-coordinator examples/owned-link)

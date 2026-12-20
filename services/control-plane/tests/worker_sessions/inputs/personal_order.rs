@@ -8,6 +8,8 @@ mod last_slot;
 mod rate_bands;
 #[path = "regions.rs"]
 mod regions;
+#[path = "gpu.rs"]
+mod gpu;
 use super::*;
 use orange_protocol::personal_order::{Approval, Consent, Prepare, Review, UploadConsent};
 use orange_protocol::pricing::TextPlacement;
@@ -281,6 +283,8 @@ fn preparation(c: &Case) -> Prepare {
     }
 }
 
+// The fixture invokes a separate PostgreSQL client synchronously. Keep
+// gateway transactions progressing while that client waits for row locks.
 fn operator(args: &[&str]) -> Value {
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../distribution/personal/trial.py");
@@ -332,7 +336,7 @@ async fn reviewed(c: &Case, token: &str, r: &Prepare) -> Approval {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn invited_only_reservations_and_recovery() {
     let (c, gateway, connection, node, journal, token, _id) = trial_fixture().await;
     let pool = c.f.d.store.pool();
@@ -634,7 +638,7 @@ async fn invited_only_reservations_and_recovery() {
     c.f.objects.drain().await.expect("drain objects");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn personal_directory_visibility() {
     let (c, _gateway, _connection, _node, _journal, token, id) = trial_fixture().await;
     let pool = c.f.d.store.pool();
@@ -890,7 +894,7 @@ async fn approve_selection(c: &Case, token: &str, key: &str, input: &Value) -> V
     })
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn selected_order() {
     let (c, gateway, connection, node, journal, token, _id) = trial_fixture().await;
     let pool = c.f.d.store.pool();
@@ -1032,7 +1036,7 @@ async fn selected_order() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn free_order() {
     let (c, gateway, connection, node, journal, token, _) = trial_fixture().await;
     let pool = c.f.d.store.pool();

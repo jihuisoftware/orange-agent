@@ -1,5 +1,5 @@
-//! Development-only persistent Unix CPU owner. No enrollment, output commit,
-//! automatic orphan recovery, arbitrary peer authentication or GPU certificate.
+//! Development contribution host for a pinned CPU profile or one explicitly
+//! registered Linux GPU. It cannot enroll, issue credentials or retry jobs.
 mod config;
 mod contribution;
 pub use contribution::{Contribution, probe_contribution};
@@ -195,8 +195,27 @@ pub async fn run(
         std::fs::DirBuilder::new().mode(0o700).create(&model_root)?;
     }
     config::private_directory(&model_root)?;
-    let profile_digest = cpu_profile_digest(&config.profile.model())?;
-    let capabilities=orange_protocol::request_digest("worker.cpu.capabilities.v1",&serde_json::json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"profile":profile_digest,"cpu_slots":1,"gpu_slots":0})).map_err(|_|HostError::Configuration)?;
+    let gpu = config
+        .nvidia
+        .as_ref()
+        .map(|p| crate::shared_gpu::profile(&config.profile.model(), p))
+        .transpose()?;
+    let device = gpu.as_ref().map_or("cpu", |g| g.policy.uuid.as_str());
+    let snapshot = if gpu.is_some() {
+        "nvidia-host"
+    } else {
+        "cpu-host"
+    };
+    let (profile_digest, capabilities) = if let Some(p) = &gpu {
+        (
+            p.digest().ok_or(HostError::Configuration)?,
+            p.capabilities().ok_or(HostError::Configuration)?,
+        )
+    } else {
+        let profile_digest = cpu_profile_digest(&config.profile.model())?;
+        let capabilities=orange_protocol::request_digest("worker.cpu.capabilities.v1",&serde_json::json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"profile":profile_digest,"cpu_slots":1,"gpu_slots":0})).map_err(|_|HostError::Configuration)?;
+        (profile_digest, capabilities)
+    };
     // Same-process adapter: owner comes from the OS, fresh process nonce from
     // the system RNG. No caller-supplied owner or PID-only recovery identity.
     let owner = format!("unix-uid-{}", config::uid());
@@ -259,19 +278,23 @@ pub async fn run(
         &root.join("broker.sqlite"),
         BrokerConfig {
             owner_identity: owner,
-            devices: vec!["cpu".into()],
+            devices: vec![device.into()],
             approved_profiles,
         },
     )?;
     broker.bind_enrolled_node(&config.node_id)?;
-    broker
-        .reconcile(
-            "cpu",
-            &EmptyCpuAdmission {
-                root: model_root.clone(),
-            },
-        )
-        .await?;
+    if let Some(p) = &gpu {
+        crate::shared_gpu::initialize(&mut broker, p, &model_root).await?;
+    } else {
+        broker
+            .reconcile(
+                "cpu",
+                &EmptyCpuAdmission {
+                    root: model_root.clone(),
+                },
+            )
+            .await?;
+    }
     broker.set_remote_allowed(false)?;
     let mut gate = contribution::Gate::new(config.contribution.clone(), config.manual_armed);
     let supervisor = broker.register_supervisor(peer)?;
@@ -388,9 +411,15 @@ pub async fn run(
             }
         }
         resources.connection.local_admission = gate.sample().await;
+        if resources.connection.local_admission.starts_with("ready_")
+            && let Some(p) = &gpu
+            && !crate::shared_gpu::idle(&p.policy).await
+        {
+            resources.connection.local_admission = "busy";
+        }
         let poll = tokio::select! {
             _=stop.changed()=>break,
-            poll=resources.connection.poll_execution("cpu-host",&mut resources.node_journal,&mut resources.journal)=>poll?,
+            poll=resources.connection.poll_execution(snapshot,&mut resources.node_journal,&mut resources.journal)=>poll?,
         };
         let local_generation = resources
             .broker
@@ -404,7 +433,7 @@ pub async fn run(
             resources.broker.set_remote_allowed(false)?;
             resources
                 .connection
-                .authorize_latest_node_stop("cpu-host", &mut resources.node_journal)
+                .authorize_latest_node_stop(snapshot, &mut resources.node_journal)
                 .await?
                 .apply(&mut resources.broker)?;
             emit(
@@ -443,7 +472,7 @@ pub async fn run(
                         client: client.clone(),
                         qualification: fact.clone(),
                         runtime_directory: model_root.clone(),
-                        capability_snapshot: "cpu-host".into(),
+                        capability_snapshot: snapshot.into(),
                     },
                 )
             } else {
@@ -452,9 +481,13 @@ pub async fn run(
                     profile_id: config.profile_id.clone(),
                     profile: config.profile.model(),
                     runtime_directory: model_root.clone(),
-                    capability_snapshot: "cpu-host".into(),
+                    capability_snapshot: snapshot.into(),
                 };
-                spawn_cpu(resources, spec)
+                if let Some(p) = &gpu {
+                    crate::cpu::spawn_gpu(resources, spec, p.clone())
+                } else {
+                    spawn_cpu(resources, spec)
+                }
             };
             let exit = tokio::select! {
                 _=stop.changed()=>{execution.cancel();execution.wait().await?},

@@ -53,7 +53,7 @@ impl Nvidia {
         }
         Ok(())
     }
-    async fn processes(&self) -> Result<Vec<u32>> {
+    pub(crate) async fn processes(&self) -> Result<Vec<u32>> {
         let exe = gpu_inventory::system_tools()
             .into_iter()
             .find(|p| p.is_file())
@@ -73,7 +73,7 @@ impl Nvidia {
         .map_err(|_| BrokerError::EvidenceRequired)?;
         read_processes(&rows)
     }
-    async fn memory(&self) -> Result<VideoMemory> {
+    pub(crate) async fn memory(&self) -> Result<VideoMemory> {
         self.validate()?;
         let inventory = gpu_inventory::observe().await;
         if inventory.status != InventoryStatus::Observed {
@@ -200,17 +200,17 @@ impl Permit {
     }
 }
 
-struct Probe {
-    model: &'static str,
-    root: PathBuf,
-    gpu: Option<Nvidia>,
-    baseline: Option<u32>,
+pub(crate) struct Probe {
+    pub(crate) model: String,
+    pub(crate) root: PathBuf,
+    pub(crate) gpu: Option<Nvidia>,
+    pub(crate) baseline: Option<u32>,
 }
 impl Probe {
     fn name(&self) -> &str {
         self.gpu.as_ref().map_or("cpu", |g| g.uuid.as_str())
     }
-    fn evidence(&self) -> Result<(File, Option<ProcessRecord>)> {
+    pub(crate) fn evidence(&self) -> Result<(File, Option<ProcessRecord>)> {
         let folder = self.root.symlink_metadata()?;
         let uid = rustix::process::geteuid().as_raw();
         if !folder.is_dir() || folder.uid() != uid || folder.mode() & 0o077 != 0 {
@@ -314,7 +314,7 @@ impl Slot {
         let mut probe = Probe {
             root: engine.to_owned(),
             gpu: cfg.nvidia.clone(),
-            model: cfg.model_id.digest(),
+            model: cfg.model_id.digest().into(),
             baseline: None,
         };
         if let Some(board) = &cfg.nvidia {
@@ -511,7 +511,7 @@ mod tests {
         let probe = Probe {
             root: root.clone(),
             gpu: None,
-            model: MODEL,
+            model: MODEL.into(),
             baseline: None,
         };
         let (held, _) = probe.evidence().expect("empty");

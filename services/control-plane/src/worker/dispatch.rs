@@ -12,7 +12,7 @@ const ELIGIBILITY: &str = " WHERE p.target_node_id=$1 AND j.execution_state='que
         JOIN trusted_meter_profiles mp ON mp.profile_digest=qm.meter_profile_digest WHERE qm.quote_id=j.quote_id
         AND (NOT provider_rate_allows(tp.node_id,tp.execution_profile_id,'text',qm.input_price,qm.output_price,qm.fee_bps) OR NOT tp.enabled OR NOT mp.enabled OR qm.price_version<>q.price_version OR tp.execution_profile_id<>p.execution_profile_id
         OR tp.node_id<>p.target_node_id OR qm.provider_owner_id<>(SELECT owner_id FROM nodes WHERE node_id=p.target_node_id)
-        OR mp.descriptor->>'execution_digest'<>r.execution_profile_digest))
+        OR (mp.descriptor->>'execution_digest'<>r.execution_profile_digest AND NOT (personal_gpu_live(tp.node_id,tp.execution_profile_id,tp.meter_profile_digest) AND EXISTS(SELECT FROM personal_trial_holds h JOIN personal_text_reviews rv USING(quote_id) WHERE h.job_id=j.job_id AND rv.offer_id IS NOT NULL)))))
     AND ((j.purpose<>'transcription' AND (NOT j.input_required OR ($2=1 AND ";
 const LEGACY_TEXT_INPUT: &str = "EXISTS(SELECT 1 FROM job_inputs i WHERE i.job_id=j.job_id)";
 

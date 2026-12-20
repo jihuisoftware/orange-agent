@@ -1,5 +1,5 @@
 use super::*;
-use orange_protocol::cleanup::CpuCleanupEvidence;
+use orange_protocol::cleanup::{CpuCleanupEvidence, ModelCleanup};
 impl ExecutionJournal {
     #[cfg(unix)]
     pub(crate) fn record_cpu_cleanup(
@@ -31,6 +31,29 @@ impl ExecutionJournal {
         )?;
         Ok(())
     }
+    #[cfg(unix)]
+    pub(crate) fn record_gpu_cleanup(
+        &mut self,
+        command: &str,
+        grant: &Grant,
+        e: &orange_protocol::gpu_cleanup::GpuCleanupEvidence,
+    ) -> Result<(), ExecutionJournalError> {
+        let r = self.record(command)?.ok_or(ExecutionJournalError::Stale)?;
+        if r.grant.as_ref() != Some(grant)
+            || e.request(&r.ack()?, &r.assignment, "failed").is_none()
+            || serde_json::to_value(&e.grant).ok() != serde_json::to_value(grant).ok()
+        {
+            return Err(ExecutionJournalError::Invalid);
+        }
+        let bytes = serde_json::to_vec(e).map_err(|_| ExecutionJournalError::Invalid)?;
+        let inserted=self.connection.execute("INSERT INTO cpu_cleanup_facts(command_id,model_instance_id,evidence)
+            SELECT command_id,instance_id,? FROM cpu_runs WHERE command_id=? AND instance_id=? AND cleanup_confirmed=1 AND cleanup_digest=?",
+            params![bytes,command,e.process.instance_id,e.local_cleanup_digest])?;
+        if inserted != 1 {
+            return Err(ExecutionJournalError::Stale);
+        }
+        Ok(())
+    }
     pub fn pending_cleanups(&self) -> Result<Vec<String>, ExecutionJournalError> {
         let mut statement=self.connection.prepare("SELECT command_id FROM cpu_cleanup_facts WHERE receipt IS NULL ORDER BY command_id LIMIT 16")?;
         Ok(statement
@@ -44,7 +67,7 @@ impl ExecutionJournal {
     ) -> Result<worker::CpuCleanupRequest, ExecutionJournalError> {
         let record = self.record(command)?.ok_or(ExecutionJournalError::Stale)?;
         let (bytes,phase):(Vec<u8>,String)=self.connection.query_row("SELECT f.evidence,r.phase FROM cpu_cleanup_facts f JOIN cpu_runs r USING(command_id) WHERE command_id=?",[command],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let e = CpuCleanupEvidence::parse(&bytes).ok_or(ExecutionJournalError::Format)?;
+        let e = ModelCleanup::parse(&bytes).ok_or(ExecutionJournalError::Format)?;
         let prior: Option<Vec<u8>> = self.connection.query_row(
             "SELECT request FROM cpu_cleanup_facts WHERE command_id=?",
             [command],
@@ -55,13 +78,12 @@ impl ExecutionJournal {
                 .map_err(|_| ExecutionJournalError::Format)?;
             if request.accepted.as_ref() != Some(&record.ack()?)
                 || request.evidence_json != bytes
-                || orange_protocol::cleanup::cleanup_digest(
+                || e.request(
                     request
                         .accepted
                         .as_ref()
                         .ok_or(ExecutionJournalError::Format)?,
                     &record.assignment,
-                    &e,
                     &request.outcome,
                 )
                 .as_deref()
@@ -83,9 +105,9 @@ impl ExecutionJournal {
             phase.as_str()
         };
         let ack = record.ack()?;
-        let digest =
-            orange_protocol::cleanup::cleanup_digest(&ack, &record.assignment, &e, outcome)
-                .ok_or(ExecutionJournalError::Invalid)?;
+        let digest = e
+            .request(&ack, &record.assignment, outcome)
+            .ok_or(ExecutionJournalError::Invalid)?;
         let request = worker::CpuCleanupRequest {
             session_id: session.into(),
             accepted: Some(ack),

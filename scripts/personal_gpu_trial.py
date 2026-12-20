@@ -1,0 +1,161 @@
+"""Launch only the pinned Linux test worker for one isolated personal order.
+
+Called by the worker_sessions fixture. The temporary test CA stays on the
+builder. Only an ephemeral test client key travels through the existing SSH
+control connection. The server and model ports are not publicly exposed.
+"""
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+
+REMOTE = r"""
+import sys,os,hashlib,json,select,time,signal,tempfile,subprocess
+from pathlib import Path
+os.umask(0o077)
+assert os.getuid()!=0 and sys.platform=='linux'
+root=Path.home()/'.local/share/orange-personal'
+marker=Path('/run/user')/str(os.getuid())/'orange-question.lock'
+def observe():
+    state=json.loads(subprocess.check_output([root/'node','--control',root/'state','status'],timeout=6))
+    assert not state.get('active') and not state['paused'] and not state['quarantined']
+    assert not marker.exists() or marker.stat().st_size==0
+    assert not subprocess.check_output(['nvidia-smi','--query-compute-apps=pid','--format=csv,noheader,nounits'],timeout=6).strip()
+    return state['peers']
+def pin(path,expected):
+    assert path.is_file() and not path.is_symlink()
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda:f.read(1048576),b''):h.update(block)
+    assert h.hexdigest()==expected
+def run(work):
+    initial=observe()
+    executable=root/'run-llama12'
+    model=root/'qwen2.5-0.5b-instruct-q4_k_m.gguf'
+    pin(executable,'cb1334e238035bdd5976066b9298296f3ddccbc771885fd96b8c7083a2452b47')
+    pin(Path('/usr/local/lib/ollama/llama-server'),'234b05b2138264f8fb263c3205e85f4c290e8afe5067e280a4f6f90cdac5696b')
+    pin(Path('/usr/local/lib/ollama/cuda_v12/libggml-cuda.so'),'245942cf8831559b210fe2c677c9f20c309e383c22dd419cd43dd37b528679a9')
+    pin(model,'74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db')
+    device=json.loads((root/'config.json').read_bytes())['nvidia']['uuid']
+    print('ready',flush=True)
+    args=json.loads(sys.stdin.buffer.readline(32768))
+    assert 0<args['size']<268435456
+    node=work/'orange-worker'
+    node.write_bytes(sys.stdin.buffer.read(args['size']))
+    pin(node,args['digest'])
+    node.chmod(0o700)
+    for name in ['ca.pem','client-aa.pem','client-aa.key']:
+        (work/name).write_text(args[name])
+    config=work/'config.json'
+    storage=work/'worker'
+    storage.mkdir(mode=0o700)
+    config.write_text(json.dumps(dict(protocol=1,environment='development',state_directory=str(storage),
+        endpoint='https://127.0.0.1:'+str(args['port'])+'/',server_name='localhost',server_ca=str(work/'ca.pem'),
+        certificate=str(work/'client-aa.pem'),private_key=str(work/'client-aa.key'),node_id=args['node'],
+        allow_remote_contribution=True,contribution={'mode':'manual'},commit_outputs=True,confirm_cleanup=True,
+        profile_id=args['profile_id'],nvidia=dict(uuid=device,minimum_free_mib=4096,maximum_model_mib=3072,reserve_mib=1024),
+        profile=dict(executable=str(executable),executable_sha256=hashlib.sha256(executable.read_bytes()).hexdigest(),
+            model=str(model),model_bytes=model.stat().st_size,model_sha256=args['model'],model_version='model-test',
+            context_tokens=4096,startup_timeout_seconds=120))))
+    review=subprocess.check_output([node,'review-gpu',config],timeout=12)
+    print(review.decode().strip(),flush=True)
+    assert sys.stdin.buffer.readline(32)==b'run\n'
+    assert observe()==initial
+    completed=False
+    with subprocess.Popen([node,config,'--allow-one'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,bufsize=0) as proc:
+        try:
+            deadline=time.monotonic()+155
+            while time.monotonic()<deadline and proc.poll() is None:
+                readable=select.select([proc.stdout,sys.stdin],[],[],1)[0]
+                if sys.stdin in readable:
+                    break
+                if proc.stdout not in readable:continue
+                line=proc.stdout.readline(4096)
+                if not line:break
+                event=json.loads(line)
+                if event['state'] in ('execution_stopped','cloud_cleanup_confirmed','output_unconfirmed','response_committed'):
+                    print(event['state'],event.get('outcome'),event.get('cleanup_confirmed'),file=sys.stderr,flush=True)
+                if event['state']=='cloud_cleanup_confirmed':
+                    completed=True
+                    break
+        finally:
+            if proc.poll() is None:proc.send_signal(signal.SIGINT)
+            proc.wait(timeout=70)
+        assert proc.returncode==0 and completed
+    assert observe()==initial
+    record=json.loads((storage/'model/process.json').read_bytes())
+    assert record['phase']=='stopped' and not record['cpu_only'] and record['model_sha256']==args['model']
+    print('released',flush=True)
+
+work=Path(tempfile.mkdtemp(prefix='orange-personal-gpu-',dir='/tmp'))
+try:
+    run(work)
+finally:
+    # Never delete another program's lock or overwrite a pending marker.
+    import shutil
+    for leaf in ('client-aa.key','client-aa.pem','ca.pem'):(work/leaf).unlink(missing_ok=True)
+    if marker.exists() and marker.stat().st_size:
+        print('GPU needs recovery. Retained test worker at',work,file=sys.stderr)
+    else:
+        shutil.rmtree(work)
+"""
+
+def main():
+    assert __debug__
+    local_port,node,profile_id=sys.argv[1:]
+    assert 1024<=int(local_port)<=65535
+    host=os.environ['ORANGE_TEST_GPU_HOST']
+    assert re.fullmatch(r'[a-z_][a-z0-9_-]*@[0-9.]+',host)
+    addr=ipaddress.IPv4Address(host.split('@')[1])
+    assert any(addr in ipaddress.ip_network(c) for c in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
+    control=Path(os.environ['ORANGE_TEST_GPU_SOCKET'])
+    assert control.is_socket() and control.stat().st_uid==os.getuid()
+    worker=Path(os.environ['ORANGE_TEST_GPU_BINARY'])
+    assert worker.name=='orange-worker' and worker.stat().st_size<268435456
+    binary=worker.read_bytes()
+    digest=hashlib.sha256(binary).hexdigest()
+    assert digest==os.environ['ORANGE_TEST_GPU_DIGEST'] and binary.startswith(b'\x7fELF')
+    root=Path(os.environ['ORANGE_WORKER_TLS_DIR'])
+    assert root.name.startswith('orange-worker-mtls-') and root.stat().st_uid==os.getuid()
+    assert not root.stat().st_mode&0o077
+    ssh=['ssh','-F','/dev/null','-T','-o','ForwardAgent=no','-o','BatchMode=yes',
+         '-o','StrictHostKeyChecking=yes','-S',str(control)]
+    subprocess.run([*ssh,'-O','check',host],check=True,timeout=6)
+    forward=['-R',f'127.0.0.1:{local_port}:127.0.0.1:{local_port}',host]
+    subprocess.run([*ssh,'-O','forward',*forward],check=True,timeout=10)
+    try:
+        args=dict(node=node,profile_id=profile_id,size=len(binary),digest=digest,port=int(local_port),
+                  model='74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db')
+        for leaf in ['ca.pem','client-aa.pem','client-aa.key']:
+            assert (root/leaf).is_file() and not (root/leaf).is_symlink()
+            args[leaf]=(root/leaf).read_text()
+        with subprocess.Popen([*ssh,host,shlex.join(['python3','-I','-u','-c',REMOTE])],
+                              stdin=subprocess.PIPE,stdout=subprocess.PIPE) as remote:
+            try:
+                assert remote.stdout.readline(64)==b'ready\n'
+                remote.stdin.write(json.dumps(args).encode()+b'\n')
+                remote.stdin.write(binary)
+                remote.stdin.flush()
+                report=json.loads(remote.stdout.readline(8192))
+                print(json.dumps(report),flush=True)
+                assert sys.stdin.readline(20)=='run\n'
+                remote.stdin.write(b'run\n')
+                remote.stdin.flush()
+                import select
+                readable=select.select([sys.stdin,remote.stdout],[],[],180)[0]
+                if remote.stdout not in readable:raise RuntimeError('Lost test owner or deadline')
+                assert remote.stdout.readline(64)==b'released\n'
+            finally:
+                remote.stdin.close()
+                remote.wait(timeout=80)
+            assert remote.returncode==0
+    finally:
+        subprocess.run([*ssh,'-O','cancel',*forward],check=True,timeout=10)
+if __name__=='__main__':
+    if not __debug__:raise RuntimeError("Assertions required")
+    main()

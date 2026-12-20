@@ -27,7 +27,7 @@ async fn other(c: &Case) -> (String, String, String, String) {
     (user, owner, budget, token)
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn race_last_slot() {
     let (c, gateway, connection, _node, _journal, token, _) = trial_fixture().await;
     let pool = c.f.d.store.pool();

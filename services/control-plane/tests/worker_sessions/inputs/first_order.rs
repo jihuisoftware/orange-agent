@@ -87,7 +87,7 @@ async fn buy(c: &Case, app: &Router, remote: &merchant::Provider) -> String {
     order
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn zero_balance_purchase() {
     let (mut c, gateway, mut connection, mut node, journal, old_token, _) = trial_fixture().await;
     let pool = c.f.d.store.pool();

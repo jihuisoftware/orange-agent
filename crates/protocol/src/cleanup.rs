@@ -107,3 +107,43 @@ pub fn cleanup_digest(
     )
     .ok()
 }
+
+/// A single durable cleanup queue. Distinct RPCs and disjoint evidence
+/// schemas prevent CPU receipts from being accepted as GPU observations.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum ModelCleanup {
+    Cpu(Box<CpuCleanupEvidence>),
+    Nvidia(Box<crate::gpu_cleanup::GpuCleanupEvidence>),
+}
+impl ModelCleanup {
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        if let Some(e) = CpuCleanupEvidence::parse(bytes) {
+            return Some(Self::Cpu(Box::new(e)));
+        }
+        crate::gpu_cleanup::GpuCleanupEvidence::parse(bytes).map(|e| Self::Nvidia(Box::new(e)))
+    }
+    pub fn grant(&self) -> &CleanupGrant {
+        match self {
+            Self::Cpu(e) => &e.grant,
+            Self::Nvidia(e) => &e.grant,
+        }
+    }
+    pub fn process(&self) -> &CpuExit {
+        match self {
+            Self::Cpu(e) => &e.process,
+            Self::Nvidia(e) => &e.process,
+        }
+    }
+    pub fn request(
+        &self,
+        ack: &worker::Acknowledge,
+        a: &worker::Assignment,
+        outcome: &str,
+    ) -> Option<String> {
+        match self {
+            Self::Cpu(e) => cleanup_digest(ack, a, e, outcome),
+            Self::Nvidia(e) => e.request(ack, a, outcome),
+        }
+    }
+}

@@ -114,7 +114,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     if environment.get("ORANGE_PERSONAL_ORDER_TEST"):
         if not environment.get("ORANGE_REAL_WORKER_PROFILE") or features!="real-worker-tests":
             raise ValueError("Personal orders require a pinned CPU meter")
-        selector={"regions":"personal_order::regions::outage",
+        selector={"gpu":"personal_order::gpu::one_gpu_order",
+                  "regions":"personal_order::regions::outage",
                   "pricing":"personal_order::rate_bands::price_switch",
                   "competition":"personal_order::last_slot::race_last_slot",
                   "free":"personal_order::free_order",

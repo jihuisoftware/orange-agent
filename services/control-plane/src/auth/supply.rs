@@ -173,7 +173,7 @@ async fn devices(
               AND s.execution_control_version=2 AND s.renewal_version=1 AND s.input_artifacts_version=1
               AND s.output_version=1 AND s.cpu_cleanup_version=1,false) AS verified,
           coalesce(s.last_seen_at>p.changed_at AND NOT EXISTS (
-              SELECT FROM personal_supply_changes ch JOIN worker_cpu_cleanup_receipts rec
+              SELECT FROM personal_supply_changes ch JOIN worker_model_cleanup_receipts rec
                 ON rec.attempt_id=ch.interrupt_attempt
               WHERE ch.node_id=n.node_id AND ch.interrupt_attempt IS NOT NULL AND rec.created_at>=s.last_seen_at
           ),false) AS refreshed,
@@ -181,8 +181,10 @@ async fn devices(
           j.execution_state AS job_state,
           coalesce(j.execution_state='running' AND j.settlement_state='pending'
               AND a.supervisor_instance_id IS NOT NULL AND a.renewal_sequence>0
-              AND EXISTS(SELECT FROM quote_execution_plans plan JOIN reviewed_cpu_profiles prof USING(execution_profile_id)
-                         WHERE plan.quote_id=j.quote_id AND plan.target_node_id=n.node_id)
+              AND EXISTS(SELECT FROM quote_execution_plans plan
+                         WHERE plan.quote_id=j.quote_id AND plan.target_node_id=n.node_id AND
+                            (EXISTS(SELECT FROM reviewed_cpu_profiles prof WHERE prof.execution_profile_id=plan.execution_profile_id)
+                             OR EXISTS(SELECT FROM reviewed_gpu_profiles g WHERE g.execution_profile_id=plan.execution_profile_id AND g.node_id=n.node_id)))
               AND NOT EXISTS(SELECT FROM job_response_commits cmt WHERE cmt.job_id=j.job_id),false) AS interruptible,
           CASE WHEN a.node_id IS NULL THEN 'idle'
                WHEN a.state='unknown' OR a.session_id IS DISTINCT FROM s.session_id OR a.connection_epoch IS DISTINCT FROM s.connection_epoch

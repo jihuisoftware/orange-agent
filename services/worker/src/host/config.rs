@@ -33,6 +33,8 @@ pub struct WorkerConfig {
     pub commit_outputs: bool,
     #[serde(default = "default_output")]
     pub confirm_cleanup: bool,
+    #[serde(default)]
+    pub nvidia: Option<orange_protocol::gpu_cleanup::GpuPolicy>,
     pub profile_id: String,
     pub profile: ProfileConfig,
 }
@@ -153,6 +155,19 @@ impl WorkerConfig {
         self.manual_armed = true;
         Ok(())
     }
+    /// Produce only the reviewable profile. Excludes all credentials, file
+    /// paths, private inputs and host state. This does not register a board.
+    pub fn gpu_review(&self) -> Result<serde_json::Value, HostError> {
+        self.validate()?;
+        let profile = crate::shared_gpu::profile(
+            &self.profile.model(),
+            self.nvidia.as_ref().ok_or(HostError::Configuration)?,
+        )?;
+        Ok(
+            serde_json::json!({"node_id":self.node_id,"execution_profile_id":self.profile_id,"execution_profile_digest":profile.digest(),
+            "capabilities_digest":profile.capabilities(),"profile":profile}),
+        )
+    }
     pub(super) fn validate(&self) -> Result<(), HostError> {
         let endpoint = tonic::transport::Endpoint::from_shared(self.endpoint.clone())
             .map_err(|_| HostError::Configuration)?;
@@ -160,6 +175,14 @@ impl WorkerConfig {
         if self.protocol != 1
             || self.environment != "development"
             || !self.allow_remote_contribution
+            || self.nvidia.as_ref().is_some_and(|g| {
+                !g.valid()
+                    || !cfg!(target_os = "linux")
+                    || !self.confirm_cleanup
+                    || !self.commit_outputs
+                    || self.transcription_observation.is_some()
+                    || self.isolation_diagnostics.is_some()
+            })
             || !self.contribution.valid()
             || uri.scheme_str() != Some("https")
             || !matches!(
