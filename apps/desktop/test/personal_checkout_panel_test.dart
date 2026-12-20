@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/personal_checkout_panel.dart';
+import 'package:orange_desktop/checkout_amount.dart';
 import 'package:orange_desktop/personal_identity.dart';
 import 'package:orange_desktop/src/rust/api/account.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' show BridgeError;
@@ -18,6 +19,7 @@ class SandboxApi implements RustLibApi {
     amountMinor: '500',
     microcredits: '9000',
   );
+  List<CheckoutOffer> packs = const [pack];
   int creates = 0,
       opens = 0,
       reads = 0,
@@ -84,7 +86,7 @@ class SandboxApi implements RustLibApi {
     ownerId: owner,
     merchantId: 'acct_merchant',
     confirmation: 'ticket',
-    offers: const [pack],
+    offers: packs,
     orders: [if (creates > 0) record],
   );
   @override
@@ -172,8 +174,10 @@ void main() {
     WidgetTester t, {
     bool wrong = false,
     bool conflict = false,
+    List<CheckoutOffer>? offers,
   }) async {
     final api = SandboxApi()..wrongRoute = wrong;
+    if (offers != null) api.packs = offers;
     if (conflict) api.other = (userId: 'other', ownerId: 'different');
     RustLib.initMock(api: api);
     addTearDown(RustLib.dispose);
@@ -229,6 +233,55 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
     await t.pump();
   }
+
+  test('six approved currencies retain integer precision', () {
+    for (final tag in ['usd', 'eur', 'cny', 'hkd', 'sgd']) {
+      expect(checkoutAmount(tag, '5'), '${tag.toUpperCase()} 0.05');
+    }
+    expect(checkoutAmount('usd', '500'), 'USD 5.00');
+    expect(checkoutAmount('jpy', '500'), 'JPY 500');
+    expect(
+      checkoutAmount('usd', '9223372036854775807'),
+      'USD 92233720368547758.07',
+    );
+    expect(checkoutAmount('xxx', '5'), 'XXX 5 最小货币单位');
+    for (final bad in ['-1', '01', '0.99', '1e3', '9223372036854775808']) {
+      expect(() => checkoutAmount('usd', bad), throwsFormatException);
+    }
+  });
+  testWidgets(
+    'switching currency clears prior approval and cannot create an order',
+    (t) async {
+      final api = await start(
+        t,
+        offers: const [
+          SandboxApi.pack,
+          CheckoutOffer(
+            offerId: 'yen',
+            currency: 'jpy',
+            amountMinor: '500',
+            microcredits: '2000',
+          ),
+          CheckoutOffer(
+            offerId: 'not-enabled',
+            currency: 'xxx',
+            amountMinor: '1',
+            microcredits: '1',
+          ),
+        ],
+      );
+      expect(key('offer-not-enabled'), findsNothing);
+      await tap(t, key('offer-dev-pack'));
+      expect(key('create'), findsOneWidget);
+      await tap(t, key('currency-jpy'));
+      expect(key('create'), findsNothing);
+      expect(key('offer-dev-pack'), findsNothing);
+      expect(find.text('JPY 500 · 2000 测试微积分'), findsOneWidget);
+      expect(api.creates, 0);
+      expect(api.opens, 0);
+      await dispose(t);
+    },
+  );
 
   testWidgets(
     'return only reads the original order, never credits or opens another page',

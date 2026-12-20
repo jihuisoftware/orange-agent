@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
+import 'checkout_amount.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -35,6 +36,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
   JobLogin? _login;
   CheckoutPage? _page;
   CheckoutOffer? _selected;
+  String? _currency;
   CheckoutRecord? _order;
   String? _notice, _browserOrder;
   Timer? _expiry, _refresh;
@@ -160,6 +162,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     _uncertain = false;
     _order = null;
     _selected = null;
+    _currency = null;
     _page = null;
     _browserOrder = null;
     _login = null;
@@ -336,6 +339,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         _after = after;
         _browserOrder = null;
         if (!page.offers.contains(_selected)) _selected = null;
+        if (!page.offers.any((o) => o.currency == _currency)) _currency = null;
         _busy = false;
         _uncertain = false;
       });
@@ -349,6 +353,15 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     final page = _page;
     final offer = _selected;
     if (_busy || page == null || offer == null || _uncertain) return;
+    if (!page.offers.contains(offer) ||
+        !checkoutMinorDigits.containsKey(offer.currency) ||
+        (_currency != null && _currency != offer.currency)) {
+      setState(() {
+        _selected = null;
+        _notice = '套餐或结算币种已变化，请重新选择。';
+      });
+      return;
+    }
     if (!_compatible()) {
       setState(() => _clear(message: accountConflict));
       return;
@@ -482,7 +495,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
   }
 
   static String _terms(CheckoutOffer offer) =>
-      '${offer.currency.toUpperCase()} ${offer.amountMinor} 最小货币单位 · ${offer.microcredits} 测试微积分';
+      '${checkoutAmount(offer.currency, offer.amountMinor)} · ${offer.microcredits} 测试微积分';
   static const _states = {
     'created': '待打开测试支付页',
     'dispatching': '正在发起，请勿重复操作',
@@ -544,6 +557,55 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       ),
     ],
   );
+  Widget _packages(CheckoutPage page) {
+    final currencies =
+        page.offers
+            .map((o) => o.currency)
+            .where(checkoutMinorDigits.containsKey)
+            .toSet()
+            .toList()
+          ..sort();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        Text('购买算力额度 · 沙盒', style: Theme.of(context).textTheme.titleMedium),
+        const Text('无需自有 GPU。购买不会发送会话内容或自动启动任务。'),
+        if (currencies.isEmpty) const Text('暂无支持的测试充值方案。'),
+        if (currencies.length > 1)
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final code in <String?>[null, ...currencies])
+                ChoiceChip(
+                  key: ValueKey('checkout-currency-${code ?? "all"}'),
+                  label: Text(code?.toUpperCase() ?? '全部币种'),
+                  selected: code == _currency,
+                  onSelected: _busy
+                      ? null
+                      : (_) {
+                          if (code == _currency) return;
+                          setState(() {
+                            _selected = null;
+                            _currency = code;
+                          });
+                        },
+                ),
+            ],
+          ),
+        for (final offer in page.offers)
+          if (currencies.contains(offer.currency) &&
+              (_currency == null || offer.currency == _currency))
+            OutlinedButton(
+              key: ValueKey('checkout-offer-${offer.offerId}'),
+              onPressed: _busy ? null : () => setState(() => _selected = offer),
+              child: Text(_terms(offer)),
+            ),
+      ],
+    );
+  }
+
   Widget _catalog(CheckoutPage page) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     spacing: 8,
@@ -583,14 +645,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         ],
       ),
       if (!_uncertain && _after == null) ...[
-        Text('选择充值方案', style: Theme.of(context).textTheme.titleMedium),
-        if (page.offers.isEmpty) const Text('暂无可用的测试充值方案。'),
-        for (final offer in page.offers)
-          OutlinedButton(
-            key: ValueKey('checkout-offer-${offer.offerId}'),
-            onPressed: _busy ? null : () => setState(() => _selected = offer),
-            child: Text(_terms(offer)),
-          ),
+        _packages(page),
         if (_selected case final offer?) ...[
           Text('确认向本人测试账户创建订单？\n${_terms(offer)}\n只创建测试订单，下一步再打开支付页。'),
           FilledButton(

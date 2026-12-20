@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'personal_identity.dart';
+import 'checkout_amount.dart';
 import 'src/rust/api/account.dart'
     show PersonalApiEndpoint, personalApiEndpoint;
 import 'src/rust/api/host.dart' show BridgeError;
@@ -424,7 +425,7 @@ class PersonalWalletPanelState extends State<PersonalWalletPanel>
           ),
         if (refund != null) ...[
           Text(
-            '申请金额 ${refund.currency.toUpperCase()} ${refund.amountMinor} 最小货币单位 · 涉及 ${refund.heldMicrocredits} 微积分',
+            '申请金额 ${checkoutAmount(refund.currency, refund.amountMinor)} · 涉及 ${refund.heldMicrocredits} 微积分',
           ),
           SelectableText('退款编号 ${refund.refundId}'),
         ],
