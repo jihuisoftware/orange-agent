@@ -77,7 +77,7 @@ impl ArtifactStore {
         }
         let rows=sqlx::query(concat!(
             "WITH eligible AS (",eligible_price_sql!(
-            "SELECT p.price_version,p.node_id,p.input_price,p.output_price,p.output_limit,
+            "SELECT p.price_version,p.node_id,p.fee_bps,p.input_price,p.output_price,p.output_limit,
                     n.owner_id AS provider,n.region_id,n.version,r.execution_profile_id,
                     div($7::bigint*p.input_price::numeric+999,1000)+div($8::bigint*p.output_price::numeric+999,1000) AS estimate ",
             " AND n.region_id=$6 AND u.personal_owner_id=n.owner_id AND n.owner_id<>$10
@@ -172,6 +172,8 @@ impl ArtifactStore {
                 output_limit: u32::try_from(row.try_get::<i64, _>("output_limit")?)
                     .map_err(|_| ArtifactError::Integrity)?,
                 context_tokens: d.context_tokens,
+                fee_bps: u16::try_from(row.try_get::<i32, _>("fee_bps")?)
+                    .map_err(|_| ArtifactError::Integrity)?,
                 price_version: row.try_get("price_version")?,
                 meter_digest: d.profile_digest.clone(),
                 // The legacy pilot rejects non-positive holds. No synthetic free orders.
@@ -187,7 +189,13 @@ impl ArtifactStore {
             let offer = request_digest("personal-directory-v1", &(&placement, spec, deadline))
                 .map_err(|_| ArtifactError::Integrity)?;
             if let Some(selection) = chosen {
-                if selection.offer_id == offer && selection.source == placement.source {
+                if selection.offer_id == offer
+                    && selection.source == placement.source
+                    && selection.provider_alias
+                        == placement
+                            .provider_alias()
+                            .map_err(|_| ArtifactError::Integrity)?
+                {
                     authority::finish(tx, actor).await?;
                     return Ok((page, Some(placement)));
                 }
@@ -196,7 +204,9 @@ impl ArtifactStore {
             let ms = row
                 .try_get::<Option<i64>, _>("ms")?
                 .and_then(|v| u32::try_from(v).ok());
-            let item: Candidate = placement.project(offer, cost, ms, deadline);
+            let item: Candidate = placement
+                .project(offer, cost, ms, deadline)
+                .map_err(|_| ArtifactError::Integrity)?;
             if page.candidates.len() == 10 {
                 page.more = true;
                 break;

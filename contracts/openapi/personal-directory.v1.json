@@ -242,6 +242,16 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "provider_alias": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Pseudonym scoped to one buyer and grant or listing."
+          },
+          "price_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "One-off digest binding an authorized catalog price version and meter to this offer."
           }
         },
         "required": [
@@ -252,7 +262,9 @@
           "region",
           "estimated_maximum",
           "estimated_ms",
-          "valid_until"
+          "valid_until",
+          "provider_alias",
+          "price_key"
         ]
       },
       "Directory": {

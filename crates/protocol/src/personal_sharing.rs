@@ -68,10 +68,12 @@ pub enum Preference {
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
     pub offer_id: String,
+    pub provider_alias: String,
     pub source: Source,
     pub model_version: String,
     pub model_sha256: String,
     pub region: String,
+    pub price_key: String,
     pub estimated_maximum: Money,
     pub estimated_ms: Option<u32>,
     pub valid_until: i64,
@@ -83,12 +85,13 @@ pub struct Candidate {
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub offer_id: String,
+    pub provider_alias: String,
     pub source: Source,
     pub valid_until: i64,
 }
 impl Selection {
     pub fn valid(&self) -> bool {
-        valid_digest(&self.offer_id) && self.valid_until > 0
+        valid_digest(&self.offer_id) && valid_digest(&self.provider_alias) && self.valid_until > 0
     }
     pub fn alias(&self) -> String {
         format!("offer.{}", self.offer_id)
@@ -137,6 +140,7 @@ pub struct Policy {
     pub stopped: bool,
     pub jobs_left: u32,
     pub credits_left: Money,
+    pub fee_bps: u16,
     pub price_version: String,
     pub meter_digest: String,
     pub input_price: Money,
@@ -160,6 +164,7 @@ pub struct Placement {
     pub source: Source,
     pub source_id: String,
     pub source_revision: i64,
+    pub fee_bps: u16,
     pub price_version: String,
     pub meter_digest: String,
     pub input_price: Money,
@@ -194,6 +199,7 @@ impl Policy {
         .all(|id| valid_id(id) && !matches!(*id, "." | ".."))
             || !valid_digest(&self.model_sha256)
             || !valid_digest(&self.meter_digest)
+            || self.fee_bps > 10000
             || self.policy_epoch < 1
             || self.source_revision < 1
             || self.start < 0
@@ -228,6 +234,7 @@ impl Policy {
             source: self.source,
             source_id: self.source_id.clone(),
             source_revision: self.source_revision,
+            fee_bps: self.fee_bps,
             price_version: self.price_version.clone(),
             meter_digest: self.meter_digest.clone(),
             input_price: self.input_price,
@@ -290,7 +297,35 @@ impl Policy {
         Ok(())
     }
 }
+impl Candidate {
+    pub fn selection(&self) -> Selection {
+        Selection {
+            offer_id: self.offer_id.clone(),
+            provider_alias: self.provider_alias.clone(),
+            source: self.source,
+            valid_until: self.valid_until,
+        }
+    }
+    // Match only the exact reviewed catalogue rate. The projection itself
+    // exposes no long-lived node identifier or stable raw price code.
+    pub fn matches_rate(&self, price: &crate::pricing::TextPriceView) -> bool {
+        self.model_version == price.model_version
+            && rate_key(&self.offer_id, price).is_ok_and(|key| key == self.price_key)
+    }
+}
+fn rate_key(offer: &str, price: &crate::pricing::TextPriceView) -> Result<String, Ineligible> {
+    request_digest("personal-offer-rate-v1", &(offer, price)).map_err(|_| Ineligible::Invalid)
+}
+
 impl Placement {
+    pub fn provider_alias(&self) -> Result<String, Ineligible> {
+        // Scope the alias to one buyer and one immutable grant or listing.
+        request_digest(
+            "personal-offer-alias-v1",
+            &(&self.buyer, self.source, &self.source_id, &self.provider),
+        )
+        .map_err(|_| Ineligible::Invalid)
+    }
     pub fn digest(&self) -> Result<String, Ineligible> {
         request_digest("personal-text-placement-v2", self).map_err(|_| Ineligible::Invalid)
     }
@@ -300,8 +335,22 @@ impl Placement {
         estimated_maximum: Money,
         estimated_ms: Option<u32>,
         deadline: i64,
-    ) -> Candidate {
-        Candidate {
+    ) -> Result<Candidate, Ineligible> {
+        Ok(Candidate {
+            provider_alias: self.provider_alias()?,
+            price_key: rate_key(
+                &offer_id,
+                &crate::pricing::TextPriceView {
+                    price_version: self.price_version.clone(),
+                    model_version: self.model_version.clone(),
+                    node_id: self.node.clone(),
+                    meter_profile_digest: self.meter_digest.clone(),
+                    input_price: self.input_price,
+                    output_price: self.output_price,
+                    output_limit: self.output_limit.to_string(),
+                    fee_bps: self.fee_bps,
+                },
+            )?,
             offer_id,
             source: self.source,
             model_version: self.model_version.clone(),
@@ -310,7 +359,7 @@ impl Placement {
             estimated_maximum,
             estimated_ms,
             valid_until: self.end.min(deadline),
-        }
+        })
     }
 }
 

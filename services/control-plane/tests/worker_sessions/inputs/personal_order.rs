@@ -830,7 +830,22 @@ async fn selected(c: &Case, token: &str, public: bool) -> (String, Value) {
         .iter()
         .find(|v| v["source"] == source)
         .unwrap_or_else(|| panic!("{d}"));
-    let selection = json!({"offer_id":candidate["offer_id"],"source":source,"valid_until":candidate["valid_until"]});
+    let view: orange_protocol::personal_sharing::Candidate =
+        serde_json::from_value(candidate.clone()).unwrap();
+    let (status, models) = call(c, token, "models", None, &Value::Null).await;
+    assert_eq!(status, 200, "{models}");
+    let catalog: orange_protocol::pricing::MarketModelList =
+        serde_json::from_value(models).unwrap();
+    assert_eq!(
+        catalog
+            .data
+            .iter()
+            .flat_map(|x| &x.offers)
+            .filter(|r| view.matches_rate(r))
+            .count(),
+        1
+    );
+    let selection = json!({"offer_id":candidate["offer_id"],"provider_alias":candidate["provider_alias"],"source":source,"valid_until":candidate["valid_until"]});
     let input = json!({"selection":selection,"search":spec,"user_id":r.user_id,"owner_id":r.owner_id,
         "invocation_id":r.invocation_id,"root_budget_id":r.root_budget_id,
         "prompt":"Reply only with the word orange.","consent":r.consent});

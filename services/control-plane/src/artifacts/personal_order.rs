@@ -247,6 +247,7 @@ async fn record_review(
     if let Some((s, p)) = &selected {
         if p.node != node_id
             || p.provider != row.try_get::<String, _>("provider_owner_id")?
+            || i32::from(p.fee_bps) != row.try_get::<i32, _>("fee_bps")?
             || p.meter_digest != quoted.quote.meter_profile_digest
             || p.input_price != money(row.try_get("input_price")?)?
             || p.output_price != money(row.try_get("output_price")?)?

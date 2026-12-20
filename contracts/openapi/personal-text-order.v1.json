@@ -1144,7 +1144,8 @@
         "required": [
           "offer_id",
           "source",
-          "valid_until"
+          "valid_until",
+          "provider_alias"
         ],
         "properties": {
           "offer_id": {
@@ -1162,6 +1163,11 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1
+          },
+          "provider_alias": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Pseudonym scoped to one buyer and grant or listing."
           }
         }
       }

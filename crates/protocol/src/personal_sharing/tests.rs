@@ -29,6 +29,7 @@ fn offer(friend: bool) -> Policy {
         jobs_left: 1,
         credits_left: m(if friend { 0 } else { 500 }),
         price_version: "price1".into(),
+        fee_bps: 1500,
         meter_digest: "b".repeat(64),
         input_price: m(if friend { 0 } else { 100 }),
         output_price: m(if friend { 0 } else { 200 }),
@@ -101,8 +102,23 @@ fn amounts_visibility_and_delegation_fail_closed() {
     let mut q = query();
     let l = offer(false);
     let (placement, estimate) = l.eligible("charlie", &q, 100).expect("visible");
-    let view = placement.project("temporary".into(), estimate, None, 200);
+    let view = placement
+        .project("temporary".into(), estimate, None, 200)
+        .unwrap();
     assert_eq!(view.valid_until, 180);
+    let mut tariff = crate::pricing::TextPriceView {
+        price_version: placement.price_version.clone(),
+        model_version: placement.model_version.clone(),
+        node_id: placement.node.clone(),
+        meter_profile_digest: placement.meter_digest.clone(),
+        input_price: placement.input_price,
+        output_price: placement.output_price,
+        output_limit: placement.output_limit.to_string(),
+        fee_bps: placement.fee_bps,
+    };
+    assert!(view.matches_rate(&tariff));
+    tariff.price_version.push('2');
+    assert!(!view.matches_rate(&tariff));
     let raw = serde_json::to_string(&view).expect("public view");
     for hidden in [
         "hidden_node_1",

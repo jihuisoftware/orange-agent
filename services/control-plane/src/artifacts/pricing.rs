@@ -283,7 +283,7 @@ impl ArtifactStore {
         let d = meter.descriptor();
         let versions: Vec<String> = sqlx::query_scalar(eligible_price_sql!(
             "SELECT p.price_version ",
-            " AND public.orange_inference_candidate($6,n.node_id) AND personal_trial_candidate($6,n.node_id) ORDER BY p.price_version LIMIT 100"
+            " AND public.orange_inference_candidate($6,n.node_id) AND (personal_trial_candidate($6,n.node_id) OR ($7 AND personal_public_candidate($6,n.node_id))) ORDER BY p.price_version LIMIT 100"
         ))
         .bind(&d.profile_digest)
         .bind(serde_json::to_value(d).map_err(|_| ArtifactError::Invalid)?)
@@ -291,11 +291,21 @@ impl ArtifactStore {
         .bind(&d.model_sha256)
         .bind(&d.model_version)
         .bind(&binding.owner_id)
+        .bind(actor.order.is_some())
         .fetch_all(&mut *tx)
         .await?;
         let mut result = vec![];
         for version in versions {
-            match owner_price_in(&mut tx, &binding.owner_id, &version, meter, None, false).await {
+            match owner_price_in(
+                &mut tx,
+                &binding.owner_id,
+                &version,
+                meter,
+                None,
+                actor.order.is_some(),
+            )
+            .await
+            {
                 Ok(row) => result.push(price_view(&row)?),
                 Err(
                     ArtifactError::NotReady
