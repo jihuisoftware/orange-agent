@@ -43,6 +43,9 @@ async fn db() -> Store {
     db
 }
 async fn app(db: &Store, addr: std::net::SocketAddr) -> Router {
+    checkout_server(db, addr).await.0
+}
+async fn checkout_server(db: &Store, addr: std::net::SocketAddr) -> (Router, Payments) {
     let cfg: UserOidcConfig = serde_json::from_slice(
         &std::fs::read(std::env::var("ORANGE_TEST_USER_CONFIG_FILE").expect("fixture path"))
             .expect("read"),
@@ -56,8 +59,11 @@ async fn app(db: &Store, addr: std::net::SocketAddr) -> Router {
         identity.clone(),
         Sandbox::loopback_fixture(merchant::config(), addr).expect("loopback merchant"),
     );
-    p.router()
-        .merge(orange_control_plane::auth::routes::router(identity))
+    (
+        p.router()
+            .merge(orange_control_plane::auth::routes::router(identity)),
+        p,
+    )
 }
 struct Buyer {
     owner: String,
@@ -330,7 +336,6 @@ async fn desktop_checkout_flutter_local_merchant() {
 #[cfg(feature = "personal-checkout-ui-tests")]
 #[path = "personal_checkout/funds_interactions.rs"]
 mod funds_interactions;
-#[cfg(feature = "personal-checkout-ui-tests")]
 #[path = "support/payment_webhook.rs"]
 mod payment_webhook;
 
@@ -339,7 +344,7 @@ async fn regional_catalog_and_yen_snapshot() {
     let db = db().await;
     let pool = db.pool();
     let (p, addr, stop, server) = merchant::start().await;
-    let app = app(&db, addr).await;
+    let (app, api) = checkout_server(&db, addr).await;
     let b = Buyer::new(&db).await;
     let other = Buyer::new(&db).await;
     let merchant = merchant::MERCHANT;
@@ -518,6 +523,82 @@ async fn regional_catalog_and_yen_snapshot() {
     .expect("fulfillment");
     assert_eq!(facts, ("jpy".into(), 500));
     exercise_hold(&db, &app, &b, &other, &order).await;
+    interrupted_statement(&db, &api).await;
+    // A signed chargeback is not permission to claw back the buyer's credits.
+    // A query in the wrong currency cannot release the restriction either.
+    *p.disputed_order.lock().expect("original charge") = Some(order.clone());
+    let ts =
+        sqlx::query_scalar::<_, i64>("SELECT floor(extract(epoch FROM clock_timestamp()))::bigint")
+            .fetch_one(pool)
+            .await
+            .expect("clock");
+    let mut notice = json!({"id":"evt_personal_dispute","object":"event","livemode":false,"type":"charge.dispute.created",
+        "data":{"object":{"object":"dispute","id":"dp_personal","charge":format!("ch_{}",order.replace('-', ""))}}});
+    use payment_webhook::webhook;
+    assert_eq!(
+        webhook(&app, &notice, merchant::SIGNING, ts, true).await,
+        403
+    );
+    assert_eq!(catalog().await["spending_paused"], false);
+    for _ in 0..2 {
+        assert_eq!(
+            webhook(&app, &notice, merchant::SIGNING, ts, false).await,
+            204
+        );
+    }
+    let paused = catalog().await;
+    assert_eq!(paused["spending_paused"], true);
+    assert_eq!(paused["restricted_orders"], json!([order]));
+    assert!(!paused.to_string().contains("dp_personal"));
+    let isolated = other.call(&app, "catalog", Value::Null, 200).await;
+    assert_eq!(isolated["spending_paused"], false);
+    assert_eq!(isolated["restricted_orders"], json!([]));
+    assert_eq!(
+        b.call(&app, &format!("orders/{order}"), Value::Null, 200)
+            .await["state"],
+        "credited"
+    );
+    p.mode.store(0, Ordering::SeqCst);
+    assert!(
+        api.process_dispute()
+            .await
+            .expect("conflicting USD response")
+    );
+    assert_eq!(catalog().await["spending_paused"], true);
+    // Preserve what the merchant reported, independently of local validation.
+    let mismatch:(String,String,String)=sqlx::query_as("SELECT w.state,o.state,o.currency
+        FROM test_dispute_work w JOIN test_dispute_observations o USING(merchant_id,dispute_id,generation)
+        WHERE w.order_id=$1").bind(&order).fetch_one(pool).await.expect("review decision and raw observation");
+    assert_eq!(
+        mismatch,
+        ("review_required".into(), "won".into(), "usd".into())
+    );
+    p.mode.store(8, Ordering::SeqCst);
+    notice["id"] = json!("evt_personal_resolution");
+    notice["type"] = json!("charge.dispute.closed");
+    assert_eq!(
+        webhook(&app, &notice, merchant::SIGNING, ts, false).await,
+        204
+    );
+    assert!(api.process_dispute().await.expect("matched JPY response"));
+    let released = catalog().await;
+    assert_eq!(released["spending_paused"], false);
+    assert_eq!(released["restricted_orders"], json!([]));
+    let facts: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT notified,verified,
+        (SELECT count(*) FROM test_dispute_observations WHERE state='won' AND currency='jpy'),
+        (SELECT count(*) FROM test_credit_fulfillments) FROM test_dispute_work WHERE order_id=$1 AND state='won'",
+    )
+    .bind(&order)
+    .fetch_one(pool)
+    .await
+    .expect("immutable dispute history");
+    assert_eq!(facts, (2, 2, 1, 1));
+    assert_eq!(b.credits(&db).await, 9000);
+    assert_eq!(p.posts.load(Ordering::SeqCst), 1);
+    println!(
+        "PERSONAL_DISPUTE forged=denied duplicate=ignored wrong_currency=paused verified=won other_owner=isolated credits=9000"
+    );
     assert!(p.refunds.records.lock().expect("test refunds").is_empty());
     stop.send(()).expect("stop merchant");
     server.await.expect("fixture shutdown");
@@ -616,5 +697,53 @@ async fn exercise_hold(db: &Store, app: &Router, b: &Buyer, other: &Buyer, order
     assert_eq!(facts, (9000, 0, 0, 1, 1));
     println!(
         "PERSONAL_REFUND held=1800 released=1800 duplicate=original stale=denied merchant_dispatch=0"
+    );
+}
+
+// Resume an expired statement claim. Only the reporting window is injected.
+// No ledger entries or merchant records are backdated, and no wall-clock
+// day or external provider settlement is claimed.
+async fn interrupted_statement(db: &Store, api: &Payments) {
+    let pool = db.pool();
+    let run = uid();
+    let merchant = merchant::MERCHANT;
+    sqlx::query("INSERT INTO test_statement_runs(run_id,merchant_id,from_unix,until_unix)
+        SELECT $1,$2,t-86400,t FROM (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint+60 AS t) x")
+        .bind(&run).bind(merchant).execute(pool).await.expect("synthetic cutoff");
+    sqlx::query(
+        "INSERT INTO test_statement_sync(merchant_id,run_id,claim_until)
+        VALUES($1,$2,clock_timestamp()-interval '1 second')",
+    )
+    .bind(merchant)
+    .bind(&run)
+    .execute(pool)
+    .await
+    .expect("expired claim");
+    for _ in 0..4 {
+        assert!(api.scan_statement_page().await.expect("bounded scan"));
+    }
+    assert!(!api.scan_statement_page().await.expect("already sealed"));
+    let report: Value = sqlx::query_scalar(
+        "SELECT report FROM test_statement_runs WHERE run_id=$1 AND completed_at IS NOT NULL",
+    )
+    .bind(&run)
+    .fetch_one(pool)
+    .await
+    .expect("complete statement");
+    let external = &report["merchant_statement_by_settlement_currency"];
+    let internal = &report["local_business_by_original_currency"];
+    assert_eq!(external.as_array().expect("invoice").len(), 1);
+    assert_eq!(internal.as_array().expect("purchases").len(), 1);
+    assert_eq!(external[0]["currency"], "jpy");
+    assert_eq!(external[0]["gross_minor"], "500");
+    assert_eq!(external[0]["fee_minor"], "15");
+    assert_eq!(external[0]["net_minor"], "485");
+    assert_eq!(internal[0]["currency"], "jpy");
+    assert_eq!(internal[0]["flow"], "purchase");
+    assert_eq!(internal[0]["original_minor"], "500");
+    assert_eq!(internal[0]["purchased_bucket_change"], "9000");
+    assert_eq!(report["observed_scan_issues"], "0");
+    println!(
+        "PERSONAL_STATEMENT cutoff=fixture claim=recovered currency=jpy gross=500 fee=15 net=485 purchased=9000 discrepancies=0"
     );
 }

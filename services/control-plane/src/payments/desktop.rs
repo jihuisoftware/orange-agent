@@ -96,8 +96,21 @@ async fn catalog(
     } else {
         None
     };
+    // The spending restriction is account-wide. Never disclose a merchant
+    // dispute key, another requester or an order outside this authorized page.
+    let visible: Vec<_> = orders.iter().map(|o| o.order_id.clone()).collect();
+    let (paused, restricted): (bool, Vec<String>) = sqlx::query_as(
+        "SELECT count(*)>0, COALESCE(array_agg(DISTINCT order_id ORDER BY order_id)
+          FILTER (WHERE order_id=ANY($2::text[]) AND merchant_id=$3),ARRAY[]::text[])
+          FROM test_dispute_work WHERE owner_id=$1 AND blocks_spend",
+    )
+    .bind(&owner)
+    .bind(visible)
+    .bind(merchant)
+    .fetch_one(&mut **g.transaction())
+    .await?;
     g.finish().await?;
-    Ok(private(Json(json!({"test_mode":true,"merchant_id":merchant,"user_id":user,"owner_id":owner,"offers":offers,"orders":orders,"next_cursor":next})).into_response()))
+    Ok(private(Json(json!({"test_mode":true,"spending_paused":paused,"restricted_orders":restricted,"merchant_id":merchant,"user_id":user,"owner_id":owner,"offers":offers,"orders":orders,"next_cursor":next})).into_response()))
 }
 
 #[derive(Deserialize, PartialEq, Eq)]

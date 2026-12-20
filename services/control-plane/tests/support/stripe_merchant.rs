@@ -157,7 +157,7 @@ async fn dispute(
         .expect("registered charge");
     let suffix = order.replace('-', "");
     Json(
-        json!({"id":id,"object":"dispute","livemode":false,"charge":format!("ch_{suffix}"),"payment_intent":format!("pi_{suffix}"),"amount":500,"currency":"usd","status":"won"}),
+        json!({"id":id,"object":"dispute","livemode":false,"charge":format!("ch_{suffix}"),"payment_intent":format!("pi_{suffix}"),"amount":500,"currency":if p.mode.load(Ordering::SeqCst)==8 {"jpy"} else {"usd"},"status":"won"}),
     )
 }
 #[derive(Default)]

@@ -36,6 +36,8 @@ def main():
             raise SystemExit(proc.returncode)
         assert "1 passed; 0 failed" in proc.stdout
         if args.regional:
+            assert "PERSONAL_STATEMENT cutoff=fixture claim=recovered currency=jpy gross=500 fee=15 net=485 purchased=9000 discrepancies=0" in proc.stdout
+            assert "PERSONAL_DISPUTE forged=denied duplicate=ignored wrong_currency=paused verified=won other_owner=isolated credits=9000" in proc.stdout
             assert "PERSONAL_REFUND held=1800 released=1800 duplicate=original stale=denied merchant_dispatch=0" in proc.stdout
             assert "PERSONAL_REGIONS regions=6 unassigned=0 jpy_minor=500 posts=1 snapshot=true expired=denied" in proc.stdout
             return
