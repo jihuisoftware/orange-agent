@@ -123,6 +123,7 @@ impl Goal {
             model_issue: self.model_issue.as_ref().map(Incident::view),
             assessment: assessment::view(conn, &self, reviewed)?,
             remote,
+            task_id: self.id,
             revision: self.revision,
             objective: self.objective,
             declarations: self.declarations,
@@ -276,7 +277,7 @@ pub(crate) async fn activity(
                 |r| r.get(0),
             )
             .map_err(storage)?;
-        if !linked {
+        if !linked || access.is_revoked() {
             return Err(changed());
         }
         let exists: bool = tx
@@ -304,6 +305,7 @@ pub(crate) async fn activity(
             return Err(changed());
         }
         Ok(Some(crate::api::checks::ProjectActivityView {
+            task_id: g.id,
             revision: g.revision,
             stage: g.stage,
             pending: g.pending,
@@ -322,22 +324,42 @@ pub(crate) async fn activity(
     .await
 }
 
-pub(crate) async fn manage(handle: String, q: Command) -> Result<Option<View>> {
+// Opening a linked checkpoint is distinct from browsing the workspace.
+// A goal can be deleted and recreated between preview and manual pairing.
+fn check_target(current: Option<&Goal>, expected: Option<&str>, revision: &str) -> Result<()> {
+    if let Some(id) = expected
+        && !current.is_some_and(|goal| goal.id == id && goal.revision == revision)
+    {
+        return Err(changed());
+    }
+    Ok(())
+}
+
+pub(crate) async fn manage(
+    handle: String,
+    q: Command,
+    expected_task_id: Option<String>,
+) -> Result<Option<View>> {
     crate::actor::call(handle.clone(), move |registry, rt| {
         let host = registry.current(&handle)?;
         let g = grant(host, &q.scope)?;
         let conn = db(&host.root)?;
         let s = session(host, &q.session, &q.scope)?;
         let current = read(&conn, &q.scope, &g)?;
+        check_target(current.as_ref(), expected_task_id.as_deref(), &q.revision)?;
         if q.action == "load" {
             if current.as_ref().is_some_and(|v| v.assessment.is_some())
                 && let Some(r) = &s.review
             {
                 rt.block_on(project_report::validate_tree(&g, r))?;
             }
-            return current
+            let view = current
                 .map(|v| v.view(&conn, s.review.as_ref(), &s.id))
-                .transpose();
+                .transpose()?;
+            if g.is_revoked() {
+                return Err(changed());
+            }
+            return Ok(view);
         }
         if s.wire.is_none() {
             return Err(failure("DESK_BUSY"));
@@ -741,6 +763,27 @@ mod tests {
             op: "generate".into(),
         })
     }
+    #[test]
+    fn linked_task_survives_revisions_but_not_stale_or_replaced_previews() -> Result<()> {
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().map_err(storage)?)
+            .map_err(storage)?;
+        let mut ticket = create(dir.path())?;
+        let id = ticket.goal.id.clone();
+        let initial = ticket.goal.revision.clone();
+        check_target(Some(&ticket.goal), Some(&id), &initial)?;
+        ticket.begin()?;
+        assert_eq!(ticket.goal.id, id);
+        assert_ne!(ticket.goal.revision, initial);
+        assert!(check_target(Some(&ticket.goal), Some(&id), &initial).is_err());
+        let revision = ticket.goal.revision.clone();
+        check_target(Some(&ticket.goal), Some(&id), &revision)?;
+        assert!(check_target(Some(&ticket.goal), Some(&key()), &revision).is_err());
+        assert!(check_target(None, Some(&id), &revision).is_err());
+        check_target(None, None, "")?;
+        assert_eq!(ticket.goal.used, 0);
+        Ok(())
+    }
+
     #[test]
     fn durable_budget_and_stale_dispatch() -> Result<()> {
         let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().map_err(storage)?)

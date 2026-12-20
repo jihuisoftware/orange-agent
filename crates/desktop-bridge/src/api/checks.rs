@@ -292,6 +292,8 @@ pub struct ProjectScheduleView {
 
 /// Metadata only. No objective, workspace contents, device IDs, or approval tokens.
 pub struct ProjectActivityView {
+    /// Stable local goal ID. It conveys no permissions.
+    pub task_id: String,
     pub revision: String,
     pub stage: String,
     pub pending: Option<String>,
@@ -325,6 +327,7 @@ pub async fn inspect_project_activity(
 }
 
 pub struct ProjectGoalView {
+    pub task_id: String,
     pub linux_required: bool,
     pub schedule: Option<ProjectScheduleView>,
     pub model_issue: Option<ProjectModelIssue>,
@@ -389,17 +392,18 @@ pub async fn sync_project_schedule(
     }
 }
 
-pub async fn project_goal(
+pub async fn project_goal_v2(
     handle: String,
     command: ProjectGoalCommand,
+    expected_task_id: Option<String>,
 ) -> Result<Option<ProjectGoalView>, BridgeError> {
     #[cfg(target_os = "macos")]
     {
-        crate::host::project_desk::goals::manage(handle, command).await
+        crate::host::project_desk::goals::manage(handle, command, expected_task_id).await
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (handle, command);
+        let _ = (handle, command, expected_task_id);
         Err(crate::host::failure("DESK_UNAVAILABLE"))
     }
 }

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -783249481;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -597359937;
 
 // Section: executor
 
@@ -10642,7 +10642,7 @@ fn wire__crate__api__owned_node__probe_owned_pool_impl(
         },
     )
 }
-fn wire__crate__api__checks__project_goal_impl(
+fn wire__crate__api__checks__project_goal_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -10650,7 +10650,7 @@ fn wire__crate__api__checks__project_goal_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "project_goal",
+            debug_name: "project_goal_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -10667,12 +10667,17 @@ fn wire__crate__api__checks__project_goal_impl(
             let api_handle = <String>::sse_decode(&mut deserializer);
             let api_command =
                 <crate::api::checks::ProjectGoalCommand>::sse_decode(&mut deserializer);
+            let api_expected_task_id = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok =
-                            crate::api::checks::project_goal(api_handle, api_command).await?;
+                        let output_ok = crate::api::checks::project_goal_v2(
+                            api_handle,
+                            api_command,
+                            api_expected_task_id,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -20048,6 +20053,7 @@ impl SseDecode for crate::api::owned_node::PoolObservation {
 impl SseDecode for crate::api::checks::ProjectActivityView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_taskId = <String>::sse_decode(deserializer);
         let mut var_revision = <String>::sse_decode(deserializer);
         let mut var_stage = <String>::sse_decode(deserializer);
         let mut var_pending = <Option<String>>::sse_decode(deserializer);
@@ -20062,6 +20068,7 @@ impl SseDecode for crate::api::checks::ProjectActivityView {
         let mut var_remoteState = <Option<String>>::sse_decode(deserializer);
         let mut var_modelIssue = <bool>::sse_decode(deserializer);
         return crate::api::checks::ProjectActivityView {
+            task_id: var_taskId,
             revision: var_revision,
             stage: var_stage,
             pending: var_pending,
@@ -20190,6 +20197,7 @@ impl SseDecode for crate::api::checks::ProjectGoalCommand {
 impl SseDecode for crate::api::checks::ProjectGoalView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_taskId = <String>::sse_decode(deserializer);
         let mut var_linuxRequired = <bool>::sse_decode(deserializer);
         let mut var_schedule =
             <Option<crate::api::checks::ProjectScheduleView>>::sse_decode(deserializer);
@@ -20212,6 +20220,7 @@ impl SseDecode for crate::api::checks::ProjectGoalView {
         let mut var_snapshot = <String>::sse_decode(deserializer);
         let mut var_suite = <Option<String>>::sse_decode(deserializer);
         return crate::api::checks::ProjectGoalView {
+            task_id: var_taskId,
             linux_required: var_linuxRequired,
             schedule: var_schedule,
             model_issue: var_modelIssue,
@@ -23075,7 +23084,7 @@ fn pde_ffi_dispatcher_primary_impl(
         251 => {
             wire__crate__api__owned_node__probe_owned_pool_impl(port, ptr, rust_vec_len, data_len)
         }
-        252 => wire__crate__api__checks__project_goal_impl(port, ptr, rust_vec_len, data_len),
+        252 => wire__crate__api__checks__project_goal_v2_impl(port, ptr, rust_vec_len, data_len),
         253 => wire__crate__api__personal_checkout__read_checkout_page_impl(
             port,
             ptr,
@@ -26618,6 +26627,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::owned_node::PoolObservation>
 impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectActivityView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.task_id.into_into_dart().into_dart(),
             self.revision.into_into_dart().into_dart(),
             self.stage.into_into_dart().into_dart(),
             self.pending.into_into_dart().into_dart(),
@@ -26794,6 +26804,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::ProjectGoalCommand>
 impl flutter_rust_bridge::IntoDart for crate::api::checks::ProjectGoalView {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.task_id.into_into_dart().into_dart(),
             self.linux_required.into_into_dart().into_dart(),
             self.schedule.into_into_dart().into_dart(),
             self.model_issue.into_into_dart().into_dart(),
@@ -31755,6 +31766,7 @@ impl SseEncode for crate::api::owned_node::PoolObservation {
 impl SseEncode for crate::api::checks::ProjectActivityView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.task_id, serializer);
         <String>::sse_encode(self.revision, serializer);
         <String>::sse_encode(self.stage, serializer);
         <Option<String>>::sse_encode(self.pending, serializer);
@@ -31840,6 +31852,7 @@ impl SseEncode for crate::api::checks::ProjectGoalCommand {
 impl SseEncode for crate::api::checks::ProjectGoalView {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.task_id, serializer);
         <bool>::sse_encode(self.linux_required, serializer);
         <Option<crate::api::checks::ProjectScheduleView>>::sse_encode(self.schedule, serializer);
         <Option<crate::api::checks::ProjectModelIssue>>::sse_encode(self.model_issue, serializer);

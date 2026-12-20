@@ -67,7 +67,7 @@ void main() {
     String op, {
     String revision = '',
     String checked = '',
-  }) => projectGoal(
+  }) => projectGoalV2(
     handle: handle,
     command: ProjectGoalCommand(
       scope: scope,

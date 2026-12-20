@@ -207,11 +207,13 @@ void main() {
     String action, {
     String rev = '',
     String checked = '',
+    String? expectedTaskId,
     int limit = 6,
     String task = objective,
     String decl = '',
-  }) => projectGoal(
+  }) => projectGoalV2(
     handle: handle,
+    expectedTaskId: expectedTaskId,
     command: ProjectGoalCommand(
       scope: scope(w),
       session: d.id,
@@ -1325,17 +1327,21 @@ void main() {
       text,
     );
     expect(by('desk-phase'), findsNothing);
-    expect(
-      await t.runAsync(
-        () => inspectProjectActivity(
-          handle: handle,
-          project: project.id,
-          revision: project.revision,
-          scope: scope(w),
-        ),
-      ),
-      isNull,
-    );
+    await t.runAsync(() async {
+      // Saving the first draft creates a session and advances the project.
+      Future<ProjectActivityView?> check(String revision) =>
+          inspectProjectActivity(
+            handle: handle,
+            project: project.id,
+            revision: revision,
+            scope: scope(w),
+          );
+      final current = (await studioProjects(handle: handle))
+          .singleWhere((row) => row.id == project.id);
+      expect(current.revision, isNot(project.revision));
+      await denied(check(project.revision), 'PROJECT_GOAL_CHANGED');
+      expect(await check(current.revision), isNull);
+    });
     t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     await t.pump();
     expect(
@@ -1399,8 +1405,25 @@ void main() {
           );
       final armed = await schedule(await schedule(g, 'draft'), 'enable');
       expect((await inspect())!.scheduleState, 'waiting');
+      expect(armed.taskId, g.taskId);
+      final linked = await manage(
+        d,
+        'load',
+        rev: armed.revision,
+        expectedTaskId: g.taskId,
+      );
+      expect(linked!.taskId, armed.taskId);
+      await denied(
+        manage(d, 'load', rev: g.revision, expectedTaskId: g.taskId),
+        'PROJECT_GOAL_CHANGED',
+      );
+      await denied(
+        manage(d, 'load', rev: armed.revision, expectedTaskId: 'other'),
+        'PROJECT_GOAL_CHANGED',
+      );
       await close(d);
       final saved = (await inspect())!;
+      expect(saved.taskId, armed.taskId);
       expect(saved.revision, armed.revision);
       expect(saved.scheduleState, 'detached');
       expect(saved.used, 0);
@@ -1411,6 +1434,10 @@ void main() {
     final (tap, wait) = await openLinkedProject(t, project.title);
     await tap(by('studio-activity'));
     await wait(by('project-activity-stage'));
+    expect(
+      find.textContaining(expected!.taskId.split('-').first),
+      findsOneWidget,
+    );
     expect(find.text('等待生成候选'), findsOneWidget);
     expect(find.text('模型调用 0 / 4 次'), findsOneWidget);
     expect(find.textContaining('重新配对后需再次确认'), findsOneWidget);
@@ -1419,6 +1446,18 @@ void main() {
     await wait(by('desk-key'));
     expect(find.text(root), findsOneWidget);
     expect(t.widget<TextField>(by('desk-key')).controller!.text, isEmpty);
+    expect(
+      find.textContaining(expected.taskId.split('-').first),
+      findsOneWidget,
+    );
+    final secret = (await t.runAsync(() => start(1)))!;
+    await t.enterText(by('desk-key'), secret);
+    await tap(by('desk-pair'));
+    await wait(by('plan-task-id'));
+    expect(
+      t.widget<SelectableText>(by('plan-task-id')).data,
+      contains(expected.taskId.split('-').first),
+    );
     await t.runAsync(() async {
       expect(await inspect(), expected);
       await revokeWorkspace(

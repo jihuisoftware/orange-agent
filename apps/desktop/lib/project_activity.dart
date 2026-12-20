@@ -115,6 +115,9 @@ class _ProjectActivityState extends State<ProjectActivity>
             workspace: w,
             text: '',
             origin: null,
+            checkpoint: row == null
+                ? null
+                : (id: row.taskId, revision: row.revision),
           ));
         }
       }
@@ -130,6 +133,7 @@ class _ProjectActivityState extends State<ProjectActivity>
           workspace: w,
           text: copy.text,
           origin: copy.origin,
+          checkpoint: null,
         ));
       }
     } catch (_) {
@@ -204,6 +208,7 @@ class _ProjectActivityState extends State<ProjectActivity>
             projectStageLabel(g.stage, g.paused, g.pending),
             key: const ValueKey('project-activity-stage'),
           ),
+          Text(taskLabel(g.taskId), key: const ValueKey('project-activity-id')),
           Text('模型调用 ${g.used} / ${g.budget} 次'),
           LinearProgressIndicator(value: g.used / g.budget),
           if (g.verifiedPassed > 0 && g.stage != 'reverted')

@@ -128,12 +128,14 @@ Future<ProjectGoalView> syncProjectSchedule({
   confirmation: confirmation,
 );
 
-Future<ProjectGoalView?> projectGoal({
+Future<ProjectGoalView?> projectGoalV2({
   required String handle,
   required ProjectGoalCommand command,
-}) => RustLib.instance.api.crateApiChecksProjectGoal(
+  String? expectedTaskId,
+}) => RustLib.instance.api.crateApiChecksProjectGoalV2(
   handle: handle,
   command: command,
+  expectedTaskId: expectedTaskId,
 );
 
 /// Explicitly run at most one reserved role against the current reviewed report.
@@ -333,6 +335,8 @@ class GoalRemoteView {
 
 /// Metadata only. No objective, workspace contents, device IDs, or approval tokens.
 class ProjectActivityView {
+  /// Stable local goal ID. It conveys no permissions.
+  final String taskId;
   final String revision;
   final String stage;
   final String? pending;
@@ -348,6 +352,7 @@ class ProjectActivityView {
   final bool modelIssue;
 
   const ProjectActivityView({
+    required this.taskId,
     required this.revision,
     required this.stage,
     this.pending,
@@ -365,6 +370,7 @@ class ProjectActivityView {
 
   @override
   int get hashCode =>
+      taskId.hashCode ^
       revision.hashCode ^
       stage.hashCode ^
       pending.hashCode ^
@@ -384,6 +390,7 @@ class ProjectActivityView {
       identical(this, other) ||
       other is ProjectActivityView &&
           runtimeType == other.runtimeType &&
+          taskId == other.taskId &&
           revision == other.revision &&
           stage == other.stage &&
           pending == other.pending &&
@@ -601,6 +608,7 @@ class ProjectGoalCommand {
 }
 
 class ProjectGoalView {
+  final String taskId;
   final bool linuxRequired;
   final ProjectScheduleView? schedule;
   final ProjectModelIssue? modelIssue;
@@ -621,6 +629,7 @@ class ProjectGoalView {
   final String? suite;
 
   const ProjectGoalView({
+    required this.taskId,
     required this.linuxRequired,
     this.schedule,
     this.modelIssue,
@@ -643,6 +652,7 @@ class ProjectGoalView {
 
   @override
   int get hashCode =>
+      taskId.hashCode ^
       linuxRequired.hashCode ^
       schedule.hashCode ^
       modelIssue.hashCode ^
@@ -667,6 +677,7 @@ class ProjectGoalView {
       identical(this, other) ||
       other is ProjectGoalView &&
           runtimeType == other.runtimeType &&
+          taskId == other.taskId &&
           linuxRequired == other.linuxRequired &&
           schedule == other.schedule &&
           modelIssue == other.modelIssue &&

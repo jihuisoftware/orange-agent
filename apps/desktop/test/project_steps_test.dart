@@ -24,6 +24,7 @@ void main() {
     GoalRemoteView? remote,
   }) => ProjectSteps(
     ProjectGoalView(
+      taskId: 'task',
       linuxRequired: linux,
       schedule: planned ? schedule : null,
       remote: remote,

@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -783249481;
+  int get rustContentHash => -597359937;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1613,9 +1613,10 @@ abstract class RustLibApi extends BaseApi {
     required String handle,
   });
 
-  Future<ProjectGoalView?> crateApiChecksProjectGoal({
+  Future<ProjectGoalView?> crateApiChecksProjectGoalV2({
     required String handle,
     required ProjectGoalCommand command,
+    String? expectedTaskId,
   });
 
   Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutPage({
@@ -11883,9 +11884,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "probe_owned_pool", argNames: ["handle"]);
 
   @override
-  Future<ProjectGoalView?> crateApiChecksProjectGoal({
+  Future<ProjectGoalView?> crateApiChecksProjectGoalV2({
     required String handle,
     required ProjectGoalCommand command,
+    String? expectedTaskId,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -11893,6 +11895,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(handle, serializer);
           sse_encode_box_autoadd_project_goal_command(command, serializer);
+          sse_encode_opt_String(expectedTaskId, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -11904,17 +11907,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_opt_box_autoadd_project_goal_view,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiChecksProjectGoalConstMeta,
-        argValues: [handle, command],
+        constMeta: kCrateApiChecksProjectGoalV2ConstMeta,
+        argValues: [handle, command, expectedTaskId],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiChecksProjectGoalConstMeta => const TaskConstMeta(
-    debugName: "project_goal",
-    argNames: ["handle", "command"],
-  );
+  TaskConstMeta get kCrateApiChecksProjectGoalV2ConstMeta =>
+      const TaskConstMeta(
+        debugName: "project_goal_v2",
+        argNames: ["handle", "command", "expectedTaskId"],
+      );
 
   @override
   Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutPage({
@@ -19965,22 +19969,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectActivityView dco_decode_project_activity_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return ProjectActivityView(
-      revision: dco_decode_String(arr[0]),
-      stage: dco_decode_String(arr[1]),
-      pending: dco_decode_opt_String(arr[2]),
-      paused: dco_decode_bool(arr[3]),
-      used: dco_decode_u_32(arr[4]),
-      budget: dco_decode_u_32(arr[5]),
-      verifiedPassed: dco_decode_u_32(arr[6]),
-      scheduleState: dco_decode_opt_String(arr[7]),
-      dueUnix: dco_decode_opt_String(arr[8]),
-      linuxRequired: dco_decode_bool(arr[9]),
-      assessment: dco_decode_bool(arr[10]),
-      remoteState: dco_decode_opt_String(arr[11]),
-      modelIssue: dco_decode_bool(arr[12]),
+      taskId: dco_decode_String(arr[0]),
+      revision: dco_decode_String(arr[1]),
+      stage: dco_decode_String(arr[2]),
+      pending: dco_decode_opt_String(arr[3]),
+      paused: dco_decode_bool(arr[4]),
+      used: dco_decode_u_32(arr[5]),
+      budget: dco_decode_u_32(arr[6]),
+      verifiedPassed: dco_decode_u_32(arr[7]),
+      scheduleState: dco_decode_opt_String(arr[8]),
+      dueUnix: dco_decode_opt_String(arr[9]),
+      linuxRequired: dco_decode_bool(arr[10]),
+      assessment: dco_decode_bool(arr[11]),
+      remoteState: dco_decode_opt_String(arr[12]),
+      modelIssue: dco_decode_bool(arr[13]),
     );
   }
 
@@ -20078,27 +20083,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectGoalView dco_decode_project_goal_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 18)
-      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
+    if (arr.length != 19)
+      throw Exception('unexpected arr length: expect 19 but see ${arr.length}');
     return ProjectGoalView(
-      linuxRequired: dco_decode_bool(arr[0]),
-      schedule: dco_decode_opt_box_autoadd_project_schedule_view(arr[1]),
-      modelIssue: dco_decode_opt_box_autoadd_project_model_issue(arr[2]),
-      assessment: dco_decode_opt_box_autoadd_project_review_view(arr[3]),
-      remote: dco_decode_opt_box_autoadd_goal_remote_view(arr[4]),
-      revision: dco_decode_String(arr[5]),
-      objective: dco_decode_String(arr[6]),
-      declarations: dco_decode_String(arr[7]),
-      stage: dco_decode_String(arr[8]),
-      pending: dco_decode_opt_String(arr[9]),
-      paused: dco_decode_bool(arr[10]),
-      used: dco_decode_u_32(arr[11]),
-      budget: dco_decode_u_32(arr[12]),
-      originalPassed: dco_decode_u_32(arr[13]),
-      originalFailed: dco_decode_u_32(arr[14]),
-      verifiedPassed: dco_decode_u_32(arr[15]),
-      snapshot: dco_decode_String(arr[16]),
-      suite: dco_decode_opt_String(arr[17]),
+      taskId: dco_decode_String(arr[0]),
+      linuxRequired: dco_decode_bool(arr[1]),
+      schedule: dco_decode_opt_box_autoadd_project_schedule_view(arr[2]),
+      modelIssue: dco_decode_opt_box_autoadd_project_model_issue(arr[3]),
+      assessment: dco_decode_opt_box_autoadd_project_review_view(arr[4]),
+      remote: dco_decode_opt_box_autoadd_goal_remote_view(arr[5]),
+      revision: dco_decode_String(arr[6]),
+      objective: dco_decode_String(arr[7]),
+      declarations: dco_decode_String(arr[8]),
+      stage: dco_decode_String(arr[9]),
+      pending: dco_decode_opt_String(arr[10]),
+      paused: dco_decode_bool(arr[11]),
+      used: dco_decode_u_32(arr[12]),
+      budget: dco_decode_u_32(arr[13]),
+      originalPassed: dco_decode_u_32(arr[14]),
+      originalFailed: dco_decode_u_32(arr[15]),
+      verifiedPassed: dco_decode_u_32(arr[16]),
+      snapshot: dco_decode_String(arr[17]),
+      suite: dco_decode_opt_String(arr[18]),
     );
   }
 
@@ -25959,6 +25965,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_taskId = sse_decode_String(deserializer);
     var var_revision = sse_decode_String(deserializer);
     var var_stage = sse_decode_String(deserializer);
     var var_pending = sse_decode_opt_String(deserializer);
@@ -25973,6 +25980,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_remoteState = sse_decode_opt_String(deserializer);
     var var_modelIssue = sse_decode_bool(deserializer);
     return ProjectActivityView(
+      taskId: var_taskId,
       revision: var_revision,
       stage: var_stage,
       pending: var_pending,
@@ -26093,6 +26101,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   ProjectGoalView sse_decode_project_goal_view(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_taskId = sse_decode_String(deserializer);
     var var_linuxRequired = sse_decode_bool(deserializer);
     var var_schedule = sse_decode_opt_box_autoadd_project_schedule_view(
       deserializer,
@@ -26118,6 +26127,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_snapshot = sse_decode_String(deserializer);
     var var_suite = sse_decode_opt_String(deserializer);
     return ProjectGoalView(
+      taskId: var_taskId,
       linuxRequired: var_linuxRequired,
       schedule: var_schedule,
       modelIssue: var_modelIssue,
@@ -31487,6 +31497,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.taskId, serializer);
     sse_encode_String(self.revision, serializer);
     sse_encode_String(self.stage, serializer);
     sse_encode_opt_String(self.pending, serializer);
@@ -31586,6 +31597,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.taskId, serializer);
     sse_encode_bool(self.linuxRequired, serializer);
     sse_encode_opt_box_autoadd_project_schedule_view(self.schedule, serializer);
     sse_encode_opt_box_autoadd_project_model_issue(self.modelIssue, serializer);

@@ -86,6 +86,10 @@ class _ProjectGoalPlan extends StatelessWidget {
               style: theme.textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
+            SelectableText(
+              taskLabel(g.taskId),
+              key: const ValueKey('plan-task-id'),
+            ),
             SelectableText(g.objective),
             if (g.declarations.isNotEmpty) SelectableText(g.declarations),
             const SizedBox(height: 10),

@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
 
+typedef ProjectCheckpoint = ({String id, String revision});
+
+String taskLabel(String id) => '任务 · ${id.split('-').first}';
+
 typedef QuestionOrigin = ({String id, String revision});
 typedef ProjectInput = ({String text, QuestionOrigin? origin});
 
@@ -54,6 +58,7 @@ typedef ProjectDraft = ({
   String revision,
   WorkspaceView workspace,
   QuestionOrigin? origin,
+  ProjectCheckpoint? checkpoint,
   String text,
 });
 

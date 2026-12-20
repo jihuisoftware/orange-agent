@@ -29,6 +29,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   final reviewButton = GlobalKey();
   ProjectDeskView? session;
   ProjectDraft? staged;
+  ProjectDraft? opening;
   String? linkedProject;
   ProjectGoalView? plan;
   int budget = 6;
@@ -93,7 +94,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         request.handle == widget.handle &&
         (request.text.isEmpty || validProjectInput(request.text))) {
       if (request.text.isEmpty) {
-        linkedProject = request.project;
+        opening = request;
       } else {
         staged = request;
       }
@@ -150,6 +151,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     final prev = session;
     session = null;
     staged = null;
+    opening = null;
     linkedProject = null;
     remoteOpen = false;
     autoRoles = pauseAfterRole = false;
@@ -190,13 +192,38 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         return;
       }
       session = connection;
-      final active = await command('load');
+      final link = opening;
+      final active = await command('load', expected: link?.checkpoint);
       if (!live(ticket)) return;
+      if (link != null) {
+        // A successful pairing does not imply the selected project is still bound.
+        final linked = await inspectProjectActivity(
+          handle: handle,
+          project: link.project,
+          revision: link.revision,
+          scope: scope,
+        );
+        if (!live(ticket)) return;
+        if (active?.taskId != link.checkpoint?.id ||
+            linked?.taskId != active?.taskId ||
+            linked?.revision != active?.revision) {
+          release(handle);
+          setState(() => note = '任务已变化，请回到项目刷新进度后重新配对。');
+          return;
+        }
+        linkedProject = link.project;
+        opening = null;
+      }
       final request = staged;
       staged = null;
       if (request != null) {
-        if (active != null || goal.text.isNotEmpty) {
-          note = active != null ? '已有编程目标，未覆盖。' : '未填入需求，请检查编程模型和已有输入。';
+        if (active != null) {
+          release(handle);
+          setState(() => note = '已有编程目标，未覆盖。请回到项目刷新进度。');
+          return;
+        }
+        if (goal.text.isNotEmpty) {
+          note = '未填入需求，请检查编程模型和已有输入。';
         } else {
           final current = await projectInputCurrent(handle, request.project, (
             text: request.text,
@@ -232,11 +259,14 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       }
       setState(() => plan = active);
       if (active != null) watchPlan(ticket);
-    } catch (_) {
+    } catch (failure) {
       if (live(ticket)) {
         setState(() {
           release(handle);
-          note = '配对或加载目标失败。请检查目录和本地存储，重新选择操作 10 生成新码。';
+          note =
+              failure is BridgeError && failure.code == 'PROJECT_GOAL_CHANGED'
+              ? '任务已变化，请回到项目刷新进度后重新配对。'
+              : '配对或加载目标失败。请检查目录和本地存储，重新选择操作 10 生成新码。';
         });
       }
     } finally {
@@ -244,13 +274,17 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     }
   }
 
-  Future<ProjectGoalView?> command(String action) => projectGoal(
+  Future<ProjectGoalView?> command(
+    String action, {
+    ProjectCheckpoint? expected,
+  }) => projectGoalV2(
     handle: widget.handle,
+    expectedTaskId: expected?.id,
     command: ProjectGoalCommand(
       scope: scope,
       session: session!.id,
       action: action,
-      revision: plan?.revision ?? '',
+      revision: expected?.revision ?? plan?.revision ?? '',
       objective: action == 'create' ? goal.text.trim() : '',
       declarations: action == 'create' ? declarations.text.trim() : '',
       budget: action == 'create' ? budget : 0,
@@ -1456,6 +1490,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             '打开 Orange-Project.command，选择同一目录和操作 10。粘贴两分钟内有效的配对码。请只运行可信项目。',
           ),
           const SizedBox(height: 12),
+          if (opening?.checkpoint case final checkpoint?)
+            Text('待核对 · ${taskLabel(checkpoint.id)}'),
           if (staged != null) ...[
             const Text('已暂存单行需求。配对时请启用编程模型。切到后台或离开本页会清除暂存。'),
             TextButton(
