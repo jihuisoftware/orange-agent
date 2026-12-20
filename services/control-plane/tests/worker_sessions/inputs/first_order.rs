@@ -11,8 +11,11 @@ use orange_control_plane::payments::{Payments, Sandbox};
 use std::sync::atomic::Ordering;
 use tower::ServiceExt;
 
+#[path = "first_desktop.rs"]
+mod driver;
 #[path = "../../support/stripe_merchant.rs"]
 mod merchant;
+use driver::Desktop;
 
 async fn checkout(app: &Router, token: &str, path: &str, body: Value, status: u16) -> Value {
     let mut r = Request::builder()
@@ -100,7 +103,7 @@ async fn buy(c: &Case) -> String {
 
 #[tokio::test]
 async fn zero_balance_purchase() {
-    let (mut c, gateway, connection, node, journal, old_token, _) = trial_fixture().await;
+    let (mut c, gateway, mut connection, mut node, journal, old_token, _) = trial_fixture().await;
     let pool = c.f.d.store.pool();
     // Keep the existing provider and its mTLS session. Switch all buyer
     // operations to a newly provisioned personal identity and empty wallet.
@@ -141,14 +144,35 @@ async fn zero_balance_purchase() {
             .0,
         403
     );
-    let approved = approve_selection(&c, &token, &key, &request).await;
-    let max = approved["terms"]["quote"]["max_amount"].clone();
-    assert_eq!(
-        approved["hold"],
-        json!({"gift":"0","earned":"0","purchased":max})
-    );
-    let (code, job) = call(&c, &token, "submit", Some(&key), &approved).await;
-    assert_eq!(code, 200, "{job}");
+    let mut desktop = if let Some(path) = std::env::var_os("ORANGE_FIRST_DESKTOP") {
+        Some(Desktop::start(&c, path).await)
+    } else {
+        None
+    };
+    let (key, job) = if let Some(driver) = desktop.as_mut() {
+        // Flutter may build its native assets on a cold machine. Keep this
+        // real mTLS session live, never synthesize presence or change DB time.
+        let submission = driver.submit(&c);
+        tokio::pin!(submission);
+        loop {
+            tokio::select! {
+                result=&mut submission=>break result,
+                _=tokio::time::sleep(Duration::from_secs(10))=>{
+                    assert!(connection.heartbeat_node_control("priced-test",&mut node).await.expect("real idle heartbeat").is_empty());
+                }
+            }
+        }
+    } else {
+        let approved = approve_selection(&c, &token, &key, &request).await;
+        let max = approved["terms"]["quote"]["max_amount"].clone();
+        assert_eq!(
+            approved["hold"],
+            json!({"gift":"0","earned":"0","purchased":max})
+        );
+        let (code, job) = call(&c, &token, "submit", Some(&key), &approved).await;
+        assert_eq!(code, 200, "{job}");
+        (key, job)
+    };
     let id = job["job_id"].as_str().expect("first job id");
     let current = execute_trial(&c, connection, node, journal).await;
     let (charge,pending,fee,available,spent,verified):(i64,i64,i64,i64,i64,bool)=sqlx::query_as(
@@ -164,6 +188,9 @@ async fn zero_balance_purchase() {
         (spent, available, pending + fee),
         (charge, 9000 - charge, charge)
     );
+    if let Some(driver) = desktop {
+        driver.read_back(&c).await;
+    }
     let (_, read) = grant(&c, "text:result", "oy1", &c.f.user, false).await;
     let path = format!("/api/v1/automation/text-result/orders/{key}/jobs/{id}");
     let (status, result) = fetch(&c, &read, &path, false).await;

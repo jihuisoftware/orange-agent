@@ -30,7 +30,11 @@ def main():
     cli.add_argument("--dialogue",choices=["delivery","quality"],help="Check bilateral delivery evidence under isolated personal grants")
     cli.add_argument("--review-desktop",type=Path,help="Reviewed desktop project containing the personal review acceptance driver")
     cli.add_argument("--review-bridge",type=Path,help="Matching library for the desktop driver")
+    cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order private TLS bridge check")
+    cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     args=cli.parse_args()
+    if bool(args.order_desktop)!=bool(args.order_bridge) or (args.order_desktop and not args.first_order):
+        cli.error("Select --first-order with --order-desktop and --order-bridge together")
     if bool(args.review_desktop)!=bool(args.review_bridge) or (args.review_desktop and args.dialogue!='quality'):
         cli.error('The paired desktop and library require --trial --dialogue quality')
     if args.dialogue and not args.trial:
@@ -53,6 +57,8 @@ def main():
     weight = runtime / (model["sha256"] + ".gguf")
     with weight_slot(weight, model), database(private / "database-url", "orange_trial_" if pilot else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
         env["ORANGE_TEST_DATABASE_URL"] = url
+        if args.order_desktop:
+            env.update(ORANGE_FIRST_DESKTOP=str(args.order_desktop.resolve(strict=True)),ORANGE_FIRST_BRIDGE=str(args.order_bridge.resolve(strict=True)))
         if args.review_desktop:
             env.update(ORANGE_TRIAL_DESKTOP=str(args.review_desktop.resolve(strict=True)),ORANGE_TRIAL_BRIDGE=str(args.review_bridge.resolve(strict=True)))
         if args.dialogue:

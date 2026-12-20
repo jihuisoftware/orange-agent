@@ -55,7 +55,9 @@ def settings(tls, upstream):
         "ProxyPreserveHost Off","ProxyErrorOverride Off","ProxyAddHeaders Off","LimitRequestBody 4096",
         "RewriteEngine On",r"RewriteCond %{HTTP_HOST} !^127\.0\.0\.1:43122$",
         "RewriteRule ^ - [R=421,L]",f"RewriteCond %{{REQUEST_URI}} !{allow}",
+        "RewriteCond %{REQUEST_URI} !^/network/v1/offers/(?:status|search|review)$",
         "RewriteRule ^ - [R=404,L]",
+        "RewriteCond %{REQUEST_URI} !^/network/v1/offers/(?:search|review)$",
         "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:job|supply|supply-control|supply-interrupt|supply-settings|supply-statement|delivery-review|text-order|text-result|text-cancel|text-stream|media|test-checkout|wallet-activity)-pairing$",
         "RewriteCond %{REQUEST_URI} !^/api/v1/automation/supply/[^/]+(?:/settings)?$",
         "RewriteCond %{REQUEST_URI} !^/api/v1/automation/(?:delivery-reviews|text-order/(?:review|submit|assessment/[a-zA-Z0-9_.:-]{1,128})|text-cancel/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}/cancel)$",
@@ -68,6 +70,9 @@ def settings(tls, upstream):
         "RewriteCond %{REQUEST_METHOD} !^(?:GET|POST)$","RewriteRule ^ - [R=405,L]",
         "RewriteCond %{REQUEST_URI} ^/api/v1/automation/(?:text-order/(?:review|submit)|text-cancel/orders/[a-zA-Z0-9_.:-]{1,128}/jobs/[a-zA-Z0-9_.:-]{1,128}/cancel)$",
         "RewriteCond %{REQUEST_METHOD} !^POST$","RewriteRule ^ - [R=405,L]",
+        "RewriteCond %{REQUEST_URI} ^/network/v1/offers/(?:search|review)$",
+        "RewriteCond %{REQUEST_METHOD} !^POST$","RewriteRule ^ - [R=405,L]",
+        '<LocationMatch "^/network/v1/offers/review$">',"LimitRequestBody 307200","</LocationMatch>",
         '<LocationMatch "^/api/v1/automation/text-order/review$">',"LimitRequestBody 307200","</LocationMatch>",
         "RewriteCond %{REQUEST_URI} ^/api/v1/automation/supply/[^/]+(?:/settings)?$",
         "RewriteCond %{REQUEST_METHOD} !^PUT$","RewriteRule ^ - [R=405,L]",
@@ -91,6 +96,7 @@ def settings(tls, upstream):
         'RequestHeader edit* Cookie "(^|;)(?![[:blank:]]*__Host-orange-user-flow=)[^;]+" ""',
         'RequestHeader edit Cookie "^[;[:blank:]]+" ""',"</Location>",
         "Header always set Referrer-Policy no-referrer","Header always set Cache-Control no-store",
+        f"ProxyPass /network/v1/offers/ http://127.0.0.1:{upstream}/network/v1/offers/",
         f"ProxyPass /api/v1/ http://127.0.0.1:{upstream}/api/v1/","</VirtualHost>",""])
 
 
