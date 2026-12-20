@@ -108,7 +108,7 @@ def tunnel(ssh,host,kind,listen,target):
 
 def run(args,work):
     from urllib.parse import urlsplit
-    env=dict(os.environ,ORANGE_LINK_TRIAL=str(work),ORANGE_LINK_LIB=str(args.bridge.resolve(strict=True)))
+    env=dict(os.environ,ORANGE_LINK_TRIAL=str(work),ORANGE_LINK_OUTAGE='0',ORANGE_LINK_LIB=str(args.bridge.resolve(strict=True)))
     def publish(name,value):
         pending=work/(name+'.tmp')
         pending.write_text(json.dumps(value))

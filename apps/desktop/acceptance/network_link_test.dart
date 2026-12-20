@@ -143,6 +143,27 @@ void main() {
         )).phase,
         'deleted',
       );
+      if (Platform.environment['ORANGE_LINK_OUTAGE'] == '1') {
+        signal('before-outage', true);
+        await wait('offline');
+        try {
+          await node.withdrawOwnedLink(
+            handle: h,
+            peer: peer,
+            requestId: view.requestId,
+            confirmed: true,
+          );
+          fail('Withdrawal must not be reported as confirmed during outage');
+        } on host.BridgeError catch (error) {
+          expect(error.code, 'NETWORK_REVOCATION_PENDING');
+        }
+        expect(
+          (await node.readOwnedLink(handle: h, peer: peer))?.state,
+          'revoking',
+        );
+        signal('blocked', true);
+        await wait('online');
+      }
       await node.withdrawOwnedLink(
         handle: h,
         peer: peer,

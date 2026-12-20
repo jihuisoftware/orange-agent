@@ -17,7 +17,20 @@ pub(super) fn install(c: &Connection) -> Result<()> {
             secret BLOB NOT NULL CHECK(length(secret)=32),
             snapshot TEXT,
             state TEXT NOT NULL CHECK(state IN ('requesting','pending','offered','activating','active','revoking'))
-        );").map_err(storage)
+        );
+        CREATE TABLE IF NOT EXISTS owned_network_withdrawals(
+            request_id TEXT PRIMARY KEY REFERENCES owned_network(request_id) ON DELETE CASCADE
+        );
+        CREATE TRIGGER IF NOT EXISTS remember_authorized_withdrawal
+          AFTER UPDATE OF state ON owned_network
+          WHEN NEW.state='revoking' AND OLD.state IN ('activating','active')
+          BEGIN
+            INSERT OR IGNORE INTO owned_network_withdrawals(request_id) VALUES(NEW.request_id);
+          END;
+        CREATE TRIGGER IF NOT EXISTS forget_authorized_withdrawal
+          AFTER DELETE ON owned_network BEGIN
+            DELETE FROM owned_network_withdrawals WHERE request_id=OLD.request_id;
+          END;").map_err(storage)
 }
 
 pub(super) struct PathKey {
@@ -280,10 +293,11 @@ async fn update(handle: &str, r: Record, reply: Enrollment) -> Result<NetworkLin
         remove(handle, &r.registration).await?;
         return Err(failure("NETWORK_WITHDRAWN"));
     }
+    if r.state == "revoking" {
+        return Err(failure("NETWORK_REVOCATION_PENDING"));
+    }
     let state = match reply.state.as_str() {
-        "approved" | "ready"
-            if matches!(r.state.as_str(), "activating" | "revoking" | "active") =>
-        {
+        "approved" | "ready" if matches!(r.state.as_str(), "activating" | "active") => {
             r.state.as_str()
         }
         "approved" | "ready" => "offered",
@@ -398,6 +412,27 @@ pub(crate) async fn activate(
         Ok(record(&c,&a.view.peer)?.ok_or_else(changed)?.view())
     }).await
 }
+// Only a relay explicitly approved before withdrawal may receive a vote.
+// A pending advertisement is untrusted even after a restart. The marker is
+// recorded atomically with the local block and never grants an inference RPC.
+fn block_for_withdrawal(c: &Connection, peer: &str, request: &str) -> Result<bool> {
+    if c.execute(
+        "UPDATE owned_network SET state='revoking' WHERE peer=? AND request_id=?",
+        params![peer, request],
+    )
+    .map_err(storage)?
+        != 1
+    {
+        return Err(changed());
+    }
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM owned_network_withdrawals WHERE request_id=?)",
+        [request],
+        |row| row.get(0),
+    )
+    .map_err(storage)
+}
+
 pub(crate) async fn withdraw(
     handle: String,
     peer: String,
@@ -407,23 +442,19 @@ pub(crate) async fn withdraw(
     if !confirmed {
         return Err(invalid());
     }
-    let (a, r) = local(&handle, move |h| {
+    let (a, r, authorized) = local(&handle, move |h| {
         let c = db(h)?;
         let a = check_peer(&c, &peer)?;
         let r = record(&c, &peer)?.ok_or_else(changed)?;
         if r.registration.request_id != request {
             return Err(changed());
         }
-        c.execute(
-            "UPDATE owned_network SET state='revoking' WHERE peer=? AND request_id=?",
-            params![peer, request],
-        )
-        .map_err(storage)?;
+        let authorized = block_for_withdrawal(&c, &peer, &request)?;
         h.owned_review = None;
-        Ok((a, r))
+        Ok((a, r, authorized))
     })
     .await?;
-    if matches!(r.state.as_str(), "active" | "activating") && r.path()?.vote(true).await.is_ok() {
+    if authorized && r.path()?.vote(true).await.is_ok() {
         return remove(&handle, &r.registration).await;
     }
     // A pending registration has not approved any relay. Only the original
@@ -437,5 +468,58 @@ pub(crate) async fn withdraw(
             remove(&handle, &r.registration).await
         }
         _ => Err(failure("NETWORK_REVOCATION_PENDING")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn revocation_retry_keeps_only_previously_approved_paths() {
+        let temp = tempfile::tempdir().expect("scratch");
+        let path = temp.path().join("links.sqlite");
+        let open = || {
+            let c = Connection::open(&path).expect("open");
+            c.execute_batch(
+                "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;
+                 CREATE TABLE IF NOT EXISTS owned_peers(peer TEXT PRIMARY KEY);
+                 INSERT OR IGNORE INTO owned_peers VALUES('peer');",
+            )
+            .expect("isolated peer");
+            install(&c).expect("schema");
+            c
+        };
+        for state in [
+            "active",
+            "activating",
+            "offered",
+            "pending",
+            "requesting",
+            "revoking",
+        ] {
+            let authorized = matches!(state, "active" | "activating");
+            let c = open();
+            c.execute("INSERT INTO owned_network(peer,request_id,secret,state) VALUES('peer','request',zeroblob(32),?)",[state]).expect("fixture");
+            assert!(block_for_withdrawal(&c, "peer", "other").is_err());
+            assert_eq!(
+                block_for_withdrawal(&c, "peer", "request").expect("local block"),
+                authorized
+            );
+            drop(c);
+            let c = open();
+            assert_eq!(
+                block_for_withdrawal(&c, "peer", "request").expect("explicit retry"),
+                authorized
+            );
+            c.execute("DELETE FROM owned_network", [])
+                .expect("erase marker");
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM owned_network_withdrawals", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .expect("remaining"),
+                0
+            );
+        }
     }
 }

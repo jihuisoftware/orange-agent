@@ -100,7 +100,8 @@ class _Link extends State<OwnedNetworkLink> {
       } catch (e) {
         message = switch (e is BridgeError ? e.code : '') {
           'NETWORK_WITHDRAWN' => '登记已失效，未更改原局域网配对。',
-          'NETWORK_REVOCATION_PENDING' => '已在本机阻断，尚未收到对端确认。请在原局域网核对撤销。',
+          'NETWORK_REVOCATION_PENDING' =>
+            '已在本机阻断，尚未收到撤销确认。网络恢复后可点“核对撤销”。未启用中继时需连接原局域网。',
           'OWNED_NOT_FOUND' => '未发现此登记，请核对节点版本和登记编号。',
           'OWNED_DENIED' => '设备拒绝登记，请确认机主已开放登记窗口。',
           'NETWORK_LINK_PENDING' => '对端尚未就绪，请核对机主授权与中继状态。',
