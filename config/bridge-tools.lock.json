@@ -333,13 +333,13 @@
         "browseOrderHistory",
         "readOrderContext",
         "listOrderModelsV2",
-        "prepareTextOrderV2",
+        "prepareScopedTextOrder",
         "submitTextOrder",
         "recoverTextOrder",
         "discardTextQuote",
         "readSharingStatusV2",
         "deliveryAssessment",
-        "discoverTextOffersV2"
+        "discoverScopedTextOffers"
       ]
     },
     "personal_checkout": {

@@ -59,6 +59,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   String? _region;
   String _scope = 'friends';
   bool _recommend = false;
+  String _preference = 'balanced';
+  final _extraRegions = <String>{};
   String? _notice;
   bool _expanded = false,
       _busy = false,
@@ -281,6 +283,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _region = null;
     _scope = 'friends';
     _recommend = false;
+    _preference = 'balanced';
+    _extraRegions.clear();
     _offers = const [];
     _choice = null;
     _draft = null;
@@ -1111,6 +1115,12 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _notice = null;
       _draft = OrderDraft(
         networkScope: _model!.networkEnabled == true ? _scope : null,
+        additionalRegions: _model!.networkEnabled == true
+            ? _extraRegions.toList(growable: false)
+            : null,
+        preference: _model!.networkEnabled == true && _recommend
+            ? _preference
+            : null,
         extensionTransfer: widget.extensionInput?.transferId,
         userId: _page!.userId,
         ownerId: _page!.ownerId,
@@ -1126,7 +1136,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     });
     final draft = _draft!;
     try {
-      final offers = await discoverTextOffersV2(
+      final offers = await discoverScopedTextOffers(
         handle: widget.handle,
         pairingHandle: _ref,
         draft: draft,
@@ -1138,7 +1148,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             (o) =>
                 !withinScope(o, draft.networkScope) ||
                 o.modelVersion != draft.modelVersion ||
-                o.region != draft.region,
+                (o.region != draft.region &&
+                    !(draft.additionalRegions?.contains(o.region) ?? false)),
           ) ||
           offers.map((o) => o.selectionId).toSet().length != offers.length ||
           offers
@@ -1200,11 +1211,13 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _notice = null;
     });
     try {
-      final quote = await prepareTextOrderV2(
+      final quote = await prepareScopedTextOrder(
         handle: widget.handle,
         pairingHandle: _ref,
         draft: OrderDraft(
           networkScope: draft.networkScope,
+          additionalRegions: draft.additionalRegions,
+          preference: draft.preference,
           extensionTransfer: draft.extensionTransfer,
           selectionId: chosen.selectionId,
           userId: draft.userId,
@@ -1225,7 +1238,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           quote.ownerId != draft.ownerId ||
           quote.budgetId != draft.budgetId ||
           quote.modelVersion != draft.modelVersion ||
-          quote.region != draft.region ||
+          quote.region != chosen.region ||
           quote.priceVersion != chosen.priceVersion ||
           quote.nodeId != chosen.nodeId ||
           quote.inputPrice != chosen.inputPrice ||
@@ -1630,13 +1643,54 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         child: SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text('自动选中推荐报价'),
-          subtitle: const Text('优先好友，再按预估费用和耗时选择。上传和消费仍需分别确认。'),
+          subtitle: const Text('只比较已允许的来源和地区。上传和消费仍需分别确认。'),
           value: _recommend,
           onChanged: _busy ? null : (v) => setState(() => _recommend = v),
         ),
       ),
+      if (_recommend)
+        _pick<String>(
+          'priority',
+          '推荐偏好',
+          _preference,
+          const {
+            'balanced': '均衡 · 好友优先',
+            'speed': '速度优先 · 按近期交付耗时',
+            'cost': '成本优先 · 按最低预留额',
+          },
+          (v) {
+            if (v != null) _preference = v;
+          },
+        ),
     ],
-    _pick<String>('region', '推理设备地区', _region, _regions, (v) => _region = v),
+    _pick<String>('region', '推理设备地区', _region, _regions, (v) {
+      _region = v;
+      _extraRegions.clear();
+    }),
+    if (_model?.networkEnabled == true && _region != null)
+      Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text('也允许在以下地区处理'),
+          for (final entry in _regions.entries)
+            if (entry.key != _region)
+              FilterChip(
+                key: ValueKey('order-region-${entry.key}'),
+                label: Text(entry.value),
+                selected: _extraRegions.contains(entry.key),
+                onSelected: _busy
+                    ? null
+                    : (value) => setState(() {
+                        if (value) {
+                          _extraRegions.add(entry.key);
+                        } else {
+                          _extraRegions.remove(entry.key);
+                        }
+                      }),
+              ),
+        ],
+      ),
     Wrap(
       spacing: 16,
       runSpacing: 8,
@@ -1691,7 +1745,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     OrderQuote? q,
   ) => _block(q == null ? '第一步 · 确认上传询价' : '第二步 · 确认费用和下单', [
     Text(
-      '${d.modelVersion}  ·  ${_regions[d.region]}  ·  最多输出 ${d.outputLimit} 个 token',
+      '${d.modelVersion}  ·  ${_regions[q?.region ?? _choice?.region] ?? [d.region, ...?d.additionalRegions].map((r) => _regions[r]).join('、')}  ·  最多输出 ${d.outputLimit} 个 token',
     ),
     SelectableText('预算 ${d.budgetId}'),
     SelectableText(d.prompt, key: const ValueKey('order-exact-input')),

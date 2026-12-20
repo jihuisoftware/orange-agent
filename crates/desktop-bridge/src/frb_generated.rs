@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1694641255;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 304172873;
 
 // Section: executor
 
@@ -5788,7 +5788,7 @@ fn wire__crate__api__gateway__discover_loopback_models_impl(
         },
     )
 }
-fn wire__crate__api__personal_order__discover_text_offers_v2_impl(
+fn wire__crate__api__personal_order__discover_scoped_text_offers_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -5796,7 +5796,7 @@ fn wire__crate__api__personal_order__discover_text_offers_v2_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "discover_text_offers_v2",
+            debug_name: "discover_scoped_text_offers",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -5817,7 +5817,7 @@ fn wire__crate__api__personal_order__discover_text_offers_v2_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::personal_order::discover_text_offers_v2(
+                        let output_ok = crate::api::personal_order::discover_scoped_text_offers(
                             api_handle,
                             api_pairing_handle,
                             api_draft,
@@ -10429,7 +10429,7 @@ fn wire__crate__api__host__prepare_retention_archive_impl(
         },
     )
 }
-fn wire__crate__api__personal_order__prepare_text_order_v2_impl(
+fn wire__crate__api__personal_order__prepare_scoped_text_order_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -10437,7 +10437,7 @@ fn wire__crate__api__personal_order__prepare_text_order_v2_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "prepare_text_order_v2",
+            debug_name: "prepare_scoped_text_order",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -10458,7 +10458,7 @@ fn wire__crate__api__personal_order__prepare_text_order_v2_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::personal_order::prepare_text_order_v2(
+                        let output_ok = crate::api::personal_order::prepare_scoped_text_order(
                             api_handle,
                             api_pairing_handle,
                             api_draft,
@@ -20049,6 +20049,8 @@ impl SseDecode for crate::api::personal_order::OrderContext {
 impl SseDecode for crate::api::personal_order::OrderDraft {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_additionalRegions = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_preference = <Option<String>>::sse_decode(deserializer);
         let mut var_networkScope = <Option<String>>::sse_decode(deserializer);
         let mut var_extensionTransfer = <Option<String>>::sse_decode(deserializer);
         let mut var_selectionId = <Option<String>>::sse_decode(deserializer);
@@ -20063,6 +20065,8 @@ impl SseDecode for crate::api::personal_order::OrderDraft {
         let mut var_ceiling = <String>::sse_decode(deserializer);
         let mut var_consentToUpload = <bool>::sse_decode(deserializer);
         return crate::api::personal_order::OrderDraft {
+            additional_regions: var_additionalRegions,
+            preference: var_preference,
             network_scope: var_networkScope,
             extension_transfer: var_extensionTransfer,
             selection_id: var_selectionId,
@@ -23305,7 +23309,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        136 => wire__crate__api__personal_order__discover_text_offers_v2_impl(
+        136 => wire__crate__api__personal_order__discover_scoped_text_offers_impl(
             port,
             ptr,
             rust_vec_len,
@@ -23678,7 +23682,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        247 => wire__crate__api__personal_order__prepare_text_order_v2_impl(
+        247 => wire__crate__api__personal_order__prepare_scoped_text_order_impl(
             port,
             ptr,
             rust_vec_len,
@@ -26719,6 +26723,8 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_order::OrderContext>
 impl flutter_rust_bridge::IntoDart for crate::api::personal_order::OrderDraft {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.additional_regions.into_into_dart().into_dart(),
+            self.preference.into_into_dart().into_dart(),
             self.network_scope.into_into_dart().into_dart(),
             self.extension_transfer.into_into_dart().into_dart(),
             self.selection_id.into_into_dart().into_dart(),
@@ -32369,6 +32375,8 @@ impl SseEncode for crate::api::personal_order::OrderContext {
 impl SseEncode for crate::api::personal_order::OrderDraft {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<Vec<String>>>::sse_encode(self.additional_regions, serializer);
+        <Option<String>>::sse_encode(self.preference, serializer);
         <Option<String>>::sse_encode(self.network_scope, serializer);
         <Option<String>>::sse_encode(self.extension_transfer, serializer);
         <Option<String>>::sse_encode(self.selection_id, serializer);

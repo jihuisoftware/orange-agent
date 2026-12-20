@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1694641255;
+  int get rustContentHash => 304172873;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -923,7 +923,7 @@ abstract class RustLibApi extends BaseApi {
     required String protocol,
   });
 
-  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffersV2({
+  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverScopedTextOffers({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -1583,7 +1583,7 @@ abstract class RustLibApi extends BaseApi {
     required String requestId,
   });
 
-  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrderV2({
+  Future<OrderQuote> crateApiPersonalOrderPrepareScopedTextOrder({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -7641,7 +7641,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffersV2({
+  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverScopedTextOffers({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -7664,16 +7664,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_order_offer,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiPersonalOrderDiscoverTextOffersV2ConstMeta,
+        constMeta: kCrateApiPersonalOrderDiscoverScopedTextOffersConstMeta,
         argValues: [handle, pairingHandle, draft],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPersonalOrderDiscoverTextOffersV2ConstMeta =>
+  TaskConstMeta get kCrateApiPersonalOrderDiscoverScopedTextOffersConstMeta =>
       const TaskConstMeta(
-        debugName: "discover_text_offers_v2",
+        debugName: "discover_scoped_text_offers",
         argNames: ["handle", "pairingHandle", "draft"],
       );
 
@@ -11765,7 +11765,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrderV2({
+  Future<OrderQuote> crateApiPersonalOrderPrepareScopedTextOrder({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -11788,16 +11788,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_order_quote,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiPersonalOrderPrepareTextOrderV2ConstMeta,
+        constMeta: kCrateApiPersonalOrderPrepareScopedTextOrderConstMeta,
         argValues: [handle, pairingHandle, draft],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPersonalOrderPrepareTextOrderV2ConstMeta =>
+  TaskConstMeta get kCrateApiPersonalOrderPrepareScopedTextOrderConstMeta =>
       const TaskConstMeta(
-        debugName: "prepare_text_order_v2",
+        debugName: "prepare_scoped_text_order",
         argNames: ["handle", "pairingHandle", "draft"],
       );
 
@@ -20101,22 +20101,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OrderDraft dco_decode_order_draft(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return OrderDraft(
-      networkScope: dco_decode_opt_String(arr[0]),
-      extensionTransfer: dco_decode_opt_String(arr[1]),
-      selectionId: dco_decode_opt_String(arr[2]),
-      userId: dco_decode_String(arr[3]),
-      ownerId: dco_decode_String(arr[4]),
-      budgetId: dco_decode_String(arr[5]),
-      modelVersion: dco_decode_String(arr[6]),
-      modelSha256: dco_decode_String(arr[7]),
-      region: dco_decode_String(arr[8]),
-      prompt: dco_decode_String(arr[9]),
-      outputLimit: dco_decode_u_32(arr[10]),
-      ceiling: dco_decode_String(arr[11]),
-      consentToUpload: dco_decode_bool(arr[12]),
+      additionalRegions: dco_decode_opt_list_String(arr[0]),
+      preference: dco_decode_opt_String(arr[1]),
+      networkScope: dco_decode_opt_String(arr[2]),
+      extensionTransfer: dco_decode_opt_String(arr[3]),
+      selectionId: dco_decode_opt_String(arr[4]),
+      userId: dco_decode_String(arr[5]),
+      ownerId: dco_decode_String(arr[6]),
+      budgetId: dco_decode_String(arr[7]),
+      modelVersion: dco_decode_String(arr[8]),
+      modelSha256: dco_decode_String(arr[9]),
+      region: dco_decode_String(arr[10]),
+      prompt: dco_decode_String(arr[11]),
+      outputLimit: dco_decode_u_32(arr[12]),
+      ceiling: dco_decode_String(arr[13]),
+      consentToUpload: dco_decode_bool(arr[14]),
     );
   }
 
@@ -26232,6 +26234,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   OrderDraft sse_decode_order_draft(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_additionalRegions = sse_decode_opt_list_String(deserializer);
+    var var_preference = sse_decode_opt_String(deserializer);
     var var_networkScope = sse_decode_opt_String(deserializer);
     var var_extensionTransfer = sse_decode_opt_String(deserializer);
     var var_selectionId = sse_decode_opt_String(deserializer);
@@ -26246,6 +26250,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_ceiling = sse_decode_String(deserializer);
     var var_consentToUpload = sse_decode_bool(deserializer);
     return OrderDraft(
+      additionalRegions: var_additionalRegions,
+      preference: var_preference,
       networkScope: var_networkScope,
       extensionTransfer: var_extensionTransfer,
       selectionId: var_selectionId,
@@ -32173,6 +32179,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_order_draft(OrderDraft self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_list_String(self.additionalRegions, serializer);
+    sse_encode_opt_String(self.preference, serializer);
     sse_encode_opt_String(self.networkScope, serializer);
     sse_encode_opt_String(self.extensionTransfer, serializer);
     sse_encode_opt_String(self.selectionId, serializer);

@@ -418,12 +418,14 @@ class Orders implements RustLibApi {
   bool directory = false;
   bool free = false;
   String? requestedScope;
+  List<String>? additional;
+  bool crossRegion = false;
   bool multiple = false, wrongDevice = false, wrongUnits = false;
   int probes = 0;
   String? lastSelection, reviewFailure;
   bool failRefresh = false;
   @override
-  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffersV2({
+  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverScopedTextOffers({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -431,6 +433,7 @@ class Orders implements RustLibApi {
     expect(draft.consentToUpload, isFalse);
     expect(draft.selectionId, isNull);
     requestedScope = draft.networkScope;
+    additional = draft.additionalRegions;
     probes++;
     OrderOffer entry(String id) => OrderOffer(
       selectionId: '$id-$probes',
@@ -441,7 +444,7 @@ class Orders implements RustLibApi {
       providerAlias: directory ? (id == 'device' ? 'c' : 'd') * 64 : null,
       priceVersion: directory ? 'shared-rate' : 'price-$id',
       modelVersion: draft.modelVersion,
-      region: draft.region,
+      region: crossRegion ? "hk" : draft.region,
       inputPrice: free ? '0' : '2000',
       outputPrice: free ? '0' : '1500',
       outputLimit: '512',
@@ -452,7 +455,7 @@ class Orders implements RustLibApi {
   }
 
   @override
-  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrderV2({
+  Future<OrderQuote> crateApiPersonalOrderPrepareScopedTextOrder({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -480,7 +483,11 @@ class Orders implements RustLibApi {
       budgetId: 'b',
       remaining: '500',
       modelVersion: 'qwen-05b',
-      region: changed ? 'us' : 'jp',
+      region: changed
+          ? 'us'
+          : crossRegion
+          ? 'hk'
+          : 'jp',
       nodeId: wrongDevice
           ? 'different'
           : directory
@@ -684,11 +691,15 @@ void main() {
     return api;
   }
 
-  Future<void> fill(WidgetTester t) async {
+  Future<void> fill(WidgetTester t, {bool addHongKong = false}) async {
     await tap(t, find.text('推理设备地区'));
     await t.pumpAndSettle();
     await t.tap(find.text('日本').last);
     await t.pumpAndSettle();
+    if (addHongKong) {
+      await tap(t, key('region-hk'));
+      await t.pumpAndSettle();
+    }
     await t.enterText(key('ceiling'), '300');
     await t.enterText(key('prompt'), '请总结这一段文本');
     await tap(t, key('preview'));
@@ -707,7 +718,7 @@ void main() {
       final api = await start(t, directory: true);
       await fill(t);
       expect(api.requestedScope, 'friends');
-      expect(find.text('好友授权 · 提供者 cccccccccc'), findsOneWidget);
+      expect(find.text('好友授权 · 提供者 cccccccccc · 日本'), findsOneWidget);
       expect(api.uploads, 0);
       await tap(t, key('upload'));
       await t.pumpAndSettle();
@@ -804,6 +815,22 @@ void main() {
       expect(find.text('本次免费，不冻结积分'), findsOneWidget);
       expect(find.text('确认发送并使用一次'), findsOneWidget);
       expect(find.text('确认冻结并提交'), findsNothing);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+  testWidgets(
+    'only explicitly allowed additional processing regions may be selected',
+    (t) async {
+      final api = await start(t, directory: true)
+        ..crossRegion = true;
+      await fill(t, addHongKong: true);
+      expect(api.additional, ['hk']);
+      expect(find.textContaining('提供者 cccccccccc · 中国香港'), findsOneWidget);
+      expect(api.uploads, 0);
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('提供者 cccccccccc · 中国香港'), findsOneWidget);
       expect(api.submits, 0);
       await finish(t);
     },

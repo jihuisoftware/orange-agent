@@ -161,7 +161,9 @@ void main() {
         budgetId: user.budgets.single.id,
         modelVersion: m.modelVersion,
         modelSha256: m.modelSha256,
-        region: 'jp',
+        region: 'us',
+        additionalRegions: const ['hk', 'jp'],
+        preference: 'speed',
         outputLimit: 32,
         networkScope: 'friends',
         prompt: 'Reply only with the word orange.',
@@ -169,18 +171,20 @@ void main() {
         consentToUpload: chosen != null,
         selectionId: chosen,
       );
-      final offer = (await discoverTextOffersV2(
+      final offer = (await discoverScopedTextOffers(
         handle: h,
         pairingHandle: pairing,
         draft: draft(),
       )).single;
+      expect(offer.region, "jp");
       expect(offer.source, 'friend_grant');
       expect(offer.providerAlias, quota.routes.single.providerAlias);
-      final q = await prepareTextOrderV2(
+      final q = await prepareScopedTextOrder(
         handle: h,
         pairingHandle: pairing,
         draft: draft(chosen: offer.selectionId),
       );
+      expect(q.region, offer.region);
       expect(q.nodeId, offer.nodeId);
       expect(q.purchased, q.maximum);
       expect(q.gift, '0');

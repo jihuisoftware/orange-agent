@@ -30,7 +30,14 @@ pub(super) fn placement(d: &OrderDraft) -> Result<TextPlacement> {
         region_id: d.region.clone(),
         max_amount,
     };
+    let extra = d.additional_regions.as_deref().unwrap_or_default();
+    let mut seen = std::collections::BTreeSet::from([&d.region]);
     if !p.valid()
+        || extra.len() > 3
+        || extra
+            .iter()
+            .any(|r| !matches!(r.as_str(), "us" | "hk" | "cn" | "jp") || !seen.insert(r))
+        || (d.network_scope.is_none() && (!extra.is_empty() || d.preference.is_some()))
         || !(1..=4096).contains(&d.output_limit)
         || !valid(&d.budget_id)
         || !valid_digest(&d.model_sha256)
@@ -47,6 +54,8 @@ fn binding(d: &OrderDraft) -> Result<String> {
     let data = serde_json::to_vec(&(
         "personal.market.selection.v1",
         &d.network_scope,
+        &d.additional_regions,
+        &d.preference,
         &d.extension_transfer,
         &d.user_id,
         &d.owner_id,
@@ -147,7 +156,12 @@ pub(super) fn search(d: &OrderDraft, placement: &TextPlacement) -> Result<Search
     };
     Ok(Search {
         scope: Scope { friends, public },
-        preference: Preference::Balanced,
+        preference: match d.preference.as_deref() {
+            None | Some("balanced") => Preference::Balanced,
+            Some("speed") => Preference::Speed,
+            Some("cost") => Preference::Cost,
+            _ => return Err(invalid()),
+        },
         region: placement.region_id.clone(),
         model_version: placement.model_version.clone(),
         maximum: placement.max_amount,
@@ -237,10 +251,53 @@ async fn directory(
     if models.next().is_some() || d.output_limit >= model.context_tokens {
         return Err(invalid());
     }
-    let page: Directory = access
-        .post("offers/search", &Uuid::new_v4().to_string(), &spec)
-        .await?;
-    project(page, spec, model, p)
+    // A failed region makes this search incomplete. Do not silently
+    // recommend a different location after an uncertain response.
+    let mut rows = Vec::new();
+    let mut aliases = std::collections::BTreeSet::new();
+    for region in std::iter::once(&d.region).chain(d.additional_regions.iter().flatten()) {
+        let mut request = spec.clone();
+        request.region.clone_from(region);
+        let mut local = p.clone();
+        local.region_id.clone_from(region);
+        let page: Directory = access
+            .post("offers/search", &Uuid::new_v4().to_string(), &request)
+            .await?;
+        for row in project(page, request, model, &local)? {
+            let grant = row.1.as_ref().ok_or_else(invalid)?;
+            // A rate may have moved since the preceding read. Do not
+            // offer two different regions for the same permission.
+            let key = (&grant.selection.provider_alias, &row.0.price.price_version);
+            if !aliases.insert((key.0.clone(), key.1.clone())) {
+                return Err(stale());
+            }
+            rows.push(row);
+        }
+    }
+    rank(&mut rows, spec.preference);
+    Ok(rows)
+}
+
+type ScopedOffer = (TextCapacityOffer, Option<Pin>);
+
+fn rank(rows: &mut Vec<ScopedOffer>, preference: Preference) {
+    // Stable tie order follows the explicitly chosen region order and
+    // the authenticated ranking within each shard.
+    rows.sort_by_key(|(o, p)| {
+        let public = p
+            .as_ref()
+            .is_none_or(|v| v.selection.source == Source::PublicListing);
+        let ms = p.as_ref().and_then(|v| v.estimated_ms);
+        let latency = (ms.is_none(), ms.unwrap_or_default());
+        (
+            preference == Preference::Balanced && public,
+            (preference == Preference::Speed).then_some(latency),
+            o.estimated_max_amount.0.units(),
+            latency,
+            public,
+        )
+    });
+    rows.truncate(10);
 }
 
 pub(super) fn current(
@@ -415,6 +472,8 @@ mod tests {
     }
     fn draft() -> OrderDraft {
         OrderDraft {
+            additional_regions: None,
+            preference: None,
             network_scope: None,
             extension_transfer: None,
             user_id: "alice".into(),
@@ -504,6 +563,56 @@ mod tests {
         );
     }
 
+    #[test]
+    fn regional_search_requires_explicit_unique_regions_and_orders_missing_samples_last() {
+        let mut d = draft();
+        d.additional_regions = Some(vec!["jp".into()]);
+        assert!(placement(&d).is_err());
+        d.network_scope = Some("both".into());
+        let p = placement(&d).expect("US and Japan");
+        let spec = search(&d, &p).expect("bounded scope");
+        for bad in [vec!["us"], vec!["jp", "jp"], vec!["any"]] {
+            d.additional_regions = Some(bad.into_iter().map(str::to_owned).collect());
+            assert!(placement(&d).is_err());
+        }
+        let make = |id: &str, source: Source, ms: Option<u32>, cost: &str| {
+            let mut offer = entry(id);
+            offer.estimated_max_amount = money(cost);
+            (
+                offer,
+                Some(Pin {
+                    selection: Selection {
+                        source,
+                        provider_alias: "b".repeat(64),
+                        offer_id: "a".repeat(64),
+                        valid_until: 120,
+                    },
+                    spec: spec.clone(),
+                    estimated_ms: ms,
+                    limit: 2048,
+                    ttl: TTL,
+                }),
+            )
+        };
+        let all = vec![
+            make("friend", Source::FriendGrant, None, "80"),
+            make("cheap", Source::PublicListing, Some(500), "10"),
+            make("fast", Source::PublicListing, Some(45), "30"),
+        ];
+        for (mode, first) in [
+            (Preference::Balanced, "friend"),
+            (Preference::Speed, "fast"),
+            (Preference::Cost, "cheap"),
+        ] {
+            let mut rows = all.clone();
+            rank(&mut rows, mode);
+            assert_eq!(rows[0].0.price.node_id, first);
+        }
+        let mut many = all.iter().cycle().take(40).cloned().collect();
+        rank(&mut many, Preference::Balanced);
+        assert_eq!(many.len(), 10);
+    }
+
     fn state() -> State {
         State {
             identity: Some(("alice".into(), "personal".into())),
@@ -546,7 +655,7 @@ mod tests {
     }
     #[test]
     fn stale_list_changed_prompt_owner_model_and_budgets_are_fenced() {
-        for n in 0..12 {
+        for n in 0..14 {
             let mut s = state();
             let mut d = draft();
             match n {
@@ -560,6 +669,8 @@ mod tests {
                 7 => d.ceiling = "401".into(),
                 8 => d.output_limit = 16,
                 9 => d.extension_transfer = Some("another-source".into()),
+                12 => d.additional_regions = Some(vec!["hk".into()]),
+                13 => d.preference = Some("speed".into()),
                 10 => d.network_scope = Some("public".into()),
                 _ => d.selection_id = Some("unknown".into()),
             }

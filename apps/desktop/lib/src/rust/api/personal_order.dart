@@ -72,21 +72,21 @@ Future<List<OrderModel>> listOrderModelsV2({
   pairingHandle: pairingHandle,
 );
 
-Future<List<OrderOffer>> discoverTextOffersV2({
+Future<List<OrderOffer>> discoverScopedTextOffers({
   required String handle,
   required String pairingHandle,
   required OrderDraft draft,
-}) => RustLib.instance.api.crateApiPersonalOrderDiscoverTextOffersV2(
+}) => RustLib.instance.api.crateApiPersonalOrderDiscoverScopedTextOffers(
   handle: handle,
   pairingHandle: pairingHandle,
   draft: draft,
 );
 
-Future<OrderQuote> prepareTextOrderV2({
+Future<OrderQuote> prepareScopedTextOrder({
   required String handle,
   required String pairingHandle,
   required OrderDraft draft,
-}) => RustLib.instance.api.crateApiPersonalOrderPrepareTextOrderV2(
+}) => RustLib.instance.api.crateApiPersonalOrderPrepareScopedTextOrder(
   handle: handle,
   pairingHandle: pairingHandle,
   draft: draft,
@@ -342,6 +342,8 @@ class OrderContext {
 }
 
 class OrderDraft {
+  final List<String>? additionalRegions;
+  final String? preference;
   final String? networkScope;
   final String? extensionTransfer;
   final String? selectionId;
@@ -357,6 +359,8 @@ class OrderDraft {
   final bool consentToUpload;
 
   const OrderDraft({
+    this.additionalRegions,
+    this.preference,
     this.networkScope,
     this.extensionTransfer,
     this.selectionId,
@@ -374,6 +378,8 @@ class OrderDraft {
 
   @override
   int get hashCode =>
+      additionalRegions.hashCode ^
+      preference.hashCode ^
       networkScope.hashCode ^
       extensionTransfer.hashCode ^
       selectionId.hashCode ^
@@ -393,6 +399,8 @@ class OrderDraft {
       identical(this, other) ||
       other is OrderDraft &&
           runtimeType == other.runtimeType &&
+          additionalRegions == other.additionalRegions &&
+          preference == other.preference &&
           networkScope == other.networkScope &&
           extensionTransfer == other.extensionTransfer &&
           selectionId == other.selectionId &&

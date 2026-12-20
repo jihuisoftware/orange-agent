@@ -53,6 +53,8 @@ pub struct OrderOffer {
     pub minimum_hold: String,
 }
 pub struct OrderDraft {
+    pub additional_regions: Option<Vec<String>>,
+    pub preference: Option<String>,
     pub network_scope: Option<String>,
     pub extension_transfer: Option<String>,
     pub selection_id: Option<String>,
@@ -142,14 +144,14 @@ pub async fn list_order_models_v2(
 ) -> Result<Vec<OrderModel>, BridgeError> {
     orders::models(handle, pairing_handle).await
 }
-pub async fn discover_text_offers_v2(
+pub async fn discover_scoped_text_offers(
     handle: String,
     pairing_handle: String,
     draft: OrderDraft,
 ) -> Result<Vec<OrderOffer>, BridgeError> {
     orders::discover(handle, pairing_handle, draft).await
 }
-pub async fn prepare_text_order_v2(
+pub async fn prepare_scoped_text_order(
     handle: String,
     pairing_handle: String,
     draft: OrderDraft,

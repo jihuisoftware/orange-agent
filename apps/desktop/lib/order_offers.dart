@@ -133,11 +133,13 @@ class _Offers extends State<OrderOffers> {
       );
     }
 
-    final sorted = [...widget.rows]
-      ..sort((a, b) {
+    final sorted = [...widget.rows];
+    if (widget.draft.networkScope == null) {
+      sorted.sort((a, b) {
         final order = cost(a).compareTo(cost(b));
         return order != 0 ? order : a.priceVersion.compareTo(b.priceVersion);
       });
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -151,6 +153,8 @@ class _Offers extends State<OrderOffers> {
           '费用上限 $ceiling · 预算可用 ${widget.remaining} 开发微积分 · 预留输出 ${widget.draft.outputLimit} 个 token',
         ),
         const Text('输入上限按费率和模型上下文估算，未对原文分词。实际可用量以服务端询价为准。'),
+        if (widget.draft.preference != null)
+          const Text('推荐时按 1 个输入 token 和输出上限估算最低预留额。参考输入量仅用于比较，不会改变已选报价。'),
         Wrap(
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -182,7 +186,9 @@ class _Offers extends State<OrderOffers> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    providerLabel(o),
+                    o.source == null
+                        ? providerLabel(o)
+                        : '${providerLabel(o)} · ${const {"jp": "日本", "us": "美国", "hk": "中国香港", "cn": "中国内地"}[o.region]}',
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   Text(

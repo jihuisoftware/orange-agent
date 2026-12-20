@@ -574,7 +574,7 @@ pub(crate) async fn prepare(
     if !d.consent_to_upload {
         return Err(failure("ORDER_UPLOAD_CONSENT_REQUIRED"));
     }
-    let placement = selection::placement(&d)?;
+    let mut placement = selection::placement(&d)?;
     let access = Access::open(handle, reference).await?;
     let (ticket, price, issued, pin, d) = access
         .local(move |h| {
@@ -589,6 +589,15 @@ pub(crate) async fn prepare(
         })
         .await?;
     let (max_request_bytes, rows) = if let Some(pin) = &pin {
+        if pin.spec.region != d.region
+            && !d
+                .additional_regions
+                .as_ref()
+                .is_some_and(|v| v.contains(&pin.spec.region))
+        {
+            return Err(invalid());
+        }
+        placement.region_id.clone_from(&pin.spec.region);
         (pin.limit, vec![])
     } else {
         selection::candidates(&access, &d, &placement).await?
