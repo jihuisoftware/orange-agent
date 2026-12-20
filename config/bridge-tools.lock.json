@@ -292,6 +292,10 @@
         "SupplyWindowUpdate",
         "DeliveryReviewPage",
         "DeliveryEvidence",
+        "SharingRate",
+        "SharedSource",
+        "OwnerSharing",
+        "SharingIntent",
         "DeliveryPosition"
       ],
       "functions": [
@@ -305,6 +309,8 @@
         "updateSupplyFloor",
         "updateSupplyWindow",
         "readDeliveryReviews",
+        "readOwnerSharing",
+        "changeOwnerSharing",
         "submitDeliveryPosition"
       ]
     },

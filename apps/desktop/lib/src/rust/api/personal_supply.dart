@@ -11,7 +11,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'personal_jobs.dart';
 
 // These functions are ignored because they are not marked as `pub`: `purpose`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<JobLogin> beginSupplyLogin({
   required String handle,
@@ -129,6 +129,26 @@ Future<DeliveryEvidence> submitDeliveryPosition({
   handle: handle,
   pairingHandle: pairingHandle,
   decision: decision,
+);
+
+Future<OwnerSharing> readOwnerSharing({
+  required String handle,
+  required String pairingHandle,
+  String? after,
+}) => RustLib.instance.api.crateApiPersonalSupplyReadOwnerSharing(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  after: after,
+);
+
+Future<String> changeOwnerSharing({
+  required String handle,
+  required String pairingHandle,
+  required SharingIntent intent,
+}) => RustLib.instance.api.crateApiPersonalSupplyChangeOwnerSharing(
+  handle: handle,
+  pairingHandle: pairingHandle,
+  intent: intent,
 );
 
 class DeliveryEvidence {
@@ -293,6 +313,222 @@ class DeliveryReviewPage {
           next == other.next;
 }
 
+class OwnerSharing {
+  final String userId;
+  final String ownerId;
+  final List<SharingRate> rates;
+  final List<SharedSource> sources;
+  final String? next;
+  final bool moreRates;
+  final int observedUnix;
+  final int? trialUntil;
+
+  const OwnerSharing({
+    required this.userId,
+    required this.ownerId,
+    required this.rates,
+    required this.sources,
+    this.next,
+    required this.moreRates,
+    required this.observedUnix,
+    this.trialUntil,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      ownerId.hashCode ^
+      rates.hashCode ^
+      sources.hashCode ^
+      next.hashCode ^
+      moreRates.hashCode ^
+      observedUnix.hashCode ^
+      trialUntil.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnerSharing &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          rates == other.rates &&
+          sources == other.sources &&
+          next == other.next &&
+          moreRates == other.moreRates &&
+          observedUnix == other.observedUnix &&
+          trialUntil == other.trialUntil;
+}
+
+class SharedSource {
+  final String source;
+  final String sourceId;
+  final String nodeId;
+  final String? buyer;
+  final String? priceVersion;
+  final bool free;
+  final int jobsLeft;
+  final String amountLeft;
+  final int endsUnix;
+
+  const SharedSource({
+    required this.source,
+    required this.sourceId,
+    required this.nodeId,
+    this.buyer,
+    this.priceVersion,
+    required this.free,
+    required this.jobsLeft,
+    required this.amountLeft,
+    required this.endsUnix,
+  });
+
+  @override
+  int get hashCode =>
+      source.hashCode ^
+      sourceId.hashCode ^
+      nodeId.hashCode ^
+      buyer.hashCode ^
+      priceVersion.hashCode ^
+      free.hashCode ^
+      jobsLeft.hashCode ^
+      amountLeft.hashCode ^
+      endsUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SharedSource &&
+          runtimeType == other.runtimeType &&
+          source == other.source &&
+          sourceId == other.sourceId &&
+          nodeId == other.nodeId &&
+          buyer == other.buyer &&
+          priceVersion == other.priceVersion &&
+          free == other.free &&
+          jobsLeft == other.jobsLeft &&
+          amountLeft == other.amountLeft &&
+          endsUnix == other.endsUnix;
+}
+
+class SharingIntent {
+  final String userId;
+  final String ownerId;
+  final String nodeId;
+  final String action;
+  final String? buyer;
+  final String? sourceId;
+  final SharingRate? rate;
+  final int maxJobs;
+  final String maxCredits;
+  final int endsUnix;
+  final bool approveFree;
+  final bool confirmed;
+
+  const SharingIntent({
+    required this.userId,
+    required this.ownerId,
+    required this.nodeId,
+    required this.action,
+    this.buyer,
+    this.sourceId,
+    this.rate,
+    required this.maxJobs,
+    required this.maxCredits,
+    required this.endsUnix,
+    required this.approveFree,
+    required this.confirmed,
+  });
+
+  @override
+  int get hashCode =>
+      userId.hashCode ^
+      ownerId.hashCode ^
+      nodeId.hashCode ^
+      action.hashCode ^
+      buyer.hashCode ^
+      sourceId.hashCode ^
+      rate.hashCode ^
+      maxJobs.hashCode ^
+      maxCredits.hashCode ^
+      endsUnix.hashCode ^
+      approveFree.hashCode ^
+      confirmed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SharingIntent &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          ownerId == other.ownerId &&
+          nodeId == other.nodeId &&
+          action == other.action &&
+          buyer == other.buyer &&
+          sourceId == other.sourceId &&
+          rate == other.rate &&
+          maxJobs == other.maxJobs &&
+          maxCredits == other.maxCredits &&
+          endsUnix == other.endsUnix &&
+          approveFree == other.approveFree &&
+          confirmed == other.confirmed;
+}
+
+class SharingRate {
+  final String nodeId;
+  final String region;
+  final String modelVersion;
+  final String modelSha256;
+  final String priceVersion;
+  final String inputPrice;
+  final String outputPrice;
+  final int outputLimit;
+  final int feeBps;
+  final String basis;
+
+  const SharingRate({
+    required this.nodeId,
+    required this.region,
+    required this.modelVersion,
+    required this.modelSha256,
+    required this.priceVersion,
+    required this.inputPrice,
+    required this.outputPrice,
+    required this.outputLimit,
+    required this.feeBps,
+    required this.basis,
+  });
+
+  @override
+  int get hashCode =>
+      nodeId.hashCode ^
+      region.hashCode ^
+      modelVersion.hashCode ^
+      modelSha256.hashCode ^
+      priceVersion.hashCode ^
+      inputPrice.hashCode ^
+      outputPrice.hashCode ^
+      outputLimit.hashCode ^
+      feeBps.hashCode ^
+      basis.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SharingRate &&
+          runtimeType == other.runtimeType &&
+          nodeId == other.nodeId &&
+          region == other.region &&
+          modelVersion == other.modelVersion &&
+          modelSha256 == other.modelSha256 &&
+          priceVersion == other.priceVersion &&
+          inputPrice == other.inputPrice &&
+          outputPrice == other.outputPrice &&
+          outputLimit == other.outputLimit &&
+          feeBps == other.feeBps &&
+          basis == other.basis;
+}
+
 class StatementEntry {
   final String reference;
   final String category;
@@ -347,6 +583,7 @@ enum SupplyAuthorization {
   settings,
   statement,
   review,
+  sharing,
 }
 
 class SupplyChange {

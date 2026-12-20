@@ -235,6 +235,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace dco_decode_box_autoadd_schedule_workspace(dynamic raw);
 
   @protected
+  SharingIntent dco_decode_box_autoadd_sharing_intent(dynamic raw);
+
+  @protected
+  SharingRate dco_decode_box_autoadd_sharing_rate(dynamic raw);
+
+  @protected
   StudioAttachment dco_decode_box_autoadd_studio_attachment(dynamic raw);
 
   @protected
@@ -655,6 +661,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SessionHead> dco_decode_list_session_head(dynamic raw);
 
   @protected
+  List<SharedSource> dco_decode_list_shared_source(dynamic raw);
+
+  @protected
+  List<SharingRate> dco_decode_list_sharing_rate(dynamic raw);
+
+  @protected
   List<SharingRoute> dco_decode_list_sharing_route(dynamic raw);
 
   @protected
@@ -933,6 +945,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SharingRate? dco_decode_opt_box_autoadd_sharing_rate(dynamic raw);
+
+  @protected
   StudioPreferences? dco_decode_opt_box_autoadd_studio_preferences(dynamic raw);
 
   @protected
@@ -1019,6 +1034,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnerEntry dco_decode_owner_entry(dynamic raw);
+
+  @protected
+  OwnerSharing dco_decode_owner_sharing(dynamic raw);
 
   @protected
   PendingAttachment dco_decode_pending_attachment(dynamic raw);
@@ -1183,6 +1201,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SessionHead dco_decode_session_head(dynamic raw);
+
+  @protected
+  SharedSource dco_decode_shared_source(dynamic raw);
+
+  @protected
+  SharingIntent dco_decode_sharing_intent(dynamic raw);
+
+  @protected
+  SharingRate dco_decode_sharing_rate(dynamic raw);
 
   @protected
   SharingRoute dco_decode_sharing_route(dynamic raw);
@@ -1621,6 +1648,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScheduleWorkspace sse_decode_box_autoadd_schedule_workspace(
     SseDeserializer deserializer,
   );
+
+  @protected
+  SharingIntent sse_decode_box_autoadd_sharing_intent(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SharingRate sse_decode_box_autoadd_sharing_rate(SseDeserializer deserializer);
 
   @protected
   StudioAttachment sse_decode_box_autoadd_studio_attachment(
@@ -2159,6 +2194,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SessionHead> sse_decode_list_session_head(SseDeserializer deserializer);
 
   @protected
+  List<SharedSource> sse_decode_list_shared_source(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SharingRate> sse_decode_list_sharing_rate(SseDeserializer deserializer);
+
+  @protected
   List<SharingRoute> sse_decode_list_sharing_route(
     SseDeserializer deserializer,
   );
@@ -2507,6 +2550,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SharingRate? sse_decode_opt_box_autoadd_sharing_rate(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StudioPreferences? sse_decode_opt_box_autoadd_studio_preferences(
     SseDeserializer deserializer,
   );
@@ -2601,6 +2649,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnerEntry sse_decode_owner_entry(SseDeserializer deserializer);
+
+  @protected
+  OwnerSharing sse_decode_owner_sharing(SseDeserializer deserializer);
 
   @protected
   PendingAttachment sse_decode_pending_attachment(SseDeserializer deserializer);
@@ -2823,6 +2874,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SessionHead sse_decode_session_head(SseDeserializer deserializer);
+
+  @protected
+  SharedSource sse_decode_shared_source(SseDeserializer deserializer);
+
+  @protected
+  SharingIntent sse_decode_sharing_intent(SseDeserializer deserializer);
+
+  @protected
+  SharingRate sse_decode_sharing_rate(SseDeserializer deserializer);
 
   @protected
   SharingRoute sse_decode_sharing_route(SseDeserializer deserializer);
@@ -3365,6 +3425,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_schedule_workspace(
     ScheduleWorkspace self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_sharing_intent(
+    SharingIntent self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_sharing_rate(
+    SharingRate self,
     SseSerializer serializer,
   );
 
@@ -4089,6 +4161,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_shared_source(
+    List<SharedSource> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_sharing_rate(
+    List<SharingRate> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_sharing_route(
     List<SharingRoute> self,
     SseSerializer serializer,
@@ -4542,6 +4626,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_sharing_rate(
+    SharingRate? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_studio_preferences(
     StudioPreferences? self,
     SseSerializer serializer,
@@ -4651,6 +4741,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_owner_entry(OwnerEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_owner_sharing(OwnerSharing self, SseSerializer serializer);
 
   @protected
   void sse_encode_pending_attachment(
@@ -4945,6 +5038,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_session_head(SessionHead self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shared_source(SharedSource self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sharing_intent(SharingIntent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sharing_rate(SharingRate self, SseSerializer serializer);
 
   @protected
   void sse_encode_sharing_route(SharingRoute self, SseSerializer serializer);

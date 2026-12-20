@@ -10,10 +10,47 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_sharing(server):
+    pin=json.loads((ROOT/'config/personal-sharing-api.lock.json').read_bytes())
+    commit=pin['producer_commit']
+    if (not re.fullmatch('[0-9a-f]{40}',commit) or pin['producer_repository']!='orange-agent-server'
+            or pin['source']!='contracts/openapi/personal-sharing.v1.json'
+            or pin['snapshot']!='contracts/personal-account/sharing.v1.json'):
+        raise ValueError('Invalid owner sharing provenance')
+    raw=(ROOT/pin['snapshot']).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=pin['sha256']:
+        raise ValueError('Owner sharing schema changed')
+    if server and raw!=subprocess.check_output(['git','show',commit+':'+pin['source']],cwd=server):
+        raise ValueError('Owner sharing snapshot differs from producer')
+    api=json.loads(raw)
+    schemas=api['components']['schemas']
+    paths=api['paths']
+    routes={'/api/v1/auth/desktop-supply-sharing':{'get'},
+            '/api/v1/automation/supply-sharing-pairing':{'post','delete'},
+            '/network/v1/supply':{'get','post'}}
+    if {k:set(v) for k,v in paths.items()}!=routes:
+        raise ValueError('Unexpected supply sharing route')
+    for key,actions in paths.items():
+        if key.startswith('/api/v1/auth/'):
+            continue
+        if any(v['security']!=[{'OwnerSharingBearer':[]}] for v in actions.values()):
+            raise ValueError('Owner grant required')
+    op=schemas['Change']['properties']
+    if (schemas['OwnerSharingConfirmation']['properties']['scope']!={'const':'supply:sharing'}
+            or schemas['OwnerSharingApproval']['properties']['scope']!={'const':'supply:sharing'}
+            or op['confirmed']!={'const':True}
+            or {s['properties']['action']['const'] for s in op['operation']['oneOf']}!={'grant','publish','withdraw','unlist'}
+            or schemas['Terms']['properties']['rate']!={'$ref':'#/components/schemas/Rate'}
+            or any(s.get('additionalProperties') is not False for s in schemas.values())):
+        raise ValueError('Grant or visibility semantics changed')
+    print('PASS dedicated owner sharing authority and reviewed terms',commit)
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--server-repo", type=Path)
     args = cli.parse_args()
+    check_sharing(args.server_repo)
     lock = json.loads((ROOT / "config/personal-supply-api.lock.json").read_bytes())
     commit = lock["producer_commit"]
     if (not re.fullmatch("[a-f0-9]{40}", commit)

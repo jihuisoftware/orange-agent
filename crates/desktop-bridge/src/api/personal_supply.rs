@@ -47,6 +47,7 @@ pub enum SupplyAuthorization {
     Settings,
     Statement,
     Review,
+    Sharing,
 }
 fn purpose(authorization: SupplyAuthorization) -> Purpose {
     match authorization {
@@ -55,6 +56,7 @@ fn purpose(authorization: SupplyAuthorization) -> Purpose {
         SupplyAuthorization::Interrupt => Purpose::Interrupt,
         SupplyAuthorization::Settings => Purpose::Settings,
         SupplyAuthorization::Review => Purpose::Review,
+        SupplyAuthorization::Sharing => Purpose::Sharing,
         SupplyAuthorization::Statement => Purpose::Statement,
     }
 }
@@ -282,4 +284,81 @@ pub async fn submit_delivery_position(
     decision: DeliveryPosition,
 ) -> Result<DeliveryEvidence, BridgeError> {
     personal_supply::reviews::submit(&handle, &pairing_handle, decision).await
+}
+
+// One dedicated owner grant. Neither a supply control grant nor a buyer's
+// order credential can expand the set of people who may use a device.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharingRate {
+    pub node_id: String,
+    pub region: String,
+    pub model_version: String,
+    pub model_sha256: String,
+    pub price_version: String,
+    pub input_price: String,
+    pub output_price: String,
+    pub output_limit: u32,
+    pub fee_bps: u16,
+    pub basis: String,
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedSource {
+    pub source: String,
+    pub source_id: String,
+    pub node_id: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub buyer: Option<String>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub price_version: Option<String>,
+    pub free: bool,
+    pub jobs_left: u32,
+    pub amount_left: String,
+    pub ends_unix: u32,
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerSharing {
+    pub user_id: String,
+    pub owner_id: String,
+    pub rates: Vec<SharingRate>,
+    pub sources: Vec<SharedSource>,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub next: Option<String>,
+    pub more_rates: bool,
+    pub observed_unix: u32,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub trial_until: Option<u32>,
+}
+
+pub struct SharingIntent {
+    pub user_id: String,
+    pub owner_id: String,
+    pub node_id: String,
+    pub action: String,
+    pub buyer: Option<String>,
+    pub source_id: Option<String>,
+    pub rate: Option<SharingRate>,
+    pub max_jobs: u32,
+    pub max_credits: String,
+    pub ends_unix: u32,
+    pub approve_free: bool,
+    pub confirmed: bool,
+}
+pub async fn read_owner_sharing(
+    handle: String,
+    pairing_handle: String,
+    after: Option<String>,
+) -> Result<OwnerSharing, BridgeError> {
+    personal_supply::sharing::read(&handle, &pairing_handle, after).await
+}
+pub async fn change_owner_sharing(
+    handle: String,
+    pairing_handle: String,
+    intent: SharingIntent,
+) -> Result<String, BridgeError> {
+    personal_supply::sharing::change(&handle, &pairing_handle, intent).await
 }

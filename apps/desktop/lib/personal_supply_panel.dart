@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'contribution_settings.dart';
 import 'local_worker_check.dart';
 import 'personal_identity.dart';
+import 'owner_sharing.dart';
 import 'worker_drain.dart';
 import 'supply_statement_view.dart';
 import 'delivery_dialogue.dart';
@@ -38,6 +39,8 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   JobLogin? _login;
   bool _linked = false;
   SupplyAuthorization _authority = SupplyAuthorization.read;
+  bool get _sharing => _authority == SupplyAuthorization.sharing;
+  OwnerSharing? _inventory;
   bool get _review => _authority == SupplyAuthorization.review;
   DeliveryReviewPage? _reviews;
   final _positionDialog = ReviewConfirmation();
@@ -78,7 +81,12 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   ({SupplyDevice device, String action})? _intent;
   PersonalIdentity? _bound;
   PersonalIdentity? get visibleIdentity =>
-      _page == null && _history == null && _reviews == null ? null : _bound;
+      _page == null &&
+          _history == null &&
+          _reviews == null &&
+          !(_sharing && _linked)
+      ? null
+      : _bound;
 
   void showSupply() {
     if (!_expansion.isExpanded) _expansion.expand();
@@ -127,6 +135,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
     _proof.clear();
     _certificate.clear();
     _page = null;
+    _inventory = null;
     _reviews = null;
     _history = null;
     _back.clear();
@@ -174,6 +183,14 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       _clear(handle: oldWidget.handle);
       _endpoint = null;
       if (_expanded) _discover();
+    } else if (_sharing &&
+        _bound != null &&
+        !canDisplayPersonalRead(
+          widget.otherIdentity,
+          _bound!.userId,
+          _bound!.ownerId,
+        )) {
+      _clear(notice: accountConflict);
     } else if (_review &&
         _reviews != null &&
         !canDisplayPersonalRead(
@@ -248,6 +265,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         SupplyAuthorization.settings => 'desktop-supply-settings',
         SupplyAuthorization.statement => 'desktop-supply-statement',
         SupplyAuthorization.review => 'desktop-delivery-review',
+        SupplyAuthorization.sharing => 'desktop-supply-sharing',
       };
       final prefix =
           '${target.origin}/api/v1/auth/$route?grant=${login.pairingId}&verifier=';
@@ -303,7 +321,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
       _expire(seconds);
       _linked = true;
       _busy = false;
-      if (_review) {
+      if (_sharing) {
+        await _readSharing();
+      } else if (_review) {
         await _reviewPage();
       } else if (_statement) {
         await _statementPage();
@@ -327,6 +347,123 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         'ACCOUNT_KEY_INACTIVE',
         'JOB_LOGIN_EXPIRED',
       }.contains(error.code);
+
+  Future<void> _readSharing({
+    bool next = false,
+    bool prev = false,
+    String? message,
+  }) async {
+    if (!_sharing ||
+        !_expanded ||
+        !_linked ||
+        _busy ||
+        (next && _inventory?.next == null) ||
+        (prev && _back.isEmpty)) {
+      return;
+    }
+    final cursor = next
+        ? _inventory!.next
+        : prev
+        ? _back.last
+        : null;
+    final old = _after;
+    final n = ++_generation;
+    setState(() {
+      _busy = true;
+      _inventory = null;
+      _notice = message;
+    });
+    try {
+      final page = await readOwnerSharing(
+        handle: widget.handle,
+        pairingHandle: _login!.pairingHandle,
+        after: cursor,
+      ).timeout(const Duration(seconds: 8));
+      if (!_current(n)) return;
+      final identity = (userId: page.userId, ownerId: page.ownerId);
+      if ((_bound != null && identity != _bound) ||
+          !canDisplayPersonalRead(
+            widget.otherIdentity,
+            page.userId,
+            page.ownerId,
+          )) {
+        setState(() => _clear(notice: accountConflict));
+        return;
+      }
+      setState(() {
+        if (prev) {
+          _back.removeLast();
+        } else if (next) {
+          _back.add(old);
+        } else {
+          _back.clear();
+        }
+        _bound = identity;
+        _inventory = page;
+        _busy = false;
+        _after = cursor;
+      });
+    } catch (e) {
+      if (!_current(n)) return;
+      setState(() {
+        if (_denied(e)) {
+          _clear(notice: '共享授权已失效，请重新配对。');
+        } else {
+          _busy = false;
+          _notice = '${message ?? ""}无法读取共享状态，请刷新核对。';
+        }
+      });
+    }
+  }
+
+  Future<void> _applySharing(OwnerSharing page, SharingIntent intent) async {
+    if (!_expanded ||
+        !_sharing ||
+        !_linked ||
+        _busy ||
+        !identical(page, _inventory) ||
+        !intent.confirmed) {
+      return;
+    }
+    if (!canDisplayPersonalRead(
+          widget.otherIdentity,
+          page.userId,
+          page.ownerId,
+        ) ||
+        page.ownerId != intent.ownerId ||
+        page.userId != intent.userId) {
+      setState(() => _clear(notice: accountConflict));
+      return;
+    }
+    final n = ++_generation;
+    setState(() {
+      _inventory = null;
+      _busy = true;
+      _writing = true;
+      _notice = null;
+    });
+    var message = '共享设置已提交。';
+    try {
+      await changeOwnerSharing(
+        handle: widget.handle,
+        pairingHandle: _login!.pairingHandle,
+        intent: intent,
+      ).timeout(const Duration(seconds: 12));
+    } catch (e) {
+      if (!_current(n)) return;
+      if (_denied(e)) {
+        setState(() => _clear(notice: '共享授权已失效，请重新登录核对。'));
+        return;
+      }
+      message = e is BridgeError && e.code == 'SUPPLY_CHANGE_REFUSED'
+          ? '未更改共享设置，请核对账户、费率和已有授权。'
+          : '结果待核对，已停止重试。';
+    }
+    if (!_current(n)) return;
+    _busy = false;
+    _writing = false;
+    await _readSharing(message: message);
+  }
 
   Future<void> _reviewPage({
     bool prev = false,
@@ -591,7 +728,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
   }
 
   Future<void> _read(String? after, {bool periodic = false}) async {
-    if (_statement || _review) return;
+    if (_statement || _review || _sharing) return;
     if (_busy || !_linked || !_expanded) return;
     final ticket = ++_generation;
     _refresh?.cancel();
@@ -627,6 +764,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
         SupplyAuthorization.settings => 'supply:settings',
         SupplyAuthorization.statement => 'supply:statement',
         SupplyAuthorization.review => 'delivery:review',
+        SupplyAuthorization.sharing => 'supply:sharing',
       };
       if (page.scope != requiredScope) {
         setState(() => _clear(notice: '授权范围变化，请重新登录。'));
@@ -891,7 +1029,7 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
               tilePadding: EdgeInsets.zero,
               expandedCrossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('这里管理个人测试市场。配对自有设备后仍需单独登记供给节点。试点邀请和挂牌由本地试点工具管理。'),
+                Text('这里管理个人测试市场。配对自有设备后仍需单独登记供给节点。进入“管理算力共享”可单独授权好友或公开挂牌。'),
                 Text('先用“只读查看设备”核对节点，再单独授权设置时段与最低净价。手动接单还需在供给机上授权本次任务。'),
                 Text('在“管理接单策略”中暂停新派单或排空任务。如需取消正在执行的任务，请另选“授权中断当前任务”，并核对回收状态。'),
                 Text('断开桌面授权只结束本次管理会话。停止接单后，还请撤回试点邀请或挂牌。'),
@@ -915,6 +1053,14 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                       ? null
                       : () => _begin(SupplyAuthorization.read),
                   child: const Text('只读查看设备'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('sharing-login'),
+                  onPressed: _busy
+                      ? null
+                      : () => _begin(SupplyAuthorization.sharing),
+                  icon: const Icon(Icons.share_outlined),
+                  label: const Text('管理算力共享'),
                 ),
                 OutlinedButton.icon(
                   key: const ValueKey('delivery-login'),
@@ -958,7 +1104,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
           ] else if (!_linked) ...[
             SelectableText('配对编号 ${_login!.pairingId}'),
             Text(
-              _review
+              _sharing
+                  ? '请在浏览器核对本人的共享授权。授权好友和公开挂牌需分别确认，不会开启设备管理或支付权限。'
+                  : _review
                   ? '请核对浏览器配对编号。仅授权查看本人参与的测试订单复核、答复或确认结案。不能查看问答正文或修改结算。'
                   : _statement
                   ? '请核对浏览器的配对编号。仅授权查看本人收益余额和任务明细，不能修改接单状态、下单或提现。'
@@ -995,7 +1143,9 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                       ? null
                       : _confirm,
                   child: Text(
-                    _review
+                    _sharing
+                        ? '确认共享授权'
+                        : _review
                         ? '确认交付复核授权'
                         : _statement
                         ? '确认账单只读授权'
@@ -1020,6 +1170,37 @@ class PersonalSupplyPanelState extends State<PersonalSupplyPanel>
                 ),
               ],
             ),
+          ] else if (_sharing) ...[
+            const Text('机主设置 · 仅限测试积分。停止公开挂牌不影响好友，移除好友也不会关闭公开挂牌。'),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: _busy ? null : () => _readSharing(),
+                  child: const Text('刷新共享'),
+                ),
+                if (_back.isNotEmpty)
+                  TextButton(
+                    onPressed: _busy ? null : () => _readSharing(prev: true),
+                    child: const Text('上一页'),
+                  ),
+                if (_inventory?.next != null)
+                  TextButton(
+                    onPressed: _busy ? null : () => _readSharing(next: true),
+                    child: const Text('下一页'),
+                  ),
+                TextButton(
+                  onPressed: () => setState(() => _clear(notice: '共享管理授权已断开。')),
+                  child: const Text('断开共享授权'),
+                ),
+              ],
+            ),
+            if (_inventory case final page?)
+              OwnerSharingEditor(
+                key: ObjectKey(page),
+                page: page,
+                onConfirm: (i) => _applySharing(page, i),
+              ),
           ] else if (_review) ...[
             const Text('个人交付复核 · 仅限测试积分'),
             const Text('查看自己参与的复核。对方看不到你的账户、问答和设备凭据。'),

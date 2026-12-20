@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/personal_jobs.dart' show JobLogin;
 import 'package:orange_desktop/src/rust/api/personal_order.dart';
+import 'package:orange_desktop/src/rust/api/personal_supply.dart';
 import 'package:orange_desktop/src/rust/api/personal_checkout.dart';
 import 'package:orange_desktop/src/rust/api/personal_result.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
@@ -38,7 +39,9 @@ void main() {
     expect(uri.origin, 'https://127.0.0.1:43122');
     expect(
       uri.path,
-      operation == 'checkout'
+      operation == 'owner'
+          ? '/api/v1/auth/desktop-supply-sharing'
+          : operation == 'checkout'
           ? '/api/v1/auth/desktop-test-checkout'
           : '/api/v1/auth/desktop-text-$operation',
     );
@@ -53,6 +56,64 @@ void main() {
         Platform.environment['ORANGE_DIALOGUE_LIB']!,
       ),
     );
+    final provider = await host.initializeHost(
+      applicationDataDirectory: (Directory(
+        '${tmp.path}/provider',
+      )..createSync()).path,
+    );
+    try {
+      const auth = SupplyAuthorization.sharing;
+      final login = await beginSupplyLogin(
+        handle: provider.handle,
+        authorization: auth,
+        localCertificatePem: pem,
+      );
+      await confirmSupplyLogin(
+        handle: provider.handle,
+        authorization: auth,
+        pairingHandle: login.pairingHandle,
+        proof: await proof(login, 'owner'),
+      );
+      Future<OwnerSharing> page() => readOwnerSharing(
+        handle: provider.handle,
+        pairingHandle: login.pairingHandle,
+      );
+      final before = await page();
+      final rate = before.rates.single;
+      final friend = before.sources.single;
+      expect(friend.source, 'friend_grant');
+      Future<String> write(String? id) => changeOwnerSharing(
+        handle: provider.handle,
+        pairingHandle: login.pairingHandle,
+        intent: SharingIntent(
+          ownerId: before.ownerId,
+          userId: before.userId,
+          nodeId: rate.nodeId,
+          action: id == null ? 'publish' : 'unlist',
+          rate: id == null ? rate : null,
+          sourceId: id,
+          maxJobs: id == null ? 1 : 0,
+          maxCredits: id == null ? '900' : '0',
+          endsUnix: id == null ? before.observedUnix + 600 : 0,
+          approveFree: false,
+          confirmed: true,
+        ),
+      );
+      final listed = await write(null);
+      expect(
+        (await page()).sources.map((s) => s.sourceId),
+        unorderedEquals([friend.sourceId, listed]),
+      );
+      expect(await write(listed), listed);
+      expect((await page()).sources.single.sourceId, friend.sourceId);
+      await disconnectSupplyLogin(
+        handle: provider.handle,
+        authorization: auth,
+        pairingHandle: login.pairingHandle,
+      );
+    } finally {
+      await host.closeHost(handle: provider.handle);
+    }
     final storage = Directory('${tmp.path}/host')..createSync();
     final session = await host.initializeHost(
       applicationDataDirectory: storage.path,

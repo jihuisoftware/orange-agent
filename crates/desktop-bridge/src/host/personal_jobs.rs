@@ -394,6 +394,7 @@ pub(crate) enum Purpose {
     Settings,
     Statement,
     Review,
+    Sharing,
     Order,
     TextCancel,
     Media,
@@ -412,6 +413,7 @@ impl Purpose {
             Self::Settings => "supply:settings",
             Self::Statement => "supply:statement",
             Self::Review => "delivery:review",
+            Self::Sharing => "supply:sharing",
             Self::Order => "text:order",
             Self::TextCancel => "text:cancel",
             Self::Media => "media:manage",
@@ -430,6 +432,7 @@ impl Purpose {
             Self::Settings => "ow1.",
             Self::Statement => "oh1.",
             Self::Review => "od1.",
+            Self::Sharing => "ox1.",
             Self::Order => "ot1.",
             Self::TextCancel => "oz1.",
             Self::Media => "om1.",
@@ -448,6 +451,7 @@ impl Purpose {
             Self::Settings => "supply-settings",
             Self::Statement => "supply-statement",
             Self::Review => "delivery-review",
+            Self::Sharing => "supply-sharing",
             Self::Order => "text-order",
             Self::TextCancel => "text-cancel",
             Self::Media => "media",
@@ -753,7 +757,10 @@ pub(super) async fn supply_access(
             .filter(|p| p.active && p.reference == reference && p.purpose != Purpose::Job)
             .ok_or_else(changed)?;
         if required.map_or(
-            matches!(p.purpose, Purpose::Statement | Purpose::Review),
+            matches!(
+                p.purpose,
+                Purpose::Statement | Purpose::Review | Purpose::Sharing
+            ),
             |expected| expected != p.purpose,
         ) {
             return Err(failure("ACCOUNT_SCOPE_DENIED"));
