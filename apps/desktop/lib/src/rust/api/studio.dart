@@ -217,6 +217,17 @@ Future<String?> studioPreview({
   requestId: requestId,
 );
 
+/// Returns candidate test paths only, never dispatches a runner.
+Future<List<String>> suggestStudioTests({
+  required String handle,
+  required String projectId,
+  required HostWorkspaceRef scope,
+}) => RustLib.instance.api.crateApiStudioSuggestStudioTests(
+  handle: handle,
+  projectId: projectId,
+  scope: scope,
+);
+
 Future<StudioSymbolIndex> indexStudioSymbols({
   required String handle,
   required String projectId,

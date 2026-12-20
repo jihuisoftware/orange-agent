@@ -280,6 +280,15 @@ pub struct StudioSymbolIndex {
     pub imports_truncated: bool,
 }
 
+/// Returns candidate test paths only, never dispatches a runner.
+pub async fn suggest_studio_tests(
+    handle: String,
+    project_id: String,
+    scope: HostWorkspaceRef,
+) -> Result<Vec<String>, BridgeError> {
+    studio::index::related_tests(handle, project_id, scope).await
+}
+
 pub async fn index_studio_symbols(
     handle: String,
     project_id: String,

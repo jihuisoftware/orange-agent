@@ -29,6 +29,58 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   final reviewButton = GlobalKey();
   ProjectDeskView? session;
   final scopeTests = TextEditingController();
+  bool suggestingTests = false;
+  String? suggestionNote;
+  Future<void> suggestTests() async {
+    final project = linkedProject, original = session;
+    if (project == null ||
+        original == null ||
+        suggestingTests ||
+        busy != null ||
+        confirming) {
+      return;
+    }
+    if (scopeTests.text.isNotEmpty) {
+      setState(() => suggestionNote = '保留了当前测试路径。清空后可重新推荐。');
+      return;
+    }
+    final n = epoch;
+    setState(() {
+      suggestingTests = true;
+      suggestionNote = null;
+    });
+    try {
+      final tests = await studio.suggestStudioTests(
+        handle: widget.handle,
+        projectId: project,
+        scope: scope,
+      );
+      if (!live(n) ||
+          original != session ||
+          project != linkedProject ||
+          scopeTests.text.isNotEmpty) {
+        return;
+      }
+      setState(() {
+        scopeTests.text = tests.join('\n');
+        suggestionNote = tests.isEmpty
+            ? '未找到直接导入这些文件的 Flutter 测试。'
+            : '已选 ${tests.length} 个相关测试。核对后再运行。';
+      });
+    } catch (e) {
+      if (live(n)) {
+        setState(
+          () => suggestionNote =
+              e is BridgeError && e.code == 'DESK_INDEX_AMBIGUOUS'
+              ? '命中多个包，请缩小源码目录。'
+              : '请先在关联项目中重新查找 Dart 符号，再选择测试。',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => suggestingTests = false);
+    }
+  }
+
   ProjectDraft? staged;
   ProjectDraft? opening;
   String? linkedProject;
@@ -155,6 +207,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     session = null;
     staged = null;
     opening = null;
+    suggestionNote = null;
     linkedProject = null;
     remoteOpen = false;
     autoRoles = pauseAfterRole = false;
@@ -1682,8 +1735,23 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                   const Text(
                     '从仓库根目录填写测试入口，每行一个。仅加载本包相关导入、清单与测试，在禁网副本运行。需要匹配的本机 Flutter SDK 和离线依赖。',
                   ),
+                  if (linkedProject != null)
+                    TextButton.icon(
+                      key: const ValueKey('scope-suggest'),
+                      onPressed: suggestingTests ? null : suggestTests,
+                      icon: const Icon(Icons.manage_search),
+                      label: Text(
+                        suggestingTests ? '正在检查测试依赖' : '根据最近的 Dart 查找推荐测试',
+                      ),
+                    ),
+                  if (suggestionNote != null) Text(suggestionNote!),
                   TextField(
                     key: const ValueKey('scope-paths'),
+                    onChanged: (_) {
+                      if (suggestionNote != null) {
+                        setState(() => suggestionNote = null);
+                      }
+                    },
                     controller: scopeTests,
                     minLines: 1,
                     maxLines: 8,

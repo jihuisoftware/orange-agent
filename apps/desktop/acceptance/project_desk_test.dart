@@ -491,13 +491,34 @@ void main() {
       w = (await t.runAsync(() => grant(root, 'scope-root')))!;
       await t.runAsync(() => edit('scope-write'));
       const title = '完整仓库';
-      await t.runAsync(
+      final id = (await t.runAsync(
         () => createStudioProject(
           handle: handle,
           title: title,
           workspace: scope(w),
         ),
-      );
+      ))!;
+      final selected = (await t.runAsync(
+        () => indexStudioSymbols(
+          handle: handle,
+          projectId: id,
+          scope: scope(w),
+          directory: 'apps/desktop/lib',
+          language: 'dart',
+          symbol: 'taskStateLabel',
+        ),
+      ))!;
+      expect(selected.matches.hits, isNotEmpty);
+      await t.runAsync(() async {
+        await expectLater(
+          suggestStudioTests(
+            handle: handle,
+            projectId: 'personal',
+            scope: scope(w),
+          ),
+          throwsA(isA<BridgeError>()),
+        );
+      });
       final (tap, wait) = await openLinkedProject(t, title);
       await tap(by('studio-activity'));
       await tap(by('activity-project-open'));
@@ -507,7 +528,10 @@ void main() {
       await tap(by('desk-pair'));
       await tap(by('scope-tests'));
       const suite = 'apps/desktop/test/personal_labels_test.dart';
-      await t.enterText(by('scope-paths'), suite);
+      await tap(by('scope-suggest'));
+      await wait(find.textContaining('个相关测试'));
+      expect(t.widget<TextField>(by('scope-paths')).controller!.text, suite);
+      expect(by('desk-phase'), findsNothing);
       const paths = [
         'apps/desktop/lib/owned_task_status.dart',
         'apps/desktop/lib/run_phase.dart',

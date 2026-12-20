@@ -180,7 +180,7 @@ pub fn directives(text: &str) -> Vec<&str> {
     }
     lines
 }
-fn imports(path: &str, text: &str, name: &str) -> BTreeSet<String> {
+pub fn imports(path: &str, text: &str, name: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for line in directives(text) {
         if line.starts_with("part of ") {

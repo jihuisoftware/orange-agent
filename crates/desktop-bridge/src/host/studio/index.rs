@@ -21,6 +21,8 @@ pub(crate) struct Cache {
     workspace: String,
     token: String,
     languages: HashMap<String, Entries>,
+    dart_hits: BTreeMap<String, (String, usize)>,
+    dart_symbols: std::collections::BTreeSet<String>,
 }
 type Entries = BTreeMap<String, Arc<Index>>;
 #[derive(Default)]
@@ -50,6 +52,8 @@ impl Cache {
             self.token = scope.session_token.clone();
         }
         self.generation = self.generation.wrapping_add(1);
+        self.dart_hits.clear();
+        self.dart_symbols.clear();
         (
             self.generation,
             self.languages.get(lang).cloned().unwrap_or_default(),
@@ -545,9 +549,155 @@ pub(super) async fn search(
         {
             return Err(locked());
         }
+        if lang == "dart" {
+            for (rank, hit) in result.matches.hits.iter().enumerate() {
+                if crate::host::project_schema::scope::editable(&hit.path) {
+                    if related {
+                        if let Some(name) = declaration(hit.excerpt.trim_start(), false) {
+                            cache.dart_symbols.insert(name.to_owned());
+                        }
+                    } else {
+                        cache.dart_symbols.insert(symbol.clone());
+                    }
+                    cache
+                        .dart_hits
+                        .entry(hit.path.clone())
+                        .or_insert_with(|| (hit.sha256.clone(), HITS.saturating_sub(rank)));
+                }
+            }
+        }
         cache.roots.insert(lang.clone(), directory);
         cache.languages.insert(lang, next);
         Ok((result, related))
+    })
+    .await
+}
+
+/// Rank existing Flutter tests that directly import a matched Dart library.
+/// This never executes test code or infers an editable file from a test name.
+pub(crate) async fn related_tests(
+    handle: String,
+    project: String,
+    scope: HostWorkspaceRef,
+) -> Result<Vec<String>> {
+    use crate::host::project_schema::scope as set;
+    let (p, s) = (project.clone(), scope.clone());
+    let (ticket, targets, symbols) = local(handle.clone(), move |host, c| {
+        access(host, c, &p)?.ok_or_else(locked)?;
+        let cache = host.source_index.lock().map_err(|_| locked())?;
+        if cache.project != p
+            || cache.workspace != s.workspace_id
+            || cache.token != s.session_token
+            || cache.dart_hits.is_empty()
+        {
+            return Err(failure("DESK_INDEX_REQUIRED"));
+        }
+        Ok((
+            cache.generation,
+            cache.dart_hits.clone(),
+            cache.dart_symbols.clone(),
+        ))
+    })
+    .await?;
+    let grant = linked(handle.clone(), project.clone(), scope.clone()).await?;
+    let mut packages = BTreeMap::new();
+    for path in targets.keys() {
+        let package = set::package(path).ok_or_else(invalid)?;
+        packages.insert(package, ());
+    }
+    if packages.len() != 1 {
+        return Err(failure("DESK_INDEX_AMBIGUOUS"));
+    }
+    let root = packages.keys().next().ok_or_else(invalid)?;
+    let manifest = execute(
+        &grant,
+        WorkspaceRequest::ReadFile(ReadFileArgs {
+            path: format!("{root}pubspec.yaml"),
+            start_byte: None,
+            max_bytes: Some(128 * 1024),
+            start_line: None,
+            end_line: None,
+            expected_sha256: None,
+        }),
+    )
+    .await?;
+    let WorkspaceResult::ReadFile(manifest) = manifest else {
+        return Err(invalid());
+    };
+    if manifest.truncated {
+        return Err(invalid());
+    }
+    let package = set::app_name(&manifest.content).ok_or_else(invalid)?;
+    let inventory = inventory(&grant, format!("{root}test"), "_test.dart").await?;
+    if inventory.incomplete {
+        return Err(failure("DESK_INDEX_PARTIAL"));
+    }
+    let mut direct = Vec::new();
+    let mut ranked = Vec::new();
+    for (path, size) in inventory.files {
+        if !set::test(&path) || size > set::INPUT_FILE {
+            continue;
+        }
+        let (_, text) = inspect(&grant, &path, size, None, "").await?;
+        let text = text.as_deref().ok_or_else(stale)?;
+        let deps = set::imports(&path, text, package);
+        let score: usize = deps
+            .iter()
+            .filter_map(|name| targets.get(name))
+            .map(|(_, weight)| weight)
+            .sum();
+        if score != 0 {
+            let mentions = text
+                .lines()
+                .map(str::trim_start)
+                .filter(|line| {
+                    !line.starts_with("//")
+                        && !line.starts_with("import ")
+                        && !line.starts_with("export ")
+                })
+                .flat_map(|line| {
+                    line.split(|ch: char| !ch.is_alphanumeric() && ch != '_' && ch != '$')
+                })
+                .filter(|term| symbols.contains(*term))
+                .count();
+            if mentions != 0 {
+                direct.push((std::cmp::Reverse(score + mentions * HITS), path));
+            } else {
+                ranked.push((std::cmp::Reverse(score), path));
+            }
+        }
+    }
+    // Prefer tests that actually mention a target over unrelated coverage
+    // of its callers. Fall back to import edges for indirect UI tests.
+    if !direct.is_empty() {
+        ranked = direct;
+    }
+    ranked.sort();
+    for (path, (hash, _)) in &targets {
+        let _ = execute(
+            &grant,
+            WorkspaceRequest::ReadFile(ReadFileArgs {
+                path: path.clone(),
+                max_bytes: Some(64),
+                start_byte: None,
+                start_line: None,
+                end_line: None,
+                expected_sha256: Some(hash.clone()),
+            }),
+        )
+        .await?;
+    }
+    local(handle, move |host, c| {
+        access(host, c, &project)?.ok_or_else(locked)?;
+        let cache = host.source_index.lock().map_err(|_| locked())?;
+        if cache.generation != ticket || cache.token != scope.session_token || grant.is_revoked() {
+            return Err(locked());
+        }
+        Ok(ranked
+            .into_iter()
+            .take(set::MAX_TESTS)
+            .map(|(_, path)| path)
+            .collect())
     })
     .await
 }
