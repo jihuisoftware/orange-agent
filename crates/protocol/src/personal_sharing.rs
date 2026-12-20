@@ -77,6 +77,37 @@ pub struct Candidate {
     pub valid_until: i64,
 }
 
+/// Identifies one exact, short-lived search result. Only this opaque
+/// reference appears in the review and subsequent signed-off terms.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub offer_id: String,
+    pub source: Source,
+    pub valid_until: i64,
+}
+impl Selection {
+    pub fn valid(&self) -> bool {
+        valid_digest(&self.offer_id) && self.valid_until > 0
+    }
+    pub fn alias(&self) -> String {
+        format!("offer.{}", self.offer_id)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectedReview {
+    pub user_id: String,
+    pub owner_id: String,
+    pub invocation_id: String,
+    pub root_budget_id: String,
+    pub search: Search,
+    pub selection: Selection,
+    pub prompt: String,
+    pub consent: crate::personal_order::UploadConsent,
+}
+
 /// Discovery is strictly advisory. An offer is not an approved order.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

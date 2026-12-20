@@ -46,6 +46,8 @@ pub struct Terms {
     pub quote: TextQuoteView,
     pub placement: TextPlacement,
     pub node_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<crate::personal_sharing::Selection>,
     pub input_price: Money,
     pub output_price: Money,
     pub fee_bps: u16,
@@ -112,6 +114,10 @@ impl Terms {
             ]
             .into_iter()
             .all(|s| valid_digest(s))
+            || self
+                .selection
+                .as_ref()
+                .is_some_and(|s| !s.valid() || self.node_id != s.alias())
             || !self.placement.valid()
             || self.fee_bps > 10000
             || number(&q.expires_at_unix)? == 0
@@ -277,6 +283,7 @@ mod tests {
     fn sample() -> Review {
         Review {
             terms: Terms {
+                selection: None,
                 user_id: "user".into(),
                 owner_id: "owner".into(),
                 input_version_id: "v1".into(),

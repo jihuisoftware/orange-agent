@@ -49,7 +49,7 @@ def operate(path,sql,**parameters):
     SELECT pg_advisory_xact_lock(hashtextextended('personal-trial-operator',84));
     DO $$ BEGIN
         IF EXISTS (SELECT FROM public.nodes WHERE environment<>'dev') OR
-           NOT EXISTS(SELECT FROM public._sqlx_migrations WHERE version=139 AND success) THEN
+           NOT EXISTS(SELECT FROM public._sqlx_migrations WHERE version=141 AND success) THEN
             RAISE EXCEPTION 'Only migrated isolated development nodes may participate';
         END IF;
     END $$;
@@ -70,6 +70,7 @@ def main():
     verbs=p.add_subparsers(dest='action',required=True)
     create=verbs.add_parser('start')
     create.add_argument('--days',type=amount(90),default=14)
+    create.add_argument('--sandbox-funds',action='store_true',help='Allow selected offers to spend test purchases and confirmed earnings in this isolated trial only')
     invite=verbs.add_parser('invite')
     invite.add_argument('--buyer',required=True,type=identifier)
     invite.add_argument('--node',required=True,type=identifier)
@@ -90,10 +91,10 @@ def main():
     a=p.parse_args()
     path=a.database_url_file
     if a.action=='start':
-        result=operate(path,"""INSERT INTO personal_trial(started_at,ends_at)
-           SELECT transaction_timestamp(),transaction_timestamp()+:'days'::int*interval '1 day'
+        result=operate(path,"""INSERT INTO personal_trial(started_at,ends_at,sandbox_funds)
+           SELECT transaction_timestamp(),transaction_timestamp()+:'days'::int*interval '1 day',:'mixed'::boolean
            WHERE NOT EXISTS(SELECT FROM jobs WHERE settlement_state='pending')
-           ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_trial)""",days=a.days)
+           ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_trial)""",days=a.days,mixed=str(a.sandbox_funds).lower())
     elif a.action=='invite':
         result=operate(path,"""INSERT INTO personal_invites(invite_id,buyer,provider,node_id,not_before,expires_at,max_jobs,max_credits)
           SELECT :'id'::uuid,:'buyer',n.owner_id,n.node_id,transaction_timestamp(),

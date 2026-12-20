@@ -108,13 +108,15 @@ async fn owner_price_in(
     version: &str,
     meter: &TrustedMeter,
     placement: Option<&TextPlacement>,
+    personal_order: bool,
 ) -> Result<sqlx::postgres::PgRow, ArtifactError> {
     let row = price_in(tx, version, meter, placement).await?;
     let allowed: bool = sqlx::query_scalar(
-        "SELECT public.orange_inference_candidate($1,$2) AND personal_trial_candidate($1,$2)",
+        "SELECT public.orange_inference_candidate($1,$2) AND (personal_trial_candidate($1,$2) OR ($3 AND personal_public_candidate($1,$2)))",
     )
     .bind(owner)
     .bind(row.try_get::<&str, _>("node_id")?)
+    .bind(personal_order)
     .fetch_one(&mut **tx)
     .await?;
     if !allowed {
@@ -293,7 +295,7 @@ impl ArtifactStore {
         .await?;
         let mut result = vec![];
         for version in versions {
-            match owner_price_in(&mut tx, &binding.owner_id, &version, meter, None).await {
+            match owner_price_in(&mut tx, &binding.owner_id, &version, meter, None, false).await {
                 Ok(row) => result.push(price_view(&row)?),
                 Err(
                     ArtifactError::NotReady
@@ -605,7 +607,15 @@ impl ArtifactStore {
             .meter
             .as_ref()
             .ok_or(ArtifactError::PricingUnavailable)?;
-        owner_price_in(&mut tx, owner, &r.price_version, meter, placement).await?;
+        owner_price_in(
+            &mut tx,
+            owner,
+            &r.price_version,
+            meter,
+            placement,
+            actor.order.is_some(),
+        )
+        .await?;
         let root:Option<String>=sqlx::query_scalar("SELECT root_budget_id FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 AND state='active' FOR SHARE").bind(&r.root_budget_id).bind(owner).fetch_optional(&mut *tx).await?;
         if root.is_none() {
             return Err(ArtifactError::Forbidden);
@@ -657,7 +667,15 @@ impl ArtifactStore {
             return Ok(view);
         }
         observed_authority(&mut tx, owner, observed).await?;
-        let price = owner_price_in(&mut tx, owner, &r.price_version, meter, placement).await?;
+        let price = owner_price_in(
+            &mut tx,
+            owner,
+            &r.price_version,
+            meter,
+            placement,
+            actor.order.is_some(),
+        )
+        .await?;
         let root = sqlx::query(
             "SELECT * FROM budget_roots WHERE root_budget_id=$1 AND owner_id=$2 FOR UPDATE",
         )

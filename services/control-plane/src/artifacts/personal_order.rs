@@ -9,6 +9,7 @@ use axum::{extract::rejection::JsonRejection, routing::post};
 use orange_protocol::{
     Money,
     personal_order::{Approval, Prepare, Review, Sources, Terms},
+    personal_sharing::{Placement, SelectedReview, Selection, Source},
     pricing::{
         ConstrainedTextQuote, CreateConstrainedTextQuote, CreateTextQuote, TextCapacityQuery,
     },
@@ -17,6 +18,7 @@ use orange_protocol::{
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/network/v1/offers/search", post(offers))
+        .route("/network/v1/offers/review", post(prepare_selected))
         .route("/api/v1/automation/text-order/budgets", get(budgets))
         .route("/api/v1/automation/text-order/sharing", get(sharing))
         .route(
@@ -122,6 +124,51 @@ async fn prepare(
     if !allowed {
         return Err(ArtifactError::Forbidden.into());
     }
+    upload_and_review(api, actor, owner, r, None).await
+}
+
+async fn prepare_selected(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    body: Result<Json<SelectedReview>, JsonRejection>,
+) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let Json(request) = body.map_err(|_| ArtifactError::Invalid)?;
+    invocation_key(&headers, &request.invocation_id)?;
+    if request.user_id != actor.user || request.owner_id != owner {
+        return Err(ArtifactError::Forbidden.into());
+    }
+    // Resolve against current eligibility before storing even the single message.
+    // A stale selection never falls back to the other channel of this node.
+    let pinned = api
+        .store
+        .resolve_selection(&actor, &owner, &request.search, &request.selection)
+        .await?;
+    let r = Prepare {
+        user_id: request.user_id,
+        owner_id: request.owner_id,
+        invocation_id: request.invocation_id,
+        root_budget_id: request.root_budget_id,
+        price_version: pinned.price_version.clone(),
+        placement: orange_protocol::pricing::TextPlacement {
+            region_id: pinned.region.clone(),
+            model_version: pinned.model_version.clone(),
+            max_amount: request.search.maximum,
+        },
+        output_limit: request.search.output_limit,
+        prompt: request.prompt,
+        consent: request.consent,
+    };
+    upload_and_review(api, actor, owner, r, Some((request.selection, pinned))).await
+}
+
+async fn upload_and_review(
+    api: Api,
+    actor: ArtifactActor,
+    owner: String,
+    r: Prepare,
+    selected: Option<(Selection, Placement)>,
+) -> Result<Response, Error> {
     let bytes = r.input().map_err(|_| ArtifactError::Invalid)?;
     let upload_id = request_digest(
         "personal.text.upload.v1",
@@ -160,7 +207,7 @@ async fn prepare(
         .store
         .constrained_text_quote(&actor, &owner, &req)
         .await?;
-    let review = record_review(&api.identity.pool, &actor, &r, quoted).await?;
+    let review = record_review(&api.identity.pool, &actor, &r, quoted, selected).await?;
     Ok(private(Json(review).into_response()))
 }
 
@@ -174,6 +221,7 @@ async fn record_review(
     actor: &ArtifactActor,
     r: &Prepare,
     quoted: ConstrainedTextQuote,
+    selected: Option<(Selection, Placement)>,
 ) -> Result<Review, ArtifactError> {
     if actor.order.is_none() || r.user_id != actor.user {
         return Err(ArtifactError::Forbidden);
@@ -181,7 +229,7 @@ async fn record_review(
     let mut tx = pool.begin().await?;
     authority::scope(&mut tx, actor, &r.owner_id, true).await?;
     let row=sqlx::query("SELECT w.gift,w.earned,w.purchased,b.limit_amount-b.spent-b.reserved AS remaining,
-        m.input_version_id,m.input_price,m.output_price,m.fee_bps,a.sha256,p.target_node_id,
+        m.input_version_id,m.input_price,m.output_price,m.fee_bps,a.sha256,p.target_node_id,m.provider_owner_id,
         floor(extract(epoch FROM clock_timestamp()))::bigint AS observed
         FROM quotes q JOIN budget_roots b USING(owner_id,root_budget_id)
         JOIN wallets w USING(owner_id) JOIN quote_metering m ON m.quote_id=q.quote_id AND m.owner_id=q.owner_id
@@ -193,6 +241,25 @@ async fn record_review(
         AND NOT EXISTS(SELECT 1 FROM test_dispute_work d WHERE d.owner_id=q.owner_id AND d.blocks_spend AND q.max_amount>0)
         FOR SHARE OF a")
         .bind(&r.owner_id).bind(&quoted.quote.quote_id).bind(&actor.user).fetch_optional(&mut *tx).await?.ok_or(ArtifactError::NotReady)?;
+    let mut node_id: String = row.try_get("target_node_id")?;
+    let mut grant = None;
+    let mut listing = None;
+    if let Some((s, p)) = &selected {
+        if p.node != node_id
+            || p.provider != row.try_get::<String, _>("provider_owner_id")?
+            || p.meter_digest != quoted.quote.meter_profile_digest
+            || p.input_price != money(row.try_get("input_price")?)?
+            || p.output_price != money(row.try_get("output_price")?)?
+            || s.valid_until <= row.try_get::<i64, _>("observed")?
+        {
+            return Err(ArtifactError::NotReady);
+        }
+        node_id = s.alias();
+        match p.source {
+            Source::FriendGrant => grant = Some(&p.source_id),
+            Source::PublicListing => listing = Some(&p.source_id),
+        }
+    }
     let terms = Terms {
         user_id: actor.user.clone(),
         owner_id: r.owner_id.clone(),
@@ -200,7 +267,8 @@ async fn record_review(
         input_sha256: row.try_get("sha256")?,
         quote: quoted.quote,
         placement: quoted.placement,
-        node_id: row.try_get("target_node_id")?,
+        node_id,
+        selection: selected.as_ref().map(|(s, _)| s.clone()),
         input_price: money(row.try_get("input_price")?)?,
         output_price: money(row.try_get("output_price")?)?,
         fee_bps: row
@@ -210,8 +278,12 @@ async fn record_review(
     };
     r.matches(&terms).map_err(|_| ArtifactError::Integrity)?;
     let digest = terms_digest(&terms).map_err(|_| ArtifactError::Integrity)?;
-    sqlx::query("INSERT INTO personal_text_reviews(quote_id,terms_digest) VALUES($1,$2) ON CONFLICT DO NOTHING")
-        .bind(&terms.quote.quote_id).bind(&digest).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO personal_text_reviews(quote_id,terms_digest,offer_id,friend_id,listing_id,policy_epoch,trial_epoch,offer_until)
+        VALUES($1,$2,$3,$4::text::uuid,$5::text::uuid,$6,$7,$8) ON CONFLICT(quote_id) DO NOTHING")
+        .bind(&terms.quote.quote_id).bind(&digest).bind(terms.selection.as_ref().map(|s| &s.offer_id))
+        .bind(grant).bind(listing).bind(selected.as_ref().map(|(_,p)|p.policy_epoch))
+        .bind(selected.as_ref().map(|(_,p)|p.source_revision)).bind(terms.selection.as_ref().map(|s|s.valid_until))
+        .execute(&mut *tx).await.map_err(|err| if err.as_database_error().and_then(|e|e.code()).as_deref()==Some("OP501"){ArtifactError::NotReady}else{err.into()})?;
     let prior: String =
         sqlx::query_scalar("SELECT terms_digest FROM personal_text_reviews WHERE quote_id=$1")
             .bind(&terms.quote.quote_id)

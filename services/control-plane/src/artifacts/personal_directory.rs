@@ -2,7 +2,9 @@
 //! The two branches below are independent; listing-derived trial records
 //! never establish friend access. A search result cannot authorize payment.
 use super::*;
-use orange_protocol::personal_sharing::{Candidate, Directory, Policy, Preference, Search, Source};
+use orange_protocol::personal_sharing::{
+    Candidate, Directory, Placement, Policy, Preference, Search, Selection, Source,
+};
 
 impl ArtifactStore {
     pub(crate) async fn personal_directory(
@@ -11,6 +13,32 @@ impl ArtifactStore {
         owner: &str,
         spec: &Search,
     ) -> Result<Directory, ArtifactError> {
+        Ok(self.directory_snapshot(actor, owner, spec, None).await?.0)
+    }
+
+    pub(crate) async fn resolve_selection(
+        &self,
+        actor: &ArtifactActor,
+        owner: &str,
+        spec: &Search,
+        selection: &Selection,
+    ) -> Result<Placement, ArtifactError> {
+        if !selection.valid() || !spec.scope.allows(selection.source) {
+            return Err(ArtifactError::Invalid);
+        }
+        self.directory_snapshot(actor, owner, spec, Some(selection))
+            .await?
+            .1
+            .ok_or(ArtifactError::NotReady)
+    }
+
+    async fn directory_snapshot(
+        &self,
+        actor: &ArtifactActor,
+        owner: &str,
+        spec: &Search,
+        chosen: Option<&Selection>,
+    ) -> Result<(Directory, Option<Placement>), ArtifactError> {
         if !spec.valid() {
             return Err(ArtifactError::Invalid);
         }
@@ -28,9 +56,11 @@ impl ArtifactStore {
             observed_unix: at,
             more: false,
         };
-        if !spec.scope.public && !spec.scope.friends {
+        if (!spec.scope.public && !spec.scope.friends)
+            || chosen.is_some_and(|s| s.valid_until <= at || s.valid_until > at + 30)
+        {
             authority::finish(tx, actor).await?;
-            return Ok(page);
+            return Ok((page, None));
         }
         let meter = self
             .inner
@@ -43,7 +73,7 @@ impl ArtifactStore {
             || spec.input_units + spec.output_limit > d.context_tokens
         {
             authority::finish(tx, actor).await?;
-            return Ok(page);
+            return Ok((page, None));
         }
         let rows=sqlx::query(concat!(
             "WITH eligible AS (",eligible_price_sql!(
@@ -58,6 +88,7 @@ impl ArtifactStore {
               AND s.last_seen_at BETWEEN clock_timestamp()-interval '45 seconds' AND clock_timestamp()
               AND EXISTS(SELECT 1 FROM reviewed_cpu_profiles cpu WHERE cpu.execution_profile_id=p.execution_profile_id
                          AND cpu.context_tokens>=$7+$8)
+              AND NOT EXISTS(SELECT FROM personal_selected_slots slot WHERE slot.node_id=n.node_id)
               AND NOT EXISTS(SELECT FROM worker_execution_attempts a WHERE a.node_id=n.node_id
                          AND a.state IN ('offered','started','unknown'))
               AND NOT EXISTS(SELECT FROM quote_execution_plans qp JOIN jobs j USING(quote_id) WHERE qp.target_node_id=n.node_id
@@ -81,6 +112,7 @@ impl ArtifactStore {
                      floor(extract(epoch FROM s.begins))::bigint AS begins,
                      floor(extract(epoch FROM s.ends))::bigint AS ends,
                      coalesce(policy.revision,0)+1 AS policy_epoch,
+                     (SELECT epoch FROM personal_trial) AS trial_epoch,
                      stats.ms
               FROM eligible e JOIN sources s USING(node_id,provider)
               LEFT JOIN personal_supply_policy policy ON policy.node_id=e.node_id AND policy.owner_id=e.provider
@@ -128,7 +160,7 @@ impl ArtifactStore {
                 },
                 source_id: row.try_get("source_id")?,
                 // Trial grants/listings are immutable. Terms change by replacement.
-                source_revision: 1,
+                source_revision: row.try_get("trial_epoch")?,
                 subject: friend.then(|| owner.to_owned()),
                 start: row.try_get("begins")?,
                 end: row.try_get("ends")?,
@@ -148,9 +180,19 @@ impl ArtifactStore {
             let Ok((placement, cost)) = policy.eligible(owner, spec, at) else {
                 continue;
             };
-            let deadline = policy.end.min(at + 30);
+            let deadline = chosen.map_or(policy.end.min(at + 30), |s| s.valid_until);
+            if deadline > policy.end {
+                continue;
+            }
             let offer = request_digest("personal-directory-v1", &(&placement, spec, deadline))
                 .map_err(|_| ArtifactError::Integrity)?;
+            if let Some(selection) = chosen {
+                if selection.offer_id == offer && selection.source == placement.source {
+                    authority::finish(tx, actor).await?;
+                    return Ok((page, Some(placement)));
+                }
+                continue;
+            }
             let ms = row
                 .try_get::<Option<i64>, _>("ms")?
                 .and_then(|v| u32::try_from(v).ok());
@@ -162,6 +204,6 @@ impl ArtifactStore {
             page.candidates.push(item);
         }
         authority::finish(tx, actor).await?;
-        Ok(page)
+        Ok((page, None))
     }
 }

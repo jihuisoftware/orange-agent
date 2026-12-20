@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange Personal Compute Directory",
-    "version": "0.1.0",
-    "description": "Read-only pilot. No prompt, stable node identifiers, input grant, job reservation or settlement. One region per query. Empty scope never expands."
+    "version": "0.2.0",
+    "description": "Personal sandbox. Search is read-only and takes no input text. Review uploads a single consented message and binds exactly one current source. Only separate text-order approval may reserve funds."
   },
   "paths": {
     "/network/v1/offers/search": {
@@ -46,6 +46,64 @@
           },
           "default": {
             "description": "Unavailable or rejected"
+          }
+        },
+        "description": "One region per query. Empty scope never expands. Validity is limited to 30 seconds. A candidate holds neither capacity nor funds."
+      }
+    },
+    "/network/v1/offers/review": {
+      "post": {
+        "operationId": "reviewSelectedPersonalOffer",
+        "security": [
+          {
+            "personalOrder": []
+          }
+        ],
+        "description": "Resubmit the exact search and selected reference with single-message upload consent. Rechecks eligibility before storing input and again at review. A stale candidate requires explicit reselection. On success submit the separate approval via /api/v1/automation/text-order/submit. A lost submission is recovered by invocation_id.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "description": "Must equal the original invocation_id."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectedReview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Measured review with immutable selection, no funds reserved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./personal-text-order.v1.json#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "No dispatch. Authorization, source or quote not usable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./personal-text-order.v1.json#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -222,6 +280,61 @@
           "observed_unix",
           "more"
         ]
+      },
+      "SelectedReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "invocation_id",
+          "root_budget_id",
+          "prompt",
+          "consent",
+          "search",
+          "selection"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "Nonblank. Maximum 65536 UTF-8 bytes."
+          },
+          "consent": {
+            "const": "upload_single_message_for_quote_v1"
+          },
+          "search": {
+            "$ref": "#/components/schemas/Search"
+          },
+          "selection": {
+            "$ref": "./personal-text-order.v1.json#/components/schemas/Selection"
+          }
+        }
       }
     }
   }

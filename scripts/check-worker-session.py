@@ -114,7 +114,8 @@ with tempfile.TemporaryDirectory(prefix='orange-worker-mtls-') as directory:
     if environment.get("ORANGE_PERSONAL_ORDER_TEST"):
         if not environment.get("ORANGE_REAL_WORKER_PROFILE") or features!="real-worker-tests":
             raise ValueError("Personal orders require a pinned CPU meter")
-        selector={"directory":"personal_order::personal_directory_visibility",
+        selector={"selection":"personal_order::selected_order",
+                  "directory":"personal_order::personal_directory_visibility",
                   "trial":"personal_order::invited_only_reservations_and_recovery",
                   "1":"personal_order::review_requires_exact_funding_and_atomic_input",
                   "stream":"personal_stream::temporary_prefix_is_fenced_and_never_committed_by_the_preview",
