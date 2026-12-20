@@ -34,6 +34,11 @@ pub struct Envelope {
 #[serde(deny_unknown_fields)]
 pub enum Request {
     CompareHead,
+    FlutterSet {
+        test_keys: Vec<String>,
+        snapshot: String,
+        patch: Option<super::project_schema::scope::Patch>,
+    },
     // Only hashes of paths from the authorized index. No project paths,
     // executable names, source text or external Git arguments.
     IndexedHead,

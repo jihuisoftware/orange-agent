@@ -373,6 +373,9 @@ pub(crate) async fn manage(
                 .as_ref()
                 .filter(|r| r.phase == "checked")
                 .ok_or_else(changed)?;
+            if r.version == project_schema::scope::VERSION {
+                return Err(failure("DESK_SCOPE_GOAL"));
+            }
             if fingerprint(r)? != q.checked {
                 return Err(changed());
             }

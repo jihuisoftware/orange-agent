@@ -228,6 +228,84 @@ fn fingerprint(report: &Report) -> Result<String> {
         .map(digest)
         .map_err(|_| invalid())
 }
+fn scope_request(
+    rt: &tokio::runtime::Runtime,
+    read: &WorkspaceGrant,
+    q: &ProjectDeskRequest,
+    review: Option<&Report>,
+) -> Result<Request> {
+    use project_schema::scope;
+    if q.goal_revision.is_some() || q.editing_token.is_some() || q.creation_token.is_some() {
+        return Err(invalid());
+    }
+    let patching = q.operation == "patch_set";
+    let checked = if patching {
+        let verified = review
+            .filter(|r| {
+                r.version == scope::VERSION && matches!(r.phase.as_str(), "checked" | "unresolved")
+            })
+            .ok_or_else(invalid)?;
+        if !q.goal.is_empty()
+            || fingerprint(verified)? != q.reviewed
+            || verified.baseline.failed == 0
+            || q.declarations.len() > 16000
+        {
+            return Err(invalid());
+        }
+        Some(verified)
+    } else {
+        None
+    };
+    let tests = if let Some(r) = checked {
+        r.files
+            .keys()
+            .filter(|s| scope::test(s))
+            .cloned()
+            .collect::<Vec<_>>()
+    } else {
+        if !q.reviewed.is_empty() || !q.declarations.is_empty() || q.goal.len() > 2048 {
+            return Err(invalid());
+        }
+        q.goal.lines().map(str::to_string).collect::<Vec<_>>()
+    };
+    let inputs = project_report::selected_inputs(rt, read, &tests)?;
+    let hashes = inputs
+        .iter()
+        .map(|(path, text)| (path.clone(), digest(text)))
+        .collect();
+    let snapshot = scope::snapshot(&hashes);
+    let patch = if let Some(r) = checked {
+        if r.files != hashes {
+            return Err(failure("PROJECT_CHANGED"));
+        }
+        let mut edits: Vec<scope::Replacement> =
+            serde_json::from_str(&q.declarations).map_err(|_| invalid())?;
+        for edit in &mut edits {
+            if !scope::editable(&edit.key) || !inputs.contains_key(&edit.key) {
+                return Err(invalid());
+            }
+            edit.key = digest(&edit.key);
+        }
+        let patch = scope::Patch {
+            snapshot: snapshot.clone(),
+            edits,
+        };
+        scope::replace(&inputs, &patch).ok_or_else(invalid)?;
+        Some(patch)
+    } else {
+        None
+    };
+    let req = Request::FlutterSet {
+        test_keys: tests.iter().map(digest).collect(),
+        snapshot,
+        patch,
+    };
+    if serde_json::to_vec(&req).map_err(|_| invalid())?.len() > 20 * 1024 {
+        return Err(invalid());
+    }
+    Ok(req)
+}
+
 fn request(q: &ProjectDeskRequest, coder: bool) -> Result<Request> {
     let code = matches!(q.operation.as_str(), "code" | "create");
     let write = matches!(q.operation.as_str(), "apply" | "rollback");
@@ -309,6 +387,7 @@ fn exchange(w: &mut Wire, req: &Envelope, permit: &mut Access) -> Result<Complet
                     "BUDGET" => "PROJECT_GOAL_BUDGET",
                     "OTHER_GOAL" => "PROJECT_GOAL_CHANGED",
                     "GREEN" => "DESK_GREEN",
+                    "FLUTTER_SDK" => "DESK_FLUTTER_SDK",
                     "MODEL" => "DESK_MODEL",
                     "BUSY" => "DESK_BUSY",
                     "EMPTY" => "DESK_EMPTY",
@@ -359,8 +438,15 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
         if ticket.is_some() && !coder && matches!(q.operation.as_str(), "code" | "create") {
             return Err(failure("DESK_MODEL"));
         }
-        let req = request(&q, coder)?;
         let s = session(host, &q.session, &q.scope)?;
+        let req = if matches!(q.operation.as_str(), "check_set" | "patch_set") {
+            if ticket.is_some() {
+                return Err(invalid());
+            }
+            scope_request(rt, &read, &q, s.review.as_ref())?
+        } else {
+            request(&q, coder)?
+        };
         let mut flags = vec![];
         if matches!(&req, Request::Apply { .. } | Request::Rollback { .. }) {
             let phase = if matches!(&req, Request::Apply { .. }) {
@@ -395,9 +481,9 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
         ))
     })
     .await?;
-    let (wire, result, mut permit) = worker(move || {
+    let (wire, result, mut permit, req) = worker(move || {
         let result = exchange(&mut wire, &req, &mut permit);
-        (wire, result, permit)
+        (wire, result, permit, req)
     })
     .await?;
     crate::actor::call(handle.clone(), move |registry, rt| {
@@ -420,7 +506,31 @@ pub(crate) async fn run(handle: String, mut q: ProjectDeskRequest) -> Result<Pro
                 return Err(e);
             }
         };
-        if report.language != s.language || !report.valid() {
+        if let Request::FlutterSet {
+            snapshot, patch, ..
+        } = &req.request
+        {
+            if report.version != project_schema::scope::VERSION
+                || project_schema::scope::snapshot(&report.files) != *snapshot
+                || if patch.is_none() {
+                    report.phase != "checked"
+                } else {
+                    !matches!(report.phase.as_str(), "proposed" | "unresolved")
+                }
+            {
+                return Err(invalid());
+            }
+        } else if report.version == project_schema::scope::VERSION
+            && (!matches!(
+                req.request,
+                Request::Review | Request::Apply { .. } | Request::Rollback { .. }
+            ) || permit.ticket.is_some())
+        {
+            return Err(invalid());
+        }
+        if (report.version != project_schema::scope::VERSION && report.language != s.language)
+            || !report.valid()
+        {
             return Err(invalid());
         }
         rt.block_on(project_report::validate_tree(&access, &report))?;

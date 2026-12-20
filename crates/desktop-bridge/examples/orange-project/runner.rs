@@ -1,5 +1,6 @@
 pub(crate) mod compiler;
 mod dart;
+pub(super) mod flutter;
 mod registry;
 use super::*;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -51,6 +52,15 @@ struct Run {
     log: String,
 }
 fn run(work: &Path, tool: &Path, args: &[&str], rust: bool) -> Result<Run> {
+    run_scoped(work, tool, args, rust, None)
+}
+fn run_scoped(
+    work: &Path,
+    tool: &Path,
+    args: &[&str],
+    rust: bool,
+    flutter: Option<&[PathBuf]>,
+) -> Result<Run> {
     let tools = tool
         .parent()
         .and_then(Path::parent)
@@ -60,7 +70,30 @@ fn run(work: &Path, tool: &Path, args: &[&str], rust: bool) -> Result<Run> {
     }
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
     let log = tempfile::tempfile()?;
-    cmd.args(["-p", &profile(work, tools)?])
+    let mut policy = profile(work, tools)?;
+    if let Some(extra) = flutter {
+        for name in [
+            "lib",
+            "test",
+            "pubspec.yaml",
+            "pubspec.lock",
+            "packages.json",
+            "entry.dart",
+        ] {
+            policy.push_str(&format!(
+                "(deny file-write* (subpath {}))
+",
+                serde_json::to_string(&work.join(name))?
+            ));
+        }
+        for path in extra {
+            policy.push_str(&format!(
+                "(allow file-read* (subpath {}))\n",
+                serde_json::to_string(path)?
+            ));
+        }
+    }
+    cmd.args(["-p", &policy])
         .arg(tool)
         .args(args)
         .current_dir(work)
@@ -74,6 +107,9 @@ fn run(work: &Path, tool: &Path, args: &[&str], rust: bool) -> Result<Run> {
         .stdout(Stdio::from(log.try_clone()?))
         .stderr(Stdio::from(log.try_clone()?))
         .process_group(0);
+    if flutter.is_some() {
+        cmd.env("FLUTTER_TEST", "true");
+    }
     if rust {
         cmd.env("RUSTC", tools.join("bin/rustc"))
             .env("CARGO_HOME", work.join("cargo"))

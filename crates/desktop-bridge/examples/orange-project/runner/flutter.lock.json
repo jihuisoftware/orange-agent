@@ -1,0 +1,214 @@
+{
+  "packages": {
+    "args": [
+      "pub/hosted/pub.dev/args-2.7.0",
+      "3.3"
+    ],
+    "async": [
+      "pub/hosted/pub.dev/async-2.13.1",
+      "3.4"
+    ],
+    "boolean_selector": [
+      "pub/hosted/pub.dev/boolean_selector-2.1.2",
+      "3.1"
+    ],
+    "build_cli_annotations": [
+      "pub/hosted/pub.dev/build_cli_annotations-2.1.1",
+      "3.8"
+    ],
+    "characters": [
+      "pub/hosted/pub.dev/characters-1.4.1",
+      "3.4"
+    ],
+    "clock": [
+      "pub/hosted/pub.dev/clock-1.1.3",
+      "3.4"
+    ],
+    "code_assets": [
+      "pub/hosted/pub.dev/code_assets-1.2.1",
+      "3.10"
+    ],
+    "collection": [
+      "pub/hosted/pub.dev/collection-1.19.1",
+      "3.4"
+    ],
+    "crypto": [
+      "pub/hosted/pub.dev/crypto-3.0.8",
+      "3.4"
+    ],
+    "fake_async": [
+      "pub/hosted/pub.dev/fake_async-1.3.3",
+      "3.3"
+    ],
+    "file": [
+      "pub/hosted/pub.dev/file-7.0.1",
+      "3.0"
+    ],
+    "flutter": [
+      "sdk/packages/flutter",
+      "3.11"
+    ],
+    "flutter_driver": [
+      "sdk/packages/flutter_driver",
+      "3.11"
+    ],
+    "flutter_lints": [
+      "pub/hosted/pub.dev/flutter_lints-6.0.0",
+      "3.8"
+    ],
+    "flutter_rust_bridge": [
+      "pub/hosted/pub.dev/flutter_rust_bridge-2.13.0",
+      "3.9"
+    ],
+    "flutter_rust_bridge_hooks": [
+      "pub/hosted/pub.dev/flutter_rust_bridge_hooks-2.13.0",
+      "3.9"
+    ],
+    "flutter_test": [
+      "sdk/packages/flutter_test",
+      "3.11"
+    ],
+    "fuchsia_remote_debug_protocol": [
+      "sdk/packages/fuchsia_remote_debug_protocol",
+      "3.11"
+    ],
+    "hooks": [
+      "pub/hosted/pub.dev/hooks-2.0.2",
+      "3.10"
+    ],
+    "integration_test": [
+      "sdk/packages/integration_test",
+      "3.11"
+    ],
+    "leak_tracker": [
+      "pub/hosted/pub.dev/leak_tracker-11.0.2",
+      "3.2"
+    ],
+    "leak_tracker_flutter_testing": [
+      "pub/hosted/pub.dev/leak_tracker_flutter_testing-3.0.10",
+      "3.2"
+    ],
+    "leak_tracker_testing": [
+      "pub/hosted/pub.dev/leak_tracker_testing-3.0.2",
+      "3.2"
+    ],
+    "lints": [
+      "pub/hosted/pub.dev/lints-6.1.0",
+      "3.8"
+    ],
+    "logging": [
+      "pub/hosted/pub.dev/logging-1.3.0",
+      "3.4"
+    ],
+    "markdown": [
+      "pub/hosted/pub.dev/markdown-7.3.0",
+      "3.2"
+    ],
+    "matcher": [
+      "pub/hosted/pub.dev/matcher-0.12.20",
+      "3.10"
+    ],
+    "material_color_utilities": [
+      "pub/hosted/pub.dev/material_color_utilities-0.13.0",
+      "3.5"
+    ],
+    "meta": [
+      "pub/hosted/pub.dev/meta-1.18.3",
+      "3.5"
+    ],
+    "native_toolchain_rust": [
+      "pub/hosted/pub.dev/native_toolchain_rust-1.0.4+0",
+      "3.9"
+    ],
+    "path": [
+      "pub/hosted/pub.dev/path-1.9.1",
+      "3.4"
+    ],
+    "petitparser": [
+      "pub/hosted/pub.dev/petitparser-7.0.2",
+      "3.8"
+    ],
+    "platform": [
+      "pub/hosted/pub.dev/platform-3.2.0",
+      "3.10"
+    ],
+    "process": [
+      "pub/hosted/pub.dev/process-5.0.6",
+      "3.5"
+    ],
+    "pub_semver": [
+      "pub/hosted/pub.dev/pub_semver-2.2.1",
+      "3.4"
+    ],
+    "record_use": [
+      "pub/hosted/pub.dev/record_use-0.6.0",
+      "3.10"
+    ],
+    "sky_engine": [
+      "sdk/bin/cache/pkg/sky_engine",
+      "3.11"
+    ],
+    "source_span": [
+      "pub/hosted/pub.dev/source_span-1.10.2",
+      "3.1"
+    ],
+    "stack_trace": [
+      "pub/hosted/pub.dev/stack_trace-1.12.2",
+      "3.4"
+    ],
+    "stream_channel": [
+      "pub/hosted/pub.dev/stream_channel-2.1.4",
+      "3.3"
+    ],
+    "string_scanner": [
+      "pub/hosted/pub.dev/string_scanner-1.4.1",
+      "3.1"
+    ],
+    "sync_http": [
+      "pub/hosted/pub.dev/sync_http-0.3.1",
+      "2.12"
+    ],
+    "term_glyph": [
+      "pub/hosted/pub.dev/term_glyph-1.2.2",
+      "3.1"
+    ],
+    "test_api": [
+      "pub/hosted/pub.dev/test_api-0.7.12",
+      "3.10"
+    ],
+    "toml": [
+      "pub/hosted/pub.dev/toml-0.18.0",
+      "3.8"
+    ],
+    "vector_math": [
+      "pub/hosted/pub.dev/vector_math-2.4.0",
+      "3.10"
+    ],
+    "vm_service": [
+      "pub/hosted/pub.dev/vm_service-15.4.0",
+      "3.5"
+    ],
+    "web": [
+      "pub/hosted/pub.dev/web-1.1.2",
+      "3.13"
+    ],
+    "webdriver": [
+      "pub/hosted/pub.dev/webdriver-3.2.0",
+      "3.4"
+    ],
+    "yaml": [
+      "pub/hosted/pub.dev/yaml-3.1.4",
+      "3.4"
+    ]
+  },
+  "tools": {
+    "bin/cache/dart-sdk/bin/dartaotruntime": "366688cab698214c2e7f749b38ad041f520528cad8199c9cd5e532905c2b58f8",
+    "bin/cache/artifacts/engine/darwin-x64/frontend_server_aot.dart.snapshot": "fe698062e1a08e61d566d76955bd58d2985b2b28f534b752f707f3fd8f6a049f",
+    "bin/cache/artifacts/engine/darwin-x64/flutter_tester": "6eb2c279fee78179d2ec65eccba0c4189c38768bf25e638016b6bd75fb97ce5d",
+    "bin/cache/artifacts/engine/common/flutter_patched_sdk/platform_strong.dill": "abaace6dc36fd8def1cf65de612efd0b09d4855636b52ffc3dc51168bbb1cede",
+    "bin/cache/artifacts/engine/darwin-x64/impellerc": "87ba94547f2bd1ae172b812c3053cd13b2aab4a18ba02affb23800ed680af4d6",
+    "packages/flutter/lib/src/material/shaders/ink_sparkle.frag": "4dd56d9448e5a3589847a32117cb376849b42efb89d3025f3459be4e41467823",
+    "packages/flutter/lib/src/material/shaders/stretch_effect.frag": "646ff3d088ca7547bdb09986fc399f0d11783109e234d394f69a0180173b6f08"
+  },
+  "lock": "dfa8786b2ef8b0eba9a75401ca36a5455a5cd3086237c54ae5854d6150e4d57c"
+}

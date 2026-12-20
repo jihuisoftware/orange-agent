@@ -1,6 +1,8 @@
 //! Data only, shared with the offline project runner. Reports carry no authority.
 #[path = "cargo_layout.rs"]
 pub mod cargo_layout;
+#[path = "project_scope.rs"]
+pub mod scope;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -55,6 +57,9 @@ impl Outcome {
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Report {
+    /// A scoped verification pins test identities separately from the source manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoped_suite: Option<String>,
     pub version: u8,
     pub language: String,
     pub phase: String,
@@ -126,6 +131,21 @@ pub fn module_path<'a>(path: &'a str, lang: &str) -> Option<(&'a str, &'a str)> 
 }
 
 impl Report {
+    pub fn max_files(&self) -> usize {
+        if self.version == scope::VERSION {
+            scope::INPUT_COUNT
+        } else {
+            MAX_FILES
+        }
+    }
+    pub fn max_bytes(&self) -> usize {
+        if self.version == scope::VERSION {
+            scope::INPUT_BYTES
+        } else {
+            TOTAL_LIMIT
+        }
+    }
+
     pub fn compilation_blocked(&self) -> bool {
         self.version == 3
             || (matches!(self.version, 4 | 5)
@@ -341,7 +361,28 @@ impl Report {
                 && o.cases.is_empty()
                 && o.diagnostics.len() <= 6000
         };
+        if (self.version == scope::VERSION) != self.scoped_suite.is_some() {
+            return false;
+        }
         let schema = match (self.version, &self.coding) {
+            (scope::VERSION, None) => {
+                self.language == "dart"
+                    && self.scoped_suite.as_deref().is_some_and(hash)
+                    && scope::prefix(self.files.keys()).is_some()
+                    && match self.phase.as_str() {
+                        "checked" => self.attempts == 0,
+                        "unresolved" => self.attempts > 0,
+                        "proposed" | "applied" | "reverted" => {
+                            self.attempts > 0
+                                && self.baseline.failed > 0
+                                && self
+                                    .verified
+                                    .as_ref()
+                                    .is_some_and(|v| v.passed + v.failed == self.required_passes())
+                        }
+                        _ => false,
+                    }
+            }
             (1, None) => true,
             (5, None) if old_dart_rollback => true,
             (3 | 5, None) => self.phase == "checked" && self.attempts == 0,
@@ -429,12 +470,16 @@ impl Report {
             _ => false,
         };
         schema
-            && self.files.len() <= MAX_FILES
+            && self.files.len() <= self.max_files()
             && !self.files.is_empty()
-            && self
-                .files
-                .iter()
-                .all(|(name, h)| supported(name, &self.language) && hash(h))
+            && self.files.iter().all(|(name, h)| {
+                hash(h)
+                    && if self.version == scope::VERSION {
+                        scope::supported(name)
+                    } else {
+                        supported(name, &self.language)
+                    }
+            })
             && self.attempts <= 24
             && self.diff.len() <= 32768
             && if self.compilation_blocked() {

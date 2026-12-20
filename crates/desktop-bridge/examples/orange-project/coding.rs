@@ -20,6 +20,14 @@ const BACKEND: &str = "d65c8c8f6ceafff9ba11130ba53e6572e1e0f8f2cc03b3aac6851776f
 const ALIAS: &str = "orange-project-coder-v1";
 
 pub fn allows(report: &Report, path: &str, old: &str, new: &str) -> bool {
+    if report.version == scope::VERSION {
+        return old.len() <= FILE_LIMIT
+            && scope::editable(path)
+            && old != new
+            && new.len() <= FILE_LIMIT
+            && !new.contains('\0')
+            && scope::directives(old) == scope::directives(new);
+    }
     let Some(c) = &report.coding else {
         return is_editable(path, old);
     };
@@ -90,6 +98,11 @@ pub(crate) fn suite(out: &Outcome) -> Result<String> {
     Ok(digest(serde_json::to_vec(&names)?))
 }
 pub fn verify_suite(report: &Report, out: &Outcome) -> Result<()> {
+    if let Some(expected) = &report.scoped_suite
+        && &suite(out)? != expected
+    {
+        return Err("test inventory changed".into());
+    }
     if let Some(c) = &report.coding
         && suite(out)? != c.suite_sha256
     {

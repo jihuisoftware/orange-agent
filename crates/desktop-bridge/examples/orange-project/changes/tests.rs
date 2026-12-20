@@ -29,6 +29,7 @@ fn setup() -> Result<(tempfile::TempDir, String, Files)> {
     assert_eq!(baseline.failed, 2);
     assert!(verified.success());
     let mut r = Report {
+        scoped_suite: None,
         version: 1,
         language: "rust".into(),
         phase: "checked".into(),
@@ -202,6 +203,7 @@ fn workspace_interruption_binds_the_other_package_and_lock() -> Result<()> {
     assert_eq!(verified.passed, 2);
     assert_eq!(coding::suite(&baseline)?, coding::suite(&verified)?);
     let mut proposal = Report {
+        scoped_suite: None,
         version: 1,
         language: "rust".into(),
         phase: "checked".into(),
@@ -304,6 +306,7 @@ fn prepared_creation() -> Result<(tempfile::TempDir, String, Files)> {
         created,
     };
     let mut report = Report {
+        scoped_suite: None,
         version: 4,
         language: "rust".into(),
         phase: "checked".into(),

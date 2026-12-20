@@ -151,7 +151,85 @@ pub(super) async fn cargo_inputs(
     }
     Ok(contents)
 }
+async fn scoped_file(g: &WorkspaceGrant, path: &str, expected: Option<&str>) -> Result<String> {
+    let mut content = String::new();
+    let mut hash = expected.map(str::to_owned);
+    loop {
+        let req = WorkspaceRequest::ReadFile(ReadFileArgs {
+            path: path.into(),
+            start_byte: Some(content.len() as u64),
+            max_bytes: Some(1024 * 1024),
+            start_line: None,
+            end_line: None,
+            expected_sha256: hash.clone(),
+        });
+        let WorkspaceResult::ReadFile(page) = execute(g, req).await? else {
+            return Err(changed());
+        };
+        let size = page.total_bytes.parse::<usize>().map_err(|_| changed())?;
+        if page.path != path
+            || page.start_byte != content.len().to_string()
+            || size > scope::INPUT_FILE
+            || content.len() + page.content.len() > size
+            || hash.as_ref().is_some_and(|v| v != &page.sha256)
+        {
+            return Err(changed());
+        }
+        content.push_str(&page.content);
+        if !page.truncated {
+            if content.len() != size || page.sha256 != digest(&content) {
+                return Err(changed());
+            }
+            return Ok(content);
+        }
+        if page.content.is_empty() || content.len() >= size {
+            return Err(changed());
+        }
+        hash = Some(page.sha256);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn selected_inputs(
+    rt: &tokio::runtime::Runtime,
+    g: &WorkspaceGrant,
+    tests: &[String],
+) -> Result<std::collections::BTreeMap<String, String>> {
+    scope::collect(
+        tests,
+        |name| rt.block_on(scoped_file(g, name, None)),
+        changed,
+    )
+}
+
 pub(super) async fn validate_tree(g: &WorkspaceGrant, r: &Report) -> Result<()> {
+    if r.version == scope::VERSION {
+        if !r.valid() {
+            return Err(changed());
+        }
+        let tests = r
+            .files
+            .keys()
+            .filter(|s| scope::test(s))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut left = r.max_bytes();
+        let mut contents = std::collections::BTreeMap::new();
+        for (path, hash) in &r.files {
+            let text = scoped_file(g, path, Some(hash)).await?;
+            left = left.checked_sub(text.len()).ok_or_else(changed)?;
+            contents.insert(path.clone(), text);
+        }
+        let reached = scope::collect(
+            &tests,
+            |name| contents.remove(name).ok_or_else(changed),
+            changed,
+        )?;
+        if !contents.is_empty() || reached.len() != r.files.len() || g.is_revoked() {
+            return Err(changed());
+        }
+        return Ok(());
+    }
     validate_files(g, &r.language, &r.files).await?;
     if let Some(c) = &r.coding
         && r.phase != "applied"

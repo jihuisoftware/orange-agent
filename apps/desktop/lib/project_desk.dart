@@ -28,6 +28,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   final nextReview = GlobalKey();
   final reviewButton = GlobalKey();
   ProjectDeskView? session;
+  final scopeTests = TextEditingController();
   ProjectDraft? staged;
   ProjectDraft? opening;
   String? linkedProject;
@@ -130,7 +131,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     release(widget.handle);
-    for (final c in [code, goal, declarations]) {
+    for (final c in [code, goal, declarations, scopeTests]) {
       c.dispose();
     }
     super.dispose();
@@ -167,7 +168,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     note = null;
     confirming = false;
     reviewed.clear();
-    for (final c in [code, goal, declarations]) {
+    for (final c in [code, goal, declarations, scopeTests]) {
       c.clear();
     }
     if (prev != null) unawaited(close(handle, prev.id));
@@ -743,7 +744,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     }
   }
 
-  Future<ProjectReportView> issue(String op, {String hash = ''}) {
+  Future<ProjectReportView> issue(
+    String op, {
+    String hash = '',
+    String? patch,
+  }) {
     final coding = op == 'code' || op == 'create',
         write = op == 'apply' || op == 'rollback';
     return runProjectDesk(
@@ -754,8 +759,16 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         session: session!.id,
         operation: op,
         reviewed: hash,
-        goal: coding ? goal.text.trim() : '',
-        declarations: op == 'create' ? declarations.text.trim() : '',
+        goal: op == 'check_set'
+            ? scopeTests.text.trim()
+            : coding
+            ? goal.text.trim()
+            : '',
+        declarations: op == 'patch_set'
+            ? patch!
+            : op == 'create'
+            ? declarations.text.trim()
+            : '',
         editingToken: write ? edit : null,
         creationToken: write ? create : null,
       ),
@@ -794,11 +807,28 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> run(String op) async {
+  Future<void> run(String op, {String? patch}) async {
     if (session == null || busy != null) return;
     final write = op == 'apply' || op == 'rollback';
     final scheduled = op == 'scheduled' ? plan?.schedule : null;
     final r = result;
+    if (op == 'patch_set' && (!_scoped(r) || patch == null || r!.failed == 0)) {
+      return;
+    }
+    if (op == 'check_set') {
+      final names = const LineSplitter().convert(scopeTests.text.trim());
+      if (names.isEmpty ||
+          names.length > 8 ||
+          names.toSet().length != names.length ||
+          names.any(
+            (p) =>
+                !p.endsWith('_test.dart') ||
+                p.split('/').any((s) => s.isEmpty || s.startsWith('.')),
+          )) {
+        setState(() => note = '请逐行填写 1–8 个项目内的 Flutter 测试路径。');
+        return;
+      }
+    }
     if (write && (!confirming || r == null || !ready(r))) return;
     if ((op == 'code' || op == 'create') &&
         (goal.text.trim().isEmpty ||
@@ -811,7 +841,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     expiry?.cancel();
     setState(() {
       busy = switch (scheduled?.next ?? op) {
-        'check' => '正在隔离副本中编译和测试',
+        'check' || 'check_set' => '正在隔离副本中编译和测试',
+        'patch_set' => '正在核对原失败并复测局部补丁',
         'verify' => '正在独立复测并对照原测试清单',
         'review' => '正在核对本机记录与项目文件',
         'apply' => '正在复测候选、逐文件写入并复核',
@@ -826,7 +857,10 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     try {
       final next = await issue(
         op,
-        hash: write ? r!.fingerprint : scheduled?.confirmation ?? '',
+        hash: write || op == 'patch_set'
+            ? r!.fingerprint
+            : scheduled?.confirmation ?? '',
+        patch: patch,
       );
       if (!live(ticket)) return;
       final saved = plan == null ? null : await command('load');
@@ -874,6 +908,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 'DESK_NEED_EDIT' || 'DESK_NEED_CREATE' => '请在工作区重新授权对应的文件操作。',
                 'DESK_BUSY' => '此项目有任务运行中，请稍后核对记录。',
                 'DESK_INVALID' => '输入或审批已失效，请核对需求和最新提案。',
+                'DESK_FLUTTER_SDK' => '本机 Flutter 工具链或离线依赖与锁文件不匹配。',
+                'DESK_SCOPE_GOAL' => '局部补丁请先使用独立复测与逐文件审批。',
+                'DESK_TASK_FAILED'
+                    when op == 'check_set' || op == 'patch_set' =>
+                  '局部测试未完成。请检查测试入口、依赖和编译结果，未写入源码。',
                 'DESK_RECOVERY' => '请先在项目工具中选择操作 3，处理上次写入记录。',
                 'PROJECT_CHANGED' => '项目或记录已变化，已停止。请重新核对。',
                 _ =>
@@ -1634,7 +1673,43 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 ),
               ],
             ),
-            if (link.coder && result?.phase != 'applied') ...[
+            if (result?.phase != 'applied' && result?.phase != 'proposed')
+              ExpansionTile(
+                key: const ValueKey('scope-tests'),
+                title: const Text('大型仓库 · 限定 Flutter 测试'),
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    '从仓库根目录填写测试入口，每行一个。仅加载本包相关导入、清单与测试，在禁网副本运行。需要匹配的本机 Flutter SDK 和离线依赖。',
+                  ),
+                  TextField(
+                    key: const ValueKey('scope-paths'),
+                    controller: scopeTests,
+                    minLines: 1,
+                    maxLines: 8,
+                    decoration: const InputDecoration(
+                      labelText: '测试路径',
+                      hintText: 'apps/desktop/test/project_location_test.dart',
+                    ),
+                  ),
+                  OutlinedButton(
+                    key: const ValueKey('scope-check'),
+                    onPressed: () => run('check_set'),
+                    child: const Text('运行选定测试'),
+                  ),
+                ],
+              ),
+            if (_scoped(result) &&
+                result!.failed > 0 &&
+                const {'checked', 'unresolved'}.contains(result!.phase))
+              _ScopeEditor(
+                key: ValueKey(result!.fingerprint),
+                report: result!,
+                onPreview: (payload) => run('patch_set', patch: payload),
+              ),
+            if (link.coder &&
+                result?.phase != 'applied' &&
+                !_scoped(result)) ...[
               const SizedBox(height: 14),
               TextField(
                 key: const ValueKey('desk-goal'),
@@ -1697,7 +1772,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
                 icon: const Icon(Icons.auto_fix_high_outlined),
                 label: const Text('用本机 0.5B 生成并复测'),
               ),
-            ] else if (!link.coder)
+            ] else if (!link.coder && !_scoped(result))
               const Text('未选择编程模型。可运行测试或核对已有修改。'),
           ],
           if (!deleting && result != null) review(result!),

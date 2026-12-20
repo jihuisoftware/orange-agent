@@ -26,6 +26,23 @@ struct Record {
 impl Record {
     fn id(&self, root: &Path, undo: bool) -> Result<String> {
         let meta = root.metadata()?;
+        if self.report.version == scope::VERSION {
+            return Ok(digest(serde_json::to_vec(&(
+                "orange-project-v6",
+                meta.dev(),
+                meta.ino(),
+                undo,
+                &self.nonce,
+                &self.goal,
+                &self.report.files,
+                &self.report.scoped_suite,
+                &self.report.diff,
+                &self.before,
+                &self.after,
+                &self.report.baseline,
+                &self.report.verified,
+            ))?));
+        }
         if matches!(self.report.version, 4 | 5) {
             let parents = self
                 .created
@@ -206,6 +223,8 @@ impl State {
     fn load(&self) -> Result<Record> {
         let r: Record = serde_json::from_str(&read(&self.path, 4 * 1024 * 1024)?)?;
         if !r.report.valid()
+            || (r.report.version == scope::VERSION
+                && (!r.created.is_empty() || r.after.len() > scope::MAX_EDITS))
             || r.after.is_empty()
             || r.before.len() + r.created.len() != r.after.len()
             || r.before
@@ -217,8 +236,11 @@ impl State {
                 .keys()
                 .all(|k| r.after.get(k).is_some_and(|v| addition(&r.report, k, v)))
             || !r.before.iter().all(|(k, b)| {
-                supported(k, &r.report.language)
-                    && coding::allows(&r.report, k, b, &r.after[k])
+                (if r.report.version == scope::VERSION {
+                    scope::editable(k)
+                } else {
+                    supported(k, &r.report.language)
+                }) && coding::allows(&r.report, k, b, &r.after[k])
                     && r.report.files.get(k) == Some(&digest(b))
             })
         {
@@ -252,7 +274,7 @@ impl State {
         if (!undo && r.stage != "proposed") || r.flight.is_some() {
             return Err("incomplete operation".into());
         }
-        let current = read_tree(root, &r.report.language)?;
+        let current = workset::current(root, &r.report)?;
         let (before, after) = Self::versions(&r, &current)?;
         r.check_created(root)?;
         if current != if undo { after } else { before }
@@ -276,7 +298,7 @@ impl State {
         let r = self.load()?;
         coding::describe(&r.report);
         println!("{}\n{}", r.stage, r.report.diff);
-        let current = read_tree(root, &r.report.language)?;
+        let current = workset::current(root, &r.report)?;
         let (original, candidate) = Self::versions(&r, &current)?;
         let undo = r.stage != "proposed";
         let token = r.id(root, undo)?;
@@ -317,8 +339,8 @@ impl State {
         candidate.extend(r.after.clone());
         if hashes(&original) != r.report.files
             || original.keys().any(|k| !current.contains_key(k))
-            || candidate.len() > MAX_FILES
-            || candidate.values().map(String::len).sum::<usize>() > TOTAL_LIMIT
+            || candidate.len() > r.report.max_files()
+            || candidate.values().map(String::len).sum::<usize>() > r.report.max_bytes()
             || current
                 .iter()
                 .any(|(k, v)| original.get(k) != Some(v) && candidate.get(k) != Some(v))
@@ -338,7 +360,7 @@ impl State {
         if self.path.try_exists()? && self.load()?.stage != "proposed" {
             return Err("retain pending rollback; inspect status first".into());
         }
-        if read_tree(root, &report.language)? != *before {
+        if workset::current(root, report)? != *before {
             return Err("project changed during plan".into());
         }
         let mut prev = Files::new();
@@ -362,10 +384,15 @@ impl State {
             next.insert(k.clone(), text.clone());
         }
         if created.len() != report.coding.as_ref().map_or(0, |c| c.created.len())
-            || after.len() > MAX_FILES
-            || after.values().map(String::len).sum::<usize>() > TOTAL_LIMIT
+            || after.len() > report.max_files()
+            || after.values().map(String::len).sum::<usize>() > report.max_bytes()
         {
             return Err("unbound creation or source budget".into());
+        }
+        if report.version == scope::VERSION
+            && (!created.is_empty() || next.len() > scope::MAX_EDITS)
+        {
+            return Err("scope change limit".into());
         }
         report.diff = git_diff(&prev, &next)?;
         report.phase = "proposed".into();
@@ -391,9 +418,9 @@ impl State {
         let mut r = self.load()?;
         let undo = matches!(action, Action::Rollback);
         let resume = matches!(action, Action::Resume);
-        let current = read_tree(root, lang)?;
+        let current = workset::current(root, &r.report)?;
         let approved = r.id(root, undo || resume)?;
-        if lang != r.report.language
+        if (lang != r.report.language && r.report.version != scope::VERSION)
             || r.report.receipt.as_ref() != Some(&approved)
             || (resume && (r.stage != "applying" || r.resume_id(root, &current)? != id))
             || (!resume
@@ -414,13 +441,13 @@ impl State {
             f.check(root, &r)?;
         }
         if !undo {
-            let test = runner::verify(&candidate, lang)?;
+            let test = workset::verify(&r.report, &candidate)?;
             coding::verify_suite(&r.report, &test)?;
             if !test.success() || test.passed != r.report.required_passes() {
                 return Err("candidate no longer passes; refused".into());
             }
         }
-        if read_tree(root, lang)? != current {
+        if workset::current(root, &r.report)? != current {
             return Err("project changed after review".into());
         }
         desk::guard()?;
@@ -443,7 +470,7 @@ impl State {
         }
         for path in order {
             if current.get(&path) != target.get(&path) {
-                if read_tree(root, lang)? != expected {
+                if workset::current(root, &r.report)? != expected {
                     return Err("project changed during publication".into());
                 }
                 r.check_created(root)?;
@@ -461,7 +488,7 @@ impl State {
             }
         }
         r.check_created(root)?;
-        if read_tree(root, lang)? != *target {
+        if workset::current(root, &r.report)? != *target {
             return Err("post-write version changed; inspect status".into());
         }
         let mut legacy_blocked = false;
@@ -482,11 +509,11 @@ impl State {
             }
             out
         } else {
-            let out = runner::verify(target, lang)?;
+            let out = workset::verify(&r.report, target)?;
             coding::verify_suite(&r.report, &out)?;
             out
         };
-        if read_tree(root, lang)? != *target {
+        if workset::current(root, &r.report)? != *target {
             return Err("post-test version changed; inspect status".into());
         }
         r.check_created(root)?;

@@ -96,6 +96,22 @@ fn operate(
         Request::CompareHead | Request::IndexedHead | Request::Assess { .. } => {
             return Err("review must be read-only".into());
         }
+        Request::FlutterSet {
+            test_keys,
+            snapshot,
+            patch,
+        } => {
+            let tests = workset::test_paths(root, &test_keys)?;
+            let before = workset::read_inputs(root, &tests)?;
+            if scope::snapshot(&hashes(&before)) != snapshot {
+                return Err("stale change".into());
+            }
+            match patch {
+                Some(p) if p.snapshot == snapshot => workset::propose(root, &state, &tests, p)?,
+                Some(_) => return Err("stale change".into()),
+                None => workset::check_pinned(root, &before)?,
+            }
+        }
         Request::Review => state.review(root)?,
         Request::Check => preview(root, lang, &state, "check", None, Default::default())?,
         Request::Code { input } if coder => preview(
@@ -134,7 +150,9 @@ fn operate(
         }
     };
     guard()?;
-    if !report.valid() || report.language != lang || hashes(&read_tree(root, lang)?) != report.files
+    if !report.valid()
+        || (report.language != lang && report.version != scope::VERSION)
+        || hashes(&workset::current(root, &report)?) != report.files
     {
         return Err("stale change".into());
     }
@@ -163,7 +181,10 @@ fn reason(error: &str) -> String {
         "model budget exhausted" => "BUDGET",
         "different goal" => "OTHER_GOAL",
         "incomplete operation" | "retain pending rollback; inspect status first" => "RECOVERY",
-        "stale change" | "project changed during plan" => "CHANGED",
+        "stale change" | "test selection changed" | "project changed during plan" => "CHANGED",
+        "unsupported Flutter lock; no packages installed"
+        | "Flutter engine pin mismatch"
+        | "missing trusted PUB_CACHE" => "FLUTTER_SDK",
         "provide failing acceptance tests for the requested change first" => "GREEN",
         "another project operation is running" => "BUSY",
         _ => "FAILED",

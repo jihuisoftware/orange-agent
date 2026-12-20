@@ -1,4 +1,4 @@
-//! Explicit, offline developer companion for small trusted projects.
+//! Offline companion for trusted projects, including selected Flutter suites.
 //! No listener, shell command input, repository hooks or implicit write approval.
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,6 +12,7 @@ use std::{
 };
 #[path = "../../src/host/project_schema.rs"]
 mod schema;
+use schema as project_schema;
 use schema::*;
 mod changes;
 mod coding;
@@ -20,6 +21,7 @@ mod git;
 mod runner;
 #[path = "../../src/host/project_wire.rs"]
 mod wire;
+mod workset;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Files = BTreeMap<String, String>;
@@ -277,7 +279,7 @@ fn execute() -> Result<bool> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [action, dir, rest @ ..] = args.as_slice() else {
         return Err(
-            "usage: orange-project desk|check|plan|code|create|apply|resume|rollback|status|retire PROJECT [DIGEST]"
+            "usage: orange-project desk|check|check-set|patch-set|plan|code|create|apply|resume|rollback|status|retire PROJECT [DIGEST]"
                 .into(),
         );
     };
@@ -292,6 +294,17 @@ fn execute() -> Result<bool> {
     }
     let state = changes::State::open(&root)?;
     let report = match (action.as_str(), rest) {
+        ("check-set", tests) => workset::check(&root, tests)?,
+        ("patch-set", tests) => {
+            let mut data = Vec::new();
+            std::io::stdin()
+                .take(24 * 1024 + 1)
+                .read_to_end(&mut data)?;
+            if data.len() > 24 * 1024 {
+                return Err("patch input limit".into());
+            }
+            workset::propose(&root, &state, tests, serde_json::from_slice(&data)?)?
+        }
         ("status", []) => {
             state.status(&root)?;
             return Ok(true);
@@ -322,7 +335,7 @@ fn execute() -> Result<bool> {
     if !report.valid() {
         return Err("inconsistent report; no export".into());
     }
-    if hashes(&read_tree(&root, lang)?) != report.files {
+    if hashes(&workset::current(&root, &report)?) != report.files {
         return Err("project changed during verification; discard report".into());
     }
     println!(
@@ -335,6 +348,12 @@ fn execute() -> Result<bool> {
     );
     if report.compilation_blocked() {
         println!("baseline compilation blocked; no tests ran");
+    }
+    if report.version == scope::VERSION {
+        println!("scope digest: {}", scope::snapshot(&report.files));
+        for path in report.files.keys().filter(|p| scope::editable(p)) {
+            println!("{}  {path}", digest(path));
+        }
     }
     coding::describe(&report);
     println!("{}", report.baseline.diagnostics);
@@ -390,6 +409,7 @@ fn preview(
     let blocked = !issues.is_empty();
     let blocked_version = if lang == "dart" { 5 } else { 3 };
     let mut report = Report {
+        scoped_suite: None,
         version: if blocked { blocked_version } else { 1 },
         coding: None,
         phase: "checked".into(),

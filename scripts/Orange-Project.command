@@ -34,6 +34,15 @@ if [[ -z "${ORANGE_DART:-}" ]]; then
     export ORANGE_DART="$(command -v dart)"
   fi
 fi
+# Flutter worksets use a pinned local engine and cache, including inside a
+# Cargo-root monorepo. Never obtain a compiler or a package path from a project.
+if [[ -n "${FLUTTER_ROOT:-}" && -x "$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" && -z "${ORANGE_DART:-}" ]]; then
+  export ORANGE_DART="$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart"
+fi
+if [[ -n "${ORANGE_DART:-}" && -x "${ORANGE_DART%/*}/cache/dart-sdk/bin/dart" ]]; then
+  export ORANGE_DART="${ORANGE_DART%/*}/cache/dart-sdk/bin/dart"
+fi
+export PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}"
 if [[ "$#" -gt 0 ]]; then
   if [[ -z "${ORANGE_CRATE_DIR:-}" && -f "$here/archives/approved.json" ]]; then
     export ORANGE_CRATE_DIR="$here/archives"

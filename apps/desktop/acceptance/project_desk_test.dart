@@ -483,6 +483,98 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 4)));
   }
 
+  if (env['OA_SCOPE_CASE'] == '1') {
+    testWidgets('bounded Flutter scope from linked project to rollback', (
+      t,
+    ) async {
+      root = '$base/repo';
+      w = (await t.runAsync(() => grant(root, 'scope-root')))!;
+      await t.runAsync(() => edit('scope-write'));
+      const title = '完整仓库';
+      await t.runAsync(
+        () => createStudioProject(
+          handle: handle,
+          title: title,
+          workspace: scope(w),
+        ),
+      );
+      final (tap, wait) = await openLinkedProject(t, title);
+      await tap(by('studio-activity'));
+      await tap(by('activity-project-open'));
+      await wait(by('desk-key'));
+      final secret = (await t.runAsync(() => start(0, model: false)))!;
+      await t.enterText(by('desk-key'), secret);
+      await tap(by('desk-pair'));
+      await tap(by('scope-tests'));
+      const suite = 'apps/desktop/test/personal_labels_test.dart';
+      await t.enterText(by('scope-paths'), suite);
+      const paths = [
+        'apps/desktop/lib/owned_task_status.dart',
+        'apps/desktop/lib/run_phase.dart',
+      ];
+      const correct = ['尚未收到回执', '需要核对未确认的执行'];
+      Map<String, String> read() => {
+        for (final p in [...paths, suite])
+          p: File('$root/$p').readAsStringSync(),
+      };
+      final before = read();
+      Future<void> done(String label) async {
+        final end = DateTime.now().add(const Duration(seconds: 150));
+        while (find.text(label).evaluate().isEmpty) {
+          if (by('desk-notice').evaluate().isNotEmpty) {
+            fail(t.widget<Text>(by('desk-notice')).data!);
+          }
+          if (DateTime.now().isAfter(end)) fail('No completion $label');
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 90)),
+          );
+          await t.pump(const Duration(milliseconds: 90));
+        }
+      }
+
+      await tap(by('scope-check'));
+      await done('原始测试通过 1，失败 2。');
+      await tap(by('scope-editor'));
+      for (final (i, path) in paths.indexed) {
+        await tap(by('scope-select-$path'));
+        await t.enterText(by('scope-from-$path'), '未记录');
+        await t.enterText(by('scope-to-$path'), correct[i]);
+        await t.pump();
+      }
+      await tap(by('scope-preview'));
+      await done('复测通过 · 等待逐文件核对');
+      expect(read(), before);
+      Future<void> select() async {
+        for (final path in paths) {
+          if (by('desk-accept-$path').evaluate().isEmpty) {
+            await tap(by('desk-file-$path'));
+          }
+          await tap(by('desk-accept-$path'));
+        }
+        await tap(by('desk-review'));
+      }
+
+      await select();
+      await tap(find.text('取消'));
+      expect(read(), before);
+      await tap(by('desk-review'));
+      await tap(by('desk-confirm'));
+      await done('已写入并复测通过');
+      for (final (i, path) in paths.indexed) {
+        expect(read()[path], before[path]!.replaceFirst('未记录', correct[i]));
+      }
+      expect(read()[suite], before[suite]);
+      await select();
+      await tap(by('desk-confirm'));
+      await done('已回滚并复测原件');
+      expect(read(), before);
+      await t.pumpWidget(const SizedBox());
+      debugPrint(
+        'SCOPE_UI baseline=1/3 candidate=3/3 edits=2 cancelled=true approved=true rollback=true',
+      );
+    }, timeout: const Timeout(Duration(minutes: 8)));
+  }
+
   if (env['OA_SYMBOL_TEST'] == '1') {
     test('cross-language symbols on the complete desktop tree', () async {
       root = '$base/repository';
