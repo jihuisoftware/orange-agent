@@ -24,7 +24,9 @@ with tempfile.TemporaryDirectory(prefix='oa-worker-profile-') as directory:
     profile.write_text(json.dumps({'executable':str(backend),'executable_sha256':build['executable_sha256'],'model':str(model),'model_sha256':lock['model']['sha256'],'model_bytes':lock['model']['bytes']}));profile.chmod(0o600)
     env=os.environ.copy();env['ORANGE_REAL_WORKER_PROFILE']=str(profile)
     subprocess.run([os.sys.executable,str(ROOT/'scripts/check-worker-session.py')],cwd=ROOT,env=env,check=True)
-if os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="selection":
+if os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="first":
+    print("PASS first personal purchase and 0.5B inference with PostgreSQL and loopback merchant double. No payment.")
+elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="selection":
     print("PASS pinned personal offer, PostgreSQL and 0.5B inference with seeded test balances. No payment.")
 elif os.environ.get("ORANGE_PERSONAL_ORDER_TEST")=="directory":
     print("PASS isolated personal offer discovery with PostgreSQL, mTLS and local meter. No order created.")

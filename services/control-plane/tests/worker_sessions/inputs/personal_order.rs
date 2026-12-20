@@ -1,5 +1,7 @@
 #[path = "personal_dialogue.rs"]
 mod dialogue;
+#[path = "first_order.rs"]
+mod first_order;
 use super::*;
 use orange_protocol::personal_order::{Approval, Consent, Prepare, Review, UploadConsent};
 use orange_protocol::pricing::TextPlacement;
