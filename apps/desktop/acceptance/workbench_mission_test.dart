@@ -180,7 +180,8 @@ void main() {
           ),
         ),
       );
-      await tap(key('side-goal'));
+      await tap(key('session-tools'));
+      await tap(key('navigate-goal'));
       await t.enterText(key('goal-objective'), '未提交的个人草稿');
       await tap(key('side-studio'));
       await list();
@@ -301,7 +302,8 @@ void main() {
         'MISSION_EDIT idPreserved=true timingRestored=true proofRotated=true approved=true stepsRun=0',
       );
       await tap(key('mission-back-studio'));
-      await tap(key('side-goal'));
+      await tap(key('session-tools'));
+      await tap(key('navigate-goal'));
       expect(
         t.widget<TextField>(key('goal-objective')).controller!.text,
         '未提交的个人草稿',

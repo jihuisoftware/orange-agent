@@ -17,6 +17,7 @@ import 'text_goal_session.dart';
 import 'mission_driver.dart';
 import 'personal_navigation.dart';
 import 'project_progress.dart';
+import 'run_phase.dart';
 import 'src/rust/api/host.dart';
 import 'src/rust/api/studio.dart';
 import 'studio_controller.dart';
@@ -39,6 +40,8 @@ class StudioPanel extends StatefulWidget {
     this.coder = false,
     this.onTask,
     this.onProjectDesk,
+    this.projectDesk,
+    this.chooseFolder,
     this.onProjectDraft,
     this.agent,
     this.goalSession,
@@ -58,6 +61,9 @@ class StudioPanel extends StatefulWidget {
   final bool coder;
   final bool Function(WorkspaceView)? onTask;
   final ValueChanged<WorkspaceView>? onProjectDesk;
+  final Widget? projectDesk;
+  final Future<({WorkspaceView? folder, String? error})> Function()?
+  chooseFolder;
   final ValueChanged<ProjectDraft>? onProjectDraft;
   @override
   State<StudioPanel> createState() => StudioPanelState();
@@ -71,6 +77,7 @@ class StudioPanelState extends State<StudioPanel> {
   Timer? debounce;
   bool showList = false, activity = false;
   bool visitedBackups = false;
+  bool _pickingFolder = false;
   bool choosing = false;
   ModelConnectionView? connection;
   String? editingModel;
@@ -397,7 +404,7 @@ class StudioPanelState extends State<StudioPanel> {
                     ? '已连接'
                     : widget.localModel == null
                     ? '本机服务未连接'
-                    : '返回本机配置或启动模型',
+                    : '选择后可在会话里启动',
               ),
               trailing: remote == null ? const Icon(Icons.check) : null,
               onTap: () => Navigator.pop(ctx, 'local'),
@@ -412,7 +419,7 @@ class StudioPanelState extends State<StudioPanel> {
           const Divider(),
           const Padding(
             padding: EdgeInsets.fromLTRB(24, 6, 20, 6),
-            child: Text('自有设备 · 选择后直接发送'),
+            child: Text('自有设备'),
           ),
           FutureBuilder<List<OwnedDevice>>(
             future: devices,
@@ -437,7 +444,7 @@ class StudioPanelState extends State<StudioPanel> {
                             : '设备暂时无法连接',
                       ),
                       subtitle: Text(
-                        '${d.backend == "nvidia-llama.cpp" ? "NVIDIA GPU" : "CPU"} · ${d.endpoint}',
+                        '${d.state == "ready" ? "可连接" : "离线"} · ${d.backend == "nvidia-llama.cpp" ? "NVIDIA GPU" : "CPU"} · ${d.endpoint}',
                       ),
                       trailing:
                           remote?.peer == d.peer &&
@@ -453,7 +460,7 @@ class StudioPanelState extends State<StudioPanel> {
             },
           ),
           ListTile(
-            title: const Text('管理自有设备'),
+            title: const Text('添加或管理设备'),
             leading: const Icon(Icons.devices),
             onTap: () => Navigator.pop(ctx, 'devices'),
           ),
@@ -566,7 +573,8 @@ class StudioPanelState extends State<StudioPanel> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && c.hidden) unawaited(c.refresh());
       });
-    } else if (!c.busy &&
+    } else if (!_pickingFolder &&
+        !c.busy &&
         !c.hidden &&
         !identical(oldWidget.workspaces, widget.workspaces)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -967,6 +975,151 @@ class StudioPanelState extends State<StudioPanel> {
     );
   }
 
+  Future<void> enterDesk(WorkspaceView folder) async {
+    if (c.busy || c.hidden || !scopes.contains(folder)) return;
+    final text = draft.text;
+    if (text.isNotEmpty &&
+        validProjectInput(text) &&
+        widget.onProjectDraft != null &&
+        c.room?.head.unconfirmed != true &&
+        c.room?.head.archived != true) {
+      final original = c.projectId;
+      if (!await _saveEditor() ||
+          !mounted ||
+          c.hidden ||
+          c.busy ||
+          original != c.projectId ||
+          draft.text != text ||
+          dirty ||
+          folder != linkedFolder ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      final project = c.project;
+      if (project == null || project.locked) return;
+      widget.onProjectDraft!((
+        handle: c.handle,
+        project: project.id,
+        revision: project.revision,
+        workspace: folder,
+        origin: null,
+        text: text,
+        checkpoint: null,
+        tests: const [],
+      ));
+      return;
+    }
+    widget.onProjectDesk?.call(folder);
+  }
+
+  Future<void> openFolder() async {
+    final choose = widget.chooseFolder;
+    if (choose == null ||
+        _pickingFolder ||
+        c.busy ||
+        !await leave() ||
+        !mounted ||
+        c.hidden) {
+      return;
+    }
+    final original = c.projectId;
+    setState(() => _pickingFolder = true);
+    try {
+      final result = await choose();
+      if (!mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted ||
+          c.hidden ||
+          c.busy ||
+          c.projectId != original ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      if (result.error case final message?) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+        return;
+      }
+      final folder = result.folder;
+      if (folder == null || !scopes.contains(folder) || dirty) return;
+      if (linkedFolder == folder &&
+          c.projects
+                  .where(
+                    (p) => p.workspaceId == folder.workspaceId && !p.locked,
+                  )
+                  .length ==
+              1) {
+        setState(() => showList = false);
+        return;
+      }
+      await c.refresh();
+      if (!mounted ||
+          c.hidden ||
+          c.busy ||
+          c.projectId != original ||
+          dirty ||
+          c.notice != null ||
+          !scopes.contains(folder) ||
+          PersonalNavigation.current(context) != PersonalSection.studio) {
+        return;
+      }
+      final existing = c.projects
+          .where((p) => p.workspaceId == folder.workspaceId && !p.locked)
+          .toList();
+      if (existing.length > 1) {
+        final id = await showDialog<String>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: const Text('打开这个目录中的项目'),
+            children: [
+              for (final p in existing)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context, p.id),
+                  child: Text(p.title),
+                ),
+            ],
+          ),
+        );
+        if (id == null ||
+            !mounted ||
+            c.hidden ||
+            c.busy ||
+            !scopes.contains(folder) ||
+            c.projectId != original ||
+            dirty) {
+          return;
+        }
+        existing.removeWhere((p) => p.id != id);
+      }
+      if (existing.isNotEmpty && existing.first.id == c.projectId) {
+        setState(() => showList = false);
+        return;
+      }
+      final title =
+          folder.displayPath.split('/').where((s) => s.isNotEmpty).lastOrNull ??
+          '项目';
+      cleanEditor();
+      clearSearch();
+      showList = false;
+      activity = false;
+      if (existing.isNotEmpty) {
+        await c.choose(existing.first.id);
+      } else {
+        await c.addProject(
+          String.fromCharCodes(title.runes.take(60)),
+          HostWorkspaceRef(
+            workspaceId: folder.workspaceId,
+            permissionVersion: folder.permissionVersion,
+            sessionToken: folder.sessionToken!,
+          ),
+        );
+      }
+      if (mounted && !c.hidden) editor.requestFocus();
+    } finally {
+      if (mounted) setState(() => _pickingFolder = false);
+    }
+  }
+
   Future<void> projectAction(String action) async {
     final p = c.project;
     if (c.busy || p == null) return;
@@ -1061,6 +1214,45 @@ class StudioPanelState extends State<StudioPanel> {
   @override
   Widget build(BuildContext context) {
     if (c.hidden) return const SizedBox.shrink();
+    if (widget.projectDesk case final desk?) {
+      return SingleChildScrollView(
+        primary: false,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 980),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.folder_open_rounded, color: colors.primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        c.project?.title ?? '当前项目',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SelectableText(
+                  scopes
+                          .where((w) => w.workspaceId == c.project?.workspaceId)
+                          .firstOrNull
+                          ?.displayPath ??
+                      '',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const Divider(height: 26),
+                desk,
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Focus(
       skipTraversal: true,
       child: LayoutBuilder(
@@ -1156,6 +1348,8 @@ class StudioPanelState extends State<StudioPanel> {
     if (!mounted ||
         c.hidden ||
         c.busy ||
+        widget.projectDesk != null ||
+        _pickingFolder ||
         event is! KeyDownEvent ||
         PersonalNavigation.current(context) != PersonalSection.studio ||
         ModalRoute.of(context)?.isCurrent != true ||
@@ -1196,6 +1390,10 @@ class StudioPanelState extends State<StudioPanel> {
                     tooltip: '切换项目',
                     enabled: !c.busy && p != null,
                     onSelected: (id) async {
+                      if (id == 'folder') {
+                        await openFolder();
+                        return;
+                      }
                       if (id == 'new') {
                         await projectAction(id);
                         return;
@@ -1238,6 +1436,11 @@ class StudioPanelState extends State<StudioPanel> {
                           ),
                         ),
                       const PopupMenuDivider(),
+                      if (widget.chooseFolder != null)
+                        const PopupMenuItem(
+                          value: 'folder',
+                          child: Text('打开文件夹'),
+                        ),
                       const PopupMenuItem(value: 'new', child: Text('＋ 新建项目')),
                     ],
                     child: Padding(
@@ -1468,94 +1671,37 @@ class StudioPanelState extends State<StudioPanel> {
                 ),
               Expanded(
                 child: Text(
-                  h?.title ?? c.project?.title ?? '项目与会话',
+                  h?.title ?? (compact ? c.project?.title : null) ?? '新会话',
                   style: Theme.of(context).textTheme.titleMedium,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (!compact)
-                // The activity pane can leave less than 500 px for this
-                // header, including all workspace and session actions.
-                Expanded(
-                  flex: 2,
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: Tooltip(
-                      message: pickerLabel,
-                      child: TextButton.icon(
-                        key: const ValueKey('studio-model'),
-                        onPressed: c.busy || h?.unconfirmed == true
-                            ? null
-                            : chooseModel,
-                        icon: Icon(
-                          remote != null
-                              ? Icons.dns_outlined
-                              : Icons.memory_outlined,
-                          size: 18,
-                        ),
-                        label: Text(
-                          '$pickerLabel ▾',
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ),
-                )
-              else
-                IconButton(
-                  key: const ValueKey('studio-model'),
-                  tooltip: pickerLabel,
-                  onPressed: c.busy || h?.unconfirmed == true
-                      ? null
-                      : chooseModel,
-                  icon: Icon(
-                    remote != null ? Icons.dns_outlined : Icons.memory_outlined,
-                  ),
-                ),
               if (compact)
                 IconButton(
                   tooltip: '新建会话',
                   icon: const Icon(Icons.add_comment_outlined),
                   onPressed: c.busy || locked ? null : create,
                 ),
-              IconButton(
-                key: const ValueKey('studio-activity'),
-                tooltip: '任务进度',
-                onPressed: _toggleActivity,
-                icon: Icon(
-                  activity
-                      ? Icons.view_sidebar_rounded
-                      : Icons.view_sidebar_outlined,
-                ),
-              ),
               if (linked != null && !locked && widget.onProjectDesk != null)
-                IconButton(
-                  key: const ValueKey('studio-project-desk'),
-                  tooltip: '在关联目录测试与编程',
-                  icon: const Icon(Icons.code),
-                  onPressed: c.busy
-                      ? null
-                      : () => widget.onProjectDesk!(linked),
+                headerAction(
+                  'studio-project-desk',
+                  validProjectInput(draft.text) && widget.onProjectDraft != null
+                      ? '带入编程'
+                      : '测试与编程',
+                  Icons.code,
+                  compact,
+                  c.busy ? null : () => enterDesk(linked),
                 ),
-              if (linked != null && !locked && widget.onTask != null)
-                IconButton(
-                  tooltip: '在关联目录开始工作区任务 · ${linked.displayPath}',
-                  icon: const Icon(Icons.folder_open_outlined),
-                  onPressed: c.busy
-                      ? null
-                      : () {
-                          if (!widget.onTask!(linked)) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('请先处理任务页中的草稿或正在运行的任务。'),
-                              ),
-                            );
-                          }
-                        },
-                ),
+              headerAction(
+                'studio-activity',
+                activity ? '收起进度' : '任务进度',
+                activity
+                    ? Icons.view_sidebar_rounded
+                    : Icons.view_sidebar_outlined,
+                compact,
+                _toggleActivity,
+              ),
               if (h != null)
                 PopupMenuButton<String>(
                   key: const ValueKey('studio-more'),
@@ -1579,6 +1725,41 @@ class StudioPanelState extends State<StudioPanel> {
           ),
         ),
         const Divider(height: 1),
+        if (!activity && linked != null && !locked && widget.agent != null)
+          ListenableBuilder(
+            listenable: widget.agent!,
+            builder: (context, _) {
+              final run = widget.agent!.view;
+              if (run == null ||
+                  run.workspaceId != linked.workspaceId ||
+                  c.hidden ||
+                  !scopes.contains(linked) ||
+                  (run.pending.isEmpty &&
+                      const {'completed', 'cancelled'}.contains(run.phase))) {
+                return const SizedBox.shrink();
+              }
+              return Material(
+                color: colors.surfaceContainerLow,
+                child: ListTile(
+                  dense: true,
+                  key: const ValueKey('studio-active-task'),
+                  leading: Icon(
+                    run.pending.isEmpty
+                        ? Icons.pending_actions
+                        : Icons.fact_check_outlined,
+                  ),
+                  title: Text(
+                    '工作区任务 · ${phaseLabel(run.phase)} · ${run.steps} 步',
+                  ),
+                  subtitle: run.pending.isEmpty
+                      ? null
+                      : Text('待批准 ${run.pending.length} 项'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _toggleActivity,
+                ),
+              );
+            },
+          ),
         if (c.busy && !c.savingEditor)
           const LinearProgressIndicator(minHeight: 2),
         Expanded(
@@ -1786,7 +1967,7 @@ class StudioPanelState extends State<StudioPanel> {
             )
           else if (remote != null && !c.sending)
             Text(
-              '发送到 $deviceName · ${remote!.endpoint} · ${choices.plan(turns, draft.text).selection.ordinals.isEmpty ? "仅本条" : "含已选历史"}',
+              '${choices.plan(turns, draft.text).selection.ordinals.isEmpty ? "仅发送本条" : "包含已选历史"} · ${remote!.endpoint}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall,
@@ -1795,6 +1976,52 @@ class StudioPanelState extends State<StudioPanel> {
               !c.sending &&
               widget.localModel != null)
             modelPrompt(widget.localModel!),
+          if (!c.sending &&
+              (draft.text.isNotEmpty ||
+                  c.savingEditor ||
+                  (remote == null && turns.isNotEmpty)))
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      c.savingEditor
+                          ? '正在保存…'
+                          : dirty
+                          ? '草稿未保存'
+                          : draft.text.isNotEmpty
+                          ? '草稿已保存在本机'
+                          : '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 本机会话',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  if (remote == null &&
+                      draft.text.isNotEmpty &&
+                      turns.isNotEmpty)
+                    Text(
+                      '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  if (dirty && !c.savingEditor)
+                    TextButton(
+                      key: const ValueKey('studio-save'),
+                      onPressed:
+                          c.busy || (differentModel && c.room?.modelId == null)
+                          ? null
+                          : () => compose(false),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(40, 26),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('保存'),
+                    ),
+                ],
+              ),
+            ),
           composer(),
         ],
       ],
@@ -1879,57 +2106,220 @@ class StudioPanelState extends State<StudioPanel> {
     );
   }
 
-  Widget welcome() => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              color: colors.primaryContainer,
-              borderRadius: BorderRadius.circular(22),
+  Widget headerAction(
+    String id,
+    String title,
+    IconData icon,
+    bool compact,
+    VoidCallback? action,
+  ) {
+    final narrow =
+        compact ||
+        MediaQuery.sizeOf(context).width < 920 ||
+        MediaQuery.textScalerOf(context).scale(14) > 18;
+    if (narrow) {
+      return IconButton(
+        key: ValueKey(id),
+        tooltip: title,
+        icon: Icon(icon, size: 20),
+        onPressed: action,
+      );
+    }
+    return TextButton.icon(
+      key: ValueKey(id),
+      icon: Icon(icon, size: 18),
+      label: Text(title),
+      onPressed: action,
+    );
+  }
+
+  WorkspaceView? get linkedFolder => c.project?.locked == false
+      ? scopes.where((w) => w.workspaceId == c.project?.workspaceId).firstOrNull
+      : null;
+
+  Widget welcome() {
+    final linked = linkedFolder;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              linked == null
+                  ? Icons.bubble_chart_rounded
+                  : Icons.folder_open_rounded,
+              color: const Color(0xffec7131),
+              size: 48,
             ),
-            child: Icon(
-              Icons.auto_awesome_rounded,
-              size: 30,
-              color: colors.primary,
+            const SizedBox(height: 16),
+            Text(
+              linked == null ? '今天想一起做什么？' : '在 ${c.project!.title} 中开始',
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -.6),
             ),
-          ),
-          const SizedBox(height: 14),
-          Text(
-            '今天想一起做什么？',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.headlineSmall
-                ?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -.5),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '对话保存在本机。不会自动读取项目文件。',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            alignment: WrapAlignment.center,
-            children: [
-              for (final (name, section, icon) in [
-                ('规划目标', PersonalSection.goal, Icons.flag_outlined),
-                ('工作区任务', PersonalSection.task, Icons.folder_open_outlined),
-                ('临时对话', PersonalSection.chat, Icons.forum_outlined),
-              ])
+            const SizedBox(height: 8),
+            Text(
+              linked == null ? '直接提问，或打开文件夹开始项目。' : '可以提问、查看项目文件，或在本机测试修改。',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 20),
+            Wrap(
+              spacing: 9,
+              runSpacing: 7,
+              alignment: WrapAlignment.center,
+              children: [
+                if (linked == null && widget.chooseFolder != null)
+                  ActionChip(
+                    key: const ValueKey('studio-folder'),
+                    avatar: const Icon(
+                      Icons.create_new_folder_outlined,
+                      size: 18,
+                    ),
+                    label: Text(_pickingFolder ? '正在打开…' : '打开文件夹'),
+                    onPressed: c.busy || _pickingFolder ? null : openFolder,
+                  ),
+                if (linked != null)
+                  ActionChip(
+                    avatar: const Icon(Icons.folder_outlined, size: 18),
+                    label: const Text('查看项目文件'),
+                    onPressed: c.busy ? null : openSources,
+                  ),
                 ActionChip(
-                  avatar: Icon(icon, size: 17),
-                  label: Text(name),
+                  avatar: const Icon(Icons.forum_outlined, size: 18),
+                  label: const Text('临时对话'),
                   onPressed: c.busy
                       ? null
-                      : () => PersonalNavigation.jumpTo(context, section),
+                      : () => PersonalNavigation.jumpTo(
+                          context,
+                          PersonalSection.chat,
+                        ),
                 ),
-            ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> extra(String action) async {
+    if (c.busy || c.hidden || !mounted) return;
+    final folder = linkedFolder;
+    switch (action) {
+      case 'sources':
+        await openSources();
+      case 'tools':
+        await projectTools();
+      case 'goal':
+        PersonalNavigation.jumpTo(context, PersonalSection.goal);
+      case 'folder':
+        await openFolder();
+      case 'task':
+        if (folder != null && widget.onTask != null) {
+          if (!widget.onTask!(folder)) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('请先处理任务页中的草稿或正在运行的任务。')),
+            );
+          }
+        } else {
+          PersonalNavigation.jumpTo(context, PersonalSection.task);
+        }
+      case 'vision':
+        if (remote == null) {
+          await showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => VisionDialog(handle: widget.gateway.handle),
+          );
+        }
+      case 'file':
+        if (folder == null || remote != null || widget.coder) return;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => StudioAttachmentDialog(
+            gateway: widget.gateway,
+            projectId: c.projectId,
+            scope: HostWorkspaceRef(
+              workspaceId: folder.workspaceId,
+              permissionVersion: folder.permissionVersion,
+              sessionToken: folder.sessionToken!,
+            ),
           ),
+        );
+    }
+  }
+
+  Widget extras() {
+    final linked = linkedFolder;
+    return PopupMenuButton<String>(
+      key: const ValueKey('studio-add'),
+      tooltip: '文件与更多操作',
+      icon: const Icon(Icons.add_rounded),
+      enabled: !c.busy && !_pickingFolder,
+      onSelected: extra,
+      itemBuilder: (_) => [
+        for (final (id, title, icon) in [
+          if (widget.chooseFolder != null)
+            ('folder', '打开文件夹', Icons.folder_open_outlined),
+          if (remote == null && !widget.coder && linked != null)
+            ('file', '引用项目文件', Icons.attach_file_rounded),
+          if (remote == null) ('vision', '本机图片问答', Icons.image_outlined),
+          ('sources', '项目摘要与引用', Icons.library_books_outlined),
+          ('task', '工作区任务', Icons.task_alt_outlined),
+          ('goal', '规划目标', Icons.flag_outlined),
+          ('tools', '工具与扩展', Icons.handyman_outlined),
+        ])
+          PopupMenuItem(
+            key: ValueKey(id == 'file' ? 'studio-attach' : 'studio-extra-$id'),
+            value: id,
+            child: Row(
+              children: [
+                Icon(icon, size: 19),
+                const SizedBox(width: 12),
+                Expanded(child: Text(title)),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget modelPicker() => Tooltip(
+    message: pickerLabel,
+    child: TextButton(
+      key: const ValueKey('studio-model'),
+      onPressed: c.busy || c.room?.head.unconfirmed == true
+          ? null
+          : chooseModel,
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        foregroundColor: colors.onSurface,
+        backgroundColor: colors.surface,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            remote == null ? Icons.laptop_mac_outlined : Icons.dns_outlined,
+            size: 16,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              pickerLabel,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const Icon(Icons.keyboard_arrow_down_rounded, size: 17),
         ],
       ),
     ),
@@ -1951,12 +2341,12 @@ class StudioPanelState extends State<StudioPanel> {
               controller: draft,
               focusNode: editor,
               readOnly: _dispatching || (c.busy && !c.savingEditor),
-              minLines: 1,
-              maxLines: 4,
-              decoration: const InputDecoration(
-                contentPadding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              minLines: 2,
+              maxLines: 5,
+              decoration: InputDecoration(
+                contentPadding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
                 border: InputBorder.none,
-                hintText: '输入问题，⌘/Ctrl + Enter 发送',
+                hintText: linkedFolder == null ? '输入问题或描述任务…' : '描述你想在项目中完成的事…',
               ),
               onChanged: (text) => setState(() {
                 _scheduleSave();
@@ -1971,7 +2361,33 @@ class StudioPanelState extends State<StudioPanel> {
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
             child: Row(
               children: [
-                if (!c.sending)
+                if (!c.sending) ...[
+                  extras(),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: modelPicker(),
+                    ),
+                  ),
+                  if (remote != null && linkedFolder != null)
+                    Tooltip(
+                      message: '预览需求后在本机查找源码',
+                      child: TextButton(
+                        key: const ValueKey('studio-locate'),
+                        onPressed:
+                            c.busy ||
+                                _dispatching ||
+                                !canSend ||
+                                !validProjectInput(draft.text)
+                            ? null
+                            : () => locate(linkedFolder!),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          minimumSize: const Size(40, 40),
+                        ),
+                        child: const Text('查源码'),
+                      ),
+                    ),
                   IconButton(
                     key: const ValueKey('studio-context'),
                     tooltip: '本轮上下文与输出上限',
@@ -1983,101 +2399,8 @@ class StudioPanelState extends State<StudioPanel> {
                         ? null
                         : () => setState(() => choosing = !choosing),
                   ),
-                if (!c.sending && remote != null && c.project?.locked == false)
-                  if (scopes
-                          .where((w) => w.workspaceId == c.project?.workspaceId)
-                          .firstOrNull
-                      case final folder?)
-                    IconButton(
-                      key: const ValueKey('studio-locate'),
-                      tooltip: '设备规划 · 本机查找源码（单行需求，最多 800 字节）',
-                      onPressed:
-                          c.busy ||
-                              _dispatching ||
-                              !canSend ||
-                              !validProjectInput(draft.text)
-                          ? null
-                          : () => locate(folder),
-                      icon: const Icon(Icons.manage_search, size: 20),
-                    ),
-                if (!c.sending && remote == null)
-                  IconButton(
-                    key: const ValueKey('studio-vision'),
-                    tooltip: '本机图片问答与文字提取',
-                    icon: const Icon(Icons.image_outlined, size: 19),
-                    onPressed: c.busy
-                        ? null
-                        : () => showDialog<void>(
-                            context: context,
-                            barrierDismissible: false,
-                            builder: (_) =>
-                                VisionDialog(handle: widget.gateway.handle),
-                          ),
-                  ),
-                if (!c.sending &&
-                    remote == null &&
-                    !widget.coder &&
-                    c.project?.workspaceId != null)
-                  IconButton(
-                    key: const ValueKey('studio-attach'),
-                    tooltip: '引用项目文件',
-                    icon: const Icon(Icons.attach_file_rounded, size: 19),
-                    onPressed: c.busy
-                        ? null
-                        : () {
-                            final workspace = scopes
-                                .where(
-                                  (w) =>
-                                      w.workspaceId == c.project?.workspaceId,
-                                )
-                                .firstOrNull;
-                            if (workspace == null) return;
-                            showDialog<void>(
-                              context: context,
-                              barrierDismissible: false,
-                              builder: (context) => StudioAttachmentDialog(
-                                gateway: widget.gateway,
-                                projectId: c.projectId,
-                                scope: HostWorkspaceRef(
-                                  workspaceId: workspace.workspaceId,
-                                  permissionVersion:
-                                      workspace.permissionVersion,
-                                  sessionToken: workspace.sessionToken!,
-                                ),
-                              ),
-                            );
-                          },
-                  ),
-                if (!c.sending)
-                  IconButton(
-                    tooltip: '保存草稿',
-                    key: const ValueKey('studio-save'),
-                    onPressed:
-                        !dirty ||
-                            c.busy ||
-                            (differentModel && c.room?.modelId == null)
-                        ? null
-                        : () => compose(false),
-                    icon: const Icon(Icons.save_outlined, size: 19),
-                  ),
-                Expanded(
-                  child: Text(
-                    c.sending
-                        ? (c.deviceTurn ? '设备正在回答…' : '本机正在回答…')
-                        : c.savingEditor
-                        ? '正在保存到本机…'
-                        : dirty
-                        ? '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 未保存'
-                        : draft.text.isNotEmpty
-                        ? '草稿已保存在本机'
-                        : turns.isNotEmpty
-                        ? '引用 ${choices.plan(turns, draft.text).selection.ordinals.length} 轮 · 本机会话'
-                        : '会话保存在本机',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
+                ] else
+                  Expanded(child: Text(c.deviceTurn ? '设备正在回答…' : '本机正在回答…')),
                 if (c.sending)
                   IconButton.filled(
                     tooltip: '停止回答',

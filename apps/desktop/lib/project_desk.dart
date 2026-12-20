@@ -231,6 +231,30 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     if (prev != null) unawaited(close(handle, prev.id));
   }
 
+  Future<void> pastePairing() async {
+    if (busy != null || session != null) return;
+    final ticket = epoch, prior = code.text;
+    try {
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text
+          ?.trim();
+      if (!live(ticket) ||
+          busy != null ||
+          prior != code.text ||
+          session != null) {
+        return;
+      }
+      if (text == null ||
+          !RegExp(r'^OA1-\d{4,5}-[0-9a-f]{48}$').hasMatch(text)) {
+        setState(() => note = '剪贴板里没有完整的项目配对码。请复制以 OA1- 开头的一行。');
+        return;
+      }
+      code.text = text;
+      await pair();
+    } on PlatformException {
+      if (live(ticket)) setState(() => note = '无法读取剪贴板，请手动输入配对码。');
+    }
+  }
+
   Future<void> pair() async {
     if (busy != null) return;
     final value = code.text.trim(),
@@ -1692,20 +1716,33 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             ),
             TextButton(
               onPressed: widget.onExit,
-              child: Text(link == null ? '返回' : '断开连接'),
+              child: Text(
+                link == null
+                    ? (widget.takeDraft == null ? '返回' : '返回会话')
+                    : '断开连接',
+              ),
             ),
           ],
         ),
         if (link == null && busy == null) ...[
-          const Text(
-            '打开 Orange-Project.command，选择同一目录和操作 10。粘贴两分钟内有效的配对码。请只运行可信项目。',
+          const Text('从 Orange-Project 复制配对码，或手动输入。两分钟内有效，仅限本机。'),
+          const ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('如何获取配对码？'),
+            children: [
+              ListTile(
+                title: Text(
+                  '打开 Orange-Project.command，选择当前目录和操作 10。只测试时输入 t，启用本机编程模型时输入 y。保持工具运行。',
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           if (opening?.checkpoint case final checkpoint?)
             Text('待核对 · ${taskLabel(checkpoint.id)}'),
           if (staged != null) ...[
             if (staged!.tests.isEmpty)
-              const Text('已暂存单行需求。使用本机自动编程时请启用编程模型。切到后台或离开本页会清除暂存。')
+              Text('已暂存单行需求 · ${staged!.text}\n连接前切到后台或离开本页会清除暂存，会话草稿保留。')
             else ...[
               Text('已暂存单行需求 · ${staged!.text}'),
               const Text('配对后在本机隔离运行以下测试，源码不会自动外发。'),
@@ -1729,12 +1766,25 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(height: 10),
-          FilledButton(
-            key: const ValueKey('desk-pair'),
-            onPressed: pair,
-            child: Text(
-              staged?.tests.isNotEmpty == true ? '配对并运行所列测试' : '配对当前目录',
-            ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: code,
+            builder: (context, value, _) {
+              final paste = value.text.trim().isEmpty;
+              final run = staged?.tests.isNotEmpty == true;
+              return FilledButton.icon(
+                key: const ValueKey('desk-pair'),
+                onPressed: paste ? pastePairing : pair,
+                icon: Icon(
+                  paste ? Icons.content_paste_rounded : Icons.link_rounded,
+                  size: 18,
+                ),
+                label: Text(
+                  paste
+                      ? (run ? '粘贴配对码并运行所列测试' : '粘贴配对码并连接')
+                      : (run ? '连接并运行所列测试' : '连接当前项目'),
+                ),
+              );
+            },
           ),
         ],
         if (busy != null) ...[

@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import 'first_run_guide.dart';
 
+part 'workbench_header.dart';
+
 enum PersonalSection {
   task('任务', Icons.chat_bubble_outline, LogicalKeyboardKey.digit1),
   workspace('工作区', Icons.folder_open_outlined, LogicalKeyboardKey.digit2),
@@ -53,6 +55,7 @@ class PersonalNavigation extends StatefulWidget {
     super.key,
     required this.showModels,
     this.guideEnabled = false,
+    this.appearanceButton,
     this.workbench = false,
     this.startInStudio = false,
     this.startOnDevices = false,
@@ -60,6 +63,7 @@ class PersonalNavigation extends StatefulWidget {
   });
   final bool showModels;
   final bool guideEnabled;
+  final Widget? appearanceButton;
   final bool workbench;
   final bool startInStudio;
   final bool startOnDevices;
@@ -129,36 +133,12 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
 
   Widget _layout(BuildContext context, double width) {
     final order = widget.workbench
-        ? const [
-            PersonalSection.studio,
-            PersonalSection.chat,
-            PersonalSection.task,
-            PersonalSection.goal,
-            PersonalSection.models,
-            PersonalSection.devices,
-            PersonalSection.workspace,
-            PersonalSection.checks,
-            PersonalSection.projects,
-            PersonalSection.knowledge,
-            PersonalSection.memory,
-            PersonalSection.media,
-            PersonalSection.extensions,
-            PersonalSection.resources,
-            PersonalSection.recovery,
-            PersonalSection.retention,
-            PersonalSection.account,
-            PersonalSection.diagnostics,
-            PersonalSection.updates,
-          ]
+        ? _Group.values.expand((g) => g.pages)
         : PersonalSection.values.take(10);
     final sections = order.where(
       (section) => widget.showModels || section != PersonalSection.models,
     );
     final mac = Theme.of(context).platform == TargetPlatform.macOS;
-    final rail = widget.workbench && width >= 700;
-    final extended =
-        width >= 1020 && MediaQuery.textScalerOf(context).scale(14) <= 19;
-
     return CallbackShortcuts(
       bindings: {
         for (final section in sections)
@@ -173,123 +153,28 @@ class _PersonalNavigationState extends State<PersonalNavigation> {
       child: Focus(
         autofocus: true,
         skipTraversal: true,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Column(
           children: [
-            if (rail)
-              SizedBox(
-                width: extended ? 185 : 60,
-                child: ListView(
-                  padding: const EdgeInsets.only(top: 8, right: 8),
-                  children: [
-                    for (final section in sections) ...[
-                      if (section == PersonalSection.workspace ||
-                          section == PersonalSection.models ||
-                          section == PersonalSection.account)
-                        const Divider(height: 24),
-                      _RailItem(
-                        section: section,
-                        extended: extended,
-                        selected: active == section,
-                        mac: mac,
-                        onPressed: () => jump(section),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            if (rail) const VerticalDivider(width: 1),
+            _WorkbenchHeader(
+              active: active,
+              workbench: widget.workbench,
+              width: width,
+              sections: sections.toList(),
+              mac: mac,
+              jump: jump,
+              appearance: widget.appearanceButton,
+              showGuide: widget.guideEnabled
+                  ? () => guide.currentState?.show()
+                  : null,
+            ),
             Expanded(
               key: const ValueKey('active-pane'),
-              child: Padding(
-                padding: EdgeInsets.only(left: rail ? 16 : 0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: double.infinity,
-                      child: Wrap(
-                        alignment: widget.guideEnabled
-                            ? WrapAlignment.spaceBetween
-                            : WrapAlignment.end,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          if (rail)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 10,
-                                horizontal: 4,
-                              ),
-                              child: Text(
-                                active.label,
-                                style: Theme.of(context).textTheme.titleLarge,
-                              ),
-                            ),
-                          if (widget.guideEnabled)
-                            TextButton.icon(
-                              key: const ValueKey('open-first-run-guide'),
-                              onPressed: () => guide.currentState?.show(),
-                              icon: const Icon(
-                                Icons.explore_outlined,
-                                size: 20,
-                              ),
-                              label: const Text('使用指南'),
-                            ),
-                          if (!rail)
-                            PopupMenuButton<PersonalSection>(
-                              tooltip: '快速导航',
-                              onSelected: jump,
-                              itemBuilder: (context) => [
-                                for (final section in sections)
-                                  PopupMenuItem(
-                                    key: ValueKey('navigate-${section.name}'),
-                                    value: section,
-                                    child: Row(
-                                      children: [
-                                        Icon(section.icon, size: 20),
-                                        const SizedBox(width: 12),
-                                        Expanded(child: Text(section.label)),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          '${mac ? "⌘" : "Ctrl+"}${section.index >= 10 ? "⇧" : ""}${section.shortcutLabel}',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .labelMedium,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 12,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.menu_outlined, size: 20),
-                                    SizedBox(width: 8),
-                                    Text('快速导航'),
-                                    Icon(Icons.arrow_drop_down),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    Flexible(
-                      child: _SectionNodes(
-                        active: widget.workbench ? active : null,
-                        nodes: nodes,
-                        guide: widget.guideEnabled ? guide : null,
-                        jump: jump,
-                        child: widget.child,
-                      ),
-                    ),
-                  ],
-                ),
+              child: _SectionNodes(
+                active: widget.workbench ? active : null,
+                nodes: nodes,
+                guide: widget.guideEnabled ? guide : null,
+                jump: jump,
+                child: widget.child,
               ),
             ),
           ],
@@ -365,111 +250,25 @@ class WorkbenchPage extends StatelessWidget {
   }
 }
 
-class _RailItem extends StatelessWidget {
-  const _RailItem({
-    required this.section,
-    required this.extended,
-    required this.selected,
-    required this.mac,
-    required this.onPressed,
-  });
-  final PersonalSection section;
-  final bool extended, selected, mac;
-  final VoidCallback onPressed;
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final shortcut =
-        '${mac ? "⌘" : "Ctrl+"}${section.index >= 10 ? "⇧" : ""}${section.shortcutLabel}';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Tooltip(
-        message: '${section.label}  $shortcut',
-        child: Semantics(
-          selected: selected,
-          child: TextButton(
-            key: ValueKey('side-${section.name}'),
-            onPressed: onPressed,
-            style: TextButton.styleFrom(
-              alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              backgroundColor: selected ? colors.primaryContainer : null,
-              foregroundColor: selected
-                  ? colors.onPrimaryContainer
-                  : colors.onSurfaceVariant,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  section.icon,
-                  size: 21,
-                  semanticLabel: extended ? null : section.label,
-                ),
-                if (extended) ...[
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(section.label)),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class TaskDestination extends StatelessWidget {
   const TaskDestination({super.key});
   @override
   Widget build(BuildContext context) {
     final selected = PersonalNavigation.current(context);
-    if (selected != PersonalSection.task &&
-        selected != PersonalSection.devices) {
-      return const SizedBox.shrink();
-    }
+    if (selected != PersonalSection.task) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 10,
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              ActionChip(
-                key: const ValueKey('open-chat'),
-                avatar: const Icon(Icons.forum_outlined, size: 18),
-                label: const Text('多轮对话'),
-                onPressed: () =>
-                    PersonalNavigation.jumpTo(context, PersonalSection.chat),
-              ),
-              for (final s in [PersonalSection.task, PersonalSection.devices])
-                ChoiceChip(
-                  key: ValueKey('destination-${s.name}'),
-                  selected: selected == s,
-                  label: Text(s == PersonalSection.task ? '在本机执行' : '在自有设备问答'),
-                  avatar: Icon(
-                    s == PersonalSection.task
-                        ? Icons.laptop_mac
-                        : Icons.devices_outlined,
-                    size: 18,
-                  ),
-                  onSelected: (value) {
-                    if (value) PersonalNavigation.jumpTo(context, s);
-                  },
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            selected == PersonalSection.task
-                ? '工作区和工具留在本机。切换位置不会发送草稿。'
-                : '仅发送逐次批准的文本。设备不可用时不会切换到其他模型。',
-            style: Theme.of(context).textTheme.bodySmall,
+          const Text('工具和文件操作在本机执行。'),
+          TextButton.icon(
+            key: const ValueKey('destination-devices'),
+            onPressed: () =>
+                PersonalNavigation.jumpTo(context, PersonalSection.devices),
+            icon: const Icon(Icons.devices_outlined, size: 18),
+            label: const Text('管理自有设备'),
           ),
         ],
       ),

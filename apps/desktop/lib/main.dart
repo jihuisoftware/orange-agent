@@ -125,61 +125,6 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
     darkTheme: theme(Brightness.dark),
     themeMode: mode,
     home: Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 48,
-        titleSpacing: 22,
-        title: Row(
-          children: [
-            const Icon(
-              Icons.bubble_chart_rounded,
-              size: 27,
-              color: Color(0xffed6b2d),
-            ),
-            const SizedBox(width: 9),
-            const Flexible(
-              child: Text(
-                'Orange Agent',
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 18,
-                  letterSpacing: -0.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-            if (MediaQuery.sizeOf(context).width > 560)
-              const Padding(
-                padding: EdgeInsets.only(left: 10),
-                child: Text(
-                  '3.0  PREVIEW',
-                  style: TextStyle(
-                    fontSize: 10,
-                    letterSpacing: 1.2,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-          ],
-        ),
-        actions: [
-          PopupMenuButton<ThemeMode>(
-            tooltip: '外观',
-            initialValue: mode,
-            onSelected: (value) => setState(() => mode = value),
-            icon: Icon(switch (mode) {
-              ThemeMode.system => Icons.brightness_auto_outlined,
-              ThemeMode.light => Icons.light_mode_outlined,
-              ThemeMode.dark => Icons.dark_mode_outlined,
-            }),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: ThemeMode.system, child: Text('跟随系统')),
-              PopupMenuItem(value: ThemeMode.light, child: Text('浅色')),
-              PopupMenuItem(value: ThemeMode.dark, child: Text('深色')),
-            ],
-          ),
-          const SizedBox(width: 14),
-        ],
-      ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1480),
@@ -246,6 +191,24 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
                       !Platform.isLinux && widget.modelServiceDirectory == null,
                   startOnDevices: Platform.isLinux,
                   guideEnabled: true,
+                  appearanceButton: PopupMenuButton<ThemeMode>(
+                    tooltip: '外观',
+                    initialValue: mode,
+                    onSelected: (value) => setState(() => mode = value),
+                    icon: Icon(switch (mode) {
+                      ThemeMode.system => Icons.brightness_auto_outlined,
+                      ThemeMode.light => Icons.light_mode_outlined,
+                      ThemeMode.dark => Icons.dark_mode_outlined,
+                    }),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: ThemeMode.system,
+                        child: Text('跟随系统'),
+                      ),
+                      PopupMenuItem(value: ThemeMode.light, child: Text('浅色')),
+                      PopupMenuItem(value: ThemeMode.dark, child: Text('深色')),
+                    ],
+                  ),
                   workbench: true,
                   startInStudio: true,
                   child: LayoutBuilder(
@@ -254,31 +217,6 @@ class _OrangeDesktopAppState extends State<OrangeDesktopApp> {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (PersonalNavigation.current(page) !=
-                              PersonalSection.studio)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(6, 4, 6, 12),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.check_circle_outline,
-                                    size: 17,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Flexible(
-                                    child: Text(
-                                      '本地记录已连接',
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelLarge,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           LocalAgentShell(
                             key: ValueKey(info.handle),
                             host: info,

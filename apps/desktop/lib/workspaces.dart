@@ -21,10 +21,10 @@ class WorkspacePanel extends StatefulWidget {
   final void Function(String)? onAccessStopping;
   final void Function(RunSummary)? onOpenRun;
   @override
-  State<WorkspacePanel> createState() => _WorkspacePanelState();
+  State<WorkspacePanel> createState() => WorkspacePanelState();
 }
 
-class _WorkspacePanelState extends State<WorkspacePanel> {
+class WorkspacePanelState extends State<WorkspacePanel> {
   List<WorkspaceView>? workspaces;
   final Map<String, String> selections = {};
   bool busy = false;
@@ -103,8 +103,8 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
     }
   }
 
-  Future<void> choose() async {
-    if (busy) return;
+  Future<WorkspaceView?> choose() async {
+    if (busy) return null;
     setState(() {
       busy = true;
       error = null;
@@ -118,23 +118,42 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
       final selected = await _platform.invokeMapMethod<String, dynamic>(
         'chooseWorkspace',
       );
-      if (selected == null) return;
+      if (selected == null) return null;
       final id = selected['selectionId'];
       final path = selected['path'];
       if (id is! String || path is! String) {
         throw const FormatException('Invalid selection');
       }
       pending = id;
-      if (!mounted || widget.host.handle != handle) return;
+      if (!mounted || widget.host.handle != handle) return null;
+      // A second picker selection for an open folder must not rotate the
+      // grant under a running task. Rust checks canonical path, native file
+      // identity and active permission against the original consent.
+      final current = workspaces
+          ?.where(
+            (w) =>
+                w.displayPath == path &&
+                w.sessionAccess &&
+                w.permissionActive &&
+                w.sessionToken != null &&
+                selections[w.workspaceId] == w.sessionToken,
+          )
+          .firstOrNull;
       final workspace = await authorizeWorkspace(
         handle: handle,
-        requestId: id,
+        requestId: current?.sessionToken ?? id,
         selectedDirectory: path,
       );
-      if (!mounted || widget.host.handle != handle) return;
+      if (!mounted || widget.host.handle != handle) return null;
       final token = workspace.sessionToken;
       if (token == null) {
         throw const FormatException('Missing workspace session token');
+      }
+      if (current != null) {
+        if (current != workspace) {
+          throw const FormatException('Stale workspace');
+        }
+        return workspace;
       }
       final previous = selections[workspace.workspaceId];
       selections[workspace.workspaceId] = id;
@@ -143,8 +162,17 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
         await releaseSelection(previous);
       }
       await refresh();
+      if (!mounted || widget.host.handle != handle || error != null) {
+        return null;
+      }
+      return workspaces
+          ?.where(
+            (w) => w == workspace && w.permissionActive && w.sessionAccess,
+          )
+          .firstOrNull;
     } catch (failure) {
       if (mounted) setState(() => error = describe(failure));
+      return null;
     } finally {
       if (pending != null) {
         try {

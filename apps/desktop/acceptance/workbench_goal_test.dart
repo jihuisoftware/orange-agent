@@ -150,7 +150,8 @@ void main() {
           ),
         ),
       );
-      await tap(key('side-goal'));
+      await tap(key('session-tools'));
+      await tap(key('navigate-goal'));
       await t.enterText(key('goal-objective'), '未保存的邀请函');
       await t.enterText(key('goal-criterion'), '欢迎');
       await studio();

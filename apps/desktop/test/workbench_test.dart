@@ -62,13 +62,15 @@ void main() {
       expect(find.text('设备专用', skipOffstage: false), findsNothing);
       await t.binding.setSurfaceSize(const Size(800, 600));
       await t.pumpAndSettle();
-      await tap('side-task');
+      await tap('session-tools');
+      await tap('navigate-task');
       expect(find.text('留在本机'), findsOneWidget);
       await t.binding.setSurfaceSize(const Size(520, 600));
       await t.pumpAndSettle();
       expect(find.text('留在本机'), findsOneWidget);
       await t.tap(find.text('快速导航'));
       await t.pumpAndSettle();
+      expect(find.byType(PopupMenuItem<PersonalSection>), findsNWidgets(4));
       await tap('navigate-devices');
       expect(key('private'), findsOneWidget);
       expect(find.text('设备专用'), findsNothing);

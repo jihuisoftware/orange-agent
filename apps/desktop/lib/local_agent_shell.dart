@@ -81,6 +81,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
     _wasReady = ready;
   }
 
+  final directories = GlobalKey<WorkspacePanelState>();
   final taskPanel = GlobalKey<AgentPanelState>();
   final memoryPanel = GlobalKey<MemoryPanelState>();
   final deviceEntry = GlobalKey();
@@ -184,7 +185,13 @@ class _LocalAgentShellState extends State<LocalAgentShell>
     }
     final accessChanged =
         rows.length != workspaces.length || !rows.every(workspaces.contains);
-    setState(() => workspaces = rows);
+    setState(() {
+      workspaces = rows;
+      if (!rows.contains(deskWorkspace)) {
+        deskWorkspace = null;
+        pendingProjectDraft = null;
+      }
+    });
     if (controller.workspaceId != null &&
         !rows.any(
           (w) =>
@@ -285,8 +292,57 @@ class _LocalAgentShellState extends State<LocalAgentShell>
     return true;
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (PersonalNavigation.current(context) != PersonalSection.studio) {
+      deskWorkspace = null;
+      pendingProjectDraft = null;
+    }
+  }
+
+  void openDesk(WorkspaceView w, [ProjectDraft? request]) {
+    if (!mounted ||
+        !workspaces.contains(w) ||
+        !w.sessionAccess ||
+        !w.permissionActive ||
+        w.sessionToken == null ||
+        PersonalNavigation.current(context) != PersonalSection.studio) {
+      return;
+    }
+    pendingProjectDraft = request;
+    setState(() => deskWorkspace = w);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(pendingProjectDraft, request)) pendingProjectDraft = null;
+    });
+  }
+
   Widget _studio() {
     Widget home() => StudioPanel(
+      chooseFolder: Platform.isMacOS
+          ? () async {
+              final panel = directories.currentState;
+              if (panel == null || panel.busy) {
+                return (folder: null, error: '正在更新目录，请稍后再试。');
+              }
+              final folder = await panel.choose();
+              return (folder: folder, error: panel.error);
+            }
+          : null,
+      projectDesk: deskWorkspace == null || !workspaces.contains(deskWorkspace)
+          ? null
+          : ProjectDeskPanel(
+              key: ValueKey(('inline-desk', deskWorkspace!.workspaceId)),
+              handle: widget.host.handle,
+              workspace: deskWorkspace!,
+              takeDraft: takeProjectDraft,
+              editings: editings,
+              creations: creations,
+              onExit: () => setState(() {
+                deskWorkspace = null;
+                pendingProjectDraft = null;
+              }),
+            ),
       memoryReference: memory.chatReference,
       knowledgeReference: () => knowledgePanel.currentState?.chatReference(),
       toWorkspaceDraft: stageReference,
@@ -302,18 +358,9 @@ class _LocalAgentShellState extends State<LocalAgentShell>
             !workspaces.contains(request.workspace)) {
           return;
         }
-        pendingProjectDraft = request;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          pendingProjectDraft = null;
-        });
-        setState(() => deskWorkspace = request.workspace);
-        PersonalNavigation.jumpTo(context, PersonalSection.projects);
+        openDesk(request.workspace, request);
       },
-      onProjectDesk: (w) {
-        pendingProjectDraft = null;
-        setState(() => deskWorkspace = w);
-        PersonalNavigation.jumpTo(context, PersonalSection.projects);
-      },
+      onProjectDesk: openDesk,
       onTask: (w) {
         if (taskPanel.currentState?.selectProjectFolder(w) != true) {
           return false;
@@ -334,7 +381,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
 
   Widget _guide(GlobalKey<FirstRunGuideState> key) {
     Widget guide() => FirstRunGuide(
-      openInitially: widget.guidePreference != null,
+      openInitially: false,
       key: key,
       preference: widget.guidePreference,
       model: _modelState,
@@ -369,9 +416,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
         child: SectionTarget(
           PersonalSection.projects,
           child: ProjectReportPanel(
-            key: ValueKey((widget.host.handle, deskWorkspace?.workspaceId)),
-            initialWorkspace: deskWorkspace,
-            takeDraft: takeProjectDraft,
+            key: ValueKey(widget.host.handle),
             editings: editings,
             creations: creations,
             gateway: ChatGateway(widget.host.handle),
@@ -523,6 +568,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
         child: SectionTarget(
           PersonalSection.workspace,
           child: WorkspacePanel(
+            key: directories,
             host: widget.host,
             onChanged: changed,
             onAccessStopping: (id) {
