@@ -88,6 +88,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
   int budget = 6;
   bool deleting = false;
   bool remoteOpen = false;
+  bool pauseRepair = false;
+  String? repairTask;
   bool autoRoles = false, pauseAfterRole = false;
   String? attemptedRevision;
   int syncFailures = 0;
@@ -209,6 +211,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     opening = null;
     suggestionNote = null;
     linkedProject = null;
+    repairTask = null;
+    pauseRepair = false;
     remoteOpen = false;
     autoRoles = pauseAfterRole = false;
     plan = null;
@@ -885,11 +889,17 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     timer?.cancel();
     setState(() {
       note = null;
+      repairTask = task;
+      pauseRepair = false;
       busy = '9B 分析失败原因 · 等待原任务，随后在本机隔离复测';
       reviewed.clear();
     });
     try {
       for (var i = 0; i < 80 && live(ticket); i++) {
+        if (pauseRepair) {
+          setState(() => note = '已暂停本机查询。设备可能仍在执行，继续时只查询原任务。');
+          return;
+        }
         final report = await resolveProjectRepair(
           handle: widget.handle,
           request: request,
@@ -915,7 +925,11 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       });
     } finally {
       if (live(ticket)) {
-        setState(() => busy = null);
+        setState(() {
+          repairTask = null;
+          pauseRepair = false;
+          busy = null;
+        });
         monitor(ticket, result!.fingerprint);
       }
     }
@@ -1726,6 +1740,16 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         if (busy != null) ...[
           if (!remoteOpen) const LinearProgressIndicator(),
           Text(busy!),
+          if (repairTask case final task?)
+            TextButton(
+              key: const ValueKey('repair-pause'),
+              onPressed: pauseRepair
+                  ? null
+                  : () => setState(() => pauseRepair = true),
+              child: Text(
+                '${taskLabel(task)} · ${pauseRepair ? "当前步骤结束后暂停" : "暂停后续查询"}',
+              ),
+            ),
           if (autoRoles)
             TextButton(
               key: const ValueKey('roles-pause-after'),

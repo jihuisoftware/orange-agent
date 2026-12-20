@@ -24,6 +24,66 @@ class _RepairPanelState extends State<_RepairPanel> {
   String? message;
   bool working = false;
   int used = 0;
+  ProjectRepairStatus? stored;
+  int refresh = 0;
+  @override
+  void initState() {
+    super.initState();
+    loadStatus();
+  }
+
+  Future<void> loadStatus() async {
+    final text = widget.goal.text.trim();
+    if (!validProjectInput(text)) return;
+    final generation = ++refresh;
+    try {
+      final row = await projectRepairStatus(
+        handle: widget.handle,
+        request: widget.request(text),
+      );
+      if (mounted &&
+          generation == refresh &&
+          !working &&
+          review == null &&
+          text == widget.goal.text.trim()) {
+        setState(() => stored = row);
+      }
+    } on BridgeError {
+      // Preview and dispatch revalidate the full request independently.
+    }
+  }
+
+  Future<void> cancel(ProjectRepairStatus pending) async {
+    if (working || pending.phase != 'waiting') return;
+    final q = widget.request(widget.goal.text.trim()), handle = widget.handle;
+    setState(() {
+      working = true;
+      message = null;
+    });
+    try {
+      final row = await projectRepairStatus(handle: handle, request: q);
+      if (!mounted || row != pending) return;
+      final actual = await node.inspectOwnedTask(
+        handle: handle,
+        peer: pending.peer,
+        id: pending.task,
+      );
+      if (!mounted) return;
+      if (actual.phase == 'running') {
+        await node.cancelOwnedTask(
+          handle: handle,
+          peer: pending.peer,
+          id: pending.task,
+        );
+      }
+      if (mounted) setState(() => message = '请查询原任务确认最终状态。未提交新的请求。');
+    } catch (_) {
+      if (mounted) setState(() => message = '无法确认取消结果。请查询原任务。');
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
   Timer? expiry;
   List<node.OwnedDevice> choices = const [];
 
@@ -154,13 +214,16 @@ class _RepairPanelState extends State<_RepairPanel> {
     } catch (_) {
       if (mounted) setState(() => message = '提交未确认。请核对原任务，系统不会自动重发。');
     } finally {
-      if (mounted) setState(() => working = false);
+      if (mounted) {
+        setState(() => working = false);
+        unawaited(loadStatus());
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final v = review;
+    final v = review, pending = stored?.phase == 'waiting' ? stored : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -169,14 +232,52 @@ class _RepairPanelState extends State<_RepairPanel> {
           TextField(
             key: const ValueKey('repair-goal'),
             controller: widget.goal,
-            enabled: !working,
+            enabled: !working && pending == null,
+            onChanged: (_) {
+              refresh++;
+              if (stored != null || choices.isNotEmpty || message != null) {
+                setState(() {
+                  stored = null;
+                  choices = const [];
+                  message = null;
+                });
+              }
+            },
             decoration: const InputDecoration(
               labelText: '用自有设备修复',
               hintText: '描述期望行为',
             ),
           ),
+          if (stored case final row?)
+            Text(
+              '${taskLabel(row.task)} · 9B 已调用 ${row.used}/${row.budget} · ${switch (row.phase) {
+                'waiting' => '待核对',
+                'claimed' => '已取回建议',
+                'failed' => '设备未完成',
+                _ => '建议未通过校验',
+              }}',
+            ),
           if (working)
             const LinearProgressIndicator()
+          else if (pending != null)
+            Wrap(
+              children: [
+                FilledButton.icon(
+                  key: const ValueKey('repair-resume'),
+                  onPressed: () => widget.resolve(
+                    widget.request(widget.goal.text.trim()),
+                    pending.task,
+                  ),
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('继续查询并在本机复测'),
+                ),
+                TextButton(
+                  key: const ValueKey('repair-cancel'),
+                  onPressed: () => cancel(pending),
+                  child: const Text('取消设备任务'),
+                ),
+              ],
+            )
           else
             OutlinedButton.icon(
               key: const ValueKey('repair-preview'),

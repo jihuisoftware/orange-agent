@@ -637,8 +637,21 @@ void main() {
         }
       }
 
+      final recovery = env['OA_RECOVER_REPAIR'] == '1';
       if (!chain) await tap(by('scope-check'));
       await done('原始测试通过 1，失败 2。');
+      if (recovery) {
+        // A local, deliberately incomplete proposal. It must not be written.
+        final first = paths.first;
+        await tap(by('scope-editor'));
+        await tap(by('scope-select-$first'));
+        await t.enterText(by('scope-from-$first'), '未记录');
+        await t.enterText(by('scope-to-$first'), '错误候选');
+        await t.pump();
+        await tap(by('scope-preview'));
+        await done('仍有失败，未写入源码');
+        expect(read(), before);
+      }
       if (env['OA_REPAIR_DEVICE'] == '1') {
         if (chain) {
           expect(
@@ -663,6 +676,7 @@ void main() {
           }
           final text = t.widget<SelectableText>(by('repair-content')).data!;
           expect(text, contains(prompt));
+          if (recovery) expect(text, contains('candidate rejected'));
           expect(text, isNot(contains(base)));
           final snippets = text
               .split('Candidate lines (ID file:line source):\n')
@@ -680,6 +694,29 @@ void main() {
           if (cancel) await tap(by('repair-discard'));
         }
         await tap(by('repair-approve'));
+        if (recovery) {
+          final pause = by('repair-pause');
+          final deadline = DateTime.now().add(const Duration(seconds: 16));
+          while (pause.evaluate().isEmpty) {
+            if (DateTime.now().isAfter(deadline)) fail('Missing repair pause');
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 35)),
+            );
+            await t.pump(const Duration(milliseconds: 60));
+          }
+          await t.ensureVisible(pause);
+          await t.pump();
+          await t.tap(pause);
+          await t.pump();
+          await wait(by('repair-resume'));
+          expect(read(), before);
+          final task = (await t.runAsync(jobs))!.single;
+          expect(find.textContaining(task.id.split('-').first), findsWidgets);
+          await tap(by('repair-resume'));
+          debugPrint(
+            'DEVICE_REPAIR rejectedLocal=true paused=true resumedOriginal=true',
+          );
+        }
       } else {
         await tap(by('scope-editor'));
         for (final (i, path) in paths.indexed) {

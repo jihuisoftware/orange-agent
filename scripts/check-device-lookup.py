@@ -29,7 +29,10 @@ def main():
     parser.add_argument('--natural', action='store_true', help='Withhold all symbol and file names')
     parser.add_argument('--repair',action='store_true')
     parser.add_argument('--chain',action='store_true',help='Plan and repair from one Chinese request')
+    parser.add_argument('--recover',action='store_true',help='Reject an incomplete suggestion, then pause and resume the 9B repair')
     args = parser.parse_args()
+    assert not (args.chain and args.recover)
+    if args.recover: args.repair=True
     expected=2 if args.chain else 1
     if args.chain: args.repair=True
     assert not (args.natural and args.repair)
@@ -56,7 +59,7 @@ def main():
             (lib/'run_phase.dart').write_text(
                 "String phaseLabel(String s) => s == 'recovery_required' ? '未记录' : '已完成';\n")
             initial=harness['snapshot'](repo)
-            env.update(OA_CHAIN='1' if args.chain else '0',OA_SCOPE_CASE='1',OA_REPAIR_DEVICE='1',
+            env.update(OA_RECOVER_REPAIR='1' if args.recover else '0',OA_CHAIN='1' if args.chain else '0',OA_SCOPE_CASE='1',OA_REPAIR_DEVICE='1',
                        OA_SYMBOL_HELPER=str(ROOT/'target/debug/examples/orange-project'),
                        ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve()))
         else:
@@ -97,6 +100,7 @@ def main():
                     result.check_returncode()
                     choices=['rust_symbol','rust_candidates'] if args.natural else ['rust_symbol']
                     if args.repair:
+                        if args.recover: assert 'rejectedLocal=true paused=true resumedOriginal=true' in result.stdout
                         assert 'DEVICE_REPAIR previews=2 submissions=1' in result.stdout
                         assert 'SCOPE_UI baseline=1/3 candidate=3/3' in result.stdout
                         assert initial==harness['snapshot'](repo)
