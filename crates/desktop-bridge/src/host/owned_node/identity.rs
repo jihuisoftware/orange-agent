@@ -23,9 +23,9 @@ fn check_status(status: u16) -> Result<()> {
     }))
 }
 
-pub(super) async fn inspect(a: &Access) -> Result<Device> {
+pub(super) async fn inspect(handle: &str, a: &Access) -> Result<Device> {
     if let Some(link) = &a.network {
-        return link.rpc(Operation::Describe, String::new()).await;
+        return link.rpc(handle, Operation::Describe, String::new()).await;
     }
     let response = a
         .request(Method::GET, "device")?

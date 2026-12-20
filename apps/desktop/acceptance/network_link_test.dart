@@ -89,6 +89,16 @@ void main() {
       );
       expect(items.single.device?.peer, peer);
       expect(items.single.availability, 'idle');
+      if (Platform.environment['ORANGE_LINK_OUTAGE'] == '1') {
+        signal('read-begin', true);
+        await wait('read-go');
+        for (var i = 0; i < 16; i++) {
+          final info = await node.inspectOwnedDevice(handle: h, peer: peer);
+          expect(info.peer, peer);
+        }
+        signal('read-end', true);
+        await wait('read-checked');
+      }
       final review = await node.reviewOwnedText(
         handle: h,
         peer: peer,
@@ -161,6 +171,12 @@ void main() {
           (await node.readOwnedLink(handle: h, peer: peer))?.state,
           'revoking',
         );
+        try {
+          await node.inspectOwnedDevice(handle: h, peer: peer);
+          fail('An unconfirmed withdrawal must also block a cached connection');
+        } on host.BridgeError catch (error) {
+          expect(error.code, 'NETWORK_LINK_PENDING');
+        }
         signal('blocked', true);
         await wait('online');
       }

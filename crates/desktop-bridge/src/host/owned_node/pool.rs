@@ -167,9 +167,10 @@ fn validate_profiles(entries: &[Capacity], at: i64) -> Result<()> {
     }
     Ok(())
 }
-async fn ready_state(a: &Access) -> Result<Capacity> {
+async fn ready_state(handle: &str, a: &Access) -> Result<Capacity> {
     let v: Capacity = if let Some(link) = &a.network {
-        link.rpc(Operation::Readiness, String::new()).await?
+        link.rpc(handle, Operation::Readiness, String::new())
+            .await?
     } else {
         query(a, "v1/readiness").await?
     };
@@ -231,7 +232,7 @@ pub(crate) async fn readiness(handle: String, peer: String) -> Result<PoolObserv
         return Err(changed());
     }
     let start = Instant::now();
-    let reading = ready_state(&a).await;
+    let reading = ready_state(&handle, &a).await;
     let elapsed = start.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
     if reading.as_ref().is_err_and(|e| e.code == "OWNED_DENIED") {
         clear_access(&handle, a.view.peer).await?;

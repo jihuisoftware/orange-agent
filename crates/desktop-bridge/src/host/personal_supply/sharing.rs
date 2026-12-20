@@ -137,8 +137,8 @@ fn payload(i: &SharingIntent) -> Result<Value, BridgeError> {
             {
                 return Err(invalid());
             }
-            if let Some(peak) = &i.peak_rate {
-                if i.approve_free
+            if let Some(peak) = &i.peak_rate
+                && (i.approve_free
                     || !valid_rate(peak)
                     || peak.rate_group != rate.rate_group
                     || peak.price_version == rate.price_version
@@ -151,10 +151,9 @@ fn payload(i: &SharingIntent) -> Result<Value, BridgeError> {
                     || revision(&peak.input_price, 0) < revision(&rate.input_price, 0)
                     || revision(&peak.output_price, 0) < revision(&rate.output_price, 0)
                     || (peak.input_price == rate.input_price
-                        && peak.output_price == rate.output_price)
-                {
-                    return Err(invalid());
-                }
+                        && peak.output_price == rate.output_price))
+            {
+                return Err(invalid());
             }
             match (&i.buyer, i.action.as_str()) {
                 (Some(buyer), "grant") if id(buyer) && buyer != &i.owner_id => {

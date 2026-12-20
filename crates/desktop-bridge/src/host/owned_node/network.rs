@@ -33,7 +33,9 @@ pub(super) fn install(c: &Connection) -> Result<()> {
           END;").map_err(storage)
 }
 
+#[derive(Clone)]
 pub(super) struct PathKey {
+    peer: String,
     request_id: String,
     route: Route,
     blocked: bool,
@@ -56,8 +58,9 @@ fn key_pair(raw: Vec<u8>) -> Result<SecretKey> {
         raw.as_slice().try_into().map_err(|_| invalid())?,
     ))
 }
+type StoredLink = (String, String, Vec<u8>, String, Option<String>);
 fn record(c: &Connection, peer: &str) -> Result<Option<Record>> {
-    let row:Option<(String,String,Vec<u8>,String,Option<String>)>=c.query_row(
+    let row:Option<StoredLink>=c.query_row(
        "SELECT p.device,n.request_id,n.secret,n.state,n.snapshot FROM owned_network n JOIN owned_peers p USING(peer)
         WHERE n.peer=? AND p.state!='revoked'",[peer],
        |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(storage)?;
@@ -126,6 +129,7 @@ impl Record {
     }
     fn path(&self) -> Result<PathKey> {
         Ok(PathKey {
+            peer: self.registration.peer.clone(),
             blocked: false,
             request_id: self.registration.request_id.clone(),
             key: self.key.clone(),
@@ -161,22 +165,119 @@ fn transport_error(e: orange_network::Error) -> BridgeError {
         _ => unavailable(),
     }
 }
-// Each operation owns a fresh iroh endpoint. Serialize endpoint lifetimes
-// per process to avoid two live registrations with the same endpoint key.
+// A Host may retain one approved transport briefly between related reads.
+// It stores no prompt, permission or result. The actor checks the original
+// registration on both sides of every network operation.
+const IDLE: Duration = Duration::from_secs(6);
+pub(crate) struct IdleEndpoint {
+    id: Uuid,
+    request: String,
+    route: Route,
+    since: Instant,
+    net: Network,
+}
+impl IdleEndpoint {
+    fn matches(&self, path: &PathKey) -> bool {
+        self.since.elapsed() < IDLE
+            && self.request == path.request_id
+            && self.route == path.route
+            && self.net.id() == path.route.binding.caller
+    }
+}
+#[derive(Clone, Copy)]
+enum Use {
+    Activate,
+    Withdraw,
+    Call(Operation),
+}
+// Serialize endpoint lifetimes so a new endpoint cannot race a previous
+// registration using the same key, even while the UI is changing hosts.
 static CALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn expire(handle: String, id: Uuid) {
+    tokio::time::sleep(IDLE).await;
+    let _guard = CALL.lock().await;
+    let old = local(&handle, move |h| {
+        if h.owned_endpoint
+            .as_ref()
+            .is_some_and(|entry| entry.id == id)
+        {
+            return Ok(h.owned_endpoint.take());
+        }
+        Ok(None)
+    })
+    .await;
+    if let Ok(Some(entry)) = old {
+        entry.net.close().await;
+    }
+}
+
 impl PathKey {
+    fn check(&self, h: &Host, usage: Use) -> Result<()> {
+        let c = db(h)?;
+        let peer = check_peer(&c, &self.peer)?;
+        let row = record(&c, &self.peer)?.ok_or_else(changed)?;
+        if row.registration.request_id != self.request_id
+            || row.registration.device != peer.view.device
+            || self.key.public().to_string() != row.registration.caller
+            || row.snapshot.as_ref().and_then(|s| s.route.as_ref()) != Some(&self.route)
+        {
+            return Err(changed());
+        }
+        let allowed =
+            match usage {
+                Use::Activate => row.state == "activating",
+                Use::Withdraw => row.state == "revoking"
+                    && c.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM owned_network_withdrawals WHERE request_id=?)",
+                        [&self.request_id],
+                        |v| v.get::<_, bool>(0),
+                    )
+                    .map_err(storage)?,
+                Use::Call(op) => {
+                    !self.blocked
+                        && (row.state == "active"
+                            || (op == Operation::Describe && row.state == "activating"))
+                }
+            };
+        if !allowed {
+            return Err(locked());
+        }
+        Ok(())
+    }
     fn authority(&self) -> Result<Destination> {
         Destination::relayed(&self.route.coordinator, &self.route.relay).map_err(transport_error)
     }
-    async fn endpoint(&self) -> Result<Network> {
-        Network::relay_only(self.key.clone(), Role::Caller, &self.route.relay)
+    async fn endpoint(&self, handle: &str, usage: Use) -> Result<Network> {
+        let requested = self.clone();
+        let idle = local(handle, move |h| {
+            requested.check(h, usage)?;
+            Ok(h.owned_endpoint.take())
+        })
+        .await?;
+        if let Some(entry) = idle {
+            if matches!(usage, Use::Call(_)) && entry.matches(self) {
+                return Ok(entry.net);
+            }
+            entry.net.close().await;
+        }
+        let ep = Network::relay_only(self.key.clone(), Role::Caller, &self.route.relay)
             .await
-            .map_err(transport_error)
+            .map_err(transport_error)?;
+        // The handshake can take seconds. Re-check before sending any request.
+        let requested = self.clone();
+        if let Err(e) = local(handle, move |h| requested.check(h, usage)).await {
+            ep.close().await;
+            return Err(e);
+        }
+        Ok(ep)
     }
-    async fn vote(&self, revoke: bool) -> Result<()> {
+    async fn vote(&self, handle: &str, revoke: bool) -> Result<()> {
         let _guard = CALL.lock().await;
         let to = self.authority()?;
-        let ep = self.endpoint().await?;
+        let ep = self
+            .endpoint(handle, if revoke { Use::Withdraw } else { Use::Activate })
+            .await?;
         let binding = self.route.binding.clone();
         let action = if revoke {
             Control::Revoke { binding }
@@ -192,6 +293,7 @@ impl PathKey {
     }
     pub(super) async fn rpc<T: serde::de::DeserializeOwned>(
         &self,
+        handle: &str,
         op: Operation,
         payload: String,
     ) -> Result<T> {
@@ -202,12 +304,46 @@ impl PathKey {
         let authority = self.authority()?;
         let dest = Destination::relayed(&self.route.binding.node, &self.route.relay)
             .map_err(transport_error)?;
-        let ep = self.endpoint().await?;
-        let response = ep
+        let ep = self.endpoint(handle, Use::Call(op)).await?;
+        let raw = match ep
             .request(&authority, &dest, &self.route.binding, op, payload)
-            .await;
-        ep.close().await;
-        let raw = response.map_err(transport_error)?;
+            .await
+        {
+            Ok(raw) => raw,
+            Err(e) => {
+                ep.close().await;
+                return Err(transport_error(e));
+            }
+        };
+        let id = Uuid::new_v4();
+        let requested = self.clone();
+        let net = ep.clone();
+        let saved = local(handle, move |h| {
+            requested.check(h, Use::Call(op))?;
+            h.owned_endpoint = Some(IdleEndpoint {
+                id,
+                request: requested.request_id,
+                route: requested.route,
+                since: Instant::now(),
+                net,
+            });
+            Ok(())
+        })
+        .await;
+        if let Err(e) = saved {
+            ep.close().await;
+            return Err(
+                if matches!(
+                    op,
+                    Operation::Submit | Operation::Cancel | Operation::Forget
+                ) {
+                    unknown(())
+                } else {
+                    e
+                },
+            );
+        }
+        tokio::spawn(expire(handle.to_owned(), id));
         serde_json::from_str(&raw).map_err(|_| unknown(()))
     }
 }
@@ -277,6 +413,7 @@ async fn remove(handle: &str, r: &Registration) -> Result<()> {
             return Err(changed());
         }
         h.owned_review = None;
+        h.owned_endpoint = None;
         Ok(())
     })
     .await
@@ -384,10 +521,13 @@ pub(crate) async fn activate(
     })
     .await?;
     // This is one idempotent identity vote, never a model command.
-    link.vote(false).await?;
+    link.vote(&handle, false).await?;
     let mut verified = false;
     for _ in 0..8 {
-        match link.rpc::<Device>(Operation::Describe, String::new()).await {
+        match link
+            .rpc::<Device>(&handle, Operation::Describe, String::new())
+            .await
+        {
             Ok(info) => {
                 a.verify(&info)?;
                 verified = true;
@@ -454,7 +594,7 @@ pub(crate) async fn withdraw(
         Ok((a, r, authorized))
     })
     .await?;
-    if authorized && r.path()?.vote(true).await.is_ok() {
+    if authorized && r.path()?.vote(&handle, true).await.is_ok() {
         return remove(&handle, &r.registration).await;
     }
     // A pending registration has not approved any relay. Only the original

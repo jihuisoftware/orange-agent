@@ -10,7 +10,7 @@ rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
-orange-network = { path = "vendor/network-4198a14ceef3/crates/orange-network", version = "=0.1.0" }
+orange-network = { path = "vendor/network-3b2ea4a00cd8/crates/orange-network", version = "=0.1.0" }
 flutter_rust_bridge = "=2.13.0"
 orange-agent-runtime = { path = "vendor/runtime-353523a/crates/agent-runtime", version = "=0.1.0" }
 orange-domain = { path = "vendor/runtime-353523a/crates/domain", version = "=0.1.0" }

@@ -343,14 +343,16 @@ async fn model_catalog(
     let profiles: Vec<Device> = if let Some(link) = &a.network
         && route == "studio-models"
     {
-        link.rpc(Operation::Models, String::new()).await?
+        link.rpc(&handle, Operation::Models, String::new()).await?
     } else {
         let req = a
             .request(Method::GET, route)?
             .timeout(Duration::from_secs(5));
         match response(req).await {
             Ok(list) => list,
-            Err(err) if err.code == "OWNED_NOT_FOUND" => vec![identity::inspect(&a).await?],
+            Err(err) if err.code == "OWNED_NOT_FOUND" => {
+                vec![identity::inspect(&handle, &a).await?]
+            }
             Err(err) => return Err(err),
         }
     };
@@ -645,6 +647,7 @@ pub(crate) async fn confirm_bound(
             };
             let receipt: Receipt = if let Some(link) = &a.network {
                 link.rpc(
+                    &handle,
                     Operation::Submit,
                     serde_json::to_string(&body).map_err(storage)?,
                 )
@@ -660,7 +663,7 @@ pub(crate) async fn confirm_bound(
 pub(crate) async fn check(handle: String, peer: String) -> Result<OwnedDevice> {
     let id = peer.clone();
     let a = local(&handle, move |h| access(&db(h)?, &id)).await?;
-    let result = match identity::inspect(&a).await {
+    let result = match identity::inspect(&handle, &a).await {
         Ok(info) => info,
         Err(e) if e.code == "OWNED_DENIED" => {
             clear_access(&handle, peer).await?;
@@ -674,6 +677,7 @@ pub(crate) async fn revoke(handle: String, peer: String) -> Result<()> {
     let id = peer.clone();
     let a = local(&handle, move |h| {
         h.device_pool.reset();
+        h.owned_endpoint = None;
         h.owned_review = None;
         h.owned_plan = None;
         h.virtual_review=None;
@@ -705,6 +709,7 @@ async fn clear_access(handle: &str, peer: String) -> Result<()> {
         )
         .map_err(storage)?;
         h.device_pool.reset();
+        h.owned_endpoint = None;
         h.owned_review = None;
         h.owned_plan = None;
         h.virtual_review = None;
@@ -794,7 +799,7 @@ pub(super) async fn task_detail(
             Action::Cancel => Operation::Cancel,
             Action::Delete => Operation::Forget,
         };
-        let receipt: Receipt = link.rpc(op, id.clone()).await?;
+        let receipt: Receipt = link.rpc(&handle, op, id.clone()).await?;
         return Ok((
             save_receipt(&handle, a, id, proof, revision, receipt).await?,
             None,
