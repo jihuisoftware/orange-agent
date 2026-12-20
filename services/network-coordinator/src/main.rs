@@ -86,8 +86,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             // Deliver the QUIC close while the relay is still reachable.
             net.close().await;
-            relay.shutdown().await?;
-            stopped?;
+            match relay.shutdown().await {
+                Ok(()) => {}
+                Err(network_relay::Error::Withdrawn) => {
+                    eprintln!("Managed relay closed after confirmed withdrawal")
+                }
+                Err(error) => return Err(format!("managed relay shutdown failed: {error}").into()),
+            }
+            stopped
+                .map_err(|error| format!("managed coordinator stopped unexpectedly: {error:?}"))?;
         }
         ("serve", [relay]) => {
             let auth = Authority::open(&db)?;

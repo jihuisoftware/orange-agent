@@ -25,12 +25,29 @@ impl Allowance for Source {
             .reserve_traffic(&self.binding, bytes)
             .map_err(|e| match e {
                 Refusal::Busy => Error::Exhausted,
+                // A final QUIC frame can cross a block boundary after the
+                // revocation commit but before the relay watcher shuts down.
+                // Never refill. Only an exact, durable withdrawal is terminal.
+                Refusal::Denied if authority.withdrawn(&self.binding) == Ok(true) => {
+                    Error::Withdrawn
+                }
                 _ => Error::Unavailable,
             })
     }
 }
 
 impl Authority {
+    fn withdrawn(&self, b: &Binding) -> Result<bool> {
+        self.db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM bindings
+               WHERE id=? AND caller=? AND node=? AND epoch-1=? AND revoked=1)",
+                params![b.id, b.caller, b.node, b.epoch],
+                |row| row.get(0),
+            )
+            .map_err(unavailable)
+    }
+
     pub fn traffic_usage(&self, b: &Binding) -> Result<Option<TrafficUsage>> {
         if !b.valid() {
             return Err(Refusal::Denied);
@@ -148,6 +165,38 @@ impl Authority {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn post_revocation_refill_is_distinct_from_a_storage_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("control.sqlite");
+        let open = || Authority::open(&path).unwrap();
+        let binding = open().propose("1".repeat(64), "2".repeat(64)).unwrap();
+        let source = Source {
+            db: Mutex::new(open()),
+            binding: binding.clone(),
+        };
+        assert!(matches!(
+            source.reserve(BLOCK_BYTES),
+            Err(Error::Unavailable)
+        ));
+        open().relay_traffic(&binding, None).unwrap();
+        assert_eq!(source.reserve(BLOCK_BYTES).unwrap(), BLOCK_BYTES);
+        let prior = open().traffic_usage(&binding).unwrap();
+        open().retire(&binding).unwrap();
+        assert!(matches!(source.reserve(BLOCK_BYTES), Err(Error::Withdrawn)));
+        assert_eq!(open().traffic_usage(&binding).unwrap(), prior);
+        let mut unrelated = binding;
+        unrelated.node = "3".repeat(64);
+        let wrong = Source {
+            db: Mutex::new(open()),
+            binding: unrelated,
+        };
+        assert!(matches!(
+            wrong.reserve(BLOCK_BYTES),
+            Err(Error::Unavailable)
+        ));
+    }
+
     #[test]
     fn restart_and_simultaneous_reservations_cannot_refill_traffic() {
         let tmp = tempfile::tempdir().expect("scratch");

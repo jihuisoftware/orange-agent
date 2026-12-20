@@ -37,6 +37,8 @@ pub enum Error {
     Unavailable,
     #[error("relay traffic allowance exhausted")]
     Exhausted,
+    #[error("relay authority confirmed this binding was withdrawn")]
+    Withdrawn,
     #[error("connection closed")]
     Disconnected,
 }
