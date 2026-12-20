@@ -31,7 +31,9 @@ def main():
     parser.add_argument('--chain',action='store_true',help='Plan and repair from one Chinese request')
     parser.add_argument('--recover',action='store_true',help='Reject an incomplete suggestion, then pause and resume the 9B repair')
     parser.add_argument('--product',type=Path,help='Empty private directory for reviewing the exact product payload')
+    parser.add_argument('--memory',action='store_true',help='Independent real device headings case in --product mode')
     args = parser.parse_args()
+    assert not args.memory or args.product
     if args.product: args.chain=True
     assert not (args.chain and args.recover)
     if args.recover: args.repair=True
@@ -62,11 +64,18 @@ def main():
                     archive.seek(0)
                     with tarfile.open(fileobj=archive) as tf:
                         tf.extractall(repo,filter='data')
-                source=(ROOT/'scripts/port-entry.dart.in').read_text()
-                with (repo/'apps/desktop/test/port_entry_test.dart').open('x') as test:
-                    test.write(source.replace('__CASES__',"'12a34', '543210'"))
-                (base/'holdout.dart').write_text(source.replace('__CASES__',
-                    "'43148!', '-5555', '１２1024', '123456', '1.234', ' 1234'"))
+                if args.memory:
+                    source=(ROOT/'scripts/memory-heading.dart.in').read_text()
+                    with (repo/'apps/desktop/test/memory_heading_test.dart').open('x') as test:
+                        test.write(source.replace('__CASES__','1280, 256, null'))
+                    (base/'holdout.dart').write_text(source.replace('__CASES__','null, 0, 17, 2049, 8191'))
+                    env['OA_MEMORY_CASE']='1'
+                else:
+                    source=(ROOT/'scripts/port-entry.dart.in').read_text()
+                    with (repo/'apps/desktop/test/port_entry_test.dart').open('x') as test:
+                        test.write(source.replace('__CASES__',"'12a34', '543210'"))
+                    (base/'holdout.dart').write_text(source.replace('__CASES__',
+                        "'43148!', '-5555', '１２1024', '123456', '1.234', ' 1234'"))
                 env['OA_REVIEW_DIR']=str(gate)
                 print('PRODUCT original='+subprocess.check_output(
                     ['git','-C',ROOT,'rev-parse','HEAD'],text=True).strip(),flush=True)

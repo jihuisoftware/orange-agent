@@ -736,6 +736,7 @@ pub(crate) async fn related_tests(
     if inventory.incomplete {
         return Err(failure("DESK_INDEX_PARTIAL"));
     }
+    let mut covering = Vec::new();
     let mut graph = BTreeMap::new();
     let mut direct = Vec::new();
     let mut ranked = Vec::new();
@@ -755,6 +756,9 @@ pub(crate) async fn related_tests(
             .filter_map(|name| targets.get(name))
             .map(|(_, weight)| weight)
             .sum();
+        if targets.len() > 1 && targets.keys().all(|name| deps.contains(name)) {
+            covering.push((std::cmp::Reverse(score), path.clone()));
+        }
         if score != 0 {
             let mentions = text
                 .lines()
@@ -778,7 +782,9 @@ pub(crate) async fn related_tests(
     }
     // Prefer tests that actually mention a target over unrelated coverage
     // of its callers. Fall back to import edges for indirect UI tests.
-    if !direct.is_empty() {
+    if !covering.is_empty() {
+        ranked = covering;
+    } else if !direct.is_empty() {
         ranked = direct;
     }
     ranked.sort();

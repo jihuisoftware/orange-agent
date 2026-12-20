@@ -501,7 +501,10 @@ void main() {
       final chain = env['OA_CHAIN'] == '1';
       final reviewDir = env['OA_REVIEW_DIR'];
       final product = reviewDir != null;
-      final prompt = product
+      final memory = env['OA_MEMORY_CASE'] == '1';
+      final prompt = memory
+          ? '请改进 Flutter 桌面自有设备的显存提示。在设备状态“可用显存不足”和计划状态“等待显存释放”的标题后都追加（可用 N MiB），其中 N 使用实际可用显存，零也要显示。读不到数值时保留原文，其他状态保持不变。'
+          : product
           ? '请修复 Flutter 桌面“服务端口”和“MCP 端口”粘贴时悄悄改变数字的问题。整段只要含非英文数字或超过五位就清空整个输入框，不能只删非法字符或截到五位，保留正常数字输入和原有范围检查。'
           : '请修复 Flutter 界面任务状态标签的中文提示，待确认和恢复状态都显示成了“未记录”，保留已完成状态。';
       late String peer;
@@ -557,7 +560,9 @@ void main() {
         });
       }
       final (tap, wait) = await openLinkedProject(t, title);
-      final suite = product
+      final suite = memory
+          ? 'apps/desktop/test/memory_heading_test.dart'
+          : product
           ? 'apps/desktop/test/port_entry_test.dart'
           : 'apps/desktop/test/personal_labels_test.dart';
       if (chain) {
@@ -619,7 +624,12 @@ void main() {
         expect(t.widget<TextField>(by('scope-paths')).controller!.text, suite);
         expect(by('desk-phase'), findsNothing);
       }
-      final paths = product
+      final paths = memory
+          ? const [
+              'apps/desktop/lib/node_availability.dart',
+              'apps/desktop/lib/owned_run_dialog.dart',
+            ]
+          : product
           ? const [
               'apps/desktop/lib/chat_routes.dart',
               'apps/desktop/lib/extensions_panel.dart',
@@ -637,7 +647,10 @@ void main() {
       Future<void> done(String label) async {
         final end = DateTime.now().add(const Duration(seconds: 150));
         while (find.text(label).evaluate().isEmpty) {
-          if (by('desk-notice').evaluate().isNotEmpty) {
+          if (by('desk-notice').evaluate().isNotEmpty ||
+              product &&
+                  label.startsWith('复测通过') &&
+                  find.text('仍有失败，未写入源码').evaluate().isNotEmpty) {
             if (product) {
               await t.runAsync(() async {
                 for (final job in await jobs()) {
@@ -654,6 +667,9 @@ void main() {
                   }
                 }
               });
+            }
+            if (by('desk-notice').evaluate().isEmpty) {
+              fail('Error: 复测仍有失败，未写入源码');
             }
             fail('Error: ${t.widget<Text>(by('desk-notice')).data!}');
           }
@@ -709,6 +725,8 @@ void main() {
           final snippets = text
               .split('Candidate lines (ID file:line source):\n')
               .last
+              .split('\n用户要求：')
+              .first
               .trim()
               .split('\n');
           if (product) {
