@@ -9,7 +9,7 @@ import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<StudioSession> checkpointStudioEditor({
   required String handle,
@@ -25,6 +25,17 @@ Future<StudioSession> checkpointStudioEditor({
   revision: revision,
   draft: draft,
   preferences: preferences,
+);
+
+/// Without explicit opt-in the directory never touches a paired endpoint.
+Future<List<StudioModelOption>> studioModelDirectory({
+  required String handle,
+  String? localModelId,
+  required bool includeOwned,
+}) => RustLib.instance.api.crateApiStudioStudioModelDirectory(
+  handle: handle,
+  localModelId: localModelId,
+  includeOwned: includeOwned,
 );
 
 Future<List<OwnedDevice>> studioDeviceModels({
@@ -578,6 +589,50 @@ class StudioMatch {
           line == other.line &&
           excerpt == other.excerpt &&
           shortened == other.shortened;
+}
+
+/// One concrete choice. The catalog is read-only and grants no right to send.
+class StudioModelOption {
+  final String? localModelId;
+  final OwnedDevice? device;
+  final String modelSha256;
+  final int contextTokens;
+  final String availability;
+  final int? latencyMs;
+  final bool recommended;
+
+  const StudioModelOption({
+    this.localModelId,
+    this.device,
+    required this.modelSha256,
+    required this.contextTokens,
+    required this.availability,
+    this.latencyMs,
+    required this.recommended,
+  });
+
+  @override
+  int get hashCode =>
+      localModelId.hashCode ^
+      device.hashCode ^
+      modelSha256.hashCode ^
+      contextTokens.hashCode ^
+      availability.hashCode ^
+      latencyMs.hashCode ^
+      recommended.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudioModelOption &&
+          runtimeType == other.runtimeType &&
+          localModelId == other.localModelId &&
+          device == other.device &&
+          modelSha256 == other.modelSha256 &&
+          contextTokens == other.contextTokens &&
+          availability == other.availability &&
+          latencyMs == other.latencyMs &&
+          recommended == other.recommended;
 }
 
 /// Saved editor defaults. Contains no credential, consent, or selected text.

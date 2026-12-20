@@ -1,6 +1,7 @@
 //! Personal device only. Reviewing an offer or a prompt never opens a socket.
 //! Pairing payloads and questions live in memory only. Persist the local credential
 //! and operation identity before I/O so losing a reply never requires a new POST.
+pub(crate) mod directory;
 pub(crate) mod hub;
 mod identity;
 pub(crate) mod pool;

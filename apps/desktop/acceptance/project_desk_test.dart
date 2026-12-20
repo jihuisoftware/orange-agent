@@ -348,6 +348,7 @@ void main() {
       });
       final (tap, wait) = await openLinkedProject(t, title);
       await tap(by('studio-model'));
+      await tap(by('studio-owned-scope'));
       await tap(by('studio-device-$peer-$digest'));
       final natural = env['OA_NATURAL_LOOKUP'] == '1';
       final text = natural
@@ -578,6 +579,7 @@ void main() {
       if (chain) {
         final sha = env['OA_REMOTE_MODEL']!;
         await tap(by('studio-model'));
+        await tap(by('studio-owned-scope'));
         await tap(by('studio-device-$peer-$sha'));
         await t.enterText(by('studio-input'), prompt);
         await t.pump();

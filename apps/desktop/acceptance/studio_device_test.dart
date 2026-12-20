@@ -115,6 +115,7 @@ void main() {
     expect(t.widget<TextField>(key('studio-input')).controller!.text, prompt);
     expect(find.text('重新显示项目与会话'), findsNothing);
     await click('studio-model');
+    await click('studio-owned-scope');
     final digest =
         Platform.environment['ORANGE_TEST_MODEL'] ?? pairing.modelSha256;
     await click('studio-device-$peer-$digest');

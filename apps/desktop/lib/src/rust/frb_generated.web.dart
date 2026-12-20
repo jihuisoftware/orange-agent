@@ -667,6 +667,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StudioMatch> dco_decode_list_studio_match(dynamic raw);
 
   @protected
+  List<StudioModelOption> dco_decode_list_studio_model_option(dynamic raw);
+
+  @protected
   List<StudioProject> dco_decode_list_studio_project(dynamic raw);
 
   @protected
@@ -1207,6 +1210,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioMatch dco_decode_studio_match(dynamic raw);
+
+  @protected
+  StudioModelOption dco_decode_studio_model_option(dynamic raw);
 
   @protected
   StudioPreferences dco_decode_studio_preferences(dynamic raw);
@@ -2171,6 +2177,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StudioMatch> sse_decode_list_studio_match(SseDeserializer deserializer);
 
   @protected
+  List<StudioModelOption> sse_decode_list_studio_model_option(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<StudioProject> sse_decode_list_studio_project(
     SseDeserializer deserializer,
   );
@@ -2845,6 +2856,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StudioMatch sse_decode_studio_match(SseDeserializer deserializer);
+
+  @protected
+  StudioModelOption sse_decode_studio_model_option(
+    SseDeserializer deserializer,
+  );
 
   @protected
   StudioPreferences sse_decode_studio_preferences(SseDeserializer deserializer);
@@ -4097,6 +4113,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_studio_model_option(
+    List<StudioModelOption> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_studio_project(
     List<StudioProject> self,
     SseSerializer serializer,
@@ -4965,6 +4987,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_studio_match(StudioMatch self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_studio_model_option(
+    StudioModelOption self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_studio_preferences(

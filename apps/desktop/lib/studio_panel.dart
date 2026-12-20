@@ -25,6 +25,7 @@ import 'studio_context.dart';
 import 'studio_attachment.dart';
 import 'vision_dialog.dart';
 import 'studio_markdown.dart';
+import 'studio_model_picker.dart';
 
 /// Persistent local chats are deliberately separate from device and tool sessions.
 class StudioPanel extends StatefulWidget {
@@ -227,30 +228,6 @@ class StudioPanelState extends State<StudioPanel> {
     return true;
   }
 
-  Future<List<OwnedDevice>> pairedModels() async {
-    final devices = await listOwnedDevices(handle: c.handle);
-    final groups = await Future.wait(
-      devices.where((d) => d.state == 'ready').map((d) async {
-        try {
-          return await studioDeviceModels(handle: c.handle, peer: d.peer);
-        } catch (_) {
-          // Keep paired devices visible while offline, but never send via a fallback.
-          return [
-            OwnedDevice(
-              device: d.device,
-              peer: d.peer,
-              endpoint: d.endpoint,
-              backend: d.backend,
-              modelSha256: d.modelSha256,
-              state: 'unreachable',
-            ),
-          ];
-        }
-      }),
-    );
-    return groups.expand((group) => group).toList();
-  }
-
   Future<void> projectTools() async {
     if (c.busy || c.hidden || c.project?.locked != false) return;
     if (dirty && !await _saveEditor()) return;
@@ -382,100 +359,58 @@ class StudioPanelState extends State<StudioPanel> {
   }
 
   Future<void> chooseModel() async {
-    if (c.busy) return;
-    final devices = pairedModels();
-    final target = await showDialog<Object>(
+    if (c.busy ||
+        c.hidden ||
+        _dispatching ||
+        c.room?.head.unconfirmed == true) {
+      return;
+    }
+    final origin = c.room?.head, project = c.projectId, local = connection;
+    final before = remote, handle = c.handle;
+    final compatible = !differentModel && !_wrongProfile;
+    final choice = await showDialog<Object>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('选择模型'),
-        children: [
-          SizedBox(
-            width: 420,
-            child: ListTile(
-              key: const ValueKey('studio-local-model'),
-              leading: const Icon(Icons.laptop_outlined),
-              title: Text(
-                widget.localModel == null && connection == null
-                    ? '本机'
-                    : '本机 · $modelLabel',
-              ),
-              subtitle: Text(
-                connection != null
-                    ? '已连接'
-                    : widget.localModel == null
-                    ? '本机服务未连接'
-                    : '选择后可在会话里启动',
-              ),
-              trailing: remote == null ? const Icon(Icons.check) : null,
-              onTap: () => Navigator.pop(ctx, 'local'),
-            ),
-          ),
-          if (widget.localModel != null)
-            ListTile(
-              leading: const Icon(Icons.tune),
-              title: const Text('本机模型设置'),
-              onTap: () => Navigator.pop(ctx, 'settings'),
-            ),
-          const Divider(),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(24, 6, 20, 6),
-            child: Text('自有设备'),
-          ),
-          FutureBuilder<List<OwnedDevice>>(
-            future: devices,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return const ListTile(title: Text('无法读取配对记录'));
-              }
-              if (!snapshot.hasData) return const LinearProgressIndicator();
-              final ready = snapshot.data!;
-              if (ready.isEmpty) return const ListTile(title: Text('还没有已配对设备'));
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final d in ready)
-                    ListTile(
-                      key: ValueKey('studio-device-${d.peer}-${d.modelSha256}'),
-                      enabled: d.state == 'ready',
-                      leading: const Icon(Icons.dns_outlined),
-                      title: Text(
-                        d.state == 'ready'
-                            ? ownedModelLabel(d.modelSha256)
-                            : '设备暂时无法连接',
-                      ),
-                      subtitle: Text(
-                        '${d.state == "ready" ? "可连接" : "离线"} · ${d.backend == "nvidia-llama.cpp" ? "NVIDIA GPU" : "CPU"} · ${d.endpoint}',
-                      ),
-                      trailing:
-                          remote?.peer == d.peer &&
-                              remote?.modelSha256 == d.modelSha256
-                          ? const Icon(Icons.check)
-                          : null,
-                      onTap: d.state == 'ready'
-                          ? () => Navigator.pop(ctx, d)
-                          : null,
-                    ),
-                ],
-              );
-            },
-          ),
-          ListTile(
-            title: const Text('添加或管理设备'),
-            leading: const Icon(Icons.devices),
-            onTap: () => Navigator.pop(ctx, 'devices'),
-          ),
-        ],
+      builder: (_) => StudioModelPicker(
+        selected: before,
+        localName: modelLabel,
+        localSettings: widget.localModel != null,
+        localConnected: local != null,
+        localCompatible: compatible,
+        load: (includeOwned) => studioModelDirectory(
+          handle: handle,
+          localModelId: compatible ? local?.modelId : null,
+          includeOwned: includeOwned,
+        ),
       ),
     );
-    if (!mounted || c.hidden || c.busy || target == null) return;
-    if (target is OwnedDevice) {
-      selectDevice(target);
-    } else if (target == 'local') {
+    if (!mounted ||
+        c.hidden ||
+        c.busy ||
+        choice == null ||
+        c.handle != handle ||
+        c.room?.head != origin ||
+        c.projectId != project ||
+        remote != before) {
+      return;
+    }
+    if (choice is StudioModelOption) {
+      if (choice.device == null &&
+          (local == null ||
+              connection != local ||
+              choice.localModelId != local.modelId)) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('本机模型已变化，请重新选择。')));
+        return;
+      }
+      selectDevice(choice.device);
+    } else if (choice == ModelSetup.local) {
       selectDevice(null);
-    } else {
+    } else if (choice == ModelSetup.devices || choice == ModelSetup.settings) {
       PersonalNavigation.jumpTo(
         context,
-        target == 'devices' ? PersonalSection.devices : PersonalSection.models,
+        choice == ModelSetup.devices
+            ? PersonalSection.devices
+            : PersonalSection.models,
       );
     }
   }

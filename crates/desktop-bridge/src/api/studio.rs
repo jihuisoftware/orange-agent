@@ -84,6 +84,27 @@ pub struct StudioDeviceProgress {
     pub preview: Option<String>,
 }
 
+/// One concrete choice. The catalog is read-only and grants no right to send.
+#[derive(Debug, Clone)]
+pub struct StudioModelOption {
+    pub local_model_id: Option<String>,
+    pub device: Option<super::owned_node::OwnedDevice>,
+    pub model_sha256: String,
+    pub context_tokens: u32,
+    pub availability: String,
+    pub latency_ms: Option<u32>,
+    pub recommended: bool,
+}
+
+/// Without explicit opt-in the directory never touches a paired endpoint.
+pub async fn studio_model_directory(
+    handle: String,
+    local_model_id: Option<String>,
+    include_owned: bool,
+) -> Result<Vec<StudioModelOption>, BridgeError> {
+    crate::host::owned_node::directory::options(handle, local_model_id, include_owned).await
+}
+
 pub async fn studio_device_models(
     handle: String,
     peer: String,

@@ -161,6 +161,10 @@ void main() {
         'model choices',
       );
       expect(find.text('添加或管理设备'), findsOneWidget);
+      await wait(
+        () => key('studio-local-model').evaluate().isNotEmpty,
+        'local model listing',
+      );
       Navigator.of(t.element(key('studio-local-model'))).pop();
       await t.pumpAndSettle();
       for (final size in [

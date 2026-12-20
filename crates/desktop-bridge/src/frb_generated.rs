@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1543332140;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1158110694;
 
 // Section: executor
 
@@ -14689,6 +14689,49 @@ fn wire__crate__api__studio__studio_files_impl(
         },
     )
 }
+fn wire__crate__api__studio__studio_model_directory_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "studio_model_directory",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_handle = <String>::sse_decode(&mut deserializer);
+            let api_local_model_id = <Option<String>>::sse_decode(&mut deserializer);
+            let api_include_owned = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::host::BridgeError>(
+                    (move || async move {
+                        let output_ok = crate::api::studio::studio_model_directory(
+                            api_handle,
+                            api_local_model_id,
+                            api_include_owned,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__studio__studio_preview_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -18542,6 +18585,20 @@ impl SseDecode for Vec<crate::api::studio::StudioMatch> {
     }
 }
 
+impl SseDecode for Vec<crate::api::studio::StudioModelOption> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::studio::StudioModelOption>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::studio::StudioProject> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -21667,6 +21724,29 @@ impl SseDecode for crate::api::studio::StudioMatch {
     }
 }
 
+impl SseDecode for crate::api::studio::StudioModelOption {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_localModelId = <Option<String>>::sse_decode(deserializer);
+        let mut var_device =
+            <Option<crate::api::owned_node::OwnedDevice>>::sse_decode(deserializer);
+        let mut var_modelSha256 = <String>::sse_decode(deserializer);
+        let mut var_contextTokens = <u32>::sse_decode(deserializer);
+        let mut var_availability = <String>::sse_decode(deserializer);
+        let mut var_latencyMs = <Option<u32>>::sse_decode(deserializer);
+        let mut var_recommended = <bool>::sse_decode(deserializer);
+        return crate::api::studio::StudioModelOption {
+            local_model_id: var_localModelId,
+            device: var_device,
+            model_sha256: var_modelSha256,
+            context_tokens: var_contextTokens,
+            availability: var_availability,
+            latency_ms: var_latencyMs,
+            recommended: var_recommended,
+        };
+    }
+}
+
 impl SseDecode for crate::api::studio::StudioPreferences {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -23937,163 +24017,166 @@ fn pde_ffi_dispatcher_primary_impl(
             wire__crate__api__studio__studio_device_models_impl(port, ptr, rust_vec_len, data_len)
         }
         341 => wire__crate__api__studio__studio_files_impl(port, ptr, rust_vec_len, data_len),
-        342 => wire__crate__api__studio__studio_preview_impl(port, ptr, rust_vec_len, data_len),
-        343 => wire__crate__api__studio__studio_projects_impl(port, ptr, rust_vec_len, data_len),
-        344 => wire__crate__api__studio__studio_references_impl(port, ptr, rust_vec_len, data_len),
-        345 => wire__crate__api__studio__studio_sessions_impl(port, ptr, rust_vec_len, data_len),
-        346 => wire__crate__api__personal_supply__submit_delivery_position_impl(
+        342 => {
+            wire__crate__api__studio__studio_model_directory_impl(port, ptr, rust_vec_len, data_len)
+        }
+        343 => wire__crate__api__studio__studio_preview_impl(port, ptr, rust_vec_len, data_len),
+        344 => wire__crate__api__studio__studio_projects_impl(port, ptr, rust_vec_len, data_len),
+        345 => wire__crate__api__studio__studio_references_impl(port, ptr, rust_vec_len, data_len),
+        346 => wire__crate__api__studio__studio_sessions_impl(port, ptr, rust_vec_len, data_len),
+        347 => wire__crate__api__personal_supply__submit_delivery_position_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        347 => {
+        348 => {
             wire__crate__api__owned_node__submit_owned_run_impl(port, ptr, rust_vec_len, data_len)
         }
-        348 => {
+        349 => {
             wire__crate__api__studio__submit_studio_device_impl(port, ptr, rust_vec_len, data_len)
         }
-        349 => wire__crate__api__personal_order__submit_text_order_impl(
+        350 => wire__crate__api__personal_order__submit_text_order_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        350 => {
+        351 => {
             wire__crate__api__studio__suggest_studio_tests_impl(port, ptr, rust_vec_len, data_len)
         }
-        351 => wire__crate__api__checks__suggest_workspace_repair_impl(
+        352 => wire__crate__api__checks__suggest_workspace_repair_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        352 => wire__crate__api__extensions__summarize_extension_output_impl(
+        353 => wire__crate__api__extensions__summarize_extension_output_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        353 => wire__crate__api__repository__summarize_repository_read_impl(
+        354 => wire__crate__api__repository__summarize_repository_read_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        354 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
-        355 => wire__crate__api__host__suspend_creation_selection_impl(
+        355 => wire__crate__api__memory__suspend_access_impl(port, ptr, rust_vec_len, data_len),
+        356 => wire__crate__api__host__suspend_creation_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        356 => wire__crate__api__host__suspend_editing_selection_impl(
+        357 => wire__crate__api__host__suspend_editing_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        357 => wire__crate__api__host__suspend_export_destination_impl(
+        358 => wire__crate__api__host__suspend_export_destination_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        358 => wire__crate__api__host__suspend_export_inspection_impl(
+        359 => wire__crate__api__host__suspend_export_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        359 => wire__crate__api__host__suspend_export_restoration_impl(
+        360 => wire__crate__api__host__suspend_export_restoration_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        360 => wire__crate__api__host__suspend_export_retirement_impl(
+        361 => wire__crate__api__host__suspend_export_retirement_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        361 => wire__crate__api__host__suspend_recovery_inspection_impl(
+        362 => wire__crate__api__host__suspend_recovery_inspection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        362 => wire__crate__api__host__suspend_recovery_write_selection_impl(
+        363 => wire__crate__api__host__suspend_recovery_write_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        363 => {
+        364 => {
             wire__crate__api__host__suspend_retention_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        364 => {
+        365 => {
             wire__crate__api__host__suspend_workspace_access_impl(port, ptr, rust_vec_len, data_len)
         }
-        365 => wire__crate__api__host__suspend_workspace_selection_impl(
+        366 => wire__crate__api__host__suspend_workspace_selection_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        366 => wire__crate__api__owned_node__sync_owned_run_impl(port, ptr, rust_vec_len, data_len),
-        367 => {
+        367 => wire__crate__api__owned_node__sync_owned_run_impl(port, ptr, rust_vec_len, data_len),
+        368 => {
             wire__crate__api__checks__sync_project_schedule_impl(port, ptr, rust_vec_len, data_len)
         }
-        368 => wire__crate__api__studio__sync_studio_device_impl(port, ptr, rust_vec_len, data_len),
-        369 => {
+        369 => wire__crate__api__studio__sync_studio_device_impl(port, ptr, rust_vec_len, data_len),
+        370 => {
             wire__crate__api__schedules__tick_local_summary_impl(port, ptr, rust_vec_len, data_len)
         }
-        370 => wire__crate__api__owned_node__transfer_virtual_project_impl(
+        371 => wire__crate__api__owned_node__transfer_virtual_project_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        371 => {
+        372 => {
             wire__crate__api__memory__uncertain_task_writes_impl(port, ptr, rust_vec_len, data_len)
         }
-        372 => {
+        373 => {
             wire__crate__api__host__uninstall_local_package_impl(port, ptr, rust_vec_len, data_len)
         }
-        373 => wire__crate__api__personal_supply__update_supply_floor_impl(
+        374 => wire__crate__api__personal_supply__update_supply_floor_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        374 => wire__crate__api__personal_supply__update_supply_window_impl(
+        375 => wire__crate__api__personal_supply__update_supply_window_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        375 => wire__crate__api__personal_media__upload_attachment_impl(
+        376 => wire__crate__api__personal_media__upload_attachment_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        376 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
-        377 => {
+        377 => wire__crate__api__host__validate_amount_impl(port, ptr, rust_vec_len, data_len),
+        378 => {
             wire__crate__api__workflows__validate_workflow_impl(port, ptr, rust_vec_len, data_len)
         }
-        378 => wire__crate__api__vision__vision_assets_impl(port, ptr, rust_vec_len, data_len),
-        379 => {
+        379 => wire__crate__api__vision__vision_assets_impl(port, ptr, rust_vec_len, data_len),
+        380 => {
             wire__crate__api__resources__weight_cache_items_impl(port, ptr, rust_vec_len, data_len)
         }
-        380 => wire__crate__api__schedules__withdraw_local_summary_impl(
+        381 => wire__crate__api__schedules__withdraw_local_summary_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        381 => wire__crate__api__workflows__workflow_usage_impl(port, ptr, rust_vec_len, data_len),
+        382 => wire__crate__api__workflows__workflow_usage_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -28649,6 +28732,32 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioMatch>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioModelOption {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.local_model_id.into_into_dart().into_dart(),
+            self.device.into_into_dart().into_dart(),
+            self.model_sha256.into_into_dart().into_dart(),
+            self.context_tokens.into_into_dart().into_dart(),
+            self.availability.into_into_dart().into_dart(),
+            self.latency_ms.into_into_dart().into_dart(),
+            self.recommended.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::studio::StudioModelOption
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::studio::StudioModelOption>
+    for crate::api::studio::StudioModelOption
+{
+    fn into_into_dart(self) -> crate::api::studio::StudioModelOption {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::studio::StudioPreferences {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -31239,6 +31348,16 @@ impl SseEncode for Vec<crate::api::studio::StudioMatch> {
     }
 }
 
+impl SseEncode for Vec<crate::api::studio::StudioModelOption> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::studio::StudioModelOption>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::studio::StudioProject> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -33214,6 +33333,19 @@ impl SseEncode for crate::api::studio::StudioMatch {
         <u32>::sse_encode(self.line, serializer);
         <String>::sse_encode(self.excerpt, serializer);
         <bool>::sse_encode(self.shortened, serializer);
+    }
+}
+
+impl SseEncode for crate::api::studio::StudioModelOption {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.local_model_id, serializer);
+        <Option<crate::api::owned_node::OwnedDevice>>::sse_encode(self.device, serializer);
+        <String>::sse_encode(self.model_sha256, serializer);
+        <u32>::sse_encode(self.context_tokens, serializer);
+        <String>::sse_encode(self.availability, serializer);
+        <Option<u32>>::sse_encode(self.latency_ms, serializer);
+        <bool>::sse_encode(self.recommended, serializer);
     }
 }
 

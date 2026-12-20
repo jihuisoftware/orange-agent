@@ -675,6 +675,7 @@
         "StudioLookupScope",
         "StudioLookupResult",
         "StudioDeviceProgress",
+        "StudioModelOption",
         "StudioPreferences"
       ],
       "functions": [
@@ -689,6 +690,7 @@
         "sendStudioTurn",
         "studioPreview",
         "checkpointStudioEditor",
+        "studioModelDirectory",
         "studioDeviceModels",
         "reviewStudioDevice",
         "submitStudioDevice",
