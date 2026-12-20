@@ -52,6 +52,7 @@ fn board(policy: &GpuPolicy) -> Nvidia {
 pub(crate) async fn idle(policy: &GpuPolicy) -> bool {
     let card = board(policy);
     if !policy.valid()
+        || account_gpu::contribution_allowed().is_err()
         || account_gpu::account_lease()
             .and_then(account_gpu::available)
             .is_err()
@@ -121,6 +122,7 @@ impl Monitor {
 }
 impl Reservation {
     pub(crate) async fn acquire(profile: GpuProfile, root: &Path) -> Result<Self> {
+        account_gpu::contribution_allowed()?;
         let lease = account_gpu::available(account_gpu::account_lease()?)?;
         let local = probe(&profile, root, None);
         local.evidence()?;
@@ -139,6 +141,8 @@ impl Reservation {
         if !processes.is_empty() || memory.free_mib < profile.policy.minimum_free_mib {
             return Err(BrokerError::Occupied);
         }
+        // A local request may arrive while the driver is sampling.
+        account_gpu::contribution_allowed()?;
         let monitor = Arc::new(Monitor {
             board: card,
             policy: profile.policy.clone(),

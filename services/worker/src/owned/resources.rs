@@ -148,12 +148,10 @@ impl Permit {
                 sample: None,
             });
         };
-        let lease = account_lease()
-            .and_then(account_gpu::available)
-            .map_err(|err| match err {
-                BrokerError::Occupied => WaitReason::GpuBusy,
-                _ => WaitReason::ProbeUnavailable,
-            })?;
+        let lease = account_gpu::owner_lease().map_err(|err| match err {
+            BrokerError::Occupied => WaitReason::GpuBusy,
+            _ => WaitReason::ProbeUnavailable,
+        })?;
         let sample = Self::check(board).await.map_err(|cause| match cause {
             (Availability::GpuBusy, _) => WaitReason::GpuBusy,
             (Availability::MemoryLow, Some(m)) => WaitReason::MemoryLow {

@@ -12,7 +12,7 @@ type Result<T> = std::result::Result<T, BrokerError>;
 
 // All model-specific state directories and the standalone ask command share
 // one nonblocking lease per Linux account. Do not serialize across machines.
-pub(crate) fn gpu_lease(root: &Path) -> Result<File> {
+fn private_file(root: &Path, name: &str, create: bool) -> Result<File> {
     let uid = rustix::process::geteuid().as_raw();
     let meta = root.symlink_metadata()?;
     if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
@@ -21,15 +21,19 @@ pub(crate) fn gpu_lease(root: &Path) -> Result<File> {
     let file = File::options()
         .read(true)
         .write(true)
-        .create(true)
+        .create(create)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(root.join("orange-question.lock"))?;
+        .open(root.join(name))?;
     let meta = file.metadata()?;
     if !meta.is_file() || meta.uid() != uid || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
         return Err(BrokerError::StoragePolicy);
     }
+    Ok(file)
+}
+pub(crate) fn gpu_lease(root: &Path) -> Result<File> {
+    let file = private_file(root, "orange-question.lock", true)?;
     file.try_lock().map_err(|e| match e {
         std::fs::TryLockError::WouldBlock => BrokerError::Occupied,
         _ => BrokerError::StoragePolicy,
@@ -37,11 +41,40 @@ pub(crate) fn gpu_lease(root: &Path) -> Result<File> {
     Ok(file)
 }
 
+fn account_root() -> PathBuf {
+    PathBuf::from(format!("/run/user/{}", rustix::process::geteuid().as_raw()))
+}
 pub(crate) fn account_lease() -> Result<File> {
-    gpu_lease(&PathBuf::from(format!(
-        "/run/user/{}",
-        rustix::process::geteuid().as_raw()
-    )))
+    gpu_lease(&account_root())
+}
+
+const OWNER_INTENT: &str = "orange-owner-intent";
+const PRIORITY: std::time::Duration = std::time::Duration::from_secs(30);
+fn note_owner(root: &Path, at: std::time::SystemTime) -> Result<()> {
+    private_file(root, OWNER_INTENT, true)?.set_modified(at)?;
+    Ok(())
+}
+fn owner_waiting(root: &Path, now: std::time::SystemTime) -> Result<bool> {
+    match private_file(root, OWNER_INTENT, false) {
+        Ok(f) => Ok(now
+            .duration_since(f.metadata()?.modified()?)
+            .map_or(true, |elapsed| elapsed < PRIORITY)),
+        Err(BrokerError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+/// A user action (not passive observation) reserves the next admission window.
+/// This signal never interrupts a running job and cannot override quarantine.
+pub(crate) fn owner_lease() -> Result<File> {
+    let root = account_root();
+    note_owner(&root, std::time::SystemTime::now())?;
+    available(gpu_lease(&root)?)
+}
+pub(crate) fn contribution_allowed() -> Result<()> {
+    if owner_waiting(&account_root(), std::time::SystemTime::now())? {
+        return Err(BrokerError::Occupied);
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -123,6 +156,30 @@ pub(crate) fn confirmed(file: &File, scope: &str, grant: &str) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::{FileExt, PermissionsExt};
+    #[test]
+    fn owner_wait_has_a_bounded_window_and_never_grants_a_lease() {
+        let tmp = tempfile::tempdir().expect("scratch");
+        let root = tmp.path();
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        let now = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+        let remote = gpu_lease(root).expect("current grant");
+        assert!(!owner_waiting(root, now).expect("no action"));
+        note_owner(root, now).expect("local request");
+        assert!(owner_waiting(root, now).expect("protected window"));
+        assert!(gpu_lease(root).is_err());
+        drop(remote);
+        assert!(
+            owner_waiting(root, now + PRIORITY - std::time::Duration::from_secs(1))
+                .expect("owner first")
+        );
+        assert!(!owner_waiting(root, now + PRIORITY).expect("idle"));
+        assert!(owner_waiting(root, now - PRIORITY).expect("clock reversal"));
+        std::fs::remove_file(root.join(OWNER_INTENT)).expect("remove fixture marker");
+        std::os::unix::fs::symlink(root.join("orange-question.lock"), root.join(OWNER_INTENT))
+            .expect("substitution");
+        assert!(note_owner(root, now).is_err());
+        assert!(owner_waiting(root, now).is_err());
+    }
     #[test]
     fn lost_lock_is_not_cleanup_and_another_model_cannot_clear_it() {
         let tmp = tempfile::tempdir().expect("scratch");
