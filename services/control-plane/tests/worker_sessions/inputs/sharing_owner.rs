@@ -38,16 +38,26 @@ impl Owner {
         let (_, token) = grant(c, "supply:sharing", "ox1", &c.f.d.user, false).await;
         let (_, buyer) = grant(c, "supply:sharing", "ox1", &c.f.user, false).await;
         let (_, settings) = grant(c, "supply:settings", "ow1", &c.f.d.user, false).await;
+        let peak = super::super::rate_bands::upper_rate(c).await;
         let page = api(&app, &token, None, &Value::Null, 200).await;
         assert_eq!(page["sources"], json!([]));
         assert_eq!(
             api(&app, &buyer, None, &Value::Null, 200).await["rates"],
             json!([])
         );
-        let rate = &page["rates"][0];
+        let rates = page["rates"].as_array().expect("approved rates");
+        let rate = rates
+            .iter()
+            .find(|r| r["price_version"] == c.price)
+            .expect("base");
+        let upper = rates
+            .iter()
+            .find(|r| r["price_version"] == peak)
+            .expect("peak");
+        assert_eq!(upper["rate_group"], rate["rate_group"]);
         assert_eq!(rate["node_id"], c.f.d.node);
         let base = json!({"user_id":c.f.d.user,"owner_id":c.f.d.owner,"node_id":c.f.d.node,"confirmed":true});
-        let terms = json!({"rate":rate,"max_jobs":1,
+        let terms = json!({"rate":rate,"peak_rate":upper,"max_jobs":1,
             "max_credits":"1000","approve_free":false,"ends_unix":page["observed_unix"].as_i64().expect("now")+3600});
         let mut grant = base.clone();
         grant["operation"] = json!({"action":"grant","buyer":c.f.owner,"terms":terms});

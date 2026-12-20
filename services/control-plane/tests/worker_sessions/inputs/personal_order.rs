@@ -4,6 +4,8 @@ mod dialogue;
 mod first_order;
 #[path = "last_slot.rs"]
 mod last_slot;
+#[path = "rate_bands.rs"]
+mod rate_bands;
 use super::*;
 use orange_protocol::personal_order::{Approval, Consent, Prepare, Review, UploadConsent};
 use orange_protocol::pricing::TextPlacement;
@@ -742,14 +744,39 @@ async fn personal_directory_visibility() {
 
 async fn execute_trial(
     c: &Case,
-    mut connection: ControlConnection,
-    mut node: NodeJournal,
-    mut journal: ExecutionJournal,
+    connection: ControlConnection,
+    node: NodeJournal,
+    journal: ExecutionJournal,
 ) -> ControlConnection {
+    let (broker, supervisor) = broker(&c.f).await;
+    run_delivery(
+        c,
+        CpuResources {
+            connection,
+            node_journal: node,
+            journal,
+            broker,
+            supervisor,
+        },
+        &runtime(),
+    )
+    .await
+    .connection
+}
+async fn run_delivery(
+    c: &Case,
+    mut worker_state: CpuResources,
+    engine: &tempfile::TempDir,
+) -> CpuResources {
     let assigned = tokio::time::timeout(Duration::from_secs(12), async {
         loop {
-            let poll = connection
-                .poll_execution("priced-test", &mut node, &mut journal)
+            let poll = worker_state
+                .connection
+                .poll_execution(
+                    "priced-test",
+                    &mut worker_state.node_journal,
+                    &mut worker_state.journal,
+                )
                 .await
                 .expect("poll approved task");
             if let Some(assignment) = poll.assignment {
@@ -760,16 +787,8 @@ async fn execute_trial(
     })
     .await
     .expect("invited worker dispatch");
-    let (broker, supervisor) = broker(&c.f).await;
-    let engine = runtime();
     let mut worker = spawn_cpu(
-        CpuResources {
-            connection,
-            node_journal: node,
-            journal,
-            broker,
-            supervisor,
-        },
+        worker_state,
         CpuExecutionSpec {
             command_id: assigned.command_id.clone(),
             profile_id: c.f.profile.clone(),
@@ -814,7 +833,7 @@ async fn execute_trial(
             (0, 0)
         );
     }
-    exit.resources.connection
+    exit.resources
 }
 async fn selected(c: &Case, token: &str, public: bool) -> (String, Value) {
     let r = preparation(c);

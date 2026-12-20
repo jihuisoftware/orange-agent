@@ -88,6 +88,7 @@ def main():
     listing.add_argument('--hours',type=amount(2160),required=True)
     for source in (invite,listing):
         source.add_argument('--price-version',type=identifier)
+        source.add_argument('--peak-price',type=identifier)
         source.add_argument('--approve-free',action='store_true')
     verbs.add_parser('unlist').add_argument('id',type=uuid.UUID)
     withdraw=verbs.add_parser('withdraw')
@@ -96,6 +97,8 @@ def main():
     a=p.parse_args()
     path=a.database_url_file
     if a.action in ('list-node','invite'):
+        if a.peak_price and (not a.price_version or a.approve_free or a.peak_price==a.price_version):
+            p.error('Automatic prices require two distinct paid price versions')
         if a.approve_free!=(a.max_credits==0) or (a.approve_free and not a.price_version):
             p.error('Free access requires --approve-free, --price-version and --max-credits 0')
     if a.action=='start':
@@ -104,23 +107,23 @@ def main():
            WHERE NOT EXISTS(SELECT FROM jobs WHERE settlement_state='pending')
            ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_trial)""",days=a.days,mixed=str(a.sandbox_funds).lower())
     elif a.action=='invite':
-        result=operate(path,"""INSERT INTO personal_invites(invite_id,buyer,provider,node_id,not_before,expires_at,max_jobs,max_credits,price_pin,allow_free)
+        result=operate(path,"""INSERT INTO personal_invites(invite_id,buyer,provider,node_id,not_before,expires_at,max_jobs,max_credits,price_pin,allow_free,peak_price)
           SELECT :'id'::uuid,:'buyer',n.owner_id,n.node_id,transaction_timestamp(),
-            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint,nullif(:'price',''),:'free'::boolean
+            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint,nullif(:'price',''),:'free'::boolean,nullif(:'peak','')
           FROM personal_trial t CROSS JOIN nodes n JOIN users u ON u.personal_owner_id=n.owner_id AND u.active
           JOIN users b ON b.personal_owner_id=:'buyer' AND b.active
           WHERE n.node_id=:'node' AND NOT t.paused AND t.ends_at>clock_timestamp() AND n.environment='dev'
           ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_invites)""",id=a.invite_id or uuid.uuid4(),
-          buyer=a.buyer,node=a.node,hours=a.hours,jobs=a.max_jobs,credits=a.max_credits,price=a.price_version or "",free=str(a.approve_free).lower())
+          buyer=a.buyer,node=a.node,hours=a.hours,jobs=a.max_jobs,credits=a.max_credits,price=a.price_version or "",peak=a.peak_price or "",free=str(a.approve_free).lower())
     elif a.action=='list-node':
-        result=operate(path,"""INSERT INTO personal_listings(listing_id,node_id,provider,begins,ends,max_jobs,max_credits,price_pin,allow_free)
+        result=operate(path,"""INSERT INTO personal_listings(listing_id,node_id,provider,begins,ends,max_jobs,max_credits,price_pin,allow_free,peak_price)
             SELECT gen_random_uuid(),n.node_id,n.owner_id,transaction_timestamp(),
-            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint,nullif(:'price',''),:'free'::boolean
+            least(t.ends_at,transaction_timestamp()+:'hours'::int*interval '1 hour'),:'jobs'::int,:'credits'::bigint,nullif(:'price',''),:'free'::boolean,nullif(:'peak','')
             FROM personal_trial t CROSS JOIN nodes n JOIN users u ON u.personal_owner_id=n.owner_id AND u.active
             WHERE n.node_id=:'node' AND n.owner_id=:'provider' AND n.environment='dev'
               AND t.ends_at>clock_timestamp() AND NOT t.paused
             ON CONFLICT DO NOTHING RETURNING to_jsonb(personal_listings)""",node=a.node,provider=a.provider,
-            hours=a.hours,jobs=a.max_jobs,credits=a.max_credits,price=a.price_version or "",free=str(a.approve_free).lower())
+            hours=a.hours,jobs=a.max_jobs,credits=a.max_credits,price=a.price_version or "",peak=a.peak_price or "",free=str(a.approve_free).lower())
     elif a.action=='unlist':
         result=operate(path,"""UPDATE personal_listings SET stopped=coalesce(stopped,clock_timestamp())
             WHERE listing_id=:'id'::uuid RETURNING to_jsonb(personal_listings)""",id=a.id)

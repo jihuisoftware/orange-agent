@@ -22,7 +22,7 @@ async fn access(
 
 async fn rates(a: &mut Access, only: Option<&str>) -> Result<Vec<Value>, UserApiError> {
     let rows=sqlx::query("SELECT v.price_version,v.node_id,v.input_price,v.output_price,v.output_limit,v.fee_bps,
-        n.region_id,n.version,r.model_version_id,r.model_sha256,t.epoch,coalesce(s.revision,0) AS revision
+        v.execution_profile_id,v.meter_profile_digest,n.region_id,n.version,r.model_version_id,r.model_sha256,t.epoch,coalesce(s.revision,0) AS revision
         FROM text_prices v JOIN nodes n USING(node_id)
         JOIN reviewed_execution_profiles r USING(execution_profile_id)
         JOIN reviewed_cpu_profiles cpu USING(execution_profile_id)
@@ -48,6 +48,18 @@ async fn rates(a: &mut Access, only: Option<&str>) -> Result<Vec<Value>, UserApi
             "output_price":units("output_price")?.to_string(),"output_limit":units("output_limit")?,
             "fee_bps":row.try_get::<i32,_>("fee_bps")?,
         });
+        fields["rate_group"] = json!(
+            request_digest(
+                "personal-rate-group-v1",
+                &(
+                    &a.owner,
+                    text("node_id")?,
+                    text("execution_profile_id")?,
+                    text("meter_profile_digest")?
+                )
+            )
+            .map_err(|_| AuthError::Unavailable)?
+        );
         fields["basis"] = json!(
             request_digest(
                 "personal-sharing-rate-v1",
@@ -80,14 +92,14 @@ pub(super) async fn list(
     // Revocation remains available when paused, offline, or past a time window.
     let rows = sqlx::query_scalar::<_, Value>(
         "SELECT jsonb_build_object('source',kind,'source_id',id::text,
-       'node_id',node_id,'buyer',buyer,'price_version',pin,'free',allow_free,'jobs_left',left_jobs,
+       'node_id',node_id,'buyer',buyer,'price_version',pin,'peak_price',peak_price,'free',allow_free,'jobs_left',left_jobs,
        'amount_left',amount::text,'ends_unix',floor(extract(epoch FROM ends))::bigint)
        FROM (
-         SELECT 'friend_grant' AS kind,invite_id AS id,node_id,buyer,price_pin AS pin,allow_free,
+         SELECT 'friend_grant' AS kind,invite_id AS id,node_id,buyer,price_pin AS pin,peak_price,allow_free,
                 max_jobs-used_jobs AS left_jobs,max_credits-held-spent AS amount,expires_at AS ends
          FROM personal_invites WHERE provider=$1 AND listing_id IS NULL AND revoked_at IS NULL
          UNION ALL
-         SELECT 'public_listing',listing_id,node_id,NULL,price_pin,allow_free,
+         SELECT 'public_listing',listing_id,node_id,NULL,price_pin,peak_price,allow_free,
                 max_jobs-used_jobs,max_credits-held-spent,ends
          FROM personal_listings WHERE provider=$1 AND stopped IS NULL
        ) visible WHERE ($2::text IS NULL OR id>$2::text::uuid) ORDER BY id LIMIT 33",
@@ -137,6 +149,8 @@ enum Operation {
 #[serde(deny_unknown_fields)]
 struct Terms {
     rate: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    peak_rate: Option<Value>,
     max_jobs: i32,
     max_credits: orange_protocol::Money,
     approve_free: bool,
@@ -247,19 +261,34 @@ async fn apply(a: &mut Access, input: &Change) -> Result<(&'static str, String),
             {
                 return Err(changed());
             }
+            let peak = if let Some(upper) = &terms.peak_rate {
+                let version = upper
+                    .get("price_version")
+                    .and_then(Value::as_str)
+                    .filter(|v| identifier(v) && *v != rate && !terms.approve_free)
+                    .ok_or(AuthError::Invalid)?;
+                if upper["node_id"] != *node
+                    || rates(a, Some(version)).await?.first() != Some(upper)
+                {
+                    return Err(changed());
+                }
+                Some(version)
+            } else {
+                None
+            };
             let (kind, statement, buyer) = if let Operation::Grant { buyer, .. } = &input.operation
             {
                 if !identifier(buyer) || *buyer == a.owner {
                     return Err(AuthError::Invalid.into());
                 }
-                ("grant","INSERT INTO personal_invites(invite_id,provider,node_id,expires_at,max_jobs,max_credits,price_pin,allow_free,not_before,buyer)
-                   SELECT gen_random_uuid(),$1,$2,to_timestamp($3::bigint),$4,$5,$6,$7,clock_timestamp(),$8
+                ("grant","INSERT INTO personal_invites(invite_id,provider,node_id,expires_at,max_jobs,max_credits,price_pin,allow_free,peak_price,not_before,buyer)
+                   SELECT gen_random_uuid(),$1,$2,to_timestamp($3::bigint),$4,$5,$6,$7,$8,clock_timestamp(),$9
                    FROM users u JOIN owners o ON o.owner_id=u.personal_owner_id
-                   WHERE u.personal_owner_id=$8 AND u.active AND o.state='active'
+                   WHERE u.personal_owner_id=$9 AND u.active AND o.state='active'
                    ON CONFLICT DO NOTHING RETURNING invite_id::text",Some(buyer))
             } else {
-                ("publish","INSERT INTO personal_listings(listing_id,provider,node_id,ends,max_jobs,max_credits,price_pin,allow_free)
-                   VALUES(gen_random_uuid(),$1,$2,to_timestamp($3::bigint),$4,$5,$6,$7)
+                ("publish","INSERT INTO personal_listings(listing_id,provider,node_id,ends,max_jobs,max_credits,price_pin,allow_free,peak_price)
+                   VALUES(gen_random_uuid(),$1,$2,to_timestamp($3::bigint),$4,$5,$6,$7,$8)
                    ON CONFLICT DO NOTHING RETURNING listing_id::text",None)
             };
             let mut insert = sqlx::query_scalar::<_, String>(statement)
@@ -269,7 +298,8 @@ async fn apply(a: &mut Access, input: &Change) -> Result<(&'static str, String),
                 .bind(terms.max_jobs)
                 .bind(limit)
                 .bind(rate)
-                .bind(terms.approve_free);
+                .bind(terms.approve_free)
+                .bind(peak);
             if let Some(buyer) = buyer {
                 insert = insert.bind(buyer)
             }

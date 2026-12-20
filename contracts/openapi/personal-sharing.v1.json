@@ -245,7 +245,8 @@
           "output_price",
           "fee_bps",
           "output_limit",
-          "basis"
+          "basis",
+          "rate_group"
         ],
         "properties": {
           "node_id": {
@@ -293,6 +294,10 @@
           "basis": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
+          },
+          "rate_group": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "additionalProperties": false
@@ -308,7 +313,8 @@
           "free",
           "jobs_left",
           "amount_left",
-          "ends_unix"
+          "ends_unix",
+          "peak_price"
         ],
         "properties": {
           "source": {
@@ -364,6 +370,17 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 4294967295
+          },
+          "peak_price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -467,6 +484,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 4294967295
+          },
+          "peak_rate": {
+            "$ref": "#/components/schemas/Rate"
           }
         },
         "additionalProperties": false
