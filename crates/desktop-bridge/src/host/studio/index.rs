@@ -442,11 +442,25 @@ pub(super) enum MatchKind {
 
 // Only use the user's explicitly quoted UI text. Never derive a second
 // search term from a model reply, a previous turn or the repository.
-fn quoted(question: &str) -> Option<&str> {
-    [('“', '”'), ('「', '」'), ('"', '"'), ('\'', '\'')]
-        .into_iter()
-        .filter_map(|(a, b)| question.split_once(a)?.1.split_once(b).map(|p| p.0.trim()))
-        .find(|s| (2..=64).contains(&s.chars().count()) && s.chars().any(char::is_alphanumeric))
+pub(in crate::host) fn quoted(question: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    for (a, b) in [('“', '”'), ('「', '」'), ('"', '"'), ('\'', '\'')] {
+        let mut rest = question;
+        while let Some((word, tail)) = rest.split_once(a).and_then(|(_, s)| s.split_once(b)) {
+            let s = word.trim();
+            if (2..=64).contains(&s.chars().count())
+                && s.chars().any(char::is_alphanumeric)
+                && !found.contains(&s)
+            {
+                found.push(s);
+                if found.len() == 4 {
+                    return found;
+                }
+            }
+            rest = tail;
+        }
+    }
+    found
 }
 
 pub(super) async fn search(
@@ -458,7 +472,7 @@ pub(super) async fn search(
     symbol: String,
     question: Option<String>,
 ) -> Result<(StudioSymbolIndex, MatchKind)> {
-    let literal = question.as_deref().and_then(quoted);
+    let literals = quoted(question.as_deref().unwrap_or_default());
     let mut literal_hits = Vec::new();
     let extension = match lang.as_str() {
         "rust" => ".rs",
@@ -499,7 +513,7 @@ pub(super) async fn search(
             &grant,
             &path,
             size,
-            prior.as_deref().filter(|_| literal.is_none()),
+            prior.as_deref().filter(|_| literals.is_empty()),
             &symbol,
         )
         .await?;
@@ -523,14 +537,16 @@ pub(super) async fn search(
             Arc::new(file)
         };
         words += item.words;
-        if let Some(needle) = literal {
+        if !literals.is_empty() {
             for (i, line) in text.as_deref().ok_or_else(stale)?.lines().enumerate() {
                 if literal_hits.len() > HITS {
                     break;
                 }
-                if line.contains(needle) && !line.trim_start().starts_with("//") {
+                if literals.iter().any(|s| line.contains(*s))
+                    && !line.trim_start().starts_with("//")
+                {
                     let hit = location(&path, &item.digest, (i + 1) as u32, line);
-                    if hit.excerpt.contains(needle) {
+                    if literals.iter().any(|s| hit.excerpt.contains(*s)) {
                         literal_hits.push(hit);
                     }
                 }
@@ -622,6 +638,45 @@ pub(super) async fn search(
     .await
 }
 
+// A selected Flutter entry can import fixtures from another test entry.
+// Show every such entry before the user starts a run. Never silently drop
+// a dependency, run a partial closure, or extend the test limit.
+fn with_test_dependencies(
+    ranked: Vec<(std::cmp::Reverse<usize>, String)>,
+    graph: &BTreeMap<String, Vec<String>>,
+) -> Result<Vec<String>> {
+    let limit = crate::host::project_schema::scope::MAX_TESTS;
+    let mut chosen = Vec::new();
+    for (_, root) in ranked {
+        if chosen.len() == limit {
+            break;
+        }
+        let mut queue = VecDeque::from([root]);
+        let mut extra = Vec::new();
+        while let Some(path) = queue.pop_front() {
+            if chosen.contains(&path) || extra.contains(&path) {
+                continue;
+            }
+            queue.extend(
+                graph
+                    .get(&path)
+                    .ok_or_else(|| failure("DESK_INDEX_PARTIAL"))?
+                    .iter()
+                    .cloned(),
+            );
+            extra.push(path);
+            if extra.len() + chosen.len() > limit {
+                if chosen.is_empty() {
+                    return Err(failure("DESK_INDEX_AMBIGUOUS"));
+                }
+                return Ok(chosen);
+            }
+        }
+        chosen.extend(extra);
+    }
+    Ok(chosen)
+}
+
 /// Rank existing Flutter tests that directly import a matched Dart library.
 /// This never executes test code or infers an editable file from a test name.
 pub(crate) async fn related_tests(
@@ -681,6 +736,7 @@ pub(crate) async fn related_tests(
     if inventory.incomplete {
         return Err(failure("DESK_INDEX_PARTIAL"));
     }
+    let mut graph = BTreeMap::new();
     let mut direct = Vec::new();
     let mut ranked = Vec::new();
     for (path, size) in inventory.files {
@@ -690,6 +746,10 @@ pub(crate) async fn related_tests(
         let (_, text) = inspect(&grant, &path, size, None, "").await?;
         let text = text.as_deref().ok_or_else(stale)?;
         let deps = set::imports(&path, text, package);
+        graph.insert(
+            path.clone(),
+            deps.iter().filter(|s| set::test(s)).cloned().collect(),
+        );
         let score: usize = deps
             .iter()
             .filter_map(|name| targets.get(name))
@@ -742,11 +802,7 @@ pub(crate) async fn related_tests(
         if cache.generation != ticket || cache.token != scope.session_token || grant.is_revoked() {
             return Err(locked());
         }
-        Ok(ranked
-            .into_iter()
-            .take(set::MAX_TESTS)
-            .map(|(_, path)| path)
-            .collect())
+        with_test_dependencies(ranked, &graph)
     })
     .await
 }
@@ -808,8 +864,11 @@ mod tests {
     use super::*;
     #[test]
     fn related_hints_use_components_and_do_not_suggest_calls() {
-        assert_eq!(quoted("提示“无法加载”不准确"), Some("无法加载"));
-        assert_eq!(quoted("don't send anything"), None);
+        assert_eq!(
+            quoted("将“无法加载”改成“载入失败”"),
+            ["无法加载", "载入失败"]
+        );
+        assert!(quoted("don't send anything").is_empty());
         assert_eq!(parts("taskStatus"), parts("taskState"));
         assert_eq!(parts("listWidgetNames"), parts("list_widget_names"));
         assert_eq!(parts("getURLTargets"), parts("url_target"));
@@ -832,6 +891,21 @@ mod tests {
             Some("listRows")
         );
     }
+    #[test]
+    fn test_selection_includes_transitive_entries_once() {
+        let mut graph = BTreeMap::from([
+            ("a".to_owned(), vec!["b".to_owned()]),
+            ("b".to_owned(), vec!["a".to_owned()]),
+        ]);
+        let roots = vec![(std::cmp::Reverse(3), "a".to_owned())];
+        assert_eq!(
+            with_test_dependencies(roots.clone(), &graph).unwrap(),
+            ["a", "b"]
+        );
+        graph.remove("b");
+        assert!(with_test_dependencies(roots, &graph).is_err());
+    }
+
     #[test]
     fn identifiers_dependencies_and_bounds() {
         let rust = Index::parse(
