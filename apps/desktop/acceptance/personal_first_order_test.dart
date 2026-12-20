@@ -1,0 +1,150 @@
+// Real Flutter bindings + local TLS. Only the browser sign-in and external
+// merchant are fixtures. No raw bearer token or response is written to disk.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show ExternalLibrary;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/src/rust/api/host.dart' as host;
+import 'package:orange_desktop/src/rust/api/personal_jobs.dart' show JobLogin;
+import 'package:orange_desktop/src/rust/api/personal_order.dart';
+import 'package:orange_desktop/src/rust/api/personal_result.dart';
+import 'package:orange_desktop/src/rust/frb_generated.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final tmp = Directory(Platform.environment['ORANGE_DIALOGUE_DIR']!);
+  final pem = File('${tmp.path}/tls/ca.pem').readAsStringSync();
+  Future<String> readSignal(String name) async {
+    final f = File('${tmp.path}/$name');
+    final deadline = DateTime.now().add(const Duration(seconds: 130));
+    while (!f.existsSync()) {
+      if (DateTime.now().isAfter(deadline)) fail('Missing test barrier $name');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    return f.readAsStringSync();
+  }
+
+  void signal(String name, Object content) {
+    final pending = File('${tmp.path}/$name.pending');
+    pending.writeAsStringSync(jsonEncode(content), flush: true);
+    pending.renameSync('${tmp.path}/$name');
+  }
+
+  Future<String> proof(JobLogin login, String operation) async {
+    final uri = Uri.parse(login.loginUrl);
+    expect(uri.origin, 'https://127.0.0.1:43122');
+    expect(uri.path, '/api/v1/auth/desktop-text-$operation');
+    expect(uri.queryParameters.keys, unorderedEquals(['grant', 'verifier']));
+    signal('$operation.json', uri.queryParameters);
+    return readSignal('$operation.proof');
+  }
+
+  test('paired desktop selects a reviewed source, spends only the test purchase and reads original output', () async {
+    await RustLib.init(
+      externalLibrary: ExternalLibrary.open(
+        Platform.environment['ORANGE_DIALOGUE_LIB']!,
+      ),
+    );
+    final storage = Directory('${tmp.path}/host')..createSync();
+    final session = await host.initializeHost(
+      applicationDataDirectory: storage.path,
+    );
+    final h = session.handle;
+    try {
+      final o = await beginOrderLogin(handle: h, localCertificatePem: pem);
+      final pairing = o.pairingHandle;
+      await confirmOrderLogin(
+        handle: h,
+        pairingHandle: pairing,
+        proof: await proof(o, 'order'),
+      );
+      final user = await readOrderContext(handle: h, pairingHandle: pairing);
+      final m = (await listOrderModelsV2(
+        handle: h,
+        pairingHandle: pairing,
+      )).single;
+      expect(m.networkEnabled, true);
+      final quota = await readSharingStatusV2(
+        handle: h,
+        pairingHandle: pairing,
+      );
+      expect(quota.sandboxFunds, true);
+      expect(quota.routes.single.jobsLeft, 1);
+      OrderDraft draft({String? chosen}) => OrderDraft(
+        userId: user.userId,
+        ownerId: user.ownerId,
+        budgetId: user.budgets.single.id,
+        modelVersion: m.modelVersion,
+        modelSha256: m.modelSha256,
+        region: 'jp',
+        outputLimit: 32,
+        networkScope: 'friends',
+        prompt: 'Reply only with the word orange.',
+        ceiling: '990',
+        consentToUpload: chosen != null,
+        selectionId: chosen,
+      );
+      final offer = (await discoverTextOffersV2(
+        handle: h,
+        pairingHandle: pairing,
+        draft: draft(),
+      )).single;
+      expect(offer.source, 'friend_grant');
+      expect(offer.providerAlias, quota.routes.single.providerAlias);
+      final q = await prepareTextOrderV2(
+        handle: h,
+        pairingHandle: pairing,
+        draft: draft(chosen: offer.selectionId),
+      );
+      expect(q.nodeId, offer.nodeId);
+      expect(q.purchased, q.maximum);
+      expect(q.gift, '0');
+      expect(q.earned, '0');
+      expect(BigInt.parse(q.maximum) > BigInt.zero, true);
+      final job = await submitTextOrder(
+        handle: h,
+        pairingHandle: pairing,
+        confirmation: q.confirmation,
+        consentToHold: true,
+      );
+      expect(job.invocationId, q.invocationId);
+      expect(job.reserved, q.maximum);
+      signal('submitted.json', {
+        'invocation': job.invocationId,
+        'job': job.jobId,
+      });
+      await readSignal('settled');
+      final recovered = await recoverTextOrder(
+        handle: h,
+        pairingHandle: pairing,
+        invocationId: job.invocationId,
+      );
+      expect(recovered.jobId, job.jobId);
+      expect(recovered.settlement, 'settled');
+      final r = await beginResultLogin(handle: h, localCertificatePem: pem);
+      await confirmResultLogin(
+        handle: h,
+        pairingHandle: r.pairingHandle,
+        proof: await proof(r, 'result'),
+      );
+      final answer = await readTextAnswer(
+        handle: h,
+        pairingHandle: r.pairingHandle,
+        key: TextResultKey(
+          userId: user.userId,
+          ownerId: user.ownerId,
+          invocationId: q.invocationId,
+          jobId: job.jobId,
+        ),
+      );
+      expect(answer.text.toLowerCase().contains('orange'), true);
+      await disconnectResultLogin(handle: h, pairingHandle: r.pairingHandle);
+      await disconnectOrderLogin(handle: h, pairingHandle: pairing);
+    } finally {
+      await host.closeHost(handle: h);
+      RustLib.dispose();
+    }
+  }, timeout: const Timeout(Duration(minutes: 4)));
+}
