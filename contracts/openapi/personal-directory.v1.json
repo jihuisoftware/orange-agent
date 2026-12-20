@@ -107,6 +107,32 @@
           }
         }
       }
+    },
+    "/network/v1/offers/status": {
+      "get": {
+        "operationId": "personalOfferQuotaStatus",
+        "security": [
+          {
+            "personalOrder": []
+          }
+        ],
+        "description": "Quota snapshot for the current buyer. Allow both origins per node. Free requires all three monetary amounts to be zero. Public held and spent are always redacted to zero. Eligibility does not imply online availability.",
+        "responses": {
+          "200": {
+            "description": "No-store quota snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Authorization or quota unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -347,6 +373,124 @@
             "$ref": "./personal-text-order.v1.json#/components/schemas/Selection"
           }
         }
+      },
+      "QuotaRoute": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "friend_grant",
+              "public_listing"
+            ]
+          },
+          "provider_alias": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Pseudonym scoped to one buyer and grant or listing."
+          },
+          "region": {
+            "type": "string",
+            "enum": [
+              "cn",
+              "hk",
+              "jp",
+              "us"
+            ]
+          },
+          "ends_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          },
+          "jobs_left": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "amount_left": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Integer microcredits in signed 64-bit range"
+          },
+          "held": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Integer microcredits in signed 64-bit range"
+          },
+          "spent": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Integer microcredits in signed 64-bit range"
+          },
+          "eligible": {
+            "type": "boolean"
+          },
+          "free": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "source",
+          "provider_alias",
+          "region",
+          "ends_unix",
+          "jobs_left",
+          "amount_left",
+          "held",
+          "spent",
+          "eligible",
+          "free"
+        ]
+      },
+      "QuotaStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "const": 2
+          },
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]+$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]+$"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "unconfigured",
+              "paused",
+              "expired",
+              "market",
+              "invited"
+            ]
+          },
+          "sandbox_funds": {
+            "type": "boolean"
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaRoute"
+            },
+            "maxItems": 32
+          }
+        },
+        "required": [
+          "version",
+          "user_id",
+          "owner_id",
+          "mode",
+          "sandbox_funds",
+          "routes"
+        ]
       }
     }
   }

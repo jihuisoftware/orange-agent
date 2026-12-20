@@ -1065,6 +1065,28 @@ async fn free_order() {
     ]);
     let rows = lookup().await;
     assert_eq!(rows.len(), 1);
+    let (code, status) = call(&c, &token, "offers/status", None, &Value::Null).await;
+    assert_eq!(code, 200, "{status}");
+    assert_eq!(status["version"], 2);
+    assert_eq!(status["sandbox_funds"], true);
+    assert_eq!(
+        status["routes"]
+            .as_array()
+            .expect("friend and public")
+            .len(),
+        2
+    );
+    assert_eq!(status["routes"][0]["source"], "friend_grant");
+    assert_eq!(
+        status["routes"][0]["provider_alias"],
+        rows[0]["provider_alias"]
+    );
+    assert_eq!(status["routes"][0]["free"], true);
+    assert_eq!(status["routes"][0]["eligible"], true);
+    assert_eq!(status["routes"][0]["amount_left"], "0");
+    assert_eq!(status["routes"][1]["source"], "public_listing");
+    assert_eq!(status["routes"][1]["free"], false);
+    assert!(!status.to_string().contains(&c.f.d.node));
     let candidate: orange_protocol::personal_sharing::Candidate =
         serde_json::from_value(rows[0].clone()).expect("free projection");
     assert_eq!(
@@ -1097,6 +1119,10 @@ async fn free_order() {
         .fetch_one(pool).await.expect("zero receipt");
     assert!(correct);
     assert!(lookup().await.is_empty());
+    let (_, after) = call(&c, &token, "offers/status", None, &Value::Null).await;
+    assert_eq!(after["routes"][0]["source"], "public_listing");
+    assert_eq!(after["routes"][1]["jobs_left"], 0);
+    assert_eq!(after["routes"][1]["eligible"], false);
     let (code, replay) = call(&c, &token, "submit", Some(&key), &approval).await;
     assert_eq!(code, 200);
     assert_eq!(replay["job_id"], id);

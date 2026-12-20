@@ -17,6 +17,7 @@ use orange_protocol::{
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
+        .route("/network/v1/offers/status", get(offer_status))
         .route("/network/v1/offers/search", post(offers))
         .route("/network/v1/offers/review", post(prepare_selected))
         .route("/api/v1/automation/text-order/budgets", get(budgets))
@@ -379,6 +380,87 @@ async fn recover(
     let job = crate::store::job_view(&row).map_err(order_error)?;
     authority::finish(tx, &actor).await?;
     Ok(private(Json(job).into_response()))
+}
+
+/// Quota status is independent of device online status. No node IDs, other
+/// buyers, shared listing expenditure or credentials leave this handler.
+async fn offer_status(State(api): State<Api>, headers: HeaderMap) -> Result<Response, Error> {
+    let (actor, owner) = text_order_actor(&api.identity, &headers).await?;
+    let mut tx = api
+        .identity
+        .pool
+        .begin()
+        .await
+        .map_err(ArtifactError::Database)?;
+    authority::scope(&mut tx, &actor, &owner, false).await?;
+    let rows=sqlx::query("WITH policy AS (
+       SELECT CASE WHEN paused THEN 'paused' WHEN ends_at<=clock_timestamp() THEN 'expired'
+         WHEN EXISTS(SELECT FROM personal_listings WHERE stopped IS NULL AND ends>clock_timestamp()) THEN 'market'
+         ELSE 'invited' END AS mode,sandbox_funds FROM personal_trial
+    ), routes AS (
+       SELECT true AS friend,i.invite_id AS ref,i.provider,n.region_id,i.expires_at AS ends,
+              i.max_jobs-i.used_jobs AS remaining,i.max_credits-i.held-i.spent AS amount,i.held,i.spent,i.allow_free,
+              personal_invitation_live(i.invite_id,$1,i.node_id) AS live
+         FROM personal_invites i JOIN nodes n USING(node_id)
+        WHERE i.buyer=$1 AND i.listing_id IS NULL AND i.revoked_at IS NULL AND n.owner_id=i.provider AND n.environment='dev'
+       UNION ALL
+       SELECT false,l.listing_id,l.provider,n.region_id,l.ends,l.max_jobs-l.used_jobs,
+              l.max_credits-l.held-l.spent,0,0,l.allow_free,true
+         FROM personal_listings l JOIN nodes n USING(node_id)
+        WHERE personal_listing_live(l.listing_id,$1,l.node_id)
+          AND NOT EXISTS(SELECT FROM personal_invites i WHERE i.buyer=$1 AND i.listing_id=l.listing_id AND i.revoked_at IS NOT NULL)
+    )
+    SELECT p.*,r.friend,r.ref::text AS origin,r.provider,r.region_id,
+        floor(extract(epoch FROM r.ends))::bigint::text AS deadline,r.remaining,
+        r.amount::text AS amount,r.held::text AS held,r.spent::text AS spent,r.allow_free,
+        (r.live AND r.remaining>0 AND (r.allow_free OR r.amount>0)) AS eligible
+      FROM policy p LEFT JOIN routes r ON true
+     ORDER BY eligible DESC,r.friend DESC,r.ends DESC,r.ref LIMIT 32").bind(&owner)
+        .fetch_all(&mut *tx).await.map_err(ArtifactError::Database)?;
+    let mut mode = "unconfigured";
+    let mut sandbox = false;
+    let mut routes = Vec::new();
+    for row in &rows {
+        mode = row.try_get("mode").map_err(ArtifactError::Database)?;
+        sandbox = row
+            .try_get("sandbox_funds")
+            .map_err(ArtifactError::Database)?;
+        let Some(friend) = row
+            .try_get::<Option<bool>, _>("friend")
+            .map_err(ArtifactError::Database)?
+        else {
+            continue;
+        };
+        let source = if friend {
+            Source::FriendGrant
+        } else {
+            Source::PublicListing
+        };
+        let text = |key: &str| {
+            row.try_get::<String, _>(key)
+                .map_err(ArtifactError::Database)
+        };
+        let alias = request_digest(
+            "personal-offer-alias-v1",
+            &(&owner, source, text("origin")?, text("provider")?),
+        )
+        .map_err(|_| ArtifactError::Integrity)?;
+        routes.push(serde_json::json!({
+            "provider_alias":alias,"source":source,"region":text("region_id")?,"ends_unix":text("deadline")?,
+            "amount_left":text("amount")?,"held":text("held")?,"spent":text("spent")?,
+            "jobs_left":row.try_get::<i32,_>("remaining").map_err(ArtifactError::Database)?,
+            "eligible":row.try_get::<bool,_>("eligible").map_err(ArtifactError::Database)?,
+            "free":row.try_get::<bool,_>("allow_free").map_err(ArtifactError::Database)?,
+        }));
+    }
+    authority::finish(tx, &actor).await?;
+    Ok(private(
+        Json(
+            serde_json::json!({"version":2,"owner_id":owner,"user_id":actor.user,"mode":mode,
+        "sandbox_funds":sandbox,"routes":routes}),
+        )
+        .into_response(),
+    ))
 }
 
 /// Read-only status under the existing personal order grant. Never expose
