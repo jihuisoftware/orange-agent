@@ -91,7 +91,12 @@ async fn observe() -> Observation {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(target_os = "linux", test))]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::observe;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 async fn observe() -> Observation {
     Observation::default()
 }

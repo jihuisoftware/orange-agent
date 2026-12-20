@@ -3,10 +3,10 @@
 set -eu
 umask 077
 : "${ZIG_BIN:?absolute path to the approved zig 0.14.1 binary required}"
-[[ "$ZIG_BIN" = /* && "$("$ZIG_BIN" version)" = 0.14.1 ]]
-[[ "$(rustc --version)" == 'rustc 1.97.1 '* ]]
-[[ $# -ge 1 && $# -le 2 && "$1" = /* && ! -e "$1" && ! -L "$1" ]]
-[[ $# -eq 1 || "$2" = --node-only || "$2" = --worker-only ]]
+[[ "$ZIG_BIN" = /* && "$("$ZIG_BIN" version)" = 0.14.1 ]] || { echo "Invalid toolchain, build mode or output directory" >&2; exit 2; }
+[[ "$(rustc --version)" == 'rustc 1.97.1 '* ]] || { echo "Invalid toolchain, build mode or output directory" >&2; exit 2; }
+[[ $# -ge 1 && $# -le 2 && "$1" = /* && ! -e "$1" && ! -L "$1" ]] || { echo "Invalid toolchain, build mode or output directory" >&2; exit 2; }
+[[ $# -eq 1 || "$2" = --node-only || "$2" = --worker-only ]] || { echo "Invalid toolchain, build mode or output directory" >&2; exit 2; }
 out=$1
 work=$(mktemp -d /private/tmp/oa-network-cross.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
