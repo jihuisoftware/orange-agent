@@ -58,6 +58,15 @@ class _LookupRootsState extends State<LookupRoots> {
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(labelText: 'Dart 目录'),
               ),
+              TextButton.icon(
+                key: const ValueKey('lookup-orange'),
+                onPressed: () => setState(() {
+                  rust.text = 'crates/desktop-bridge/src';
+                  dart.text = 'apps/desktop/lib';
+                }),
+                icon: const Icon(Icons.folder_open),
+                label: const Text('使用 Orange Agent 桌面仓库目录'),
+              ),
               if (!valid) const Text('请使用项目内的相对目录。'),
             ],
           ),
@@ -139,11 +148,13 @@ class LookupResults extends StatefulWidget {
   const LookupResults({
     super.key,
     required this.response,
+    this.offerTests = false,
     required this.handle,
     required this.roots,
     required this.authorized,
   });
   final StudioLookupResult response;
+  final bool offerTests;
   final String handle;
   final StudioLookupScope roots;
   final bool Function() authorized;
@@ -155,6 +166,33 @@ class _LookupResultsState extends State<LookupResults>
     with WidgetsBindingObserver {
   Timer? timer;
   bool hidden = false;
+  bool loading = false;
+  String? issue;
+  Future<void> tests() async {
+    if (!widget.authorized() || hidden || loading) return;
+    setState(() {
+      loading = true;
+      issue = null;
+    });
+    try {
+      final paths = await suggestStudioTests(
+        handle: widget.handle,
+        projectId: widget.roots.project,
+        scope: widget.roots.workspace,
+      );
+      if (!mounted || hidden || !widget.authorized()) return;
+      if (paths.isNotEmpty) {
+        Navigator.pop(context, List<String>.unmodifiable(paths));
+        return;
+      }
+      setState(() => issue = '没有直接覆盖这些命中的 Flutter 测试。');
+    } catch (_) {
+      if (mounted) setState(() => issue = '无法推荐测试，请检查目录范围或重新定位。');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -205,8 +243,11 @@ class _LookupResultsState extends State<LookupResults>
                   Text(
                     '只读 · ${matches.files} 个文件 · ${matches.hits.length} 处匹配',
                   ),
+                  if (result.tool.endsWith('_literal'))
+                    const Text('设备提供的名称未命中，以下是需求中引号原文的匹配。'),
                   if (result.tool.endsWith('_candidates'))
                     const Text('没有精确匹配。以下是按名称相似度推荐的声明，请逐项核对。'),
+                  if (issue != null) Text(issue!),
                   if (matches.incomplete) const Text('部分文件被跳过或结果已截断。'),
                   if (matches.hits.isEmpty) const Text('此范围内未找到匹配。可改用手动源码查找。'),
                   Expanded(
@@ -246,6 +287,16 @@ class _LookupResultsState extends State<LookupResults>
             )
           : null,
       actions: [
+        if (valid &&
+            widget.offerTests &&
+            language == 'Dart' &&
+            matches.hits.isNotEmpty)
+          FilledButton.icon(
+            key: const ValueKey('lookup-tests'),
+            onPressed: loading ? null : tests,
+            icon: const Icon(Icons.science_outlined),
+            label: Text(loading ? '正在匹配测试' : '带原需求去本机复测'),
+          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('关闭'),

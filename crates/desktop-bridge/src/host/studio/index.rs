@@ -123,7 +123,9 @@ fn parts(symbol: &str) -> std::collections::BTreeSet<String> {
                 || bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase));
         if end || boundary {
             let mut part = symbol[start..i].to_ascii_lowercase();
-            if part.len() > 4 && part.ends_with('s') && !part.ends_with("ss") {
+            if part == "status" {
+                part = "state".into();
+            } else if part.len() > 4 && part.ends_with('s') && !part.ends_with("ss") {
                 part.pop();
             }
             // Generic access verbs carry little information and cannot
@@ -427,10 +429,26 @@ pub(crate) async fn query(
     lang: String,
     symbol: String,
 ) -> Result<StudioSymbolIndex> {
-    search(handle, project, scope, directory, lang, symbol, false)
+    search(handle, project, scope, directory, lang, symbol, None)
         .await
         .map(|pair| pair.0)
 }
+#[derive(PartialEq, Eq)]
+pub(super) enum MatchKind {
+    Exact,
+    Literal,
+    Related,
+}
+
+// Only use the user's explicitly quoted UI text. Never derive a second
+// search term from a model reply, a previous turn or the repository.
+fn quoted(question: &str) -> Option<&str> {
+    [('“', '”'), ('「', '」'), ('"', '"'), ('\'', '\'')]
+        .into_iter()
+        .filter_map(|(a, b)| question.split_once(a)?.1.split_once(b).map(|p| p.0.trim()))
+        .find(|s| (2..=64).contains(&s.chars().count()) && s.chars().any(char::is_alphanumeric))
+}
+
 pub(super) async fn search(
     handle: String,
     project: String,
@@ -438,8 +456,10 @@ pub(super) async fn search(
     directory: String,
     lang: String,
     symbol: String,
-    suggest: bool,
-) -> Result<(StudioSymbolIndex, bool)> {
+    question: Option<String>,
+) -> Result<(StudioSymbolIndex, MatchKind)> {
+    let literal = question.as_deref().and_then(quoted);
+    let mut literal_hits = Vec::new();
     let extension = match lang.as_str() {
         "rust" => ".rs",
         "dart" => ".dart",
@@ -475,7 +495,14 @@ pub(super) async fn search(
     let mut words = 0;
     for (path, size) in list.files {
         let prior = old.remove(&path);
-        let (sha, text) = inspect(&grant, &path, size, prior.as_deref(), &symbol).await?;
+        let (sha, text) = inspect(
+            &grant,
+            &path,
+            size,
+            prior.as_deref().filter(|_| literal.is_none()),
+            &symbol,
+        )
+        .await?;
         let item = if let Some(previous) = prior.filter(|v| v.digest == sha) {
             if previous.words > MAX_WORDS - words {
                 result.matches.incomplete = true;
@@ -496,6 +523,19 @@ pub(super) async fn search(
             Arc::new(file)
         };
         words += item.words;
+        if let Some(needle) = literal {
+            for (i, line) in text.as_deref().ok_or_else(stale)?.lines().enumerate() {
+                if literal_hits.len() > HITS {
+                    break;
+                }
+                if line.contains(needle) && !line.trim_start().starts_with("//") {
+                    let hit = location(&path, &item.digest, (i + 1) as u32, line);
+                    if hit.excerpt.contains(needle) {
+                        literal_hits.push(hit);
+                    }
+                }
+            }
+        }
         if let Some(lines) = item.terms.get(&symbol) {
             for (i, line) in text.as_deref().ok_or_else(stale)?.lines().enumerate() {
                 let number = (i + 1) as u32;
@@ -521,9 +561,18 @@ pub(super) async fn search(
         }
         next.insert(path, item);
     }
-    let related = suggest && result.matches.hits.is_empty() && !result.matches.incomplete;
-    if related {
-        result.matches.hits = candidates(&grant, &next, &symbol).await?;
+    let mut kind = MatchKind::Exact;
+    if question.is_some() && result.matches.hits.is_empty() && !result.matches.incomplete {
+        if literal_hits.is_empty() {
+            result.matches.hits = candidates(&grant, &next, &symbol).await?;
+            kind = MatchKind::Related;
+        } else {
+            result.matches.incomplete =
+                literal_hits.len() > HITS || literal_hits.iter().any(|h| h.shortened);
+            literal_hits.truncate(HITS);
+            result.matches.hits = literal_hits;
+            kind = MatchKind::Literal;
+        }
     }
     result.matches.files = next.len() as u32;
     let manifest: Vec<_> = next
@@ -552,7 +601,7 @@ pub(super) async fn search(
         if lang == "dart" {
             for (rank, hit) in result.matches.hits.iter().enumerate() {
                 if crate::host::project_schema::scope::editable(&hit.path) {
-                    if related {
+                    if kind != MatchKind::Exact {
                         if let Some(name) = declaration(hit.excerpt.trim_start(), false) {
                             cache.dart_symbols.insert(name.to_owned());
                         }
@@ -568,7 +617,7 @@ pub(super) async fn search(
         }
         cache.roots.insert(lang.clone(), directory);
         cache.languages.insert(lang, next);
-        Ok((result, related))
+        Ok((result, kind))
     })
     .await
 }
@@ -759,6 +808,9 @@ mod tests {
     use super::*;
     #[test]
     fn related_hints_use_components_and_do_not_suggest_calls() {
+        assert_eq!(quoted("提示“无法加载”不准确"), Some("无法加载"));
+        assert_eq!(quoted("don't send anything"), None);
+        assert_eq!(parts("taskStatus"), parts("taskState"));
         assert_eq!(parts("listWidgetNames"), parts("list_widget_names"));
         assert_eq!(parts("getURLTargets"), parts("url_target"));
         let guess = parts("get_network_devices");

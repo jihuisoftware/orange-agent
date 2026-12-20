@@ -498,40 +498,121 @@ void main() {
           workspace: scope(w),
         ),
       ))!;
-      final selected = (await t.runAsync(
-        () => indexStudioSymbols(
-          handle: handle,
-          projectId: id,
-          scope: scope(w),
-          directory: 'apps/desktop/lib',
-          language: 'dart',
-          symbol: 'taskStateLabel',
-        ),
-      ))!;
-      expect(selected.matches.hits, isNotEmpty);
-      await t.runAsync(() async {
-        await expectLater(
-          suggestStudioTests(
+      final chain = env['OA_CHAIN'] == '1';
+      const prompt = '请修复 Flutter 界面任务状态标签的中文提示，待确认和恢复状态都显示成了“未记录”，保留已完成状态。';
+      late String peer;
+      Future<List<node.OwnedTask>> jobs() =>
+          node.listOwnedTasks(handle: handle, peer: peer);
+      if (env['OA_REPAIR_DEVICE'] == '1') {
+        final offer = File('$base/pair.json').readAsStringSync();
+        final pairing = (await t.runAsync(
+          () => node.reviewOwnedModelPair(handle: handle, offerJson: offer),
+        ))!;
+        peer = pairing.peer;
+        await t.runAsync(
+          () => node.confirmOwnedAction(
             handle: handle,
-            projectId: 'personal',
-            scope: scope(w),
+            reviewId: pairing.reviewId,
+            digest: pairing.digest,
           ),
-          throwsA(isA<BridgeError>()),
         );
-      });
+        addTearDown(() async {
+          for (final job in await jobs()) {
+            if (job.phase == 'completed') {
+              await node.forgetOwnedTask(
+                handle: handle,
+                peer: peer,
+                id: job.id,
+              );
+            }
+          }
+          await node.revokeOwnedDevice(handle: handle, peer: peer);
+        });
+      }
+      if (!chain) {
+        final selected = (await t.runAsync(
+          () => indexStudioSymbols(
+            handle: handle,
+            projectId: id,
+            scope: scope(w),
+            directory: 'apps/desktop/lib',
+            language: 'dart',
+            symbol: 'taskStateLabel',
+          ),
+        ))!;
+        expect(selected.matches.hits, isNotEmpty);
+        await t.runAsync(() async {
+          await expectLater(
+            suggestStudioTests(
+              handle: handle,
+              projectId: 'personal',
+              scope: scope(w),
+            ),
+            throwsA(isA<BridgeError>()),
+          );
+        });
+      }
       final (tap, wait) = await openLinkedProject(t, title);
-      await tap(by('studio-activity'));
-      await tap(by('activity-project-open'));
-      await wait(by('desk-key'));
+      const suite = 'apps/desktop/test/personal_labels_test.dart';
+      if (chain) {
+        final sha = env['OA_REMOTE_MODEL']!;
+        await tap(by('studio-model'));
+        await tap(by('studio-device-$peer-$sha'));
+        await t.enterText(by('studio-input'), prompt);
+        await t.pump();
+        await tap(by('studio-locate'));
+        await tap(by('lookup-orange'));
+        await tap(by('lookup-preview'));
+        final startApproval = DateTime.now();
+        while (by('lookup-approve').evaluate().isEmpty) {
+          if (DateTime.now().difference(startApproval).inSeconds > 25) {
+            fail('Missing lookup approval');
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 80)),
+          );
+          await t.pump(const Duration(milliseconds: 80));
+        }
+        final approval = t.widget<LookupApproval>(find.byType(LookupApproval));
+        expect(approval.review.question, endsWith(prompt));
+        expect(approval.review.modelSha256, sha);
+        await t.ensureVisible(by('lookup-approve'));
+        await t.pump(const Duration(milliseconds: 400));
+        await t.tap(by('lookup-approve'));
+        await t.pump();
+        final until = DateTime.now().add(const Duration(seconds: 105));
+        final c = t.state<StudioPanelState>(find.byType(StudioPanel)).c;
+        while (find.byType(LookupResults).evaluate().isEmpty) {
+          if (DateTime.now().isAfter(until) || !c.busy && c.notice != null) {
+            fail('No lookup. ${c.notice}');
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 80)),
+          );
+          await t.pump(const Duration(milliseconds: 80));
+        }
+        final lookup = t.widget<LookupResults>(find.byType(LookupResults));
+        debugPrint(
+          'DEVICE_REPAIR tool=${lookup.response.tool} symbol=${lookup.response.symbol} hits=${lookup.response.index.matches.hits.length} transferable=${lookup.offerTests}',
+        );
+        await tap(by('lookup-tests'));
+        await wait(by('desk-key'));
+        expect(find.text(suite), findsOneWidget);
+      } else {
+        await tap(by('studio-activity'));
+        await tap(by('activity-project-open'));
+        await wait(by('desk-key'));
+      }
       final secret = (await t.runAsync(() => start(0, model: false)))!;
       await t.enterText(by('desk-key'), secret);
       await tap(by('desk-pair'));
-      await tap(by('scope-tests'));
-      const suite = 'apps/desktop/test/personal_labels_test.dart';
-      await tap(by('scope-suggest'));
-      await wait(find.textContaining('个相关测试'));
-      expect(t.widget<TextField>(by('scope-paths')).controller!.text, suite);
-      expect(by('desk-phase'), findsNothing);
+      if (!chain) {
+        await tap(by('scope-tests'));
+        await tap(by('scope-suggest'));
+        await wait(find.textContaining('个相关测试'));
+        expect(t.widget<TextField>(by('scope-paths')).controller!.text, suite);
+        expect(by('desk-phase'), findsNothing);
+      }
       const paths = [
         'apps/desktop/lib/owned_task_status.dart',
         'apps/desktop/lib/run_phase.dart',
@@ -556,37 +637,17 @@ void main() {
         }
       }
 
-      await tap(by('scope-check'));
+      if (!chain) await tap(by('scope-check'));
       await done('原始测试通过 1，失败 2。');
       if (env['OA_REPAIR_DEVICE'] == '1') {
-        final offer = File('$base/pair.json').readAsStringSync();
-        final pairing = (await t.runAsync(
-          () => node.reviewOwnedModelPair(handle: handle, offerJson: offer),
-        ))!;
-        final peer = pairing.peer;
-        await t.runAsync(
-          () => node.confirmOwnedAction(
-            handle: handle,
-            reviewId: pairing.reviewId,
-            digest: pairing.digest,
-          ),
-        );
-        Future<List<node.OwnedTask>> jobs() =>
-            node.listOwnedTasks(handle: handle, peer: peer);
-        addTearDown(() async {
-          for (final job in await jobs()) {
-            if (job.phase == 'completed') {
-              await node.forgetOwnedTask(
-                handle: handle,
-                peer: peer,
-                id: job.id,
-              );
-            }
-          }
-          await node.revokeOwnedDevice(handle: handle, peer: peer);
-        });
-        const prompt = '修复待确认和恢复状态的中文提示，保留已完成状态。';
-        await t.enterText(by('repair-goal'), prompt);
+        if (chain) {
+          expect(
+            t.widget<TextField>(by('repair-goal')).controller!.text,
+            prompt,
+          );
+        } else {
+          await t.enterText(by('repair-goal'), prompt);
+        }
         for (final cancel in [true, false]) {
           await tap(by('repair-preview'));
           final end = DateTime.now().add(const Duration(seconds: 30));
@@ -615,7 +676,7 @@ void main() {
               endsWith(before[p]!.trim()),
             );
           }
-          expect(await t.runAsync(jobs), isEmpty);
+          expect(await t.runAsync(jobs), hasLength(chain ? 1 : 0));
           if (cancel) await tap(by('repair-discard'));
         }
         await tap(by('repair-approve'));
@@ -637,7 +698,10 @@ void main() {
         final tasks = (await t.runAsync(
           () => node.listOwnedTasks(handle: handle, peer: peers.single.peer),
         ))!;
-        expect(tasks.single.phase, 'completed');
+        expect(tasks, hasLength(chain ? 2 : 1));
+        for (final task in tasks) {
+          expect(task.phase, 'completed');
+        }
         debugPrint('DEVICE_REPAIR previews=2 submissions=1');
       }
       expect(read(), before);

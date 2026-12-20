@@ -161,7 +161,7 @@ pub(crate) async fn run(
 ) -> Result<StudioLookupResult> {
     let bound = binding(&roots)?;
     let (sid, rev, r) = (id.clone(), revision.clone(), roots.clone());
-    let decision = local(handle.clone(), move |h, c| {
+    let (decision, question) = local(handle.clone(), move |h, c| {
         let room = load(h, c, &sid)?;
         authorize(h, c, &room, &r)?;
         if room.head.revision != rev {
@@ -170,7 +170,7 @@ pub(crate) async fn run(
         let turn = room.turns.last().ok_or_else(changed)?;
         let decision = parse(&turn.answer)?;
         claim(c, &sid, &task, &bound, room.head.turn_count, runs::now()?)?;
-        Ok(decision)
+        Ok((decision, turn.question.clone()))
     })
     .await?;
     let lang = decision.tool.language();
@@ -179,14 +179,14 @@ pub(crate) async fn run(
     } else {
         roots.dart.clone()
     };
-    let (mut index, related) = index::search(
+    let (mut index, kind) = index::search(
         handle.clone(),
         roots.project.clone(),
         roots.workspace.clone(),
         directory,
         lang.into(),
         decision.symbol.clone(),
-        matches!(decision.tool, Tool::RustSymbol | Tool::DartSymbol),
+        Some(question),
     )
     .await?;
     local(handle, move |h, c| {
@@ -198,7 +198,9 @@ pub(crate) async fn run(
         Ok(())
     })
     .await?;
-    if matches!(decision.tool, Tool::RustImports | Tool::DartImports) {
+    let imports = matches!(decision.tool, Tool::RustImports | Tool::DartImports);
+    let no_imports = imports && index.imports.is_empty();
+    if kind == index::MatchKind::Exact && imports && !no_imports {
         index.matches.hits = std::mem::take(&mut index.imports);
         index.matches.incomplete |= index.imports_truncated;
     } else {
@@ -207,10 +209,11 @@ pub(crate) async fn run(
     }
     Ok(StudioLookupResult {
         plan: decision.plan,
-        tool: if related {
-            format!("{lang}_candidates")
-        } else {
-            decision.tool.name().into()
+        tool: match kind {
+            index::MatchKind::Related => format!("{lang}_candidates"),
+            index::MatchKind::Literal => format!("{lang}_literal"),
+            index::MatchKind::Exact if no_imports => format!("{lang}_symbol"),
+            index::MatchKind::Exact => decision.tool.name().into(),
         },
         symbol: decision.symbol,
         index,

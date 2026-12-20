@@ -816,9 +816,20 @@ class StudioPanelState extends State<StudioPanel> {
     if (c.query.isEmpty) clearSearch();
     if (lookup != null && lookupResult != null && authorized()) {
       final head = c.room?.head;
-      await showDialog<void>(
+      final project = c.project!;
+      final input = projectInputFor(project.id, c.room, draft.text);
+      final folder = scopes
+          .where((w) => w.workspaceId == lookup.workspace.workspaceId)
+          .firstOrNull;
+      final allow =
+          widget.onProjectDraft != null &&
+          input?.origin != null &&
+          input!.text == before.trim() &&
+          validProjectInput(input.text);
+      final tests = await showDialog<List<String>>(
         context: context,
         builder: (_) => LookupResults(
+          offerTests: allow,
           response: lookupResult!,
           handle: c.handle,
           roots: lookup,
@@ -826,6 +837,28 @@ class StudioPanelState extends State<StudioPanel> {
               authorized() && head != null && c.room?.head == head,
         ),
       );
+      if (allow &&
+          folder != null &&
+          tests != null &&
+          tests.isNotEmpty &&
+          authorized() &&
+          head == c.room?.head &&
+          !c.busy &&
+          scopes.contains(folder) &&
+          project.revision == c.project?.revision &&
+          projectInputFor(project.id, c.room, draft.text) == input) {
+        widget.onProjectDraft!((
+          handle: c.handle,
+          project: project.id,
+          revision: project.revision,
+          workspace: folder,
+          text: input.text,
+          origin: input.origin,
+          checkpoint: null,
+          tests: tests,
+        ));
+        return;
+      }
     }
     if (mounted && !c.hidden && c.room?.head.unconfirmed != true) {
       editor.requestFocus();

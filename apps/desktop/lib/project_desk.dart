@@ -302,6 +302,24 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             linkedProject = request.project;
             goal.text = request.text;
             note = null;
+            if (request.tests.isNotEmpty) {
+              final fresh = await studio.suggestStudioTests(
+                handle: handle,
+                projectId: request.project,
+                scope: scope,
+              );
+              if (!live(ticket)) return;
+              if (fresh.isEmpty ||
+                  fresh.join('\n') != request.tests.join('\n')) {
+                release(handle);
+                setState(() => note = '推荐的测试范围已变化，请重新定位。');
+                return;
+              }
+              scopeTests.text = fresh.join('\n');
+              setState(() => busy = null);
+              await run('check_set');
+              return;
+            }
           } else {
             release(handle);
             setState(() => note = '编程目标已变化，请重新连接。');
@@ -1672,7 +1690,13 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           if (opening?.checkpoint case final checkpoint?)
             Text('待核对 · ${taskLabel(checkpoint.id)}'),
           if (staged != null) ...[
-            const Text('已暂存单行需求。配对时请启用编程模型。切到后台或离开本页会清除暂存。'),
+            if (staged!.tests.isEmpty)
+              const Text('已暂存单行需求。使用本机自动编程时请启用编程模型。切到后台或离开本页会清除暂存。')
+            else ...[
+              Text('已暂存单行需求 · ${staged!.text}'),
+              const Text('配对后在本机隔离运行以下测试，源码不会自动外发。'),
+              for (final path in staged!.tests) Text(path),
+            ],
             TextButton(
               onPressed: () => setState(() => staged = null),
               child: const Text('丢弃暂存需求'),
@@ -1694,7 +1718,9 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           FilledButton(
             key: const ValueKey('desk-pair'),
             onPressed: pair,
-            child: const Text('配对当前目录'),
+            child: Text(
+              staged?.tests.isNotEmpty == true ? '配对并运行所列测试' : '配对当前目录',
+            ),
           ),
         ],
         if (busy != null) ...[

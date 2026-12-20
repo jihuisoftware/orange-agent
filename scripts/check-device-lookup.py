@@ -28,7 +28,10 @@ def main():
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
     parser.add_argument('--natural', action='store_true', help='Withhold all symbol and file names')
     parser.add_argument('--repair',action='store_true')
+    parser.add_argument('--chain',action='store_true',help='Plan and repair from one Chinese request')
     args = parser.parse_args()
+    expected=2 if args.chain else 1
+    if args.chain: args.repair=True
     assert not (args.natural and args.repair)
     assert args.socket.is_socket() and args.socket.stat().st_uid == os.getuid()
     assert re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
@@ -53,7 +56,7 @@ def main():
             (lib/'run_phase.dart').write_text(
                 "String phaseLabel(String s) => s == 'recovery_required' ? '未记录' : '已完成';\n")
             initial=harness['snapshot'](repo)
-            env.update(OA_SCOPE_CASE='1',OA_REPAIR_DEVICE='1',
+            env.update(OA_CHAIN='1' if args.chain else '0',OA_SCOPE_CASE='1',OA_REPAIR_DEVICE='1',
                        OA_SYMBOL_HELPER=str(ROOT/'target/debug/examples/orange-project'),
                        ORANGE_DART=str((tools['flutter'].parent/'cache/dart-sdk/bin/dart').resolve()))
         else:
@@ -71,7 +74,7 @@ def main():
         subprocess.run([*ssh,'-O','forward',*link],check=True)
         try:
             cmd=shlex.join(['python3','-I','-u','-c',script,port,spec['linux_files']['node'],
-                            spec['linux']['id'],spec['version'],'1'])
+                            spec['linux']['id'],spec['version'],str(expected)])
             with subprocess.Popen([*ssh,args.host,cmd],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
                 try:
                     with selectors.DefaultSelector() as sel:
@@ -102,10 +105,10 @@ def main():
                 finally:
                     proc.stdin.close()
                     assert proc.wait(timeout=48)==0
-                assert proc.stdout.read().strip()==b'GPU_IDLE revoked=1 jobs=1 retained=0 existingPeersPreserved=true'
+                assert proc.stdout.read().strip()==f'GPU_IDLE revoked=1 jobs={expected} retained=0 existingPeersPreserved=true'.encode()
         finally:
             subprocess.run([*ssh,'-O','cancel',*link],check=True)
-    print('PASS local UI, real 9B, one decision, GPU idle, original peers preserved')
+    print(f'PASS local UI, real 9B, decisions={expected}, GPU idle, original peers preserved')
 
 
 if __name__=='__main__':

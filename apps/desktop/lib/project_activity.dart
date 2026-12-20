@@ -113,6 +113,7 @@ class _ProjectActivityState extends State<ProjectActivity>
             project: widget.project.id,
             revision: widget.project.revision,
             workspace: w,
+            tests: const [],
             text: '',
             origin: null,
             checkpoint: row == null
@@ -131,6 +132,7 @@ class _ProjectActivityState extends State<ProjectActivity>
           project: widget.project.id,
           revision: widget.project.revision,
           workspace: w,
+          tests: const [],
           text: copy.text,
           origin: copy.origin,
           checkpoint: null,

@@ -59,6 +59,7 @@ typedef ProjectDraft = ({
   WorkspaceView workspace,
   QuestionOrigin? origin,
   ProjectCheckpoint? checkpoint,
+  List<String> tests,
   String text,
 });
 
