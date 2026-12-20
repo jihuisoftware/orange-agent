@@ -38,11 +38,11 @@ Future<void> disconnectCheckoutLogin({
   pairingHandle: pairingHandle,
 );
 
-Future<CheckoutPage> readCheckoutCatalog({
+Future<CheckoutPage> readCheckoutStatusCatalog({
   required String handle,
   required String pairingHandle,
   String? after,
-}) => RustLib.instance.api.crateApiPersonalCheckoutReadCheckoutCatalog(
+}) => RustLib.instance.api.crateApiPersonalCheckoutReadCheckoutStatusCatalog(
   handle: handle,
   pairingHandle: pairingHandle,
   after: after,
@@ -188,6 +188,8 @@ class CheckoutOffer {
 }
 
 class CheckoutPage {
+  final bool spendingPaused;
+  final List<String> restrictedOrders;
   final String userId;
   final String ownerId;
   final String merchantId;
@@ -197,6 +199,8 @@ class CheckoutPage {
   final String? nextCursor;
 
   const CheckoutPage({
+    required this.spendingPaused,
+    required this.restrictedOrders,
     required this.userId,
     required this.ownerId,
     required this.merchantId,
@@ -208,6 +212,8 @@ class CheckoutPage {
 
   @override
   int get hashCode =>
+      spendingPaused.hashCode ^
+      restrictedOrders.hashCode ^
       userId.hashCode ^
       ownerId.hashCode ^
       merchantId.hashCode ^
@@ -221,6 +227,8 @@ class CheckoutPage {
       identical(this, other) ||
       other is CheckoutPage &&
           runtimeType == other.runtimeType &&
+          spendingPaused == other.spendingPaused &&
+          restrictedOrders == other.restrictedOrders &&
           userId == other.userId &&
           ownerId == other.ownerId &&
           merchantId == other.merchantId &&

@@ -29,6 +29,7 @@ class SandboxApi implements RustLibApi {
   String state = 'created',
       owner = 'personal',
       url = 'https://checkout.stripe.com/c/pay/cs_test_Example1#opaque';
+  bool paused = false;
   bool revoked = false, wrongRoute = false, unknown = false;
   Completer<CheckoutReply>? delayed;
   PersonalIdentity? other;
@@ -77,11 +78,13 @@ class SandboxApi implements RustLibApi {
   }
 
   @override
-  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutCatalog({
+  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutStatusCatalog({
     required String handle,
     required String pairingHandle,
     String? after,
   }) async => CheckoutPage(
+    spendingPaused: paused,
+    restrictedOrders: paused && creates > 0 ? [record.orderId] : [],
     userId: 'alice',
     ownerId: owner,
     merchantId: 'acct_merchant',
@@ -173,10 +176,16 @@ void main() {
   Future<SandboxApi> start(
     WidgetTester t, {
     bool wrong = false,
+    bool paused = false,
     bool conflict = false,
     List<CheckoutOffer>? offers,
   }) async {
     final api = SandboxApi()..wrongRoute = wrong;
+    if (paused) {
+      api.paused = true;
+      api.creates = 1;
+      api.state = 'credited';
+    }
     if (offers != null) api.packs = offers;
     if (conflict) api.other = (userId: 'other', ownerId: 'different');
     RustLib.initMock(api: api);
@@ -278,6 +287,22 @@ void main() {
       expect(key('offer-dev-pack'), findsNothing);
       expect(find.text('JPY 500 · 2000 测试微积分'), findsOneWidget);
       expect(api.creates, 0);
+      expect(api.opens, 0);
+      await dispose(t);
+    },
+  );
+
+  testWidgets(
+    'chargeback keeps prior records readable and pauses purchase controls',
+    (t) async {
+      final api = await start(t, paused: true);
+      expect(find.textContaining('已暂停充值'), findsOneWidget);
+      expect(key('offer-dev-pack'), findsNothing);
+      await tap(t, find.text('支付争议核对中'));
+      await t.pumpAndSettle();
+      expect(api.reads, 1);
+      expect(find.textContaining('这笔订单正在核对'), findsOneWidget);
+      expect(key('open'), findsNothing);
       expect(api.opens, 0);
       await dispose(t);
     },

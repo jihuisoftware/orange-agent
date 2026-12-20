@@ -367,7 +367,7 @@
         "disconnectRefundLogin",
         "readTestRefund",
         "decideTestRefund",
-        "readCheckoutCatalog",
+        "readCheckoutStatusCatalog",
         "createTestCheckout",
         "readTestCheckout",
         "openTestCheckout",

@@ -40,6 +40,8 @@ pub struct CheckoutRecord {
 }
 #[derive(Clone)]
 pub struct CheckoutPage {
+    pub spending_paused: bool,
+    pub restricted_orders: Vec<String>,
     pub user_id: String,
     pub owner_id: String,
     pub merchant_id: String,
@@ -71,7 +73,7 @@ pub async fn disconnect_checkout_login(
 ) -> Result<(), BridgeError> {
     personal_jobs::disconnect(Purpose::Checkout, handle, pairing_handle).await
 }
-pub async fn read_checkout_catalog(
+pub async fn read_checkout_status_catalog(
     handle: String,
     pairing_handle: String,
     after: Option<String>,

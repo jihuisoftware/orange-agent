@@ -649,6 +649,20 @@
                 "type": "null"
               }
             ]
+          },
+          "spending_paused": {
+            "type": "boolean",
+            "description": "Owner-wide pause on new paid usage and purchase dispatch. Original orders remain readable."
+          },
+          "restricted_orders": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+            },
+            "uniqueItems": true,
+            "maxItems": 20,
+            "description": "Affected order IDs visible on this page only."
           }
         },
         "required": [
@@ -658,7 +672,9 @@
           "test_mode",
           "offers",
           "orders",
-          "next_cursor"
+          "next_cursor",
+          "spending_paused",
+          "restricted_orders"
         ]
       },
       "CheckoutCreateIntent": {

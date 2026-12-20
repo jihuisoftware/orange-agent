@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2008968623;
+  int get rustContentHash => -514519782;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1679,7 +1679,7 @@ abstract class RustLibApi extends BaseApi {
     required ProjectRepairRequest request,
   });
 
-  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutCatalog({
+  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutStatusCatalog({
     required String handle,
     required String pairingHandle,
     String? after,
@@ -12430,7 +12430,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutCatalog({
+  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutStatusCatalog({
     required String handle,
     required String pairingHandle,
     String? after,
@@ -12453,16 +12453,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_checkout_page,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiPersonalCheckoutReadCheckoutCatalogConstMeta,
+        constMeta: kCrateApiPersonalCheckoutReadCheckoutStatusCatalogConstMeta,
         argValues: [handle, pairingHandle, after],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPersonalCheckoutReadCheckoutCatalogConstMeta =>
+  TaskConstMeta
+  get kCrateApiPersonalCheckoutReadCheckoutStatusCatalogConstMeta =>
       const TaskConstMeta(
-        debugName: "read_checkout_catalog",
+        debugName: "read_checkout_status_catalog",
         argNames: ["handle", "pairingHandle", "after"],
       );
 
@@ -18513,16 +18514,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CheckoutPage dco_decode_checkout_page(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return CheckoutPage(
-      userId: dco_decode_String(arr[0]),
-      ownerId: dco_decode_String(arr[1]),
-      merchantId: dco_decode_String(arr[2]),
-      confirmation: dco_decode_String(arr[3]),
-      offers: dco_decode_list_checkout_offer(arr[4]),
-      orders: dco_decode_list_checkout_record(arr[5]),
-      nextCursor: dco_decode_opt_String(arr[6]),
+      spendingPaused: dco_decode_bool(arr[0]),
+      restrictedOrders: dco_decode_list_String(arr[1]),
+      userId: dco_decode_String(arr[2]),
+      ownerId: dco_decode_String(arr[3]),
+      merchantId: dco_decode_String(arr[4]),
+      confirmation: dco_decode_String(arr[5]),
+      offers: dco_decode_list_checkout_offer(arr[6]),
+      orders: dco_decode_list_checkout_record(arr[7]),
+      nextCursor: dco_decode_opt_String(arr[8]),
     );
   }
 
@@ -23844,6 +23847,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   CheckoutPage sse_decode_checkout_page(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_spendingPaused = sse_decode_bool(deserializer);
+    var var_restrictedOrders = sse_decode_list_String(deserializer);
     var var_userId = sse_decode_String(deserializer);
     var var_ownerId = sse_decode_String(deserializer);
     var var_merchantId = sse_decode_String(deserializer);
@@ -23852,6 +23857,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_orders = sse_decode_list_checkout_record(deserializer);
     var var_nextCursor = sse_decode_opt_String(deserializer);
     return CheckoutPage(
+      spendingPaused: var_spendingPaused,
+      restrictedOrders: var_restrictedOrders,
       userId: var_userId,
       ownerId: var_ownerId,
       merchantId: var_merchantId,
@@ -30801,6 +30808,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_checkout_page(CheckoutPage self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.spendingPaused, serializer);
+    sse_encode_list_String(self.restrictedOrders, serializer);
     sse_encode_String(self.userId, serializer);
     sse_encode_String(self.ownerId, serializer);
     sse_encode_String(self.merchantId, serializer);

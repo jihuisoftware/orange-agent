@@ -37,6 +37,13 @@ def check(api):
     for name in ["CheckoutConfirmation","CheckoutApproval"]:
         if schemas[name]["properties"]["scope"]!={"const":"checkout:test"}:
             raise ValueError("Wrong checkout scope")
+    catalog=schemas["CheckoutCatalog"]
+    if (not {"spending_paused","restricted_orders"}.issubset(catalog["required"])
+            or catalog["properties"]["spending_paused"]["type"]!="boolean"
+            or catalog["properties"]["restricted_orders"]["items"]!=schemas["TestCheckoutOrder"]["properties"]["order_id"]
+            or catalog["properties"]["restricted_orders"]["uniqueItems"] is not True
+            or catalog["properties"]["restricted_orders"]["maxItems"]!=20):
+        raise ValueError("Missing account or order restrictions")
     if schemas["CheckoutCatalog"]["properties"]["test_mode"]!={"const":True}:
         raise ValueError("Sandbox designation required")
     for action,route in [("create",""),("open","/{order}/session"),("cancel","/{order}/cancel"),("reconcile","/{order}/reconcile")]:

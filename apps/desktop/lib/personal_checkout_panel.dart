@@ -342,7 +342,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       });
     }
     try {
-      final page = await readCheckoutCatalog(
+      final page = await readCheckoutStatusCatalog(
         handle: widget.handle,
         pairingHandle: _ref,
         after: after,
@@ -365,7 +365,9 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         _order = null;
         _after = after;
         _browserOrder = null;
-        if (!page.offers.contains(_selected)) _selected = null;
+        if (page.spendingPaused || !page.offers.contains(_selected)) {
+          _selected = null;
+        }
         if (!page.offers.any((o) => o.currency == _currency)) _currency = null;
         _busy = false;
         _uncertain = false;
@@ -798,7 +800,9 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         spacing: 8,
         runSpacing: 8,
         children: [
-          if (!_uncertain && ['created', 'open'].contains(record.state))
+          if (!_uncertain &&
+              _page?.spendingPaused == false &&
+              ['created', 'open'].contains(record.state))
             FilledButton.icon(
               key: const ValueKey('checkout-open'),
               onPressed: _busy ? null : () => _act(_Action.open),
@@ -888,7 +892,11 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
         for (final record in page.orders)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            title: Text(_states[record.state] ?? '待核对'),
+            title: Text(
+              page.restrictedOrders.contains(record.orderId)
+                  ? '支付争议核对中'
+                  : _states[record.state] ?? '待核对',
+            ),
             subtitle: Text('${record.orderId}\n${_terms(record.offer)}'),
             trailing: const Icon(Icons.chevron_right),
             onTap: _busy
@@ -917,7 +925,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
             ),
         ],
       ),
-      if (!_uncertain && _after == null) ...[
+      if (!_uncertain && _after == null && !page.spendingPaused) ...[
         _packages(page),
         if (_selected case final offer?) ...[
           if (offer.regional case final rate?) _snapshot(offer, rate),
@@ -1005,6 +1013,11 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
             '用户 ${page.userId} · 个人账户 ${page.ownerId}\n测试商户 ${page.merchantId}',
           ),
           const SizedBox(height: 12),
+          if (page.spendingPaused) ...[
+            const Text('支付争议核对中，已暂停充值和新的付费调用。仍可查询原订单。'),
+            if (page.restrictedOrders.contains(_order?.orderId))
+              const Text('这笔订单正在核对，请勿重复支付。'),
+          ],
           if (_order case final order?) _details(order) else _catalog(page),
         ],
       ],

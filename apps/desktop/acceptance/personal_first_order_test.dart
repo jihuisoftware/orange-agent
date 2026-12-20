@@ -145,7 +145,7 @@ void main() {
         pairingHandle: buyer,
         proof: await proof(purchase, 'checkout'),
       );
-      final catalog = await readCheckoutCatalog(
+      final catalog = await readCheckoutStatusCatalog(
         handle: h,
         pairingHandle: buyer,
       );

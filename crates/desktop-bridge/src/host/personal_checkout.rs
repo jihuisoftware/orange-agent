@@ -134,6 +134,8 @@ impl Wire {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Catalog {
+    spending_paused: bool,
+    restricted_orders: Vec<String>,
     test_mode: bool,
     user_id: String,
     owner_id: String,
@@ -173,7 +175,16 @@ impl Catalog {
             }
             orders.push(row.record(&self.owner_id, true, false)?.record);
         }
+        if (!self.spending_paused && !self.restricted_orders.is_empty())
+            || self.restricted_orders.len() > orders.len()
+            || self.restricted_orders.windows(2).any(|w| w[0] >= w[1])
+            || self.restricted_orders.iter().any(|id| !seen.contains(id))
+        {
+            return Err(invalid());
+        }
         Ok(CheckoutPage {
+            spending_paused: self.spending_paused,
+            restricted_orders: self.restricted_orders,
             user_id: self.user_id,
             owner_id: self.owner_id,
             merchant_id: self.merchant_id,
@@ -325,7 +336,8 @@ pub(crate) async fn catalog(
 impl State {
     fn consume(&mut self, confirmation: &str, offer: &CheckoutOffer) -> Result<CheckoutPage> {
         let page = self.page.as_mut().ok_or_else(stale)?;
-        if confirmation.is_empty()
+        if page.spending_paused
+            || confirmation.is_empty()
             || page.confirmation != confirmation
             || !page.offers.contains(offer)
         {
@@ -403,6 +415,9 @@ pub(crate) async fn act(
     let (page, offer) = a
         .local(move |s| {
             let p = s.page.as_mut().ok_or_else(stale)?;
+            if p.spending_paused && op == Operation::Open {
+                return Err(failure("CHECKOUT_REJECTED"));
+            }
             let item = p
                 .orders
                 .iter_mut()
@@ -518,6 +533,8 @@ mod tests {
     }
     fn catalog() -> Catalog {
         Catalog {
+            spending_paused: false,
+            restricted_orders: vec![],
             test_mode: true,
             user_id: "u".into(),
             owner_id: "alice".into(),
@@ -527,6 +544,24 @@ mod tests {
             next_cursor: None,
         }
     }
+    #[test]
+    fn dispute_details_are_restricted_to_the_authenticated_page() {
+        let mut bad = catalog();
+        bad.spending_paused = true;
+        bad.restricted_orders.push(Uuid::new_v4().to_string());
+        assert!(bad.checked().is_err());
+        let mut paused = catalog();
+        paused.spending_paused = true;
+        let page = paused
+            .checked()
+            .expect("account restriction applies even on another page");
+        let mut state = State {
+            page: Some(page.clone()),
+            ..Default::default()
+        };
+        assert!(state.consume(&page.confirmation, &page.offers[0]).is_err());
+    }
+
     #[test]
     fn only_canonical_sandbox_checkout_links() {
         assert!(safe_url(LINK));

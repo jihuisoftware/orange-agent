@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2008968623;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -514519782;
 
 // Section: executor
 
@@ -11086,7 +11086,7 @@ fn wire__crate__api__checks__project_repair_status_impl(
         },
     )
 }
-fn wire__crate__api__personal_checkout__read_checkout_catalog_impl(
+fn wire__crate__api__personal_checkout__read_checkout_status_catalog_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -11094,7 +11094,7 @@ fn wire__crate__api__personal_checkout__read_checkout_catalog_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "read_checkout_catalog",
+            debug_name: "read_checkout_status_catalog",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -11115,12 +11115,13 @@ fn wire__crate__api__personal_checkout__read_checkout_catalog_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::personal_checkout::read_checkout_catalog(
-                            api_handle,
-                            api_pairing_handle,
-                            api_after,
-                        )
-                        .await?;
+                        let output_ok =
+                            crate::api::personal_checkout::read_checkout_status_catalog(
+                                api_handle,
+                                api_pairing_handle,
+                                api_after,
+                            )
+                            .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -17278,6 +17279,8 @@ impl SseDecode for crate::api::personal_checkout::CheckoutOffer {
 impl SseDecode for crate::api::personal_checkout::CheckoutPage {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_spendingPaused = <bool>::sse_decode(deserializer);
+        let mut var_restrictedOrders = <Vec<String>>::sse_decode(deserializer);
         let mut var_userId = <String>::sse_decode(deserializer);
         let mut var_ownerId = <String>::sse_decode(deserializer);
         let mut var_merchantId = <String>::sse_decode(deserializer);
@@ -17288,6 +17291,8 @@ impl SseDecode for crate::api::personal_checkout::CheckoutPage {
             <Vec<crate::api::personal_checkout::CheckoutRecord>>::sse_decode(deserializer);
         let mut var_nextCursor = <Option<String>>::sse_decode(deserializer);
         return crate::api::personal_checkout::CheckoutPage {
+            spending_paused: var_spendingPaused,
+            restricted_orders: var_restrictedOrders,
             user_id: var_userId,
             owner_id: var_ownerId,
             merchant_id: var_merchantId,
@@ -24581,7 +24586,7 @@ fn pde_ffi_dispatcher_primary_impl(
         261 => {
             wire__crate__api__checks__project_repair_status_impl(port, ptr, rust_vec_len, data_len)
         }
-        262 => wire__crate__api__personal_checkout__read_checkout_catalog_impl(
+        262 => wire__crate__api__personal_checkout__read_checkout_status_catalog_impl(
             port,
             ptr,
             rust_vec_len,
@@ -25514,6 +25519,8 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_checkout::CheckoutOf
 impl flutter_rust_bridge::IntoDart for crate::api::personal_checkout::CheckoutPage {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.spending_paused.into_into_dart().into_dart(),
+            self.restricted_orders.into_into_dart().into_dart(),
             self.user_id.into_into_dart().into_dart(),
             self.owner_id.into_into_dart().into_dart(),
             self.merchant_id.into_into_dart().into_dart(),
@@ -31312,6 +31319,8 @@ impl SseEncode for crate::api::personal_checkout::CheckoutOffer {
 impl SseEncode for crate::api::personal_checkout::CheckoutPage {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.spending_paused, serializer);
+        <Vec<String>>::sse_encode(self.restricted_orders, serializer);
         <String>::sse_encode(self.user_id, serializer);
         <String>::sse_encode(self.owner_id, serializer);
         <String>::sse_encode(self.merchant_id, serializer);
