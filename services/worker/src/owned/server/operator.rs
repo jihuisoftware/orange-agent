@@ -71,7 +71,19 @@ impl Node {
                 Ok(json!({"expires":self.network_window}))
             }
             "network-status" => {
-                Ok(json!({"window":self.network_window,"bindings":self.store.links(now()?)?}))
+                let bindings = self.store.links(now()?)?;
+                Ok(
+                    json!({"window":self.network_window,"bindings":bindings,"redials":self.store.redials()?}),
+                )
+            }
+            s if s.starts_with("network-retry ") => {
+                let id = &s["network-retry ".len()..];
+                if !uuid4(id) {
+                    return Err(Error::Config);
+                }
+                self.store.restart_dial(id, now()?)?;
+                self.monitor_links = true;
+                Ok(json!({"scheduled":id}))
             }
             s if s.starts_with("network-approve ") => {
                 let id = &s["network-approve ".len()..];

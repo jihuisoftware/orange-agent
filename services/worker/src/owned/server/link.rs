@@ -184,8 +184,9 @@ async fn session(shared: Shared, e: Enrollment) -> Result<()> {
                 Ok(Decision::Revoked) | Err(TransportError::Rejected(Refusal::Stale))
             ) {
                 shared.lock()?.store.end_link(&id, true)?;
+                return Ok(());
             }
-            return Ok(());
+            return Err(Error::Busy);
         }
         if e.state == "approved" {
             let current = shared
@@ -197,7 +198,15 @@ async fn session(shared: Shared, e: Enrollment) -> Result<()> {
             }
             match control(Control::Approve { binding: b.clone() }).await {
                 Ok(Decision::Ready) => {}
-                Ok(Decision::Pending) => return Ok(()),
+                Ok(Decision::Pending) => {
+                    // A live approval window is bounded by its own expiry.
+                    shared.lock()?.store.dial_succeeded(&id)?;
+                    return Ok(());
+                }
+                Err(TransportError::Rejected(Refusal::Stale)) => {
+                    shared.lock()?.store.end_link(&id, true)?;
+                    return Ok(());
+                }
                 _ => return Err(Error::Busy),
             }
         }
@@ -232,7 +241,9 @@ async fn session(shared: Shared, e: Enrollment) -> Result<()> {
                     sequence+=1;
                     let renew=Control::Renew{binding:b.clone(),presence:presence.clone(),sequence};
                     match control(renew).await{
-                        Ok(Decision::Present{presence:current,..}) if current==presence=>{},
+                        Ok(Decision::Present{presence:current,..}) if current==presence=>{
+                            if sequence==1 {shared.lock()?.store.dial_succeeded(&id)?;}
+                        },
                         Err(TransportError::Rejected(Refusal::Stale))=>return Err(Error::Denied),
                         _=>return Err(Error::Busy),
                     }
@@ -271,19 +282,26 @@ pub(super) async fn supervise(shared: Shared) {
                 continue;
             };
             n.monitor_links = rows.iter().any(|r| r.route.is_some());
-            rows
+            let Ok(at) = now() else { continue };
+            rows.into_iter()
+                .filter(|link| {
+                    let id = &link.registration.request_id;
+                    link.route.is_some()
+                        && !active.contains(id)
+                        && matches!(n.store.begin_dial(id, at), Ok(true))
+                })
+                .collect::<Vec<_>>()
         };
-        for link in links.into_iter().filter(|r| r.route.is_some()) {
+        for link in links {
             let id = link.registration.request_id.clone();
-            if active.insert(id.clone()) {
-                let state = shared.clone();
-                tasks.spawn(async move {
-                    if session(state, link).await.is_err() {
-                        tokio::time::sleep(Duration::from_secs(4)).await;
-                    }
-                    id
-                });
-            }
+            active.insert(id.clone());
+            let state = shared.clone();
+            tasks.spawn(async move {
+                // Failed attempts remain in the journal. No reconnect path
+                // sends a model request or restores an expired approval.
+                let _ = session(state, link).await;
+                id
+            });
         }
     }
 }

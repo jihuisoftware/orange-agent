@@ -67,6 +67,8 @@ def exercise(base, runtime, binaries):
         with ExitStack() as life:
             def start(*ports):
                 return life.enter_context(serving(control,'managed',coord,binding,'300',*ports,with_process=True))
+            def usage():
+                return json.loads(subprocess.check_output([control,'traffic',coord,binding],timeout=6))
             url,managed=start()
             assert url.startswith('http://127.0.0.1:')
             args=[url,authority,binding]
@@ -107,6 +109,8 @@ def exercise(base, runtime, binaries):
                 restart=time.monotonic()
                 managed.send_signal(signal.SIGINT)
                 assert managed.wait(timeout=12)==0
+                prior=usage()
+                assert prior['limit_bytes']==268435456 and prior['reserved_bytes']>0
                 port=urlsplit(url).port
                 with socket.socket() as blocked:
                     blocked.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
@@ -114,6 +118,8 @@ def exercise(base, runtime, binaries):
                     blocked.listen()
                     refused=subprocess.run([control,'managed',coord,binding,'3',str(port)],capture_output=True,timeout=8)
                     assert refused.returncode!=0 and not refused.stdout
+                conflict=subprocess.run([control,'managed',coord,binding,'5',str(port),'65536'],capture_output=True,timeout=10)
+                assert conflict.returncode!=0 and not conflict.stdout and usage()==prior
                 same,managed=start(str(port))
                 assert url==same
                 until=time.monotonic()+145
@@ -132,6 +138,10 @@ def exercise(base, runtime, binaries):
                 assert action('revoke',client,provider)=='revoked'
                 assert managed.wait(timeout=5)==0
                 closed_ms=int((time.monotonic()-start)*1000)
+                final=usage()
+                assert final['limit_bytes']==prior['limit_bytes']
+                assert final['reserved_bytes']>prior['reserved_bytes'] and final['unreserved_bytes']+final['reserved_bytes']==final['limit_bytes']
+                print('NETWORK_TRAFFIC persisted=true limit_change=denied before=%d after=%d'%(prior['reserved_bytes'],final['reserved_bytes']),flush=True)
                 with socket.socket() as check:
                     check.settimeout(1)
                     assert check.connect_ex(('127.0.0.1',urlsplit(url).port))!=0

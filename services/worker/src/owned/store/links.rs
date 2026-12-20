@@ -17,7 +17,17 @@ pub(super) fn open(db: &Connection) -> Result<()> {
     -- not block a separately approved, fresh-key enrollment.
     CREATE UNIQUE INDEX IF NOT EXISTS one_live_personal_link ON personal_links(peer)
         WHERE status IN('pending','approved','ready');
-    DROP INDEX IF EXISTS one_personal_link_per_peer;",
+    DROP INDEX IF EXISTS one_personal_link_per_peer;
+    CREATE TABLE IF NOT EXISTS personal_link_attempts(
+        id TEXT PRIMARY KEY REFERENCES personal_links(id),
+        attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 8),
+        retry_at INTEGER CHECK(retry_at>0),
+        CHECK((attempts=8)=(retry_at IS NULL))
+    );
+    CREATE TRIGGER IF NOT EXISTS personal_link_retire_attempts
+      AFTER UPDATE OF status ON personal_links
+      WHEN OLD.status<>NEW.status AND NEW.status IN ('revoking','revoked')
+      BEGIN DELETE FROM personal_link_attempts WHERE id=NEW.id; END;",
     )?;
     Ok(())
 }
@@ -144,6 +154,48 @@ impl Store {
             .map(|(peer, id)| self.registration(&peer, &id, at))
             .collect()
     }
+    // Persist before dial. A restart cannot silently reset an exhausted
+    // attempt budget. A withdrawal starts its own bounded control attempts.
+    pub(in crate::owned) fn begin_dial(&self, id: &str, at: i64) -> Result<bool> {
+        let jitter = i64::from(uuid::Uuid::new_v4().as_bytes()[0]);
+        let count = self.db.execute(
+            "INSERT INTO personal_link_attempts(id,attempts,retry_at)
+          SELECT id,1,?2+2 FROM personal_links WHERE id=?1 AND route IS NOT NULL AND
+            (status IN ('ready','revoking') OR (status='approved' AND expires>?2))
+          ON CONFLICT(id) DO UPDATE SET attempts=attempts+1,
+            retry_at=CASE WHEN attempts<7 THEN ?2+(1 << (attempts+1))+(?3 % (1 << attempts)) END
+          WHERE attempts<8 AND retry_at<=?2",
+            params![id, at, jitter],
+        )?;
+        Ok(count == 1)
+    }
+    pub(in crate::owned) fn dial_succeeded(&self, id: &str) -> Result<()> {
+        self.db.execute("DELETE FROM personal_link_attempts WHERE id=? AND EXISTS(
+             SELECT 1 FROM personal_links WHERE id=personal_link_attempts.id AND status IN('approved','ready'))",[id])?;
+        Ok(())
+    }
+    pub(in crate::owned) fn restart_dial(&self, id: &str, at: i64) -> Result<()> {
+        if self.db.execute(
+            "DELETE FROM personal_link_attempts WHERE id=?1 AND retry_at IS NULL AND
+            EXISTS(SELECT 1 FROM personal_links WHERE id=?1 AND (status IN ('ready','revoking') OR
+            (status='approved' AND expires>?2)))",
+            params![id, at],
+        )? != 1
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+    pub(in crate::owned) fn redials(&self) -> Result<Vec<serde_json::Value>> {
+        let mut q = self
+            .db
+            .prepare("SELECT id,attempts,retry_at FROM personal_link_attempts ORDER BY id")?;
+        Ok(q.query_map([], |r| {
+            Ok(serde_json::json!({"request_id":r.get::<_,String>(0)?,
+            "attempts":r.get::<_,i64>(1)?,"retry_unix":r.get::<_,Option<i64>>(2)?}))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
     pub(in crate::owned) fn link_key(&self, id: &str) -> Result<SecretKey> {
         let data:Vec<u8>=self.db.query_row("SELECT secret FROM personal_links WHERE id=? AND status IN ('approved','ready','revoking')",
             [id],|r|r.get(0)).optional()?.ok_or(Error::Denied)?;
@@ -179,6 +231,75 @@ impl Store {
 mod tests {
     use super::*;
     use orange_network::protocol::{Binding, new_id};
+    #[test]
+    fn dial_attempts_survive_restart_and_cannot_restore_withdrawn_access() -> Result<()> {
+        let (dir, store, request) = super::super::tests::fixture();
+        let peer = request.question.peer;
+        let key = || SecretKey::generate().public().to_string();
+        let id = new_id();
+        let device = store.device.clone();
+        let reg = Registration {
+            device: device.clone(),
+            peer: peer.clone(),
+            caller: key(),
+            request_id: id.clone(),
+        };
+        let row = store.request_link(&peer, reg.clone(), 1200)?;
+        assert!(!store.begin_dial(&id, 1200)?);
+        let route = Route {
+            coordinator: key(),
+            relay: "http://127.0.0.1:32123/".into(),
+            binding: Binding {
+                id: new_id(),
+                caller: reg.caller.clone(),
+                node: row.node,
+                epoch: 1,
+            },
+        };
+        store.allow_link(
+            Approval {
+                registration: reg,
+                route,
+            },
+            1201,
+        )?;
+        store.acknowledge_link(&id, 1202)?;
+        let mut at = 1203;
+        for n in 1..=8 {
+            assert!(store.begin_dial(&id, at)?);
+            let rows = store.redials()?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["attempts"], n);
+            if n == 8 {
+                assert!(rows[0]["retry_unix"].is_null());
+            } else {
+                let due = rows[0]["retry_unix"].as_i64().expect("delay");
+                assert!(due - at >= 1 << n && (due - at) < (1 << n) + (1 << (n - 1)));
+                assert!(!store.begin_dial(&id, due - 1)?);
+                at = due;
+            }
+        }
+        drop(store);
+        let store = Store::open(&dir.path().join("node.sqlite"), device)?;
+        assert!(!store.begin_dial(&id, at + 10_000)?);
+        assert!(store.restart_dial(&new_id(), at).is_err());
+        store.restart_dial(&id, at)?;
+        assert!(store.begin_dial(&id, at)?);
+        store.dial_succeeded(&id)?;
+        assert!(store.redials()?.is_empty());
+        assert!(store.begin_dial(&id, at)?);
+        store.end_link(&id, false)?;
+        // Withdrawal takes priority even if reconnect was delayed.
+        assert!(store.begin_dial(&id, at)?);
+        store.dial_succeeded(&id)?;
+        assert_eq!(store.redials()?.len(), 1);
+        assert!(store.linked_peer(&id).is_err());
+        store.end_link(&id, true)?;
+        assert!(store.redials()?.is_empty());
+        assert!(store.restart_dial(&id, at).is_err());
+        assert!(!store.begin_dial(&id, at + 100_000)?);
+        Ok(())
+    }
     #[test]
     fn pending_remote_revocation_denies_old_key_but_allows_a_new_local_approval() {
         let (_dir, store, request) = super::super::tests::fixture();

@@ -2984,6 +2984,9 @@ dependencies = [
 name = "network-relay"
 version = "0.1.0"
 dependencies = [
+ "http",
+ "http-body-util",
+ "iroh",
  "iroh-relay",
  "orange-network-protocol",
  "thiserror 2.0.21",

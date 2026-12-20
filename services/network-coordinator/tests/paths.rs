@@ -31,7 +31,15 @@ async fn exercise(relayed: bool) -> Result<(), Box<dyn std::error::Error>> {
         Some(url) => Network::relay_only(key, role, url).await,
         None => Network::local_direct(key, role).await,
     };
-    let coordinator = new_peer(c, Role::Coordinator).await?;
+    let coordinator = new_peer(c, Role::Coordinator).await.inspect_err(|_| {
+        if let Some(r) = &relay {
+            eprintln!(
+                "coordinator admission failed, bytes={} denied={}",
+                r.used_bytes(),
+                r.denied()
+            );
+        }
+    })?;
     let node = new_peer(u, Role::Node).await?;
     let caller = new_peer(a, Role::Caller).await?;
     let server = coordinator.destination()?;

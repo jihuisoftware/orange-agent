@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(folder);
     local::root(dir)?;
     let db = dir.join("bindings.sqlite");
-    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | managed DIR BINDING_JSON SECONDS [LOOPBACK_PORT] | serve DIR RELAY | \
+    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | managed DIR BINDING_JSON SECONDS [LOOPBACK_PORT [BYTE_LIMIT]] | traffic DIR BINDING_JSON | retire DIR BINDING_JSON CALLER NODE | serve DIR RELAY | \
         approve/revoke DIR RELAY COORDINATOR_ID BINDING_JSON EXPECTED_PARTNER";
     match (command.as_str(), params) {
         ("keygen", []) => println!("{}", local::create(dir)?),
@@ -30,10 +30,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let b = Authority::open(&db)?.propose(caller.clone(), node.clone())?;
             println!("{}", serde_json::to_string(&b)?);
         }
-        ("managed", [binding, seconds, port @ ..]) if port.len() <= 1 => {
+        ("traffic", [binding]) => {
+            let b = local::binding(Path::new(binding))?;
+            let usage = Authority::open(&db)?
+                .traffic_usage(&b)?
+                .ok_or("binding has no traffic allowance")?;
+            println!("{}", serde_json::to_string(&usage)?);
+        }
+        ("retire", [binding, caller, node]) => {
+            let b = local::binding(Path::new(binding))?;
+            if &b.caller != caller || &b.node != node {
+                return Err("binding does not match the selected endpoints".into());
+            }
+            Authority::open(&db)?.retire(&b)?;
+            println!("revoked");
+        }
+        ("managed", [binding, seconds, port @ ..]) if port.len() <= 2 => {
             use std::time::Duration;
             // An operator may restore a single existing binding at the
             // approved URL. Never fall back to another port or public bind.
+            let byte_limit = port.get(1).map(|value| value.parse::<u64>()).transpose()?;
             let port = match port.first() {
                 None => 0,
                 Some(value) => value
@@ -50,8 +66,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let key = local::key(dir)?;
             let lifetime = Duration::from_secs(seconds.parse()?);
+            if lifetime.is_zero() || lifetime > Duration::from_secs(3600) {
+                return Err("relay lifetime must be 1..3600 seconds".into());
+            }
             let group = [key.public().to_string(), b.caller.clone(), b.node.clone()];
-            let relay = network_relay::Relay::start(port, group, lifetime).await?;
+            let traffic = Authority::open(&db)?.relay_traffic(&b, byte_limit)?;
+            let mut relay =
+                network_relay::Relay::with_traffic(port, group, lifetime, traffic).await?;
             let url = relay.url();
             let net = Network::relay_only(key, Role::Coordinator, &url).await?;
             if !observer.relay_allowed(&b)? {
@@ -60,7 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{url}");
             let stopped = tokio::select! {
                 result=network_coordinator::serve_binding(&net,auth,b,observer)=>result,
-                _=tokio::time::sleep(lifetime)=>Ok(()),
+                _=relay.closed()=>Ok(()),
                 _=tokio::signal::ctrl_c()=>Ok(()),
             };
             let shutdown = relay.shutdown().await;

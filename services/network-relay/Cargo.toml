@@ -7,6 +7,9 @@ publish.workspace = true
 
 [dependencies]
 orange-network-protocol.workspace = true
+http = "=1.5.0"
+http-body-util = "=0.1.5"
+iroh.workspace = true
 iroh-relay.workspace = true
 tokio.workspace = true
 thiserror.workspace = true

@@ -23,6 +23,9 @@ fn now() -> Result<i64> {
         .map_err(unavailable)
 }
 
+mod traffic;
+pub use traffic::TrafficUsage;
+
 pub struct Authority {
     db: Connection,
 }
@@ -47,6 +50,16 @@ impl Authority {
               id TEXT PRIMARY KEY,binding TEXT NOT NULL REFERENCES bindings(id),
               deadline INTEGER NOT NULL, contents TEXT NOT NULL
             ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS relay_allowances(
+              binding TEXT PRIMARY KEY REFERENCES bindings(id),
+              limit_bytes INTEGER NOT NULL CHECK(limit_bytes BETWEEN 65536 AND 268435456),
+              reserved_bytes INTEGER NOT NULL DEFAULT 0 CHECK(reserved_bytes BETWEEN 0 AND limit_bytes)
+            ) WITHOUT ROWID;
+            CREATE TRIGGER IF NOT EXISTS retain_traffic_budget BEFORE UPDATE ON relay_allowances
+            WHEN OLD.binding<>NEW.binding OR OLD.limit_bytes<>NEW.limit_bytes OR NEW.reserved_bytes<OLD.reserved_bytes
+            BEGIN SELECT RAISE(ABORT,'relay allowance cannot be reset'); END;
+            CREATE TRIGGER IF NOT EXISTS retain_traffic_history BEFORE DELETE ON relay_allowances
+            BEGIN SELECT RAISE(ABORT,'relay allowance must be retained'); END;
             CREATE INDEX IF NOT EXISTS deadlines ON permits(deadline);
             CREATE INDEX IF NOT EXISTS for_binding ON permits(binding);").map_err(unavailable)?;
         Ok(Self { db })
