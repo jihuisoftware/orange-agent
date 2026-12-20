@@ -8,6 +8,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
 import 'package:orange_desktop/studio_panel.dart';
+import 'package:orange_desktop/studio_search.dart';
+import 'package:orange_desktop/bridge_symbol_search.dart';
 import 'package:orange_desktop/src/rust/api/collaboration.dart'
     show listMissions;
 import 'package:orange_desktop/project_report_panel.dart';
@@ -296,6 +298,86 @@ void main() {
     await tap(by('studio-projects'));
     await tap(find.text(title).last);
     return (tap, wait);
+  }
+
+  if (env['OA_SYMBOL_TEST'] == '1') {
+    test('cross-language symbols on the complete desktop tree', () async {
+      root = '$base/repository';
+      w = await grant(root, 'symbols');
+      final id = await createStudioProject(
+        handle: handle,
+        title: '全仓库',
+        workspace: scope(w),
+      );
+      Future<StudioSearch> search(String project, String name) =>
+          findBridgeSymbol(
+            symbol: bridgeSymbol(name)!,
+            rust: 'crates/desktop-bridge/src',
+            dart: 'apps/desktop/lib',
+            active: () => true,
+            search: (dir, glob, term) => searchStudioSource(
+              handle: handle,
+              projectId: project,
+              scope: scope(w),
+              directory: dir,
+              pattern: glob,
+              query: term,
+              caseSensitive: true,
+            ),
+          );
+      Future<StudioAttachment> read(StudioMatch hit) => readStudioSource(
+        handle: handle,
+        projectId: id,
+        scope: scope(w),
+        hit: hit,
+      );
+      await expectLater(
+        search('personal', 'studioDeviceModels'),
+        throwsA(isA<BridgeError>()),
+      );
+      final result = await search(id, 'studioDeviceModels');
+      expect(result.files, greaterThan(200));
+      expect(int.parse(result.bytes), greaterThan(2 * 1024 * 1024));
+      final rust = result.hits.singleWhere(
+        (r) => r.path.endsWith('/api/studio.rs'),
+      );
+      final dart = result.hits.singleWhere(
+        (r) => r.path.endsWith('/studio_panel.dart'),
+      );
+      final api = result.hits.singleWhere(
+        (r) => r.path.endsWith('/api/studio.dart'),
+      );
+      expect(sourceHint(rust, 'studio_device_models'), '声明线索');
+      expect(sourceHint(api, 'studioDeviceModels'), '声明线索');
+      expect(sourceHint(dart, 'studioDeviceModels'), '调用线索');
+      for (final hit in [rust, dart, api]) {
+        final excerpt = await read(hit);
+        final original = await File('$root/${hit.path}').readAsLines();
+        expect(excerpt.text.split('\n').first, original[hit.line - 1]);
+        expect(excerpt.sha256, hit.sha256);
+      }
+      await File('$root/${dart.path}')
+          .writeAsString('\n', mode: FileMode.append);
+      await denied(read(dart), 'STUDIO_FILE_CHANGED');
+      final updated = await search(id, 'studio_device_models');
+      expect(
+        updated.hits.singleWhere((r) => r.path == dart.path).sha256,
+        isNot(dart.sha256),
+      );
+      await revokeWorkspace(
+        handle: handle,
+        workspaceId: w.workspaceId,
+        expectedVersion: w.permissionVersion,
+      );
+      await expectLater(read(rust), throwsA(isA<BridgeError>()));
+      await expectLater(
+        search(id, 'studioDeviceModels'),
+        throwsA(isA<BridgeError>()),
+      );
+      debugPrint(
+        'BRIDGE_SYMBOL files=${result.files} bytes=${result.bytes} partial=${result.incomplete} rust=${rust.line} api=${api.line} dart=${dart.line} foreignDenied=true staleDenied=true revoked=true',
+      );
+    });
   }
 
   final replan = env['OA_REPLAN_TASK'];

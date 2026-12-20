@@ -6,11 +6,25 @@ import runpy
 from types import SimpleNamespace
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from environment import ROOT,tool_environment
 
 def exercise(base,args):
     env,tools=tool_environment()
+    if args.symbols:
+        # Exercise the full tracked desktop checkout. Only this disposable copy
+        # is authorized and changed for the stale reference assertion.
+        with tempfile.TemporaryFile() as archive:
+            subprocess.run(['git','-C',ROOT,'archive','HEAD'],check=True,stdout=archive)
+            archive.seek(0)
+            with tarfile.open(fileobj=archive) as snapshot:
+                snapshot.extractall(base/'repository',filter='data')
+        env.update(OA_DESK_ROOT=str(base),OA_DESK_BRIDGE=str(args.bridge.resolve(strict=True)),OA_SYMBOL_TEST='1')
+        subprocess.run([tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub',
+                        '--reporter','expanded','acceptance/project_desk_test.dart','--name','cross-language symbols'],
+                       cwd=ROOT/'apps/desktop',env=env,timeout=150,check=True)
+        return
     kit=base/'tool'
     if args.package:
         shutil.copytree(args.package.resolve(strict=True),kit)
@@ -75,9 +89,10 @@ if __name__=='__main__':
     if not __debug__:raise RuntimeError('Assertions required')
     parser=argparse.ArgumentParser()
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
-    parser.add_argument('--runtime',type=Path,required=True)
+    parser.add_argument('--runtime',type=Path)
     parser.add_argument('--package',type=Path)
     tests=parser.add_mutually_exclusive_group()
+    tests.add_argument("--symbols",action="store_true",help="Search the actual Rust and Dart source trees offline")
     tests.add_argument("--git",action="store_true")
     tests.add_argument('--question-model-host',type=Path,help='Use the pinned 0.5B test host with an isolated Studio project')
     tests.add_argument('--name')
@@ -86,5 +101,6 @@ if __name__=='__main__':
     tests.add_argument('--roles',action='store_true')
     tests.add_argument('--revoke',action='store_true')
     args=parser.parse_args()
+    if not args.symbols and args.runtime is None:parser.error('--runtime required for project execution')
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix='oa-desk-case-',dir='/private/tmp') as tmp:exercise(Path(tmp),args)
