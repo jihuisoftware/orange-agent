@@ -26,6 +26,7 @@ def main():
     parser.add_argument('--host', required=True)
     parser.add_argument('--execution', type=Path, required=True)
     parser.add_argument('--bridge',type=Path,default=ROOT/'target/debug/liborange_desktop_bridge.dylib')
+    parser.add_argument('--natural', action='store_true', help='Withhold all symbol and file names')
     args = parser.parse_args()
     assert args.socket.is_socket() and args.socket.stat().st_uid == os.getuid()
     assert re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',args.host)
@@ -43,7 +44,7 @@ def main():
             with tarfile.open(fileobj=archive) as tf:
                 tf.extractall(base/'source',filter='data')
         env.update(OA_DESK_ROOT=folder,OA_DESK_BRIDGE=str(args.bridge.resolve(strict=True)),
-                   OA_REMOTE_MODEL=spec['nine'],OA_LIVE_LOOKUP='1')
+                   OA_REMOTE_MODEL=spec['nine'],OA_LIVE_LOOKUP='1',OA_NATURAL_LOOKUP='1' if args.natural else '0')
         with socket.socket() as s:
             s.bind(('127.0.0.1',0))
             port=str(s.getsockname()[1])
@@ -65,14 +66,15 @@ def main():
                         'approved device selects one authorized local lookup'],env=env,cwd=APP,timeout=260,
                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
                     for line in result.stdout.splitlines():
-                        if line.startswith('LOOKUP_LIVE ') or 'All tests passed!' in line:
+                        if line.startswith(('LOOKUP_LIVE ','LOOKUP_CHOICE ')) or 'All tests passed!' in line:
                             print(line)
                         elif result.returncode and any(w in line for w in (
                                 'Expected:', 'Actual:', 'Missing ', 'No lookup.', 'EXCEPTION',
                                 'Error:','No stable','thrown','overflowed','project_desk_test.dart:')):
                             print(re.sub(r'OA1-[0-9]+-[a-f0-9]+','[redacted]',line)[:220])
                     result.check_returncode()
-                    assert 'LOOKUP_LIVE previews=2 submissions=1 history=0 tool=rust_symbol replayDenied=true located=true' in result.stdout
+                    choices=['rust_symbol','rust_candidates'] if args.natural else ['rust_symbol']
+                    assert any(f'LOOKUP_LIVE previews=2 submissions=1 history=0 tool={tool} replayDenied=true located=true' in result.stdout for tool in choices)
                 finally:
                     proc.stdin.close()
                     assert proc.wait(timeout=48)==0

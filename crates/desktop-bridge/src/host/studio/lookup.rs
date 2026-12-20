@@ -179,13 +179,14 @@ pub(crate) async fn run(
     } else {
         roots.dart.clone()
     };
-    let mut index = index::query(
+    let (mut index, related) = index::search(
         handle.clone(),
         roots.project.clone(),
         roots.workspace.clone(),
         directory,
         lang.into(),
         decision.symbol.clone(),
+        matches!(decision.tool, Tool::RustSymbol | Tool::DartSymbol),
     )
     .await?;
     local(handle, move |h, c| {
@@ -206,7 +207,11 @@ pub(crate) async fn run(
     }
     Ok(StudioLookupResult {
         plan: decision.plan,
-        tool: decision.tool.name().into(),
+        tool: if related {
+            format!("{lang}_candidates")
+        } else {
+            decision.tool.name().into()
+        },
         symbol: decision.symbol,
         index,
     })

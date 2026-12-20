@@ -205,6 +205,8 @@ class _LookupResultsState extends State<LookupResults>
                   Text(
                     '只读 · ${matches.files} 个文件 · ${matches.hits.length} 处匹配',
                   ),
+                  if (result.tool.endsWith('_candidates'))
+                    const Text('没有精确匹配。以下是按名称相似度推荐的声明，请逐项核对。'),
                   if (matches.incomplete) const Text('部分文件被跳过或结果已截断。'),
                   if (matches.hits.isEmpty) const Text('此范围内未找到匹配。可改用手动源码查找。'),
                   Expanded(

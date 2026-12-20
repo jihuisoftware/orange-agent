@@ -27,6 +27,7 @@ type Entries = BTreeMap<String, Arc<Index>>;
 struct Index {
     digest: String,
     terms: HashMap<String, Vec<u32>>,
+    declarations: Vec<(String, u32)>,
     imports: Vec<u32>,
     words: usize,
 }
@@ -75,6 +76,122 @@ pub(super) fn identifier(word: &str) -> bool {
         && word.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+// Deliberately conservative declaration hints. Only the language-specific
+// spelling and line number survive the scan. A hit is never an edit target.
+fn declaration(line: &str, rust: bool) -> Option<&str> {
+    let leading = line.split_once('(').map(|(left, _)| left).unwrap_or(line);
+    let name = if rust {
+        let (_, tail) = line.split_once("fn ")?;
+        if !line.starts_with("fn ") && !line.starts_with("pub") && !line.starts_with("async fn ") {
+            return None;
+        }
+        tail.split(['<', '(']).next()?.trim()
+    } else {
+        if !line.contains('(')
+            || leading.contains(['=', ':', ';', '!'])
+            || [
+                "return ", "await ", "if ", "while ", "throw ", "switch ", "for ",
+            ]
+            .iter()
+            .any(|s| line.starts_with(s))
+        {
+            return None;
+        }
+        let mut words = leading.split_whitespace().rev();
+        let name = words.next()?;
+        words.next()?;
+        name
+    };
+    identifier(name).then_some(name)
+}
+
+fn parts(symbol: &str) -> std::collections::BTreeSet<String> {
+    let mut words = std::collections::BTreeSet::new();
+    let mut start = 0;
+    // Split both camelCase and acronym transitions (URLDecoder, HttpClient).
+    let bytes = symbol.as_bytes();
+    for i in 0..=bytes.len() {
+        let end = bytes.get(i).is_none_or(|b| *b == b'_');
+        let boundary = !end
+            && i > start
+            && bytes[i].is_ascii_uppercase()
+            && (!bytes[i - 1].is_ascii_uppercase()
+                || bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase));
+        if end || boundary {
+            let mut part = symbol[start..i].to_ascii_lowercase();
+            if part.len() > 4 && part.ends_with('s') && !part.ends_with("ss") {
+                part.pop();
+            }
+            // Generic access verbs carry little information and cannot
+            // justify a match without a shared domain term.
+            if part.len() >= 2
+                && !matches!(
+                    part.as_str(),
+                    "get" | "set" | "list" | "load" | "read" | "find" | "fetch"
+                )
+            {
+                words.insert(part);
+            }
+            start = i + usize::from(end);
+        }
+    }
+    words
+}
+
+fn similarity(query: &std::collections::BTreeSet<String>, name: &str) -> Option<usize> {
+    let candidate = parts(name);
+    let common = query.intersection(&candidate).count();
+    if common == 0 || common * 2 < query.len() {
+        return None;
+    }
+    Some(200 * common / (query.len() + candidate.len()))
+}
+
+async fn candidates(
+    grant: &WorkspaceGrant,
+    entries: &Entries,
+    symbol: &str,
+) -> Result<Vec<StudioMatch>> {
+    let terms = parts(symbol);
+    let mut best = std::collections::BTreeSet::new();
+    for (path, item) in entries {
+        if grant.is_revoked() {
+            return Err(locked());
+        }
+        for (name, line) in &item.declarations {
+            if let Some(score) = similarity(&terms, name) {
+                best.insert((std::cmp::Reverse(score), path, *line, &item.digest));
+                if best.len() > 12 {
+                    best.pop_last();
+                }
+            }
+        }
+    }
+    let mut hits = Vec::new();
+    for (_, path, line, sha) in best {
+        let request = WorkspaceRequest::ReadFile(ReadFileArgs {
+            path: path.clone(),
+            max_bytes: Some(1024),
+            start_byte: None,
+            start_line: Some(line),
+            end_line: Some(line),
+            expected_sha256: Some(sha.clone()),
+        });
+        let WorkspaceResult::ReadFile(row) = execute(grant, request).await? else {
+            return Err(invalid());
+        };
+        if &row.sha256 != sha || &row.path != path {
+            return Err(stale());
+        }
+        if let Some(content) = row.content.lines().next() {
+            let mut hit = location(path, sha, line, content);
+            hit.shortened |= row.truncated && content.len() == 1024;
+            hits.push(hit);
+        }
+    }
+    Ok(hits)
+}
+
 impl Index {
     fn parse(digest: String, text: &str, rust: bool, budget: usize) -> Option<Self> {
         let mut index = Self {
@@ -86,6 +203,9 @@ impl Index {
             let trimmed = line.trim_start();
             if trimmed.starts_with("//") {
                 continue;
+            }
+            if let Some(name) = declaration(trimmed, rust) {
+                index.declarations.push((name.to_owned(), number));
             }
             let dependency = if rust {
                 let decl = trimmed
@@ -303,6 +423,19 @@ pub(crate) async fn query(
     lang: String,
     symbol: String,
 ) -> Result<StudioSymbolIndex> {
+    search(handle, project, scope, directory, lang, symbol, false)
+        .await
+        .map(|pair| pair.0)
+}
+pub(super) async fn search(
+    handle: String,
+    project: String,
+    scope: HostWorkspaceRef,
+    directory: String,
+    lang: String,
+    symbol: String,
+    suggest: bool,
+) -> Result<(StudioSymbolIndex, bool)> {
     let extension = match lang.as_str() {
         "rust" => ".rs",
         "dart" => ".dart",
@@ -384,6 +517,10 @@ pub(crate) async fn query(
         }
         next.insert(path, item);
     }
+    let related = suggest && result.matches.hits.is_empty() && !result.matches.incomplete;
+    if related {
+        result.matches.hits = candidates(&grant, &next, &symbol).await?;
+    }
     result.matches.files = next.len() as u32;
     let manifest: Vec<_> = next
         .iter()
@@ -410,7 +547,7 @@ pub(crate) async fn query(
         }
         cache.roots.insert(lang.clone(), directory);
         cache.languages.insert(lang, next);
-        Ok(result)
+        Ok((result, related))
     })
     .await
 }
@@ -470,6 +607,29 @@ pub(in crate::host) async fn files_for_git(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn related_hints_use_components_and_do_not_suggest_calls() {
+        assert_eq!(parts("listWidgetNames"), parts("list_widget_names"));
+        assert_eq!(parts("getURLTargets"), parts("url_target"));
+        let guess = parts("get_network_devices");
+        assert!(similarity(&guess, "connected_device_names").is_some());
+        assert!(similarity(&guess, "get_unrelated").is_none());
+        assert!(similarity(&parts("get"), "get_user").is_none());
+        let query = parts("load_widget_names");
+        assert!(similarity(&query, "widget_name").is_some());
+        assert!(similarity(&query, "load_other").is_none());
+        assert!(similarity(&query, "widgetNames").is_some());
+        assert!(declaration("return widgetName();", false).is_none());
+        assert!(declaration("let call = run();", true).is_none());
+        assert_eq!(
+            declaration("pub(crate) async fn run() {}", true),
+            Some("run")
+        );
+        assert_eq!(
+            declaration("Future<List<Row>> listRows() {", false),
+            Some("listRows")
+        );
+    }
     #[test]
     fn identifiers_dependencies_and_bounds() {
         let rust = Index::parse(

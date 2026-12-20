@@ -349,7 +349,10 @@ void main() {
       final (tap, wait) = await openLinkedProject(t, title);
       await tap(by('studio-model'));
       await tap(by('studio-device-$peer-$digest'));
-      const text = '请在 Rust 端定位 studio_device_models 函数，查看哪里加载了自有设备的模型列表。';
+      final natural = env['OA_NATURAL_LOOKUP'] == '1';
+      final text = natural
+          ? '项目会话切换自有 GPU 时，获取可用设备模型列表的 Rust 接口在哪里？请定位声明。'
+          : '请在 Rust 端定位 studio_device_models 函数，查看哪里加载了自有设备的模型列表。';
       await t.enterText(by('studio-input'), text);
       await t.pump();
       final c = t.state<StudioPanelState>(find.byType(StudioPanel)).c;
@@ -408,10 +411,22 @@ void main() {
       final response = t
           .widget<LookupResults>(find.byType(LookupResults))
           .response;
-      expect(response.tool, 'rust_symbol');
-      expect(response.symbol, 'studio_device_models');
+      if (natural) {
+        expect(text, isNot(contains('studio_device_models')));
+        expect(response.tool, anyOf('rust_symbol', 'rust_candidates'));
+      } else {
+        expect(response.tool, 'rust_symbol');
+        expect(response.symbol, 'studio_device_models');
+      }
       final hits = response.index.matches.hits;
-      final hit = hits.indexWhere((h) => h.path.endsWith('/api/studio.rs'));
+      final hit = hits.indexWhere(
+        (h) =>
+            h.path.endsWith('/api/studio.rs') &&
+            h.excerpt.contains('fn studio_device_models('),
+      );
+      debugPrint(
+        'LOOKUP_CHOICE tool=${response.tool} symbol=${response.symbol} hits=${hits.length} position=$hit',
+      );
       expect(hit, greaterThanOrEqualTo(0));
       final tasks = await native(
         () => node.listOwnedTasks(handle: handle, peer: peer),
@@ -438,6 +453,19 @@ void main() {
           throwsA(isA<BridgeError>()),
         );
       });
+      if (by('lookup-hit-$hit').evaluate().isEmpty) {
+        await t.scrollUntilVisible(
+          by('lookup-hit-$hit'),
+          180,
+          scrollable: find
+              .descendant(
+                of: find.byType(LookupResults),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+          maxScrolls: 40,
+        );
+      }
       await tap(by('lookup-hit-$hit'));
       await wait(by('repo-context'));
       expect(
@@ -450,7 +478,7 @@ void main() {
       expect(by('repo-attach'), findsNothing);
       await t.pumpWidget(const SizedBox());
       debugPrint(
-        'LOOKUP_LIVE previews=2 submissions=1 history=0 tool=rust_symbol replayDenied=true located=true',
+        'LOOKUP_LIVE previews=2 submissions=1 history=0 tool=${response.tool} replayDenied=true located=true',
       );
     }, timeout: const Timeout(Duration(minutes: 4)));
   }
