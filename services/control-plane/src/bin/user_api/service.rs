@@ -35,7 +35,7 @@ pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Bo
         if env::var("ORANGE_ENV").as_deref() != Ok("development") {
             return Err("development migration requires explicit environment".into());
         }
-        let store = Store::connect_development(&env::var("DATABASE_URL")?).await?;
+        let store = Store::connect_offline_migration(&env::var("DATABASE_URL")?).await?;
         store.migrate().await?;
         println!("Development database migrations verified");
         return Ok(());
@@ -68,7 +68,7 @@ pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Bo
         {
             return Err("Dedicated loopback recovery database required".into());
         }
-        let store = Store::connect_development(&database_url).await?;
+        let store = Store::connect_offline_migration(&database_url).await?;
         let private:bool=sqlx::query_scalar("SELECT datname=$1 AND pg_get_userbyid(datdba)=current_user AND NOT EXISTS(
             SELECT FROM aclexplode(coalesce(datacl,acldefault('d',datdba))) g WHERE g.grantee<>datdba AND g.privilege_type='CONNECT')
             FROM pg_database WHERE datname=current_database()")

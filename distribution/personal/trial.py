@@ -49,7 +49,7 @@ def operate(path,sql,**parameters):
     SELECT pg_advisory_xact_lock(hashtextextended('personal-trial-operator',84));
     DO $$ BEGIN
         IF EXISTS (SELECT FROM public.nodes WHERE environment<>'dev') OR
-           NOT EXISTS(SELECT FROM public._sqlx_migrations WHERE version=142 AND success) THEN
+           NOT EXISTS(SELECT FROM public._sqlx_migrations WHERE version=150 AND success) OR NOT public.personal_writer_current() THEN
             RAISE EXCEPTION 'Only migrated isolated development nodes may participate';
         END IF;
     END $$;

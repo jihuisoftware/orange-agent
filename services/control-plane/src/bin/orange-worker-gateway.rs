@@ -31,7 +31,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
                 .nth(2)
                 .ok_or("private issuer configuration required")?;
             let store = Store::connect_development(&url).await?;
-            store.migrate().await?;
+            store.prepare_listener_schema().await?;
             let receipt = orange_control_plane::worker::device_issuer::issue_one(
                 store.pool(),
                 Path::new(&path),

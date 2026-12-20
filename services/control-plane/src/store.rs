@@ -109,6 +109,62 @@ impl Store {
     /// Start a network listener against an operator-migrated database without DDL.
     /// Local development retains automatic migration when no mode is configured.
     pub async fn prepare_listener_schema(&self) -> Result<(), Box<dyn std::error::Error>> {
+        self.check_personal_writer(true).await?;
+        self.ensure_listener_schema().await?;
+        self.check_personal_writer(false).await
+    }
+
+    // Reject a restored database before schema changes and again before
+    // serving. Offline migration is not permission to become the writer.
+    async fn check_personal_writer(
+        &self,
+        before_migration: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut tx = self.pool.begin().await?;
+        if !Self::writer_allowed(&mut tx, before_migration).await? {
+            return Err(Self::writer_error().into());
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    fn writer_error() -> crate::api_startup::StartupError {
+        crate::api_startup::StartupError {
+            code: "PERSONAL_WRITER_FENCED",
+            field: "database",
+            source: "server",
+        }
+    }
+
+    // Always called within a transaction. A pool which had shed all idle
+    // connections before the cutover must not reconnect to the sealed source.
+    async fn writer_allowed(
+        connection: &mut sqlx::PgConnection,
+        before_migration: bool,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended('personal-trial-operator',84))",
+        )
+        .execute(&mut *connection)
+        .await?;
+        let (blocked, installed): (bool, bool) = sqlx::query_as(
+            "SELECT starts_with(current_database(), 'orange_recovered_') OR
+             to_regclass('public.personal_transfer_in_progress') IS NOT NULL,
+             to_regprocedure('public.personal_writer_current()') IS NOT NULL",
+        )
+        .fetch_one(&mut *connection)
+        .await?;
+        let allowed = if installed {
+            sqlx::query_scalar::<_, bool>("SELECT public.personal_writer_current()")
+                .fetch_one(&mut *connection)
+                .await?
+        } else {
+            before_migration
+        };
+        Ok(!blocked && allowed)
+    }
+
+    async fn ensure_listener_schema(&self) -> Result<(), Box<dyn std::error::Error>> {
         match std::env::var("ORANGE_SERVICE_SCHEMA_MODE") {
             Err(std::env::VarError::NotPresent) => return Ok(self.migrate().await?),
             Ok(mode) if mode == "apply" => return Ok(self.migrate().await?),

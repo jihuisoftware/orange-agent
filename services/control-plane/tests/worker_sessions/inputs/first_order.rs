@@ -189,6 +189,25 @@ async fn zero_balance_purchase() {
     server.await.expect("merchant exit");
 
     let id = job["job_id"].as_str().expect("first job id");
+    // An isolated restore drill snapshots a real queued, funded order before
+    // its first dispatch. Never persist the session token in this barrier.
+    if let Some(dir) = std::env::var_os("ORANGE_TEST_PERSONAL_SNAPSHOT") {
+        let root = std::path::Path::new(&dir);
+        assert!(
+            root.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("oa-transfer-test-")
+        );
+        std::fs::File::create_new(root.join("held")).expect("hold barrier");
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !root.join("copied").exists() {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .expect("snapshot deadline");
+    }
     let current = execute_trial(&c, connection, node, journal).await;
     let (charge,pending,fee,available,spent,verified):(i64,i64,i64,i64,i64,bool)=sqlx::query_as(
         "SELECT r.charge,r.provider_pending,r.platform_fee,l.available,l.spent,r.verified AND l.job_held=0

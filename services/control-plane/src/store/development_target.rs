@@ -87,24 +87,47 @@ impl Store {
     /// Validate the parsed destination before connecting and the server-reported identity
     /// on every new physical connection, before it can serve migrations or application SQL.
     pub async fn connect_development(url: &str) -> Result<Self, Box<dyn Error>> {
+        Self::development_pool(url, true).await
+    }
+
+    /// Only the offline migration CLI may open a logically fenced database.
+    /// prepare_listener_schema independently enforces the live writer gate.
+    pub async fn connect_offline_migration(url: &str) -> Result<Self, Box<dyn Error>> {
+        Self::development_pool(url, false).await
+    }
+
+    async fn development_pool(url: &str, online: bool) -> Result<Self, Box<dyn Error>> {
+        use sqlx::Connection;
         let options = options(url, "configuration")?;
         let rejected = Arc::new(Notify::new());
         let startup = rejected.clone();
+        let fenced = Arc::new(Notify::new());
+        let refusal = fenced.clone();
         let pool=Self::pool_options().after_connect(move |connection,_| {
             let rejected=rejected.clone();
+            let fenced=fenced.clone();
             Box::pin(async move {
                 let (db,login,role): (String,String,String)=sqlx::query_as(
                     "SELECT pg_catalog.current_database()::text, SESSION_USER::text, CURRENT_USER::text"
-                ).fetch_one(connection).await?;
+                ).fetch_one(&mut *connection).await?;
                 if RESERVED.databases.contains(&db) || RESERVED.roles.contains(&login) || RESERVED.roles.contains(&role) {
                     rejected.notify_one();
                     return Err(sqlx::Error::Protocol("development database namespace refused".into()));
+                }
+                if online {
+                    let mut tx=connection.begin().await?;
+                    if !Self::writer_allowed(&mut tx,true).await? {
+                        fenced.notify_one();
+                        return Err(sqlx::Error::Protocol("personal writer fenced".into()));
+                    }
+                    tx.commit().await?;
                 }
                 Ok(())
             })
         }).connect_lazy_with(options);
         tokio::select! {
             biased;
+            _=refusal.notified()=>return Err(Self::writer_error().into()),
             _=startup.notified()=>return Err(forbidden("server").into()),
             result=pool.acquire()=>drop(result.map_err(super::StoreError::from)?),
         };
