@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const CONTROL: &[u8] = b"orange/network/control/1";
-pub const PRIVATE: &[u8] = b"orange/network/owned/1";
+pub const PRIVATE: &[u8] = b"orange/network/owned/2";
 pub const CHALLENGE_SECONDS: i64 = 300;
 pub const PRESENCE_SECONDS: i64 = 45;
 pub const PERMIT_SECONDS: i64 = 15;

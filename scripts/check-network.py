@@ -69,9 +69,10 @@ def exercise(base, runtime, binaries):
             args=[url,authority,binding]
             def action(op,folder,other):
                 return json.loads(subprocess.check_output([control,op,folder,*args,other],timeout=25))['state']
-            def call(op,payload='',refused=False):
+            def call(op,payload='',refused=False,*,direct=None):
                 request=wire(dict(operation=op,payload=payload))
-                r=subprocess.run([adapter,'call',client,*args],input=request,capture_output=True,timeout=45)
+                route=[] if direct is None else ['127.0.0.1',direct]
+                r=subprocess.run([adapter,'call',client,*args,*route],input=request,capture_output=True,timeout=45)
                 if refused:
                     assert r.returncode!=0 and b'Rejected' in r.stderr, (op,r.returncode,r.stderr[:100])
                     return
@@ -80,11 +81,13 @@ def exercise(base, runtime, binaries):
             assert action('approve',client,provider)=='pending'
             call('describe',refused=True)
             assert action('approve',node,consumer)=='ready'
-            with serving(adapter,'serve',node,*args) as opened:
-                assert opened=='READY'
+            with serving(adapter,'serve',node,*args,'127.0.0.1','127.0.0.1') as opened:
+                greeting,target=opened.split(' ')
+                assert greeting=='READY' and target.startswith('127.0.0.1:') and 1024<=int(target.split(':')[1])<=65535
                 status=call('describe')
                 assert status['peer']==peer and status['device']==offer['device']
                 assert call('models')==[status]
+                assert call('models',direct=target)==[status]
                 assert call('readiness')['state']=='idle'
                 print('NETWORK_PAIR mutual=true scope=owned-only models=1 path=relay',flush=True)
                 marker='ORANGE_NETWORK_503'
@@ -94,7 +97,7 @@ def exercise(base, runtime, binaries):
                 # New caller process and connection for every request, including recovery.
                 uid=task['question']['id']
                 proof=task['approval']
-                first=call('submit',wire(task).decode())
+                first=call('submit',wire(task).decode(),direct=target)
                 assert first['approval']==proof and first['id']==uid
                 until=time.monotonic()+145
                 while time.monotonic()<until:
@@ -104,7 +107,9 @@ def exercise(base, runtime, binaries):
                         break
                     time.sleep(.3)
                 assert answer['phase']=='completed' and marker in answer['result']
+                assert call('get',uid,direct=target)==answer
                 assert call('forget',uid)['phase']=='deleted'
+                print('NETWORK_SWITCH directSubmit=1 relayRead=true directRead=true sameReceipt=true route=loopback',flush=True)
                 start=time.monotonic()
                 assert action('revoke',client,provider)=='revoked'
                 assert managed.wait(timeout=5)==0

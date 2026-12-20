@@ -188,8 +188,18 @@ mod pilot {
 
     pub async fn run() -> Result<()> {
         let args: Vec<_> = std::env::args().skip(1).collect();
-        let [mode, dir, relay, authority, path] = args.as_slice() else {
-            return Err("expected serve/call PRIVATE_DIR RELAY COORDINATOR_ID BINDING_JSON".into());
+        let [mode, dir, relay, authority, path, route @ ..] = args.as_slice() else {
+            return Err(
+                "expected serve/call PRIVATE_DIR RELAY COORDINATOR_ID BINDING_JSON [BIND_IP PEER]"
+                    .into(),
+            );
+        };
+        // Optional addresses are provided only by the local operator. Never
+        // parse a direct candidate from question content or relay replies.
+        let direct = match route {
+            [] => None,
+            [ip, other] => Some((ip.parse::<std::net::Ipv4Addr>()?, other)),
+            _ => return Err("invalid local routing configuration".into()),
         };
         let dir = Path::new(dir);
         let b = local::binding(Path::new(path))?;
@@ -199,6 +209,14 @@ mod pilot {
         match mode.as_str() {
             "serve" if id == b.node => {
                 let local = Arc::new(LocalNode::load(&dir.join("target.json"), &b)?);
+                let side = if let Some((bind, peer)) = direct {
+                    Some(
+                        Network::private_direct(key.clone(), Role::Node, bind, peer.parse()?)
+                            .await?,
+                    )
+                } else {
+                    None
+                };
                 let net = Network::relay_only(key, Role::Node, relay).await?;
                 let Decision::Present { presence, .. } = net
                     .control(&control, Control::Open { binding: b.clone() })
@@ -206,24 +224,49 @@ mod pilot {
                 else {
                     return Err("node not admitted".into());
                 };
+                let dispatch = move |op, text| {
+                    let adapter = local.clone();
+                    async move { adapter.dispatch(op, text).await }
+                };
                 let server = net.serve_node(
                     control.clone(),
                     b.clone(),
                     presence.clone(),
-                    move |op, text| {
-                        let adapter = local.clone();
-                        async move { adapter.dispatch(op, text).await }
-                    },
+                    dispatch.clone(),
                 );
-                tokio::pin!(server);
+                let direct_server = async {
+                    match &side {
+                        Some(link) => {
+                            net.serve_node_over(
+                                link,
+                                control.clone(),
+                                b.clone(),
+                                presence.clone(),
+                                dispatch,
+                            )
+                            .await
+                        }
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::pin!(server, direct_server);
                 let mut interval = tokio::time::interval(Duration::from_secs(12));
                 interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 interval.tick().await;
                 let mut sequence = 0;
-                println!("READY");
+                if let Some(link) = &side {
+                    let sockets = link.direct_sockets();
+                    let [addr] = sockets.as_slice() else {
+                        return Err("unexpected sockets".into());
+                    };
+                    println!("READY {addr}");
+                } else {
+                    println!("READY");
+                }
                 loop {
                     tokio::select! {
                         res=&mut server=>{res?;break;}
+                        res=&mut direct_server=>{res?;break;}
                         sig=tokio::signal::ctrl_c()=>{sig?;break;}
                         _=interval.tick()=>{
                             sequence+=1;
@@ -236,11 +279,14 @@ mod pilot {
                     .control(
                         &control,
                         Control::Close {
-                            binding: b,
-                            presence,
+                            binding: b.clone(),
+                            presence: presence.clone(),
                         },
                     )
                     .await;
+                if let Some(link) = &side {
+                    link.close().await;
+                }
                 net.close().await;
             }
             "call" if id == b.caller => {
@@ -256,11 +302,21 @@ mod pilot {
                     return Err("oversized request".into());
                 }
                 let req: Request = serde_json::from_slice(&data)?;
-                let dest = Destination::relayed(&b.node, relay)?;
-                let net = Network::relay_only(key, Role::Caller, relay).await?;
-                let result = net
-                    .request(&control, &dest, &b, req.operation, req.payload)
-                    .await;
+                let net = Network::relay_only(key.clone(), Role::Caller, relay).await?;
+                let result = if let Some((bind, candidate)) = direct {
+                    let addr = candidate.parse::<SocketAddrV4>()?;
+                    let dest = Destination::direct(&b.node, addr)?;
+                    let data = Network::private_direct(key, Role::Caller, bind, *addr.ip()).await?;
+                    let response = net
+                        .request_over(&data, &control, &dest, &b, req.operation, req.payload)
+                        .await;
+                    data.close().await;
+                    response
+                } else {
+                    let dest = Destination::relayed(&b.node, relay)?;
+                    net.request(&control, &dest, &b, req.operation, req.payload)
+                        .await
+                };
                 net.close().await;
                 println!("{}", result?);
             }
