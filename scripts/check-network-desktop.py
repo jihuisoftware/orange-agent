@@ -106,6 +106,16 @@ def exercise(base,runtime,bins,desktop,bridge):
                     signal_ui('approved',True)
                     read('reviewed')
                 signal_ui('cut',True)
+                def reserved():
+                    return json.loads(subprocess.check_output([ctl,'traffic',authority,binding],timeout=8))['reserved_bytes']
+                read('read-begin',70)
+                before=reserved()
+                signal_ui('read-go',True)
+                read('read-end',65)
+                delta=reserved()-before
+                assert 0<=delta<=16*1024*1024
+                print(f'NETWORK_DESKTOP_READS count=16 additional_reserved_bytes={delta}',flush=True)
+                signal_ui('read-checked',True)
                 # Pause only this fixture's child after the answer is erased.
                 # The TLS passage is gone, so withdrawal must stay pending
                 # locally until an explicit retry can reach the same relay.
