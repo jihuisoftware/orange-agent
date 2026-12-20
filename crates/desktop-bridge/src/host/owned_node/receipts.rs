@@ -19,7 +19,7 @@ pub(super) fn begin(
         .ok_or_else(changed)?;
     let next = match action {
         Action::Read => return Ok((approval, rev)),
-        Action::Cancel if phase == "running" => "cancel_pending",
+        Action::Cancel if matches!(phase.as_str(), "running" | "waiting_gpu") => "cancel_pending",
         Action::Delete
             if matches!(
                 phase.as_str(),
@@ -56,6 +56,7 @@ pub(super) fn commit(
         || r.peer != device.peer
         || id != r.id
         || proof != r.approval
+        || (r.phase == Phase::WaitingGpu && device.backend != "nvidia-llama.cpp")
         || (r.phase == Phase::Completed) != r.result.is_some()
         || r.result
             .as_ref()
@@ -76,9 +77,10 @@ pub(super) fn commit(
              WHEN phase='delete_pending' AND ?1!='deleted' THEN 'delete_pending' ELSE ?1 END,
              revision=revision+1
          WHERE id=?2 AND peer=?3 AND approval=?4 AND revision=?5
-           AND phase IN ('unconfirmed','running','cancel_pending','cancelling','delete_pending',
+           AND phase IN ('unconfirmed','waiting_gpu','running','cancel_pending','cancelling','delete_pending',
                          'unknown','completed','failed','cancelled','expired','deleted')
            AND (phase NOT IN ('deleted','cancelled','expired','failed') OR ?1=phase OR ?1='deleted')
+           AND (phase!='running' OR ?1!='waiting_gpu')
            AND (phase!='completed' OR ?1 IN ('completed','expired','deleted'))
            AND (phase!='unknown' OR revision=0 OR ?1 IN ('unknown','deleted'))
            AND (phase!='cancelling' OR ?1 IN ('cancelling','cancelled','unknown','deleted'))
@@ -133,12 +135,20 @@ mod tests {
         c
     }
     fn save(c: &Connection, revision: i64, phase: Phase) -> Result<OwnedTask> {
+        save_backend(c, revision, phase, cpu_backend())
+    }
+    fn save_backend(
+        c: &Connection,
+        revision: i64,
+        phase: Phase,
+        backend: String,
+    ) -> Result<OwnedTask> {
         let device = OwnedDevice {
             device: "node".into(),
             peer: "peer".into(),
             endpoint: "endpoint".into(),
             state: "ready".into(),
-            backend: cpu_backend(),
+            backend,
             model_sha256: "model".into(),
         };
         let result = (phase == Phase::Completed).then(|| "unpublished".to_string());
@@ -152,6 +162,26 @@ mod tests {
             expires: i64::MAX,
         };
         commit(c, &device, "job".into(), "grant".into(), revision, r)
+    }
+
+    #[test]
+    fn waiting_is_gpu_only_cancellable_and_cannot_replace_started_work() {
+        let c = fixture("unconfirmed", 0);
+        assert!(save(&c, 0, Phase::WaitingGpu).is_err());
+        c.execute("UPDATE owned_peers SET backend='nvidia-llama.cpp'", [])
+            .unwrap();
+        let gpu = |revision, phase| save_backend(&c, revision, phase, "nvidia-llama.cpp".into());
+        assert_eq!(gpu(0, Phase::WaitingGpu).unwrap().phase, "waiting_gpu");
+        assert!(begin(&c, "peer", "job", Action::Delete).is_err());
+        let (_, rev) = begin(&c, "peer", "job", Action::Cancel).unwrap();
+        assert!(gpu(1, Phase::Running).is_err());
+        assert_eq!(gpu(rev, Phase::Cancelled).unwrap().phase, "cancelled");
+        assert!(gpu(rev + 1, Phase::WaitingGpu).is_err());
+        let running = fixture("running", 2);
+        running
+            .execute("UPDATE owned_peers SET backend='nvidia-llama.cpp'", [])
+            .unwrap();
+        assert!(save_backend(&running, 2, Phase::WaitingGpu, "nvidia-llama.cpp".into()).is_err());
     }
 
     #[test]

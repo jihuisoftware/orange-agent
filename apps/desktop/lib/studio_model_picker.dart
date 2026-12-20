@@ -57,6 +57,7 @@ class _PickerState extends State<StudioModelPicker> {
 
   String status(StudioModelOption option) => switch (option.availability) {
     'idle' => option.latencyMs == null ? '可用' : '可用 · ${option.latencyMs} ms',
+    'owner_wait' => '可等待显卡释放 · 最多 30 秒',
     'busy' || 'gpu_busy' => '设备忙碌',
     'paused' => '已暂停',
     'memory_low' => '可用显存不足',
@@ -73,7 +74,10 @@ class _PickerState extends State<StudioModelPicker> {
     final d = option.device;
     final selected = d == null ? widget.selected == null : d == widget.selected;
     final enabled =
-        option.availability == 'idle' || option.availability == 'unsupported';
+        option.availability == 'idle' ||
+        option.availability == 'unsupported' ||
+        (option.availability == 'owner_wait' &&
+            d?.backend == 'nvidia-llama.cpp');
     return ListTile(
       key: ValueKey(
         d == null

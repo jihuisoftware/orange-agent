@@ -27,6 +27,7 @@ const _statuses = {
   'unreachable': '无法连接',
   'closing': '正在关闭',
   'quarantined': '等待资源回收',
+  'waiting_gpu': '等待显卡释放',
   'running': '推理中',
   'completed': '回答已就绪',
   'expired': '已过期',
@@ -616,7 +617,7 @@ class _PoolState extends State<OwnedPool> with WidgetsBindingObserver {
               onPressed: locked ? null : () => act(t, 'sync'),
               child: const Text('同步原设备'),
             ),
-          if (t.phase == 'running')
+          if (t.phase == 'running' || t.phase == 'waiting_gpu')
             TextButton(
               onPressed: locked ? null : () => act(t, 'cancel'),
               child: const Text('停止任务'),

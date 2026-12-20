@@ -120,7 +120,9 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
   );
   String watchStatus(OwnedTask item) {
     if (watch.id != null) return '${label(item.phase)}，正在自动查询。';
-    if (item.phase == 'running' || item.phase == 'cancelling') {
+    if (item.phase == 'running' ||
+        item.phase == 'waiting_gpu' ||
+        item.phase == 'cancelling') {
       return '已停止自动查询。任务仍在设备上，可手动查询。';
     }
     return label(item.phase);
@@ -633,6 +635,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
         'ready' => '已配对',
         'revoking' => '撤销结果待核对',
         'revoke_required' => '仍需撤销',
+        'waiting_gpu' => '等待显卡释放',
         'running' => '推理中',
         'cancelling' => '等待停止',
         'completed' => '回答已就绪',
@@ -951,6 +954,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                           child: const Text('查询原任务'),
                         ),
                       if ([
+                        'waiting_gpu',
                         'running',
                         'cancelling',
                         'unconfirmed',
@@ -968,7 +972,7 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
                             watch.id == row.id ? '停止自动查询' : '自动查询并重连',
                           ),
                         ),
-                      if (row.phase == 'running')
+                      if (row.phase == 'running' || row.phase == 'waiting_gpu')
                         TextButton(
                           onPressed: busy
                               ? null

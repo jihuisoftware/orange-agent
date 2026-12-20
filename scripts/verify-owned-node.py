@@ -9,10 +9,10 @@ WIRE = 'crates/desktop-bridge/src/host/owned_node/wire.rs'
 lock = json.loads((ROOT/'config/owned-node.lock.json').read_bytes())
 source = ROOT/WIRE
 expected = {
-    'producer': '4a8943f5930c3fbb45909434b782bad19bb23f54',
+    'producer': '3e0444ff87745758a0a44982e2632b5650c57849',
     'source': 'contracts/personal-node/v1.rs',
     'snapshot': WIRE,
-    'sha256': '6dff173191aca43334f393c44c188d96ec9b9bde0d8379bd104c0b806a2e4f6b',
+    'sha256': '5381feca75a004a051e26627ca0d70634134a965c5712561b26146fc049a4c41',
 }
 if (lock != expected or source.resolve() != source or
         hashlib.sha256(source.read_bytes()).hexdigest() != expected['sha256']):
@@ -57,7 +57,7 @@ for key,name,pin in [('snapshot','workspace_wire.rs','a1e89b4ae94df49caa6c9c20e0
 print('PASS pinned virtual workspace protocol and summary module',workspace['producer'])
 
 pool=json.loads((ROOT/'config/owned-pool.lock.json').read_bytes())
-expected={'producer': 'de4f388e1f2f5c4f30ad532b9f53db0aff63aeb9', 'source': 'contracts/personal-node/pool_v4.rs', 'snapshot': 'crates/desktop-bridge/src/host/owned_node/pool_wire.rs', 'sha256': '1fa4db776c8655789a4fb0526b4c7176f93ba3ccb8b057cafd7fa1d8b3651431'}
+expected={'producer': '3e0444ff87745758a0a44982e2632b5650c57849', 'source': 'contracts/personal-node/pool_v4.rs', 'snapshot': 'crates/desktop-bridge/src/host/owned_node/pool_wire.rs', 'sha256': '137a3dff1f826f817784c420568e8e70cc49b999340c62ed185ccc72450bb608'}
 wire=ROOT/expected['snapshot']
 if pool!=expected or wire.resolve()!=wire or hashlib.sha256(wire.read_bytes()).hexdigest()!=expected['sha256']:
     raise ValueError('Unreviewed private pool protocol')

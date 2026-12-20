@@ -5,6 +5,7 @@ import 'src/rust/api/owned_node.dart';
 String availabilityText(PoolObservation reading) => switch (reading.state) {
   'idle' => '当前可用',
   'busy' => '正在推理',
+  'owner_wait' => '显卡使用中，可等待',
   'gpu_busy' => '显卡被占用',
   'memory_low' => '可用显存不足',
   'probe_unavailable' => '未能读取显卡状态',
@@ -18,6 +19,7 @@ String availabilityText(PoolObservation reading) => switch (reading.state) {
 };
 
 String? availabilityHelp(String state) => switch (state) {
+  'owner_wait' => '手动选择此设备后可等待最多 30 秒，不会中断正在执行的任务。',
   'gpu_busy' => '其他进程正在使用显卡。请等它结束后重新检查。',
   'memory_low' => '请释放显存，或手动选择已配对的较小模型。',
   'probe_unavailable' => '请在节点上检查 NVIDIA 驱动和显卡访问权限。',

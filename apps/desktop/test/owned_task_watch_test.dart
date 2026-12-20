@@ -10,6 +10,23 @@ OwnedTask receipt(String phase, {String proof = 'proof'}) =>
 
 const offline = BridgeError(code: 'OWNED_UNCONFIRMED', correlationId: 'test');
 void main() {
+  testWidgets('waiting GPU is polled without another submission', (t) async {
+    final states = <String>[];
+    final watch = OwnedTaskWatch(
+      read: (peer, id) async {
+        expectSync([peer, id], ['peer', 'id']);
+        return receipt(['waiting_gpu', 'running', 'completed'][states.length]);
+      },
+      onReceipt: (r) => states.add(r.phase),
+      onError: (_, _) => fail('unexpected failure'),
+    );
+    watch.start(receipt('waiting_gpu'));
+    await t.pump();
+    await t.pump(const Duration(seconds: 2));
+    await t.pump(const Duration(seconds: 2));
+    expect(states, ['waiting_gpu', 'running', 'completed']);
+    watch.stop();
+  });
   testWidgets('lost connection only reads the same task until completion', (
     t,
   ) async {

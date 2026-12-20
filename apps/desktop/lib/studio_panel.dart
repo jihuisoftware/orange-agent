@@ -1836,7 +1836,9 @@ class StudioPanelState extends State<StudioPanel> {
                                       ? '正在停止…'
                                       : c.preview.isEmpty
                                       ? (c.deviceTurn
-                                            ? '正在等待设备回答…'
+                                            ? (c.waitingForGpu
+                                                  ? '等待显卡释放，最多 30 秒…'
+                                                  : '正在等待设备回答…')
                                             : '正在等待本机模型…')
                                       : '生成中 · 未保存',
                                   style: Theme.of(context).textTheme.labelLarge,
@@ -2406,7 +2408,15 @@ class StudioPanelState extends State<StudioPanel> {
                         : () => setState(() => choosing = !choosing),
                   ),
                 ] else
-                  Expanded(child: Text(c.deviceTurn ? '设备正在回答…' : '本机正在回答…')),
+                  Expanded(
+                    child: Text(
+                      c.waitingForGpu
+                          ? '等待显卡释放…'
+                          : c.deviceTurn
+                          ? '设备正在回答…'
+                          : '本机正在回答…',
+                    ),
+                  ),
                 if (c.sending)
                   IconButton.filled(
                     tooltip: '停止回答',

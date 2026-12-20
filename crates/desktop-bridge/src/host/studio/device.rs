@@ -181,7 +181,7 @@ pub(crate) async fn sync(
         .ok_or_else(changed)
     })
     .await?;
-    let action = if cancel && phase == "running" {
+    let action = if cancel && matches!(phase.as_str(), "running" | "waiting_gpu") {
         owned_node::Action::Cancel
     } else {
         owned_node::Action::Read

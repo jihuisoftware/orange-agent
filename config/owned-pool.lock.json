@@ -1,6 +1,6 @@
 {
-  "producer": "de4f388e1f2f5c4f30ad532b9f53db0aff63aeb9",
+  "producer": "3e0444ff87745758a0a44982e2632b5650c57849",
   "source": "contracts/personal-node/pool_v4.rs",
   "snapshot": "crates/desktop-bridge/src/host/owned_node/pool_wire.rs",
-  "sha256": "1fa4db776c8655789a4fb0526b4c7176f93ba3ccb8b057cafd7fa1d8b3651431"
+  "sha256": "137a3dff1f826f817784c420568e8e70cc49b999340c62ed185ccc72450bb608"
 }

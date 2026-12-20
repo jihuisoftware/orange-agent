@@ -18,6 +18,7 @@ const local = StudioModelOption(
 StudioModelOption paired(
   String peer, {
   String state = 'idle',
+  String backend = 'cpu-llama.cpp',
   int context = 4096,
   bool recommended = false,
 }) => StudioModelOption(
@@ -29,7 +30,7 @@ StudioModelOption paired(
   device: OwnedDevice(
     peer: peer,
     device: '$peer-host',
-    backend: 'cpu-llama.cpp',
+    backend: backend,
     modelSha256: digest,
     endpoint: 'https://192.168.1.21:43138',
     state: 'ready',
@@ -162,6 +163,32 @@ void main() {
     await t.tap(key('studio-recommend'));
     await t.pumpAndSettle();
     expect(picked, local);
+  });
+  testWidgets('only a manual paired GPU choice can wait', (t) async {
+    final gpu = paired(
+      'wait',
+      state: 'owner_wait',
+      backend: 'nvidia-llama.cpp',
+    );
+    final options = [gpu, paired('cpu', state: 'owner_wait')];
+    Object? picked;
+    await open(t, (_) async => options, (choice) => picked = choice);
+    await t.tap(key('studio-owned-scope'));
+    await t.pumpAndSettle();
+    expect(t.widget<ListTile>(key('studio-recommend')).enabled, isFalse);
+    await t.tap(key('model-group-$digest-4096'));
+    await t.pumpAndSettle();
+    expect(
+      t.widget<ListTile>(key('studio-device-cpu-$digest')).enabled,
+      isFalse,
+    );
+    final tile = key('studio-device-wait-$digest');
+    expect(t.widget<ListTile>(tile).enabled, isTrue);
+    await t.ensureVisible(tile);
+    await t.pumpAndSettle();
+    await t.tap(tile);
+    await t.pumpAndSettle();
+    expect(picked, gpu);
   });
   testWidgets('no idle route cannot become an automatic pick', (t) async {
     await open(

@@ -60,7 +60,9 @@ class OwnedTaskWatch {
         return;
       }
       failures = 0;
-      if ((result.phase == 'running' || result.phase == 'cancelling') &&
+      if ((result.phase == 'running' ||
+              result.phase == 'waiting_gpu' ||
+              result.phase == 'cancelling') &&
           reads < 90) {
         _timer = Timer(const Duration(seconds: 2), query);
       } else {

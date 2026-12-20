@@ -14,7 +14,7 @@ import os,sys,json,subprocess,sqlite3,hashlib,signal,tempfile,select
 from pathlib import Path
 from urllib.parse import urlsplit
 os.umask(0o077)
-release,digest,nine,size=sys.argv[1:]
+release,digest,nine,size,handoff=sys.argv[1:]
 size=int(size)
 assert 0<=size<=268435456
 parent=Path.home()/'.local/share'
@@ -79,6 +79,9 @@ with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
             assert owner('network-approve',req['request_id'])['approved']==req['request_id']
             send('approved')
             seen=False
+            waiting=False
+            started=None
+            handoff_ms=None
             if size:
                 # Observe only this worker's grant and the account-wide
                 # marker. Never retain the engine identity or the prompt.
@@ -92,9 +95,17 @@ with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
                     except ValueError:
                         continue
                     with sqlite3.connect((state/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                        if handoff=='yes' and not waiting:
+                            with sqlite3.connect((state/'node.sqlite').as_uri()+'?mode=ro',uri=True) as tasks:
+                                waiting=tasks.execute("SELECT count(*) FROM tasks WHERE state='waiting_gpu'").fetchone()==(1,)
+                            if waiting:
+                                assert db.execute("SELECT count(*) FROM grants").fetchone()==(0,)
+                                started=time.monotonic()
                         seen=(marker['free_mib']>=10500 and db.execute(
                             "SELECT count(*) FROM grants WHERE grant_id=? AND state='running'",
                             (marker['grant'],)).fetchone()==(1,))
+                        if seen and started is not None:
+                            handoff_ms=round(1000*(time.monotonic()-started))
             job=receive(230)
             assert owner('status')['peers']==[req['peer']]
             owner('revoke',req['peer'])
@@ -113,12 +124,14 @@ with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
         assert db.execute('SELECT state FROM grants').fetchall()==[('released',)]
     if size:
         assert seen and runtime_lock.stat().st_size==0
+        if handoff=='yes':
+            assert waiting and handoff_ms is not None and 0<handoff_ms<31000
     receipt=json.loads((state/'engine/process.json').read_bytes())
     assert receipt['model_sha256']==nine and receipt['phase']=='stopped' and receipt['cpu_only'] is False
 after=idle()
 assert after['peers']==prior['peers'] and after['device']==prior['device']
 send(dict(release=release if size else kit.name,node=digest,version=None if size else manifest['version'],
-          gpu='released',marker_verified=seen if size else None,retained=0,originalPeersPreserved=True))
+          gpu='released',handoff_ms=handoff_ms,marker_verified=seen if size else None,retained=0,originalPeersPreserved=True))
 """
 
 def receive(p,timeout=55):
@@ -142,6 +155,15 @@ def tunnel(ssh,host,kind,listen,target):
 def run(args,work):
     from urllib.parse import urlsplit
     env=dict(os.environ,ORANGE_LINK_TRIAL=str(work),ORANGE_LINK_OUTAGE='0',ORANGE_LINK_LIB=str(args.bridge.resolve(strict=True)))
+    if args.gpu_handoff:
+        folder=args.gpu_handoff
+        assert args.node and folder.resolve()==folder and folder.parent==Path('/private/tmp')
+        assert folder.name.startswith('oa-handoff-') and folder.is_dir()
+        assert folder.stat().st_uid==os.getuid() and not folder.stat().st_mode&0o077
+        assert not any(folder.iterdir())
+        env['ORANGE_OWNER_HANDOFF']='1'
+    else:
+        env.pop('ORANGE_OWNER_HANDOFF',None)
     def publish(name,value):
         pending=work/(name+'.tmp')
         pending.write_text(json.dumps(value))
@@ -160,7 +182,7 @@ def run(args,work):
         assert 0<args.node.stat().st_size<=268435456
         data=args.node.read_bytes()
         assert data.startswith(b'\x7fELF') and hashlib.sha256(data).hexdigest()==args.node_sha256
-    program=shlex.join(['python3','-I','-u','-c',REMOTE,args.release or 'temporary-node',args.node_sha256,NINE,str(len(data))])
+    program=shlex.join(['python3','-I','-u','-c',REMOTE,args.release or 'temporary-node',args.node_sha256,NINE,str(len(data)),'yes' if args.gpu_handoff else 'no'])
     subprocess.run([*ssh,'-O','check',args.host],check=True,timeout=6)
     command=['flutter','--suppress-analytics','--no-version-check','test','--no-pub','-r','expanded','acceptance/network_link_test.dart']
     with subprocess.Popen(command,cwd=ROOT/'apps/desktop',env=env,start_new_session=True) as ui:
@@ -207,11 +229,25 @@ def run(args,work):
                         s.settimeout(1)
                         assert s.connect_ex(('127.0.0.1',port))!=0
                     publish('cut',True)
+                    if args.gpu_handoff:
+                        event('owner-ready')
+                        (folder/'owner-ready').touch(mode=0o600,exist_ok=False)
+                        deadline=time.monotonic()+100
+                        while not (folder/'worker-active').is_file():
+                            if ui.poll() is not None or time.monotonic()>deadline:raise TimeoutError('shared grant unavailable')
+                            time.sleep(.02)
+                        publish('worker-active',True)
                     result=event('finished',200)
                     send(remote,result)
-                    assert ui.wait(timeout=30)==0 and process.wait(timeout=12)==0
+                    # Verify physical shutdown independently of relay exit.
+                    # Both are mandatory, but neither may hide the other.
                     evidence=json.loads(receive(remote,62))
                     assert remote.wait(timeout=8)==0
+                    if args.gpu_handoff:
+                        (folder/'owner-finished').touch(mode=0o600,exist_ok=False)
+                        print('OWNER_HANDOFF verified_ms='+str(evidence['handoff_ms']),flush=True)
+                    assert ui.wait(timeout=30)==0
+                    assert process.wait(timeout=12)==0
                     print('NETWORK_UBUNTU_DESKTOP '+json.dumps(evidence,sort_keys=True),flush=True)
                 finally:
                     remote.stdin.close()
@@ -225,6 +261,7 @@ def run(args,work):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for arg in ['socket','bridge','coordinator']:parser.add_argument('--'+arg,type=Path,required=True)
+    parser.add_argument("--gpu-handoff",type=Path,help="Fresh private barrier folder shared with the isolated GPU order driver")
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--release')
     mode.add_argument('--node',type=Path,help='Transfer a locally built personal node into the temporary test directory only')

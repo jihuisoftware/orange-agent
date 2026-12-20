@@ -233,6 +233,7 @@ class StudioController extends ChangeNotifier {
         request = null;
         busy = false;
         deviceTurn = false;
+        waitingForGpu = false;
         sending = false;
         stopping = false;
         notifyListeners();
@@ -249,6 +250,7 @@ class StudioController extends ChangeNotifier {
     hidden = true;
     savingEditor = false;
     deviceTurn = false;
+    waitingForGpu = false;
     busy = false;
     sending = false;
     stopping = false;
@@ -396,6 +398,7 @@ class StudioController extends ChangeNotifier {
     }
   });
   bool deviceTurn = false;
+  bool waitingForGpu = false;
 
   Future<void> sendToDevice(
     OwnedDevice device,
@@ -572,12 +575,14 @@ class StudioController extends ChangeNotifier {
       if (!live(n)) return;
       failures = 0;
       room = progress.session;
+      waitingForGpu = progress.phase == 'waiting_gpu';
       if (progress.phase == 'completed') {
         query = '';
         archived = false;
         return;
       }
       if (!{
+        'waiting_gpu',
         'running',
         'cancelling',
         'cancel_pending',
@@ -591,7 +596,8 @@ class StudioController extends ChangeNotifier {
           'failed_startup' => '设备无法启动模型，请在原设备检查权重和推理组件。',
           'failed_backend' => '模型没有返回有效文本，请核对原设备的模型服务。',
           'failed' => '设备执行失败，原问题保留为草稿。',
-          'expired' || 'deleted' => '原结果已过期或删除。',
+          'expired' => '设备等待超时或结果已过期，原问题保留为草稿。',
+          'deleted' => '原结果已删除。',
           _ => '结果未确认，请查询原任务，不会自动重发。',
         };
         return;

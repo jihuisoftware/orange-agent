@@ -11,6 +11,8 @@ pub enum Availability {
     Idle,
     Busy,
     GpuBusy,
+    /// Explicit private turns may wait for the account lock. Never a pool ticket.
+    OwnerWait,
     MemoryLow,
     ProbeUnavailable,
     Scheduled,
@@ -68,7 +70,7 @@ impl Capacity {
                     && (minimum..=1048576).contains(&m.minimum_mib)
                     && (self.state == Availability::MemoryLow) == (m.free_mib < m.minimum_mib)
             }
-            (Availability::ProbeUnavailable, None) => gpu,
+            (Availability::OwnerWait | Availability::ProbeUnavailable, None) => gpu,
             (
                 Availability::Paused
                 | Availability::Closing
@@ -85,6 +87,7 @@ impl Capacity {
     }
     pub fn valid(&self, at: i64) -> bool {
         self.consistent()
+            && self.state != Availability::OwnerWait
             && match &self.ticket {
                 Some(t) => {
                     self.state == Availability::Idle

@@ -426,7 +426,7 @@ pub(super) async fn preflight(handle: &str, peer: &str, sha: &str) -> Result<()>
             "idle" if sha == QWEN35_9B && state.free_mib.is_none_or(|free| free < 10500) => {
                 return Err(failure("STUDIO_GPU_MEMORY"));
             }
-            "idle" | "unsupported" => return Ok(()),
+            "idle" | "unsupported" | "owner_wait" => return Ok(()),
             "probe_unavailable" if attempt == 0 => {
                 tokio::time::sleep(Duration::from_millis(200)).await
             }
@@ -734,7 +734,7 @@ pub(crate) async fn tasks(handle: String, peer: String) -> Result<Vec<OwnedTask>
         let db=db(h)?;
         if access(&db,&peer)?.view.state!="ready"{return Err(changed())}
         let mut stmt=db.prepare("SELECT id,CASE WHEN phase='unknown' AND revision=0 THEN 'unconfirmed' ELSE phase END,approval,(SELECT model FROM owned_pool_jobs j WHERE j.id=owned_tasks.id AND j.peer=owned_tasks.peer)
-            FROM owned_tasks WHERE peer=? ORDER BY phase IN ('unconfirmed','running','cancelling','cancel_pending','delete_pending') DESC,rowid DESC LIMIT 100").map_err(storage)?;
+            FROM owned_tasks WHERE peer=? ORDER BY phase IN ('unconfirmed','waiting_gpu','running','cancelling','cancel_pending','delete_pending') DESC,rowid DESC LIMIT 100").map_err(storage)?;
         stmt.query_map([&peer],|r|Ok(OwnedTask{pool_model:r.get(3)?,id:r.get(0)?,peer:peer.clone(),phase:r.get(1)?,approval:r.get(2)?,result:None,expires_unix:None}))
             .map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await

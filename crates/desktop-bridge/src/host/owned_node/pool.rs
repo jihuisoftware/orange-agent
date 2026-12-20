@@ -187,6 +187,7 @@ fn label(v: &Result<Capacity>) -> &'static str {
             Availability::Busy => "busy",
             Availability::MemoryLow => "memory_low",
             Availability::GpuBusy => "gpu_busy",
+            Availability::OwnerWait => "owner_wait",
             Availability::ProbeUnavailable => "probe_unavailable",
             Availability::Scheduled => "scheduled",
             Availability::Paused => "paused",
@@ -534,7 +535,7 @@ pub(crate) async fn history(handle: String) -> Result<Vec<OwnedTask>> {
           JOIN owned_pool_jobs j ON t.id=j.id AND t.peer=j.peer
           JOIN owned_peers p ON t.peer=p.peer AND p.state='ready'
           JOIN owned_pool_members m ON m.peer=t.peer AND m.enabled=1
-          ORDER BY t.phase IN ('unconfirmed','running','cancelling','cancel_pending','delete_pending') DESC,t.rowid DESC LIMIT 100").map_err(storage)?;
+          ORDER BY t.phase IN ('unconfirmed','waiting_gpu','running','cancelling','cancel_pending','delete_pending') DESC,t.rowid DESC LIMIT 100").map_err(storage)?;
         stmt.query_map([],|r|Ok(OwnedTask{pool_model:r.get(4)?,id:r.get(0)?,peer:r.get(1)?,approval:r.get(2)?,phase:r.get(3)?,result:None,expires_unix:None}))
         .map_err(storage)?.collect::<rusqlite::Result<_>>().map_err(storage)
     }).await

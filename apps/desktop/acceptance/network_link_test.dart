@@ -16,7 +16,9 @@ void main() {
   final root = Platform.environment['ORANGE_LINK_TRIAL']!;
   Future<String> wait(String name) async {
     final f = File('$root/$name');
-    final deadline = DateTime.now().add(const Duration(seconds: 50));
+    final deadline = DateTime.now().add(
+      Duration(seconds: name == 'worker-active' ? 100 : 50),
+    );
     while (!f.existsSync()) {
       if (DateTime.now().isAfter(deadline)) {
         fail('Missing fixture barrier $name');
@@ -99,6 +101,16 @@ void main() {
         signal('read-end', true);
         await wait('read-checked');
       }
+      final handoff = Platform.environment['ORANGE_OWNER_HANDOFF'] == '1';
+      if (handoff) {
+        signal('owner-ready', true);
+        await wait('worker-active');
+        final readiness = await node.inspectOwnedReadiness(
+          handle: h,
+          peer: peer,
+        );
+        expect(readiness.state, 'owner_wait');
+      }
       final review = await node.reviewOwnedText(
         handle: h,
         peer: peer,
@@ -109,6 +121,12 @@ void main() {
         reviewId: review.reviewId,
         digest: review.digest,
       );
+      if (handoff) {
+        final task = (await node.listOwnedTasks(handle: h, peer: peer)).single;
+        expect(task.id, review.reviewId);
+        expect(task.phase, 'waiting_gpu');
+        expect(task.result, isNull);
+      }
       await host.closeHost(handle: h);
       h = "";
       // Close signals the prior actor; the SQLite lock survives until
@@ -141,7 +159,10 @@ void main() {
           expect(receipt.result?.contains('ORANGE_DESK_518'), true);
           break;
         }
-        expect(receipt.phase, 'running');
+        expect(
+          receipt.phase,
+          handoff ? anyOf('waiting_gpu', 'running') : equals('running'),
+        );
         if (DateTime.now().isAfter(deadline)) fail('Inference deadline');
         await Future<void>.delayed(const Duration(milliseconds: 280));
       }
