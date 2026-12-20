@@ -7,7 +7,26 @@ use crate::host::{
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CheckoutRate {
+    pub region: String,
+    pub sku: String,
+    pub entity_id: String,
+    pub channel: String,
+    pub product: String,
+    pub base_usd_minor: String,
+    pub fx_source: String,
+    pub fx_num: String,
+    pub fx_den: String,
+    pub tax_minor: String,
+    pub fx_fee_minor: String,
+    pub starts_unix: String,
+    pub expires_unix: String,
+}
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CheckoutOffer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regional: Option<CheckoutRate>,
     pub offer_id: String,
     pub currency: String,
     pub amount_minor: String,
@@ -52,7 +71,7 @@ pub async fn disconnect_checkout_login(
 ) -> Result<(), BridgeError> {
     personal_jobs::disconnect(Purpose::Checkout, handle, pairing_handle).await
 }
-pub async fn read_checkout_page(
+pub async fn read_checkout_catalog(
     handle: String,
     pairing_handle: String,
     after: Option<String>,

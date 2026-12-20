@@ -50,6 +50,14 @@ def check(api):
         if (schema["additionalProperties"] is not False or set(schema["required"])!=fields or
                 set(schema["properties"])!=fields or schema["properties"]["action"]!={"const":action}):
             raise ValueError("Incorrect order intent")
+    regional=schemas["RegionalTerms"]
+    required={"region","sku","entity_id","channel","product","base_usd_minor","fx_source","fx_num","fx_den","tax_minor","fx_fee_minor","starts_unix","expires_unix"}
+    if (schemas["TestCreditOffer"]["properties"]["regional"]!={"$ref":"#/components/schemas/RegionalTerms"}
+            or regional["additionalProperties"] is not False or set(regional["required"])!=required
+            or set(regional["properties"])!=required or regional["properties"]["channel"]!={"const":"stripe_test"}
+            or regional["properties"]["product"]!={"const":"hosted_inference"}
+            or set(regional["properties"]["region"]["enum"])!={"us","eu","jp","cn","hk","sg"}):
+        raise ValueError("Unpinned regional quote terms")
     for key in ["amount_minor","microcredits"]:
         if schemas["TestCreditOffer"]["properties"][key]["type"]!="string":
             raise ValueError("Financial counters require exact digits")

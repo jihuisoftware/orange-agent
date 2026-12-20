@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -111469704;
+  int get rustContentHash => 1044030044;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1646,7 +1646,7 @@ abstract class RustLibApi extends BaseApi {
     required ProjectRepairRequest request,
   });
 
-  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutPage({
+  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutCatalog({
     required String handle,
     required String pairingHandle,
     String? after,
@@ -12156,7 +12156,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutPage({
+  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutCatalog({
     required String handle,
     required String pairingHandle,
     String? after,
@@ -12179,16 +12179,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_checkout_page,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiPersonalCheckoutReadCheckoutPageConstMeta,
+        constMeta: kCrateApiPersonalCheckoutReadCheckoutCatalogConstMeta,
         argValues: [handle, pairingHandle, after],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPersonalCheckoutReadCheckoutPageConstMeta =>
+  TaskConstMeta get kCrateApiPersonalCheckoutReadCheckoutCatalogConstMeta =>
       const TaskConstMeta(
-        debugName: "read_checkout_page",
+        debugName: "read_checkout_catalog",
         argNames: ["handle", "pairingHandle", "after"],
       );
 
@@ -17556,6 +17556,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CheckoutRate dco_decode_box_autoadd_checkout_rate(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_checkout_rate(raw);
+  }
+
+  @protected
   CheckpointHistoryCursorView
   dco_decode_box_autoadd_checkpoint_history_cursor_view(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -18015,13 +18021,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CheckoutOffer dco_decode_checkout_offer(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return CheckoutOffer(
-      offerId: dco_decode_String(arr[0]),
-      currency: dco_decode_String(arr[1]),
-      amountMinor: dco_decode_String(arr[2]),
-      microcredits: dco_decode_String(arr[3]),
+      regional: dco_decode_opt_box_autoadd_checkout_rate(arr[0]),
+      offerId: dco_decode_String(arr[1]),
+      currency: dco_decode_String(arr[2]),
+      amountMinor: dco_decode_String(arr[3]),
+      microcredits: dco_decode_String(arr[4]),
     );
   }
 
@@ -18039,6 +18046,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       offers: dco_decode_list_checkout_offer(arr[4]),
       orders: dco_decode_list_checkout_record(arr[5]),
       nextCursor: dco_decode_opt_String(arr[6]),
+    );
+  }
+
+  @protected
+  CheckoutRate dco_decode_checkout_rate(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    return CheckoutRate(
+      region: dco_decode_String(arr[0]),
+      sku: dco_decode_String(arr[1]),
+      entityId: dco_decode_String(arr[2]),
+      channel: dco_decode_String(arr[3]),
+      product: dco_decode_String(arr[4]),
+      baseUsdMinor: dco_decode_String(arr[5]),
+      fxSource: dco_decode_String(arr[6]),
+      fxNum: dco_decode_String(arr[7]),
+      fxDen: dco_decode_String(arr[8]),
+      taxMinor: dco_decode_String(arr[9]),
+      fxFeeMinor: dco_decode_String(arr[10]),
+      startsUnix: dco_decode_String(arr[11]),
+      expiresUnix: dco_decode_String(arr[12]),
     );
   }
 
@@ -19932,6 +19962,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_bool(raw);
+  }
+
+  @protected
+  CheckoutRate? dco_decode_opt_box_autoadd_checkout_rate(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_checkout_rate(raw);
   }
 
   @protected
@@ -22669,6 +22705,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CheckoutRate sse_decode_box_autoadd_checkout_rate(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_checkout_rate(deserializer));
+  }
+
+  @protected
   CheckpointHistoryCursorView
   sse_decode_box_autoadd_checkpoint_history_cursor_view(
     SseDeserializer deserializer,
@@ -23210,11 +23254,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   CheckoutOffer sse_decode_checkout_offer(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_regional = sse_decode_opt_box_autoadd_checkout_rate(deserializer);
     var var_offerId = sse_decode_String(deserializer);
     var var_currency = sse_decode_String(deserializer);
     var var_amountMinor = sse_decode_String(deserializer);
     var var_microcredits = sse_decode_String(deserializer);
     return CheckoutOffer(
+      regional: var_regional,
       offerId: var_offerId,
       currency: var_currency,
       amountMinor: var_amountMinor,
@@ -23240,6 +23286,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       offers: var_offers,
       orders: var_orders,
       nextCursor: var_nextCursor,
+    );
+  }
+
+  @protected
+  CheckoutRate sse_decode_checkout_rate(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_region = sse_decode_String(deserializer);
+    var var_sku = sse_decode_String(deserializer);
+    var var_entityId = sse_decode_String(deserializer);
+    var var_channel = sse_decode_String(deserializer);
+    var var_product = sse_decode_String(deserializer);
+    var var_baseUsdMinor = sse_decode_String(deserializer);
+    var var_fxSource = sse_decode_String(deserializer);
+    var var_fxNum = sse_decode_String(deserializer);
+    var var_fxDen = sse_decode_String(deserializer);
+    var var_taxMinor = sse_decode_String(deserializer);
+    var var_fxFeeMinor = sse_decode_String(deserializer);
+    var var_startsUnix = sse_decode_String(deserializer);
+    var var_expiresUnix = sse_decode_String(deserializer);
+    return CheckoutRate(
+      region: var_region,
+      sku: var_sku,
+      entityId: var_entityId,
+      channel: var_channel,
+      product: var_product,
+      baseUsdMinor: var_baseUsdMinor,
+      fxSource: var_fxSource,
+      fxNum: var_fxNum,
+      fxDen: var_fxDen,
+      taxMinor: var_taxMinor,
+      fxFeeMinor: var_fxFeeMinor,
+      startsUnix: var_startsUnix,
+      expiresUnix: var_expiresUnix,
     );
   }
 
@@ -26011,6 +26090,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_bool(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  CheckoutRate? sse_decode_opt_box_autoadd_checkout_rate(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_checkout_rate(deserializer));
     } else {
       return null;
     }
@@ -29399,6 +29491,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_checkout_rate(
+    CheckoutRate self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_checkout_rate(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_checkpoint_history_cursor_view(
     CheckpointHistoryCursorView self,
     SseSerializer serializer,
@@ -29983,6 +30084,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_checkout_offer(CheckoutOffer self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_checkout_rate(self.regional, serializer);
     sse_encode_String(self.offerId, serializer);
     sse_encode_String(self.currency, serializer);
     sse_encode_String(self.amountMinor, serializer);
@@ -29999,6 +30101,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_checkout_offer(self.offers, serializer);
     sse_encode_list_checkout_record(self.orders, serializer);
     sse_encode_opt_String(self.nextCursor, serializer);
+  }
+
+  @protected
+  void sse_encode_checkout_rate(CheckoutRate self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.region, serializer);
+    sse_encode_String(self.sku, serializer);
+    sse_encode_String(self.entityId, serializer);
+    sse_encode_String(self.channel, serializer);
+    sse_encode_String(self.product, serializer);
+    sse_encode_String(self.baseUsdMinor, serializer);
+    sse_encode_String(self.fxSource, serializer);
+    sse_encode_String(self.fxNum, serializer);
+    sse_encode_String(self.fxDen, serializer);
+    sse_encode_String(self.taxMinor, serializer);
+    sse_encode_String(self.fxFeeMinor, serializer);
+    sse_encode_String(self.startsUnix, serializer);
+    sse_encode_String(self.expiresUnix, serializer);
   }
 
   @protected
@@ -32130,6 +32250,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_bool(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_checkout_rate(
+    CheckoutRate? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_checkout_rate(self, serializer);
     }
   }
 

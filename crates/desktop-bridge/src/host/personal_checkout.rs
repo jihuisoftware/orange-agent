@@ -28,8 +28,51 @@ fn amount(v: &str, max: i64) -> bool {
     v.parse::<i64>()
         .is_ok_and(|n| (1..=max).contains(&n) && n.to_string() == v)
 }
+fn valid_rate(o: &CheckoutOffer, r: &CheckoutRate) -> bool {
+    if !matches!(
+        (r.region.as_str(), o.currency.as_str()),
+        ("us", "usd")
+            | ("eu", "eur")
+            | ("jp", "jpy")
+            | ("hk", "hkd")
+            | ("sg", "sgd")
+            | ("cn", "cny")
+    ) || !id(&r.entity_id)
+        || !id(&r.sku)
+        || r.sku.len() > 64
+        || !id(&r.fx_source)
+        || r.fx_source.len() > 64
+        || r.channel != "stripe_test"
+        || r.product != "hosted_inference"
+    {
+        return false;
+    }
+    let number = |raw: &str, min: u128, max: u128| {
+        raw.parse::<u128>()
+            .ok()
+            .filter(|v| v.to_string() == raw && (min..=max).contains(v))
+    };
+    let (Some(base), Some(n), Some(d), Some(fee), Some(tax), Some(begin), Some(end)) = (
+        number(&r.base_usd_minor, 1, 99_999_999),
+        number(&r.fx_num, 1, 1_000_000_000_000),
+        number(&r.fx_den, 1, 1_000_000_000_000),
+        number(&r.fx_fee_minor, 0, 99_999_999),
+        number(&r.tax_minor, 0, 99_999_999),
+        number(&r.starts_unix, 1, 253402300799),
+        number(&r.expires_unix, 1, 253402300799),
+    ) else {
+        return false;
+    };
+    let computed = (2 * base * n + d) / (2 * d) + fee + tax;
+    begin < end
+        && end - begin <= 86400
+        && (o.currency != "usd" || (n == d && fee == 0))
+        && computed.to_string() == o.amount_minor
+}
+
 fn valid_offer(o: &CheckoutOffer) -> bool {
     id(&o.offer_id)
+        && o.regional.as_ref().is_none_or(|r| valid_rate(o, r))
         && o.currency.len() == 3
         && o.currency.bytes().all(|b| b.is_ascii_lowercase())
         && amount(&o.amount_minor, 99999999)
@@ -421,10 +464,46 @@ mod tests {
     const LINK: &str = "https://checkout.stripe.com/c/pay/cs_test_Example_1#opaque";
     fn offer() -> CheckoutOffer {
         CheckoutOffer {
+            regional: None,
             offer_id: "dev".into(),
             currency: "usd".into(),
             amount_minor: "500".into(),
             microcredits: "9000".into(),
+        }
+    }
+    #[test]
+    fn region_price_recomputes_minor_unit_charges_without_floats() {
+        let mut pack = offer();
+        pack.currency = "jpy".into();
+        pack.amount_minor = "500".into();
+        let approved = CheckoutRate {
+            region: "jp".into(),
+            sku: "sku".into(),
+            entity_id: "shop".into(),
+            channel: "stripe_test".into(),
+            product: "hosted_inference".into(),
+            base_usd_minor: "500".into(),
+            fx_source: "test".into(),
+            fx_num: "9".into(),
+            fx_den: "10".into(),
+            tax_minor: "40".into(),
+            fx_fee_minor: "10".into(),
+            starts_unix: "100".into(),
+            expires_unix: "400".into(),
+        };
+        pack.regional = Some(approved.clone());
+        assert!(valid_offer(&pack));
+        for change in 0..5 {
+            let mut invalid = approved.clone();
+            match change {
+                0 => invalid.fx_den = "0".into(),
+                1 => invalid.region = "hk".into(),
+                2 => invalid.expires_unix = "100".into(),
+                3 => invalid.tax_minor = "41".into(),
+                _ => invalid.fx_fee_minor = "010".into(),
+            }
+            pack.regional = Some(invalid);
+            assert!(!valid_offer(&pack));
         }
     }
     fn record() -> Wire {

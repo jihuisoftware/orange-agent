@@ -77,7 +77,7 @@ class SandboxApi implements RustLibApi {
   }
 
   @override
-  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutPage({
+  Future<CheckoutPage> crateApiPersonalCheckoutReadCheckoutCatalog({
     required String handle,
     required String pairingHandle,
     String? after,
@@ -282,6 +282,45 @@ void main() {
       await dispose(t);
     },
   );
+
+  testWidgets('regional terms show the exact local breakdown before purchase', (
+    t,
+  ) async {
+    final api = await start(
+      t,
+      offers: const [
+        CheckoutOffer(
+          offerId: 'yen',
+          currency: 'jpy',
+          amountMinor: '500',
+          microcredits: '9000',
+          regional: CheckoutRate(
+            region: 'jp',
+            sku: 'personal',
+            entityId: 'fixture',
+            channel: 'stripe_test',
+            product: 'hosted_inference',
+            baseUsdMinor: '500',
+            fxSource: 'fixture_v1',
+            fxNum: '9',
+            fxDen: '10',
+            taxMinor: '40',
+            fxFeeMinor: '10',
+            startsUnix: '1800000000',
+            expiresUnix: '1800000300',
+          ),
+        ),
+      ],
+    );
+    await tap(t, key('offer-yen'));
+    expect(key('snapshot'), findsOneWidget);
+    expect(find.textContaining('换算后 JPY 450'), findsOneWidget);
+    expect(find.textContaining('税费 JPY 40 · 换汇费 JPY 10'), findsOneWidget);
+    expect(find.textContaining('合计 JPY 500'), findsOneWidget);
+    expect(api.creates, 0);
+    expect(api.opens, 0);
+    await dispose(t);
+  });
 
   testWidgets(
     'return only reads the original order, never credits or opens another page',

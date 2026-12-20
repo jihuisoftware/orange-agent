@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'personal_jobs.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `eq`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`
 
 Future<JobLogin> beginCheckoutLogin({
   required String handle,
@@ -38,11 +38,11 @@ Future<void> disconnectCheckoutLogin({
   pairingHandle: pairingHandle,
 );
 
-Future<CheckoutPage> readCheckoutPage({
+Future<CheckoutPage> readCheckoutCatalog({
   required String handle,
   required String pairingHandle,
   String? after,
-}) => RustLib.instance.api.crateApiPersonalCheckoutReadCheckoutPage(
+}) => RustLib.instance.api.crateApiPersonalCheckoutReadCheckoutCatalog(
   handle: handle,
   pairingHandle: pairingHandle,
   after: after,
@@ -101,12 +101,14 @@ Future<CheckoutRecord> reconcileTestCheckout({
 );
 
 class CheckoutOffer {
+  final CheckoutRate? regional;
   final String offerId;
   final String currency;
   final String amountMinor;
   final String microcredits;
 
   const CheckoutOffer({
+    this.regional,
     required this.offerId,
     required this.currency,
     required this.amountMinor,
@@ -115,6 +117,7 @@ class CheckoutOffer {
 
   @override
   int get hashCode =>
+      regional.hashCode ^
       offerId.hashCode ^
       currency.hashCode ^
       amountMinor.hashCode ^
@@ -125,6 +128,7 @@ class CheckoutOffer {
       identical(this, other) ||
       other is CheckoutOffer &&
           runtimeType == other.runtimeType &&
+          regional == other.regional &&
           offerId == other.offerId &&
           currency == other.currency &&
           amountMinor == other.amountMinor &&
@@ -172,6 +176,73 @@ class CheckoutPage {
           offers == other.offers &&
           orders == other.orders &&
           nextCursor == other.nextCursor;
+}
+
+class CheckoutRate {
+  final String region;
+  final String sku;
+  final String entityId;
+  final String channel;
+  final String product;
+  final String baseUsdMinor;
+  final String fxSource;
+  final String fxNum;
+  final String fxDen;
+  final String taxMinor;
+  final String fxFeeMinor;
+  final String startsUnix;
+  final String expiresUnix;
+
+  const CheckoutRate({
+    required this.region,
+    required this.sku,
+    required this.entityId,
+    required this.channel,
+    required this.product,
+    required this.baseUsdMinor,
+    required this.fxSource,
+    required this.fxNum,
+    required this.fxDen,
+    required this.taxMinor,
+    required this.fxFeeMinor,
+    required this.startsUnix,
+    required this.expiresUnix,
+  });
+
+  @override
+  int get hashCode =>
+      region.hashCode ^
+      sku.hashCode ^
+      entityId.hashCode ^
+      channel.hashCode ^
+      product.hashCode ^
+      baseUsdMinor.hashCode ^
+      fxSource.hashCode ^
+      fxNum.hashCode ^
+      fxDen.hashCode ^
+      taxMinor.hashCode ^
+      fxFeeMinor.hashCode ^
+      startsUnix.hashCode ^
+      expiresUnix.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CheckoutRate &&
+          runtimeType == other.runtimeType &&
+          region == other.region &&
+          sku == other.sku &&
+          entityId == other.entityId &&
+          channel == other.channel &&
+          product == other.product &&
+          baseUsdMinor == other.baseUsdMinor &&
+          fxSource == other.fxSource &&
+          fxNum == other.fxNum &&
+          fxDen == other.fxDen &&
+          taxMinor == other.taxMinor &&
+          fxFeeMinor == other.fxFeeMinor &&
+          startsUnix == other.startsUnix &&
+          expiresUnix == other.expiresUnix;
 }
 
 class CheckoutRecord {

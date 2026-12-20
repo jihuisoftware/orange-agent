@@ -317,7 +317,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       });
     }
     try {
-      final page = await readCheckoutPage(
+      final page = await readCheckoutCatalog(
         handle: widget.handle,
         pairingHandle: _ref,
         after: after,
@@ -510,6 +510,44 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
     'credited': '服务端已确认入账',
   };
 
+  Widget _snapshot(CheckoutOffer offer, CheckoutRate rate) {
+    const regions = {
+      'us': '美国',
+      'eu': '欧洲',
+      'cn': '中国内地',
+      'hk': '中国香港',
+      'jp': '日本',
+      'sg': '新加坡',
+    };
+    final end = DateTime.fromMillisecondsSinceEpoch(
+      int.parse(rate.expiresUnix) * 1000,
+    ).toLocal();
+    final subtotal =
+        BigInt.parse(offer.amountMinor) -
+        BigInt.parse(rate.taxMinor) -
+        BigInt.parse(rate.fxFeeMinor);
+    final unit = offer.currency;
+    return Column(
+      key: const ValueKey('checkout-snapshot'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('${regions[rate.region]} · ${rate.entityId} · Stripe 测试'),
+        Text(
+          '套餐 ${rate.sku} · 换算后 ${checkoutAmount(unit, subtotal.toString())}',
+        ),
+        Text(
+          '税费 ${checkoutAmount(unit, rate.taxMinor)} · 换汇费 ${checkoutAmount(unit, rate.fxFeeMinor)}',
+        ),
+        Text(
+          '合计 ${checkoutAmount(unit, offer.amountMinor)} · 报价截止 ${end.toString().split(".").first}',
+        ),
+        Text(
+          '计价依据 ${rate.fxSource} · 美分 ${rate.baseUsdMinor} × ${rate.fxNum}/${rate.fxDen}，以 ${unit.toUpperCase()} 最小单位计算。',
+        ),
+      ],
+    );
+  }
+
   Widget _details(CheckoutRecord record) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     spacing: 10,
@@ -520,6 +558,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       ),
       SelectableText('订单 ${record.orderId}'),
       Text(_terms(record.offer)),
+      if (record.offer.regional case final rate?) _snapshot(record.offer, rate),
       if (record.state == 'credited') ...[
         const Text('请通过个人钱包的只读授权刷新余额。'),
         if (widget.onOrders != null)
@@ -657,6 +696,7 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       if (!_uncertain && _after == null) ...[
         _packages(page),
         if (_selected case final offer?) ...[
+          if (offer.regional case final rate?) _snapshot(offer, rate),
           Text('确认向本人测试账户创建订单？\n${_terms(offer)}\n只创建测试订单，下一步再打开支付页。'),
           FilledButton(
             key: const ValueKey('checkout-create'),

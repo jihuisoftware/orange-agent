@@ -101,6 +101,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CheckoutOffer dco_decode_box_autoadd_checkout_offer(dynamic raw);
 
   @protected
+  CheckoutRate dco_decode_box_autoadd_checkout_rate(dynamic raw);
+
+  @protected
   CheckpointHistoryCursorView
   dco_decode_box_autoadd_checkpoint_history_cursor_view(dynamic raw);
 
@@ -313,6 +316,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CheckoutPage dco_decode_checkout_page(dynamic raw);
+
+  @protected
+  CheckoutRate dco_decode_checkout_rate(dynamic raw);
 
   @protected
   CheckoutRecord dco_decode_checkout_record(dynamic raw);
@@ -846,6 +852,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
+  CheckoutRate? dco_decode_opt_box_autoadd_checkout_rate(dynamic raw);
 
   @protected
   CheckpointHistoryCursorView?
@@ -1454,6 +1463,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  CheckoutRate sse_decode_box_autoadd_checkout_rate(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   CheckpointHistoryCursorView
   sse_decode_box_autoadd_checkpoint_history_cursor_view(
     SseDeserializer deserializer,
@@ -1754,6 +1768,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CheckoutPage sse_decode_checkout_page(SseDeserializer deserializer);
+
+  @protected
+  CheckoutRate sse_decode_checkout_rate(SseDeserializer deserializer);
 
   @protected
   CheckoutRecord sse_decode_checkout_record(SseDeserializer deserializer);
@@ -2427,6 +2444,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
+  CheckoutRate? sse_decode_opt_box_autoadd_checkout_rate(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CheckpointHistoryCursorView?
@@ -3183,6 +3205,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_checkout_rate(
+    CheckoutRate self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_checkpoint_history_cursor_view(
     CheckpointHistoryCursorView self,
     SseSerializer serializer,
@@ -3562,6 +3590,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_checkout_page(CheckoutPage self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_checkout_rate(CheckoutRate self, SseSerializer serializer);
 
   @protected
   void sse_encode_checkout_record(
@@ -4480,6 +4511,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_checkout_rate(
+    CheckoutRate? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_checkpoint_history_cursor_view(

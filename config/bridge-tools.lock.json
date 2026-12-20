@@ -350,6 +350,7 @@
     },
     "personal_checkout": {
       "classes": [
+        "CheckoutRate",
         "CheckoutOffer",
         "CheckoutRecord",
         "CheckoutPage",
@@ -359,7 +360,7 @@
         "beginCheckoutLogin",
         "confirmCheckoutLogin",
         "disconnectCheckoutLogin",
-        "readCheckoutPage",
+        "readCheckoutCatalog",
         "createTestCheckout",
         "readTestCheckout",
         "openTestCheckout",

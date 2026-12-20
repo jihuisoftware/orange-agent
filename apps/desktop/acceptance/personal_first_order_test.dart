@@ -130,9 +130,15 @@ void main() {
         pairingHandle: buyer,
         proof: await proof(purchase, 'checkout'),
       );
-      final catalog = await readCheckoutPage(handle: h, pairingHandle: buyer);
+      final catalog = await readCheckoutCatalog(
+        handle: h,
+        pairingHandle: buyer,
+      );
       expect(catalog.orders, isEmpty);
       final pack = catalog.offers.single;
+      expect(pack.regional?.region, 'us');
+      expect(pack.regional?.baseUsdMinor, '500');
+      expect(pack.regional?.channel, 'stripe_test');
       expect(
         [pack.currency, pack.amountMinor, pack.microcredits],
         ['usd', '500', '9000'],
@@ -144,6 +150,7 @@ void main() {
         offer: pack,
       );
       expect(record.state, 'created');
+      expect(record.offer.regional, pack.regional);
       final opened = await openTestCheckout(
         handle: h,
         pairingHandle: buyer,

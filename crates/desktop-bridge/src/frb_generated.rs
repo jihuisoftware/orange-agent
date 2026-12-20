@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -111469704;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1044030044;
 
 // Section: executor
 
@@ -10864,7 +10864,7 @@ fn wire__crate__api__checks__project_repair_status_impl(
         },
     )
 }
-fn wire__crate__api__personal_checkout__read_checkout_page_impl(
+fn wire__crate__api__personal_checkout__read_checkout_catalog_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -10872,7 +10872,7 @@ fn wire__crate__api__personal_checkout__read_checkout_page_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "read_checkout_page",
+            debug_name: "read_checkout_catalog",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -10893,7 +10893,7 @@ fn wire__crate__api__personal_checkout__read_checkout_page_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::personal_checkout::read_checkout_page(
+                        let output_ok = crate::api::personal_checkout::read_checkout_catalog(
                             api_handle,
                             api_pairing_handle,
                             api_after,
@@ -16827,11 +16827,14 @@ impl SseDecode for crate::api::checks::CheckSelection {
 impl SseDecode for crate::api::personal_checkout::CheckoutOffer {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_regional =
+            <Option<crate::api::personal_checkout::CheckoutRate>>::sse_decode(deserializer);
         let mut var_offerId = <String>::sse_decode(deserializer);
         let mut var_currency = <String>::sse_decode(deserializer);
         let mut var_amountMinor = <String>::sse_decode(deserializer);
         let mut var_microcredits = <String>::sse_decode(deserializer);
         return crate::api::personal_checkout::CheckoutOffer {
+            regional: var_regional,
             offer_id: var_offerId,
             currency: var_currency,
             amount_minor: var_amountMinor,
@@ -16860,6 +16863,40 @@ impl SseDecode for crate::api::personal_checkout::CheckoutPage {
             offers: var_offers,
             orders: var_orders,
             next_cursor: var_nextCursor,
+        };
+    }
+}
+
+impl SseDecode for crate::api::personal_checkout::CheckoutRate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_region = <String>::sse_decode(deserializer);
+        let mut var_sku = <String>::sse_decode(deserializer);
+        let mut var_entityId = <String>::sse_decode(deserializer);
+        let mut var_channel = <String>::sse_decode(deserializer);
+        let mut var_product = <String>::sse_decode(deserializer);
+        let mut var_baseUsdMinor = <String>::sse_decode(deserializer);
+        let mut var_fxSource = <String>::sse_decode(deserializer);
+        let mut var_fxNum = <String>::sse_decode(deserializer);
+        let mut var_fxDen = <String>::sse_decode(deserializer);
+        let mut var_taxMinor = <String>::sse_decode(deserializer);
+        let mut var_fxFeeMinor = <String>::sse_decode(deserializer);
+        let mut var_startsUnix = <String>::sse_decode(deserializer);
+        let mut var_expiresUnix = <String>::sse_decode(deserializer);
+        return crate::api::personal_checkout::CheckoutRate {
+            region: var_region,
+            sku: var_sku,
+            entity_id: var_entityId,
+            channel: var_channel,
+            product: var_product,
+            base_usd_minor: var_baseUsdMinor,
+            fx_source: var_fxSource,
+            fx_num: var_fxNum,
+            fx_den: var_fxDen,
+            tax_minor: var_taxMinor,
+            fx_fee_minor: var_fxFeeMinor,
+            starts_unix: var_startsUnix,
+            expires_unix: var_expiresUnix,
         };
     }
 }
@@ -19702,6 +19739,19 @@ impl SseDecode for Option<bool> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<bool>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::personal_checkout::CheckoutRate> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::personal_checkout::CheckoutRate>::sse_decode(
+                deserializer,
+            ));
         } else {
             return None;
         }
@@ -23957,7 +24007,7 @@ fn pde_ffi_dispatcher_primary_impl(
         256 => {
             wire__crate__api__checks__project_repair_status_impl(port, ptr, rust_vec_len, data_len)
         }
-        257 => wire__crate__api__personal_checkout__read_checkout_page_impl(
+        257 => wire__crate__api__personal_checkout__read_checkout_catalog_impl(
             port,
             ptr,
             rust_vec_len,
@@ -24845,6 +24895,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::checks::CheckSelection>
 impl flutter_rust_bridge::IntoDart for crate::api::personal_checkout::CheckoutOffer {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.regional.into_into_dart().into_dart(),
             self.offer_id.into_into_dart().into_dart(),
             self.currency.into_into_dart().into_dart(),
             self.amount_minor.into_into_dart().into_dart(),
@@ -24887,6 +24938,38 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_checkout::CheckoutPa
     for crate::api::personal_checkout::CheckoutPage
 {
     fn into_into_dart(self) -> crate::api::personal_checkout::CheckoutPage {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::personal_checkout::CheckoutRate {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.region.into_into_dart().into_dart(),
+            self.sku.into_into_dart().into_dart(),
+            self.entity_id.into_into_dart().into_dart(),
+            self.channel.into_into_dart().into_dart(),
+            self.product.into_into_dart().into_dart(),
+            self.base_usd_minor.into_into_dart().into_dart(),
+            self.fx_source.into_into_dart().into_dart(),
+            self.fx_num.into_into_dart().into_dart(),
+            self.fx_den.into_into_dart().into_dart(),
+            self.tax_minor.into_into_dart().into_dart(),
+            self.fx_fee_minor.into_into_dart().into_dart(),
+            self.starts_unix.into_into_dart().into_dart(),
+            self.expires_unix.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::personal_checkout::CheckoutRate
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_checkout::CheckoutRate>
+    for crate::api::personal_checkout::CheckoutRate
+{
+    fn into_into_dart(self) -> crate::api::personal_checkout::CheckoutRate {
         self
     }
 }
@@ -30533,6 +30616,10 @@ impl SseEncode for crate::api::checks::CheckSelection {
 impl SseEncode for crate::api::personal_checkout::CheckoutOffer {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::personal_checkout::CheckoutRate>>::sse_encode(
+            self.regional,
+            serializer,
+        );
         <String>::sse_encode(self.offer_id, serializer);
         <String>::sse_encode(self.currency, serializer);
         <String>::sse_encode(self.amount_minor, serializer);
@@ -30550,6 +30637,25 @@ impl SseEncode for crate::api::personal_checkout::CheckoutPage {
         <Vec<crate::api::personal_checkout::CheckoutOffer>>::sse_encode(self.offers, serializer);
         <Vec<crate::api::personal_checkout::CheckoutRecord>>::sse_encode(self.orders, serializer);
         <Option<String>>::sse_encode(self.next_cursor, serializer);
+    }
+}
+
+impl SseEncode for crate::api::personal_checkout::CheckoutRate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.region, serializer);
+        <String>::sse_encode(self.sku, serializer);
+        <String>::sse_encode(self.entity_id, serializer);
+        <String>::sse_encode(self.channel, serializer);
+        <String>::sse_encode(self.product, serializer);
+        <String>::sse_encode(self.base_usd_minor, serializer);
+        <String>::sse_encode(self.fx_source, serializer);
+        <String>::sse_encode(self.fx_num, serializer);
+        <String>::sse_encode(self.fx_den, serializer);
+        <String>::sse_encode(self.tax_minor, serializer);
+        <String>::sse_encode(self.fx_fee_minor, serializer);
+        <String>::sse_encode(self.starts_unix, serializer);
+        <String>::sse_encode(self.expires_unix, serializer);
     }
 }
 
@@ -32408,6 +32514,16 @@ impl SseEncode for Option<bool> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <bool>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::personal_checkout::CheckoutRate> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::personal_checkout::CheckoutRate>::sse_encode(value, serializer);
         }
     }
 }
