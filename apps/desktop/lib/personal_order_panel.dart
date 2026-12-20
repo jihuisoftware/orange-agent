@@ -28,11 +28,15 @@ class PersonalOrderPanel extends StatefulWidget {
     this.otherIdentity,
     this.extensionOnly = false,
     this.extensionInput,
+    this.workbenchDraft,
+    this.onCheckout,
   });
   final String handle;
   final VisibleIdentity? otherIdentity;
   final bool extensionOnly;
   final ExtensionComputeInput? extensionInput;
+  final PersonalDraft? Function()? workbenchDraft;
+  final VoidCallback? onCheckout;
   @override
   State<PersonalOrderPanel> createState() => PersonalOrderPanelState();
 }
@@ -78,6 +82,46 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   String? _pendingLookup;
   TextResultKey? _selected;
   _Mode _mode = _Mode.order;
+  PersonalDraft? _imported;
+  bool _shortfall = false;
+
+  void _importDraft() {
+    if (widget.extensionOnly ||
+        _busy ||
+        _sending ||
+        _draft != null ||
+        _quote != null ||
+        !_compatible()) {
+      return;
+    }
+    if (_prompt.text.isNotEmpty) {
+      setState(() => _notice = "请先清空本页文本，避免覆盖草稿。");
+      return;
+    }
+    final selected = widget.workbenchDraft?.call();
+    if (selected == null ||
+        !selected.current() ||
+        selected.text.trim().isEmpty ||
+        utf8.encode(selected.text).length > 65536) {
+      setState(() => _notice = "没有可带入的会话草稿。请核对项目权限和文本长度。");
+      return;
+    }
+    setState(() {
+      _imported = selected;
+      _prompt.text = selected.text;
+      _notice = "仅带入当前输入框的草稿，未上传。请检查是否包含敏感内容。";
+    });
+  }
+
+  bool _draftIsCurrent() {
+    final source = _imported;
+    if (source == null || (source.current() && source.text == _prompt.text)) {
+      return true;
+    }
+    setState(() => _reset(message: "原会话、草稿或授权已变化，已清除本页内容。"));
+    return false;
+  }
+
   CancellationReview? _cancellation;
   bool _cancelSent = false;
   bool _cancelInFlight = false;
@@ -150,6 +194,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _reset(oldHandle: oldWidget.handle);
       _endpoint = null;
       if (_expanded) _discover();
+    } else if (_imported != null && !_imported!.current()) {
+      _reset(message: "来源已变化，已清空本页草稿与报价。");
     } else if (widget.extensionOnly &&
         oldWidget.extensionInput != widget.extensionInput) {
       final selected = widget.extensionInput;
@@ -232,6 +278,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   void _reset({String? oldHandle, String? message}) {
+    _imported = null;
+    _shortfall = false;
     ++_epoch;
     _expiry?.cancel();
     _countdown?.cancel();
@@ -1073,7 +1121,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   }
 
   Future<void> _preview() async {
-    if (_busy || _draft != null) return;
+    if (_busy || _draft != null || !_draftIsCurrent()) return;
     if (widget.extensionOnly &&
         (widget.extensionInput?.destination != 'market' ||
             _prompt.text != widget.extensionInput?.prompt)) {
@@ -1113,6 +1161,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _choice = null;
       _receipt = null;
       _notice = null;
+      _shortfall = false;
       _draft = OrderDraft(
         networkScope: _model!.networkEnabled == true ? _scope : null,
         additionalRegions: _model!.networkEnabled == true
@@ -1197,7 +1246,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         _busy ||
         _quote != null ||
         chosen == null ||
-        !_offers.contains(chosen)) {
+        !_offers.contains(chosen) ||
+        !_draftIsCurrent()) {
       return;
     }
     _countdown?.cancel();
@@ -1232,7 +1282,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           consentToUpload: true,
         ),
       );
-      if (!_current(epoch)) return;
+      if (!_current(epoch) || !_draftIsCurrent()) return;
       if (!_compatible() ||
           quote.userId != draft.userId ||
           quote.ownerId != draft.ownerId ||
@@ -1281,6 +1331,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         setState(() => _reset(message: '下单授权已失效。'));
         return;
       }
+      _shortfall = e is BridgeError && e.code == "ORDER_BALANCE";
       await _edit(
         _error(e),
         e is! BridgeError ||
@@ -1327,7 +1378,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
 
   Future<void> _submit() async {
     final quote = _quote;
-    if (_busy || quote == null || _seconds <= 0) return;
+    if (_busy || quote == null || _seconds <= 0 || !_draftIsCurrent()) return;
     if (!_compatible()) {
       setState(() => _reset(message: accountConflict));
       return;
@@ -1335,6 +1386,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     final epoch = ++_epoch;
     _countdown?.cancel();
     setState(() {
+      _imported = null;
       _sending = true;
       _busy = true;
       _offers = const [];
@@ -1378,6 +1430,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
             'ORDER_INPUT_INVALID',
           }.contains(e.code);
       if (!refused) _pendingLookup = quote.invocationId;
+      _shortfall = e is BridgeError && e.code == "ORDER_BALANCE";
       message = refused
           ? _error(e)
           : '提交结果待核对。请只读查询原编号 ${quote.invocationId}，不要重复下单。';
@@ -1705,10 +1758,28 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         ),
       ],
     ),
+    if (!widget.extensionOnly && widget.workbenchDraft != null)
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          key: const ValueKey("order-import-draft"),
+          onPressed: _busy
+              ? null
+              : _imported == null
+              ? _importDraft
+              : () => setState(() {
+                  _imported = null;
+                  _prompt.clear();
+                  _notice = null;
+                }),
+          icon: Icon(_imported == null ? Icons.note_add_outlined : Icons.clear),
+          label: Text(_imported == null ? "带入当前会话草稿" : "移除草稿副本"),
+        ),
+      ),
     TextField(
       key: const ValueKey('order-prompt'),
       controller: _prompt,
-      readOnly: widget.extensionOnly,
+      readOnly: widget.extensionOnly || _imported != null,
       enabled: !_busy,
       minLines: 3,
       maxLines: 8,
@@ -2010,6 +2081,15 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
               _notice!,
               key: const ValueKey('order-notice'),
             ),
+          ),
+        if (_shortfall &&
+            !widget.extensionOnly &&
+            widget.onCheckout != null &&
+            _compatible())
+          TextButton.icon(
+            onPressed: _busy ? null : widget.onCheckout,
+            icon: const Icon(Icons.account_balance_wallet_outlined),
+            label: const Text("购买测试额度"),
           ),
         if (_page case final p?) ...[
           SelectableText('用户 ${p.userId}  ·  个人账户 ${p.ownerId}'),

@@ -361,6 +361,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
         openDesk(request.workspace, request);
       },
       onProjectDesk: openDesk,
+      onSharedTask: () => _select(GuideTarget.orders),
       onTask: (w) {
         if (taskPanel.currentState?.selectProjectFolder(w) != true) {
           return false;
@@ -559,6 +560,7 @@ class _LocalAgentShellState extends State<LocalAgentShell>
           PersonalSection.account,
           child: PersonalAccountArea(
             key: accountPanel,
+            workbenchDraft: () => workbench.currentState?.shareableDraft(),
             handle: widget.host.handle,
           ),
         ),

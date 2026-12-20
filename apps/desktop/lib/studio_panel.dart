@@ -16,6 +16,7 @@ import 'studio_lookup.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
 import 'personal_navigation.dart';
+import 'personal_identity.dart' show PersonalDraft;
 import 'project_progress.dart';
 import 'run_phase.dart';
 import 'src/rust/api/host.dart';
@@ -44,6 +45,7 @@ class StudioPanel extends StatefulWidget {
     this.projectDesk,
     this.chooseFolder,
     this.onProjectDraft,
+    this.onSharedTask,
     this.agent,
     this.goalSession,
     this.toWorkspaceDraft,
@@ -66,6 +68,7 @@ class StudioPanel extends StatefulWidget {
   final Future<({WorkspaceView? folder, String? error})> Function()?
   chooseFolder;
   final ValueChanged<ProjectDraft>? onProjectDraft;
+  final VoidCallback? onSharedTask;
   @override
   State<StudioPanel> createState() => StudioPanelState();
 }
@@ -358,6 +361,41 @@ class StudioPanelState extends State<StudioPanel> {
     await open(id);
   }
 
+  PersonalDraft? shareableDraft() {
+    final text = draft.text,
+        owner = c.handle,
+        room = c.room?.head.id,
+        project = c.projectId;
+    final folder = c.project?.workspaceId;
+    final access = folder == null
+        ? null
+        : scopes.where((w) => w.workspaceId == folder).firstOrNull;
+    bool current() =>
+        mounted &&
+        c.handle == owner &&
+        !c.hidden &&
+        !c.busy &&
+        !_dispatching &&
+        c.projectId == project &&
+        c.room?.head.id == room &&
+        c.project?.locked == false &&
+        c.room?.head.unconfirmed != true &&
+        c.room?.head.archived != true &&
+        c.project?.workspaceId == folder &&
+        (folder == null ||
+            access != null &&
+                scopes.any(
+                  (w) =>
+                      w.workspaceId == folder &&
+                      w.permissionVersion == access.permissionVersion &&
+                      w.sessionToken == access.sessionToken,
+                )) &&
+        draft.text == text;
+    return text.trim().isNotEmpty && current()
+        ? (text: text, current: current)
+        : null;
+  }
+
   Future<void> chooseModel() async {
     if (c.busy ||
         c.hidden ||
@@ -372,6 +410,7 @@ class StudioPanelState extends State<StudioPanel> {
       context: context,
       builder: (_) => StudioModelPicker(
         selected: before,
+        sharedTasks: widget.onSharedTask != null,
         localName: modelLabel,
         localSettings: widget.localModel != null,
         localConnected: local != null,
@@ -403,6 +442,10 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       selectDevice(choice.device);
+    } else if (choice == ModelSetup.sharedTask) {
+      // Keep the local/owned model and draft untouched. An order is a
+      // separate intent that requires its own pairing, selection and consent.
+      widget.onSharedTask?.call();
     } else if (choice == ModelSetup.local) {
       selectDevice(null);
     } else if (choice == ModelSetup.devices || choice == ModelSetup.settings) {

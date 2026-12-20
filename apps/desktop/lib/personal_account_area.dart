@@ -14,7 +14,12 @@ import 'worker_drain.dart';
 /// Independent readers keep their credentials separate. Never show one
 /// person's job charges next to another person's balance.
 class PersonalAccountArea extends StatefulWidget {
-  const PersonalAccountArea({super.key, required this.handle});
+  const PersonalAccountArea({
+    super.key,
+    required this.handle,
+    this.workbenchDraft,
+  });
+  final PersonalDraft? Function()? workbenchDraft;
   final String handle;
   @override
   State<PersonalAccountArea> createState() => PersonalAccountAreaState();
@@ -77,6 +82,7 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
       ),
       PersonalCheckoutPanel(
         key: _checkout,
+        onOrders: showOrder,
         handle: widget.handle,
         otherIdentity: () =>
             _media.currentState?.visibleIdentity ??
@@ -99,6 +105,8 @@ class PersonalAccountAreaState extends State<PersonalAccountArea> {
       ),
       PersonalOrderPanel(
         key: _orders,
+        workbenchDraft: widget.workbenchDraft,
+        onCheckout: showCheckout,
         handle: widget.handle,
         otherIdentity: () =>
             _media.currentState?.visibleIdentity ??

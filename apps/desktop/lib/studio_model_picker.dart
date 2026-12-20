@@ -9,7 +9,7 @@ typedef StudioDirectoryLoader = Future<List<StudioModelOption>> Function(
   bool includeOwned,
 );
 
-enum ModelSetup { local, settings, devices }
+enum ModelSetup { local, settings, devices, sharedTask }
 
 class StudioModelPicker extends StatefulWidget {
   const StudioModelPicker({
@@ -19,12 +19,13 @@ class StudioModelPicker extends StatefulWidget {
     required this.localConnected,
     required this.localSettings,
     required this.localCompatible,
+    this.sharedTasks = false,
     super.key,
   });
   final StudioDirectoryLoader load;
   final OwnedDevice? selected;
   final String localName;
-  final bool localConnected, localSettings, localCompatible;
+  final bool localConnected, localSettings, localCompatible, sharedTasks;
 
   @override
   State<StudioModelPicker> createState() => _PickerState();
@@ -208,6 +209,18 @@ class _PickerState extends State<StudioModelPicker> {
                   return catalog(snapshot.requireData);
                 },
               ),
+              if (widget.sharedTasks) ...[
+                const Divider(),
+                ListTile(
+                  key: const ValueKey("studio-shared-models"),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.hub_outlined),
+                  title: const Text("好友与公共算力"),
+                  subtitle: const Text("另开单条文本任务，先核对提供者和费用。不会发送会话历史。"),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.pop(context, ModelSetup.sharedTask),
+                ),
+              ],
               const Divider(),
               Text(
                 '选定后保持当前模型，设备断线不会自动切换。',

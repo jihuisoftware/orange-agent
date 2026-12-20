@@ -639,6 +639,8 @@ void main() {
     bool wrong = false,
     bool conflict = false,
     bool directory = false,
+    PersonalDraft? Function()? draft,
+    VoidCallback? topup,
   }) async {
     final api = Orders()
       ..directory = directory
@@ -674,6 +676,8 @@ void main() {
           body: SingleChildScrollView(
             child: PersonalOrderPanel(
               handle: 'host',
+              workbenchDraft: draft,
+              onCheckout: topup,
               otherIdentity: () => api.other,
             ),
           ),
@@ -835,6 +839,54 @@ void main() {
       await finish(t);
     },
   );
+  testWidgets(
+    'unsent draft is pulled only by the user and stale access prevents upload',
+    (t) async {
+      var pulls = 0;
+      var current = true;
+      final api = await start(
+        t,
+        draft: () {
+          pulls++;
+          return (text: '请总结这一段文本', current: () => current);
+        },
+      );
+      expect(pulls, 0);
+      await tap(t, key('import-draft'));
+      expect(pulls, 1);
+      expect(t.widget<TextField>(key('prompt')).readOnly, true);
+      expect(api.uploads, 0);
+      await tap(t, find.text('推理设备地区'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('日本').last);
+      await t.pumpAndSettle();
+      await t.enterText(key('ceiling'), '300');
+      await tap(t, key('preview'));
+      await t.pumpAndSettle();
+      expect(key('exact-input'), findsOneWidget);
+      current = false;
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(key('exact-input'), findsNothing);
+      expect(api.uploads, 0);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+  testWidgets('balance shortcut never replays an order', (t) async {
+    var count = 0;
+    final api = await start(t, topup: () => count++)
+      ..reviewFailure = 'ORDER_BALANCE';
+    await fill(t);
+    await tap(t, key('upload'));
+    await t.pumpAndSettle();
+    expect(count, 0);
+    await tap(t, find.text('购买测试额度'));
+    expect(count, 1);
+    expect(api.uploads, 1);
+    expect(api.submits, 0);
+    await finish(t);
+  });
   testWidgets('inconsistent metering cannot unlock submission', (t) async {
     final api = await start(t)
       ..wrongUnits = true;

@@ -18,8 +18,10 @@ class PersonalCheckoutPanel extends StatefulWidget {
     super.key,
     required this.handle,
     this.otherIdentity,
+    this.onOrders,
   });
   final String handle;
+  final VoidCallback? onOrders;
   final VisibleIdentity? otherIdentity;
   @override
   State<PersonalCheckoutPanel> createState() => PersonalCheckoutPanelState();
@@ -518,7 +520,15 @@ class PersonalCheckoutPanelState extends State<PersonalCheckoutPanel>
       ),
       SelectableText('订单 ${record.orderId}'),
       Text(_terms(record.offer)),
-      if (record.state == 'credited') const Text('请通过个人钱包的只读授权刷新余额。'),
+      if (record.state == 'credited') ...[
+        const Text('请通过个人钱包的只读授权刷新余额。'),
+        if (widget.onOrders != null)
+          TextButton.icon(
+            onPressed: _busy ? null : widget.onOrders,
+            icon: const Icon(Icons.arrow_forward),
+            label: const Text('选择算力并询价'),
+          ),
+      ],
       if (record.state == 'open')
         const Text('从支付页返回仅查询原单。可点击“核对商户凭证”请求服务端重新核验。'),
       Wrap(

@@ -55,6 +55,7 @@ Future<void> open(
                   localConnected: true,
                   localCompatible: true,
                   localSettings: true,
+                  sharedTasks: true,
                   load: load,
                 ),
               ),
@@ -70,6 +71,21 @@ Future<void> open(
 }
 
 void main() {
+  testWidgets('opening a separate shared task keeps discovery local', (
+    t,
+  ) async {
+    final reads = <bool>[];
+    Object? action;
+    await open(t, (include) async {
+      reads.add(include);
+      return [local];
+    }, (v) => action = v);
+    await t.ensureVisible(key('studio-shared-models'));
+    await t.tap(key('studio-shared-models'));
+    await t.pumpAndSettle();
+    expect(action, ModelSetup.sharedTask);
+    expect(reads, [false]);
+  });
   testWidgets(
     'local-only first, grouped equivalent routes and explicit device selection',
     (t) async {
