@@ -6,6 +6,8 @@ mod first_order;
 mod last_slot;
 #[path = "rate_bands.rs"]
 mod rate_bands;
+#[path = "regions.rs"]
+mod regions;
 use super::*;
 use orange_protocol::personal_order::{Approval, Consent, Prepare, Review, UploadConsent};
 use orange_protocol::pricing::TextPlacement;

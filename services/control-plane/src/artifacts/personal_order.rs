@@ -141,7 +141,7 @@ async fn prepare_selected(
     }
     // Resolve against current eligibility before storing even the single message.
     // A stale selection never falls back to the other channel of this node.
-    let pinned = api
+    let (pinned, epoch) = api
         .store
         .resolve_selection(&actor, &owner, &request.search, &request.selection)
         .await?;
@@ -160,7 +160,14 @@ async fn prepare_selected(
         prompt: request.prompt,
         consent: request.consent,
     };
-    upload_and_review(api, actor, owner, r, Some((request.selection, pinned))).await
+    upload_and_review(
+        api,
+        actor,
+        owner,
+        r,
+        Some((request.selection, pinned, epoch)),
+    )
+    .await
 }
 
 async fn upload_and_review(
@@ -168,7 +175,7 @@ async fn upload_and_review(
     actor: ArtifactActor,
     owner: String,
     r: Prepare,
-    selected: Option<(Selection, Placement)>,
+    selected: Option<(Selection, Placement, i64)>,
 ) -> Result<Response, Error> {
     let bytes = r.input().map_err(|_| ArtifactError::Invalid)?;
     let upload_id = request_digest(
@@ -222,7 +229,7 @@ async fn record_review(
     actor: &ArtifactActor,
     r: &Prepare,
     quoted: ConstrainedTextQuote,
-    selected: Option<(Selection, Placement)>,
+    selected: Option<(Selection, Placement, i64)>,
 ) -> Result<Review, ArtifactError> {
     if actor.order.is_none() || r.user_id != actor.user {
         return Err(ArtifactError::Forbidden);
@@ -245,7 +252,7 @@ async fn record_review(
     let mut node_id: String = row.try_get("target_node_id")?;
     let mut grant = None;
     let mut listing = None;
-    if let Some((s, p)) = &selected {
+    if let Some((s, p, _)) = &selected {
         if p.node != node_id
             || p.provider != row.try_get::<String, _>("provider_owner_id")?
             || i32::from(p.fee_bps) != row.try_get::<i32, _>("fee_bps")?
@@ -270,7 +277,7 @@ async fn record_review(
         quote: quoted.quote,
         placement: quoted.placement,
         node_id,
-        selection: selected.as_ref().map(|(s, _)| s.clone()),
+        selection: selected.as_ref().map(|(s, _, _)| s.clone()),
         input_price: money(row.try_get("input_price")?)?,
         output_price: money(row.try_get("output_price")?)?,
         fee_bps: row
@@ -280,11 +287,12 @@ async fn record_review(
     };
     r.matches(&terms).map_err(|_| ArtifactError::Integrity)?;
     let digest = terms_digest(&terms).map_err(|_| ArtifactError::Integrity)?;
-    sqlx::query("INSERT INTO personal_text_reviews(quote_id,terms_digest,offer_id,friend_id,listing_id,policy_epoch,trial_epoch,offer_until)
-        VALUES($1,$2,$3,$4::text::uuid,$5::text::uuid,$6,$7,$8) ON CONFLICT(quote_id) DO NOTHING")
+    sqlx::query("INSERT INTO personal_text_reviews(quote_id,terms_digest,offer_id,friend_id,listing_id,policy_epoch,trial_epoch,offer_until,region_epoch)
+        VALUES($1,$2,$3,$4::text::uuid,$5::text::uuid,$6,$7,$8,$9) ON CONFLICT(quote_id) DO NOTHING")
         .bind(&terms.quote.quote_id).bind(&digest).bind(terms.selection.as_ref().map(|s| &s.offer_id))
-        .bind(grant).bind(listing).bind(selected.as_ref().map(|(_,p)|p.policy_epoch))
-        .bind(selected.as_ref().map(|(_,p)|p.source_revision)).bind(terms.selection.as_ref().map(|s|s.valid_until))
+        .bind(grant).bind(listing).bind(selected.as_ref().map(|(_,p,_)|p.policy_epoch))
+        .bind(selected.as_ref().map(|(_,p,_)|p.source_revision)).bind(terms.selection.as_ref().map(|s|s.valid_until))
+        .bind(selected.as_ref().map(|(_,_,epoch)|*epoch))
         .execute(&mut *tx).await.map_err(|err| if err.as_database_error().and_then(|e|e.code()).as_deref()==Some("OP501"){ArtifactError::NotReady}else{err.into()})?;
     let prior: String =
         sqlx::query_scalar("SELECT terms_digest FROM personal_text_reviews WHERE quote_id=$1")

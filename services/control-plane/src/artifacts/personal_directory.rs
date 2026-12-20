@@ -22,7 +22,7 @@ impl ArtifactStore {
         owner: &str,
         spec: &Search,
         selection: &Selection,
-    ) -> Result<Placement, ArtifactError> {
+    ) -> Result<(Placement, i64), ArtifactError> {
         if !selection.valid() || !spec.scope.allows(selection.source) {
             return Err(ArtifactError::Invalid);
         }
@@ -38,7 +38,7 @@ impl ArtifactStore {
         owner: &str,
         spec: &Search,
         chosen: Option<&Selection>,
-    ) -> Result<(Directory, Option<Placement>), ArtifactError> {
+    ) -> Result<(Directory, Option<(Placement, i64)>), ArtifactError> {
         if !spec.valid() {
             return Err(ArtifactError::Invalid);
         }
@@ -62,6 +62,15 @@ impl ArtifactStore {
             authority::finish(tx, actor).await?;
             return Ok((page, None));
         }
+        // An unavailable region is an incomplete search, never an empty
+        // inventory that would let automatic matching silently move elsewhere.
+        let epoch: i64 = sqlx::query_scalar(
+            "SELECT epoch FROM personal_regions WHERE region_id=$1 AND accepting FOR SHARE",
+        )
+        .bind(&spec.region)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ArtifactError::NotReady)?;
         let meter = self
             .inner
             .meter
@@ -190,8 +199,11 @@ impl ArtifactStore {
             if deadline > policy.end {
                 continue;
             }
-            let offer = request_digest("personal-directory-v1", &(&placement, spec, deadline))
-                .map_err(|_| ArtifactError::Integrity)?;
+            let offer = request_digest(
+                "personal-directory-region-v1",
+                &(&placement, spec, deadline, epoch),
+            )
+            .map_err(|_| ArtifactError::Integrity)?;
             if let Some(selection) = chosen {
                 if selection.offer_id == offer
                     && selection.source == placement.source
@@ -201,7 +213,7 @@ impl ArtifactStore {
                             .map_err(|_| ArtifactError::Integrity)?
                 {
                     authority::finish(tx, actor).await?;
-                    return Ok((page, Some(placement)));
+                    return Ok((page, Some((placement, epoch))));
                 }
                 continue;
             }

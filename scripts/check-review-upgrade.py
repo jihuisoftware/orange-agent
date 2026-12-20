@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.12
-"""Verify a 139 → 146 upgrade and repeat migration using the actual local user APIs."""
+"""Verify a 139 → 147 upgrade and repeat migration using the actual local user APIs."""
 import argparse
 import hashlib
 import os
@@ -38,12 +38,12 @@ def main():
         assert len(before[0].splitlines())==129 and '|media:manage|f' in before[1]
         for _ in range(2):
             migrate(args.candidate)
-            assert sql("SELECT count(*),max(version) FROM _sqlx_migrations WHERE success")=='136|146'
+            assert sql("SELECT count(*),max(version) FROM _sqlx_migrations WHERE success")=='137|147'
             assert (sql(history),sql(grants))==before
             assert sql("SELECT count(*) FROM personal_review_dialogue")=='0'
             assert sql("SELECT count(*) FROM personal_job_grants WHERE desktop_scope='delivery:review'")=='0'
             assert sql("SELECT count(*) FROM ledger_transactions")=='0'
-        print('PASS schema 139 to 146, original 129 checksums and existing grant unchanged, repeat safe, no new ledger entries')
+        print('PASS schema 139 to 147, original 129 checksums and existing grant unchanged, repeat safe, no new ledger entries')
 
 
 if __name__=='__main__':
