@@ -400,34 +400,42 @@ class Orders implements RustLibApi {
   }
 
   @override
-  Future<List<OrderModel>> crateApiPersonalOrderListOrderModels({
+  Future<List<OrderModel>> crateApiPersonalOrderListOrderModelsV2({
     required String handle,
     required String pairingHandle,
   }) async => [
     OrderModel(
+      networkEnabled: directory,
       modelVersion: 'qwen-05b',
       modelSha256: 'e' * 64,
       repository: 'Qwen',
       contextTokens: 4096,
     ),
   ];
+  bool directory = false;
+  String? requestedScope;
   bool multiple = false, wrongDevice = false, wrongUnits = false;
   int probes = 0;
   String? lastSelection, reviewFailure;
   bool failRefresh = false;
   @override
-  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffers({
+  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffersV2({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
   }) async {
     expect(draft.consentToUpload, isFalse);
     expect(draft.selectionId, isNull);
+    requestedScope = draft.networkScope;
     probes++;
     OrderOffer entry(String id) => OrderOffer(
       selectionId: '$id-$probes',
-      nodeId: id,
-      priceVersion: 'price-$id',
+      nodeId: directory ? 'offer.${(id == 'device' ? 'a' : 'b') * 64}' : id,
+      source: directory
+          ? (id == 'device' ? 'friend_grant' : 'public_listing')
+          : null,
+      providerAlias: directory ? (id == 'device' ? 'c' : 'd') * 64 : null,
+      priceVersion: directory ? 'shared-rate' : 'price-$id',
       modelVersion: draft.modelVersion,
       region: draft.region,
       inputPrice: '2000',
@@ -440,7 +448,7 @@ class Orders implements RustLibApi {
   }
 
   @override
-  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrder({
+  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrderV2({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -460,7 +468,7 @@ class Orders implements RustLibApi {
       throw BridgeError(code: code, correlationId: 'not-shown');
     }
     return OrderQuote(
-      priceVersion: 'price-$selected',
+      priceVersion: directory ? 'shared-rate' : 'price-$selected',
       confirmation: 'one-use',
       invocationId: 'original',
       userId: 'alice',
@@ -469,7 +477,11 @@ class Orders implements RustLibApi {
       remaining: '500',
       modelVersion: 'qwen-05b',
       region: changed ? 'us' : 'jp',
-      nodeId: wrongDevice ? 'different' : selected,
+      nodeId: wrongDevice
+          ? 'different'
+          : directory
+          ? 'offer.${(selected == 'device' ? 'a' : 'b') * 64}'
+          : selected,
       inputUnits: wrongUnits ? '35' : '34',
       outputLimit: '128',
       inputPrice: '2000',
@@ -615,8 +627,10 @@ void main() {
     bool queued = false,
     bool wrong = false,
     bool conflict = false,
+    bool directory = false,
   }) async {
     final api = Orders()
+      ..directory = directory
       ..wrongOrigin = wrong
       ..queued = queued
       ..completed = completed;
@@ -684,6 +698,44 @@ void main() {
   }
 
   testWidgets(
+    'directory scopes default to friends and never approve a charge',
+    (t) async {
+      final api = await start(t, directory: true);
+      await fill(t);
+      expect(api.requestedScope, 'friends');
+      expect(find.text('好友授权 · 提供者 cccccccccc'), findsOneWidget);
+      expect(api.uploads, 0);
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(api.uploads, 1);
+      expect(api.submits, 0);
+      expect(find.textContaining('好友授权 · 提供者 cccccccccc · 日本'), findsOneWidget);
+      await finish(t);
+    },
+  );
+  testWidgets(
+    'matching prices on two channels retain explicit public selection',
+    (t) async {
+      final api = await start(t, directory: true)
+        ..multiple = true;
+      await tap(t, find.text('仅好友授权'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('好友授权与公共算力').last);
+      await t.pumpAndSettle();
+      await fill(t);
+      expect(api.requestedScope, 'both');
+      expect(t.widget<FilledButton>(key('upload')).onPressed, isNull);
+      await tap(t, key('offer-second-1'));
+      await t.pumpAndSettle();
+      await tap(t, key('upload'));
+      await t.pumpAndSettle();
+      expect(api.lastSelection, 'second-1');
+      expect(find.textContaining('公共算力 · 提供者 dddddddddd · 日本'), findsOneWidget);
+      expect(api.submits, 0);
+      await finish(t);
+    },
+  );
+  testWidgets(
     'multiple rates require explicit selection and discard before reselection',
     (t) async {
       final api = await start(t)
@@ -717,6 +769,24 @@ void main() {
       await finish(t);
     },
   );
+  testWidgets('recommended candidate still waits for both consents', (t) async {
+    final api = await start(t, directory: true)
+      ..multiple = true;
+    await tap(t, find.text('仅好友授权'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('好友授权与公共算力').last);
+    await t.pumpAndSettle();
+    await tap(t, find.text('自动选中推荐报价'));
+    await t.pumpAndSettle();
+    await fill(t);
+    expect(api.uploads, 0);
+    await tap(t, key('upload'));
+    await t.pumpAndSettle();
+    expect(api.lastSelection, 'device-1');
+    expect(api.uploads, 1);
+    expect(api.submits, 0);
+    await finish(t);
+  });
   testWidgets('inconsistent metering cannot unlock submission', (t) async {
     final api = await start(t)
       ..wrongUnits = true;

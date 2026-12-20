@@ -30,6 +30,7 @@ pub struct OrderContext {
 }
 #[derive(Clone)]
 pub struct OrderModel {
+    pub network_enabled: Option<bool>,
     pub model_version: String,
     pub model_sha256: String,
     pub repository: String,
@@ -37,6 +38,9 @@ pub struct OrderModel {
 }
 #[derive(Clone)]
 pub struct OrderOffer {
+    pub source: Option<String>,
+    pub provider_alias: Option<String>,
+    pub estimated_ms: Option<u32>,
     pub selection_id: String,
     pub node_id: String,
     pub price_version: String,
@@ -49,6 +53,7 @@ pub struct OrderOffer {
     pub minimum_hold: String,
 }
 pub struct OrderDraft {
+    pub network_scope: Option<String>,
     pub extension_transfer: Option<String>,
     pub selection_id: Option<String>,
     pub user_id: String,
@@ -131,20 +136,20 @@ pub async fn read_order_context(
 ) -> Result<OrderContext, BridgeError> {
     orders::context(handle, pairing_handle, after).await
 }
-pub async fn list_order_models(
+pub async fn list_order_models_v2(
     handle: String,
     pairing_handle: String,
 ) -> Result<Vec<OrderModel>, BridgeError> {
     orders::models(handle, pairing_handle).await
 }
-pub async fn discover_text_offers(
+pub async fn discover_text_offers_v2(
     handle: String,
     pairing_handle: String,
     draft: OrderDraft,
 ) -> Result<Vec<OrderOffer>, BridgeError> {
     orders::discover(handle, pairing_handle, draft).await
 }
-pub async fn prepare_text_order(
+pub async fn prepare_text_order_v2(
     handle: String,
     pairing_handle: String,
     draft: OrderDraft,

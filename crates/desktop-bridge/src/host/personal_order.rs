@@ -14,6 +14,7 @@ use orange_protocol::{
     ApiError, JobView, Money,
     account::PersonalBudgetList,
     personal_order::{Approval, Consent, Prepare, Review, ReviewError, UploadConsent},
+    personal_sharing::{SelectedReview, Selection},
     pricing::{MarketModelList, TextCapacityView, TextPlacement, TextPriceView},
     valid_digest, valid_id,
 };
@@ -75,10 +76,10 @@ fn price_failure(route: &str, status: u16, code: &str) -> Option<&'static str> {
         return None;
     }
     match (route, status) {
-        ("models" | "capacity", 503) => Some("ORDER_PRICING_PREFLIGHT"),
-        ("models" | "capacity", 409) => Some("ORDER_PRICE_CHANGED_PREFLIGHT"),
-        ("review", 503) => Some("ORDER_PRICING_REVIEW"),
-        ("review", 409) => Some("ORDER_PRICE_CHANGED_REVIEW"),
+        ("models" | "capacity" | "offers/search", 503) => Some("ORDER_PRICING_PREFLIGHT"),
+        ("models" | "capacity" | "offers/search", 409) => Some("ORDER_PRICE_CHANGED_PREFLIGHT"),
+        ("review" | "offers/review", 503) => Some("ORDER_PRICING_REVIEW"),
+        ("review" | "offers/review", 409) => Some("ORDER_PRICE_CHANGED_REVIEW"),
         _ => None,
     }
 }
@@ -195,7 +196,10 @@ impl Access {
 }
 fn endpoint(route: &str) -> Result<Url> {
     let mut url = account::profile()?.0;
-    url.set_path(&format!("/api/v1/automation/text-order/{route}"));
+    match route {
+        "offers/search" | "offers/review" => url.set_path(&format!("/network/v1/{route}")),
+        _ => url.set_path(&format!("/api/v1/automation/text-order/{route}")),
+    }
     Ok(url)
 }
 impl State {
@@ -501,11 +505,19 @@ pub(crate) async fn sharing(handle: String, reference: String) -> Result<Sharing
 pub(crate) async fn models(handle: String, reference: String) -> Result<Vec<OrderModel>> {
     let access = Access::open(handle, reference).await?;
     let list = catalog(&access).await?;
-    access.local(|_| Ok(())).await?;
+    let policy: SharingStatus = access.read("sharing", &[]).await?;
+    let enabled = access
+        .local(move |h| {
+            let (user, owner) = h.order_state.identity.as_ref().ok_or_else(changed)?;
+            validate_sharing(&policy, user, owner)?;
+            Ok(policy.mode != "unconfigured")
+        })
+        .await?;
     Ok(list
         .data
         .into_iter()
         .map(|m| OrderModel {
+            network_enabled: Some(enabled),
             model_version: m.model_version,
             model_sha256: m.model_sha256,
             repository: m.repository,
@@ -557,7 +569,7 @@ pub(crate) async fn prepare(
     }
     let placement = selection::placement(&d)?;
     let access = Access::open(handle, reference).await?;
-    let (ticket, price, issued, d) = access
+    let (ticket, price, issued, pin, d) = access
         .local(move |h| {
             compute::check(
                 h,
@@ -565,12 +577,16 @@ pub(crate) async fn prepare(
                 Destination::Market,
                 &d.prompt,
             )?;
-            let (ticket, price, issued) = selection::consume(&mut h.order_state, &d)?;
-            Ok((ticket, price, issued, d))
+            let (ticket, price, issued, pin) = selection::consume(&mut h.order_state, &d)?;
+            Ok((ticket, price, issued, pin, d))
         })
         .await?;
-    let (max_request_bytes, rows) = selection::candidates(&access, &d, &placement).await?;
-    selection::recheck(&price, &rows, issued)?;
+    let (max_request_bytes, rows) = if let Some(pin) = &pin {
+        (pin.limit, vec![])
+    } else {
+        selection::candidates(&access, &d, &placement).await?
+    };
+    selection::current(&pin, &price, &rows, issued)?;
     let request = Prepare {
         user_id: d.user_id,
         owner_id: d.owner_id,
@@ -588,7 +604,7 @@ pub(crate) async fn prepare(
     if bytes.len() > max_request_bytes as usize {
         return Err(failure("ORDER_INPUT_INVALID"));
     }
-    selection::recheck(&price, &rows, issued)?;
+    selection::current(&pin, &price, &rows, issued)?;
     let transfer = d.extension_transfer;
     let request = access
         .local(move |h| {
@@ -598,17 +614,36 @@ pub(crate) async fn prepare(
         })
         .await?;
     let (request, extension_transfer) = request;
-    selection::recheck(&price, &rows, issued)?;
+    selection::current(&pin, &price, &rows, issued)?;
     let started = Instant::now();
-    let review: Review = access
-        .post("review", &request.invocation_id, &request)
-        .await
-        .map_err(|e| match e.code.as_str() {
-            "ACCOUNT_CONNECTION_FAILED" | "ORDER_UNAVAILABLE" | "ORDER_RESPONSE_INVALID" => {
-                failure("ORDER_REVIEW_UNCONFIRMED")
-            }
-            _ => e,
-        })?;
+    let review: Review = if let Some(p) = &pin {
+        let body = SelectedReview {
+            user_id: request.user_id.clone(),
+            owner_id: request.owner_id.clone(),
+            invocation_id: request.invocation_id.clone(),
+            root_budget_id: request.root_budget_id.clone(),
+            search: p.spec.clone(),
+            selection: p.selection.clone(),
+            prompt: request.prompt.clone(),
+            consent: request.consent,
+        };
+        access
+            .post("offers/review", &request.invocation_id, &body)
+            .await
+    } else {
+        access
+            .post("review", &request.invocation_id, &request)
+            .await
+    }
+    .map_err(|e| match e.code.as_str() {
+        "ACCOUNT_CONNECTION_FAILED" | "ORDER_UNAVAILABLE" | "ORDER_RESPONSE_INVALID" => {
+            failure("ORDER_REVIEW_UNCONFIRMED")
+        }
+        _ => e,
+    })?;
+    if review.terms.selection.as_ref() != pin.as_ref().map(|p| &p.selection) {
+        return Err(invalid());
+    }
     checked_review(&request, &price, &review)?;
     let confirmation = Uuid::new_v4().to_string();
     access
@@ -870,12 +905,14 @@ mod tests {
     #[test]
     fn pricing_errors_never_authorize_submit_replay() {
         let kind = |route, code| price_failure(route, code, "PRICING_UNAVAILABLE");
-        for before in ["models", "capacity"] {
+        for before in ["models", "capacity", "offers/search"] {
             assert_eq!(kind(before, 503), Some("ORDER_PRICING_PREFLIGHT"));
             assert_eq!(kind(before, 409), Some("ORDER_PRICE_CHANGED_PREFLIGHT"));
         }
-        assert_eq!(kind("review", 503), Some("ORDER_PRICING_REVIEW"));
-        assert_eq!(kind("review", 409), Some("ORDER_PRICE_CHANGED_REVIEW"));
+        for route in ["review", "offers/review"] {
+            assert_eq!(kind(route, 503), Some("ORDER_PRICING_REVIEW"));
+            assert_eq!(kind(route, 409), Some("ORDER_PRICE_CHANGED_REVIEW"));
+        }
         for code in [409, 503] {
             for route in ["submit", "orders/abc", "sharing", "budgets"] {
                 assert_eq!(kind(route, code), None);
@@ -913,6 +950,7 @@ mod tests {
         };
         let review = Review {
             terms: Terms {
+                selection: None,
                 user_id: "alice".into(),
                 owner_id: "personal".into(),
                 input_version_id: "v".into(),

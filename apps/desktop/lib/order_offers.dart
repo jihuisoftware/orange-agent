@@ -4,6 +4,31 @@ import 'src/rust/api/personal_order.dart';
 
 import 'token_cost.dart';
 
+String providerLabel(OrderOffer offer) {
+  final source = switch (offer.source) {
+    'friend_grant' => '好友授权',
+    'public_listing' => '公共算力',
+    _ => null,
+  };
+  if (source == null) return '设备 ${offer.nodeId}';
+  final alias = offer.providerAlias;
+  if (alias == null || alias.length != 64) return '来源待核对';
+  return '$source · 提供者 ${alias.substring(0, 10)}';
+}
+
+bool withinScope(OrderOffer offer, String? scope) {
+  if (scope == null) return offer.source == null && offer.providerAlias == null;
+  if (!RegExp(r'^[0-9a-f]{64}$').hasMatch(offer.providerAlias ?? '') ||
+      !RegExp(r'^offer\.[0-9a-f]{64}$').hasMatch(offer.nodeId)) {
+    return false;
+  }
+  return switch (offer.source) {
+    'friend_grant' => scope == 'friends' || scope == 'both',
+    'public_listing' => scope == 'public' || scope == 'both',
+    _ => false,
+  };
+}
+
 BigInt estimateOrder(OrderOffer offer, int input, int output) =>
     tokenCost(offer.inputPrice, BigInt.from(input)) +
     tokenCost(offer.outputPrice, BigInt.from(output));
@@ -154,14 +179,18 @@ class _Offers extends State<OrderOffers> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '设备 ${o.nodeId}',
+                    providerLabel(o),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                   Text(
                     '每千 token · 输入 ${o.inputPrice}  /  输出 ${o.outputPrice} 微积分',
                   ),
                   Text(
-                    '价格版本 ${o.priceVersion}',
+                    o.source == null
+                        ? '价格版本 ${o.priceVersion}'
+                        : o.estimatedMs == null
+                        ? '暂时没有足够的耗时记录'
+                        : '近期交付耗时中位数 ${o.estimatedMs} 毫秒',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   allowance(o),
@@ -179,7 +208,9 @@ class _Offers extends State<OrderOffers> {
                           style: TextStyle(color: colors.error),
                         ),
                       OutlinedButton.icon(
-                        key: ValueKey('order-offer-${o.priceVersion}'),
+                        key: ValueKey(
+                          'order-offer-${o.source == null ? o.priceVersion : o.selectionId}',
+                        ),
                         onPressed:
                             widget.onChoose == null || widget.selected == o
                             ? null
@@ -198,7 +229,7 @@ class _Offers extends State<OrderOffers> {
             ),
           ),
         if (widget.selected case final s?)
-          Text('将按 ${s.nodeId} 的费率询价。设备不可用或价格变化时会停止，不自动改用其他设备。')
+          Text('将按 ${providerLabel(s)} 的费率询价。设备不可用或价格变化时会停止，不自动改用其他设备。')
         else
           const Text('请选择一份报价，再决定是否上传。'),
       ],

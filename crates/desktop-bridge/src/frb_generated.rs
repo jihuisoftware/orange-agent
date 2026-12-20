@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1158110694;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1993370770;
 
 // Section: executor
 
@@ -5788,7 +5788,7 @@ fn wire__crate__api__gateway__discover_loopback_models_impl(
         },
     )
 }
-fn wire__crate__api__personal_order__discover_text_offers_impl(
+fn wire__crate__api__personal_order__discover_text_offers_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -5796,7 +5796,7 @@ fn wire__crate__api__personal_order__discover_text_offers_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "discover_text_offers",
+            debug_name: "discover_text_offers_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -5817,7 +5817,7 @@ fn wire__crate__api__personal_order__discover_text_offers_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::personal_order::discover_text_offers(
+                        let output_ok = crate::api::personal_order::discover_text_offers_v2(
                             api_handle,
                             api_pairing_handle,
                             api_draft,
@@ -8717,7 +8717,7 @@ fn wire__crate__api__collaboration__list_missions_impl(
         },
     )
 }
-fn wire__crate__api__personal_order__list_order_models_impl(
+fn wire__crate__api__personal_order__list_order_models_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -8725,7 +8725,7 @@ fn wire__crate__api__personal_order__list_order_models_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "list_order_models",
+            debug_name: "list_order_models_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -8745,7 +8745,7 @@ fn wire__crate__api__personal_order__list_order_models_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::personal_order::list_order_models(
+                        let output_ok = crate::api::personal_order::list_order_models_v2(
                             api_handle,
                             api_pairing_handle,
                         )
@@ -10429,7 +10429,7 @@ fn wire__crate__api__host__prepare_retention_archive_impl(
         },
     )
 }
-fn wire__crate__api__personal_order__prepare_text_order_impl(
+fn wire__crate__api__personal_order__prepare_text_order_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -10437,7 +10437,7 @@ fn wire__crate__api__personal_order__prepare_text_order_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "prepare_text_order",
+            debug_name: "prepare_text_order_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -10458,7 +10458,7 @@ fn wire__crate__api__personal_order__prepare_text_order_impl(
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::personal_order::prepare_text_order(
+                        let output_ok = crate::api::personal_order::prepare_text_order_v2(
                             api_handle,
                             api_pairing_handle,
                             api_draft,
@@ -20049,6 +20049,7 @@ impl SseDecode for crate::api::personal_order::OrderContext {
 impl SseDecode for crate::api::personal_order::OrderDraft {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_networkScope = <Option<String>>::sse_decode(deserializer);
         let mut var_extensionTransfer = <Option<String>>::sse_decode(deserializer);
         let mut var_selectionId = <Option<String>>::sse_decode(deserializer);
         let mut var_userId = <String>::sse_decode(deserializer);
@@ -20062,6 +20063,7 @@ impl SseDecode for crate::api::personal_order::OrderDraft {
         let mut var_ceiling = <String>::sse_decode(deserializer);
         let mut var_consentToUpload = <bool>::sse_decode(deserializer);
         return crate::api::personal_order::OrderDraft {
+            network_scope: var_networkScope,
             extension_transfer: var_extensionTransfer,
             selection_id: var_selectionId,
             user_id: var_userId,
@@ -20094,11 +20096,13 @@ impl SseDecode for crate::api::personal_order::OrderHistoryPage {
 impl SseDecode for crate::api::personal_order::OrderModel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_networkEnabled = <Option<bool>>::sse_decode(deserializer);
         let mut var_modelVersion = <String>::sse_decode(deserializer);
         let mut var_modelSha256 = <String>::sse_decode(deserializer);
         let mut var_repository = <String>::sse_decode(deserializer);
         let mut var_contextTokens = <u32>::sse_decode(deserializer);
         return crate::api::personal_order::OrderModel {
+            network_enabled: var_networkEnabled,
             model_version: var_modelVersion,
             model_sha256: var_modelSha256,
             repository: var_repository,
@@ -20110,6 +20114,9 @@ impl SseDecode for crate::api::personal_order::OrderModel {
 impl SseDecode for crate::api::personal_order::OrderOffer {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_source = <Option<String>>::sse_decode(deserializer);
+        let mut var_providerAlias = <Option<String>>::sse_decode(deserializer);
+        let mut var_estimatedMs = <Option<u32>>::sse_decode(deserializer);
         let mut var_selectionId = <String>::sse_decode(deserializer);
         let mut var_nodeId = <String>::sse_decode(deserializer);
         let mut var_priceVersion = <String>::sse_decode(deserializer);
@@ -20121,6 +20128,9 @@ impl SseDecode for crate::api::personal_order::OrderOffer {
         let mut var_feeBps = <u16>::sse_decode(deserializer);
         let mut var_minimumHold = <String>::sse_decode(deserializer);
         return crate::api::personal_order::OrderOffer {
+            source: var_source,
+            provider_alias: var_providerAlias,
+            estimated_ms: var_estimatedMs,
             selection_id: var_selectionId,
             node_id: var_nodeId,
             price_version: var_priceVersion,
@@ -23289,7 +23299,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        136 => wire__crate__api__personal_order__discover_text_offers_impl(
+        136 => wire__crate__api__personal_order__discover_text_offers_v2_impl(
             port,
             ptr,
             rust_vec_len,
@@ -23523,7 +23533,7 @@ fn pde_ffi_dispatcher_primary_impl(
         205 => {
             wire__crate__api__collaboration__list_missions_impl(port, ptr, rust_vec_len, data_len)
         }
-        206 => wire__crate__api__personal_order__list_order_models_impl(
+        206 => wire__crate__api__personal_order__list_order_models_v2_impl(
             port,
             ptr,
             rust_vec_len,
@@ -23662,7 +23672,7 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        247 => wire__crate__api__personal_order__prepare_text_order_impl(
+        247 => wire__crate__api__personal_order__prepare_text_order_v2_impl(
             port,
             ptr,
             rust_vec_len,
@@ -26703,6 +26713,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_order::OrderContext>
 impl flutter_rust_bridge::IntoDart for crate::api::personal_order::OrderDraft {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.network_scope.into_into_dart().into_dart(),
             self.extension_transfer.into_into_dart().into_dart(),
             self.selection_id.into_into_dart().into_dart(),
             self.user_id.into_into_dart().into_dart(),
@@ -26755,6 +26766,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_order::OrderHistoryP
 impl flutter_rust_bridge::IntoDart for crate::api::personal_order::OrderModel {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.network_enabled.into_into_dart().into_dart(),
             self.model_version.into_into_dart().into_dart(),
             self.model_sha256.into_into_dart().into_dart(),
             self.repository.into_into_dart().into_dart(),
@@ -26778,6 +26790,9 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::personal_order::OrderModel>
 impl flutter_rust_bridge::IntoDart for crate::api::personal_order::OrderOffer {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
+            self.source.into_into_dart().into_dart(),
+            self.provider_alias.into_into_dart().into_dart(),
+            self.estimated_ms.into_into_dart().into_dart(),
             self.selection_id.into_into_dart().into_dart(),
             self.node_id.into_into_dart().into_dart(),
             self.price_version.into_into_dart().into_dart(),
@@ -32345,6 +32360,7 @@ impl SseEncode for crate::api::personal_order::OrderContext {
 impl SseEncode for crate::api::personal_order::OrderDraft {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.network_scope, serializer);
         <Option<String>>::sse_encode(self.extension_transfer, serializer);
         <Option<String>>::sse_encode(self.selection_id, serializer);
         <String>::sse_encode(self.user_id, serializer);
@@ -32371,6 +32387,7 @@ impl SseEncode for crate::api::personal_order::OrderHistoryPage {
 impl SseEncode for crate::api::personal_order::OrderModel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<bool>>::sse_encode(self.network_enabled, serializer);
         <String>::sse_encode(self.model_version, serializer);
         <String>::sse_encode(self.model_sha256, serializer);
         <String>::sse_encode(self.repository, serializer);
@@ -32381,6 +32398,9 @@ impl SseEncode for crate::api::personal_order::OrderModel {
 impl SseEncode for crate::api::personal_order::OrderOffer {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.source, serializer);
+        <Option<String>>::sse_encode(self.provider_alias, serializer);
+        <Option<u32>>::sse_encode(self.estimated_ms, serializer);
         <String>::sse_encode(self.selection_id, serializer);
         <String>::sse_encode(self.node_id, serializer);
         <String>::sse_encode(self.price_version, serializer);

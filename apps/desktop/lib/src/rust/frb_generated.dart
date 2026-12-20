@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1158110694;
+  int get rustContentHash => -1993370770;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -923,7 +923,7 @@ abstract class RustLibApi extends BaseApi {
     required String protocol,
   });
 
-  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffers({
+  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffersV2({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -1338,7 +1338,7 @@ abstract class RustLibApi extends BaseApi {
     required String handle,
   });
 
-  Future<List<OrderModel>> crateApiPersonalOrderListOrderModels({
+  Future<List<OrderModel>> crateApiPersonalOrderListOrderModelsV2({
     required String handle,
     required String pairingHandle,
   });
@@ -1583,7 +1583,7 @@ abstract class RustLibApi extends BaseApi {
     required String requestId,
   });
 
-  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrder({
+  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrderV2({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -7641,7 +7641,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffers({
+  Future<List<OrderOffer>> crateApiPersonalOrderDiscoverTextOffersV2({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -7664,16 +7664,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_order_offer,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiPersonalOrderDiscoverTextOffersConstMeta,
+        constMeta: kCrateApiPersonalOrderDiscoverTextOffersV2ConstMeta,
         argValues: [handle, pairingHandle, draft],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPersonalOrderDiscoverTextOffersConstMeta =>
+  TaskConstMeta get kCrateApiPersonalOrderDiscoverTextOffersV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "discover_text_offers",
+        debugName: "discover_text_offers_v2",
         argNames: ["handle", "pairingHandle", "draft"],
       );
 
@@ -10239,7 +10239,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "list_missions", argNames: ["handle"]);
 
   @override
-  Future<List<OrderModel>> crateApiPersonalOrderListOrderModels({
+  Future<List<OrderModel>> crateApiPersonalOrderListOrderModelsV2({
     required String handle,
     required String pairingHandle,
   }) {
@@ -10260,16 +10260,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_list_order_model,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiPersonalOrderListOrderModelsConstMeta,
+        constMeta: kCrateApiPersonalOrderListOrderModelsV2ConstMeta,
         argValues: [handle, pairingHandle],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPersonalOrderListOrderModelsConstMeta =>
+  TaskConstMeta get kCrateApiPersonalOrderListOrderModelsV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "list_order_models",
+        debugName: "list_order_models_v2",
         argNames: ["handle", "pairingHandle"],
       );
 
@@ -11765,7 +11765,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrder({
+  Future<OrderQuote> crateApiPersonalOrderPrepareTextOrderV2({
     required String handle,
     required String pairingHandle,
     required OrderDraft draft,
@@ -11788,16 +11788,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_order_quote,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiPersonalOrderPrepareTextOrderConstMeta,
+        constMeta: kCrateApiPersonalOrderPrepareTextOrderV2ConstMeta,
         argValues: [handle, pairingHandle, draft],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiPersonalOrderPrepareTextOrderConstMeta =>
+  TaskConstMeta get kCrateApiPersonalOrderPrepareTextOrderV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "prepare_text_order",
+        debugName: "prepare_text_order_v2",
         argNames: ["handle", "pairingHandle", "draft"],
       );
 
@@ -20101,21 +20101,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OrderDraft dco_decode_order_draft(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return OrderDraft(
-      extensionTransfer: dco_decode_opt_String(arr[0]),
-      selectionId: dco_decode_opt_String(arr[1]),
-      userId: dco_decode_String(arr[2]),
-      ownerId: dco_decode_String(arr[3]),
-      budgetId: dco_decode_String(arr[4]),
-      modelVersion: dco_decode_String(arr[5]),
-      modelSha256: dco_decode_String(arr[6]),
-      region: dco_decode_String(arr[7]),
-      prompt: dco_decode_String(arr[8]),
-      outputLimit: dco_decode_u_32(arr[9]),
-      ceiling: dco_decode_String(arr[10]),
-      consentToUpload: dco_decode_bool(arr[11]),
+      networkScope: dco_decode_opt_String(arr[0]),
+      extensionTransfer: dco_decode_opt_String(arr[1]),
+      selectionId: dco_decode_opt_String(arr[2]),
+      userId: dco_decode_String(arr[3]),
+      ownerId: dco_decode_String(arr[4]),
+      budgetId: dco_decode_String(arr[5]),
+      modelVersion: dco_decode_String(arr[6]),
+      modelSha256: dco_decode_String(arr[7]),
+      region: dco_decode_String(arr[8]),
+      prompt: dco_decode_String(arr[9]),
+      outputLimit: dco_decode_u_32(arr[10]),
+      ceiling: dco_decode_String(arr[11]),
+      consentToUpload: dco_decode_bool(arr[12]),
     );
   }
 
@@ -20135,13 +20136,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OrderModel dco_decode_order_model(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return OrderModel(
-      modelVersion: dco_decode_String(arr[0]),
-      modelSha256: dco_decode_String(arr[1]),
-      repository: dco_decode_String(arr[2]),
-      contextTokens: dco_decode_u_32(arr[3]),
+      networkEnabled: dco_decode_opt_box_autoadd_bool(arr[0]),
+      modelVersion: dco_decode_String(arr[1]),
+      modelSha256: dco_decode_String(arr[2]),
+      repository: dco_decode_String(arr[3]),
+      contextTokens: dco_decode_u_32(arr[4]),
     );
   }
 
@@ -20149,19 +20151,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   OrderOffer dco_decode_order_offer(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return OrderOffer(
-      selectionId: dco_decode_String(arr[0]),
-      nodeId: dco_decode_String(arr[1]),
-      priceVersion: dco_decode_String(arr[2]),
-      modelVersion: dco_decode_String(arr[3]),
-      region: dco_decode_String(arr[4]),
-      inputPrice: dco_decode_String(arr[5]),
-      outputPrice: dco_decode_String(arr[6]),
-      outputLimit: dco_decode_String(arr[7]),
-      feeBps: dco_decode_u_16(arr[8]),
-      minimumHold: dco_decode_String(arr[9]),
+      source: dco_decode_opt_String(arr[0]),
+      providerAlias: dco_decode_opt_String(arr[1]),
+      estimatedMs: dco_decode_opt_box_autoadd_u_32(arr[2]),
+      selectionId: dco_decode_String(arr[3]),
+      nodeId: dco_decode_String(arr[4]),
+      priceVersion: dco_decode_String(arr[5]),
+      modelVersion: dco_decode_String(arr[6]),
+      region: dco_decode_String(arr[7]),
+      inputPrice: dco_decode_String(arr[8]),
+      outputPrice: dco_decode_String(arr[9]),
+      outputLimit: dco_decode_String(arr[10]),
+      feeBps: dco_decode_u_16(arr[11]),
+      minimumHold: dco_decode_String(arr[12]),
     );
   }
 
@@ -26224,6 +26229,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   OrderDraft sse_decode_order_draft(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_networkScope = sse_decode_opt_String(deserializer);
     var var_extensionTransfer = sse_decode_opt_String(deserializer);
     var var_selectionId = sse_decode_opt_String(deserializer);
     var var_userId = sse_decode_String(deserializer);
@@ -26237,6 +26243,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_ceiling = sse_decode_String(deserializer);
     var var_consentToUpload = sse_decode_bool(deserializer);
     return OrderDraft(
+      networkScope: var_networkScope,
       extensionTransfer: var_extensionTransfer,
       selectionId: var_selectionId,
       userId: var_userId,
@@ -26263,11 +26270,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   OrderModel sse_decode_order_model(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_networkEnabled = sse_decode_opt_box_autoadd_bool(deserializer);
     var var_modelVersion = sse_decode_String(deserializer);
     var var_modelSha256 = sse_decode_String(deserializer);
     var var_repository = sse_decode_String(deserializer);
     var var_contextTokens = sse_decode_u_32(deserializer);
     return OrderModel(
+      networkEnabled: var_networkEnabled,
       modelVersion: var_modelVersion,
       modelSha256: var_modelSha256,
       repository: var_repository,
@@ -26278,6 +26287,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   OrderOffer sse_decode_order_offer(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_source = sse_decode_opt_String(deserializer);
+    var var_providerAlias = sse_decode_opt_String(deserializer);
+    var var_estimatedMs = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_selectionId = sse_decode_String(deserializer);
     var var_nodeId = sse_decode_String(deserializer);
     var var_priceVersion = sse_decode_String(deserializer);
@@ -26289,6 +26301,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_feeBps = sse_decode_u_16(deserializer);
     var var_minimumHold = sse_decode_String(deserializer);
     return OrderOffer(
+      source: var_source,
+      providerAlias: var_providerAlias,
+      estimatedMs: var_estimatedMs,
       selectionId: var_selectionId,
       nodeId: var_nodeId,
       priceVersion: var_priceVersion,
@@ -32149,6 +32164,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_order_draft(OrderDraft self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.networkScope, serializer);
     sse_encode_opt_String(self.extensionTransfer, serializer);
     sse_encode_opt_String(self.selectionId, serializer);
     sse_encode_String(self.userId, serializer);
@@ -32176,6 +32192,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_order_model(OrderModel self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_box_autoadd_bool(self.networkEnabled, serializer);
     sse_encode_String(self.modelVersion, serializer);
     sse_encode_String(self.modelSha256, serializer);
     sse_encode_String(self.repository, serializer);
@@ -32185,6 +32202,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_order_offer(OrderOffer self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.source, serializer);
+    sse_encode_opt_String(self.providerAlias, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.estimatedMs, serializer);
     sse_encode_String(self.selectionId, serializer);
     sse_encode_String(self.nodeId, serializer);
     sse_encode_String(self.priceVersion, serializer);

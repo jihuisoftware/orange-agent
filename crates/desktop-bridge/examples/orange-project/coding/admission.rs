@@ -55,7 +55,7 @@ fn classify(err: GenerationFailure, checks: u8) -> ModelFault {
         ModelError::Limit | ModelError::Protocol => Cause::Protocol,
         ModelError::RateLimited => Cause::Busy,
         ModelError::Invalid => Cause::Rejected,
-        ModelError::Incomplete => Cause::Incomplete,
+        ModelError::Incomplete | ModelError::OutputTruncated => Cause::Incomplete,
         ModelError::Cancelled => Cause::Cancelled,
         ModelError::Unavailable if err.status.is_some_and(|v| (400..500).contains(&v)) => {
             Cause::Rejected

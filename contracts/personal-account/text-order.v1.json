@@ -1066,7 +1066,8 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
-            "pattern": "^[A-Za-z0-9_.:-]+$"
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "description": "Opaque offer alias for selected supply. Legacy orders retain their original identifier."
           },
           "input_price": {
             "type": "string",
@@ -1082,6 +1083,10 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 10000
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Selection",
+            "description": "Required for a selected offer. Must be echoed verbatim at submit, including the original source. node_id is then offer.<offer_id>, never a routing address."
           }
         }
       },
@@ -1130,6 +1135,39 @@
           },
           "consent": {
             "const": "remote_text_and_personal_hold_v1"
+          }
+        }
+      },
+      "Selection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "offer_id",
+          "source",
+          "valid_until",
+          "provider_alias"
+        ],
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "friend_grant",
+              "public_listing"
+            ]
+          },
+          "valid_until": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "provider_alias": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Pseudonym scoped to one buyer and grant or listing."
           }
         }
       }

@@ -1,8 +1,11 @@
-//! Local-only selection over the existing GET catalog and capacity endpoints.
+//! Local-only draft binding over the catalog and authorized personal offers.
 //! The prompt is hashed here but never sent until separate upload approval.
 use super::*;
 use orange_domain::TextQuote;
-use orange_protocol::pricing::TextCapacityOffer;
+use orange_protocol::{
+    personal_sharing::{Directory, Preference, Scope, Search, Source},
+    pricing::{ReviewedTextModel, TextCapacityOffer},
+};
 use std::time::Duration;
 
 pub(super) const TTL: Duration = Duration::from_secs(60);
@@ -10,7 +13,7 @@ pub(super) const TTL: Duration = Duration::from_secs(60);
 pub(super) struct Batch {
     binding: String,
     issued: Instant,
-    rows: Vec<(String, TextPriceView)>,
+    rows: Vec<(String, TextPriceView, Option<Pin>)>,
 }
 fn stale() -> BridgeError {
     failure("ORDER_OFFER_CHANGED")
@@ -43,6 +46,7 @@ pub(super) fn placement(d: &OrderDraft) -> Result<TextPlacement> {
 fn binding(d: &OrderDraft) -> Result<String> {
     let data = serde_json::to_vec(&(
         "personal.market.selection.v1",
+        &d.network_scope,
         &d.extension_transfer,
         &d.user_id,
         &d.owner_id,
@@ -134,6 +138,127 @@ pub(super) async fn candidates(
     Ok((model.max_request_bytes, out))
 }
 
+pub(super) fn search(d: &OrderDraft, placement: &TextPlacement) -> Result<Search> {
+    let (friends, public) = match d.network_scope.as_deref() {
+        Some("friends") => (true, false),
+        Some("public") => (false, true),
+        Some("both") => (true, true),
+        _ => return Err(invalid()),
+    };
+    Ok(Search {
+        scope: Scope { friends, public },
+        preference: Preference::Balanced,
+        region: placement.region_id.clone(),
+        model_version: placement.model_version.clone(),
+        maximum: placement.max_amount,
+        input_units: 1,
+        output_limit: d.output_limit,
+    })
+}
+
+#[derive(Clone)]
+pub(super) struct Pin {
+    pub selection: Selection,
+    pub spec: Search,
+    pub limit: u32,
+    pub ttl: Duration,
+    pub estimated_ms: Option<u32>,
+}
+
+fn project(
+    directory: Directory,
+    spec: Search,
+    model: &ReviewedTextModel,
+    placement: &TextPlacement,
+) -> Result<Vec<(TextCapacityOffer, Option<Pin>)>> {
+    if directory.candidates.len() > 10 || directory.observed_unix < 0 {
+        return Err(invalid());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rows = Vec::new();
+    for candidate in directory.candidates {
+        let selection = candidate.selection();
+        let ttl = selection
+            .valid_until
+            .checked_sub(directory.observed_unix)
+            .ok_or_else(invalid)?;
+        if !selection.valid()
+            || !(1..=30).contains(&ttl)
+            || !spec.scope.allows(selection.source)
+            || !seen.insert(selection.offer_id.clone())
+            || candidate.model_sha256 != model.model_sha256
+            || candidate.model_version != model.model_version
+            || candidate.region != spec.region
+        {
+            return Err(invalid());
+        }
+        let mut prices = model.offers.iter().filter(|p| candidate.matches_rate(p));
+        let Some(price) = prices.next() else { continue };
+        if prices.next().is_some() {
+            return Err(invalid());
+        }
+        let mut price = price.clone();
+        price.node_id = selection.alias();
+        let offer = TextCapacityOffer {
+            price,
+            region_id: candidate.region,
+            estimated_max_amount: candidate.estimated_maximum,
+        };
+        valid_offer(&offer, placement, spec.output_limit)?;
+        if ttl < 2 {
+            continue;
+        }
+        rows.push((
+            offer,
+            Some(Pin {
+                selection,
+                spec: spec.clone(),
+                limit: model.max_request_bytes,
+                ttl: Duration::from_secs((ttl - 1) as u64),
+                estimated_ms: candidate.estimated_ms,
+            }),
+        ));
+    }
+    Ok(rows)
+}
+
+async fn directory(
+    access: &Access,
+    d: &OrderDraft,
+    p: &TextPlacement,
+) -> Result<Vec<(TextCapacityOffer, Option<Pin>)>> {
+    let spec = search(d, p)?;
+    let market = catalog(access).await?;
+    let mut models = market
+        .data
+        .iter()
+        .filter(|m| m.model_version == d.model_version && m.model_sha256 == d.model_sha256);
+    let model = models.next().ok_or_else(unavailable)?;
+    if models.next().is_some() || d.output_limit >= model.context_tokens {
+        return Err(invalid());
+    }
+    let page: Directory = access
+        .post("offers/search", &Uuid::new_v4().to_string(), &spec)
+        .await?;
+    project(page, spec, model, p)
+}
+
+pub(super) fn current(
+    pin: &Option<Pin>,
+    price: &TextPriceView,
+    rows: &[TextCapacityOffer],
+    issued: Instant,
+) -> Result<()> {
+    if let Some(pin) = pin {
+        if issued.elapsed() >= pin.ttl || pin.selection.alias() != price.node_id {
+            return Err(stale());
+        }
+        Ok(())
+    } else {
+        recheck(price, rows, issued)
+    }
+}
+
 pub(crate) async fn discover(
     handle: String,
     reference: String,
@@ -164,7 +289,16 @@ pub(crate) async fn discover(
         })
         .await?;
     let issued = Instant::now();
-    let (_, offers) = candidates(&access, &d, &p).await?;
+    let offers = if d.network_scope.is_some() {
+        directory(&access, &d, &p).await?
+    } else {
+        candidates(&access, &d, &p)
+            .await?
+            .1
+            .into_iter()
+            .map(|o| (o, None))
+            .collect()
+    };
     if offers.is_empty() {
         return Err(unavailable());
     }
@@ -174,11 +308,20 @@ pub(crate) async fn discover(
         rows: Vec::new(),
     };
     let mut views = Vec::new();
-    for offer in offers {
+    for (offer, pin) in offers {
         let token = Uuid::new_v4().to_string();
         let price = offer.price;
         views.push(OrderOffer {
             selection_id: token.clone(),
+            source: pin.as_ref().map(|p| {
+                match p.selection.source {
+                    Source::FriendGrant => "friend_grant",
+                    Source::PublicListing => "public_listing",
+                }
+                .to_owned()
+            }),
+            provider_alias: pin.as_ref().map(|p| p.selection.provider_alias.clone()),
+            estimated_ms: pin.as_ref().and_then(|p| p.estimated_ms),
             node_id: price.node_id.clone(),
             price_version: price.price_version.clone(),
             region: offer.region_id,
@@ -189,7 +332,7 @@ pub(crate) async fn discover(
             fee_bps: price.fee_bps,
             minimum_hold: offer.estimated_max_amount.0.to_string(),
         });
-        batch.rows.push((token, price));
+        batch.rows.push((token, price, pin));
     }
     access
         .local(move |h| {
@@ -209,7 +352,10 @@ pub(crate) async fn discover(
         .await
 }
 
-pub(super) fn consume(s: &mut State, d: &OrderDraft) -> Result<(Uuid, TextPriceView, Instant)> {
+pub(super) fn consume(
+    s: &mut State,
+    d: &OrderDraft,
+) -> Result<(Uuid, TextPriceView, Instant, Option<Pin>)> {
     let selection = d.selection_id.as_deref().ok_or_else(stale)?;
     let batch = s.offers.take().ok_or_else(stale)?;
     let generation = s.generation.ok_or_else(stale)?;
@@ -219,12 +365,19 @@ pub(super) fn consume(s: &mut State, d: &OrderDraft) -> Result<(Uuid, TextPriceV
     {
         return Err(stale());
     }
-    let (_, chosen) = batch
+    let (_, chosen, pin) = batch
         .rows
         .into_iter()
-        .find(|(key, _)| key == selection)
+        .find(|(key, _, _)| key == selection)
         .ok_or_else(stale)?;
-    Ok((generation, chosen, batch.issued))
+    if pin
+        .as_ref()
+        .is_some_and(|p| batch.issued.elapsed() >= p.ttl)
+        || pin.is_some() != d.network_scope.is_some()
+    {
+        return Err(stale());
+    }
+    Ok((generation, chosen, batch.issued, pin))
 }
 
 pub(super) fn recheck(
@@ -262,6 +415,7 @@ mod tests {
     }
     fn draft() -> OrderDraft {
         OrderDraft {
+            network_scope: None,
             extension_transfer: None,
             user_id: "alice".into(),
             owner_id: "personal".into(),
@@ -276,6 +430,80 @@ mod tests {
             selection_id: Some("chosen".into()),
         }
     }
+    #[test]
+    fn explicit_origin_is_scoped_and_bound_to_actual_rate() {
+        use orange_protocol::{personal_sharing::Placement, pricing::CatalogueModality};
+        let mut d = draft();
+        d.network_scope = Some("friends".to_owned());
+        let p = placement(&d).unwrap();
+        let mut spec = search(&d, &p).unwrap();
+        let rate = entry("device").price;
+        let mut model = ReviewedTextModel {
+            modality: CatalogueModality::Text,
+            model_version: d.model_version.clone(),
+            model_sha256: d.model_sha256.clone(),
+            repository: "local".into(),
+            revision: "v1".into(),
+            license: "test".into(),
+            context_tokens: 2048,
+            max_request_bytes: 10000,
+            offers: vec![rate.clone()],
+        };
+        let page = |source| {
+            let route = Placement {
+                buyer: d.owner_id.clone(),
+                provider: "provider".into(),
+                node: rate.node_id.clone(),
+                region: p.region_id.clone(),
+                model_version: p.model_version.clone(),
+                model_sha256: d.model_sha256.clone(),
+                policy_epoch: 1,
+                source,
+                source_id: "term".into(),
+                source_revision: 1,
+                price_version: rate.price_version.clone(),
+                meter_digest: rate.meter_profile_digest.clone(),
+                input_price: rate.input_price,
+                output_price: rate.output_price,
+                output_limit: 32,
+                fee_bps: rate.fee_bps,
+                context_tokens: 2048,
+                end: 400,
+            };
+            let row = route
+                .project("a".repeat(64), money("194"), None, 130)
+                .unwrap();
+            Directory {
+                candidates: vec![row],
+                observed_unix: 100,
+                more: false,
+            }
+        };
+        assert!(project(page(Source::PublicListing), spec.clone(), &model, &p).is_err());
+        let (quote, pin) = project(page(Source::FriendGrant), spec.clone(), &model, &p)
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_ne!(quote.price.node_id, rate.node_id);
+        assert!(current(&pin, &quote.price, &[], Instant::now()).is_ok());
+        assert!(
+            current(
+                &pin,
+                &quote.price,
+                &[],
+                Instant::now() - Duration::from_secs(30)
+            )
+            .is_err()
+        );
+        spec.scope.public = true;
+        model.offers[0].fee_bps += 1;
+        assert!(
+            project(page(Source::PublicListing), spec, &model, &p)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     fn state() -> State {
         State {
             identity: Some(("alice".into(), "personal".into())),
@@ -284,8 +512,8 @@ mod tests {
                 binding: binding(&draft()).expect("hash"),
                 issued: Instant::now(),
                 rows: vec![
-                    ("other".into(), entry("A").price),
-                    ("chosen".into(), entry("B").price),
+                    ("other".into(), entry("A").price, None),
+                    ("chosen".into(), entry("B").price, None),
                 ],
             }),
             quote: None,
@@ -294,7 +522,7 @@ mod tests {
     #[test]
     fn selection_is_single_use_and_can_never_fall_back_to_another_node() {
         let mut s = state();
-        let (_, selected, issued) = consume(&mut s, &draft()).expect("choose B");
+        let (_, selected, issued, _) = consume(&mut s, &draft()).expect("choose B");
         assert_eq!(selected.node_id, "B");
         assert!(consume(&mut s, &draft()).is_err());
         assert!(recheck(&selected, &[entry("A")], issued).is_err());
@@ -318,7 +546,7 @@ mod tests {
     }
     #[test]
     fn stale_list_changed_prompt_owner_model_and_budgets_are_fenced() {
-        for n in 0..11 {
+        for n in 0..12 {
             let mut s = state();
             let mut d = draft();
             match n {
@@ -332,6 +560,7 @@ mod tests {
                 7 => d.ceiling = "401".into(),
                 8 => d.output_limit = 16,
                 9 => d.extension_transfer = Some("another-source".into()),
+                10 => d.network_scope = Some("public".into()),
                 _ => d.selection_id = Some("unknown".into()),
             }
             assert!(consume(&mut s, &d).is_err());

@@ -36,14 +36,19 @@ def check(api):
     for name, required in {
         "Prepare": "user_id owner_id invocation_id root_budget_id price_version placement output_limit prompt consent",
         "Review": "terms observed_unix budget_remaining available",
+        "Selection": "offer_id provider_alias source valid_until",
         "Terms": "user_id owner_id input_version_id input_sha256 quote placement node_id input_price output_price fee_bps",
         "Sources": "gift earned purchased", "Approval": "terms hold consent",
         "JobView": "job_id root_budget_id invocation_id execution_state settlement_state reserved charge",
     }.items():
         record = schemas[name]
-        if (set(record["properties"]) != set(required.split()) or
-                set(record["required"]) != set(record["properties"]) or record["additionalProperties"] is not False):
+        optional={"selection"} if name=="Terms" else set()
+        if (set(record["properties"]) != set(required.split()) | optional or
+                set(record["required"]) != set(required.split()) or record["additionalProperties"] is not False):
             raise ValueError("Unexpected fields in " + name)
+    if (schemas["Terms"]["properties"]["selection"]["$ref"]!="#/components/schemas/Selection"
+            or schemas["Selection"]["properties"]["source"]["enum"]!=["friend_grant","public_listing"]):
+        raise ValueError("Unknown personal order authority")
     for name in ("TextOrderConfirmation", "TextOrderApproval"):
         if schemas[name]["properties"]["scope"] != {"const": "text:order"}:
             raise ValueError("Unexpected pairing scope")
@@ -99,6 +104,46 @@ def check_dialogue(server):
     print('PASS pinned non-monetary delivery review contract',pin['producer_commit'])
 
 
+def check_directory(server, runtime):
+    pin=json.loads((ROOT/"config/personal-directory-api.lock.json").read_bytes(),object_pairs_hook=unique)
+    commit=runtime["origin_commit"]
+    if (pin["producer_repository"]!="orange-agent-server" or pin["producer_commit"]!=commit
+            or pin["runtime_commit"]!=commit or pin["source"]!="contracts/openapi/personal-directory.v1.json"
+            or pin["snapshot"]!="contracts/personal-account/directory.v1.json"):
+        raise ValueError("Invalid directory contract provenance")
+    raw=(ROOT/pin["snapshot"]).read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=pin["sha256"]:
+        raise ValueError("Personal directory digest mismatch")
+    if server:
+        src="crates/protocol/src/personal_sharing.rs"
+        for path,body in [(pin["source"],raw),(src,(ROOT/runtime["vendor_directory"]/src).read_bytes())]:
+            if subprocess.check_output(["git","show",commit+":"+path],cwd=server)!=body:
+                raise ValueError("Personal directory differs from producer")
+    api=json.loads(raw,object_pairs_hook=unique)
+    if set(api["paths"])!={"/network/v1/offers/search","/network/v1/offers/review"}:
+        raise ValueError("Unexpected directory operations")
+    for suffix,kind in [("search","Search"),("review","SelectedReview")]:
+        path=api["paths"]["/network/v1/offers/"+suffix]
+        if (set(path)!={"post"} or path["post"]["security"]!=[{"personalOrder":[]}]
+                or path["post"]["requestBody"]["content"]["application/json"]["schema"]!={"$ref":"#/components/schemas/"+kind}):
+            raise ValueError("Incorrect order scope or payload")
+    schemas=api["components"]["schemas"]
+    for key,names in {
+            "Scope":"friends public",
+            "Search":"scope region model_version input_units output_limit maximum preference",
+            "SelectedReview":"user_id owner_id invocation_id root_budget_id search selection prompt consent",
+            "Candidate":"offer_id provider_alias source model_version model_sha256 price_key region estimated_maximum estimated_ms valid_until",
+    }.items():
+        schema=schemas[key]
+        if (schema["additionalProperties"] is not False or set(schema["properties"])!=set(names.split())
+                or set(schema["required"])!=set(names.split())):
+            raise ValueError("Unexpected directory fields: "+key)
+    fields=schemas["SelectedReview"]["properties"]
+    if (fields["consent"]!={"const":"upload_single_message_for_quote_v1"}
+            or fields["selection"]!={"$ref":"./personal-text-order.v1.json#/components/schemas/Selection"}):
+        raise ValueError("Missing upload or source binding")
+
+
 def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--server-repo", type=Path)
@@ -120,6 +165,7 @@ def main():
             if subprocess.check_output(["git","show",pin["producer_commit"] + ":" + path],cwd=repo) != expected:
                 raise ValueError("Order contract diverged from pinned producer")
     check(json.loads(raw, object_pairs_hook=unique))
+    check_directory(repo,runtime)
     print("PASS personal text order contract, independent upload and spending consents",pin["producer_commit"])
 
 

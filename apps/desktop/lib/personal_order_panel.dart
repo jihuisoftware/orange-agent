@@ -57,6 +57,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   final _pages = <String?>[];
   String? _after;
   String? _region;
+  String _scope = 'friends';
+  bool _recommend = false;
   String? _notice;
   bool _expanded = false,
       _busy = false,
@@ -277,6 +279,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _models = [];
     _model = null;
     _region = null;
+    _scope = 'friends';
+    _recommend = false;
     _offers = const [];
     _choice = null;
     _draft = null;
@@ -987,7 +991,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         _model = null;
       });
       loaded = true;
-      final models = await listOrderModels(
+      final models = await listOrderModelsV2(
         handle: widget.handle,
         pairingHandle: _ref,
       );
@@ -1106,6 +1110,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _receipt = null;
       _notice = null;
       _draft = OrderDraft(
+        networkScope: _model!.networkEnabled == true ? _scope : null,
         extensionTransfer: widget.extensionInput?.transferId,
         userId: _page!.userId,
         ownerId: _page!.ownerId,
@@ -1121,7 +1126,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     });
     final draft = _draft!;
     try {
-      final offers = await discoverTextOffers(
+      final offers = await discoverTextOffersV2(
         handle: widget.handle,
         pairingHandle: _ref,
         draft: draft,
@@ -1131,23 +1136,38 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
           offers.isEmpty ||
           offers.any(
             (o) =>
+                !withinScope(o, draft.networkScope) ||
                 o.modelVersion != draft.modelVersion ||
                 o.region != draft.region,
           ) ||
-          offers.map((o) => o.priceVersion).toSet().length != offers.length) {
+          offers.map((o) => o.selectionId).toSet().length != offers.length ||
+          offers
+                  .map(
+                    (o) =>
+                        draft.networkScope == null ? o.priceVersion : o.nodeId,
+                  )
+                  .toSet()
+                  .length !=
+              offers.length) {
         setState(() => _reset(message: '无法核实设备与报价，请重新登录。'));
         return;
       }
       setState(() {
         _busy = false;
         _offers = offers;
-        _choice = offers.length == 1 ? offers.single : null;
+        _choice =
+            offers.length == 1 || (draft.networkScope != null && _recommend)
+            ? offers.first
+            : null;
       });
-      _countdown = Timer(const Duration(seconds: 60), () {
-        if (_current(epoch) && _quote == null && !_busy) {
-          unawaited(_edit('设备列表已过期，请重新查询。'));
-        }
-      });
+      _countdown = Timer(
+        Duration(seconds: draft.networkScope == null ? 60 : 29),
+        () {
+          if (_current(epoch) && _quote == null && !_busy) {
+            unawaited(_edit('设备列表已过期，请重新查询。'));
+          }
+        },
+      );
       _poll();
     } catch (e) {
       if (!_current(epoch)) return;
@@ -1180,10 +1200,11 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _notice = null;
     });
     try {
-      final quote = await prepareTextOrder(
+      final quote = await prepareTextOrderV2(
         handle: widget.handle,
         pairingHandle: _ref,
         draft: OrderDraft(
+          networkScope: draft.networkScope,
           extensionTransfer: draft.extensionTransfer,
           selectionId: chosen.selectionId,
           userId: draft.userId,
@@ -1535,7 +1556,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     Text(switch (info.mode) {
       'paused' => '试点已暂停，无法发起新任务。',
       'expired' => '本期试点已结束。',
-      'market' => '本机开发市场 · 可见受邀和已挂牌设备。挂牌额度由买方共享，提交前会重新核对，只使用赠送测试积分。',
+      'market' => '开发市场 · 好友授权和公开挂牌分别计额。可用测试积分以本次报价为准。',
       'invited' => '仅限受邀设备和测试赠送积分。额度快照不代表设备在线，提交前会再次核对。',
       _ => '当前服务未启用受邀试点。',
     }),
@@ -1584,6 +1605,27 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       _pick<OrderModel>('model', '模型版本', _model, {
         for (final m in _models) m: '${m.modelVersion} · ${m.repository}',
       }, (m) => _model = m),
+    if (_model?.networkEnabled == true) ...[
+      _pick<String>(
+        'network-scope',
+        '允许的算力来源',
+        _scope,
+        const {'friends': '仅好友授权', 'public': '仅公共算力', 'both': '好友授权与公共算力'},
+        (v) {
+          if (v != null) _scope = v;
+        },
+      ),
+      Material(
+        type: MaterialType.transparency,
+        child: SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('自动选中推荐报价'),
+          subtitle: const Text('优先好友，再按预估费用和耗时选择。上传和消费仍需分别确认。'),
+          value: _recommend,
+          onChanged: _busy ? null : (v) => setState(() => _recommend = v),
+        ),
+      ),
+    ],
     _pick<String>('region', '推理设备地区', _region, _regions, (v) => _region = v),
     Wrap(
       spacing: 16,
@@ -1674,7 +1716,12 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
         '当前预算可用 ${q.remaining} 微积分。输入 ${q.inputUnits} 个 token，每千个 ${q.inputPrice} 微积分。输出每千个 ${q.outputPrice} 微积分。',
       ),
       Text('价格版本 ${q.priceVersion}'),
-      SelectableText('设备 ${q.nodeId}\n调用编号 ${q.invocationId}'),
+      if (_choice case final chosen? when chosen.source != null)
+        SelectableText(
+          '${providerLabel(chosen)} · ${_regions[q.region]}\n调用编号 ${q.invocationId}',
+        )
+      else
+        SelectableText('设备 ${q.nodeId}\n调用编号 ${q.invocationId}'),
       const Text('提交后第三方推理设备将收到上方文本。冻结额是费用上限，最终费用以服务端结算为准。'),
       Text('报价剩余 $_seconds 秒', style: Theme.of(context).textTheme.labelLarge),
     ],

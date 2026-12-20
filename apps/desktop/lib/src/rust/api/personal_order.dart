@@ -64,29 +64,29 @@ Future<OrderContext> readOrderContext({
   after: after,
 );
 
-Future<List<OrderModel>> listOrderModels({
+Future<List<OrderModel>> listOrderModelsV2({
   required String handle,
   required String pairingHandle,
-}) => RustLib.instance.api.crateApiPersonalOrderListOrderModels(
+}) => RustLib.instance.api.crateApiPersonalOrderListOrderModelsV2(
   handle: handle,
   pairingHandle: pairingHandle,
 );
 
-Future<List<OrderOffer>> discoverTextOffers({
+Future<List<OrderOffer>> discoverTextOffersV2({
   required String handle,
   required String pairingHandle,
   required OrderDraft draft,
-}) => RustLib.instance.api.crateApiPersonalOrderDiscoverTextOffers(
+}) => RustLib.instance.api.crateApiPersonalOrderDiscoverTextOffersV2(
   handle: handle,
   pairingHandle: pairingHandle,
   draft: draft,
 );
 
-Future<OrderQuote> prepareTextOrder({
+Future<OrderQuote> prepareTextOrderV2({
   required String handle,
   required String pairingHandle,
   required OrderDraft draft,
-}) => RustLib.instance.api.crateApiPersonalOrderPrepareTextOrder(
+}) => RustLib.instance.api.crateApiPersonalOrderPrepareTextOrderV2(
   handle: handle,
   pairingHandle: pairingHandle,
   draft: draft,
@@ -342,6 +342,7 @@ class OrderContext {
 }
 
 class OrderDraft {
+  final String? networkScope;
   final String? extensionTransfer;
   final String? selectionId;
   final String userId;
@@ -356,6 +357,7 @@ class OrderDraft {
   final bool consentToUpload;
 
   const OrderDraft({
+    this.networkScope,
     this.extensionTransfer,
     this.selectionId,
     required this.userId,
@@ -372,6 +374,7 @@ class OrderDraft {
 
   @override
   int get hashCode =>
+      networkScope.hashCode ^
       extensionTransfer.hashCode ^
       selectionId.hashCode ^
       userId.hashCode ^
@@ -390,6 +393,7 @@ class OrderDraft {
       identical(this, other) ||
       other is OrderDraft &&
           runtimeType == other.runtimeType &&
+          networkScope == other.networkScope &&
           extensionTransfer == other.extensionTransfer &&
           selectionId == other.selectionId &&
           userId == other.userId &&
@@ -423,12 +427,14 @@ class OrderHistoryPage {
 }
 
 class OrderModel {
+  final bool? networkEnabled;
   final String modelVersion;
   final String modelSha256;
   final String repository;
   final int contextTokens;
 
   const OrderModel({
+    this.networkEnabled,
     required this.modelVersion,
     required this.modelSha256,
     required this.repository,
@@ -437,6 +443,7 @@ class OrderModel {
 
   @override
   int get hashCode =>
+      networkEnabled.hashCode ^
       modelVersion.hashCode ^
       modelSha256.hashCode ^
       repository.hashCode ^
@@ -447,6 +454,7 @@ class OrderModel {
       identical(this, other) ||
       other is OrderModel &&
           runtimeType == other.runtimeType &&
+          networkEnabled == other.networkEnabled &&
           modelVersion == other.modelVersion &&
           modelSha256 == other.modelSha256 &&
           repository == other.repository &&
@@ -454,6 +462,9 @@ class OrderModel {
 }
 
 class OrderOffer {
+  final String? source;
+  final String? providerAlias;
+  final int? estimatedMs;
   final String selectionId;
   final String nodeId;
   final String priceVersion;
@@ -466,6 +477,9 @@ class OrderOffer {
   final String minimumHold;
 
   const OrderOffer({
+    this.source,
+    this.providerAlias,
+    this.estimatedMs,
     required this.selectionId,
     required this.nodeId,
     required this.priceVersion,
@@ -480,6 +494,9 @@ class OrderOffer {
 
   @override
   int get hashCode =>
+      source.hashCode ^
+      providerAlias.hashCode ^
+      estimatedMs.hashCode ^
       selectionId.hashCode ^
       nodeId.hashCode ^
       priceVersion.hashCode ^
@@ -496,6 +513,9 @@ class OrderOffer {
       identical(this, other) ||
       other is OrderOffer &&
           runtimeType == other.runtimeType &&
+          source == other.source &&
+          providerAlias == other.providerAlias &&
+          estimatedMs == other.estimatedMs &&
           selectionId == other.selectionId &&
           nodeId == other.nodeId &&
           priceVersion == other.priceVersion &&

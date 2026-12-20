@@ -1,0 +1,353 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Orange Personal Compute Directory",
+    "version": "0.2.0",
+    "description": "Personal sandbox. Search is read-only and takes no input text. Review uploads a single consented message and binds exactly one current source. Only separate text-order approval may reserve funds."
+  },
+  "paths": {
+    "/network/v1/offers/search": {
+      "post": {
+        "operationId": "searchPersonalOffers",
+        "security": [
+          {
+            "personalOrder": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Search"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Short-lived, advisory offers for this principal only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Directory"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Access denied"
+          },
+          "default": {
+            "description": "Unavailable or rejected"
+          }
+        },
+        "description": "One region per query. Empty scope never expands. Validity is limited to 30 seconds. A candidate holds neither capacity nor funds."
+      }
+    },
+    "/network/v1/offers/review": {
+      "post": {
+        "operationId": "reviewSelectedPersonalOffer",
+        "security": [
+          {
+            "personalOrder": []
+          }
+        ],
+        "description": "Resubmit the exact search and selected reference with single-message upload consent. Rechecks eligibility before storing input and again at review. A stale candidate requires explicit reselection. On success submit the separate approval via /api/v1/automation/text-order/submit. A lost submission is recovered by invocation_id.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "description": "Must equal the original invocation_id."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectedReview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Measured review with immutable selection, no funds reserved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./personal-text-order.v1.json#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "No dispatch. Authorization, source or quote not usable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./personal-text-order.v1.json#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "personalOrder": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "ot1"
+      }
+    },
+    "schemas": {
+      "Scope": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "friends": {
+            "type": "boolean"
+          },
+          "public": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "friends",
+          "public"
+        ]
+      },
+      "Search": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/Scope"
+          },
+          "region": {
+            "type": "string",
+            "enum": [
+              "cn",
+              "hk",
+              "jp",
+              "us"
+            ]
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]+$"
+          },
+          "input_units": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "output_limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096
+          },
+          "maximum": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Integer microcredits in signed 64-bit range"
+          },
+          "preference": {
+            "type": "string",
+            "enum": [
+              "balanced",
+              "speed",
+              "cost"
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "region",
+          "model_version",
+          "input_units",
+          "output_limit",
+          "maximum",
+          "preference"
+        ]
+      },
+      "Candidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "friend_grant",
+              "public_listing"
+            ]
+          },
+          "model_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.:-]+$"
+          },
+          "model_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "region": {
+            "type": "string",
+            "enum": [
+              "cn",
+              "hk",
+              "jp",
+              "us"
+            ]
+          },
+          "estimated_maximum": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,18})$",
+            "description": "Integer microcredits in signed 64-bit range"
+          },
+          "estimated_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 4294967295,
+            "description": "Median time from offer to output upload, null with fewer than three successful samples."
+          },
+          "valid_until": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "provider_alias": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Pseudonym scoped to one buyer and grant or listing."
+          },
+          "price_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "One-off digest binding an authorized catalog price version and meter to this offer."
+          }
+        },
+        "required": [
+          "offer_id",
+          "source",
+          "model_version",
+          "model_sha256",
+          "region",
+          "estimated_maximum",
+          "estimated_ms",
+          "valid_until",
+          "provider_alias",
+          "price_key"
+        ]
+      },
+      "Directory": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/Candidate"
+            }
+          },
+          "observed_unix": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "candidates",
+          "observed_unix",
+          "more"
+        ]
+      },
+      "SelectedReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "owner_id",
+          "invocation_id",
+          "root_budget_id",
+          "prompt",
+          "consent",
+          "search",
+          "selection"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "owner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "invocation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "root_budget_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "Nonblank. Maximum 65536 UTF-8 bytes."
+          },
+          "consent": {
+            "const": "upload_single_message_for_quote_v1"
+          },
+          "search": {
+            "$ref": "#/components/schemas/Search"
+          },
+          "selection": {
+            "$ref": "./personal-text-order.v1.json#/components/schemas/Selection"
+          }
+        }
+      }
+    }
+  }
+}

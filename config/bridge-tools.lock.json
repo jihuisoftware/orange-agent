@@ -332,14 +332,14 @@
         "disconnectOrderLogin",
         "browseOrderHistory",
         "readOrderContext",
-        "listOrderModels",
-        "prepareTextOrder",
+        "listOrderModelsV2",
+        "prepareTextOrderV2",
         "submitTextOrder",
         "recoverTextOrder",
         "discardTextQuote",
         "readSharingStatus",
         "deliveryAssessment",
-        "discoverTextOffers"
+        "discoverTextOffersV2"
       ]
     },
     "personal_checkout": {
