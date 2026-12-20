@@ -228,6 +228,16 @@ def answer(name, question):
         or runtime.stat().st_mode & 0o077
     ):
         raise RuntimeError("缺少私有用户运行目录。")
+    intent = os.open(runtime / "orange-owner-intent",
+                     os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(intent)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or info.st_mode & 0o077):
+            raise RuntimeError("机主优先标记不可核验。")
+        os.utime(intent)
+    finally:
+        os.close(intent)
     fd = os.open(
         runtime / "orange-question.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600
     )
