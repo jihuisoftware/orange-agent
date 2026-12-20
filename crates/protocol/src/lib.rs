@@ -23,6 +23,7 @@ pub mod personal_keys;
 pub mod personal_media;
 pub mod personal_order;
 pub mod personal_result;
+pub mod personal_sharing;
 pub mod personal_stream;
 pub mod pricing;
 pub mod provider_rates;
