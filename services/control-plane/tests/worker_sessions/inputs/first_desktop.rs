@@ -9,7 +9,7 @@ pub(super) struct Desktop {
     service: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 impl Desktop {
-    pub(super) async fn start(c: &Case, desktop: std::ffi::OsString) -> Self {
+    pub(super) async fn start(c: &Case, desktop: std::ffi::OsString, payments: Router) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let pool = c.f.d.store.pool();
         let database: String = sqlx::query_scalar("SELECT current_database()")
@@ -33,6 +33,7 @@ impl Desktop {
                 c.f.objects.clone(),
             ),
         );
+        let api = api.merge(payments);
         let service = tokio::spawn(async move { axum::serve(listener, api).await });
         let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../scripts/review_desktop.py");
@@ -99,7 +100,38 @@ impl Desktop {
         std::fs::rename(temp, dir.path().join(format!("{role}.proof")))
             .expect("publish test proof");
     }
-    pub(super) async fn submit(&mut self, c: &Case) -> (String, Value) {
+    pub(super) async fn submit(
+        &mut self,
+        c: &Case,
+        remote: &merchant::Provider,
+    ) -> (String, String, Value) {
+        self.pair(c, "checkout", "checkout:test").await;
+        let opened = self.wait_for("opened.json").await;
+        let order: String = serde_json::from_slice(&std::fs::read(opened).expect("open order"))
+            .expect("test purchase id");
+        let facts = || async {
+            sqlx::query_as::<_, (String, i64, i64)>(
+                "SELECT o.state,w.purchased,
+                (SELECT count(*) FROM test_purchase_lots WHERE order_id=o.order_id)
+                FROM test_checkout_orders o JOIN wallets w USING(owner_id)
+                WHERE o.owner_id=$1 AND o.order_id=$2",
+            )
+            .bind(&c.f.owner)
+            .bind(&order)
+            .fetch_one(c.f.d.store.pool())
+            .await
+            .expect("purchase lot")
+        };
+        assert_eq!(facts().await, ("open".into(), 0, 0));
+        // Test the fail-closed response to a merchant claiming live mode.
+        remote.mode.store(5, Ordering::SeqCst);
+        std::fs::File::create_new(self.dir.path().join("wrong-mode")).expect("wrong mode");
+        self.wait_for("rejected.json").await;
+        assert_eq!(facts().await, ("open".into(), 0, 0));
+        remote.mode.store(0, Ordering::SeqCst);
+        std::fs::File::create_new(self.dir.path().join("sandbox")).expect("sandbox");
+        self.wait_for("order.json").await;
+        assert_eq!(facts().await, ("credited".into(), 9000, 1));
         self.pair(c, "order", "text:order").await;
         let path = self.wait_for("submitted.json").await;
         let data: Value = serde_json::from_slice(&std::fs::read(path).expect("job reference"))
@@ -118,7 +150,7 @@ impl Desktop {
         .await
         .expect("approved purchase hold");
         assert!(correct);
-        (key.to_owned(), json!({"job_id":id}))
+        (order, key.to_owned(), json!({"job_id":id}))
     }
     pub(super) async fn read_back(mut self, c: &Case) {
         std::fs::File::create_new(self.dir.path().join("settled")).expect("committed signal");
@@ -137,15 +169,15 @@ impl Desktop {
         }
         let revoked: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM personal_job_grants WHERE owner_id=$1 AND revoked
-            AND desktop_scope IN('text:order','text:result')",
+            AND desktop_scope IN('text:order','text:result','checkout:test')",
         )
         .bind(&c.f.owner)
         .fetch_one(c.f.d.store.pool())
         .await
         .expect("closed test grants");
-        assert_eq!(revoked, 2);
+        assert_eq!(revoked, 3);
         println!(
-            "PERSONAL_DESKTOP tls=true bindings=real oidc=fixture purchase_only=true original_read=true grants_closed=2"
+            "PERSONAL_DESKTOP tls=true bindings=real oidc=fixture purchase_only=true original_read=true checkout=desktop grants_closed=3"
         );
     }
 }

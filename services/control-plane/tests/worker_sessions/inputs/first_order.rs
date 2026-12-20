@@ -49,23 +49,10 @@ async fn checkout(app: &Router, token: &str, path: &str, body: Value, status: u1
     value
 }
 
-async fn buy(c: &Case) -> String {
+async fn buy(c: &Case, app: &Router, remote: &merchant::Provider) -> String {
     let pool = c.f.d.store.pool();
-    let (remote, addr, stop, server) = merchant::start().await;
-    let app = Payments::new(
-        c.f.identity.clone(),
-        Sandbox::loopback_fixture(merchant::config(), addr).expect("sandbox provider"),
-    )
-    .router();
-    sqlx::query(
-        "INSERT INTO test_credit_offers VALUES($1,'dev-pack','price_devUnits','usd',500,9000,true)",
-    )
-    .bind(merchant::MERCHANT)
-    .execute(pool)
-    .await
-    .expect("test offer");
     let (_, token) = grant(c, "checkout:test", "op1", &c.f.user, false).await;
-    let catalog = checkout(&app, &token, "catalog", Value::Null, 200).await;
+    let catalog = checkout(app, &token, "catalog", Value::Null, 200).await;
     assert_eq!(catalog["test_mode"], true);
     assert_eq!(catalog["orders"], json!([]));
     let order = Uuid::new_v4().to_string();
@@ -73,9 +60,9 @@ async fn buy(c: &Case) -> String {
         json!({"user_id":c.f.user,"owner_id":c.f.owner,"merchant_id":catalog["merchant_id"],
         "order_id":order,"offer":catalog["offers"][0],"action":action})
     };
-    checkout(&app, &token, "orders", intent("create"), 201).await;
+    checkout(app, &token, "orders", intent("create"), 201).await;
     let session = format!("orders/{order}/session");
-    let opened = checkout(&app, &token, &session, intent("open"), 200).await;
+    let opened = checkout(app, &token, &session, intent("open"), 200).await;
     assert_eq!(opened["state"], "open");
     let balance = || async {
         sqlx::query_scalar::<_, i64>("SELECT purchased FROM wallets WHERE owner_id=$1")
@@ -87,17 +74,14 @@ async fn buy(c: &Case) -> String {
     assert_eq!(balance().await, 0);
     let reconcile = format!("orders/{order}/reconcile");
     remote.mode.store(5, Ordering::SeqCst);
-    checkout(&app, &token, &reconcile, intent("reconcile"), 409).await;
+    checkout(app, &token, &reconcile, intent("reconcile"), 409).await;
     assert_eq!(balance().await, 0);
     remote.mode.store(0, Ordering::SeqCst);
     for _ in 0..2 {
-        let paid = checkout(&app, &token, &reconcile, intent("reconcile"), 200).await;
+        let paid = checkout(app, &token, &reconcile, intent("reconcile"), 200).await;
         assert_eq!(paid["state"], "credited");
         assert_eq!(balance().await, 9000);
     }
-    assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
-    stop.send(()).expect("stop merchant");
-    server.await.expect("merchant exit");
     order
 }
 
@@ -134,7 +118,20 @@ async fn zero_balance_purchase() {
     .expect("empty account");
     assert!(empty);
     operator(&["start", "--sandbox-funds"]);
-    let order = buy(&c).await;
+    let (remote, addr, stop, server) = merchant::start().await;
+    let app = Payments::new(
+        c.f.identity.clone(),
+        Sandbox::loopback_fixture(merchant::config(), addr).expect("sandbox provider"),
+    )
+    .router();
+    sqlx::query(
+        "INSERT INTO test_credit_offers VALUES($1,'dev-pack','price_devUnits','usd',500,9000,true)",
+    )
+    .bind(merchant::MERCHANT)
+    .execute(pool)
+    .await
+    .expect("test offer");
+
     let (_, token) = grant(&c, "text:order", "ot1", &c.f.user, false).await;
     let source = invite(&c, 1000);
     let (key, request) = selected(&c, &token, false).await;
@@ -145,14 +142,14 @@ async fn zero_balance_purchase() {
         403
     );
     let mut desktop = if let Some(path) = std::env::var_os("ORANGE_FIRST_DESKTOP") {
-        Some(Desktop::start(&c, path).await)
+        Some(Desktop::start(&c, path, app.clone()).await)
     } else {
         None
     };
-    let (key, job) = if let Some(driver) = desktop.as_mut() {
+    let (order, key, job) = if let Some(driver) = desktop.as_mut() {
         // Flutter may build its native assets on a cold machine. Keep this
         // real mTLS session live, never synthesize presence or change DB time.
-        let submission = driver.submit(&c);
+        let submission = driver.submit(&c, &remote);
         tokio::pin!(submission);
         loop {
             tokio::select! {
@@ -163,6 +160,7 @@ async fn zero_balance_purchase() {
             }
         }
     } else {
+        let order = buy(&c, &app, &remote).await;
         let approved = approve_selection(&c, &token, &key, &request).await;
         let max = approved["terms"]["quote"]["max_amount"].clone();
         assert_eq!(
@@ -171,8 +169,12 @@ async fn zero_balance_purchase() {
         );
         let (code, job) = call(&c, &token, "submit", Some(&key), &approved).await;
         assert_eq!(code, 200, "{job}");
-        (key, job)
+        (order, key, job)
     };
+    assert_eq!(remote.posts.load(Ordering::SeqCst), 1);
+    stop.send(()).expect("stop merchant");
+    server.await.expect("merchant exit");
+
     let id = job["job_id"].as_str().expect("first job id");
     let current = execute_trial(&c, connection, node, journal).await;
     let (charge,pending,fee,available,spent,verified):(i64,i64,i64,i64,i64,bool)=sqlx::query_as(
