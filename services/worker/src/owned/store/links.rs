@@ -5,14 +5,20 @@ use super::*;
 use orange_network::SecretKey;
 
 pub(super) fn open(db: &Connection) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS personal_links(
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS personal_links(
         id TEXT PRIMARY KEY,peer TEXT NOT NULL REFERENCES peers(id),caller TEXT NOT NULL,
         node TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL,secret BLOB,
         status TEXT NOT NULL CHECK(status IN('pending','approved','ready','revoking','revoked')),
         route TEXT, binding TEXT UNIQUE,
         CHECK((status='revoked' AND secret IS NULL) OR (status<>'revoked' AND length(secret)=32))
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS one_personal_link_per_peer ON personal_links(peer) WHERE status!='revoked';")?;
+    -- Local denial is immediate. Awaiting a remote revocation receipt must
+    -- not block a separately approved, fresh-key enrollment.
+    CREATE UNIQUE INDEX IF NOT EXISTS one_live_personal_link ON personal_links(peer)
+        WHERE status IN('pending','approved','ready');
+    DROP INDEX IF EXISTS one_personal_link_per_peer;",
+    )?;
     Ok(())
 }
 
@@ -90,6 +96,7 @@ impl Store {
         let inserted = self.db.execute(
             "INSERT OR IGNORE INTO personal_links(id,peer,caller,node,expires,secret,status)
             SELECT ?,?,?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM peers WHERE id=? AND revoked=0)
+            AND NOT EXISTS(SELECT 1 FROM personal_links WHERE caller=? AND status='revoking')
             AND (SELECT count(*) FROM personal_links WHERE status!='revoked')<8",
             params![
                 r.request_id,
@@ -98,7 +105,8 @@ impl Store {
                 node,
                 at + 300,
                 key.to_bytes().as_slice(),
-                peer
+                peer,
+                r.caller
             ],
         )?;
         if inserted != 1 {
@@ -164,5 +172,83 @@ impl Store {
             return Err(Error::Missing);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orange_network::protocol::{Binding, new_id};
+    #[test]
+    fn pending_remote_revocation_denies_old_key_but_allows_a_new_local_approval() {
+        let (_dir, store, request) = super::super::tests::fixture();
+        let peer = request.question.peer;
+        let key = || SecretKey::generate().public().to_string();
+        let fresh = || Registration {
+            device: store.device.clone(),
+            peer: peer.clone(),
+            caller: key(),
+            request_id: new_id(),
+        };
+        let activate = |reg: Registration| {
+            let row = store
+                .request_link(&peer, reg.clone(), 1200)
+                .expect("fresh request");
+            assert!(store.linked_peer(&reg.request_id).is_err());
+            let route = Route {
+                coordinator: key(),
+                relay: "http://127.0.0.1:32123/".into(),
+                binding: Binding {
+                    id: new_id(),
+                    caller: reg.caller.clone(),
+                    node: row.node,
+                    epoch: 1,
+                },
+            };
+            store
+                .allow_link(
+                    Approval {
+                        registration: reg.clone(),
+                        route,
+                    },
+                    1201,
+                )
+                .expect("owner approval");
+            store
+                .acknowledge_link(&reg.request_id, 1202)
+                .expect("coordinator");
+            assert_eq!(store.linked_peer(&reg.request_id).expect("live"), peer);
+        };
+        let a = fresh();
+        activate(a.clone());
+        assert!(store.request_link(&peer, fresh(), 1203).is_err());
+        store.end_link(&a.request_id, false).expect("offline block");
+        assert!(store.linked_peer(&a.request_id).is_err());
+        assert!(store.acknowledge_link(&a.request_id, 1204).is_err());
+        assert!(
+            store
+                .request_link(
+                    &peer,
+                    Registration {
+                        request_id: new_id(),
+                        ..a.clone()
+                    },
+                    1204
+                )
+                .is_err()
+        );
+        let b = fresh();
+        activate(b.clone());
+        assert_eq!(store.links(1205).expect("both tracked").len(), 2);
+        store
+            .end_link(&a.request_id, true)
+            .expect("late old receipt");
+        assert!(store.link_key(&a.request_id).is_err());
+        assert_eq!(
+            store
+                .linked_peer(&b.request_id)
+                .expect("fresh binding survives"),
+            peer
+        );
     }
 }

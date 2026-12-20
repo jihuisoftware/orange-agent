@@ -79,7 +79,7 @@ def exercise(base,runtime,bins,desktop,bridge):
             if ui.poll() is not None or time.monotonic()>=end:raise RuntimeError('No Flutter acknowledgement: '+name)
             time.sleep(.08)
         return json.loads(path.read_bytes())
-    env=dict(os.environ,ORANGE_LINK_TRIAL=str(base),ORANGE_LINK_LIB=str(bridge))
+    env=dict(os.environ,ORANGE_LINK_TRIAL=str(base),ORANGE_LINK_LIB=str(bridge),ORANGE_LINK_OUTAGE="1")
     sdk=json.loads((desktop/'config/flutter.lock.json').read_bytes())
     flutter=desktop/'.local/toolchains'/('flutter-'+sdk['version'])/'flutter/bin/flutter'
     env.update(PUB_CACHE=str(desktop/'.local/pub-cache'),CARGO_NET_OFFLINE='true',FLUTTER_SUPPRESS_ANALYTICS='true')
@@ -106,14 +106,25 @@ def exercise(base,runtime,bins,desktop,bridge):
                     signal_ui('approved',True)
                     read('reviewed')
                 signal_ui('cut',True)
-                job=read('finished',210)
+                # Pause only this fixture's child after the answer is erased.
+                # The TLS passage is gone, so withdrawal must stay pending
+                # locally until an explicit retry can reach the same relay.
+                read('before-outage',210)
+                process.send_signal(signal.SIGSTOP)
+                try:
+                    signal_ui('offline',True)
+                    read('blocked',60)
+                finally:
+                    process.send_signal(signal.SIGCONT)
+                signal_ui('online',True)
+                job=read('finished',65)
                 assert ui.wait(timeout=35)==0
                 assert process.wait(timeout=15)==0
                 assert admin('status')['peers']==[request['peer']]
                 admin('revoke',request['peer'])
             with sqlite3.connect((owner/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
                 assert db.execute('SELECT id,state,answer FROM tasks').fetchall()==[(job,'deleted',None)]
-            print('NETWORK_DESKTOP native=true bootstrap_removed=true relay_only=true restart=true jobs=1 revoked=true retained=0',flush=True)
+            print('NETWORK_DESKTOP native=true bootstrap_removed=true relay_only=true restart=true jobs=1 revoked=true lost_route_retry=true retained=0',flush=True)
         finally:
             if ui.poll() is None:
                 os.killpg(ui.pid,signal.SIGTERM)
