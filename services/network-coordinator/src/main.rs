@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(folder);
     local::root(dir)?;
     let db = dir.join("bindings.sqlite");
-    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | serve DIR RELAY | \
+    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | managed DIR BINDING_JSON SECONDS | serve DIR RELAY | \
         approve/revoke DIR RELAY COORDINATOR_ID BINDING_JSON EXPECTED_PARTNER";
     match (command.as_str(), params) {
         ("keygen", []) => println!("{}", local::create(dir)?),
@@ -29,6 +29,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let b = Authority::open(&db)?.propose(caller.clone(), node.clone())?;
             println!("{}", serde_json::to_string(&b)?);
+        }
+        ("managed", [binding, seconds]) => {
+            use std::time::Duration;
+            let b = local::binding(Path::new(binding))?;
+            let auth = Authority::open(&db)?;
+            let observer = Authority::open(&db)?;
+            if !observer.relay_allowed(&b)? {
+                return Err("binding unavailable".into());
+            }
+            let key = local::key(dir)?;
+            let lifetime = Duration::from_secs(seconds.parse()?);
+            let group = [key.public().to_string(), b.caller.clone(), b.node.clone()];
+            let relay = network_relay::Relay::start(0, group, lifetime).await?;
+            let url = relay.url();
+            let net = Network::relay_only(key, Role::Coordinator, &url).await?;
+            if !observer.relay_allowed(&b)? {
+                return Err("binding expired".into());
+            }
+            println!("{url}");
+            let stopped = tokio::select! {
+                result=network_coordinator::serve_binding(&net,auth,b,observer)=>result,
+                _=tokio::time::sleep(lifetime)=>Ok(()),
+                _=tokio::signal::ctrl_c()=>Ok(()),
+            };
+            let shutdown = relay.shutdown().await;
+            net.close().await;
+            shutdown?;
+            stopped?;
         }
         ("serve", [relay]) => {
             let auth = Authority::open(&db)?;

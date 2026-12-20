@@ -165,3 +165,22 @@ fn bounded_pending_permits_are_cleared_on_close() {
         Err(Refusal::Stale)
     );
 }
+
+#[test]
+fn relay_scope_expires_and_old_group_cannot_reopen() -> Result<()> {
+    let (mut db, b) = setup();
+    let at = now()?;
+    assert!(db.relay_allowed(&b)?);
+    let mut wrong = b.clone();
+    wrong.node = "3".repeat(64);
+    assert!(!db.relay_allowed(&wrong)?);
+    assert!(!db.relay_allowed_at(&b, at + CHALLENGE_SECONDS + 1)?);
+    approve(&mut db, &b, at);
+    assert!(db.relay_allowed_at(&b, at + CHALLENGE_SECONDS + 1)?);
+    db.decide(&b.node, Control::Revoke { binding: b.clone() })?;
+    assert!(!db.relay_allowed(&b)?);
+    let next = db.propose(b.caller.clone(), b.node.clone())?;
+    assert!(db.relay_allowed(&next)?);
+    assert!(!db.relay_allowed(&b)?);
+    Ok(())
+}

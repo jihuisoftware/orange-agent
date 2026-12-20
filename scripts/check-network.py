@@ -9,7 +9,9 @@ from pathlib import Path
 import runpy
 import selectors
 import signal
+import socket
 import sqlite3
+from urllib.parse import urlsplit
 import subprocess
 import tempfile
 import time
@@ -22,7 +24,7 @@ wire = owned['wire']
 
 
 @contextmanager
-def serving(*args):
+def serving(*args,with_process=False):
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
         try:
             with selectors.DefaultSelector() as ready:
@@ -30,7 +32,7 @@ def serving(*args):
                 assert ready.select(16), 'startup timeout'
             greeting = proc.stdout.readline(180).decode().strip()
             assert greeting and proc.poll() is None, 'failed to start test endpoint'
-            yield greeting
+            yield (greeting,proc) if with_process else greeting
         finally:
             if proc.poll() is None:
                 proc.send_signal(signal.SIGINT)
@@ -43,7 +45,6 @@ def exercise(base, runtime, binaries):
     assert manifest['model_sha256'] == model and manifest['gpu_enabled'] is False
     worker = binaries / 'orange-personal-node'
     control = binaries / 'network-coordinator'
-    relay = binaries / 'network-relay'
     adapter = binaries / 'examples/owned-link'
     coord, node, client, origin = (base / name for name in ['coordinator','node','client','origin'])
     for folder in [coord,node,client,origin]:
@@ -63,56 +64,62 @@ def exercise(base, runtime, binaries):
         (node/'target.json').write_bytes(wire(dict(
             binding=json.loads(binding.read_bytes()),peer=peer,key=key,device=offer['device'],
             cert_hex=offer['cert_hex'],endpoint=offer['endpoint'])))
-        with serving(relay,'0','300',authority,consumer,provider) as url:
+        with serving(control,'managed',coord,binding,'300',with_process=True) as (url,managed):
             assert url.startswith('http://127.0.0.1:')
             args=[url,authority,binding]
-            with serving(control,'serve',coord,url) as state:
-                assert state=='READY '+authority
-                def action(op,folder,other):
-                    return json.loads(subprocess.check_output([control,op,folder,*args,other],timeout=25))['state']
-                def call(op,payload='',refused=False):
-                    request=wire(dict(operation=op,payload=payload))
-                    r=subprocess.run([adapter,'call',client,*args],input=request,capture_output=True,timeout=45)
-                    if refused:
-                        assert r.returncode!=0 and b'Rejected' in r.stderr, (op,r.returncode,r.stderr[:100])
-                        return
-                    assert r.returncode==0, (op,r.returncode,r.stderr[:100])
-                    return json.loads(r.stdout)
-                assert action('approve',client,provider)=='pending'
-                call('describe',refused=True)
-                assert action('approve',node,consumer)=='ready'
-                with serving(adapter,'serve',node,*args) as opened:
-                    assert opened=='READY'
-                    status=call('describe')
-                    assert status['peer']==peer and status['device']==offer['device']
-                    assert call('models')==[status]
-                    assert call('readiness')['state']=='idle'
-                    print('NETWORK_PAIR mutual=true scope=owned-only models=1 path=relay',flush=True)
-                    marker='ORANGE_NETWORK_503'
-                    task=owned['question'](offer,peer,'Repeat this exact verification token without commentary: '+marker)
-                    call('submit',wire(dict(task,approval='0'*64)).decode(),refused=True)
-                    call('get','../pair',refused=True)
-                    # New caller process and connection for every request, including recovery.
-                    uid=task['question']['id']
-                    proof=task['approval']
-                    first=call('submit',wire(task).decode())
-                    assert first['approval']==proof and first['id']==uid
-                    until=time.monotonic()+145
-                    while time.monotonic()<until:
-                        answer=call('get',uid)
-                        assert answer['approval']==proof and answer['id']==uid and answer['peer']==peer
-                        if answer['phase']!='running':
-                            break
-                        time.sleep(.3)
-                    assert answer['phase']=='completed' and marker in answer['result']
-                    assert call('forget',uid)['phase']=='deleted'
-                    assert action('revoke',client,provider)=='revoked'
-                    call('describe',refused=True)
-                    with sqlite3.connect((origin/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
-                        assert db.execute('select id,state,answer from tasks').fetchall()==[(uid,'deleted',None)]
-                    assert send('GET','device',200,key)==status
-                    send('DELETE','device',204,key)
-                    print('NETWORK_MODEL real=0.5B submissions=1 freshClientRead=true revoked=true answers=0',flush=True)
+            def action(op,folder,other):
+                return json.loads(subprocess.check_output([control,op,folder,*args,other],timeout=25))['state']
+            def call(op,payload='',refused=False):
+                request=wire(dict(operation=op,payload=payload))
+                r=subprocess.run([adapter,'call',client,*args],input=request,capture_output=True,timeout=45)
+                if refused:
+                    assert r.returncode!=0 and b'Rejected' in r.stderr, (op,r.returncode,r.stderr[:100])
+                    return
+                assert r.returncode==0, (op,r.returncode,r.stderr[:100])
+                return json.loads(r.stdout)
+            assert action('approve',client,provider)=='pending'
+            call('describe',refused=True)
+            assert action('approve',node,consumer)=='ready'
+            with serving(adapter,'serve',node,*args) as opened:
+                assert opened=='READY'
+                status=call('describe')
+                assert status['peer']==peer and status['device']==offer['device']
+                assert call('models')==[status]
+                assert call('readiness')['state']=='idle'
+                print('NETWORK_PAIR mutual=true scope=owned-only models=1 path=relay',flush=True)
+                marker='ORANGE_NETWORK_503'
+                task=owned['question'](offer,peer,'Repeat this exact verification token without commentary: '+marker)
+                call('submit',wire(dict(task,approval='0'*64)).decode(),refused=True)
+                call('get','../pair',refused=True)
+                # New caller process and connection for every request, including recovery.
+                uid=task['question']['id']
+                proof=task['approval']
+                first=call('submit',wire(task).decode())
+                assert first['approval']==proof and first['id']==uid
+                until=time.monotonic()+145
+                while time.monotonic()<until:
+                    answer=call('get',uid)
+                    assert answer['approval']==proof and answer['id']==uid and answer['peer']==peer
+                    if answer['phase']!='running':
+                        break
+                    time.sleep(.3)
+                assert answer['phase']=='completed' and marker in answer['result']
+                assert call('forget',uid)['phase']=='deleted'
+                start=time.monotonic()
+                assert action('revoke',client,provider)=='revoked'
+                assert managed.wait(timeout=5)==0
+                closed_ms=int((time.monotonic()-start)*1000)
+                with socket.socket() as check:
+                    check.settimeout(1)
+                    assert check.connect_ex(('127.0.0.1',urlsplit(url).port))!=0
+                denied=subprocess.run([control,'managed',coord,binding,'300'],capture_output=True,timeout=5)
+                assert denied.returncode!=0 and b'binding unavailable' in denied.stderr
+                print(f'NETWORK_REVOKE relay_process=exited socket=closed restart=denied elapsed_ms={closed_ms}',flush=True)
+                with sqlite3.connect((origin/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                    assert db.execute('select id,state,answer from tasks').fetchall()==[(uid,'deleted',None)]
+                assert send('GET','device',200,key)==status
+                send('DELETE','device',204,key)
+                print('NETWORK_MODEL real=0.5B submissions=1 freshClientRead=true revoked=true answers=0',flush=True)
 
 
 if __name__=='__main__':

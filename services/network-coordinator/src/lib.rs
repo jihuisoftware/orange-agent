@@ -49,6 +49,18 @@ impl Authority {
             CREATE INDEX IF NOT EXISTS for_binding ON permits(binding);").map_err(unavailable)?;
         Ok(Self { db })
     }
+    /// A pending pair needs relay access for mutual approval, but never
+    /// beyond its challenge window. A replacement pair has a different ID.
+    pub fn relay_allowed(&self, b: &Binding) -> Result<bool> {
+        self.relay_allowed_at(b, now()?)
+    }
+    fn relay_allowed_at(&self, b: &Binding, at: i64) -> Result<bool> {
+        if !b.valid() {
+            return Err(Refusal::Denied);
+        }
+        self.db.query_row("SELECT EXISTS(SELECT 1 FROM bindings WHERE id=? AND caller=? AND node=? AND epoch=? AND revoked=0 AND (expires>? OR (caller_ok=1 AND node_ok=1)))",
+            params![b.id,b.caller,b.node,b.epoch,at], |r|r.get(0)).map_err(unavailable)
+    }
     pub fn propose(&mut self, caller: String, node: String) -> Result<Binding> {
         let b = Binding {
             id: new_id(),
@@ -252,11 +264,25 @@ pub async fn serve(
     endpoint: &orange_network::Network,
     db: Authority,
 ) -> orange_network::Result<()> {
+    serve_scope(endpoint, db, None).await
+}
+
+async fn serve_scope(
+    endpoint: &orange_network::Network,
+    db: Authority,
+    scope: Option<Binding>,
+) -> orange_network::Result<()> {
     let authority = std::sync::Arc::new(std::sync::Mutex::new(db));
     endpoint
         .serve_control(move |peer, request| {
+            let permitted = scope.as_ref().is_none_or(|b| request.binding() == b);
             let state = authority.clone();
             async move {
+                if !permitted {
+                    return Decision::Rejected {
+                        reason: Refusal::Denied,
+                    };
+                }
                 let outcome = tokio::task::spawn_blocking(move || {
                     state.lock().map_err(unavailable)?.decide(&peer, request)
                 })
@@ -267,6 +293,43 @@ pub async fn serve(
             }
         })
         .await
+}
+
+/// Co-located pilot only. A dedicated transport has exactly one lifetime
+/// and one binding. These checks also notice revocation by a second process.
+pub async fn serve_binding(
+    endpoint: &orange_network::Network,
+    db: Authority,
+    b: Binding,
+    observer: Authority,
+) -> orange_network::Result<()> {
+    use std::time::Duration;
+    let scope = b.clone();
+    let watch = async move {
+        let mut observer = observer;
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let query = b.clone();
+            let checked = tokio::task::spawn_blocking(move || {
+                observer.relay_allowed(&query).map(|live| (observer, live))
+            });
+            let (db, live) = tokio::time::timeout(Duration::from_secs(1), checked)
+                .await
+                .map_err(unavailable)?
+                .map_err(unavailable)??;
+            if !live {
+                // The transaction has already fenced claims. Give the peer
+                // time to read the revocation receipt before dropping sockets.
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                return Ok(());
+            }
+            observer = db;
+        }
+    };
+    tokio::select! {
+        result=serve_scope(endpoint,db,Some(scope))=>result,
+        result=watch=>result,
+    }
 }
 
 #[cfg(unix)]
