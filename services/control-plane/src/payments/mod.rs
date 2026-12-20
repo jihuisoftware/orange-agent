@@ -101,6 +101,7 @@ impl Payments {
     pub fn router(&self) -> Router {
         Router::new()
             .merge(desktop::routes())
+            .merge(refunds::personal::routes())
             .route(
                 "/api/v1/owners/{owner}/spending-status",
                 get(disputes::spending_status),

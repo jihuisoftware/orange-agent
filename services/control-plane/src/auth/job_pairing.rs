@@ -35,6 +35,7 @@ pub(super) fn router() -> Router<Arc<UserIdentity>> {
         ("supply-sharing", DesktopScope::Sharing),
         ("text-order", DesktopScope::Order),
         ("test-checkout", DesktopScope::Checkout),
+        ("test-refund", DesktopScope::Refund),
         ("wallet-activity", DesktopScope::Activity),
     ] {
         router = router.merge(
@@ -57,7 +58,10 @@ async fn begin(
 ) -> Result<Response, UserApiError> {
     if matches!(
         scope,
-        DesktopScope::Checkout | DesktopScope::Review | DesktopScope::Sharing
+        DesktopScope::Checkout
+            | DesktopScope::Review
+            | DesktopScope::Sharing
+            | DesktopScope::Refund
     ) && identity.config.environment != "dev"
     {
         return Err(AuthError::Forbidden.into());
@@ -91,6 +95,10 @@ pub(super) fn instructions(id: &str, proof: &str, scope: DesktopScope) -> Respon
         DesktopScope::Activity => (
             "个人钱包流水只读授权",
             "允许查看本人余额、冻结与释放、消费、供给收益、购买和退款状态。不能发起充值、退款、下单或读取任务内容。",
+        ),
+        DesktopScope::Refund => (
+            "个人测试退款授权",
+            "仅允许查看本人桌面测试订单的可退金额、冻结原批次未用测试积分并申请或撤销退款。不能支付、审批退款、改变收款方或发起真实资金操作。",
         ),
         DesktopScope::Checkout => (
             "个人测试充值授权",

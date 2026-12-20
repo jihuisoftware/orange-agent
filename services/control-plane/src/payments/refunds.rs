@@ -1,5 +1,7 @@
 //! Reserve only the unused part of the original purchased lot. A local hold has no merchant effect.
 use super::*;
+#[path = "desktop_refund.rs"]
+pub(super) mod personal;
 use sqlx::{Postgres, Transaction};
 type Tx<'a> = Transaction<'a, Postgres>;
 
@@ -79,7 +81,7 @@ async fn lot_row(
     owner: &str,
     order: &str,
 ) -> Result<sqlx::postgres::PgRow, Error> {
-    sqlx::query("SELECT l.*,f.amount_minor,f.currency,f.charge_id,EXISTS(SELECT 1 FROM test_dispute_work d WHERE d.order_id=l.order_id AND d.blocks_spend) AS disputed,COALESCE((SELECT sum(r.amount_minor)::bigint FROM test_refund_orders r WHERE r.order_id=l.order_id AND r.state='succeeded'),0) AS prior_minor,
+    sqlx::query("SELECT l.*,f.amount_minor,f.currency,(SELECT count(*) FROM test_refund_orders r WHERE r.order_id=l.order_id) AS refund_count,f.charge_id,EXISTS(SELECT 1 FROM test_dispute_work d WHERE d.order_id=l.order_id AND d.blocks_spend) AS disputed,COALESCE((SELECT sum(r.amount_minor)::bigint FROM test_refund_orders r WHERE r.order_id=l.order_id AND r.state='succeeded'),0) AS prior_minor,
         (SELECT r.refund_id FROM test_refund_orders r WHERE r.order_id=l.order_id AND r.state NOT IN ('succeeded','failed','cancelled')) AS pending
         FROM test_purchase_lots l JOIN test_credit_fulfillments f USING(order_id) JOIN test_checkout_orders o USING(order_id)
         WHERE l.order_id=$1 AND l.owner_id=$2 AND f.owner_id=l.owner_id AND o.owner_id=l.owner_id AND o.merchant_id=$3 AND o.state='credited' FOR UPDATE OF l")
@@ -120,9 +122,20 @@ pub(super) async fn apply(
     h: HeaderMap,
     body: Result<Json<Apply>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, Error> {
-    let mut g = api.guard(&h, &owner, true).await?;
+    let g = api.guard(&h, &owner, true).await?;
     let Json(req) = body.map_err(|_| Error::Invalid)?;
     key(&h, &req.refund_id)?;
+    reserve(&api, g, owner, order, req, None).await
+}
+
+async fn reserve(
+    api: &Payments,
+    mut g: UserSessionGuard,
+    owner: String,
+    order: String,
+    req: Apply,
+    consent: Option<&personal::Consent>,
+) -> Result<Response, Error> {
     let amount = req
         .amount_minor
         .parse::<i64>()
@@ -143,6 +156,13 @@ pub(super) async fn apply(
             || prior.try_get::<i64, _>("amount_minor")? != amount
         {
             return Err(Error::Conflict);
+        }
+        if let Some(i) = consent {
+            let receipt:Option<String>=sqlx::query_scalar("SELECT approval_digest FROM personal_refund_intents WHERE refund_id=$1 AND order_id=$2")
+                .bind(&req.refund_id).bind(&order).fetch_optional(&mut **g.transaction()).await?;
+            if receipt != Some(i.digest()?) {
+                return Err(Error::Conflict);
+            }
         }
         let v = projection(&prior)?;
         g.finish().await?;
@@ -171,6 +191,9 @@ pub(super) async fn apply(
         r.try_get("available")?,
         amount,
     )?;
+    if let Some(i) = consent {
+        i.verify(&r, hold)?;
+    }
     let case_id = uuid::Uuid::new_v4().to_string();
     let digest = request_digest(
         "payment.test-refund.v1",
@@ -193,6 +216,10 @@ pub(super) async fn apply(
        .bind(&case_id).bind(&owner).bind(format!("test-refund:{}",req.refund_id)).execute(&mut **g.transaction()).await?;
     sqlx::query("INSERT INTO test_refund_orders(refund_id,order_id,owner_id,requester_id,case_id,currency,amount_minor,held_units,prior_minor,target_version,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'held')")
         .bind(&req.refund_id).bind(&order).bind(&owner).bind(&user).bind(case_id).bind(&req.currency).bind(amount).bind(hold).bind(prior).bind(&digest).execute(&mut **g.transaction()).await?;
+    if let Some(i) = consent {
+        sqlx::query("INSERT INTO personal_refund_intents(refund_id,order_id,approval_digest) VALUES($1,$2,$3)")
+            .bind(&req.refund_id).bind(&order).bind(i.digest()?).execute(&mut **g.transaction()).await?;
+    }
     let changed=sqlx::query("UPDATE wallets SET purchased=purchased-$2,reserved_purchased=reserved_purchased+$2 WHERE owner_id=$1 AND purchased>=$2")
         .bind(&owner).bind(hold).execute(&mut **g.transaction()).await?.rows_affected();
     if changed != 1 {

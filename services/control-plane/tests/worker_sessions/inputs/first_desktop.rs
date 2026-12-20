@@ -160,6 +160,7 @@ impl Desktop {
     pub(super) async fn read_back(mut self, c: &Case) {
         std::fs::File::create_new(self.dir.path().join("settled")).expect("committed signal");
         self.pair(c, "result", "text:result").await;
+        self.pair(c, "refund", "refund:test").await;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
         loop {
             if let Some(status) = self.process.try_wait().expect("Flutter driver status") {
@@ -174,17 +175,29 @@ impl Desktop {
         }
         let revoked: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM personal_job_grants WHERE owner_id=$1 AND revoked
-            AND desktop_scope IN('text:order','text:result','checkout:test')",
+            AND desktop_scope IN('text:order','text:result','checkout:test','refund:test')",
         )
         .bind(&c.f.owner)
         .fetch_one(c.f.d.store.pool())
         .await
         .expect("closed test grants");
-        assert_eq!(revoked, 3);
+        assert_eq!(revoked, 4);
+        let refund: bool = sqlx::query_scalar(
+            "SELECT r.state='cancelled' AND r.held_units=1800 AND r.provider_refund_id IS NULL
+            AND w.reserved_purchased=0 AND w.purchased=l.available AND l.refund_held=0
+            AND l.original_units=l.spent+l.available AND l.spent>0
+            FROM test_refund_orders r JOIN test_purchase_lots l USING(order_id,owner_id)
+            JOIN wallets w ON w.owner_id=r.owner_id WHERE r.owner_id=$1",
+        )
+        .bind(&c.f.owner)
+        .fetch_one(c.f.d.store.pool())
+        .await
+        .expect("original purchase restored");
+        assert!(refund);
         let owner_closed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM personal_job_grants WHERE owner_id=$1 AND revoked AND desktop_scope='supply:sharing')").bind(&c.f.d.owner).fetch_one(c.f.d.store.pool()).await.expect("owner disconnected");
         assert!(owner_closed);
         println!(
-            "PERSONAL_DESKTOP tls=true bindings=real oidc=fixture purchase_only=true original_read=true checkout=desktop owner_listing=closed grants_closed=4"
+            "PERSONAL_DESKTOP tls=true bindings=real oidc=fixture purchase_only=true original_read=true checkout=desktop owner_listing=closed refund_hold_released=1800 grants_closed=5"
         );
     }
 }

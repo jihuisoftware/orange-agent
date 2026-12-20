@@ -517,9 +517,104 @@ async fn regional_catalog_and_yen_snapshot() {
     .await
     .expect("fulfillment");
     assert_eq!(facts, ("jpy".into(), 500));
+    exercise_hold(&db, &app, &b, &other, &order).await;
+    assert!(p.refunds.records.lock().expect("test refunds").is_empty());
     stop.send(()).expect("stop merchant");
     server.await.expect("fixture shutdown");
     println!(
         "PERSONAL_REGIONS regions=6 unassigned=0 jpy_minor=500 posts=1 snapshot=true expired=denied"
+    );
+}
+
+async fn refund_session(db: &Store, b: &Buyer) -> String {
+    let grant = uid();
+    let token = format!("or1.{grant}.{}", hash_secret(&uid()));
+    let session = uid();
+    sqlx::query("INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at)
+        SELECT $1,$2,$3,$4,t,t+800,t+900 FROM (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint t)x")
+        .bind(hash_secret(&uid())).bind(&session).bind(&b.user).bind(uid()).execute(db.pool()).await.expect("refund session");
+    sqlx::query("INSERT INTO personal_job_pairings(pairing_id,session_id,user_id,owner_id,verifier,expires_unix,accepted,desktop_scope)
+        VALUES ($1::text::uuid,$2,$3,$4,$5,floor(extract(epoch FROM clock_timestamp()))::bigint+180,true,'refund:test')")
+        .bind(&grant).bind(session).bind(&b.user).bind(&b.owner).bind(hash_secret(&token)).execute(db.pool()).await.expect("dedicated refund approval");
+    sqlx::query("INSERT INTO personal_job_grants(grant_id,session_id,user_id,owner_id,verifier,created_unix,expires_unix,desktop_scope)
+        SELECT pairing_id,session_id,user_id,owner_id,verifier,expires_unix-180,expires_unix+400,desktop_scope FROM personal_job_pairings WHERE pairing_id=$1::text::uuid")
+        .bind(&grant).execute(db.pool()).await.expect("refund grant");
+    token
+}
+async fn exercise_hold(db: &Store, app: &Router, b: &Buyer, other: &Buyer, order: &str) {
+    let token = refund_session(db, b).await;
+    let unrelated = refund_session(db, other).await;
+    let call = async |auth: &str, suffix: &str, body: &Value, status: u16| {
+        let mut r = Request::builder()
+            .uri(format!("/api/v1/automation/test-refunds/{order}{suffix}"))
+            .header("authorization", format!("Bearer {auth}"));
+        if !body.is_null() {
+            r = r
+                .method("POST")
+                .header("content-type", "application/json")
+                .header(
+                    "idempotency-key",
+                    body["refund_id"].as_str().expect("refund id"),
+                );
+        }
+        let response = app
+            .clone()
+            .oneshot(r.body(Body::from(body.to_string())).expect("request"))
+            .await
+            .expect("response");
+        let code = response.status().as_u16();
+        let bytes = to_bytes(response.into_body(), 16384)
+            .await
+            .expect("bounded");
+        let value: Value = serde_json::from_slice(&bytes).expect("response");
+        assert_eq!(code, status, "{value}");
+        value
+    };
+    call(&b.token, "", &Value::Null, 401).await;
+    call(&unrelated, "", &Value::Null, 404).await;
+    call(&token, "?amount_minor=501", &Value::Null, 409).await;
+    let view = call(&token, "?amount_minor=100", &Value::Null, 200).await;
+    assert_eq!(view["held_microcredits"], "1800");
+    assert_eq!(view["maximum_minor"], "500");
+    let id = uid();
+    let req = json!({"action":"request","order_id":order,"user_id":b.user,"owner_id":b.owner,"currency":"jpy",
+        "amount_minor":"100","held_microcredits":"1800","confirmed":true,"basis":view["basis"],"refund_id":id});
+    let mut forged = req.clone();
+    forged["held_microcredits"] = "1".into();
+    call(&token, "", &forged, 409).await;
+    assert_eq!(b.credits(db).await, 9000);
+    let (a, c) = tokio::join!(call(&token, "", &req, 201), call(&token, "", &req, 201));
+    assert_eq!(a, c);
+    assert_eq!(a["state"], "held");
+    assert_eq!(b.credits(db).await, 7200);
+    let frozen = call(&token, "", &Value::Null, 200).await;
+    assert_eq!(frozen["maximum_minor"], "0");
+    assert_eq!(frozen["latest"], a);
+    let mut cancel = req.clone();
+    cancel["action"] = "cancel".into();
+    cancel["basis"] = frozen["basis"].clone();
+    for _ in 0..2 {
+        let reply = call(&token, "", &cancel, 200).await;
+        assert_eq!(reply["state"], "cancelled");
+    }
+    assert_eq!(call(&token, "", &req, 201).await["state"], "cancelled");
+    let mut stale = req.clone();
+    stale["refund_id"] = uid().into();
+    call(&token, "", &stale, 409).await;
+    assert_eq!(b.credits(db).await, 9000);
+    let facts: (i64, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT l.available,l.refund_held,w.reserved_purchased,
+        (SELECT count(*) FROM test_refund_orders WHERE order_id=$1),
+        (SELECT count(*) FROM test_refund_receipts WHERE refund_id=$2 AND outcome='cancelled')
+        FROM test_purchase_lots l JOIN wallets w USING(owner_id) WHERE l.order_id=$1",
+    )
+    .bind(order)
+    .bind(id)
+    .fetch_one(db.pool())
+    .await
+    .expect("restored original lot");
+    assert_eq!(facts, (9000, 0, 0, 1, 1));
+    println!(
+        "PERSONAL_REFUND held=1800 released=1800 duplicate=original stale=denied merchant_dispatch=0"
     );
 }

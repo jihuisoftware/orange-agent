@@ -46,6 +46,7 @@ pub(super) enum DesktopScope {
     TextStream,
     Media,
     Checkout,
+    Refund,
     Activity,
 }
 impl DesktopScope {
@@ -65,6 +66,7 @@ impl DesktopScope {
             Self::TextStream => "text:stream",
             Self::Media => "media:manage",
             Self::Checkout => "checkout:test",
+            Self::Refund => "refund:test",
             Self::Activity => "wallet:activity",
         }
     }
@@ -84,6 +86,7 @@ impl DesktopScope {
             Self::TextStream => "of1.",
             Self::Media => "om1.",
             Self::Checkout => "op1.",
+            Self::Refund => "or1.",
             Self::Activity => "ov1.",
         }
     }
@@ -103,6 +106,7 @@ impl DesktopScope {
             Self::TextStream => "desktop-text-stream",
             Self::Media => "desktop-media",
             Self::Checkout => "desktop-test-checkout",
+            Self::Refund => "desktop-test-refund",
             Self::Activity => "desktop-wallet-activity",
         };
         hash_secret(&format!("{tag}/v1/{browser}"))
@@ -123,6 +127,7 @@ impl DesktopScope {
             "text:stream" => Ok(Self::TextStream),
             "media:manage" => Ok(Self::Media),
             "checkout:test" => Ok(Self::Checkout),
+            "refund:test" => Ok(Self::Refund),
             "wallet:activity" => Ok(Self::Activity),
             _ => Err(AuthError::Invalid),
         }
@@ -257,8 +262,8 @@ impl UserIdentity {
         if state.len() > 256 || code.is_empty() || code.len() > 4096 {
             return Err(AuthError::Invalid);
         }
-        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 WHEN 'checkout:test' THEN $11 WHEN 'wallet:activity' THEN $12 WHEN 'text:result' THEN $13 WHEN 'text:cancel' THEN $14 WHEN 'text:stream' THEN $15 WHEN 'media:manage' THEN $16 WHEN 'delivery:review' THEN $17 WHEN 'supply:sharing' THEN $18 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
-            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).bind(DesktopScope::Checkout.browser_hash(browser)).bind(DesktopScope::Activity.browser_hash(browser)).bind(DesktopScope::TextResult.browser_hash(browser)).bind(DesktopScope::TextCancel.browser_hash(browser)).bind(DesktopScope::TextStream.browser_hash(browser)).bind(DesktopScope::Media.browser_hash(browser)).bind(DesktopScope::Review.browser_hash(browser)).bind(DesktopScope::Sharing.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
+        let flow=sqlx::query("DELETE FROM user_auth_flows WHERE state_hash=$1 AND ((job_pairing_id IS NULL AND browser_hash=$2) OR (job_pairing_id IS NOT NULL AND $4::boolean AND browser_hash=CASE desktop_scope WHEN 'jobs:read' THEN $3 WHEN 'supply:read' THEN $5 WHEN 'supply:manage' THEN $6 WHEN 'supply:interrupt' THEN $7 WHEN 'supply:settings' THEN $8 WHEN 'supply:statement' THEN $9 WHEN 'text:order' THEN $10 WHEN 'checkout:test' THEN $11 WHEN 'wallet:activity' THEN $12 WHEN 'text:result' THEN $13 WHEN 'text:cancel' THEN $14 WHEN 'text:stream' THEN $15 WHEN 'media:manage' THEN $16 WHEN 'delivery:review' THEN $17 WHEN 'supply:sharing' THEN $18 WHEN 'refund:test' THEN $19 END)) AND expires_at>FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint RETURNING nonce,pkce_verifier,job_pairing_id::text AS pairing,job_pairing_verifier,desktop_scope")
+            .bind(hash_secret(state)).bind(hash_secret(browser)).bind(DesktopScope::Job.browser_hash(browser)).bind(allow_pairing).bind(DesktopScope::Supply.browser_hash(browser)).bind(DesktopScope::Control.browser_hash(browser)).bind(DesktopScope::Interrupt.browser_hash(browser)).bind(DesktopScope::Settings.browser_hash(browser)).bind(DesktopScope::Statement.browser_hash(browser)).bind(DesktopScope::Order.browser_hash(browser)).bind(DesktopScope::Checkout.browser_hash(browser)).bind(DesktopScope::Activity.browser_hash(browser)).bind(DesktopScope::TextResult.browser_hash(browser)).bind(DesktopScope::TextCancel.browser_hash(browser)).bind(DesktopScope::TextStream.browser_hash(browser)).bind(DesktopScope::Media.browser_hash(browser)).bind(DesktopScope::Review.browser_hash(browser)).bind(DesktopScope::Sharing.browser_hash(browser)).bind(DesktopScope::Refund.browser_hash(browser)).fetch_optional(&self.pool).await?.ok_or(AuthError::Unauthenticated)?;
         let claims = self
             .provider
             .exchange(code, flow.try_get("pkce_verifier")?, flow.try_get("nonce")?)
@@ -428,8 +433,11 @@ impl UserIdentity {
         verifier: &str,
         scope: DesktopScope,
     ) -> Result<UserSessionGuard, AuthError> {
-        if !matches!(scope, DesktopScope::Activity | DesktopScope::Checkout)
-            || (scope == DesktopScope::Checkout && self.config.environment != "dev")
+        if !matches!(
+            scope,
+            DesktopScope::Activity | DesktopScope::Checkout | DesktopScope::Refund
+        ) || (matches!(scope, DesktopScope::Checkout | DesktopScope::Refund)
+            && self.config.environment != "dev")
         {
             return Err(AuthError::Forbidden);
         }

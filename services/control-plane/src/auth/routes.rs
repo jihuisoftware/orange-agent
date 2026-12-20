@@ -614,6 +614,17 @@ pub(crate) async fn text_order_actor(
     ))
 }
 
+pub(crate) async fn refund_access(
+    identity: &UserIdentity,
+    headers: &HeaderMap,
+) -> Result<users::UserSessionGuard, AuthError> {
+    let (grant, verifier) = job_pairing::application(headers, users::DesktopScope::Refund)
+        .map_err(|_| AuthError::Unauthenticated)?;
+    identity
+        .finance_guard(grant, &verifier, users::DesktopScope::Refund)
+        .await
+}
+
 pub(crate) async fn checkout_access(
     identity: &UserIdentity,
     headers: &HeaderMap,

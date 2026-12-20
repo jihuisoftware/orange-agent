@@ -36,6 +36,7 @@ def main():
             raise SystemExit(proc.returncode)
         assert "1 passed; 0 failed" in proc.stdout
         if args.regional:
+            assert "PERSONAL_REFUND held=1800 released=1800 duplicate=original stale=denied merchant_dispatch=0" in proc.stdout
             assert "PERSONAL_REGIONS regions=6 unassigned=0 jpy_minor=500 posts=1 snapshot=true expired=denied" in proc.stdout
             return
         assert "personal_checkout: concurrent_posts=1 unknown_posts=1 forged_return_credit=0 credited_once=9000 revoked=denied" in proc.stdout
