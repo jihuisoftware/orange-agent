@@ -1,0 +1,192 @@
+#!/usr/bin/env python3.12
+"""Pinned desktop bridge and an uninstalled Linux personal node.
+SSH carries the isolated loopback bootstrap until registration, then only
+the private relay. No deployed peer, user task, public address or model
+download is used or changed. This is not an off-LAN acceptance report.
+"""
+from contextlib import contextmanager,ExitStack
+from pathlib import Path
+import argparse,json,os,re,select,shlex,signal,socket,subprocess,tempfile,time
+ROOT=Path(__file__).resolve().parents[1]
+NINE='02d45dc1cf451ba2475ac33b301c2dd8f985abe4c182ce04a1f2f5bf0260278d'
+REMOTE=r"""
+import os,sys,json,subprocess,sqlite3,hashlib,signal,tempfile,select
+from pathlib import Path
+from urllib.parse import urlsplit
+os.umask(0o077)
+release,digest,nine=sys.argv[1:]
+parent=Path.home()/'.local/share'
+live=parent/'orange-personal'
+releases=parent/'orange-agent-dev/releases'
+matches=[p for p in releases.iterdir() if p.name.startswith(release)]
+kit,=matches
+assert kit.resolve()==kit and kit.stat().st_uid==os.getuid()
+node=kit/'node'
+assert hashlib.sha256(node.read_bytes()).hexdigest()==digest
+manifest=json.loads((kit/'app/release.json').read_bytes())
+assert manifest['id']==kit.name
+def idle():
+    v=json.loads(subprocess.check_output([live/'node','--control',live/'state','status'],timeout=6))
+    free=subprocess.check_output(['nvidia-smi','--query-gpu=memory.free','--format=csv,noheader,nounits'],timeout=6,text=True)
+    assert int(free.splitlines()[0])>=10500 and not v['quarantined'] and not v['paused'] and not v.get('active')
+    return v
+def send(v):
+    print(json.dumps(v),flush=True)
+def receive(limit=120):
+    assert select.select([sys.stdin],[],[],limit)[0]
+    return json.loads(sys.stdin.readline(8192))
+prior=idle()
+cfg=json.loads((live/'config.json').read_bytes())
+cfg.update(bind='127.0.0.1:0',allow_private_lan=False,model_id='qwen3.5-9b',
+    model='/var/snap/ollama/common/models/blobs/sha256-'+nine)
+cfg['nvidia']['min_free_mib']=max(cfg['nvidia']['min_free_mib'],10500)
+with tempfile.TemporaryDirectory(prefix='oa-link-',dir='/tmp') as temp:
+    state=Path(temp)
+    def owner(*parts):
+        return json.loads(subprocess.check_output([node,'--control',state,*parts],timeout=8))
+    (state/'config.json').write_text(json.dumps(cfg))
+    with subprocess.Popen([node,state/'config.json',state,'--pair'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE) as p:
+        try:
+            assert select.select([p.stdout],[],[],55)[0]
+            info=json.loads(p.stdout.readline())
+            offer=json.loads((state/'pair.json').read_bytes())
+            assert offer['device']==info['device'] and offer['model_sha256']==nine
+            assert urlsplit(offer['endpoint']).hostname=='127.0.0.1'
+            owner('network-open')
+            send(offer)
+            assert receive()=='pending'
+            registration,=owner('network-status')['bindings']
+            send(registration)
+            route=receive()
+            req=registration['registration']
+            assert route['relay'].startswith('http://127.0.0.1:') and req['device']==info['device']
+            approval=dict(registration=req,route=route)
+            (state/('network-'+req['request_id']+'.json')).write_text(json.dumps(approval))
+            idle()
+            assert owner('network-approve',req['request_id'])['approved']==req['request_id']
+            send('approved')
+            job=receive(230)
+            assert owner('status')['peers']==[req['peer']]
+            owner('revoke',req['peer'])
+        finally:
+            if p.poll() is None:p.send_signal(signal.SIGINT)
+            try:p.wait(timeout=50)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait(timeout=5)
+                raise
+        assert p.returncode==0
+    with sqlite3.connect((state/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+        assert db.execute('SELECT id,state,answer FROM tasks').fetchall()==[(job,'deleted',None)]
+    with sqlite3.connect((state/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+        assert db.execute('SELECT state FROM slots').fetchall()==[('idle',)]
+        assert db.execute('SELECT state FROM grants').fetchall()==[('released',)]
+    receipt=json.loads((state/'engine/process.json').read_bytes())
+    assert receipt['model_sha256']==nine and receipt['phase']=='stopped' and receipt['cpu_only'] is False
+after=idle()
+assert after['peers']==prior['peers'] and after['device']==prior['device']
+send(dict(release=kit.name,node=digest,version=manifest['version'],gpu='released',retained=0,originalPeersPreserved=True))
+"""
+
+def receive(p,timeout=55):
+    if not select.select([p.stdout],[],[],timeout)[0]:raise TimeoutError('private test endpoint')
+    data=p.stdout.readline(16384)
+    if not data:raise RuntimeError('Private test endpoint stopped')
+    return data
+
+def send(p,obj):
+    p.stdin.write(json.dumps(obj).encode()+b'\n')
+    p.stdin.flush()
+
+@contextmanager
+def tunnel(ssh,host,kind,listen,target):
+    spec=[kind,f'127.0.0.1:{listen}:127.0.0.1:{target}',host]
+    subprocess.run([*ssh,'-O','forward',*spec],check=True,timeout=10)
+    try:yield
+    finally:subprocess.run([*ssh,'-O','cancel',*spec],check=True,timeout=10)
+
+
+def run(args,work):
+    from urllib.parse import urlsplit
+    env=dict(os.environ,ORANGE_LINK_TRIAL=str(work),ORANGE_LINK_LIB=str(args.bridge.resolve(strict=True)))
+    def publish(name,value):
+        pending=work/(name+'.tmp')
+        pending.write_text(json.dumps(value))
+        pending.rename(work/name)
+    def event(name,limit=45):
+        deadline=time.monotonic()+limit
+        while not (work/name).exists():
+            if ui.poll() is not None or time.monotonic()>deadline:
+                raise RuntimeError('Missing desktop barrier: '+name)
+            time.sleep(.06)
+        return json.loads((work/name).read_bytes())
+    ssh=['ssh','-T','-F','/dev/null','-S',str(args.socket),'-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no']
+    program=shlex.join(['python3','-I','-u','-c',REMOTE,args.release,args.node_sha256,NINE])
+    subprocess.run([*ssh,'-O','check',args.host],check=True,timeout=6)
+    command=['flutter','--suppress-analytics','--no-version-check','test','--no-pub','-r','expanded','acceptance/network_link_test.dart']
+    with subprocess.Popen(command,cwd=ROOT/'apps/desktop',env=env,start_new_session=True) as ui:
+        try:
+            event('ready',1200)
+            with ExitStack() as lifetime,subprocess.Popen([*ssh,args.host,program],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as remote:
+                try:
+                    offer=json.loads(receive(remote,85))
+                    origin=urlsplit(offer['endpoint'])
+                    assert origin.scheme=='https' and origin.hostname=='127.0.0.1' and origin.port>=1024 and offer['model_sha256']==NINE
+                    with socket.socket() as s:
+                        s.bind(('127.0.0.1',0))
+                        port=s.getsockname()[1]
+                    with tunnel(ssh,args.host,'-L',port,origin.port):
+                        publish('offer',dict(offer,endpoint=f'https://127.0.0.1:{port}'))
+                        req=event('request')
+                        send(remote,'pending')
+                        status=json.loads(receive(remote))
+                        assert status['registration']==dict(peer=req['peer'],device=offer['device'],caller=req['caller'],request_id=req['id'])
+                        authority=work/'authority'
+                        authority.mkdir(mode=0o700)
+                        ctl=args.coordinator.resolve(strict=True)
+                        key=subprocess.check_output([ctl,'keygen',authority],text=True).strip()
+                        binding=work/'binding.json'
+                        binding.write_bytes(subprocess.check_output([ctl,'propose',authority,req['caller'],status['node']]))
+                        process=lifetime.enter_context(subprocess.Popen([ctl,'managed',authority,binding,'360'],stdout=subprocess.PIPE))
+                        def stop():
+                            if process.poll() is None:process.send_signal(signal.SIGINT)
+                            process.wait(timeout=12)
+                        lifetime.callback(stop)
+                        url=receive(process).decode().strip()
+                        addr=urlsplit(url)
+                        assert addr.hostname=='127.0.0.1' and addr.scheme=='http'
+                        lifetime.enter_context(tunnel(ssh,args.host,'-R',addr.port,addr.port))
+                        send(remote,dict(relay=url,coordinator=key,binding=json.loads(binding.read_bytes())))
+                        assert json.loads(receive(remote))=='approved'
+                        publish('approved',True)
+                        event('reviewed')
+                    with socket.socket() as s:
+                        s.settimeout(1)
+                        assert s.connect_ex(('127.0.0.1',port))!=0
+                    publish('cut',True)
+                    result=event('finished',200)
+                    send(remote,result)
+                    assert ui.wait(timeout=30)==0 and process.wait(timeout=12)==0
+                    evidence=json.loads(receive(remote,62))
+                    assert remote.wait(timeout=8)==0
+                    print('NETWORK_UBUNTU_DESKTOP '+json.dumps(evidence,sort_keys=True),flush=True)
+                finally:
+                    remote.stdin.close()
+                    remote.wait(timeout=65)
+        finally:
+            if ui.poll() is None:
+                os.killpg(ui.pid,signal.SIGTERM)
+                ui.wait(timeout=12)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    for arg in ['socket','bridge','coordinator']:parser.add_argument('--'+arg,type=Path,required=True)
+    for arg in ['release','node-sha256','host']:parser.add_argument('--'+arg,required=True)
+    opts=parser.parse_args()
+    if not __debug__ or not (opts.socket.is_socket() and opts.socket.stat().st_uid==os.getuid()
+        and re.fullmatch('[a-f0-9]{16,64}',opts.release) and re.fullmatch('[a-f0-9]{64}',opts.node_sha256)
+        and re.fullmatch('[a-z0-9_-]+@[A-Za-z0-9.-]+',opts.host)):raise ValueError('Private test inputs required')
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix='oa-link-ui-',dir='/private/tmp') as tmp:
+        run(opts,Path(tmp))
