@@ -11,7 +11,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     net::{Ipv4Addr, SocketAddr},
-    time::Duration,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use tokio::time::timeout;
 
@@ -107,9 +108,28 @@ impl Destination {
     }
 }
 
+// Reuse only an idle, successfully completed transport. The permit and
+// the caller's message never enter this cache. Concurrent calls cannot
+// share a checked-out connection, so no lock is held during IO.
+const MAX_IDLE: usize = 2;
+const REUSE_FOR: Duration = Duration::from_secs(8);
+const ACCEPT_IDLE: Duration = Duration::from_secs(18);
+struct Idle {
+    peer: EndpointAddr,
+    connection: Connection,
+    completed: usize,
+    since: Instant,
+}
+impl Idle {
+    fn alive(&self) -> bool {
+        self.since.elapsed() < REUSE_FOR && self.connection.close_reason().is_none()
+    }
+}
+
 #[derive(Clone)]
 pub struct Network {
     endpoint: Endpoint,
+    idle: Arc<Mutex<Vec<Idle>>>,
     role: Role,
     relay: Option<RelayUrl>,
     approved_peer: Option<Ipv4Addr>,
@@ -136,6 +156,7 @@ impl Network {
         }
         Ok(Self {
             endpoint,
+            idle: Default::default(),
             role,
             relay: Some(relay),
             approved_peer: None,
@@ -175,6 +196,7 @@ impl Network {
         }
         Ok(Self {
             endpoint,
+            idle: Default::default(),
             role,
             relay: None,
             approved_peer: Some(peer),
@@ -197,6 +219,9 @@ impl Network {
         Ok(Destination(addr.with_ip_addr(ip)))
     }
     pub async fn close(&self) {
+        if let Ok(mut cache) = self.idle.lock() {
+            cache.clear();
+        }
         self.endpoint.close().await;
     }
     pub fn direct_sockets(&self) -> Vec<SocketAddr> {
@@ -237,10 +262,23 @@ impl Network {
         if bytes.len() > cap {
             return Err(Error::Invalid);
         }
-        let conn = timeout(CONNECT, self.endpoint.connect(to.0.clone(), alpn))
-            .await
-            .map_err(offline)?
-            .map_err(offline)?;
+        let cached = {
+            let mut cache = self.idle.lock().map_err(offline)?;
+            cache.retain(Idle::alive);
+            cache
+                .iter()
+                .position(|v| v.peer == to.0 && v.connection.alpn() == alpn)
+                .map(|i| cache.swap_remove(i))
+        };
+        let (conn, completed) = if let Some(idle) = cached {
+            (idle.connection, idle.completed)
+        } else {
+            let conn = timeout(CONNECT, self.endpoint.connect(to.0.clone(), alpn))
+                .await
+                .map_err(offline)?
+                .map_err(offline)?;
+            (conn, 0)
+        };
         if conn.remote_id() != to.0.id || conn.alpn() != alpn {
             return Err(Error::Invalid);
         }
@@ -250,7 +288,26 @@ impl Network {
         send.write_all(&bytes).await.map_err(unknown)?;
         send.finish().map_err(unknown)?;
         let raw = recv.read_to_end(limit).await.map_err(unknown)?;
-        serde_json::from_slice(&raw).map_err(unknown)
+        self.check_path(&conn).map_err(unknown)?;
+        let result = serde_json::from_slice(&raw).map_err(unknown)?;
+        if completed + 1 < protocol::STREAMS_PER_CONNECTION
+            && conn.close_reason().is_none()
+            && let Ok(mut cache) = self.idle.lock()
+        {
+            cache.retain(|idle| {
+                idle.alive() && !(idle.peer == to.0 && idle.connection.alpn() == alpn)
+            });
+            if cache.len() >= MAX_IDLE {
+                cache.remove(0);
+            }
+            cache.push(Idle {
+                peer: to.0.clone(),
+                connection: conn,
+                completed: completed + 1,
+                since: Instant::now(),
+            });
+        }
+        Ok(result)
     }
     pub async fn control(&self, to: &Destination, op: Control) -> Result<Decision> {
         let reply = timeout(
@@ -352,7 +409,7 @@ impl Network {
     }
 
     /// The handler receives the authenticated peer, not an identity supplied
-    /// inside the JSON. One stream per connection and a bounded read deadline.
+    /// inside the JSON. Each stream has a fresh request and bounded deadline.
     pub async fn serve_control<F, Fut>(&self, handler: F) -> Result<()>
     where
         F: Fn(String, Control) -> Fut + Clone + Send + Sync + 'static,
@@ -480,8 +537,7 @@ impl Network {
                     let this=self.clone();
                     sessions.spawn(async move {
                         // A malformed stream closes only this connection.
-                        let result = this.respond(next, alpn, cap, limit, service);
-                        let _ = timeout(CALL_TIMEOUT,result).await;
+                        let _ = this.respond(next,alpn,cap,limit,service).await;
                     });
                 }
             }
@@ -502,22 +558,40 @@ impl Network {
         F: Fn(String, A) -> Fut,
         Fut: Future<Output = B>,
     {
-        let conn = next.await.map_err(offline)?;
+        let conn = timeout(CONNECT, next)
+            .await
+            .map_err(offline)?
+            .map_err(offline)?;
         if conn.alpn() != alpn {
             return Err(Error::Invalid);
         }
-        self.check_path(&conn)?;
-        let (mut send, mut recv) = conn.accept_bi().await.map_err(offline)?;
-        let raw = recv.read_to_end(cap).await.map_err(invalid)?;
-        let message = serde_json::from_slice(&raw).map_err(invalid)?;
-        let answer = service(conn.remote_id().to_string(), message).await;
-        let response = serde_json::to_vec(&answer).map_err(invalid)?;
-        if response.len() > limit {
-            return Err(Error::Invalid);
+        let peer = conn.remote_id().to_string();
+        for _ in 0..protocol::STREAMS_PER_CONNECTION {
+            self.check_path(&conn)?;
+            let (mut send, mut recv) = timeout(ACCEPT_IDLE, conn.accept_bi())
+                .await
+                .map_err(offline)?
+                .map_err(offline)?;
+            timeout(CALL_TIMEOUT, async {
+                let raw = recv.read_to_end(cap).await.map_err(invalid)?;
+                self.check_path(&conn)?;
+                let message = serde_json::from_slice(&raw).map_err(invalid)?;
+                // The service repeats binding, presence and one-use checks
+                // on every stream, including previously authenticated peers.
+                let answer = service(peer.clone(), message).await;
+                let response = serde_json::to_vec(&answer).map_err(invalid)?;
+                if response.len() > limit {
+                    return Err(Error::Invalid);
+                }
+                self.check_path(&conn)?;
+                send.write_all(&response).await.map_err(offline)?;
+                send.finish().map_err(offline)?;
+                send.stopped().await.map_err(offline)?;
+                Ok::<_, Error>(())
+            })
+            .await
+            .map_err(offline)??;
         }
-        send.write_all(&response).await.map_err(offline)?;
-        send.finish().map_err(offline)?;
-        let _ = send.stopped().await;
         Ok(())
     }
 }

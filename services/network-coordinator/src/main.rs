@@ -84,9 +84,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _=relay.closed()=>Ok(()),
                 _=tokio::signal::ctrl_c()=>Ok(()),
             };
-            let shutdown = relay.shutdown().await;
+            // Deliver the QUIC close while the relay is still reachable.
             net.close().await;
-            shutdown?;
+            relay.shutdown().await?;
             stopped?;
         }
         ("serve", [relay]) => {
