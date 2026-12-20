@@ -2,7 +2,7 @@
 No external network, user profile, or credential in argv. Ephemeral keys only.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
@@ -64,7 +64,10 @@ def exercise(base, runtime, binaries):
         (node/'target.json').write_bytes(wire(dict(
             binding=json.loads(binding.read_bytes()),peer=peer,key=key,device=offer['device'],
             cert_hex=offer['cert_hex'],endpoint=offer['endpoint'])))
-        with serving(control,'managed',coord,binding,'300',with_process=True) as (url,managed):
+        with ExitStack() as life:
+            def start(*ports):
+                return life.enter_context(serving(control,'managed',coord,binding,'300',*ports,with_process=True))
+            url,managed=start()
             assert url.startswith('http://127.0.0.1:')
             args=[url,authority,binding]
             def action(op,folder,other):
@@ -99,6 +102,20 @@ def exercise(base, runtime, binaries):
                 proof=task['approval']
                 first=call('submit',wire(task).decode(),direct=target)
                 assert first['approval']==proof and first['id']==uid
+                # Lose both the relay and authority process after acceptance.
+                # Use only the original identity, port, and read operation.
+                restart=time.monotonic()
+                managed.send_signal(signal.SIGINT)
+                assert managed.wait(timeout=12)==0
+                port=urlsplit(url).port
+                with socket.socket() as blocked:
+                    blocked.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                    blocked.bind(('127.0.0.1',port))
+                    blocked.listen()
+                    refused=subprocess.run([control,'managed',coord,binding,'3',str(port)],capture_output=True,timeout=8)
+                    assert refused.returncode!=0 and not refused.stdout
+                same,managed=start(str(port))
+                assert url==same
                 until=time.monotonic()+145
                 while time.monotonic()<until:
                     answer=call('get',uid)
@@ -107,6 +124,7 @@ def exercise(base, runtime, binaries):
                         break
                     time.sleep(.3)
                 assert answer['phase']=='completed' and marker in answer['result']
+                print('NETWORK_RESTART samePort=true occupiedPort=denied originalOnly=true recoveryMs='+str(int((time.monotonic()-restart)*1000)),flush=True)
                 assert call('get',uid,direct=target)==answer
                 assert call('forget',uid)['phase']=='deleted'
                 print('NETWORK_SWITCH directSubmit=1 relayRead=true directRead=true sameReceipt=true route=loopback',flush=True)

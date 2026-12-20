@@ -14,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(folder);
     local::root(dir)?;
     let db = dir.join("bindings.sqlite");
-    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | managed DIR BINDING_JSON SECONDS | serve DIR RELAY | \
+    const USAGE: &str = "keygen/id DIR | propose DIR CALLER NODE | managed DIR BINDING_JSON SECONDS [LOOPBACK_PORT] | serve DIR RELAY | \
         approve/revoke DIR RELAY COORDINATOR_ID BINDING_JSON EXPECTED_PARTNER";
     match (command.as_str(), params) {
         ("keygen", []) => println!("{}", local::create(dir)?),
@@ -30,8 +30,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let b = Authority::open(&db)?.propose(caller.clone(), node.clone())?;
             println!("{}", serde_json::to_string(&b)?);
         }
-        ("managed", [binding, seconds]) => {
+        ("managed", [binding, seconds, port @ ..]) if port.len() <= 1 => {
             use std::time::Duration;
+            // An operator may restore a single existing binding at the
+            // approved URL. Never fall back to another port or public bind.
+            let port = match port.first() {
+                None => 0,
+                Some(value) => value
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|p| *p >= 1024 && p.to_string() == *value)
+                    .ok_or("expected a loopback port from 1024 through 65535")?,
+            };
             let b = local::binding(Path::new(binding))?;
             let auth = Authority::open(&db)?;
             let observer = Authority::open(&db)?;
@@ -41,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let key = local::key(dir)?;
             let lifetime = Duration::from_secs(seconds.parse()?);
             let group = [key.public().to_string(), b.caller.clone(), b.node.clone()];
-            let relay = network_relay::Relay::start(0, group, lifetime).await?;
+            let relay = network_relay::Relay::start(port, group, lifetime).await?;
             let url = relay.url();
             let net = Network::relay_only(key, Role::Coordinator, &url).await?;
             if !observer.relay_allowed(&b)? {
