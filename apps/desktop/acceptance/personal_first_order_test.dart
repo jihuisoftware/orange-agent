@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/src/rust/api/host.dart' as host;
 import 'package:orange_desktop/src/rust/api/personal_jobs.dart' show JobLogin;
 import 'package:orange_desktop/src/rust/api/personal_order.dart';
+import 'package:orange_desktop/src/rust/api/personal_checkout.dart';
 import 'package:orange_desktop/src/rust/api/personal_result.dart';
 import 'package:orange_desktop/src/rust/frb_generated.dart';
 
@@ -35,7 +36,12 @@ void main() {
   Future<String> proof(JobLogin login, String operation) async {
     final uri = Uri.parse(login.loginUrl);
     expect(uri.origin, 'https://127.0.0.1:43122');
-    expect(uri.path, '/api/v1/auth/desktop-text-$operation');
+    expect(
+      uri.path,
+      operation == 'checkout'
+          ? '/api/v1/auth/desktop-test-checkout'
+          : '/api/v1/auth/desktop-text-$operation',
+    );
     expect(uri.queryParameters.keys, unorderedEquals(['grant', 'verifier']));
     signal('$operation.json', uri.queryParameters);
     return readSignal('$operation.proof');
@@ -53,6 +59,82 @@ void main() {
     );
     final h = session.handle;
     try {
+      final purchase = await beginCheckoutLogin(
+        handle: h,
+        localCertificatePem: pem,
+      );
+      final buyer = purchase.pairingHandle;
+      await confirmCheckoutLogin(
+        handle: h,
+        pairingHandle: buyer,
+        proof: await proof(purchase, 'checkout'),
+      );
+      final catalog = await readCheckoutPage(handle: h, pairingHandle: buyer);
+      expect(catalog.orders, isEmpty);
+      final pack = catalog.offers.single;
+      expect(
+        [pack.currency, pack.amountMinor, pack.microcredits],
+        ['usd', '500', '9000'],
+      );
+      final record = await createTestCheckout(
+        handle: h,
+        pairingHandle: buyer,
+        confirmation: catalog.confirmation,
+        offer: pack,
+      );
+      expect(record.state, 'created');
+      final opened = await openTestCheckout(
+        handle: h,
+        pairingHandle: buyer,
+        orderId: record.orderId,
+      );
+      expect(opened.record.state, 'open');
+      // Check the hosted sandbox reference without navigating to any URL.
+      expect(
+        opened.checkoutUrl?.startsWith(
+          'https://checkout.stripe.com/c/pay/cs_test_',
+        ),
+        true,
+      );
+      signal('opened.json', record.orderId);
+      await readSignal('wrong-mode');
+      Future<CheckoutRecord> reconcile() => reconcileTestCheckout(
+        handle: h,
+        pairingHandle: buyer,
+        orderId: record.orderId,
+      );
+      await expectLater(
+        reconcile(),
+        throwsA(
+          isA<host.BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'CHECKOUT_REJECTED',
+          ),
+        ),
+      );
+      await expectLater(
+        reconcile(),
+        throwsA(
+          isA<host.BridgeError>().having(
+            (e) => e.code,
+            'code',
+            'CHECKOUT_READ_REQUIRED',
+          ),
+        ),
+      );
+      signal('rejected.json', true);
+      await readSignal('sandbox');
+      Future<CheckoutRecord> lookup() => readTestCheckout(
+        handle: h,
+        pairingHandle: buyer,
+        orderId: record.orderId,
+      );
+      expect((await lookup()).state, 'open');
+      expect((await reconcile()).state, 'credited');
+      expect((await lookup()).state, 'credited');
+      await disconnectCheckoutLogin(handle: h, pairingHandle: buyer);
+
       final o = await beginOrderLogin(handle: h, localCertificatePem: pem);
       final pairing = o.pairingHandle;
       await confirmOrderLogin(
@@ -61,6 +143,7 @@ void main() {
         proof: await proof(o, 'order'),
       );
       final user = await readOrderContext(handle: h, pairingHandle: pairing);
+      expect([user.userId, user.ownerId], [catalog.userId, catalog.ownerId]);
       final m = (await listOrderModelsV2(
         handle: h,
         pairingHandle: pairing,
