@@ -73,6 +73,13 @@ pub struct MetricsEndpoint {
     _provider: SdkMeterProvider,
 }
 
+impl MetricsEndpoint {
+    /// The optional personal directory shares the existing loopback endpoint.
+    pub(crate) fn personal_index_meter(&self) -> opentelemetry::metrics::Meter {
+        self._provider.meter("orange-personal-index")
+    }
+}
+
 impl Drop for MetricsEndpoint {
     fn drop(&mut self) {
         self.task.abort();

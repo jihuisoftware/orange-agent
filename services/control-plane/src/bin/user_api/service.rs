@@ -249,13 +249,13 @@ async fn serve(
     let app = app.merge(orange_control_plane::health::router(store.pool().clone()));
     let edge = orange_control_plane::http_edge::HttpEdge::new(settings.http_edge);
     let app = edge.protect(app);
-    let (app, _metrics) =
+    let (app, metrics) =
         telemetry::configure_listener(app, ApiRole::User, settings.metrics_bind).await?;
     let app =
         orange_control_plane::diagnostics::observe(app, ApiRole::User, settings.diagnostic_log);
     let api_listener = tokio::net::TcpListener::bind(address).await?;
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    let mut index_stop = stop.subscribe();
+    let index_stop = stop.subscribe();
     let index_sync = if let Some(path) = env::var_os("ORANGE_PERSONAL_INDEXES") {
         if env::var("ORANGE_ENV").as_deref() != Ok("development") {
             return Err("Regional indexes require isolated development databases".into());
@@ -263,20 +263,9 @@ async fn serve(
         let store = artifacts
             .clone()
             .ok_or("Regional indexes require the artifact writer")?;
-        store.configure_regional_indexes(std::path::Path::new(&path))?;
+        store.configure_regional_indexes(std::path::Path::new(&path), metrics.as_ref())?;
         Some(tokio::spawn(async move {
-            let mut clock = tokio::time::interval(std::time::Duration::from_secs(3));
-            clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = index_stop.changed() => break,
-                    _ = clock.tick() => {
-                        if store.refresh_regional_indexes().await.is_err() {
-                            eprintln!("Regional index refresh incomplete, affected searches may be unavailable");
-                        }
-                    }
-                }
-            }
+            store.maintain_regional_indexes(index_stop).await;
         }))
     } else {
         None

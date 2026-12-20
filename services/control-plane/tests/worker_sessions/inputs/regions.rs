@@ -2,6 +2,32 @@
 //! The benchmark measures Axum handler calls, not WAN or inference throughput.
 use super::*;
 use futures_util::{StreamExt, stream};
+// Real listing triggers and committed transactions, but disposable supply and
+// buyer identities. Keep the request off the administration path entirely.
+async fn withdraw_hk(pool: &sqlx::PgPool) -> String {
+    sqlx::query_scalar(
+        "UPDATE personal_listings SET stopped=clock_timestamp()
+        WHERE price_pin='zz-hk' AND stopped IS NULL RETURNING listing_id::text",
+    )
+    .fetch_one(pool)
+    .await
+    .expect("withdraw public listing")
+}
+
+async fn relist_hk(pool: &sqlx::PgPool, prior: &str) {
+    let row = sqlx::query(
+        "INSERT INTO personal_listings(
+        listing_id,node_id,provider,ends,max_jobs,max_credits,price_pin)
+        SELECT gen_random_uuid(),node_id,provider,ends,max_jobs,max_credits,price_pin
+        FROM personal_listings WHERE listing_id=$1::text::uuid AND stopped IS NOT NULL",
+    )
+    .bind(prior)
+    .execute(pool)
+    .await
+    .expect("relist approved terms");
+    assert_eq!(row.rows_affected(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn outage() {
     let (c, gateway, mut connection, mut node, _journal, token, _) = trial_fixture().await;
@@ -87,7 +113,7 @@ async fn outage() {
     if let Some(path) = indexes.as_ref() {
         let path = std::path::Path::new(path);
         c.f.objects
-            .configure_regional_indexes(path)
+            .configure_regional_indexes(path, None)
             .expect("isolated indexes");
         // No implicit single-writer fallback while bootstrapping.
         assert_eq!(run(&request).await.0, 503);
@@ -237,24 +263,88 @@ async fn outage() {
     // Each principal sees a different permission set, even with identical
     // model and region filters. Only authorized results enter the top ten.
     let (_, _, _, other) = super::last_slot::other(&c).await;
+    let (shutdown, stop) = tokio::sync::watch::channel(false);
+    let mut burst_us = 0;
+    let sync = if indexes.is_some() {
+        let old_page = regional(&c, &token, &spec, &[]).await;
+        let old: orange_protocol::personal_sharing::Candidate =
+            serde_json::from_value(old_page["directory"]["candidates"][0].clone()).unwrap();
+        assert_eq!(old.region, "hk");
+        let r = preparation(&c);
+        let stale = json!({"selection":old.selection(),"search":spec,"user_id":r.user_id,
+            "owner_id":r.owner_id,"invocation_id":r.invocation_id,
+            "root_budget_id":r.root_budget_id,"prompt":"Stale fixture","consent":r.consent});
+        let stored = || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM artifacts")
+                .fetch_one(pool)
+                .await
+                .unwrap()
+        };
+        let before = stored().await;
+        // Backlog across five batches while the synchronizer is down.
+        sqlx::query("DO $$
+          DECLARE previous personal_listings%ROWTYPE;
+          BEGIN
+            FOR seq IN 1..513 LOOP
+               UPDATE personal_listings SET stopped=clock_timestamp()
+                  WHERE price_pin='zz-hk' AND stopped IS NULL RETURNING * INTO STRICT previous;
+               INSERT INTO personal_listings(listing_id,node_id,provider,ends,max_jobs,max_credits,price_pin)
+                  VALUES(gen_random_uuid(),previous.node_id,previous.provider,previous.ends,
+                      previous.max_jobs,previous.max_credits,previous.price_pin);
+            END LOOP;
+          END $$").execute(pool).await.expect("offline backlog");
+        let (status, body) = run(&request).await;
+        assert_eq!(status, 409);
+        assert!(body.get("directory").is_none());
+        let begin = std::time::Instant::now();
+        let objects = c.f.objects.clone();
+        let task = tokio::spawn(async move { objects.maintain_regional_indexes(stop).await });
+        tokio::time::timeout(Duration::from_secs(6), async {
+            loop {
+                let (status, page) = run(&request).await;
+                if status == 200 {
+                    assert_eq!(page["directory"]["candidates"].as_array().unwrap().len(), 4);
+                    break;
+                }
+                assert_eq!(status, 409);
+                assert!(page.get("directory").is_none());
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("backlog caught up without five heartbeat waits");
+        burst_us = begin.elapsed().as_micros();
+        // Same owner, machine, price and region. The new listing must never
+        // inherit consent to upload the old offer's message.
+        let fresh = regional(&c, &token, &spec, &[]).await;
+        assert_ne!(
+            fresh["directory"]["candidates"][0]["offer_id"],
+            old.offer_id
+        );
+        assert!(fresh["directory"]["observed_unix"].as_i64().unwrap() < old.valid_until);
+        let (status, _) = call(&c, &token, "offers/review", Some(&r.invocation_id), &stale).await;
+        assert_eq!(status, 409);
+        assert_eq!(stored().await, before);
+        println!(
+            "PERSONAL_INDEX_REPLACEMENT same_rate=true unexpired=true stale_review=409 uploads=0"
+        );
+        Some(task)
+    } else {
+        None
+    };
     let started = std::time::Instant::now();
     let mut times = Vec::new();
+    let mut rotations = Vec::new();
     let seconds = std::env::var("ORANGE_PERSONAL_MATCH_SECONDS")
         .ok()
         .map(|s| s.parse::<u64>().expect("seconds"))
         .unwrap_or(0);
-    assert!(seconds <= 120);
+    assert!(seconds <= 360);
     let mut waves = 0_u64;
     let mut refusals = 0;
     let mut unaffected = 0;
     while waves < 8 || started.elapsed() < Duration::from_secs(seconds) {
         waves += 1;
-        if indexes.is_some() && waves.is_multiple_of(12) {
-            c.f.objects
-                .refresh_regional_indexes()
-                .await
-                .expect("scheduled refresh");
-        }
         connection
             .heartbeat_node_control("priced-test", &mut node)
             .await
@@ -298,6 +388,39 @@ async fn outage() {
             refusals += 8;
             unaffected += 8;
             lock.rollback().await.expect("clear fault");
+        }
+        if sync.is_some() && waves % 4 == 1 {
+            let begin = std::time::Instant::now();
+            let prior = withdraw_hk(pool).await;
+            let withdrawn = async |i: u32| {
+                let friend = i.is_multiple_of(2);
+                let (status, page) = call(
+                    &c,
+                    if friend { &token } else { &other },
+                    "offers/match",
+                    Some("withdraw"),
+                    &request,
+                )
+                .await;
+                assert_eq!(status, 200, "withdrawal {page}");
+                let offers = page["directory"]["candidates"].as_array().unwrap();
+                assert_eq!(offers.len(), if friend { 3 } else { 2 });
+                assert!(offers.iter().all(|o| o["region"] != "hk"));
+                assert_eq!(
+                    offers.len(),
+                    page["model"]["offers"].as_array().unwrap().len()
+                );
+            };
+            stream::iter(0..8)
+                .map(withdrawn)
+                .buffer_unordered(8)
+                .collect::<Vec<_>>()
+                .await;
+            relist_hk(pool, &prior).await;
+            let (status, page) = run(&request).await;
+            assert_eq!(status, 200, "relist {page}");
+            assert_eq!(page["directory"]["candidates"][1]["region"], "hk");
+            rotations.push(begin.elapsed().as_micros());
         }
         let read = async |n: u32| {
             let start = std::time::Instant::now();
@@ -356,7 +479,27 @@ async fn outage() {
         percentile(95),
         percentile(99)
     );
-    if indexes.is_some() {
+    if let Some(task) = sync {
+        shutdown.send(true).expect("maintenance active");
+        tokio::time::timeout(Duration::from_secs(6), task)
+            .await
+            .expect("bounded shutdown")
+            .unwrap();
+        rotations.sort_unstable();
+        assert!(rotations.len() >= 2);
+        let events: i64 =
+            sqlx::query_scalar("SELECT revision FROM personal_public_heads WHERE region_id='hk'")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(events, 1 + 1026 + 2 * rotations.len() as i64);
+        let p95 = rotations[(rotations.len() * 95).div_ceil(100) - 1];
+        println!(
+            "PERSONAL_INDEX_CHURN backlog=1026 catchup_us={burst_us} rotations={} withdrawn_checks={} relist_checks={} events={events} cycle_p95_us={p95} stale=0 effects=0",
+            rotations.len(),
+            rotations.len() * 8,
+            rotations.len()
+        );
         let moved = &extra[1].0.node;
         sqlx::query("UPDATE nodes SET region_id='cn' WHERE node_id=$1")
             .bind(moved)

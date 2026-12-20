@@ -5,6 +5,7 @@ from pathlib import Path
 import argparse
 import json
 import os
+import re
 import runpy
 import secrets
 import socket
@@ -77,6 +78,33 @@ class Cluster:
         raise TimeoutError("No new heartbeat for " + self.name)
 
 
+def expect_metrics(port, down=None, recovered=False):
+    deadline = time.monotonic() + 10
+    expected = {key: int(key != down) for key in REGIONS}
+    while time.monotonic() < deadline:
+        status, _, body = request(f"http://127.0.0.1:{port}", "/metrics")
+        if status != 200:
+            raise RuntimeError("Local metrics unavailable")
+        values = {}
+        for line in body.decode().splitlines():
+            if not line.startswith("orange_personal_index_"):
+                continue
+            item = re.fullmatch(
+                r'orange_personal_index_(ready|last_sync_seconds|remaining|failures_total|wait_timeouts_total)'
+                r'\{region="(cn|hk|us|jp)"\} ([0-9.eE+-]+)', line)
+            if not item:
+                raise RuntimeError("Unexpected regional series or label")
+            name, region, number = item.groups()
+            values.setdefault(name, {})[region] = float(number)
+        if (values.get("ready") == expected
+                and all(values.get("remaining", {}).get(r) == 0 for r in REGIONS)
+                and all(values.get("last_sync_seconds", {}).get(r, 0) > 0 for r in REGIONS)
+                and ((down is None and not recovered) or values.get("failures_total", {}).get("hk", 0) >= 1)):
+            return
+        time.sleep(.2)
+    raise TimeoutError("Regional metrics did not reflect the observed outage and recovery")
+
+
 def exercise(root, args, writer, peers, config):
     model = json.loads((ROOT / "config/local-model.lock.json").read_bytes())["model"]
     if model["repository"] != "Qwen/Qwen2.5-0.5B-Instruct-GGUF":
@@ -96,22 +124,28 @@ def exercise(root, args, writer, peers, config):
     writer.sql("postgres", "CREATE DATABASE orange_fixture_dev")
     path = root / "peers.json"
     path.write_text(json.dumps([peer.create_index() for peer in peers.values()]))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        metrics = sock.getsockname()[1]
     app = dict(PATH=os.defpath, DATABASE_URL=writer.url + "orange_fixture_dev", ORANGE_ENV="development",
                ORANGE_USER_BIND="127.0.0.1:0", ORANGE_USER_CONFIG_FILE=str(config),
                ORANGE_METER_CONFIG=str(counter), ORANGE_ARTIFACT_ROOT=str(objects),
-               ORANGE_PERSONAL_INDEXES=str(path), ORANGE_METRICS_BIND="127.0.0.1:0")
+               ORANGE_PERSONAL_INDEXES=str(path), ORANGE_METRICS_BIND=f"127.0.0.1:{metrics}")
     with weight_slot(weight, model), listening(args.binary.resolve(strict=True), app, "User API") as origin:
         before = {key: peer.heartbeat() for key, peer in peers.items()}
+        expect_metrics(metrics)
         peers["hk"].stop()
         for key in ("us", "cn", "jp"):
             peers[key].heartbeat(before[key])
         if request(origin, "/api/v1/session")[0] != 401:
             raise RuntimeError("Lost identity protection during an index outage")
+        expect_metrics(metrics, down="hk")
         peers["hk"].start()
         peers["hk"].heartbeat(before["hk"])
+        expect_metrics(metrics, recovered=True)
     if json.loads((meter / "process.json").read_bytes())["phase"] != "stopped":
         raise RuntimeError("Counter exit not confirmed")
-    print("PERSONAL_INDEX_SERVICE processes=5 hk=stopped,restarted other_heartbeats=3 auth=401 counter=stopped", flush=True)
+    print("PERSONAL_INDEX_SERVICE processes=5 hk=stopped,restarted other_heartbeats=3 auth=401 counter=stopped metrics=up,down,up labels=region", flush=True)
 
 
 def main():
@@ -119,7 +153,7 @@ def main():
     cli.add_argument("--pg-bin", type=Path, default=Path("/opt/homebrew/opt/postgresql@17/bin"))
     cli.add_argument("--binary", type=Path, default=ROOT / "target/debug/orange-user-api")
     cli.add_argument("--runtime", type=Path, default=ROOT / ".local/model-runtime")
-    cli.add_argument("--seconds", type=int, choices=range(121), default=0, metavar="0..120")
+    cli.add_argument("--seconds", type=int, choices=range(361), default=0, metavar="0..360")
     args = cli.parse_args()
     discovery = runpy.run_path(str(ROOT / "scripts/check-personal-http-metrics.py"))["discovery"]
     os.umask(0o077)

@@ -162,7 +162,9 @@ python3.12 -I trial.py --database-url-file "$DB_FILE" withdraw "$INVITE_ID"
 
 可选的分区检索只在开发环境中启用。给 User API 配置受信计量和对象存储，再把 `ORANGE_PERSONAL_INDEXES` 指向当前用户所有、权限 0600 的私有 JSON 文件。文件为四项数组，每项包含 `region`（us、jp、cn、hk 各一项）、`address`（仅回环 IP，可接独立的加密隧道）、`port`（整数）、`database`（如 orange_index_hk_dev）、`username` 和 `password`。使用四个独立空 PostgreSQL 库和只对各自库有建 schema 权限的账号。索引连接本身不用 TLS。不要将配置放入包或版本库。
 
-首次启动创建各库的 orange_index 架构，每 3 秒每区最多同步 256 条，仅存公开挂牌编号、模型摘要、输出上限、截止时间及同步游标。好友、价格、在线检查与交易留在主库。索引超过 45 秒未刷新、进度不符、任一指定区不可用或每区预选超过 4096 条时，整次公开匹配失败。可单独查询其他地区或仅查好友。分支历史冲突时先核对唯一订单主库，再改用新空索引库重建，禁止手改游标。未配置时维持单库模式。
+首次启动创建各库的 orange_index 架构，各区独立刷新，每 3 秒检查一次。查询发现落后可唤醒同步，等候最多 650 毫秒。每批 256 条，连续追赶最多 16 批。索引仅存公开挂牌编号、模型摘要、输出上限、截止时间及同步游标。好友、价格、在线检查与交易留在主库。索引超过 45 秒未刷新、进度不符、任一指定区不可用或每区预选超过 4096 条时，整次公开匹配失败。可单独查询其他地区或仅查好友。分支历史冲突时先核对唯一订单主库，再改用新空索引库重建，禁止手改游标。未配置时维持单库模式。
+
+开启分区后可在独立的回环 `ORANGE_METRICS_BIND` 上读取 `/metrics`。按 `region` 核对 `orange_personal_index_` 前缀下的 `ready`、`last_sync_seconds`、`remaining`、`failures_total` 和 `wait_timeouts_total`。前两项分别表示最近一次刷新是否追平、最近成功提交的 Unix 秒数。即使追平标记为 1，仍需检查距上次成功是否超过 45 秒。积压量按最近提交时的主库进度计算。任何指标均不用于批准接单。
 
 ```sh
 python3.12 -I trial.py --database-url-file "$DB_FILE" list-node --provider "$PROVIDER_OWNER" --node "$NODE_ID" --hours 4 --max-jobs 10 --max-credits 10000
