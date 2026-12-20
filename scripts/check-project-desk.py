@@ -2,6 +2,8 @@
 import argparse
 from pathlib import Path
 import os
+import runpy
+from types import SimpleNamespace
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +27,15 @@ def exercise(base,args):
        ORANGE_CARGO=str(tools['cargo'].resolve()),ORANGE_LLAMA_SERVER=str(model/'build/bin/llama-server'),
        ORANGE_CODER_GGUF=str(model/'v02-coder/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf'))
     command=[tools['flutter'],'--no-version-check','--suppress-analytics','test','--no-pub','--reporter','expanded','acceptance/project_desk_test.dart']
-    if args.git:
+    if args.question_model_host:
+        def handoff(root, _):
+            assert root==base
+            subprocess.run([*command,'--name','completed question becomes a local project draft'],
+                           env=dict(env,OA_QUESTION_MODEL='1'),cwd=ROOT/'apps/desktop',timeout=180,check=True)
+        runpy.run_path(str(ROOT/'scripts/check-chat.py'))['local'](
+            base,SimpleNamespace(model_host=args.question_model_host,runtime=model,references=False,gateway=False),
+            run_case=handoff)
+    elif args.git:
         repo=kit/'examples/rust'
         assert not (repo/'.git').exists() and repo.resolve().is_relative_to(base.resolve())
         def git(*argv):
@@ -69,6 +79,7 @@ if __name__=='__main__':
     parser.add_argument('--package',type=Path)
     tests=parser.add_mutually_exclusive_group()
     tests.add_argument("--git",action="store_true")
+    tests.add_argument('--question-model-host',type=Path,help='Use the pinned 0.5B test host with an isolated Studio project')
     tests.add_argument('--name')
     tests.add_argument('--restart',action='store_true')
     tests.add_argument('--schedule',action='store_true',help='Real packaged Rust app schedule across separate paired clients')

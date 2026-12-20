@@ -1,13 +1,59 @@
 import 'dart:convert';
 
 import 'src/rust/api/host.dart';
+import 'src/rust/api/studio.dart';
 
-/// One explicit copy. No session history, attachment, tool or approval data.
+typedef QuestionOrigin = ({String id, String revision});
+typedef ProjectInput = ({String text, QuestionOrigin? origin});
+
+/// Only the last user-authored question is eligible, never a reply, selected
+/// history or an in-flight request. An explicit draft always takes priority.
+ProjectInput? projectInputFor(
+  String project,
+  StudioSession? room,
+  String draft,
+) {
+  if (room != null &&
+      (room.head.projectId != project ||
+          room.head.archived ||
+          room.head.unconfirmed ||
+          room.pendingPeer != null)) {
+    return null;
+  }
+  if (draft.isNotEmpty) return (text: draft, origin: null);
+  if (room == null ||
+      room.head.hasDraft ||
+      room.draft.isNotEmpty ||
+      room.turns.isEmpty ||
+      room.turns.length != room.head.turnCount ||
+      room.turns.last.answer.trim().isEmpty ||
+      room.preferences?.device?.state == 'unavailable') {
+    return null;
+  }
+  return (
+    text: room.turns.last.question,
+    origin: (id: room.head.id, revision: room.head.revision),
+  );
+}
+
+Future<bool> projectInputCurrent(
+  String handle,
+  String project,
+  ProjectInput input,
+) async {
+  final origin = input.origin;
+  if (origin == null) return true;
+  final current = await openStudioSession(handle: handle, id: origin.id);
+  return projectInputFor(project, current, '') == input;
+}
+
+/// An in-memory draft carries no permission or model-generated instructions.
 typedef ProjectDraft = ({
   String handle,
   String project,
   String revision,
   WorkspaceView workspace,
+  QuestionOrigin? origin,
   String text,
 });
 

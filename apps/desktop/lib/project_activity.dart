@@ -22,7 +22,7 @@ class ProjectActivity extends StatefulWidget {
   final StudioProject project;
   final WorkspaceView workspace;
   final ValueChanged<WorkspaceView>? open;
-  final String input;
+  final ProjectInput? input;
   final ValueChanged<ProjectDraft>? copy;
   @override
   State<ProjectActivity> createState() => _ProjectActivityState();
@@ -64,7 +64,7 @@ class _ProjectActivityState extends State<ProjectActivity>
     }
   }
 
-  Future<void> read({bool open = false, String? copy}) async {
+  Future<void> read({bool open = false, ProjectInput? copy}) async {
     if (hidden || busy) return;
     final ticket = ++epoch;
     final old = snapshot;
@@ -75,6 +75,17 @@ class _ProjectActivityState extends State<ProjectActivity>
       snapshot = null;
     });
     try {
+      if (copy != null &&
+          !await projectInputCurrent(widget.handle, widget.project.id, copy)) {
+        if (mounted && ticket == epoch) {
+          setState(() {
+            busy = false;
+            issue = '会话已变化，请重新打开会话核对需求。';
+          });
+        }
+        return;
+      }
+      if (!mounted || epoch != ticket) return;
       final row = await inspectProjectActivity(
         handle: widget.handle,
         project: widget.project.id,
@@ -103,6 +114,7 @@ class _ProjectActivityState extends State<ProjectActivity>
             revision: widget.project.revision,
             workspace: w,
             text: '',
+            origin: null,
           ));
         }
       }
@@ -110,13 +122,14 @@ class _ProjectActivityState extends State<ProjectActivity>
           old == null &&
           row == null &&
           copy == widget.input &&
-          validProjectInput(copy)) {
+          validProjectInput(copy.text)) {
         widget.copy?.call((
           handle: widget.handle,
           project: widget.project.id,
           revision: widget.project.revision,
           workspace: w,
-          text: copy,
+          text: copy.text,
+          origin: copy.origin,
         ));
       }
     } catch (_) {
@@ -157,6 +170,8 @@ class _ProjectActivityState extends State<ProjectActivity>
   Widget build(BuildContext context) {
     if (hidden) return const SizedBox.shrink();
     final g = snapshot;
+    final input = widget.input;
+    final lastQuestion = input?.origin != null;
     final due = int.tryParse(g?.dueUnix ?? '');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -175,6 +190,12 @@ class _ProjectActivityState extends State<ProjectActivity>
               onPressed: busy ? null : () => read(),
             ),
           ],
+        ),
+        Text(
+          '已授权目录 · ${widget.workspace.displayPath}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall,
         ),
         if (busy) const LinearProgressIndicator(),
         if (issue != null) Text(issue!),
@@ -205,22 +226,31 @@ class _ProjectActivityState extends State<ProjectActivity>
             issue == null &&
             g == null &&
             widget.copy != null &&
-            widget.input.trim().isNotEmpty)
+            input != null &&
+            input.text.trim().isNotEmpty)
           ExpansionTile(
-            key: ValueKey(('activity-requirement', widget.input.hashCode)),
+            key: ValueKey((
+              'activity-requirement',
+              input.origin,
+              input.text.hashCode,
+            )),
             tilePadding: EdgeInsets.zero,
-            title: const Text('核对编程需求'),
+            title: Text(lastQuestion ? '用上次问题编程' : '核对编程需求'),
             children: [
-              if (!validProjectInput(widget.input))
+              if (!validProjectInput(input.text))
                 const Text('请输入单行需求，最多 800 字节。不会截断或自动合并。')
               else ...[
-                SelectableText(widget.input),
+                SelectableText(input.text),
                 Text('目标目录 · ${widget.workspace.displayPath}'),
-                const Text('请先备好配对码，切到后台会清除暂存。只复制当前输入，不带历史、附件或写入授权。配对后仍需手动开始。'),
+                Text(
+                  lastQuestion
+                      ? '只带入上次已完成的提问。回答、其他历史和附件不会带入。需配对后手动开始，写入仍需批准。'
+                      : '只带入当前输入，不带历史或附件。需配对后手动开始，写入仍需批准。',
+                ),
                 FilledButton(
                   key: const ValueKey('activity-stage-requirement'),
-                  onPressed: () => read(copy: widget.input),
-                  child: const Text('复制到编程草稿'),
+                  onPressed: () => read(copy: input),
+                  child: const Text('带入编程草稿'),
                 ),
               ],
             ],

@@ -971,14 +971,15 @@ class StudioPanelState extends State<StudioPanel> {
           final wide =
               size.maxWidth >= 930 &&
               MediaQuery.textScalerOf(context).scale(14) <= 19;
+          ProjectInput? currentInput() => c.busy || c.hidden
+              ? null
+              : projectInputFor(c.projectId, c.room, draft.text);
           Widget details() => StudioActivity(
             workspace: scopes
                 .where((w) => w.workspaceId == c.project?.workspaceId)
                 .firstOrNull,
             onProjectDesk: widget.onProjectDesk,
-            projectInput: c.busy || c.hidden || c.room?.head.archived == true
-                ? ''
-                : draft.text,
+            projectInput: currentInput(),
             onProjectDraft: widget.onProjectDraft == null
                 ? null
                 : (request) {
@@ -990,7 +991,9 @@ class StudioPanelState extends State<StudioPanel> {
                         c.project?.revision != request.revision ||
                         c.project?.locked != false ||
                         !scopes.contains(request.workspace) ||
-                        request.text != draft.text) {
+                        (request.text.isNotEmpty &&
+                            currentInput() !=
+                                (text: request.text, origin: request.origin))) {
                       return;
                     }
                     widget.onProjectDraft!(request);

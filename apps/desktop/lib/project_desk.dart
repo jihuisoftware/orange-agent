@@ -198,6 +198,16 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
         if (active != null || goal.text.isNotEmpty) {
           note = active != null ? '已有编程目标，未覆盖。' : '未填入需求，请检查编程模型和已有输入。';
         } else {
+          final current = await projectInputCurrent(handle, request.project, (
+            text: request.text,
+            origin: request.origin,
+          ));
+          if (!live(ticket)) return;
+          if (!current) {
+            release(handle);
+            setState(() => note = '原会话已变化，暂存需求已清除。请重新核对。');
+            return;
+          }
           final existing = await inspectProjectActivity(
             handle: handle,
             project: request.project,
@@ -211,7 +221,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               goal.text = request.text;
               note = null;
             } else {
-              note = '未启用编程模型。可比较 Git 版本和核对源码，需求保留在项目输入框。';
+              note = '未启用编程模型。可比较 Git 版本和核对源码，请返回项目重新核对需求。';
             }
           } else {
             release(handle);

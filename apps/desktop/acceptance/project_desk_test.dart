@@ -7,6 +7,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show ExternalLibrary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/studio_panel.dart';
 import 'package:orange_desktop/src/rust/api/collaboration.dart'
     show listMissions;
 import 'package:orange_desktop/project_report_panel.dart';
@@ -17,6 +18,15 @@ import 'package:orange_desktop/src/rust/frb_generated.dart';
 import 'package:orange_desktop/first_run_guide.dart';
 import 'package:orange_desktop/main.dart' show OrangeDesktopApp;
 import 'package:orange_desktop/src/rust/api/studio.dart';
+
+// Point the test composer at the real socket host instead of requiring
+// a managed, installed model in the user's application container.
+class _QuestionGateway extends ChatGateway {
+  _QuestionGateway(super.handle, this.model);
+  final ModelConnectionView model;
+  @override
+  Future<ModelConnectionView> localModel() async => model;
+}
 
 class _NoGuide implements GuidePreference {
   const _NoGuide();
@@ -31,6 +41,7 @@ void main() {
   final env = Platform.environment,
       base = Platform.environment['OA_DESK_ROOT']!;
   late HostView profile;
+  late ModelConnectionView local;
   late String handle;
   late WorkspaceView w;
   late String root;
@@ -134,8 +145,17 @@ void main() {
     await RustLib.init(
       externalLibrary: ExternalLibrary.open(env['OA_DESK_BRIDGE']!),
     );
-    profile = await initializeHost(applicationDataDirectory: '$base/profile');
+    final withModel = env['OA_QUESTION_MODEL'] == '1';
+    profile = await initializeHost(
+      applicationDataDirectory: withModel ? '$base/client' : '$base/profile',
+    );
     handle = profile.handle;
+    if (withModel) {
+      local = await connectLocalModel(
+        handle: handle,
+        selectedDirectory: '$base/client/service',
+      );
+    }
   });
   tearDown(() async {
     for (final p in children) {
@@ -1172,6 +1192,100 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 2)));
   }
+  if (env['OA_QUESTION_MODEL'] == '1') {
+    testWidgets('completed question becomes a local project draft', (t) async {
+      root = '$base/tool/examples/rust';
+      w = (await t.runAsync(() => grant(root, 'question-root')))!;
+      final before = snapshot();
+      const title = '已回答的问题';
+      const requirement = '请修复行数输入带首尾空格时的解析错误。';
+      final id = (await t.runAsync(
+        () => createStudioProject(
+          handle: handle,
+          title: title,
+          workspace: scope(w),
+        ),
+      ))!;
+      final state = GlobalKey<StudioPanelState>();
+      t.view.physicalSize = const Size(1280, 960);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.view.resetPhysicalSize);
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StudioPanel(
+              key: state,
+              gateway: _QuestionGateway(handle, local),
+              workspaces: [w],
+            ),
+          ),
+        ),
+      );
+      final c = state.currentState!.c;
+      Future<void> until(bool Function() ready) async {
+        final timeout = DateTime.now().add(const Duration(seconds: 75));
+        while (!ready()) {
+          if (DateTime.now().isAfter(timeout)) {
+            fail('No completed answer: ${c.notice}');
+          }
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await t.pump(const Duration(milliseconds: 80));
+        }
+      }
+
+      await until(
+        () => !c.busy && c.project != null && state.currentState!.canSend,
+      );
+      await t.runAsync(() => c.choose(id));
+      await t.pumpAndSettle();
+      await t.enterText(by('studio-input'), requirement);
+      await t.pump();
+      expect(t.widget<IconButton>(by('studio-send')).onPressed, isNotNull);
+      await t.tap(by('studio-send'));
+      await until(() => !c.busy && c.room?.turns.length == 1);
+      final session = c.room!.head.id;
+      expect(c.room!.turns.single.question, requirement);
+      await t.pumpWidget(const SizedBox());
+      final (tap, wait) = await openLinkedProject(t, title);
+      await tap(by('studio-row-$session'));
+      expect(t.widget<TextField>(by('studio-input')).controller!.text, isEmpty);
+      await tap(by('studio-activity'));
+      await tap(find.text('用上次问题编程'));
+      await tap(by('activity-stage-requirement'));
+      await wait(by('desk-key'));
+      expect(find.textContaining('已暂存单行需求'), findsOneWidget);
+      final secret = (await t.runAsync(() => start(1)))!;
+      await t.enterText(by('desk-key'), secret);
+      await tap(by('desk-pair'));
+      await wait(by('desk-goal'));
+      expect(
+        t.widget<TextField>(by('desk-goal')).controller!.text,
+        requirement,
+      );
+      expect(by('desk-phase'), findsNothing);
+      final history = (await t.runAsync(() async {
+        final sessions = await studioSessions(
+          handle: handle,
+          projectId: id,
+          query: '',
+          archived: false,
+        );
+        return openStudioSession(handle: handle, id: sessions.single.id);
+      }))!;
+      expect(history.turns.single.question, requirement);
+      expect(history.turns.single.answer.trim(), isNotEmpty);
+      expect(history.draft, isEmpty);
+      expect(snapshot(), before);
+      await t.pumpWidget(const SizedBox());
+      debugPrint(
+        'QUESTION_HANDOFF completed=1 original=true paired=true filesUnchanged=true',
+      );
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
   testWidgets('explicit studio input becomes an idle coding draft', (t) async {
     root = '$base/tool/examples/rust';
     w = (await t.runAsync(() => grant(root, 'input-root')))!;

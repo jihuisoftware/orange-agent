@@ -30,7 +30,7 @@ class StudioActivity extends StatefulWidget {
     this.goalSession,
     this.workspace,
     this.onProjectDesk,
-    this.projectInput = "",
+    this.projectInput,
     this.onProjectDraft,
     this.toWorkspaceDraft,
     this.missions,
@@ -38,7 +38,7 @@ class StudioActivity extends StatefulWidget {
   final StudioController studio;
   final WorkspaceView? workspace;
   final ValueChanged<WorkspaceView>? onProjectDesk;
-  final String projectInput;
+  final ProjectInput? projectInput;
   final ValueChanged<ProjectDraft>? onProjectDraft;
   final TextGoalSession? goalSession;
   final bool Function(String)? toWorkspaceDraft;
@@ -171,6 +171,7 @@ class _StudioActivityState extends State<StudioActivity> {
                   project.id,
                   project.revision,
                   workspace,
+                  room?.head.id,
                 )),
                 handle: c.handle,
                 project: project,
