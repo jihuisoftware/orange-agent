@@ -21,6 +21,9 @@ args = parser.parse_args()
 if args.profile in ("personal","platform"):
     programs = ("orange-user-api","orange-worker-gateway","orange-worker") if args.profile=="personal" else PLATFORM_PROGRAMS
     packages = ["-p","orange-control-plane","-p","orange-worker"]
+    if args.profile=="personal":
+        programs+=("orange-personal-node","network-coordinator","network-relay")
+        packages+=["-p","network-coordinator","-p","network-relay"]
     target_args = [part for name in programs for part in ("--bin",name)]
 elif args.profile == "model-manifest":
     programs = ["orange-model-manifest","model-fetch"]

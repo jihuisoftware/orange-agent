@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.12
-"""Package the three independently reproduced local personal binaries and locked notices."""
+"""Package the six independently reproduced local personal binaries and locked notices."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,7 @@ from platform_payload import write_archive
 from rust_notices import notices
 
 ROOT=Path(__file__).resolve().parents[1]
-PROGRAMS=("orange-user-api","orange-worker","orange-worker-gateway")
+PROGRAMS=("orange-user-api","orange-worker","orange-worker-gateway","orange-personal-node","network-coordinator","network-relay")
 
 
 def sha(data):
@@ -65,6 +65,7 @@ def main():
         "contracts/openapi/personal-checkout.v1.json","docs/personal-checkout.md",
         "contracts/openapi/personal-text-order.v1.json","docs/personal-text-order.md",
         "contracts/openapi/personal-sharing.v1.json","contracts/openapi/personal-directory.v1.json","contracts/openapi/personal-delivery-reviews.v1.json","docs/personal-delivery-reviews.md",
+        "crates/protocol/src/personal_sharing.rs","services/network-coordinator/README.md",
         "crates/protocol/src/personal_order.rs","contracts/openapi/artifacts.v1.json","contracts/openapi/account.v1.json","docs/user-job-queries.md",
         "config/worker-isolation-release.v1.json","config/worker-development.example.json",
         "contracts/proto/worker.proto","crates/protocol/generation.lock.json")}

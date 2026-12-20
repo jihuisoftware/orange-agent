@@ -24,7 +24,7 @@ def main():
     if manifest["profile"]!="personal-macos-arm64-v1" or manifest["schema_version"]!=143:
         raise ValueError("Wrong personal distribution")
     expected=manifest["sha256"]
-    required={"trial.py","migrations/0143_personal_supply_sharing.sql","migrations/0142_personal_source_rates.sql","migrations/0141_personal_selection.sql","contracts/openapi/personal-sharing.v1.json","contracts/openapi/personal-directory.v1.json","migrations/0140_personal_delivery_dialogue.sql","contracts/openapi/personal-delivery-reviews.v1.json","docs/personal-delivery-reviews.md","migrations/0138_personal_trial.sql","migrations/0139_personal_market.sql","contracts/openapi/personal-media.v1.json","docs/personal-media.md","migrations/0137_personal_media.sql",
+    required={"trial.py","services/network-coordinator/README.md","crates/protocol/src/personal_sharing.rs","migrations/0143_personal_supply_sharing.sql","migrations/0142_personal_source_rates.sql","migrations/0141_personal_selection.sql","contracts/openapi/personal-sharing.v1.json","contracts/openapi/personal-directory.v1.json","migrations/0140_personal_delivery_dialogue.sql","contracts/openapi/personal-delivery-reviews.v1.json","docs/personal-delivery-reviews.md","migrations/0138_personal_trial.sql","migrations/0139_personal_market.sql","contracts/openapi/personal-media.v1.json","docs/personal-media.md","migrations/0137_personal_media.sql",
               "crates/protocol/src/personal_media.rs","crates/model-runtime/src/personal_media.rs","contracts/openapi/personal-text-stream.v1.json","docs/personal-text-stream.md",
               "migrations/0136_personal_text_stream.sql","crates/protocol/src/personal_stream.rs",
               "contracts/openapi/personal-text-cancel.v1.json","docs/personal-text-cancel.md",
@@ -38,7 +38,7 @@ def main():
         raise ValueError("Missing personal order contracts or migrations")
     if files!=set(expected)|{"manifest.json"}:
         raise ValueError("Unexpected file inventory")
-    if {name for name in files if name.startswith("bin/")}!={"bin/orange-user-api","bin/orange-worker","bin/orange-worker-gateway"}:
+    if {name for name in files if name.startswith("bin/")}!={"bin/orange-user-api","bin/orange-worker","bin/orange-worker-gateway","bin/orange-personal-node","bin/network-coordinator","bin/network-relay"}:
         raise ValueError("Unexpected service inventory")
     for name,h in expected.items():
         path=root/name
