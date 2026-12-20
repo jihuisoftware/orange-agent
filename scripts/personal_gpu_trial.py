@@ -13,6 +13,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 REMOTE = r"""
 import sys,os,hashlib,json,select,time,signal,tempfile,subprocess,sqlite3,fcntl,socket
@@ -108,6 +109,7 @@ def run(work):
         completed=False
         held=None
         waiting=None
+        announced=False
         recovered=False
         with subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,bufsize=0) as proc:
             try:
@@ -119,7 +121,17 @@ def run(work):
                         except Exception:
                             # Collect the original engine's cleanup first.
                             waiting=False
-                    readable=select.select([proc.stdout,sys.stdin],[],[],.04 if args['waiter'] and waiting is None else 1)[0]
+                    if args['handoff'] and not announced and marker.exists() and marker.stat().st_size:
+                        try:
+                            grant=json.loads(marker.read_bytes())['grant']
+                        except ValueError:
+                            continue
+                        with sqlite3.connect((storage/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+                            announced=db.execute("SELECT count(*) FROM grants WHERE state='running' AND grant_id=?",(grant,)).fetchone()==(1,)
+                        if announced:
+                            print('worker-active',flush=True)
+                    watching=(args['waiter'] and waiting is None) or (args['handoff'] and not announced)
+                    readable=select.select([proc.stdout,sys.stdin],[],[],.04 if watching else 1)[0]
                     if sys.stdin in readable:break
                     if proc.stdout not in readable:continue
                     line=proc.stdout.readline(4096)
@@ -198,6 +210,10 @@ def run(work):
         if args['recovery']:
             assert db.execute('SELECT phase,response_digest,cleanup_confirmed FROM cpu_runs').fetchall()==[('authority_lost',None,1)]
             assert db.execute('SELECT count(*) FROM execution_outputs').fetchone()==(0,)
+    if args['handoff']:
+        print('worker-finished',flush=True)
+        assert select.select([sys.stdin],[],[],180)[0]
+        assert sys.stdin.buffer.readline(32)==b'owner-finished\n'
     assert observe()==initial
     record=json.loads((storage/'model/process.json').read_bytes())
     assert record['phase']=='stopped' and not record['cpu_only'] and record['model_sha256']==args['model']
@@ -219,6 +235,18 @@ finally:
 def main():
     assert __debug__
     local_port,node,profile_id=sys.argv[1:]
+    handoff=os.environ.get('ORANGE_TEST_GPU_HANDOFF')
+    if handoff:
+        handoff=Path(handoff)
+        assert handoff.resolve()==handoff and handoff.parent==Path('/private/tmp')
+        assert handoff.name.startswith('oa-handoff-') and handoff.is_dir()
+        assert handoff.stat().st_uid==os.getuid() and not handoff.stat().st_mode&0o077
+        assert not (handoff/'worker-active').exists() and not (handoff/'owner-finished').exists()
+    def wait_for(name,seconds):
+        until=time.monotonic()+seconds
+        while not (handoff/name).is_file():
+            if time.monotonic()>=until:raise TimeoutError('Missing handoff barrier '+name)
+            time.sleep(.04)
     assert 1024<=int(local_port)<=65535
     host=os.environ['ORANGE_TEST_GPU_HOST']
     assert re.fullmatch(r'[a-z_][a-z0-9_-]*@[0-9.]+',host)
@@ -240,7 +268,7 @@ def main():
     forward=['-R',f'127.0.0.1:{local_port}:127.0.0.1:{local_port}',host]
     subprocess.run([*ssh,'-O','forward',*forward],check=True,timeout=10)
     try:
-        args=dict(node=node,waiter=os.getenv('ORANGE_TEST_GPU_WAITER')=='1',contention=os.getenv('ORANGE_TEST_GPU_CONTENTION')=='1',recovery=os.getenv('ORANGE_TEST_GPU_RECOVERY')=='1',profile_id=profile_id,size=len(binary),digest=digest,port=int(local_port),
+        args=dict(node=node,handoff=bool(handoff),waiter=os.getenv('ORANGE_TEST_GPU_WAITER')=='1',contention=os.getenv('ORANGE_TEST_GPU_CONTENTION')=='1',recovery=os.getenv('ORANGE_TEST_GPU_RECOVERY')=='1',profile_id=profile_id,size=len(binary),digest=digest,port=int(local_port),
                   model='74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db')
         for leaf in ['ca.pem','client-aa.pem','client-aa.key']:
             assert (root/leaf).is_file() and not (root/leaf).is_symlink()
@@ -255,11 +283,19 @@ def main():
                 report=json.loads(remote.stdout.readline(8192))
                 print(json.dumps(report),flush=True)
                 assert sys.stdin.readline(20)=='run\n'
+                if handoff:wait_for('owner-ready',180)
                 remote.stdin.write(b'run\n')
                 remote.stdin.flush()
                 import select
                 assert select.select([remote.stdout],[],[],40)[0] and remote.stdout.readline(64)==b'armed\n'
                 print('armed',flush=True)
+                if handoff:
+                    assert select.select([remote.stdout],[],[],45)[0] and remote.stdout.readline(64)==b'worker-active\n'
+                    (handoff/'worker-active').touch(mode=0o600,exist_ok=False)
+                    assert select.select([remote.stdout],[],[],160)[0] and remote.stdout.readline(64)==b'worker-finished\n'
+                    wait_for('owner-finished',170)
+                    remote.stdin.write(b'owner-finished\n')
+                    remote.stdin.flush()
                 readable=select.select([sys.stdin,remote.stdout],[],[],180)[0]
                 if remote.stdout not in readable:raise RuntimeError('Lost test owner or deadline')
                 assert remote.stdout.readline(64)==b'released\n'
