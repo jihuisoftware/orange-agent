@@ -111,6 +111,12 @@ impl ArtifactStore {
         if actor.order.is_none() {
             return Err(ArtifactError::Forbidden);
         }
+        let pages = if spec.scope.public && chosen.is_none() {
+            self.public_pages(actor, owner, regions, i64::from(spec.output_limit))
+                .await?
+        } else {
+            None
+        };
         let mut tx = self.inner.pool.begin().await?;
         authority::scope(&mut tx, actor, owner, false).await?;
         let at: i64 =
@@ -151,6 +157,10 @@ impl ArtifactStore {
         if epochs.len() != regions.len() {
             return Err(ArtifactError::NotReady);
         }
+        let origins = match pages {
+            Some(pages) => Some(pages.verify(&mut tx, regions).await?),
+            None => None,
+        };
         let meter = self
             .inner
             .meter
@@ -203,7 +213,8 @@ impl ArtifactStore {
                      l.max_jobs-l.used_jobs,l.max_credits-l.held-l.spent,
                      current_personal_rate(l.price_pin,l.peak_price,statement_timestamp()),l.allow_free,l.peak_price IS NOT NULL
               FROM personal_listings l CROSS JOIN personal_trial t
-              WHERE $12 AND personal_listing_live(l.listing_id,$10,l.node_id)
+              WHERE $12 AND ($14::text[] IS NULL OR l.listing_id=ANY($14::text[]::uuid[]))
+                    AND personal_listing_live(l.listing_id,$10,l.node_id)
                     AND NOT EXISTS(SELECT FROM personal_invites i WHERE i.listing_id=l.listing_id
                                 AND i.buyer=$10 AND i.revoked_at IS NOT NULL)
             ), candidates AS (
@@ -242,7 +253,7 @@ impl ArtifactStore {
             .bind(i64::from(spec.input_units)).bind(i64::from(spec.output_limit)).bind(spec.maximum.0.units())
             .bind(owner).bind(spec.scope.friends).bind(spec.scope.public)
             .bind(match spec.preference {Preference::Speed=>"speed", Preference::Cost=>"cost",Preference::Balanced=>"balanced"})
-            .fetch_all(&mut *tx).await?;
+            .bind(origins).fetch_all(&mut *tx).await?;
         for row in rows {
             let region: String = row.try_get("region_id")?;
             let epoch = epochs

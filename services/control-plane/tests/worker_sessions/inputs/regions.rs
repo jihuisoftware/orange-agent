@@ -83,6 +83,94 @@ async fn outage() {
     let (status, models) = call(&c, &token, "models", None, &Value::Null).await;
     assert_eq!(status, 200);
     assert_eq!(models["data"][0]["offers"], json!([]));
+    let indexes = std::env::var_os("ORANGE_TEST_REGION_FILE");
+    if let Some(path) = indexes.as_ref() {
+        let path = std::path::Path::new(path);
+        c.f.objects
+            .configure_regional_indexes(path)
+            .expect("isolated indexes");
+        // No implicit single-writer fallback while bootstrapping.
+        assert_eq!(run(&request).await.0, 503);
+        assert_eq!(search("jp").await.0, 200);
+        for _ in 0..2 {
+            c.f.objects
+                .refresh_regional_indexes()
+                .await
+                .expect("catch up");
+        }
+        let endpoints: Vec<Value> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for e in endpoints {
+            use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+            let region = e["region"].as_str().unwrap();
+            let db = PgPoolOptions::new()
+                .max_connections(1)
+                .connect_with(
+                    PgConnectOptions::new_without_pgpass()
+                        .host(e["address"].as_str().unwrap())
+                        .port(e["port"].as_u64().unwrap() as u16)
+                        .database(e["database"].as_str().unwrap())
+                        .username(e["username"].as_str().unwrap())
+                        .password(e["password"].as_str().unwrap()),
+                )
+                .await
+                .expect("test index");
+            let ids: Vec<String> = sqlx::query_scalar(
+                "SELECT origin::text FROM orange_index.postings ORDER BY origin",
+            )
+            .fetch_all(&db)
+            .await
+            .unwrap();
+            let expected:Vec<String>=sqlx::query_scalar("SELECT listing_id::text FROM personal_listings
+                JOIN nodes USING(node_id) WHERE region_id=$1 AND stopped IS NULL ORDER BY listing_id")
+                .bind(region).fetch_all(pool).await.unwrap();
+            assert_eq!(ids, expected);
+            assert_eq!(ids.len(), usize::from(region != "jp"));
+            let columns:Vec<String>=sqlx::query_scalar("SELECT column_name::text FROM information_schema.columns
+                WHERE table_schema='orange_index' AND table_name='postings' ORDER BY ordinal_position")
+                .fetch_all(&db).await.unwrap();
+            assert_eq!(columns, ["origin", "model", "ceiling", "ends"]);
+            if region == "hk" {
+                let mut lock = db.begin().await.unwrap();
+                sqlx::query("LOCK TABLE orange_index.postings IN ACCESS EXCLUSIVE MODE")
+                    .execute(&mut *lock)
+                    .await
+                    .unwrap();
+                let (status, page) = run(&request).await;
+                assert_eq!(status, 503);
+                assert!(page.get("directory").is_none());
+                assert_eq!(search("jp").await.0, 200);
+                let mut us = request.clone();
+                us["search"]["region"] = json!("us");
+                us["additional_regions"] = json!([]);
+                assert_eq!(run(&us).await.0, 200);
+                lock.rollback().await.unwrap();
+                sqlx::query("UPDATE orange_index.cursor_state SET refreshed_at=clock_timestamp()-interval '1 minute'")
+                    .execute(&db).await.unwrap();
+                assert_eq!(run(&request).await.0, 409);
+                c.f.objects
+                    .refresh_regional_indexes()
+                    .await
+                    .expect("heartbeat");
+                let tip: String =
+                    sqlx::query_scalar("SELECT tip::text FROM orange_index.cursor_state")
+                        .fetch_one(&db)
+                        .await
+                        .unwrap();
+                sqlx::query("UPDATE orange_index.cursor_state SET tip=gen_random_uuid()")
+                    .execute(&db)
+                    .await
+                    .unwrap();
+                assert!(c.f.objects.refresh_regional_indexes().await.is_err());
+                assert_eq!(run(&request).await.0, 409);
+                sqlx::query("UPDATE orange_index.cursor_state SET tip=$1::text::uuid")
+                    .bind(tip)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+            db.close().await;
+        }
+    }
     let page = regional(&c, &token, &spec, &all).await;
     assert_eq!(page["regions"], json!(["hk", "us", "jp", "cn"]));
     assert_eq!(
@@ -161,6 +249,12 @@ async fn outage() {
     let mut unaffected = 0;
     while waves < 8 || started.elapsed() < Duration::from_secs(seconds) {
         waves += 1;
+        if indexes.is_some() && waves.is_multiple_of(12) {
+            c.f.objects
+                .refresh_regional_indexes()
+                .await
+                .expect("scheduled refresh");
+        }
         connection
             .heartbeat_node_control("priced-test", &mut node)
             .await
@@ -262,6 +356,26 @@ async fn outage() {
         percentile(95),
         percentile(99)
     );
+    if indexes.is_some() {
+        let moved = &extra[1].0.node;
+        sqlx::query("UPDATE nodes SET region_id='cn' WHERE node_id=$1")
+            .bind(moved)
+            .execute(pool)
+            .await
+            .expect("move retires posting");
+        assert_eq!(run(&request).await.0, 409);
+        assert_eq!(search("jp").await.0, 200);
+        c.f.objects
+            .refresh_regional_indexes()
+            .await
+            .expect("remove retired posting");
+        let (code, page) = run(&request).await;
+        assert_eq!(code, 200);
+        assert_eq!(page["directory"]["candidates"].as_array().unwrap().len(), 3);
+        println!(
+            "PERSONAL_INDEX databases=4 independent=us isolated=hk grants=private stalled=503 expired=409 fork=409 lag=409 move=retired"
+        );
+    }
     let (key, old) = selected(&c, &token, false).await;
     switch("hk", "pause", 1);
     let (code, denied) = run(&request).await;

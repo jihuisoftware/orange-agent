@@ -103,6 +103,7 @@ name = "worker_sessions"
 required-features = ["integration-tests"]
 
 [dependencies]
+futures-util = { version = "=0.3.34", features = ["sink"] }
 http-body = "=1.1.0"
 hyper = { version = "=1.12.0", features = ["server","http1","http2"] }
 hyper-util = { version = "=0.1.21", features = ["server-auto","server-graceful","tokio"] }
@@ -152,7 +153,6 @@ rustix.workspace = true
 
 [dev-dependencies]
 tokio-tungstenite = "=0.29.0"
-futures-util = { version = "=0.3.34", features = ["sink"] }
 jsonschema.workspace = true
 orange-model-runtime.workspace = true
 tempfile.workspace = true

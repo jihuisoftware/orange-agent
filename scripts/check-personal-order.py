@@ -7,7 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
+from contextlib import ExitStack
 
 from local_test_model_memory import weight_slot
 from owned_postgres import database
@@ -29,6 +30,8 @@ def main():
     cli.add_argument("--gpu-binary",type=Path)
     cli.add_argument("--gpu-sha256")
     cli.add_argument("--region-seconds",type=int,default=0,help="Continue the regional load case with repeated HK admission faults for up to 120 seconds")
+    cli.add_argument("--index-clusters",type=Path,help="Optional private test cluster URL directory for --regional-indexes")
+    cli.add_argument("--regional-indexes",action="store_true",help="Use four additional disposable index databases with --regions")
     mode.add_argument("--regions",action="store_true",help="Regional outage, restore and single-writer generation checks")
     mode.add_argument("--pricing",action="store_true",help="Two approved rates with three local CPU deliveries")
     mode.add_argument("--competition",action="store_true",help="Two buyers racing for the same final device slot")
@@ -43,6 +46,10 @@ def main():
     cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order private TLS bridge check")
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     args=cli.parse_args()
+    if args.index_clusters and not args.regional_indexes:
+        cli.error("--index-clusters requires --regional-indexes")
+    if args.regional_indexes and not args.regions:
+        cli.error("--regional-indexes requires --regions")
     if not 0<=args.region_seconds<=120 or (args.region_seconds and not args.regions):
         cli.error("--region-seconds requires --regions and a duration between 0 and 120 seconds")
     if args.gpu_recovery and not args.gpu:
@@ -69,10 +76,24 @@ def main():
     env.update(CARGO_NET_OFFLINE="true", ORANGE_PERSONAL_ORDER_TEST=selected.removesuffix("_order"),
                ORANGE_TEST_USER_CONFIG_FILE=str(config), ORANGE_TEST_MODEL_RUNTIME_ROOT=str(runtime))
     weight = runtime / (model["sha256"] + ".gguf")
-    with weight_slot(weight, model), database(private / "database-url", "orange_trial_" if pilot else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
+    with ExitStack() as indexes, weight_slot(weight, model), database(private / "database-url", "orange_trial_" if pilot else "orange_text_order_") as (_, url), tempfile.TemporaryDirectory(prefix="oa-personal-") as work:
         env["ORANGE_TEST_DATABASE_URL"] = url
         if args.regions:
             env["ORANGE_PERSONAL_MATCH_SECONDS"]=str(args.region_seconds)
+        if args.regional_indexes:
+            endpoints=[]
+            for region in ("us","jp","cn","hk"):
+                root=args.index_clusters/region if args.index_clusters else private
+                name, dsn=indexes.enter_context(database(root/"database-url", f"orange_index_{region}_"))
+                base=urlsplit(dsn)
+                endpoints.append(dict(region=region, database=name,
+                    address="127.0.0.1" if base.hostname=="localhost" else base.hostname,
+                    port=base.port or 5432, username=unquote(base.username or ""),
+                    password=unquote(base.password or "")))
+            path=Path(work)/"replicas.json"
+            path.touch(mode=0o600)
+            path.write_text(json.dumps(endpoints))
+            env["ORANGE_TEST_REGION_FILE"]=str(path)
         if args.gpu:
             if not all((args.gpu_host,args.gpu_socket,args.gpu_binary,args.gpu_sha256)):
                 cli.error("GPU test requires an existing control socket and a pinned orange-worker binary")

@@ -25,6 +25,7 @@ mod provider_rates;
 mod quarantine;
 mod quote_cost_items;
 mod quote_funding;
+mod regional_index;
 mod retention;
 mod versioned_store;
 mod worker_downloads;
@@ -163,6 +164,7 @@ pub struct ArtifactStore {
     inner: Arc<Inner>,
 }
 struct Inner {
+    regional: std::sync::OnceLock<regional_index::Indexes>,
     previews: Arc<preview::Buffer>,
     #[cfg(feature = "transcription-input-tests")]
     transcript_publish_gate: Mutex<
@@ -263,6 +265,7 @@ impl ArtifactStore {
         }
         Ok(Self {
             inner: Arc::new(Inner {
+                regional: Default::default(),
                 previews: Default::default(),
                 #[cfg(feature = "transcription-input-tests")]
                 transcript_publish_gate: Default::default(),

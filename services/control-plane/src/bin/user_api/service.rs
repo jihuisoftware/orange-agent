@@ -255,6 +255,32 @@ async fn serve(
         orange_control_plane::diagnostics::observe(app, ApiRole::User, settings.diagnostic_log);
     let api_listener = tokio::net::TcpListener::bind(address).await?;
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let mut index_stop = stop.subscribe();
+    let index_sync = if let Some(path) = env::var_os("ORANGE_PERSONAL_INDEXES") {
+        if env::var("ORANGE_ENV").as_deref() != Ok("development") {
+            return Err("Regional indexes require isolated development databases".into());
+        }
+        let store = artifacts
+            .clone()
+            .ok_or("Regional indexes require the artifact writer")?;
+        store.configure_regional_indexes(std::path::Path::new(&path))?;
+        Some(tokio::spawn(async move {
+            let mut clock = tokio::time::interval(std::time::Duration::from_secs(3));
+            clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = index_stop.changed() => break,
+                    _ = clock.tick() => {
+                        if store.refresh_regional_indexes().await.is_err() {
+                            eprintln!("Regional index refresh incomplete, affected searches may be unavailable");
+                        }
+                    }
+                }
+            }
+        }))
+    } else {
+        None
+    };
     let mut http_stopped = stop.subscribe();
     let gateway_task = if let Some(path) = env::var_os("ORANGE_WORKER_GATEWAY_CONFIG") {
         let objects = artifacts
@@ -414,6 +440,9 @@ async fn serve(
     } else {
         None
     };
+    if let Some(task) = index_sync {
+        task.await?;
+    }
     earning_reviews.await?;
     queue_expiry.await?;
     cloud_results.await?;
