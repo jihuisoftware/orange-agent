@@ -51,6 +51,7 @@ if [[ "$#" -gt 0 ]]; then
   exec "$here/orange-project" "$@"
 fi
 echo "只使用你信任的本机项目。测试会在临时副本运行。"
+echo "d  选择项目，直接与桌面配对"
 echo "1  Rust 示例     2  Dart 示例     3  选择其他文件夹"
 echo "4  Rust 标签处理     5  Dart 标签处理     6  Rust 多包与锁定依赖"
 echo "7  Rust 创建模块和修复旧函数     8  Dart 创建文件和修复旧函数"
@@ -67,16 +68,20 @@ case "$n" in
   9) root="$here/compile/dart";;
   10) root="$here/application"; export ORANGE_CRATE_DIR="$here/archives";;
   6) root="$here/workspace"; export ORANGE_CRATE_DIR="$here/archives";;
-  3) root=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选择 Cargo 工作区、Rust 应用、Rust 库或 Dart 包")');;
+  d|3) root=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选择 Cargo 工作区、Rust 应用、Rust 库或 Dart 包")');;
   *) exit 1;;
 esac
-echo "1  仅测试     2  生成修复预览     3  查看上次差异及摘要"
-echo "4  批准写入   5  回滚上次修改     6  清除本机回滚记录"
-echo "7  本机模型编程 · 从需求和失败测试生成修改预览"
-echo "8  写入中断后继续（需使用新的 resume 摘要）"
-echo "9  新建源码文件 · 指定目标与函数接口，先验证再批准"
-echo "10  与桌面配对 · 在工作台发起测试和编程"
-read -r -p "操作编号  " action
+if [[ "$n" = d ]]; then
+  action=10
+else
+  echo "1  仅测试     2  生成修复预览     3  查看上次差异及摘要"
+  echo "4  批准写入   5  回滚上次修改     6  清除本机回滚记录"
+  echo "7  本机模型编程 · 从需求和失败测试生成修改预览"
+  echo "8  写入中断后继续（需使用新的 resume 摘要）"
+  echo "9  新建源码文件 · 指定目标与函数接口，先验证再批准"
+  echo "10  与桌面配对 · 在工作台发起测试和编程"
+  read -r -p "操作编号  " action
+fi
 case "$action" in
   1) op=check;;
   2) op=plan;;
@@ -94,6 +99,9 @@ if [[ "$op" != retire ]]; then
   select_local_cargo "$root"
   if [[ -f "$root/Cargo.toml" && ! -x "${ORANGE_CARGO:-}" ]]; then
     echo "未找到 Rust 1.98.1。请安装该工具链或指定 ORANGE_CARGO 的绝对路径。"; exit 1
+  fi
+  if [[ "$n" = d && -z "${ORANGE_CRATE_DIR:-}" && -f "$here/archives/approved.json" ]]; then
+    export ORANGE_CRATE_DIR="$here/archives"
   fi
   if [[ "$n" = 3 && -f "$root/Cargo.toml" && -z "${ORANGE_CRATE_DIR:-}" ]]; then
     read -r -p "回车使用随工具提供的离线依赖，输入 y 选择其他可信 .crate 目录  " deps
@@ -124,7 +132,35 @@ if [[ "$op" != retire ]]; then
       *) exit 1;;
     esac
     unset ORANGE_EXPORT_REPORT
-    exec "$here/orange-project" desk "$root"
+    # Reconnect never resubmits a command. The new process generates its
+    # own one-use code and the desktop checks the original directory again.
+    tool_stamp() {
+      (cd "$here" && /usr/bin/shasum -a 256 orange-project Orange-Project.command && {
+        if [[ -f PROGRAMS.sha256 ]]; then /usr/bin/shasum -a 256 PROGRAMS.sha256; fi
+      })
+    }
+    program=$(tool_stamp)
+    stamp=$(/usr/bin/stat -f '%d:%i:%B' "$root")
+    while true; do
+      if [[ ! -d "$root" || "$stamp" != "$(/usr/bin/stat -f '%d:%i:%B' "$root")" ]]; then
+        echo "原项目目录已变化，请重新选择。"
+        exit 1
+      fi
+      status=0
+      "$here/orange-project" desk "$root" || status=$?
+      if [[ ! -t 0 ]]; then exit "$status"; fi
+      echo "连接已结束。请先核对原任务状态，不要重复执行。"
+      printf '原项目  %s\n' "$root"
+      read -r -p "输入 r 仅重新生成配对码，回车退出  " again || exit "$status"
+      if [[ "$again" != r ]]; then exit "$status"; fi
+      if [[ "$(tool_stamp)" != "$program" ]]; then
+        echo "项目工具已变化，请重新核对工具包。"
+        exit 1
+      fi
+      if [[ -f "$here/PROGRAMS.sha256" ]]; then
+        (cd "$here" && /usr/bin/shasum -a 256 -c PROGRAMS.sha256 > /dev/null) || exit 1
+      fi
+    done
   fi
   read -r -p "是否在项目中写入或更新 orange-project.json（可能包含需求、源码及诊断，请勿上传）？输入 y 同意  " answer
   if [[ "$answer" = y ]]; then export ORANGE_EXPORT_REPORT=1; else unset ORANGE_EXPORT_REPORT; fi
