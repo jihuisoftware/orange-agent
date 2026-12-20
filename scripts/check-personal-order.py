@@ -23,6 +23,7 @@ def main():
     mode.add_argument("--stream",action="store_true",help="Check temporary previews and the commit boundary")
     mode.add_argument("--result",action="store_true",help="Check personal answer access with a committed text fixture")
     mode.add_argument("--gpu",action="store_true",help="Isolated personal public order on a temporary Linux mTLS contributor")
+    cli.add_argument("--gpu-recovery",action="store_true",help="Simulate a local receipt write failure in the disposable Worker journal")
     cli.add_argument("--gpu-host")
     cli.add_argument("--gpu-socket",type=Path)
     cli.add_argument("--gpu-binary",type=Path)
@@ -41,6 +42,8 @@ def main():
     cli.add_argument("--order-desktop",type=Path,help="Desktop source tree for the --first-order private TLS bridge check")
     cli.add_argument("--order-bridge",type=Path,help="Native development library for this desktop commit")
     args=cli.parse_args()
+    if args.gpu_recovery and not args.gpu:
+        cli.error("--gpu-recovery requires --gpu")
     if bool(args.order_desktop)!=bool(args.order_bridge) or (args.order_desktop and not args.first_order):
         cli.error("Select --first-order with --order-desktop and --order-bridge together")
     if bool(args.review_desktop)!=bool(args.review_bridge) or (args.review_desktop and args.dialogue!='quality'):
@@ -68,6 +71,8 @@ def main():
         if args.gpu:
             if not all((args.gpu_host,args.gpu_socket,args.gpu_binary,args.gpu_sha256)):
                 cli.error("GPU test requires an existing control socket and a pinned orange-worker binary")
+            if args.gpu_recovery:
+                env["ORANGE_TEST_GPU_RECOVERY"]="1"
             env.update(ORANGE_TEST_GPU_HOST=args.gpu_host,ORANGE_TEST_GPU_SOCKET=str(args.gpu_socket.resolve(strict=True)),
                 ORANGE_TEST_GPU_BINARY=str(args.gpu_binary.resolve(strict=True)),ORANGE_TEST_GPU_DIGEST=args.gpu_sha256)
         if args.order_desktop:

@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 REMOTE = r"""
-import sys,os,hashlib,json,select,time,signal,tempfile,subprocess
+import sys,os,hashlib,json,select,time,signal,tempfile,subprocess,sqlite3
 from pathlib import Path
 os.umask(0o077)
 assert os.getuid()!=0 and sys.platform=='linux'
@@ -66,27 +66,60 @@ def run(work):
     print(review.decode().strip(),flush=True)
     assert sys.stdin.buffer.readline(32)==b'run\n'
     assert observe()==initial
-    completed=False
-    with subprocess.Popen([node,config,'--allow-one'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,bufsize=0) as proc:
-        try:
-            deadline=time.monotonic()+155
-            while time.monotonic()<deadline and proc.poll() is None:
-                readable=select.select([proc.stdout,sys.stdin],[],[],1)[0]
-                if sys.stdin in readable:
-                    break
-                if proc.stdout not in readable:continue
-                line=proc.stdout.readline(4096)
-                if not line:break
-                event=json.loads(line)
-                if event['state'] in ('execution_stopped','cloud_cleanup_confirmed','output_unconfirmed','response_committed'):
-                    print(event['state'],event.get('outcome'),event.get('cleanup_confirmed'),file=sys.stderr,flush=True)
-                if event['state']=='cloud_cleanup_confirmed':
-                    completed=True
-                    break
-        finally:
-            if proc.poll() is None:proc.send_signal(signal.SIGINT)
-            proc.wait(timeout=70)
-        assert proc.returncode==0 and completed
+    journal=storage/'execution.sqlite'
+    def attempt(inject=False,restarting=False):
+        command=[node,config] if restarting else [node,config,'--allow-one']
+        completed=False
+        recovered=False
+        with subprocess.Popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,bufsize=0) as proc:
+            try:
+                deadline=time.monotonic()+155
+                while time.monotonic()<deadline and proc.poll() is None:
+                    readable=select.select([proc.stdout,sys.stdin],[],[],1)[0]
+                    if sys.stdin in readable:break
+                    if proc.stdout not in readable:continue
+                    line=proc.stdout.readline(4096)
+                    if not line:break
+                    event=json.loads(line)
+                    if event['state']=='ready' and not restarting:
+                        if inject:
+                            assert journal.is_file() and not journal.is_symlink()
+                            with sqlite3.connect(journal) as db:
+                                db.execute("CREATE TRIGGER fixture_fail_receipt BEFORE INSERT ON cpu_cleanup_facts BEGIN SELECT RAISE(ABORT,'simulated receipt write loss'); END")
+                        print('armed',flush=True)
+                    if event['state'] in ('execution_stopped','cloud_cleanup_confirmed','output_unconfirmed','response_committed','gpu_cleanup_recovered'):
+                        print(event['state'],event.get('outcome'),event.get('cleanup_confirmed'),file=sys.stderr,flush=True)
+                    if event['state']=='gpu_cleanup_recovered':recovered=True
+                    if event['state']=='cloud_cleanup_confirmed':
+                        completed=True
+                        break
+            finally:
+                if proc.poll() is None:proc.send_signal(signal.SIGINT)
+                proc.wait(timeout=70)
+            if inject:
+                assert proc.returncode!=0 and not completed
+            else:
+                assert proc.returncode==0 and completed and recovered==restarting
+
+    attempt(inject=args['recovery'])
+    if args['recovery']:
+        # The fixture trigger aborted the transaction, not the real device.
+        # No receipt, process state or lock is fabricated or manually cleared.
+        assert marker.stat().st_size>0
+        with sqlite3.connect(journal) as db:
+            assert db.execute('SELECT count(*) FROM gpu_residency').fetchone()==(1,)
+            assert db.execute('SELECT count(*) FROM cpu_cleanup_facts').fetchone()==(0,)
+            assert db.execute('SELECT cleanup_confirmed FROM cpu_runs').fetchall()==[(0,)]
+            db.execute('DROP TRIGGER fixture_fail_receipt')
+        with sqlite3.connect((storage/'broker.sqlite').as_uri()+'?mode=ro',uri=True) as db:
+            assert db.execute('SELECT state FROM grants').fetchall()==[('released',)]
+        attempt(restarting=True)
+    with sqlite3.connect(journal.as_uri()+'?mode=ro',uri=True) as db:
+        assert db.execute('SELECT count(*) FROM gpu_residency').fetchone()==(0,)
+        assert db.execute('SELECT receipt IS NOT NULL FROM cpu_cleanup_facts').fetchall()==[(1,)]
+        if args['recovery']:
+            assert db.execute('SELECT phase,response_digest,cleanup_confirmed FROM cpu_runs').fetchall()==[('authority_lost',None,1)]
+            assert db.execute('SELECT count(*) FROM execution_outputs').fetchone()==(0,)
     assert observe()==initial
     record=json.loads((storage/'model/process.json').read_bytes())
     assert record['phase']=='stopped' and not record['cpu_only'] and record['model_sha256']==args['model']
@@ -129,7 +162,7 @@ def main():
     forward=['-R',f'127.0.0.1:{local_port}:127.0.0.1:{local_port}',host]
     subprocess.run([*ssh,'-O','forward',*forward],check=True,timeout=10)
     try:
-        args=dict(node=node,profile_id=profile_id,size=len(binary),digest=digest,port=int(local_port),
+        args=dict(node=node,recovery=os.getenv('ORANGE_TEST_GPU_RECOVERY')=='1',profile_id=profile_id,size=len(binary),digest=digest,port=int(local_port),
                   model='74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db')
         for leaf in ['ca.pem','client-aa.pem','client-aa.key']:
             assert (root/leaf).is_file() and not (root/leaf).is_symlink()
@@ -147,6 +180,8 @@ def main():
                 remote.stdin.write(b'run\n')
                 remote.stdin.flush()
                 import select
+                assert select.select([remote.stdout],[],[],40)[0] and remote.stdout.readline(64)==b'armed\n'
+                print('armed',flush=True)
                 readable=select.select([sys.stdin,remote.stdout],[],[],180)[0]
                 if remote.stdout not in readable:raise RuntimeError('Lost test owner or deadline')
                 assert remote.stdout.readline(64)==b'released\n'

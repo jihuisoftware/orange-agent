@@ -593,6 +593,33 @@ impl Broker {
             reason,
         })
     }
+    #[cfg(unix)]
+    pub(crate) fn check_gpu_recovery(&self, grant: &Grant) -> Result<(), BrokerError> {
+        if grant.mode != Holder::Remote || self.grant(&grant.grant_id)? != *grant {
+            return Err(BrokerError::Stale);
+        }
+        let slot = self.slot(&grant.device_id)?;
+        if let Some(prior) = slot.grant {
+            if prior != *grant || !matches!(slot.state.as_str(), "reconciling" | "quarantined") {
+                return Err(BrokerError::Stale);
+            }
+        } else {
+            // Crash after Broker release but before the account marker was
+            // cleared. Never authorize recovery with a superseded grant.
+            let released: bool = self.connection.query_row(
+                "SELECT EXISTS(
+                SELECT 1 FROM grants g WHERE grant_id=? AND state='released'
+                AND NOT EXISTS(SELECT 1 FROM grants newer WHERE newer.device_id=g.device_id
+                   AND newer.generation>g.generation))",
+                [&grant.grant_id],
+                |r| r.get(0),
+            )?;
+            if !released {
+                return Err(BrokerError::RecoveryRequired);
+            }
+        }
+        Ok(())
+    }
     fn grant(&self, id: &str) -> Result<Grant, BrokerError> {
         let(device_id,broker_epoch,slot_generation,supervisor_instance,mode,profile_id):(String,i64,i64,String,String,String)=self.connection.query_row("SELECT device_id,epoch,generation,supervisor,mode,profile_id FROM grants WHERE grant_id=?",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
         Ok(Grant {

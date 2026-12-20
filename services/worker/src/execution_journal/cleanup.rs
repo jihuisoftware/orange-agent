@@ -31,29 +31,6 @@ impl ExecutionJournal {
         )?;
         Ok(())
     }
-    #[cfg(unix)]
-    pub(crate) fn record_gpu_cleanup(
-        &mut self,
-        command: &str,
-        grant: &Grant,
-        e: &orange_protocol::gpu_cleanup::GpuCleanupEvidence,
-    ) -> Result<(), ExecutionJournalError> {
-        let r = self.record(command)?.ok_or(ExecutionJournalError::Stale)?;
-        if r.grant.as_ref() != Some(grant)
-            || e.request(&r.ack()?, &r.assignment, "failed").is_none()
-            || serde_json::to_value(&e.grant).ok() != serde_json::to_value(grant).ok()
-        {
-            return Err(ExecutionJournalError::Invalid);
-        }
-        let bytes = serde_json::to_vec(e).map_err(|_| ExecutionJournalError::Invalid)?;
-        let inserted=self.connection.execute("INSERT INTO cpu_cleanup_facts(command_id,model_instance_id,evidence)
-            SELECT command_id,instance_id,? FROM cpu_runs WHERE command_id=? AND instance_id=? AND cleanup_confirmed=1 AND cleanup_digest=?",
-            params![bytes,command,e.process.instance_id,e.local_cleanup_digest])?;
-        if inserted != 1 {
-            return Err(ExecutionJournalError::Stale);
-        }
-        Ok(())
-    }
     pub fn pending_cleanups(&self) -> Result<Vec<String>, ExecutionJournalError> {
         let mut statement=self.connection.prepare("SELECT command_id FROM cpu_cleanup_facts WHERE receipt IS NULL ORDER BY command_id LIMIT 16")?;
         Ok(statement

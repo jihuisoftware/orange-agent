@@ -1,12 +1,13 @@
 //! Single-board development contributor. The owner and contributor share
 //! the account lock, but never share keys, brokers, jobs or model processes.
+use crate::execution_journal::{ExecutionJournal, ExecutionJournalError, Residency};
 use crate::{
     account_gpu,
     broker::{Broker, BrokerError, Grant, Supervisor},
     owned::resources::{Nvidia, Probe},
 };
 use orange_model_runtime::supervisor::{CpuProfile, ProcessRecord};
-use orange_protocol::gpu_cleanup::{GpuCleanupEvidence, GpuPolicy, GpuProfile, GpuRecovery};
+use orange_protocol::gpu_cleanup::{GpuCleanupEvidence, GpuPolicy, GpuProfile};
 use std::{
     fs::File,
     os::unix::fs::MetadataExt,
@@ -63,18 +64,111 @@ pub(crate) async fn idle(policy: &GpuPolicy) -> bool {
     mem.is_ok_and(|m| m.free_mib >= policy.minimum_free_mib) && pids.is_ok_and(|p| p.is_empty())
 }
 
-pub(crate) async fn initialize(broker: &mut Broker, p: &GpuProfile, root: &Path) -> Result<()> {
-    // A lost remote attempt cannot be reconstructed or replayed from a
-    // process record. Unknown physical state keeps contribution disabled.
-    let file = account_gpu::available(account_gpu::account_lease()?)?;
-    if broker.slot(&p.policy.uuid)?.grant.is_some() {
+fn scope(profile: &GpuProfile, root: &Path) -> Result<String> {
+    let meta = root.symlink_metadata()?;
+    orange_protocol::request_digest(
+        "shared-gpu-engine.v1",
+        &(
+            meta.dev(),
+            meta.ino(),
+            profile.digest().ok_or(BrokerError::Invalid)?,
+        ),
+    )
+    .map_err(|_| BrokerError::Invalid)
+}
+
+fn check_marker(file: &File, v: &Residency, expected_scope: &str, complete: bool) -> Result<bool> {
+    if v.scope != expected_scope {
         return Err(BrokerError::RecoveryRequired);
     }
-    broker
-        .reconcile(&p.policy.uuid, &probe(p, root, None))
-        .await?;
-    drop(file);
-    Ok(())
+    match account_gpu::read(file)? {
+        Some(m)
+            if m.grant == v.grant.grant_id
+                && m.scope == expected_scope
+                && m.free_mib == v.before =>
+        {
+            Ok(true)
+        }
+        None if complete => Ok(false),
+        _ => Err(BrokerError::RecoveryRequired),
+    }
+}
+fn report(
+    profile: &GpuProfile,
+    v: &Residency,
+    stopped: &ProcessRecord,
+    after: u32,
+) -> Result<GpuCleanupEvidence> {
+    if stopped.instance_id != v.instance || stopped.pid != Some(v.pid) {
+        return Err(BrokerError::EvidenceRequired);
+    }
+    let mut report: GpuCleanupEvidence = serde_json::from_value(serde_json::json!({
+        "schema_version":1,"grant":v.grant,"process":stopped,"profile":profile,
+        "recovery":v.memory(after),"local_cleanup_digest":""
+    }))
+    .map_err(|_| BrokerError::Invalid)?;
+    report.local_cleanup_digest = report.digest().ok_or(BrokerError::EvidenceRequired)?;
+    Ok(report)
+}
+
+pub(crate) async fn initialize(
+    broker: &mut Broker,
+    journal: &mut ExecutionJournal,
+    p: &GpuProfile,
+    root: &Path,
+) -> Result<bool> {
+    let file = account_gpu::account_lease()?;
+    let interrupted = journal
+        .pending_gpu(p)
+        .map_err(|_| BrokerError::RecoveryRequired)?;
+    let Some((v, previous)) = interrupted else {
+        let _account = account_gpu::available(file)?;
+        if broker.slot(&p.policy.uuid)?.grant.is_some() {
+            return Err(BrokerError::RecoveryRequired);
+        }
+        broker
+            .reconcile(&p.policy.uuid, &probe(p, root, None))
+            .await?;
+        return Ok(false);
+    };
+    let marked = check_marker(&file, &v, &scope(p, root)?, previous.is_some())?;
+    broker.check_gpu_recovery(&v.grant)?;
+    // No PID-based killing or generation retry. A live engine lock or an
+    // unconfirmed exit is deliberately left quarantined.
+    let local = probe(p, root, Some(v.before));
+    let (lock, saved) = local.evidence()?;
+    let stopped = saved.ok_or(BrokerError::EvidenceRequired)?;
+    let card = board(&p.policy);
+    let (mem, processes) = tokio::try_join!(card.memory(), card.processes())?;
+    if mem.total_mib != v.total || !processes.is_empty() {
+        return Err(BrokerError::EvidenceRequired);
+    }
+    let fresh = report(p, &v, &stopped, mem.free_mib)?;
+    if let Some(e) = &previous
+        && (e.process.exit_code != stopped.exit_code || e.process.pid != stopped.pid)
+    {
+        return Err(BrokerError::Stale);
+    }
+    drop(lock);
+    broker.reconcile(&p.policy.uuid, &local).await?;
+    if previous.is_none() {
+        journal
+            .finish_gpu(
+                &v.command,
+                &fresh,
+                "authority_lost",
+                None,
+                Some("OWNER_RESTARTED"),
+            )
+            .map_err(|_| BrokerError::RecoveryRequired)?;
+    }
+    if marked {
+        account_gpu::confirmed(&file, &v.scope, &v.grant.grant_id)?;
+    }
+    journal
+        .clear_gpu(&v.command, &v.grant)
+        .map_err(|_| BrokerError::RecoveryRequired)?;
+    Ok(true)
 }
 
 pub(crate) struct Reservation {
@@ -101,11 +195,9 @@ impl Monitor {
         let (m, processes) = tokio::try_join!(self.board.memory(), self.board.processes())?;
         if processes != [pid]
             || self.total != m.total_mib
-            || m.free_mib < self.policy.reserve_mib
             || !self
-                .baseline
-                .checked_sub(m.free_mib)
-                .is_some_and(|v| v > 128 && v <= self.policy.maximum_model_mib)
+                .policy
+                .permits_residency(pid, self.total, self.baseline, m.free_mib)
         {
             return Err(BrokerError::EvidenceRequired);
         }
@@ -126,16 +218,7 @@ impl Reservation {
         let lease = account_gpu::available(account_gpu::account_lease()?)?;
         let local = probe(&profile, root, None);
         local.evidence()?;
-        let m = root.symlink_metadata()?;
-        let scope = orange_protocol::request_digest(
-            "shared-gpu-engine.v1",
-            &(
-                m.dev(),
-                m.ino(),
-                profile.digest().ok_or(BrokerError::Invalid)?,
-            ),
-        )
-        .map_err(|_| BrokerError::Invalid)?;
+        let scope = scope(&profile, root)?;
         let card = board(&profile.policy);
         let (memory, processes) = tokio::try_join!(card.memory(), card.processes())?;
         if !processes.is_empty() || memory.free_mib < profile.policy.minimum_free_mib {
@@ -158,6 +241,26 @@ impl Reservation {
             monitor,
         })
     }
+    pub(crate) fn checkpoint(
+        &self,
+        journal: &mut ExecutionJournal,
+        command: &str,
+        instance: &str,
+        grant: &Grant,
+    ) -> std::result::Result<(), ExecutionJournalError> {
+        let m = &self.monitor;
+        let v = Residency {
+            command: command.into(),
+            instance: instance.into(),
+            scope: self.scope.clone(),
+            grant: grant.clone(),
+            pid: m.pid.load(Ordering::SeqCst),
+            total: m.total,
+            before: m.baseline,
+            lowest: m.lowest.load(Ordering::SeqCst),
+        };
+        journal.observe_gpu(&v, &self.profile)
+    }
     pub(crate) fn arm(&self, grant: &Grant) -> Result<()> {
         if grant.device_id != self.profile.policy.uuid
             || grant.mode != crate::broker::Holder::Remote
@@ -175,6 +278,7 @@ impl Reservation {
         &self,
         broker: &mut Broker,
         supervisor: &Supervisor,
+        journal: &mut ExecutionJournal,
         root: &Path,
         grant: &Grant,
         process: &ProcessRecord,
@@ -195,20 +299,15 @@ impl Reservation {
         if mem.total_mib != m.total || !processes.is_empty() {
             return Err(BrokerError::EvidenceRequired);
         }
-        let recovery = GpuRecovery {
-            total_mib: m.total,
-            before_mib: m.baseline,
-            lowest_free_mib: m.lowest.load(Ordering::SeqCst),
-            after_mib: mem.free_mib,
-            resident_pid: m.pid.load(Ordering::SeqCst),
-            remaining_processes: 0,
-        };
-        let mut report: GpuCleanupEvidence = serde_json::from_value(
-            serde_json::json!({"schema_version":1,"grant":grant,"process":process,
-            "profile":self.profile,"recovery":recovery,"local_cleanup_digest":""}),
-        )
-        .map_err(|_| BrokerError::Invalid)?;
-        report.local_cleanup_digest = report.digest().ok_or(BrokerError::EvidenceRequired)?;
+        let (v, previous) = journal
+            .pending_gpu(&self.profile)
+            .map_err(|_| BrokerError::RecoveryRequired)?
+            .ok_or(BrokerError::RecoveryRequired)?;
+        if previous.is_some() || v.grant != *grant {
+            return Err(BrokerError::Stale);
+        }
+        check_marker(&self.lease, &v, &scope(&self.profile, root)?, false)?;
+        let report = report(&self.profile, &v, process, mem.free_mib)?;
         drop(_lock);
         // Broker issues its own fresh challenge and samples the stopped
         // engine and board again before advancing the slot generation.

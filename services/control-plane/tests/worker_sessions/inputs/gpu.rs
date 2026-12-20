@@ -36,9 +36,8 @@ async fn one_gpu_order() {
             .expect("operator-controlled Linux client"),
     );
     let mut line = String::new();
-    BufReader::new(remote.0.stdout.take().expect("review pipe"))
-        .read_line(&mut line)
-        .expect("profile");
+    let mut channel = BufReader::new(remote.0.stdout.take().expect("review pipe"));
+    channel.read_line(&mut line).expect("profile");
     let receipt: Value = serde_json::from_str(&line).expect("pinned worker review");
     assert_eq!(receipt["node_id"], c.f.d.node);
     assert_eq!(receipt["execution_profile_id"], profile_id);
@@ -127,6 +126,9 @@ async fn one_gpu_order() {
         .expect("arm")
         .write_all(b"run\n")
         .expect("one manual start");
+    line.clear();
+    channel.read_line(&mut line).expect("fixture readiness");
+    assert_eq!(line.trim(), "armed");
     tokio::time::timeout(Duration::from_secs(36), async {
         while !live().await {
             assert!(
@@ -149,6 +151,30 @@ async fn one_gpu_order() {
     let out = remote.0.wait().expect("contributor completion");
     drop(ownership);
     assert!(out.success(), "worker result not confirmed, never replay");
+    if std::env::var("ORANGE_TEST_GPU_RECOVERY").as_deref() == Ok("1") {
+        let (evidence,returned,held,attempts,balance):(Value,i64,i64,i64,i64)=sqlx::query_as(
+           "SELECT c.evidence,f.released,h.charge,(SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1),
+            w.reserved_gift+w.reserved_purchased+w.reserved_earned
+            FROM worker_gpu_cleanup_receipts c JOIN jobs j USING(job_id)
+            JOIN job_cleanup_releases f ON f.job_id=j.job_id AND f.cleanup_receipt_id=c.receipt_id
+            JOIN personal_trial_holds h ON h.job_id=j.job_id JOIN wallets w ON w.owner_id=j.owner_id
+            WHERE j.job_id=$1 AND j.execution_state='failed' AND j.settlement_state='settled' AND j.charge=0
+              AND f.released=j.reserved AND NOT EXISTS(SELECT FROM job_response_commits WHERE job_id=$1)
+              AND NOT EXISTS(SELECT FROM personal_selected_slots WHERE job_id=$1)
+              AND NOT EXISTS(SELECT FROM worker_cpu_cleanup_receipts WHERE job_id=$1)
+              AND NOT EXISTS(SELECT FROM provider_earning_origins WHERE job_id=$1)")
+            .bind(job).fetch_one(pool).await.expect("verified original release with no uncommitted delivery");
+        assert!(returned > 0);
+        assert_eq!((held, attempts, balance), (0, 1, 0));
+        let e = GpuCleanupEvidence::parse(&serde_json::to_vec(&evidence).expect("evidence"))
+            .expect("rechecked hardware");
+        assert_eq!(e.profile, profile);
+        gateway.stop().await;
+        println!(
+            "PERSONAL_GPU_RECOVERY receipt_failure=true starts=1 restart=1 attempts=1 held_after=0 charged=0 released={returned} delivered=0 gpu_receipts=1 remaining=0"
+        );
+        return;
+    }
     let row:(Value,String,String,i64,i64,bool)=sqlx::query_as("SELECT c.evidence,j.execution_state,j.settlement_state,r.charge,
          (SELECT count(*) FROM worker_execution_attempts WHERE job_id=$1),r.verified
          FROM worker_gpu_cleanup_receipts c JOIN jobs j USING(job_id) JOIN personal_trial_receipts r USING(job_id)

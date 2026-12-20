@@ -2,6 +2,10 @@
 //! Only the authenticated in-crate control adapter can mutate this journal.
 mod cleanup;
 #[cfg(unix)]
+mod gpu;
+#[cfg(unix)]
+pub(crate) use gpu::Residency;
+#[cfg(unix)]
 mod cpu;
 mod outputs;
 mod rejections;
@@ -58,7 +62,7 @@ impl ExecutionJournal {
         }
         let (mut connection, lock) = storage::open(path)?;
         let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if !(0..=6).contains(&version) {
+        if !(0..=7).contains(&version) {
             return Err(ExecutionJournalError::Format);
         }
         if version == 0 {
@@ -99,6 +103,9 @@ impl ExecutionJournal {
         }
         if version < 6 {
             tx.execute_batch(include_str!("execution_schema_v6.sql"))?;
+        }
+        if version < 7 {
+            tx.execute_batch(include_str!("execution_schema_v7.sql"))?;
         }
         tx.execute(
             "UPDATE execution_outputs SET state='unknown' WHERE state='prepared'",
@@ -333,6 +340,8 @@ impl ExecutionRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    mod gpu_cases;
     fn identity(epoch: u64) -> ControlIdentity {
         ControlIdentity {
             node_id: "node".into(),
@@ -632,7 +641,7 @@ mod tests {
             j.connection
                 .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .expect("version"),
-            6
+            7
         );
     }
     #[cfg(unix)]

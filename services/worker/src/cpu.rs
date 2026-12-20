@@ -659,7 +659,16 @@ async fn run(
                         renewals+=1;
                     }
                     value=readiness.recv(),if !generating=>{
-                        if value.is_some(){if r.journal.cpu_phase(&spec.command_id,"generating").is_err(){authority_lost=true;let _=cancel.send(true);break 'owner;}let _=progress.send(CpuPhase::Generating);}generating=true;
+                        if value.is_some() {
+                            if gpu.as_ref().is_some_and(|lease|lease.checkpoint(&mut r.journal,&spec.command_id,&instance,&grant).is_err())
+                                || r.journal.cpu_phase(&spec.command_id,"generating").is_err() {
+                                authority_lost=true;
+                                let _=cancel.send(true);
+                                break 'owner;
+                            }
+                            let _=progress.send(CpuPhase::Generating);
+                        }
+                        generating=true;
                     }
                     result=&mut task,if completed.is_none()=>{
                         match result {Ok(result)=>completed=Some((result,Instant::now())),Err(_)=>{completed=Some((EngineResult{transcript:None,owned:None,response:None,stopped:None,cancelled:true,error:Some("MODEL_TASK_FAILED")},Instant::now()));authority_lost=true;let _=cancel.send(true);break 'owner;}}
@@ -766,10 +775,14 @@ async fn run(
     let mut gpu_evidence = None;
     if let Some(lease) = &gpu {
         if let Some(process) = cleanup.filter(|_| drained)
+            && lease
+                .checkpoint(&mut r.journal, &spec.command_id, &instance, &grant)
+                .is_ok()
             && let Ok(report) = lease
                 .release(
                     &mut r.broker,
                     &r.supervisor,
+                    &mut r.journal,
                     &spec.runtime_directory,
                     &grant,
                     process,
@@ -816,22 +829,28 @@ async fn run(
     } else {
         engine.error
     };
-    r.journal.finish_cpu(
-        &spec.command_id,
-        outcome,
-        response_digest.as_deref(),
-        cleanup_digest.as_deref(),
-        error_code,
-    )?;
-    if let Some(lease) = &gpu {
-        if let Some(report) = gpu_evidence {
+    if let (Some(lease), Some(report)) = (&gpu, gpu_evidence) {
+        r.journal.finish_gpu(
+            &spec.command_id,
+            &report,
+            outcome,
+            response_digest.as_deref(),
+            error_code,
+        )?;
+        lease.recorded(&grant)?;
+        r.journal.clear_gpu(&spec.command_id, &grant)?;
+    } else {
+        r.journal.finish_cpu(
+            &spec.command_id,
+            outcome,
+            response_digest.as_deref(),
+            cleanup_digest.as_deref(),
+            error_code,
+        )?;
+        if let (Some(process), Some(digest)) = (cleanup, cleanup_digest.as_deref()) {
             r.journal
-                .record_gpu_cleanup(&spec.command_id, &grant, &report)?;
-            lease.recorded(&grant)?;
+                .record_cpu_cleanup(&spec.command_id, &grant, process, digest)?;
         }
-    } else if let (Some(process), Some(digest)) = (cleanup, cleanup_digest.as_deref()) {
-        r.journal
-            .record_cpu_cleanup(&spec.command_id, &grant, process, digest)?;
     }
     let _ = progress.send(CpuPhase::Finished);
     Ok(CpuWorkerExit {

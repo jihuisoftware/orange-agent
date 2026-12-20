@@ -1146,3 +1146,55 @@ fn nonprivate_storage_and_links_cannot_redirect_broker_writes() {
     assert!(Broker::open(&path, config()).is_err());
     assert_eq!(std::fs::read_to_string(target).expect("unchanged"), "keep");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn gpu_recovery_is_bound_to_the_most_recent_remote_grant() {
+    let dir = directory();
+    let mut broker = initialized(&dir).await;
+    broker.set_remote_allowed(true).expect("local consent");
+    let remote = broker.register_supervisor(peer("remote")).expect("remote");
+    let req = request("remote-request", Holder::Remote);
+    let grant = reserved(broker.acquire(&remote, &req).expect("reserve"));
+    let cloud = VerifiedCloudGrant::from_verified_start(
+        req.remote.expect("binding"),
+        &grant,
+        Instant::now(),
+        Duration::from_secs(45),
+    )
+    .expect("cloud grant");
+    broker
+        .confirm_start(&remote, &grant, Some(&cloud))
+        .expect("start");
+    assert!(broker.check_gpu_recovery(&grant).is_err());
+    broker.begin_drain(&remote, &grant).expect("join");
+    drop(broker);
+    let mut broker = Broker::open(&dir.path().join("broker.sqlite"), config()).expect("restart");
+    broker
+        .check_gpu_recovery(&grant)
+        .expect("retained reservation");
+    let mut forged = grant.clone();
+    forged.slot_generation += 1;
+    assert!(broker.check_gpu_recovery(&forged).is_err());
+    broker
+        .reconcile(&grant.device_id, &GOOD)
+        .await
+        .expect("fresh fixture probe");
+    broker.check_gpu_recovery(&grant).expect("receipt pending");
+    let local = broker.register_supervisor(peer("local")).expect("owner");
+    let next = reserved(
+        broker
+            .acquire(&local, &request("local-next", Holder::Local))
+            .expect("new grant"),
+    );
+    assert!(broker.check_gpu_recovery(&grant).is_err());
+    broker
+        .confirm_start(&local, &next, None)
+        .expect("owner start");
+    broker.begin_drain(&local, &next).expect("owner drain");
+    broker
+        .release(&local, &next, &GOOD)
+        .await
+        .expect("owner released");
+    assert!(broker.check_gpu_recovery(&grant).is_err());
+}

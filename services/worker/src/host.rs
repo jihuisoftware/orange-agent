@@ -284,7 +284,9 @@ pub async fn run(
     )?;
     broker.bind_enrolled_node(&config.node_id)?;
     if let Some(p) = &gpu {
-        crate::shared_gpu::initialize(&mut broker, p, &model_root).await?;
+        if crate::shared_gpu::initialize(&mut broker, &mut journal, p, &model_root).await? {
+            emit(&events, event("gpu_cleanup_recovered"));
+        }
     } else {
         broker
             .reconcile(

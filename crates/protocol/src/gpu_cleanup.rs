@@ -81,22 +81,30 @@ pub struct GpuRecovery {
     pub resident_pid: u32,
     pub remaining_processes: u32,
 }
+impl GpuPolicy {
+    pub fn permits_residency(&self, pid: u32, total: u32, before: u32, lowest: u32) -> bool {
+        self.valid()
+            && pid > 0
+            && total <= 1048576
+            && before <= total
+            && before >= self.minimum_free_mib
+            && lowest >= self.reserve_mib
+            && before
+                .checked_sub(lowest)
+                .is_some_and(|used| used > 128 && used <= self.maximum_model_mib)
+    }
+}
 impl GpuRecovery {
     pub fn valid(&self, policy: &GpuPolicy) -> bool {
-        policy.valid()
-            && self.resident_pid > 0
-            && self.remaining_processes == 0
-            && self.total_mib <= 1048576
-            && self.before_mib <= self.total_mib
+        policy.permits_residency(
+            self.resident_pid,
+            self.total_mib,
+            self.before_mib,
+            self.lowest_free_mib,
+        ) && self.remaining_processes == 0
             && self.after_mib <= self.total_mib
-            && self.before_mib >= policy.minimum_free_mib
             && self.after_mib >= policy.minimum_free_mib
             && self.after_mib.saturating_add(64) >= self.before_mib
-            && self.lowest_free_mib >= policy.reserve_mib
-            && self
-                .before_mib
-                .checked_sub(self.lowest_free_mib)
-                .is_some_and(|used| used > 128 && used <= policy.maximum_model_mib)
     }
 }
 
