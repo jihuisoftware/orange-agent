@@ -345,7 +345,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
       );
       message = switch (result?['state']) {
         'opened' => '在终端输入 d 并选择同一项目目录，再核对配对码。',
-        'declined' => '没有打开工具。请确认使用本版完整工具包、位于可写目录，且未修改启动器、程序或默认模型。',
+        'declined' => '没有打开工具。请将本版完整工具包解压到个人可写的本机目录，核对后再试。',
         null => null,
         _ => '系统没有打开启动器。请在 Finder 核对已下载的项目工具。',
       };

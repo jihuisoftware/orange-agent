@@ -404,17 +404,17 @@ class MainFlutterWindow: NSWindow {
           }
           DispatchQueue.global(qos: .userInitiated).async {
             let scoped = url.startAccessingSecurityScopedResource()
-            let report = ProjectToolInspection.inspect(url)
+            let check = ProjectToolInspection.inspect(url)
             DispatchQueue.main.async {
               defer {
                 if scoped { url.stopAccessingSecurityScopedResource() }
                 self.pickerActive = false
               }
-              guard launch else { result(report); return }
+              guard launch else { result(check.report); return }
               // Only the native picker can nominate a folder. Neither the
               // chat nor the Dart caller can supply a path or arguments.
               guard NSApp.isActive, self.isVisible, !self.updateBusy,
-                    let command = ProjectToolInspection.launchURL(url, report: report) else {
+                    let command = ProjectToolInspection.launchURL(url, check: check) else {
                 result(["state": "declined"])
                 return
               }

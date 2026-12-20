@@ -46,11 +46,63 @@ enum ProjectToolInspection {
     return (original, content)
   }
 
-  // Re-open the exact pinned entry point at the end of an explicit picker
-  // action. A read-only inspection never reaches this handoff.
-  static func launchURL(_ root: URL, report: [String: String]) -> URL? {
-    guard root.isFileURL, report["state"] == "verified", report["volume"] == "local",
-          report["coder"] == "verified" || report["coder"] == "missing" else { return nil }
+  // This evidence lives only for the duration of the native picker callback.
+  // Dart receives the display report, never the file identities or a URL.
+  struct Check {
+    let report: [String: String]
+    fileprivate let files: [(String, stat)]
+    fileprivate let directory: stat
+
+    fileprivate init(_ report: [String: String], files: [(String, stat)] = [],
+                     directory: stat = stat()) {
+      self.report = report
+      self.files = files
+      self.directory = directory
+    }
+  }
+
+  private static func directory(_ root: URL) -> (stat, Bool)? {
+    guard root.isFileURL, root.path.hasPrefix("/"), !root.path.utf8.contains(0) else { return nil }
+    var url = root
+    url.removeAllCachedResourceValues()
+    guard let volume = try? url.resourceValues(forKeys: [
+      .volumeIsLocalKey, .volumeIsReadOnlyKey, .isUbiquitousItemKey
+    ]), volume.volumeIsLocal == true, volume.isUbiquitousItem != true,
+      let readOnly = volume.volumeIsReadOnly else { return nil }
+    let fd = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY)
+    guard fd >= 0 else { return nil }
+    defer { Darwin.close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & 0o022 == 0,
+          info.st_uid == geteuid() || info.st_uid == 0 else { return nil }
+    return (info, readOnly || !FileManager.default.isWritableFile(atPath: root.path))
+  }
+
+  private static func unchanged(_ root: URL, files: [(String, stat)]) -> Bool {
+    for (component, original) in files {
+      let fd = WorkerInspection.openFile(root.appendingPathComponent(component).path)
+      guard fd >= 0 else { return false }
+      defer { Darwin.close(fd) }
+      var final = stat()
+      guard fstat(fd, &final) == 0, WorkerInspection.sameFile(original, final) else { return false }
+    }
+    return true
+  }
+
+  // The selection can change between the background hash pass and the
+  // main-thread handoff. Check every observed identity, including absence.
+  static func launchURL(_ root: URL, check: Check) -> URL? {
+    let report = check.report
+    guard report["state"] == "verified", report["volume"] == "local",
+          report["coder"] == "verified" || report["coder"] == "missing",
+          let (latest, readOnly) = directory(root), !readOnly,
+          WorkerInspection.sameFile(check.directory, latest),
+          !check.files.isEmpty, unchanged(root, files: check.files) else { return nil }
+    if report["coder"] == "missing" {
+      let fd = WorkerInspection.openFile(root.appendingPathComponent(weight).path)
+      if fd >= 0 { Darwin.close(fd); return nil }
+      guard errno == ENOENT else { return nil }
+    }
     let command = root.appendingPathComponent("Orange-Project.command")
     guard (try? file(command.path, digest: launcher, executable: true, limit: 65536)) != nil,
           (try? file(root.appendingPathComponent("PROGRAMS.sha256").path,
@@ -58,10 +110,8 @@ enum ProjectToolInspection {
     return command
   }
 
-  static func inspect(_ root: URL) -> [String: String] {
-    guard root.isFileURL, root.path.hasPrefix("/"), !root.path.utf8.contains(0) else {
-      return ["state": "unsafe"]
-    }
+  static func inspect(_ root: URL) -> Check {
+    guard let (folder, readOnly) = directory(root) else { return Check(["state": "unsafeDirectory"]) }
     var inspected: [(String, stat)] = []
     var name = "PROGRAMS.sha256"
     do {
@@ -89,20 +139,13 @@ enum ProjectToolInspection {
       } catch let error as Failure {
         model = error.rawValue
       }
-      for (component, original) in inspected {
-        name = component
-        let fd = WorkerInspection.openFile(root.appendingPathComponent(component).path)
-        guard fd >= 0 else { throw Failure.changed }
-        defer { Darwin.close(fd) }
-        var final = stat()
-        guard fstat(fd, &final) == 0, WorkerInspection.sameFile(original, final) else { throw Failure.changed }
-      }
-      let readOnly = (try? root.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
-      return ["state": "verified", "coder": model, "volume": readOnly ? "readOnly" : "local"]
+      guard unchanged(root, files: inspected) else { throw Failure.changed }
+      return Check(["state": "verified", "coder": model, "volume": readOnly ? "readOnly" : "local"],
+                   files: inspected, directory: folder)
     } catch let error as Failure {
-      return ["state": error.rawValue, "component": name]
+      return Check(["state": error.rawValue, "component": name])
     } catch {
-      return ["state": "unreadable", "component": name]
+      return Check(["state": "unreadable", "component": name])
     }
   }
 }

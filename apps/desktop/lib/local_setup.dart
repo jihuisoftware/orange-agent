@@ -93,6 +93,7 @@ class _LocalSetupState extends State<LocalSetup> {
     final file = report['component'] ?? 'Orange-Project';
     if (report['state'] != 'verified') {
       return switch (report['state']) {
+        'unsafeDirectory' => '请选择本人可控的本机工具目录，避免云端、共享可写目录和替身。',
         'missing' => '缺少 $file。请选中包含 Orange-Project.command 的完整工具目录。',
         'notExecutable' => '$file 缺少执行权限，请从映像重新复制整个文件夹。',
         'unsafe' => '$file 不是安全的普通文件，请使用原始工具包。',
