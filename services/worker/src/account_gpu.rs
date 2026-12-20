@@ -49,7 +49,7 @@ pub(crate) fn account_lease() -> Result<File> {
 }
 
 const OWNER_INTENT: &str = "orange-owner-intent";
-const PRIORITY: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const PRIORITY: std::time::Duration = std::time::Duration::from_secs(30);
 fn note_owner(root: &Path, at: std::time::SystemTime) -> Result<()> {
     private_file(root, OWNER_INTENT, true)?.set_modified(at)?;
     Ok(())

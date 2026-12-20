@@ -140,18 +140,34 @@ impl Permit {
     pub(super) async fn for_plan(
         gpu: Option<&Nvidia>,
     ) -> std::result::Result<Self, super::run_wire::WaitReason> {
+        Self::attempt(gpu, true)
+            .await?
+            .ok_or(super::run_wire::WaitReason::GpuBusy)
+    }
+
+    /// Only contention on the account lease may wait. Never queue after a
+    /// failed probe, a recovery marker, or an unmanaged GPU process.
+    pub(super) async fn attempt(
+        gpu: Option<&Nvidia>,
+        signal_owner: bool,
+    ) -> std::result::Result<Option<Self>, super::run_wire::WaitReason> {
         use super::run_wire::WaitReason;
         let Some(board) = gpu else {
-            return Ok(Self {
+            return Ok(Some(Self {
                 board: None,
                 lease: None,
                 sample: None,
-            });
+            }));
         };
-        let lease = account_gpu::owner_lease().map_err(|err| match err {
-            BrokerError::Occupied => WaitReason::GpuBusy,
-            _ => WaitReason::ProbeUnavailable,
-        })?;
+        let lease = match if signal_owner {
+            account_gpu::owner_lease()
+        } else {
+            account_lease().and_then(account_gpu::available)
+        } {
+            Ok(file) => file,
+            Err(BrokerError::Occupied) => return Ok(None),
+            Err(_) => return Err(WaitReason::ProbeUnavailable),
+        };
         let sample = Self::check(board).await.map_err(|cause| match cause {
             (Availability::GpuBusy, _) => WaitReason::GpuBusy,
             (Availability::MemoryLow, Some(m)) => WaitReason::MemoryLow {
@@ -160,11 +176,11 @@ impl Permit {
             },
             _ => WaitReason::ProbeUnavailable,
         })?;
-        Ok(Self {
+        Ok(Some(Self {
             board: Some(board.uuid.clone()),
             lease: Some(lease),
             sample: Some(sample),
-        })
+        }))
     }
 
     async fn check(

@@ -1,4 +1,5 @@
 mod guard;
+mod handoff;
 mod link;
 mod operator;
 mod pool;
@@ -374,9 +375,16 @@ async fn submit_as(
         if node.closing || node.quarantined || node.active.is_some() || node.store.paused()? {
             return Err(Error::Busy);
         }
+        let at = now()?;
+        if q.expires <= at || q.expires > at + TTL {
+            return Err(Error::Denied);
+        }
         node.text_profile(q)?.nvidia.clone()
     };
-    let permit = Permit::acquire(gpu.as_ref()).await?;
+    let until = tokio::time::Instant::now() + crate::account_gpu::PRIORITY;
+    let permit = Permit::attempt(gpu.as_ref(), true)
+        .await
+        .map_err(|_| Error::Busy)?;
     let mut node = shared.lock()?;
     let peer = principal.peer(&node)?;
     let profile = node.text_profile(&req.question)?.model_id;
@@ -386,9 +394,19 @@ async fn submit_as(
     if node.active.as_ref().is_some_and(|a| a.scheduled) {
         return Err(Error::Busy);
     }
-    let (view, new) = node.store.admit_profile(&peer, &req, now()?, profile)?;
+    let (view, new) = node
+        .store
+        .admit_profile(&peer, &req, now()?, profile, permit.is_none())?;
     if new {
-        shared.launch(&mut node, req.question, None, permit);
+        if let Some(permit) = permit {
+            shared.launch(&mut node, req.question, None, permit);
+        } else {
+            let link = match principal {
+                link::Principal::Lan(_) => None,
+                link::Principal::Network(id) => Some(id),
+            };
+            shared.await_gpu(&mut node, req.question, link, until);
+        }
     }
     Ok(Json(view))
 }

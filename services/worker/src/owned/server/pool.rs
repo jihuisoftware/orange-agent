@@ -120,7 +120,18 @@ pub(super) async fn observe(
         )
     };
     let sample = if state == Availability::Idle {
-        Permit::observe(gpu.as_ref()).await
+        // A passive readiness check never records priority or reserves capacity.
+        if !pool
+            && gpu.is_some()
+            && matches!(
+                crate::account_gpu::account_lease(),
+                Err(crate::broker::BrokerError::Occupied)
+            )
+        {
+            (Availability::OwnerWait, None)
+        } else {
+            Permit::observe(gpu.as_ref()).await
+        }
     } else {
         (state, None)
     };
@@ -291,6 +302,14 @@ mod tests {
         assert!(c.valid(100));
         c.device.backend = cpu_backend();
         assert!(!c.valid(100));
+        c.state = Availability::OwnerWait;
+        c.memory = None;
+        assert!(!c.valid_readiness());
+        c.device.backend = "nvidia-llama.cpp".into();
+        assert!(c.valid_readiness());
+        assert!(!c.valid(100));
+        c.ticket = Some(Tickets::default().offer("a", QWEN3_14B, 100).unwrap());
+        assert!(!c.valid_readiness() && !c.valid(100));
     }
     #[test]
     fn one_board_has_distinct_thresholds_and_nontransferable_tickets() {

@@ -34,7 +34,7 @@ impl Store {
             answer TEXT, expires INTEGER NOT NULL,
             CHECK((state='completed')=(answer IS NOT NULL)));
           CREATE INDEX IF NOT EXISTS task_peer ON tasks(peer);
-          CREATE UNIQUE INDEX IF NOT EXISTS exclusive_task ON tasks((1)) WHERE state IN ('running','cancelling');")?;
+          CREATE UNIQUE INDEX IF NOT EXISTS exclusive_text_slot ON tasks((1)) WHERE state IN ('waiting_gpu','running','cancelling');")?;
         if !db.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='failure_code')",
             [],
@@ -65,6 +65,12 @@ impl Store {
             "UPDATE tasks SET state='unknown' WHERE state IN ('running','cancelling')",
             [],
         )?;
+        // The prompt exists only in the waiting process. A durable start
+        // transition precedes the broker grant, so a waiter cannot have run.
+        db.execute(
+            "UPDATE tasks SET state='cancelled' WHERE state='waiting_gpu'",
+            [],
+        )?;
         schedule::open(&db)?;
         links::open(&db)?;
         workspace::open(&db)?;
@@ -84,10 +90,18 @@ impl Store {
         )?)
     }
     pub fn pause(&self, value: bool) -> Result<()> {
-        self.db.execute(
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
             "UPDATE operator_state SET paused=? WHERE singleton=1",
             [value],
         )?;
+        if value {
+            tx.execute(
+                "UPDATE tasks SET state='cancelled' WHERE state='waiting_gpu'",
+                [],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
     pub fn peers(&self) -> Result<Vec<String>> {
@@ -189,6 +203,7 @@ impl Store {
             "SELECT approval,state,answer,expires FROM tasks WHERE id=? AND peer=? AND EXISTS(SELECT 1 FROM peers WHERE id=? AND revoked=0)",
             params![id,peer,peer],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?.ok_or(Error::Missing)?;
         let phase = match state.as_str() {
+            "waiting_gpu" => Phase::WaitingGpu,
             "running" => Phase::Running,
             "cancelling" => Phase::Cancelling,
             "completed" => Phase::Completed,
@@ -231,11 +246,11 @@ impl Store {
         if !req.valid() || req.question.peer != peer || req.question.device != self.device {
             return Err(Error::Denied);
         }
-        self.start(peer, &req.question, &req.approval, at, profile)
+        self.start(peer, &req.question, &req.approval, at, profile, false)
     }
     #[cfg(test)]
     pub fn admit(&self, peer: &str, req: &Submission, at: i64) -> Result<(Receipt, bool)> {
-        self.admit_profile(peer, req, at, self.model)
+        self.admit_profile(peer, req, at, self.model, false)
     }
     pub(super) fn admit_profile(
         &self,
@@ -243,12 +258,13 @@ impl Store {
         req: &Submission,
         at: i64,
         profile: super::PersonalModel,
+        waiting: bool,
     ) -> Result<(Receipt, bool)> {
         let q = &req.question;
         if !q.valid() || q.peer != peer || q.device != self.device || req.approval != q.approval() {
             return Err(Error::Denied);
         }
-        self.start(peer, q, &req.approval, at, profile)
+        self.start(peer, q, &req.approval, at, profile, waiting)
     }
     fn start(
         &self,
@@ -257,8 +273,9 @@ impl Store {
         approval: &str,
         at: i64,
         profile: super::PersonalModel,
+        waiting: bool,
     ) -> Result<(Receipt, bool)> {
-        if q.model_sha256 != profile.digest() {
+        if q.model_sha256 != profile.digest() || waiting && q.backend != "nvidia-llama.cpp" {
             return Err(Error::Denied);
         }
         match self.read(peer, &q.id, at) {
@@ -275,18 +292,47 @@ impl Store {
         }
         if self.db.execute(
             "INSERT OR IGNORE INTO tasks(id,peer,approval,state,expires)
-        SELECT ?1,?2,?3,'running',?4 WHERE EXISTS(SELECT 1 FROM peers WHERE id=?2 AND revoked=0)",
-            params![q.id, peer, approval, at + 86400],
+        SELECT ?1,?2,?3,?5,?4 WHERE EXISTS(SELECT 1 FROM peers WHERE id=?2 AND revoked=0)",
+            params![
+                q.id,
+                peer,
+                approval,
+                at + 86400,
+                if waiting { "waiting_gpu" } else { "running" }
+            ],
         )? != 1
         {
             return Err(Error::Busy);
         }
         Ok((self.read(peer, &q.id, at)?, true))
     }
+    pub(super) fn claim_waiter(&self, q: &Question, link: Option<&str>, at: i64) -> Result<bool> {
+        if at >= q.expires || q.expires > at + TTL || q.device != self.device || !q.valid() {
+            return Ok(false);
+        }
+        Ok(self.db.execute(
+            "UPDATE tasks SET state='running'
+            WHERE id=?1 AND peer=?2 AND approval=?3 AND state='waiting_gpu' AND expires>?4
+            AND EXISTS(SELECT 1 FROM peers WHERE id=?2 AND revoked=0)
+            AND EXISTS(SELECT 1 FROM operator_state WHERE singleton=1 AND paused=0)
+            AND (?5 IS NULL OR EXISTS(SELECT 1 FROM personal_links
+                WHERE id=?5 AND peer=?2 AND status='ready'))",
+            params![q.id, q.peer, q.approval(), at, link],
+        )? == 1)
+    }
+
+    pub(super) fn drop_waiter(&self, id: &str, expired: bool) -> Result<()> {
+        self.db.execute(
+            "UPDATE tasks SET state=? WHERE id=? AND state='waiting_gpu'",
+            params![if expired { "expired" } else { "cancelled" }, id],
+        )?;
+        Ok(())
+    }
+
     pub fn cancel(&self, peer: &str, id: &str, at: i64) -> Result<Receipt> {
         self.read(peer, id, at)?;
         self.db.execute(
-            "UPDATE tasks SET state='cancelling' WHERE id=? AND peer=? AND state='running'",
+            "UPDATE tasks SET state=CASE WHEN state='waiting_gpu' THEN 'cancelled' ELSE 'cancelling' END WHERE id=? AND peer=? AND state IN ('waiting_gpu','running')",
             params![id, peer],
         )?;
         self.read(peer, id, at)
@@ -294,7 +340,7 @@ impl Store {
     pub fn forget(&self, peer: &str, id: &str, at: i64) -> Result<Receipt> {
         if matches!(
             self.read(peer, id, at)?.phase,
-            Phase::Running | Phase::Cancelling
+            Phase::WaitingGpu | Phase::Running | Phase::Cancelling
         ) {
             return Err(Error::Busy);
         }
@@ -428,6 +474,74 @@ mod tests {
                 question: q,
             },
         )
+    }
+
+    #[test]
+    fn owner_waiter_is_one_use_and_bound_to_live_authority() {
+        use super::super::PersonalModel;
+        for action in [
+            "cancel", "expire", "pause", "revoke", "replace", "withdraw", "restart", "claim",
+        ] {
+            let (tmp, mut store, mut req) = fixture();
+            req.question.backend = "nvidia-llama.cpp".into();
+            req.approval = req.question.approval();
+            let q = &req.question;
+            let (receipt, new) = store
+                .admit_profile(&q.peer, &req, 1200, PersonalModel::Half, true)
+                .unwrap();
+            assert!(new && receipt.phase == Phase::WaitingGpu);
+            assert!(!store.admit(&q.peer, &req, 1201).unwrap().1);
+            assert!(store.forget(&q.peer, &q.id, 1201).is_err());
+            let mut second = q.clone();
+            second.id = Uuid::new_v4().to_string();
+            assert!(matches!(
+                store.admit(
+                    &q.peer,
+                    &Submission {
+                        approval: second.approval(),
+                        question: second
+                    },
+                    1202
+                ),
+                Err(Error::Busy)
+            ));
+            match action {
+                "cancel" => assert_eq!(
+                    store.cancel(&q.peer, &q.id, 1203).unwrap().phase,
+                    Phase::Cancelled
+                ),
+                "expire" => assert!(!store.claim_waiter(q, None, q.expires).unwrap()),
+                "pause" => {
+                    store.pause(true).unwrap();
+                    store.pause(false).unwrap();
+                }
+                "revoke" => store.revoke(&q.peer).unwrap(),
+                "replace" => {
+                    let mut other = q.clone();
+                    other.text.push('!');
+                    assert!(!store.claim_waiter(&other, None, 1203).unwrap());
+                }
+                "withdraw" => assert!(!store.claim_waiter(q, Some("absent-link"), 1203).unwrap()),
+                "restart" => {
+                    drop(store);
+                    store = Store::open(&tmp.path().join("node.sqlite"), digest("node")).unwrap();
+                }
+                "claim" => assert!(store.claim_waiter(q, None, 1203).unwrap()),
+                _ => unreachable!(),
+            }
+            store.drop_waiter(&q.id, action == "expire").unwrap();
+            assert!(!store.claim_waiter(q, None, 1204).unwrap());
+            if action == "revoke" {
+                assert!(store.read(&q.peer, &q.id, 1204).is_err());
+            } else {
+                let expected = match action {
+                    "claim" => Phase::Running,
+                    "expire" => Phase::Expired,
+                    _ => Phase::Cancelled,
+                };
+                assert_eq!(store.read(&q.peer, &q.id, 1204).unwrap().phase, expected);
+            }
+        }
     }
 
     #[test]

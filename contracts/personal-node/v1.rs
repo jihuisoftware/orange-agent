@@ -124,6 +124,8 @@ pub struct Submission {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
+    /// Accepted by the paired node, no GPU grant or model start yet.
+    WaitingGpu,
     Running,
     Cancelling,
     Completed,
