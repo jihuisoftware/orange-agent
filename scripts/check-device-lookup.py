@@ -32,7 +32,9 @@ def main():
     parser.add_argument('--recover',action='store_true',help='Reject an incomplete suggestion, then pause and resume the 9B repair')
     parser.add_argument('--product',type=Path,help='Empty private directory for reviewing the exact product payload')
     parser.add_argument('--memory',action='store_true',help='Independent real device headings case in --product mode')
+    parser.add_argument('--uncertain',action='store_true',help='Unseen personal task recovery guidance in --product mode')
     args = parser.parse_args()
+    assert not args.uncertain or args.product and not args.memory
     assert not args.memory or args.product
     if args.product: args.chain=True
     assert not (args.chain and args.recover)
@@ -64,7 +66,12 @@ def main():
                     archive.seek(0)
                     with tarfile.open(fileobj=archive) as tf:
                         tf.extractall(repo,filter='data')
-                if args.memory:
+                if args.uncertain:
+                    with (repo/'apps/desktop/test/uncertain_actions_test.dart').open('x') as test:
+                        test.write((ROOT/'scripts/uncertain-actions.dart.in').read_text())
+                    (base/'holdout.dart').write_bytes((ROOT/'scripts/uncertain-independent.dart.in').read_bytes())
+                    env['OA_UNCERTAIN_CASE']='1'
+                elif args.memory:
                     source=(ROOT/'scripts/memory-heading.dart.in').read_text()
                     with (repo/'apps/desktop/test/memory_heading_test.dart').open('x') as test:
                         test.write(source.replace('__CASES__','1280, 256, null'))

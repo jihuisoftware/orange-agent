@@ -1,0 +1,24 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/mission_panel.dart';
+import 'package:orange_desktop/owned_run_dialog.dart';
+void main() {
+  test('the warning appears once and stays scoped', () {
+    const suffix = '勿重复提交。';
+    for(final title in [missionIssue('unconfirmed'), planStateLabel('unknown')]) {
+      expect(title.split(suffix).length,2);
+      expect(title.endsWith(suffix),isTrue);
+    }
+    expect(missionIssue('unconfirmed'),isNot(contains('原设备')));
+    expect(planStateLabel('unknown'),isNot(contains('原步骤')));
+  });
+  test('other plan outcomes retain their precise meaning', () {
+    expect(planStateLabel('cancel_pending'),'取消待核对');
+    expect(planStateLabel('deleted'),'已删除');
+    expect(planStateLabel('unexpected'),'提交待核对');
+  });
+  test('unrelated local failures stay distinct', () {
+    expect(missionIssue('budget'),'剩余额度不足');
+    expect(missionIssue('missing'),'缺少必含文字');
+    expect(missionIssue('other'),isEmpty);
+  });
+}

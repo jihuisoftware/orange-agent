@@ -502,7 +502,10 @@ void main() {
       final reviewDir = env['OA_REVIEW_DIR'];
       final product = reviewDir != null;
       final memory = env['OA_MEMORY_CASE'] == '1';
-      final prompt = memory
+      final uncertain = env['OA_UNCERTAIN_CASE'] == '1';
+      final prompt = uncertain
+          ? '请改进 Flutter 个人版的执行结果核对提示，避免重复提交。在“本次预留按上限计入。不会自动重试。”后追加“请核对原步骤，勿重复提交。”，在“执行结果未知，节点不会重跑”后追加“。请核对原设备，勿重复提交。”，其余状态和行为不变。'
+          : memory
           ? '请改进 Flutter 桌面自有设备的显存提示。在设备状态“可用显存不足”和计划状态“等待显存释放”的标题后都追加（可用 N MiB），其中 N 使用实际可用显存，零也要显示。读不到数值时保留原文，其他状态保持不变。'
           : product
           ? '请修复 Flutter 桌面“服务端口”和“MCP 端口”粘贴时悄悄改变数字的问题。整段只要含非英文数字或超过五位就清空整个输入框，不能只删非法字符或截到五位，保留正常数字输入和原有范围检查。'
@@ -560,7 +563,9 @@ void main() {
         });
       }
       final (tap, wait) = await openLinkedProject(t, title);
-      final suite = memory
+      final suite = uncertain
+          ? 'apps/desktop/test/uncertain_actions_test.dart'
+          : memory
           ? 'apps/desktop/test/memory_heading_test.dart'
           : product
           ? 'apps/desktop/test/port_entry_test.dart'
@@ -624,7 +629,12 @@ void main() {
         expect(t.widget<TextField>(by('scope-paths')).controller!.text, suite);
         expect(by('desk-phase'), findsNothing);
       }
-      final paths = memory
+      final paths = uncertain
+          ? const [
+              'apps/desktop/lib/mission_panel.dart',
+              'apps/desktop/lib/owned_run_dialog.dart',
+            ]
+          : memory
           ? const [
               'apps/desktop/lib/node_availability.dart',
               'apps/desktop/lib/owned_run_dialog.dart',
