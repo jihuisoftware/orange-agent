@@ -1,0 +1,21 @@
+// Distinguish a locally suspended schedule from a held device plan.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/project_progress.dart';
+import 'package:orange_desktop/owned_run_dialog.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart';
+
+OwnedRunWait observed(String reason) => OwnedRunWait(
+  reason: reason, controlRevision: 1, observedUnix: '123',
+);
+
+void main() {
+  test('local schedule names its scope', () {
+    expect(scheduleLabel('paused', null), '本机调度已暂停，恢复后需再次确认');
+  });
+  test('a held plan does not suggest the whole device is stopped', () {
+    expect(waitLabel(observed('held')), '设备计划已暂停，截止时间不变');
+  });
+  test('a paused device still requires node action', () {
+    expect(waitLabel(observed('paused')), '设备已暂停，请在节点上恢复');
+  });
+}

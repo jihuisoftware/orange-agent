@@ -33,7 +33,9 @@ def main():
     parser.add_argument('--product',type=Path,help='Empty private directory for reviewing the exact product payload')
     parser.add_argument('--memory',action='store_true',help='Independent real device headings case in --product mode')
     parser.add_argument('--uncertain',action='store_true',help='Unseen personal task recovery guidance in --product mode')
+    parser.add_argument('--pause-labels',action='store_true',help='Distinguish local and remote paused states in --product mode')
     args = parser.parse_args()
+    assert not args.pause_labels or args.product and not (args.memory or args.uncertain)
     assert not args.uncertain or args.product and not args.memory
     assert not args.memory or args.product
     if args.product: args.chain=True
@@ -66,7 +68,12 @@ def main():
                     archive.seek(0)
                     with tarfile.open(fileobj=archive) as tf:
                         tf.extractall(repo,filter='data')
-                if args.uncertain:
+                if args.pause_labels:
+                    with (repo/'apps/desktop/test/pause_labels_test.dart').open('x') as test:
+                        test.write((ROOT/'scripts/pause-labels.dart.in').read_text())
+                    (base/'holdout.dart').write_bytes((ROOT/'scripts/pause-independent.dart.in').read_bytes())
+                    env['OA_PAUSE_CASE']='1'
+                elif args.uncertain:
                     with (repo/'apps/desktop/test/uncertain_actions_test.dart').open('x') as test:
                         test.write((ROOT/'scripts/uncertain-actions.dart.in').read_text())
                     (base/'holdout.dart').write_bytes((ROOT/'scripts/uncertain-independent.dart.in').read_bytes())

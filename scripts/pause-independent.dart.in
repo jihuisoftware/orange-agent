@@ -1,0 +1,24 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/project_progress.dart';
+import 'package:orange_desktop/owned_run_dialog.dart';
+import 'package:orange_desktop/src/rust/api/owned_node.dart';
+void main() {
+  test('suspension always takes precedence over next action', () {
+    for(final next in ['generate', 'verify', 'review', 'unknown']) {
+      expect(scheduleLabel('paused',next), startsWith('本机调度已暂停'));
+      expect(scheduleLabel('paused',next), contains('需再次确认'));
+    }
+    expect(scheduleLabel('due','verify'), '准备独立复测');
+  });
+  test('hold warning includes scope and time consequence', () {
+    const held = OwnedRunWait(reason:'held', controlRevision:99,observedUnix:'987');
+    expect(waitLabel(held),startsWith('设备计划'));
+    expect(waitLabel(held),endsWith('截止时间不变'));
+  });
+  test('other decisions do not change', () {
+    const due = OwnedRunWait(reason:'scheduled', controlRevision:7,observedUnix:'234');
+    expect(waitLabel(due), '等待定时启动');
+    expect(scheduleLabel('detached',null), '重新配对后需再次确认');
+    expect(scheduleLabel('pending',null), '结果未确认，不会重放');
+  });
+}

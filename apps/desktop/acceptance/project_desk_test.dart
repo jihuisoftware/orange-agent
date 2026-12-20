@@ -503,7 +503,10 @@ void main() {
       final product = reviewDir != null;
       final memory = env['OA_MEMORY_CASE'] == '1';
       final uncertain = env['OA_UNCERTAIN_CASE'] == '1';
-      final prompt = uncertain
+      final pauseCase = env['OA_PAUSE_CASE'] == '1';
+      final prompt = pauseCase
+          ? '请区分 Flutter 桌面两种暂停提示。把“已暂停，恢复后需再次确认”改为“本机调度已暂停，恢复后需再次确认”，把“此计划已暂停，截止时间不变”改为“设备计划已暂停，截止时间不变”。节点整体暂停的提示和实际调度行为不变。'
+          : uncertain
           ? '请改进 Flutter 个人版的执行结果核对提示，避免重复提交。在“本次预留按上限计入。不会自动重试。”后追加“请核对原步骤，勿重复提交。”，在“执行结果未知，节点不会重跑”后追加“。请核对原设备，勿重复提交。”，其余状态和行为不变。'
           : memory
           ? '请改进 Flutter 桌面自有设备的显存提示。在设备状态“可用显存不足”和计划状态“等待显存释放”的标题后都追加（可用 N MiB），其中 N 使用实际可用显存，零也要显示。读不到数值时保留原文，其他状态保持不变。'
@@ -563,7 +566,9 @@ void main() {
         });
       }
       final (tap, wait) = await openLinkedProject(t, title);
-      final suite = uncertain
+      final suite = pauseCase
+          ? 'apps/desktop/test/pause_labels_test.dart'
+          : uncertain
           ? 'apps/desktop/test/uncertain_actions_test.dart'
           : memory
           ? 'apps/desktop/test/memory_heading_test.dart'
@@ -629,7 +634,12 @@ void main() {
         expect(t.widget<TextField>(by('scope-paths')).controller!.text, suite);
         expect(by('desk-phase'), findsNothing);
       }
-      final paths = uncertain
+      final paths = pauseCase
+          ? const [
+              'apps/desktop/lib/project_progress.dart',
+              'apps/desktop/lib/owned_run_dialog.dart',
+            ]
+          : uncertain
           ? const [
               'apps/desktop/lib/mission_panel.dart',
               'apps/desktop/lib/owned_run_dialog.dart',
