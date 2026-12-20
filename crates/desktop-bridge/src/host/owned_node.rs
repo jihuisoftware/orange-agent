@@ -56,7 +56,39 @@ pub(super) struct Pending {
     view: OwnedReview,
     issued: Instant,
     action: Command,
-    studio: Option<super::studio::device::Link>,
+    purpose: Purpose,
+}
+enum Purpose {
+    Direct,
+    Chat(Box<super::studio::device::Link>),
+    #[cfg(target_os = "macos")]
+    Repair(Box<super::project_desk::repair::Pending>),
+}
+impl Purpose {
+    fn model(&self, default: &str) -> String {
+        match self {
+            Self::Direct => default.to_owned(),
+            Self::Chat(s) => s.model_sha256.clone(),
+            #[cfg(target_os = "macos")]
+            Self::Repair(_) => QWEN35_9B.into(),
+        }
+    }
+    fn studio_id(&self) -> Option<&String> {
+        match self {
+            Self::Chat(s) => Some(&s.id),
+            _ => None,
+        }
+    }
+}
+#[cfg(target_os = "macos")]
+pub(super) async fn review_repair(
+    handle: String,
+    peer: String,
+    text: String,
+    link: super::project_desk::repair::Pending,
+) -> Result<OwnedReview> {
+    preflight(&handle, &peer, QWEN35_9B).await?;
+    prepare_review(handle, peer, text, 512, Purpose::Repair(Box::new(link))).await
 }
 enum Command {
     Pair(Offer),
@@ -430,7 +462,7 @@ pub(crate) async fn review_pair(handle: String, raw: String) -> Result<OwnedRevi
             view: view.clone(),
             issued: Instant::now(),
             action: Command::Pair(offer),
-            studio: None,
+            purpose: Purpose::Direct,
         });
         Ok(view)
     })
@@ -454,6 +486,22 @@ pub(super) async fn review_bound(
     limit: u32,
     studio: Option<super::studio::device::Link>,
 ) -> Result<OwnedReview> {
+    prepare_review(
+        handle,
+        peer,
+        text,
+        limit,
+        studio.map(Box::new).map_or(Purpose::Direct, Purpose::Chat),
+    )
+    .await
+}
+async fn prepare_review(
+    handle: String,
+    peer: String,
+    text: String,
+    limit: u32,
+    purpose: Purpose,
+) -> Result<OwnedReview> {
     super::gateway::budget(limit)?;
     local(&handle, move |h| {
         h.owned_review = None;
@@ -467,9 +515,7 @@ pub(super) async fn review_bound(
             peer,
             purpose: PURPOSE.into(),
             backend: a.view.backend,
-            model_sha256: studio
-                .as_ref()
-                .map_or_else(|| a.view.model_sha256.clone(), |s| s.model_sha256.clone()),
+            model_sha256: purpose.model(&a.view.model_sha256),
             text,
             max_tokens: limit,
             expires: approval_deadline(now()?),
@@ -498,7 +544,7 @@ pub(super) async fn review_bound(
                 question: q,
                 paired_model: a.view.model_sha256,
             },
-            studio,
+            purpose,
         });
         Ok(view)
     })
@@ -525,10 +571,12 @@ pub(crate) async fn confirm_bound(
     proof: String,
     session: Option<String>,
 ) -> Result<()> {
-    let (action,a)=local(&handle,move|h|{
+    let host_id = handle.clone();
+    let (action,a)=crate::actor::call(handle.clone(),move|registry,_rt|{
+        let h=registry.current(&host_id)?;
         if h.owned_review.as_ref().is_none_or(|p|p.view.review_id!=id){return Err(changed())}
         let pending=h.owned_review.take().ok_or_else(changed)?;
-        if pending.studio.as_ref().map(|s| &s.id)!=session.as_ref(){return Err(changed())}
+        if pending.purpose.studio_id()!=session.as_ref(){return Err(changed())}
         let v=pending.view;
         if proof!=v.digest||pending.issued.elapsed()>=Duration::from_secs(CLIENT_TTL as u64)||
             v.expires_unix.parse::<i64>().map_err(storage)?<=now()?{return Err(changed())}
@@ -543,8 +591,11 @@ pub(crate) async fn confirm_bound(
                 if n!=1{return Err(changed())}
             }
             Command::Submit{question:q,paired_model}=>{
-                if let Some(link)=pending.studio {
-                    super::studio::device::reserve_turn(h,&db,link,&v)?;
+                match pending.purpose {
+                    Purpose::Direct=>(),
+                    Purpose::Chat(link)=>super::studio::device::reserve_turn(h,&db,*link,&v)?,
+                    #[cfg(target_os="macos")]
+                    Purpose::Repair(link)=>link.reserve(h,_rt,&db,&v)?,
                 }
                 let n=db.execute("INSERT INTO owned_tasks(id,peer,approval,phase)
                    SELECT ?1,peer,?2,'unconfirmed' FROM owned_peers WHERE peer=?3 AND device=?4 AND endpoint=?5 AND backend=?6 AND model_sha256=?7 AND state='ready'",

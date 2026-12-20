@@ -17,6 +17,7 @@ import 'virtual_project_dialog.dart';
 
 part 'project_desk.dart';
 part 'project_scope_panel.dart';
+part 'project_repair_panel.dart';
 part 'project_goal_panel.dart';
 part 'project_schedule.dart';
 part 'project_roles_panel.dart';

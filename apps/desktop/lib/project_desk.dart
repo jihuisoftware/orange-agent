@@ -300,12 +300,8 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
           if (!live(ticket)) return;
           if (existing == null) {
             linkedProject = request.project;
-            if (connection.coder) {
-              goal.text = request.text;
-              note = null;
-            } else {
-              note = '未启用编程模型。可比较 Git 版本和核对源码，请返回项目重新核对需求。';
-            }
+            goal.text = request.text;
+            note = null;
           } else {
             release(handle);
             setState(() => note = '编程目标已变化，请重新连接。');
@@ -860,6 +856,53 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> resolveRepair(ProjectRepairRequest request, String task) async {
+    if (busy != null ||
+        session?.id != request.session ||
+        result?.fingerprint != request.reviewed ||
+        confirming) {
+      return;
+    }
+    final ticket = advanceEpoch();
+    timer?.cancel();
+    setState(() {
+      note = null;
+      busy = '9B 分析失败原因 · 等待原任务，随后在本机隔离复测';
+      reviewed.clear();
+    });
+    try {
+      for (var i = 0; i < 80 && live(ticket); i++) {
+        final report = await resolveProjectRepair(
+          handle: widget.handle,
+          request: request,
+          task: task,
+        );
+        if (!live(ticket)) return;
+        if (report != null) {
+          setState(() => result = report);
+          return;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+      if (live(ticket)) setState(() => note = '结果仍未确认。可继续查询原任务，未重发。');
+    } catch (e) {
+      if (!live(ticket)) return;
+      setState(() {
+        note = switch (e is BridgeError ? e.code : '') {
+          'REPAIR_INVALID' => '9B 返回的修改不符合所选行限制，原件未变。',
+          'REPAIR_DEVICE_FAILED' => '设备未完成推理，请检查设备任务。原件未变。',
+          'PROJECT_CHANGED' => '测试范围或权限已变化，请重新运行测试。',
+          _ => '暂时无法核对结果，请查询原任务或重新验证本机测试。未重发。',
+        };
+      });
+    } finally {
+      if (live(ticket)) {
+        setState(() => busy = null);
+        monitor(ticket, result!.fingerprint);
+      }
+    }
+  }
+
   Future<void> run(String op, {String? patch}) async {
     if (session == null || busy != null) return;
     final write = op == 'apply' || op == 'rollback';
@@ -1058,6 +1101,7 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
             : '编程需求已填入。运行测试后再决定是否生成修改。',
       'checked' when report!.failed == 0 && report.passed > 0 =>
         '先补充可复现问题的测试，再重新运行。',
+      'checked' when _scoped(report) => '可让自有设备分析失败原因，或手动预览修改。',
       'checked' when !link.coder => '修复需要启用编程模型并重新配对。',
       'checked' => '可直接生成，也可先保存目标并设置模型调用上限。',
       'proposed' || 'applied' when missing => '需要在工作区授权文件操作。重新配对后可核对上次修改。',
@@ -1769,12 +1813,27 @@ class _DeskState extends State<ProjectDeskPanel> with WidgetsBindingObserver {
               ),
             if (_scoped(result) &&
                 result!.failed > 0 &&
-                const {'checked', 'unresolved'}.contains(result!.phase))
+                const {'checked', 'unresolved'}.contains(result!.phase)) ...[
+              if (linkedProject != null)
+                _RepairPanel(
+                  key: ValueKey('repair-${result!.fingerprint}'),
+                  handle: widget.handle,
+                  goal: goal,
+                  request: (objective) => ProjectRepairRequest(
+                    project: linkedProject!,
+                    scope: scope,
+                    session: link.id,
+                    reviewed: result!.fingerprint,
+                    objective: objective,
+                  ),
+                  resolve: resolveRepair,
+                ),
               _ScopeEditor(
                 key: ValueKey(result!.fingerprint),
                 report: result!,
                 onPreview: (payload) => run('patch_set', patch: payload),
               ),
+            ],
             if (link.coder &&
                 result?.phase != 'applied' &&
                 !_scoped(result)) ...[

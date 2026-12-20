@@ -5,10 +5,11 @@
 
 import '../frb_generated.dart';
 import 'host.dart';
+import 'owned_node.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<CheckReport> checkWorkspaceCases({
   required String handle,
@@ -52,6 +53,34 @@ Future<ProjectReportView> inspectProjectReportV4({
 }) => RustLib.instance.api.crateApiChecksInspectProjectReportV4(
   handle: handle,
   scope: scope,
+);
+
+Future<OwnedReview> reviewProjectRepair({
+  required String handle,
+  required ProjectRepairRequest request,
+  required String peer,
+}) => RustLib.instance.api.crateApiChecksReviewProjectRepair(
+  handle: handle,
+  request: request,
+  peer: peer,
+);
+
+Future<ProjectRepairStatus?> projectRepairStatus({
+  required String handle,
+  required ProjectRepairRequest request,
+}) => RustLib.instance.api.crateApiChecksProjectRepairStatus(
+  handle: handle,
+  request: request,
+);
+
+Future<ProjectReportView?> resolveProjectRepair({
+  required String handle,
+  required ProjectRepairRequest request,
+  required String task,
+}) => RustLib.instance.api.crateApiChecksResolveProjectRepair(
+  handle: handle,
+  request: request,
+  task: task,
 );
 
 Future<ProjectIndexDiff> inspectIndexedHead({
@@ -782,6 +811,76 @@ class ProjectModelIssue {
           checks == other.checks &&
           calls == other.calls &&
           role == other.role;
+}
+
+class ProjectRepairRequest {
+  final HostWorkspaceRef scope;
+  final String project;
+  final String session;
+  final String reviewed;
+  final String objective;
+
+  const ProjectRepairRequest({
+    required this.scope,
+    required this.project,
+    required this.session,
+    required this.reviewed,
+    required this.objective,
+  });
+
+  @override
+  int get hashCode =>
+      scope.hashCode ^
+      project.hashCode ^
+      session.hashCode ^
+      reviewed.hashCode ^
+      objective.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectRepairRequest &&
+          runtimeType == other.runtimeType &&
+          scope == other.scope &&
+          project == other.project &&
+          session == other.session &&
+          reviewed == other.reviewed &&
+          objective == other.objective;
+}
+
+class ProjectRepairStatus {
+  final String task;
+  final String peer;
+  final String phase;
+  final int used;
+  final int budget;
+
+  const ProjectRepairStatus({
+    required this.task,
+    required this.peer,
+    required this.phase,
+    required this.used,
+    required this.budget,
+  });
+
+  @override
+  int get hashCode =>
+      task.hashCode ^
+      peer.hashCode ^
+      phase.hashCode ^
+      used.hashCode ^
+      budget.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectRepairStatus &&
+          runtimeType == other.runtimeType &&
+          task == other.task &&
+          peer == other.peer &&
+          phase == other.phase &&
+          used == other.used &&
+          budget == other.budget;
 }
 
 /// Descriptive output only. A project file cannot approve or execute a command.

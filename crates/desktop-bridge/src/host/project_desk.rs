@@ -17,6 +17,7 @@ use std::{
 use workspace::WorkspaceGrant;
 mod git;
 pub(crate) mod goals;
+pub(crate) mod repair;
 pub(crate) use git::{compare, compare_index};
 
 type Result<T> = std::result::Result<T, BridgeError>;

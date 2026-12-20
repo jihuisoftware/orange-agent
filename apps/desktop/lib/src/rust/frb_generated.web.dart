@@ -185,6 +185,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ProjectModelIssue dco_decode_box_autoadd_project_model_issue(dynamic raw);
 
   @protected
+  ProjectRepairRequest dco_decode_box_autoadd_project_repair_request(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectRepairStatus dco_decode_box_autoadd_project_repair_status(dynamic raw);
+
+  @protected
+  ProjectReportView dco_decode_box_autoadd_project_report_view(dynamic raw);
+
+  @protected
   ProjectReviewView dco_decode_box_autoadd_project_review_view(dynamic raw);
 
   @protected
@@ -883,6 +894,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectRepairStatus? dco_decode_opt_box_autoadd_project_repair_status(
+    dynamic raw,
+  );
+
+  @protected
+  ProjectReportView? dco_decode_opt_box_autoadd_project_report_view(
+    dynamic raw,
+  );
+
+  @protected
   ProjectReviewView? dco_decode_opt_box_autoadd_project_review_view(
     dynamic raw,
   );
@@ -1040,6 +1061,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelIssue dco_decode_project_model_issue(dynamic raw);
+
+  @protected
+  ProjectRepairRequest dco_decode_project_repair_request(dynamic raw);
+
+  @protected
+  ProjectRepairStatus dco_decode_project_repair_status(dynamic raw);
 
   @protected
   ProjectReportView dco_decode_project_report_view(dynamic raw);
@@ -1516,6 +1543,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelIssue sse_decode_box_autoadd_project_model_issue(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectRepairRequest sse_decode_box_autoadd_project_repair_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectRepairStatus sse_decode_box_autoadd_project_repair_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectReportView sse_decode_box_autoadd_project_report_view(
     SseDeserializer deserializer,
   );
 
@@ -2414,6 +2456,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProjectRepairStatus? sse_decode_opt_box_autoadd_project_repair_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectReportView? sse_decode_opt_box_autoadd_project_report_view(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ProjectReviewView? sse_decode_opt_box_autoadd_project_review_view(
     SseDeserializer deserializer,
   );
@@ -2595,6 +2647,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectModelIssue sse_decode_project_model_issue(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectRepairRequest sse_decode_project_repair_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ProjectRepairStatus sse_decode_project_repair_status(
     SseDeserializer deserializer,
   );
 
@@ -3203,6 +3265,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_project_model_issue(
     ProjectModelIssue self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_repair_request(
+    ProjectRepairRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_repair_status(
+    ProjectRepairStatus self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_project_report_view(
+    ProjectReportView self,
     SseSerializer serializer,
   );
 
@@ -4392,6 +4472,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_project_repair_status(
+    ProjectRepairStatus? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_project_report_view(
+    ProjectReportView? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_project_review_view(
     ProjectReviewView? self,
     SseSerializer serializer,
@@ -4622,6 +4714,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_model_issue(
     ProjectModelIssue self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_repair_request(
+    ProjectRepairRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_repair_status(
+    ProjectRepairStatus self,
     SseSerializer serializer,
   );
 

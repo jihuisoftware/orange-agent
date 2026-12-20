@@ -558,15 +558,88 @@ void main() {
 
       await tap(by('scope-check'));
       await done('原始测试通过 1，失败 2。');
-      await tap(by('scope-editor'));
-      for (final (i, path) in paths.indexed) {
-        await tap(by('scope-select-$path'));
-        await t.enterText(by('scope-from-$path'), '未记录');
-        await t.enterText(by('scope-to-$path'), correct[i]);
-        await t.pump();
+      if (env['OA_REPAIR_DEVICE'] == '1') {
+        final offer = File('$base/pair.json').readAsStringSync();
+        final pairing = (await t.runAsync(
+          () => node.reviewOwnedModelPair(handle: handle, offerJson: offer),
+        ))!;
+        final peer = pairing.peer;
+        await t.runAsync(
+          () => node.confirmOwnedAction(
+            handle: handle,
+            reviewId: pairing.reviewId,
+            digest: pairing.digest,
+          ),
+        );
+        Future<List<node.OwnedTask>> jobs() =>
+            node.listOwnedTasks(handle: handle, peer: peer);
+        addTearDown(() async {
+          for (final job in await jobs()) {
+            if (job.phase == 'completed') {
+              await node.forgetOwnedTask(
+                handle: handle,
+                peer: peer,
+                id: job.id,
+              );
+            }
+          }
+          await node.revokeOwnedDevice(handle: handle, peer: peer);
+        });
+        const prompt = '修复待确认和恢复状态的中文提示，保留已完成状态。';
+        await t.enterText(by('repair-goal'), prompt);
+        for (final cancel in [true, false]) {
+          await tap(by('repair-preview'));
+          final end = DateTime.now().add(const Duration(seconds: 30));
+          while (by('repair-content').evaluate().isEmpty) {
+            if (by('repair-message').evaluate().isNotEmpty) {
+              fail('Error: ${t.widget<Text>(by('repair-message')).data}');
+            }
+            if (DateTime.now().isAfter(end)) fail('Missing repair preview');
+            await t.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 75)),
+            );
+            await t.pump(const Duration(milliseconds: 75));
+          }
+          final text = t.widget<SelectableText>(by('repair-content')).data!;
+          expect(text, contains(prompt));
+          expect(text, isNot(contains(base)));
+          final snippets = text
+              .split('Candidate lines (ID file:line source):\n')
+              .last
+              .trim()
+              .split('\n');
+          expect(snippets, hasLength(2));
+          for (final p in paths) {
+            expect(
+              snippets.singleWhere((line) => line.contains(p)),
+              endsWith(before[p]!.trim()),
+            );
+          }
+          expect(await t.runAsync(jobs), isEmpty);
+          if (cancel) await tap(by('repair-discard'));
+        }
+        await tap(by('repair-approve'));
+      } else {
+        await tap(by('scope-editor'));
+        for (final (i, path) in paths.indexed) {
+          await tap(by('scope-select-$path'));
+          await t.enterText(by('scope-from-$path'), '未记录');
+          await t.enterText(by('scope-to-$path'), correct[i]);
+          await t.pump();
+        }
+        await tap(by('scope-preview'));
       }
-      await tap(by('scope-preview'));
       await done('复测通过 · 等待逐文件核对');
+      if (env['OA_REPAIR_DEVICE'] == '1') {
+        final peers = (await t.runAsync(
+          () => node.listOwnedDevices(handle: handle),
+        ))!;
+        final tasks = (await t.runAsync(
+          () => node.listOwnedTasks(handle: handle, peer: peers.single.peer),
+        ))!;
+        expect(tasks.single.phase, 'completed');
+        debugPrint('DEVICE_REPAIR previews=2 submissions=1');
+      }
       expect(read(), before);
       Future<void> select() async {
         for (final path in paths) {

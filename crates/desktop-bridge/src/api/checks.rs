@@ -173,6 +173,66 @@ pub struct ProjectIndexDiff {
     pub modified: Vec<ProjectGitFile>,
 }
 
+#[derive(Clone)]
+pub struct ProjectRepairRequest {
+    pub scope: HostWorkspaceRef,
+    pub project: String,
+    pub session: String,
+    pub reviewed: String,
+    pub objective: String,
+}
+pub struct ProjectRepairStatus {
+    pub task: String,
+    pub peer: String,
+    pub phase: String,
+    pub used: u32,
+    pub budget: u32,
+}
+pub async fn review_project_repair(
+    handle: String,
+    request: ProjectRepairRequest,
+    peer: String,
+) -> Result<super::owned_node::OwnedReview, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::repair::preview(handle, request, peer).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, request, peer);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+pub async fn project_repair_status(
+    handle: String,
+    request: ProjectRepairRequest,
+) -> Result<Option<ProjectRepairStatus>, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::repair::status(handle, request).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, request);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+pub async fn resolve_project_repair(
+    handle: String,
+    request: ProjectRepairRequest,
+    task: String,
+) -> Result<Option<ProjectReportView>, BridgeError> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::host::project_desk::repair::resolve(handle, request, task).await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (handle, request, task);
+        Err(crate::host::failure("DESK_UNAVAILABLE"))
+    }
+}
+
 pub async fn inspect_indexed_head(
     handle: String,
     project_id: String,
