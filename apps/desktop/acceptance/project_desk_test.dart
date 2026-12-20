@@ -638,6 +638,23 @@ void main() {
         final end = DateTime.now().add(const Duration(seconds: 150));
         while (find.text(label).evaluate().isEmpty) {
           if (by('desk-notice').evaluate().isNotEmpty) {
+            if (product) {
+              await t.runAsync(() async {
+                for (final job in await jobs()) {
+                  if (job.phase == 'completed') {
+                    final view = await node.inspectOwnedTask(
+                      handle: handle,
+                      peer: peer,
+                      id: job.id,
+                    );
+                    if (view.result != null) {
+                      File('$reviewDir/failed-${job.id}.txt')
+                          .writeAsStringSync(view.result!);
+                    }
+                  }
+                }
+              });
+            }
             fail('Error: ${t.widget<Text>(by('desk-notice')).data!}');
           }
           if (DateTime.now().isAfter(end)) fail('No completion $label');
