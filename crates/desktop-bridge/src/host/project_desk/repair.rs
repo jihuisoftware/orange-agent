@@ -405,6 +405,12 @@ struct Answer {
 struct Line {
     id: usize,
     text: String,
+    // Some models echo the displayed coordinates. They can only narrow an
+    // existing selection. Neither value is used to open or resolve a file.
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    line: Option<usize>,
 }
 
 fn replacements(files: &Files, lines: &[String], raw: &str) -> Result<String> {
@@ -425,6 +431,8 @@ fn replacements(files: &Files, lines: &[String], raw: &str) -> Result<String> {
             edits.push(Line {
                 id: id.parse().map_err(|_| rejected())?,
                 text: text.into(),
+                file: None,
+                line: None,
             });
         }
         Answer { edits }
@@ -440,7 +448,8 @@ fn replacements(files: &Files, lines: &[String], raw: &str) -> Result<String> {
         if item.text.trim().is_empty()
             || !safe_text(&item.text)
             || item.text.len() > 512
-            || selected.insert(key, item.text).is_some()
+            || item.file.is_some() != item.line.is_some()
+            || selected.insert(key, item).is_some()
         {
             return Err(rejected());
         }
@@ -455,12 +464,15 @@ fn replacements(files: &Files, lines: &[String], raw: &str) -> Result<String> {
             if !eligible(text) {
                 continue;
             }
-            if let Some(value) = selected.remove(&line_id(path, i, text)) {
-                if !used.insert(path) {
+            if let Some(item) = selected.remove(&line_id(path, i, text)) {
+                if item.file.as_ref().is_some_and(|p| p != path)
+                    || item.line.is_some_and(|n| n != i + 1)
+                    || !used.insert(path)
+                {
                     return Err(rejected());
                 }
                 let indent = &text[..text.len() - text.trim_start().len()];
-                let after = format!("{indent}{}", value.trim());
+                let after = format!("{indent}{}", item.text.trim());
                 if text == after {
                     return Err(rejected());
                 }
@@ -648,7 +660,15 @@ mod tests {
                 .contains("lib/view.dart")
         );
         assert!(replacements(&files, &lines, "1|String label() => 'new';").is_ok());
+        let echoed = r#"{"edits":[{"id":1,"text":"String label() => 'new';","file":"lib/view.dart","line":1}]}"#;
+        assert_eq!(
+            replacements(&files, &lines, echoed).unwrap(),
+            replacements(&files, &lines, ok).unwrap()
+        );
         for bad in [
+            r#"{"edits":[{"id":1,"text":"a","file":"lib/view.dart","line":2}]}"#,
+            r#"{"edits":[{"id":1,"text":"a","file":"lib/other.dart","line":1}]}"#,
+            r#"{"edits":[{"id":1,"text":"a","file":"lib/view.dart"}]}"#,
             "01|other",
             "2|value\n2|duplicate",
             "2|value\napply",
