@@ -499,7 +499,11 @@ void main() {
         ),
       ))!;
       final chain = env['OA_CHAIN'] == '1';
-      const prompt = '请修复 Flutter 界面任务状态标签的中文提示，待确认和恢复状态都显示成了“未记录”，保留已完成状态。';
+      final reviewDir = env['OA_REVIEW_DIR'];
+      final product = reviewDir != null;
+      final prompt = product
+          ? '请修复 Flutter 桌面“服务端口”和“MCP 端口”粘贴时悄悄改变数字的问题。整段只要含非英文数字或超过五位就清空整个输入框，不能只删非法字符或截到五位，保留正常数字输入和原有范围检查。'
+          : '请修复 Flutter 界面任务状态标签的中文提示，待确认和恢复状态都显示成了“未记录”，保留已完成状态。';
       late String peer;
       Future<List<node.OwnedTask>> jobs() =>
           node.listOwnedTasks(handle: handle, peer: peer);
@@ -553,7 +557,9 @@ void main() {
         });
       }
       final (tap, wait) = await openLinkedProject(t, title);
-      const suite = 'apps/desktop/test/personal_labels_test.dart';
+      final suite = product
+          ? 'apps/desktop/test/port_entry_test.dart'
+          : 'apps/desktop/test/personal_labels_test.dart';
       if (chain) {
         final sha = env['OA_REMOTE_MODEL']!;
         await tap(by('studio-model'));
@@ -613,10 +619,15 @@ void main() {
         expect(t.widget<TextField>(by('scope-paths')).controller!.text, suite);
         expect(by('desk-phase'), findsNothing);
       }
-      const paths = [
-        'apps/desktop/lib/owned_task_status.dart',
-        'apps/desktop/lib/run_phase.dart',
-      ];
+      final paths = product
+          ? const [
+              'apps/desktop/lib/chat_routes.dart',
+              'apps/desktop/lib/extensions_panel.dart',
+            ]
+          : const [
+              'apps/desktop/lib/owned_task_status.dart',
+              'apps/desktop/lib/run_phase.dart',
+            ];
       const correct = ['尚未收到回执', '需要核对未确认的执行'];
       Map<String, String> read() => {
         for (final p in [...paths, suite])
@@ -627,7 +638,7 @@ void main() {
         final end = DateTime.now().add(const Duration(seconds: 150));
         while (find.text(label).evaluate().isEmpty) {
           if (by('desk-notice').evaluate().isNotEmpty) {
-            fail(t.widget<Text>(by('desk-notice')).data!);
+            fail('Error: ${t.widget<Text>(by('desk-notice')).data!}');
           }
           if (DateTime.now().isAfter(end)) fail('No completion $label');
           await t.runAsync(
@@ -683,12 +694,45 @@ void main() {
               .last
               .trim()
               .split('\n');
-          expect(snippets, hasLength(2));
-          for (final p in paths) {
-            expect(
-              snippets.singleWhere((line) => line.contains(p)),
-              endsWith(before[p]!.trim()),
-            );
+          if (product) {
+            // Verify the source of every candidate against the untouched
+            // product archive before requesting review. Nothing is posted
+            // unless an operator has approved this exact payload separately.
+            for (final line in snippets) {
+              final m = RegExp(r'^\d+ ([^:]+):(\d+) (.+)$').firstMatch(line)!;
+              expect(paths, contains(m[1]));
+              expect(
+                before[m[1]]!.split('\n')[int.parse(m[2]!) - 1].trim(),
+                m[3],
+              );
+            }
+            if (!cancel) {
+              final preview = File('$reviewDir/preview.txt'),
+                  granted = File('$reviewDir/approved.txt');
+              preview.createSync(exclusive: true);
+              preview.writeAsStringSync(text, flush: true);
+              await t.runAsync(() async {
+                final limit = DateTime.now().add(const Duration(seconds: 95));
+                while (!granted.existsSync() &&
+                    DateTime.now().isBefore(limit)) {
+                  await Future<void>.delayed(const Duration(milliseconds: 200));
+                }
+              });
+              expect(granted.existsSync(), isTrue);
+              expect(granted.readAsStringSync() == text, isTrue);
+              expect(
+                t.widget<SelectableText>(by('repair-content')).data == text,
+                isTrue,
+              );
+            }
+          } else {
+            expect(snippets, hasLength(2));
+            for (final p in paths) {
+              expect(
+                snippets.singleWhere((line) => line.contains(p)),
+                endsWith(before[p]!.trim()),
+              );
+            }
           }
           expect(await t.runAsync(jobs), hasLength(chain ? 1 : 0));
           if (cancel) await tap(by('repair-discard'));
@@ -759,9 +803,37 @@ void main() {
       await tap(by('desk-confirm'));
       await done('已写入并复测通过');
       for (final (i, path) in paths.indexed) {
-        expect(read()[path], before[path]!.replaceFirst('未记录', correct[i]));
+        if (product) {
+          expect(read()[path], isNot(before[path]));
+        } else {
+          expect(read()[path], before[path]!.replaceFirst('未记录', correct[i]));
+        }
       }
       expect(read()[suite], before[suite]);
+      if (product) {
+        // No visibility of the second test through the reviewed workspace
+        // until after the original candidate has been published to the copy.
+        const entry = 'apps/desktop/test/independent_test.dart';
+        final check = File('$root/$entry')..createSync(exclusive: true);
+        try {
+          check.writeAsStringSync(
+            File('$base/holdout.dart').readAsStringSync(),
+          );
+          final run = (await t.runAsync(
+            () => Process.run(
+              env['OA_SYMBOL_HELPER']!,
+              ['check-set', root, entry],
+              environment: {'HOME': '$base/home'},
+              workingDirectory: base,
+            ),
+          ))!;
+          expect(run.exitCode, 0);
+          expect(run.stdout, contains('passed=3 failed=0'));
+          debugPrint('DEVICE_REPAIR independent=3/3');
+        } finally {
+          check.deleteSync();
+        }
+      }
       await select();
       await tap(by('desk-confirm'));
       await done('已回滚并复测原件');

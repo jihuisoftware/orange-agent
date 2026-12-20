@@ -1,0 +1,46 @@
+// A product regression. Use the real widgets, without contacting a service.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:orange_desktop/chat_gateway.dart';
+import 'package:orange_desktop/chat_routes.dart';
+import 'package:orange_desktop/extensions_panel.dart';
+
+void main() {
+  const service = '服务端口', tools = 'MCP 端口';
+  Future<void> check(WidgetTester t, String label, List<String> invalid) async {
+    const api = ChatGateway('disconnected');
+    t.view.physicalSize = const Size(1600, 1800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final child = label == service
+        ? const LocalServiceDialog(api: api)
+        : const SingleChildScrollView(child: ExtensionsPanel(gateway: api));
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: child)));
+    await t.pump();
+    final field = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == label,
+    );
+    expect(field, findsOneWidget);
+    await t.ensureVisible(field);
+    final controller = t.widget<TextField>(field).controller!;
+    for (final input in invalid) {
+      await t.enterText(field, '4321');
+      await t.enterText(field, input);
+      expect(controller.text, isEmpty, reason: 'Invalid pasted port must clear the whole field');
+    }
+    for (final valid in ['1024', '43148', '65535']) {
+      await t.enterText(field, valid);
+      expect(controller.text, valid);
+    }
+    await t.pumpWidget(const SizedBox());
+  }
+
+  const invalid = <String>[__CASES__];
+  testWidgets('service port rejects mixed paste', (t) => check(t, service, invalid));
+  testWidgets('tool port rejects mixed paste', (t) => check(t, tools, invalid));
+  testWidgets('valid decimal ports survive editing', (t) async {
+    await check(t, service, []);
+    await check(t, tools, []);
+  });
+}

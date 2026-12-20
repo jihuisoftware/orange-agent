@@ -1,5 +1,5 @@
 """Use an existing verified SSH socket and the unchanged build 101 GPU node.
-Only a synthetic lookup or a repair of two synthetic sources can be sent.
+Product mode additionally requires an out-of-band match to the exact reviewed preview.
 The target project is a disposable archive of the desktop commit.
 """
 import argparse
@@ -30,7 +30,9 @@ def main():
     parser.add_argument('--repair',action='store_true')
     parser.add_argument('--chain',action='store_true',help='Plan and repair from one Chinese request')
     parser.add_argument('--recover',action='store_true',help='Reject an incomplete suggestion, then pause and resume the 9B repair')
+    parser.add_argument('--product',type=Path,help='Empty private directory for reviewing the exact product payload')
     args = parser.parse_args()
+    if args.product: args.chain=True
     assert not (args.chain and args.recover)
     if args.recover: args.repair=True
     expected=2 if args.chain else 1
@@ -49,15 +51,34 @@ def main():
         if args.repair:
             harness=runpy.run_path(str(ROOT/'scripts/check-scope.py'))
             repo=base/'repo'
-            harness['setup'](repo)
             (base/'home').mkdir(mode=0o700)
-            # Only these generated lines and the synthetic assertions are
-            # in the dependency closure. Never transmit a workspace file.
-            lib=repo/'apps/desktop/lib'
-            (lib/'owned_task_status.dart').write_text(
-                "String taskStateLabel(String s) => s == 'unconfirmed' ? '未记录' : s;\n")
-            (lib/'run_phase.dart').write_text(
-                "String phaseLabel(String s) => s == 'recovery_required' ? '未记录' : '已完成';\n")
+            if args.product:
+                # A real, unmodified checkout. Only add a regression test.
+                gate=args.product.resolve(strict=True)
+                assert gate.is_dir() and gate.stat().st_uid==os.getuid()
+                assert gate.stat().st_mode&0o077==0 and not list(gate.iterdir())
+                with tempfile.TemporaryFile() as archive:
+                    subprocess.run(['git','-C',ROOT,'archive','HEAD'],stdout=archive,check=True)
+                    archive.seek(0)
+                    with tarfile.open(fileobj=archive) as tf:
+                        tf.extractall(repo,filter='data')
+                source=(ROOT/'scripts/port-entry.dart.in').read_text()
+                with (repo/'apps/desktop/test/port_entry_test.dart').open('x') as test:
+                    test.write(source.replace('__CASES__',"'12a34', '543210'"))
+                (base/'holdout.dart').write_text(source.replace('__CASES__',
+                    "'43148!', '-5555', '１２1024', '123456', '1.234', ' 1234'"))
+                env['OA_REVIEW_DIR']=str(gate)
+                print('PRODUCT original='+subprocess.check_output(
+                    ['git','-C',ROOT,'rev-parse','HEAD'],text=True).strip(),flush=True)
+            else:
+                harness['setup'](repo)
+                # Only these generated lines and the synthetic assertions are
+                # in the dependency closure. Never transmit a workspace file.
+                lib=repo/'apps/desktop/lib'
+                (lib/'owned_task_status.dart').write_text(
+                    "String taskStateLabel(String s) => s == 'unconfirmed' ? '未记录' : s;\n")
+                (lib/'run_phase.dart').write_text(
+                    "String phaseLabel(String s) => s == 'recovery_required' ? '未记录' : '已完成';\n")
             initial=harness['snapshot'](repo)
             env.update(OA_RECOVER_REPAIR='1' if args.recover else '0',OA_CHAIN='1' if args.chain else '0',OA_SCOPE_CASE='1',OA_REPAIR_DEVICE='1',
                        OA_SYMBOL_HELPER=str(ROOT/'target/debug/examples/orange-project'),
@@ -95,7 +116,7 @@ def main():
                             print(line)
                         elif result.returncode and any(w in line for w in (
                                 'Expected:', 'Actual:', 'Missing ', 'No lookup.', 'EXCEPTION',
-                                'Error:','No stable','thrown','overflowed','project_desk_test.dart:')):
+                                'Error:','未通过','未完成','核对','复测','候选','No stable','thrown','overflowed','project_desk_test.dart:')):
                             print(re.sub(r'OA1-[0-9]+-[a-f0-9]+','[redacted]',line)[:220])
                     result.check_returncode()
                     choices=['rust_symbol','rust_candidates'] if args.natural else ['rust_symbol']
@@ -104,6 +125,9 @@ def main():
                         assert 'DEVICE_REPAIR previews=2 submissions=1' in result.stdout
                         assert 'SCOPE_UI baseline=1/3 candidate=3/3' in result.stdout
                         assert initial==harness['snapshot'](repo)
+                        if args.product:
+                            assert 'independent=3/3' in result.stdout
+                            print('PRODUCT restored',len(initial))
                     else:
                         assert any(f'LOOKUP_LIVE previews=2 submissions=1 history=0 tool={tool} replayDenied=true located=true' in result.stdout for tool in choices)
                 finally:
