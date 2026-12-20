@@ -632,10 +632,12 @@ class _RunState extends State<_RunSession> with WidgetsBindingObserver {
       note = null;
     });
     try {
-      final r = await reviewOwnedRun(
+      final origin = source;
+      final r = await reviewOwnedRunV2(
         modelSha256: selectedModel,
-        goalId: source?.id,
-        goalRevision: source?.revision,
+        goal: origin == null
+            ? null
+            : OwnedGoalLink(id: origin.id, revision: origin.revision),
         handle: handle,
         peer: peer,
         steps: steps,

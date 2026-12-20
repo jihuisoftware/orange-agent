@@ -66,7 +66,7 @@ void main() {
     RustLib.dispose();
   });
 
-  Future<OwnedRunReview> preview() => reviewOwnedRun(
+  Future<OwnedRunReview> preview() => reviewOwnedRunV2(
     handle: handle,
     peer: device.peer,
     startDelay: 300,
@@ -129,14 +129,13 @@ void main() {
           id: old.id,
           revision: old.revision,
         );
-        final review = await reviewOwnedRun(
+        final review = await reviewOwnedRunV2(
           handle: handle,
           peer: device.peer,
           steps: draft,
           startDelay: 0,
           windowSeconds: 600,
-          goalId: old.id,
-          goalRevision: old.revision,
+          goal: OwnedGoalLink(id: old.id, revision: old.revision),
         );
         final next = await j.edit(
           old,

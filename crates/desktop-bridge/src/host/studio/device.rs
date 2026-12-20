@@ -24,7 +24,11 @@ fn payload(room: &StudioSession, link: &Link) -> Result<String> {
         return Ok(link.question.clone());
     }
     let mut out = String::new();
-    for pair in history.chunks_exact(2) {
+    let (pairs, remainder) = history.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(invalid());
+    }
+    for pair in pairs {
         out.push_str(&format!("用户：{}\n助手：{}\n\n", pair[0], pair[1]));
     }
     out.push_str("用户：");

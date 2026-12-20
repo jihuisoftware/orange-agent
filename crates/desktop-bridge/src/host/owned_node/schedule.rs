@@ -334,7 +334,7 @@ pub(crate) async fn hold(
     control_revision: u32,
     pause: bool,
 ) -> Result<OwnedRun> {
-    if !uuid4(&id) || pause != (control_revision % 2 == 0) {
+    if !uuid4(&id) || pause != (control_revision.is_multiple_of(2)) {
         return Err(invalid());
     }
     let expected = control_revision.checked_add(1).ok_or_else(invalid)?;

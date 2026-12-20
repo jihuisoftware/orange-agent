@@ -243,7 +243,8 @@ impl Store {
     }
 }
 
-fn stamp(git: &Path, objects: &Path) -> Result<((Vec<u8>, Vec<u8>), String)> {
+type GitStamp = ((Vec<u8>, Vec<u8>), String);
+fn stamp(git: &Path, objects: &Path) -> Result<GitStamp> {
     let ids = (wire::identity(git)?, wire::identity(objects)?);
     let info = objects.join("info");
     if info.try_exists()? {

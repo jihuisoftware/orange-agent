@@ -159,6 +159,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OwnedDevice dco_decode_box_autoadd_owned_device(dynamic raw);
 
   @protected
+  OwnedGoalLink dco_decode_box_autoadd_owned_goal_link(dynamic raw);
+
+  @protected
   OwnedRunWait dco_decode_box_autoadd_owned_run_wait(dynamic raw);
 
   @protected
@@ -851,6 +854,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OwnedDevice? dco_decode_opt_box_autoadd_owned_device(dynamic raw);
 
   @protected
+  OwnedGoalLink? dco_decode_opt_box_autoadd_owned_goal_link(dynamic raw);
+
+  @protected
   OwnedRunWait? dco_decode_opt_box_autoadd_owned_run_wait(dynamic raw);
 
   @protected
@@ -957,6 +963,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedDevice dco_decode_owned_device(dynamic raw);
+
+  @protected
+  OwnedGoalLink dco_decode_owned_goal_link(dynamic raw);
 
   @protected
   OwnedPlanPage dco_decode_owned_plan_page(dynamic raw);
@@ -1458,6 +1467,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedDevice sse_decode_box_autoadd_owned_device(SseDeserializer deserializer);
+
+  @protected
+  OwnedGoalLink sse_decode_box_autoadd_owned_goal_link(
+    SseDeserializer deserializer,
+  );
 
   @protected
   OwnedRunWait sse_decode_box_autoadd_owned_run_wait(
@@ -2354,6 +2368,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OwnedGoalLink? sse_decode_opt_box_autoadd_owned_goal_link(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   OwnedRunWait? sse_decode_opt_box_autoadd_owned_run_wait(
     SseDeserializer deserializer,
   );
@@ -2476,6 +2495,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OwnedDevice sse_decode_owned_device(SseDeserializer deserializer);
+
+  @protected
+  OwnedGoalLink sse_decode_owned_goal_link(SseDeserializer deserializer);
 
   @protected
   OwnedPlanPage sse_decode_owned_plan_page(SseDeserializer deserializer);
@@ -3107,6 +3129,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_owned_device(
     OwnedDevice self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_owned_goal_link(
+    OwnedGoalLink self,
     SseSerializer serializer,
   );
 
@@ -4296,6 +4324,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_owned_goal_link(
+    OwnedGoalLink? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_owned_run_wait(
     OwnedRunWait? self,
     SseSerializer serializer,
@@ -4441,6 +4475,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_owned_device(OwnedDevice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_owned_goal_link(OwnedGoalLink self, SseSerializer serializer);
 
   @protected
   void sse_encode_owned_plan_page(OwnedPlanPage self, SseSerializer serializer);

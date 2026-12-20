@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 368334622;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 548880545;
 
 // Section: executor
 
@@ -12693,7 +12693,7 @@ fn wire__crate__api__owned_node__review_owned_model_pair_impl(
         },
     )
 }
-fn wire__crate__api__owned_node__review_owned_run_impl(
+fn wire__crate__api__owned_node__review_owned_run_v2_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -12701,7 +12701,7 @@ fn wire__crate__api__owned_node__review_owned_run_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "review_owned_run",
+            debug_name: "review_owned_run_v2",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -12722,21 +12722,20 @@ fn wire__crate__api__owned_node__review_owned_run_impl(
             let api_start_delay = <u32>::sse_decode(&mut deserializer);
             let api_window_seconds = <u32>::sse_decode(&mut deserializer);
             let api_model_sha256 = <Option<String>>::sse_decode(&mut deserializer);
-            let api_goal_id = <Option<String>>::sse_decode(&mut deserializer);
-            let api_goal_revision = <Option<String>>::sse_decode(&mut deserializer);
+            let api_goal =
+                <Option<crate::api::owned_node::OwnedGoalLink>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::host::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::owned_node::review_owned_run(
+                        let output_ok = crate::api::owned_node::review_owned_run_v2(
                             api_handle,
                             api_peer,
                             api_steps,
                             api_start_delay,
                             api_window_seconds,
                             api_model_sha256,
-                            api_goal_id,
-                            api_goal_revision,
+                            api_goal,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -19396,6 +19395,19 @@ impl SseDecode for Option<crate::api::owned_node::OwnedDevice> {
     }
 }
 
+impl SseDecode for Option<crate::api::owned_node::OwnedGoalLink> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::owned_node::OwnedGoalLink>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::owned_node::OwnedRunWait> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -19865,6 +19877,18 @@ impl SseDecode for crate::api::owned_node::OwnedDevice {
             endpoint: var_endpoint,
             backend: var_backend,
             state: var_state,
+        };
+    }
+}
+
+impl SseDecode for crate::api::owned_node::OwnedGoalLink {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_revision = <String>::sse_decode(deserializer);
+        return crate::api::owned_node::OwnedGoalLink {
+            id: var_id,
+            revision: var_revision,
         };
     }
 }
@@ -23420,9 +23444,12 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        298 => {
-            wire__crate__api__owned_node__review_owned_run_impl(port, ptr, rust_vec_len, data_len)
-        }
+        298 => wire__crate__api__owned_node__review_owned_run_v2_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
         299 => {
             wire__crate__api__owned_node__review_owned_text_impl(port, ptr, rust_vec_len, data_len)
         }
@@ -26420,6 +26447,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::owned_node::OwnedDevice>
     for crate::api::owned_node::OwnedDevice
 {
     fn into_into_dart(self) -> crate::api::owned_node::OwnedDevice {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::owned_node::OwnedGoalLink {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.revision.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::owned_node::OwnedGoalLink
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::owned_node::OwnedGoalLink>
+    for crate::api::owned_node::OwnedGoalLink
+{
+    fn into_into_dart(self) -> crate::api::owned_node::OwnedGoalLink {
         self
     }
 }
@@ -31452,6 +31500,16 @@ impl SseEncode for Option<crate::api::owned_node::OwnedDevice> {
     }
 }
 
+impl SseEncode for Option<crate::api::owned_node::OwnedGoalLink> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::owned_node::OwnedGoalLink>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::owned_node::OwnedRunWait> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -31778,6 +31836,14 @@ impl SseEncode for crate::api::owned_node::OwnedDevice {
         <String>::sse_encode(self.endpoint, serializer);
         <String>::sse_encode(self.backend, serializer);
         <String>::sse_encode(self.state, serializer);
+    }
+}
+
+impl SseEncode for crate::api::owned_node::OwnedGoalLink {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.revision, serializer);
     }
 }
 

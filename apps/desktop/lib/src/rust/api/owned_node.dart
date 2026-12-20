@@ -167,24 +167,22 @@ Future<List<OwnedDevice>> ownedPlanModels({
   peer: peer,
 );
 
-Future<OwnedRunReview> reviewOwnedRun({
+Future<OwnedRunReview> reviewOwnedRunV2({
   required String handle,
   required String peer,
   required List<OwnedRunStep> steps,
   required int startDelay,
   required int windowSeconds,
   String? modelSha256,
-  String? goalId,
-  String? goalRevision,
-}) => RustLib.instance.api.crateApiOwnedNodeReviewOwnedRun(
+  OwnedGoalLink? goal,
+}) => RustLib.instance.api.crateApiOwnedNodeReviewOwnedRunV2(
   handle: handle,
   peer: peer,
   steps: steps,
   startDelay: startDelay,
   windowSeconds: windowSeconds,
   modelSha256: modelSha256,
-  goalId: goalId,
-  goalRevision: goalRevision,
+  goal: goal,
 );
 
 Future<void> discardOwnedRun({required String handle, required String id}) =>
@@ -507,6 +505,25 @@ class OwnedDevice {
           endpoint == other.endpoint &&
           backend == other.backend &&
           state == other.state;
+}
+
+/// Pair both parts of a goal reference so a partial link cannot be serialized.
+class OwnedGoalLink {
+  final String id;
+  final String revision;
+
+  const OwnedGoalLink({required this.id, required this.revision});
+
+  @override
+  int get hashCode => id.hashCode ^ revision.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnedGoalLink &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          revision == other.revision;
 }
 
 /// Metadata only, from ready pairings in the current host profile.

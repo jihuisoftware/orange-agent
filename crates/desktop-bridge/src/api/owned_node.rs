@@ -197,21 +197,21 @@ pub async fn owned_plan_models(
 ) -> Result<Vec<OwnedDevice>, BridgeError> {
     node::plan_models(handle, peer).await
 }
-pub async fn review_owned_run(
+/// Pair both parts of a goal reference so a partial link cannot be serialized.
+pub struct OwnedGoalLink {
+    pub id: String,
+    pub revision: String,
+}
+pub async fn review_owned_run_v2(
     handle: String,
     peer: String,
     steps: Vec<OwnedRunStep>,
     start_delay: u32,
     window_seconds: u32,
     model_sha256: Option<String>,
-    goal_id: Option<String>,
-    goal_revision: Option<String>,
+    goal: Option<OwnedGoalLink>,
 ) -> Result<OwnedRunReview, BridgeError> {
-    let source = match (goal_id, goal_revision) {
-        (None, None) => None,
-        (Some(id), Some(revision)) => Some((id, revision)),
-        _ => return Err(crate::host::failure("GOAL_CHANGED")),
-    };
+    let source = goal.map(|link| (link.id, link.revision));
     node::schedule::review(
         handle,
         peer,

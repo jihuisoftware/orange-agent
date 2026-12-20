@@ -95,7 +95,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 368334622;
+  int get rustContentHash => 548880545;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -1926,15 +1926,14 @@ abstract class RustLibApi extends BaseApi {
     required String offerJson,
   });
 
-  Future<OwnedRunReview> crateApiOwnedNodeReviewOwnedRun({
+  Future<OwnedRunReview> crateApiOwnedNodeReviewOwnedRunV2({
     required String handle,
     required String peer,
     required List<OwnedRunStep> steps,
     required int startDelay,
     required int windowSeconds,
     String? modelSha256,
-    String? goalId,
-    String? goalRevision,
+    OwnedGoalLink? goal,
   });
 
   Future<OwnedReview> crateApiOwnedNodeReviewOwnedText({
@@ -13751,15 +13750,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<OwnedRunReview> crateApiOwnedNodeReviewOwnedRun({
+  Future<OwnedRunReview> crateApiOwnedNodeReviewOwnedRunV2({
     required String handle,
     required String peer,
     required List<OwnedRunStep> steps,
     required int startDelay,
     required int windowSeconds,
     String? modelSha256,
-    String? goalId,
-    String? goalRevision,
+    OwnedGoalLink? goal,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -13771,8 +13769,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(startDelay, serializer);
           sse_encode_u_32(windowSeconds, serializer);
           sse_encode_opt_String(modelSha256, serializer);
-          sse_encode_opt_String(goalId, serializer);
-          sse_encode_opt_String(goalRevision, serializer);
+          sse_encode_opt_box_autoadd_owned_goal_link(goal, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -13784,7 +13781,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_owned_run_review,
           decodeErrorData: sse_decode_bridge_error,
         ),
-        constMeta: kCrateApiOwnedNodeReviewOwnedRunConstMeta,
+        constMeta: kCrateApiOwnedNodeReviewOwnedRunV2ConstMeta,
         argValues: [
           handle,
           peer,
@@ -13792,17 +13789,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           startDelay,
           windowSeconds,
           modelSha256,
-          goalId,
-          goalRevision,
+          goal,
         ],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiOwnedNodeReviewOwnedRunConstMeta =>
+  TaskConstMeta get kCrateApiOwnedNodeReviewOwnedRunV2ConstMeta =>
       const TaskConstMeta(
-        debugName: "review_owned_run",
+        debugName: "review_owned_run_v2",
         argNames: [
           "handle",
           "peer",
@@ -13810,8 +13806,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "startDelay",
           "windowSeconds",
           "modelSha256",
-          "goalId",
-          "goalRevision",
+          "goal",
         ],
       );
 
@@ -17274,6 +17269,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  OwnedGoalLink dco_decode_box_autoadd_owned_goal_link(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_owned_goal_link(raw);
+  }
+
+  @protected
   OwnedRunWait dco_decode_box_autoadd_owned_run_wait(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_owned_run_wait(raw);
@@ -19539,6 +19540,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  OwnedGoalLink? dco_decode_opt_box_autoadd_owned_goal_link(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_owned_goal_link(raw);
+  }
+
+  @protected
   OwnedRunWait? dco_decode_opt_box_autoadd_owned_run_wait(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_owned_run_wait(raw);
@@ -19852,6 +19859,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       endpoint: dco_decode_String(arr[3]),
       backend: dco_decode_String(arr[4]),
       state: dco_decode_String(arr[5]),
+    );
+  }
+
+  @protected
+  OwnedGoalLink dco_decode_owned_goal_link(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return OwnedGoalLink(
+      id: dco_decode_String(arr[0]),
+      revision: dco_decode_String(arr[1]),
     );
   }
 
@@ -22140,6 +22159,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_owned_device(deserializer));
+  }
+
+  @protected
+  OwnedGoalLink sse_decode_box_autoadd_owned_goal_link(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_owned_goal_link(deserializer));
   }
 
   @protected
@@ -25379,6 +25406,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  OwnedGoalLink? sse_decode_opt_box_autoadd_owned_goal_link(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_owned_goal_link(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   OwnedRunWait? sse_decode_opt_box_autoadd_owned_run_wait(
     SseDeserializer deserializer,
   ) {
@@ -25828,6 +25868,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       backend: var_backend,
       state: var_state,
     );
+  }
+
+  @protected
+  OwnedGoalLink sse_decode_owned_goal_link(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_revision = sse_decode_String(deserializer);
+    return OwnedGoalLink(id: var_id, revision: var_revision);
   }
 
   @protected
@@ -28518,6 +28566,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_owned_goal_link(
+    OwnedGoalLink self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_owned_goal_link(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_owned_run_wait(
     OwnedRunWait self,
     SseSerializer serializer,
@@ -31113,6 +31170,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_owned_goal_link(
+    OwnedGoalLink? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_owned_goal_link(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_owned_run_wait(
     OwnedRunWait? self,
     SseSerializer serializer,
@@ -31489,6 +31559,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.endpoint, serializer);
     sse_encode_String(self.backend, serializer);
     sse_encode_String(self.state, serializer);
+  }
+
+  @protected
+  void sse_encode_owned_goal_link(
+    OwnedGoalLink self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.revision, serializer);
   }
 
   @protected
