@@ -6,6 +6,7 @@ use super::{
     Config,
     pool_wire::{Availability, VideoMemory},
 };
+use crate::account_gpu::{self, account_lease};
 use crate::broker::{
     AcquireRequest, AcquireResult, ApprovedProfile, Broker, BrokerConfig, BrokerError, Grant,
     Holder, ProbeChallenge, ProbeFuture, ProbeObservation, ResourceProbe, Supervisor, VerifiedPeer,
@@ -124,40 +125,6 @@ impl Nvidia {
         Ok(available)
     }
 }
-// All model-specific state directories and the standalone ask command share
-// one nonblocking lease per Linux account. Do not serialize across machines.
-fn gpu_lease(root: &Path) -> Result<File> {
-    let uid = rustix::process::geteuid().as_raw();
-    let meta = root.symlink_metadata()?;
-    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
-        return Err(BrokerError::StoragePolicy);
-    }
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(root.join("orange-question.lock"))?;
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.uid() != uid || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
-        return Err(BrokerError::StoragePolicy);
-    }
-    file.try_lock().map_err(|e| match e {
-        std::fs::TryLockError::WouldBlock => BrokerError::Occupied,
-        _ => BrokerError::StoragePolicy,
-    })?;
-    Ok(file)
-}
-
-fn account_lease() -> Result<File> {
-    gpu_lease(&PathBuf::from(format!(
-        "/run/user/{}",
-        rustix::process::geteuid().as_raw()
-    )))
-}
-
 /// Owned exclusively from the final hardware check until broker release.
 /// A capacity observation never holds this permit while waiting for approval.
 pub(super) struct Permit {
@@ -181,10 +148,12 @@ impl Permit {
                 sample: None,
             });
         };
-        let lease = account_lease().map_err(|err| match err {
-            BrokerError::Occupied => WaitReason::GpuBusy,
-            _ => WaitReason::ProbeUnavailable,
-        })?;
+        let lease = account_lease()
+            .and_then(account_gpu::available)
+            .map_err(|err| match err {
+                BrokerError::Occupied => WaitReason::GpuBusy,
+                _ => WaitReason::ProbeUnavailable,
+            })?;
         let sample = Self::check(board).await.map_err(|cause| match cause {
             (Availability::GpuBusy, _) => WaitReason::GpuBusy,
             (Availability::MemoryLow, Some(m)) => WaitReason::MemoryLow {
@@ -221,7 +190,7 @@ impl Permit {
         };
         // Read-only checks must not retain a lease across driver I/O.
         match Self::check(board).await {
-            Ok(sample) => match account_lease() {
+            Ok(sample) => match account_lease().and_then(account_gpu::available) {
                 Ok(_) => (Availability::Idle, Some(sample)),
                 Err(BrokerError::Occupied) => (Availability::GpuBusy, Some(sample)),
                 Err(_) => (Availability::ProbeUnavailable, None),
@@ -330,6 +299,7 @@ pub(super) struct Slot {
     supervisor: Supervisor,
     probe: Probe,
     gpu_lease: Option<File>,
+    fence_scope: Option<String>,
 }
 impl Slot {
     pub async fn open(root: &Path, engine: &Path, cfg: &Config) -> Result<Self> {
@@ -341,7 +311,7 @@ impl Slot {
             Uuid::new_v4().to_string(),
             Uuid::new_v4().simple().to_string(),
         )?;
-        let probe = Probe {
+        let mut probe = Probe {
             root: engine.to_owned(),
             gpu: cfg.nvidia.clone(),
             model: cfg.model_id.digest(),
@@ -364,6 +334,18 @@ impl Slot {
             ),
         )
         .map_err(|_| BrokerError::Invalid)?;
+        let fence_scope = if let Some(board) = &cfg.nvidia {
+            let m = engine.symlink_metadata()?;
+            Some(
+                orange_protocol::request_digest(
+                    "personal-engine-scope-v1",
+                    &(&board.uuid, m.dev(), m.ino(), &execution_digest),
+                )
+                .map_err(|_| BrokerError::Invalid)?,
+            )
+        } else {
+            None
+        };
         let mut broker = Broker::open(
             &root.join("broker.sqlite"),
             BrokerConfig {
@@ -376,7 +358,28 @@ impl Slot {
                 }],
             },
         )?;
+        // A different model directory may open first at login. It cannot
+        // clear the marker or obtain a work permit for another engine.
+        let recovery = if let Some(scope) = fence_scope.as_deref() {
+            let file = account_lease()?;
+            let pending = account_gpu::read(&file)?;
+            let pending = pending.filter(|m| m.scope == scope);
+            if let Some(marker) = &pending {
+                let slot = broker.slot(probe.name())?;
+                if slot.grant.is_some_and(|g| g.grant_id != marker.grant) {
+                    return Err(BrokerError::RecoveryRequired);
+                }
+                probe.baseline = Some(marker.free_mib);
+            }
+            Some((file, pending))
+        } else {
+            None
+        };
         broker.reconcile(probe.name(), &probe).await?;
+        if let Some((file, Some(marker))) = recovery {
+            account_gpu::confirmed(&file, &marker.scope, &marker.grant)?;
+            probe.baseline = None;
+        }
         broker.set_remote_allowed(false)?;
         let supervisor = broker.register_supervisor(peer)?;
         Ok(Self {
@@ -384,6 +387,7 @@ impl Slot {
             supervisor,
             probe,
             gpu_lease: None,
+            fence_scope,
         })
     }
     pub fn reserve(&mut self, id: &str, permit: Permit) -> Result<(Grant, Option<u32>)> {
@@ -420,6 +424,14 @@ impl Slot {
             return Err(BrokerError::Occupied);
         };
         self.gpu_lease = gpu_lease;
+        if let Some(file) = &self.gpu_lease {
+            account_gpu::begin(
+                file,
+                self.fence_scope.as_deref().ok_or(BrokerError::Invalid)?,
+                &grant.grant_id,
+                self.probe.baseline.ok_or(BrokerError::Invalid)?,
+            )?;
+        }
         self.broker.confirm_start(&self.supervisor, &grant, None)?;
         Ok((grant, self.probe.baseline))
     }
@@ -431,6 +443,13 @@ impl Slot {
         self.broker
             .release(&self.supervisor, grant, &self.probe)
             .await?;
+        if let Some(file) = &self.gpu_lease {
+            account_gpu::confirmed(
+                file,
+                self.fence_scope.as_deref().ok_or(BrokerError::Invalid)?,
+                &grant.grant_id,
+            )?;
+        }
         self.gpu_lease = None;
         Ok(())
     }
@@ -454,6 +473,7 @@ mod tests {
 
     #[test]
     fn account_gpu_lease_refuses_overlap_and_link_substitution() {
+        use crate::account_gpu::gpu_lease;
         use std::os::unix::fs::{PermissionsExt, symlink};
         let dir = tempfile::tempdir().expect("private");
         let root = dir.path();

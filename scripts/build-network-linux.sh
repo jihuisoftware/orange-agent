@@ -5,7 +5,8 @@ umask 077
 : "${ZIG_BIN:?absolute path to the approved zig 0.14.1 binary required}"
 [[ "$ZIG_BIN" = /* && "$("$ZIG_BIN" version)" = 0.14.1 ]]
 [[ "$(rustc --version)" == 'rustc 1.97.1 '* ]]
-[[ $# -eq 1 && "$1" = /* && ! -e "$1" && ! -L "$1" ]]
+[[ $# -ge 1 && $# -le 2 && "$1" = /* && ! -e "$1" && ! -L "$1" ]]
+[[ $# -eq 1 || "$2" = --node-only ]]
 out=$1
 work=$(mktemp -d /private/tmp/oa-network-cross.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
@@ -27,14 +28,22 @@ export CFLAGS_x86_64_unknown_linux_musl="-ffile-prefix-map=$work=/orange-build -
 export CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_PROFILE_DEV_DEBUG=0
 export CARGO_TARGET_DIR="$work/target"
 target=x86_64-unknown-linux-musl
-cargo build --offline --locked -p network-coordinator --bin network-coordinator --example owned-link --target "$target"
+if [[ "${2:-}" = --node-only ]]; then
+  cargo build --offline --locked -p orange-worker --bin orange-personal-node --target "$target"
+  artifacts=(orange-personal-node)
+else
+  cargo build --offline --locked -p network-coordinator --bin network-coordinator --example owned-link --target "$target"
+  artifacts=(network-coordinator examples/owned-link)
+fi
 mkdir -m 700 "$out"
-for rel in network-coordinator examples/owned-link; do
+names=()
+for rel in "${artifacts[@]}"; do
   binary="$CARGO_TARGET_DIR/$target/debug/$rel"
   if LC_ALL=C grep -aFq -e "$work/" -e "$HOME/" -e "$PWD/" "$binary"; then
     echo 'Unexpected developer path in Linux executable' >&2
     exit 1
   fi
   cp -n "$binary" "$out/"
+  names+=("${rel##*/}")
 done
-(cd "$out"; shasum -a 256 network-coordinator owned-link)
+(cd "$out"; shasum -a 256 "${names[@]}")
