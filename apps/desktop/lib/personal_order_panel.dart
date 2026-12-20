@@ -62,6 +62,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
   String? _after;
   String? _region;
   String _scope = 'friends';
+  bool _requireNetwork = false;
   bool _recommend = false;
   String _preference = 'balanced';
   final _extraRegions = <String>{};
@@ -171,8 +172,38 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       ? null
       : (userId: _page!.userId, ownerId: _page!.ownerId);
 
-  void showOrder() {
-    if (!_expand.isExpanded) _expand.expand();
+  void showOrder({SharedTaskSource? source}) {
+    final opening = !_expand.isExpanded;
+    if (opening) _expand.expand();
+    if (source != null && !widget.extensionOnly) {
+      // Never rewrite a draft, selected offer or an unresolved operation.
+      if (!opening &&
+          (_busy ||
+              _sending ||
+              _mode != _Mode.order ||
+              _pendingLookup != null ||
+              _prompt.text.isNotEmpty ||
+              _draft != null ||
+              _quote != null ||
+              _receipt != null ||
+              _imported != null)) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('已保留当前任务。请结束或清空后再切换算力来源。')),
+        );
+      } else {
+        setState(() {
+          _scope = source.name;
+          _requireNetwork = true;
+          _recommend = true;
+          _preference = 'balanced';
+          _extraRegions.clear();
+          _models = _models.where((m) => m.networkEnabled == true).toList();
+          if (_model?.networkEnabled != true) {
+            _model = _models.length == 1 ? _models.single : null;
+          }
+        });
+      }
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_expanded) return;
       _focus.requestFocus();
@@ -330,6 +361,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     _model = null;
     _region = null;
     _scope = 'friends';
+    _requireNetwork = false;
     _recommend = false;
     _preference = 'balanced';
     _extraRegions.clear();
@@ -1049,8 +1081,10 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       );
       if (!_current(epoch)) return;
       setState(() {
-        _models = models;
-        _model = models.length == 1 ? models.first : null;
+        _models = _requireNetwork
+            ? models.where((m) => m.networkEnabled == true).toList()
+            : models;
+        _model = _models.length == 1 ? _models.first : null;
         _busy = false;
       });
     } catch (e) {
@@ -1135,6 +1169,7 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
     final ceiling = BigInt.tryParse(_ceiling.text);
     if (_budget == null ||
         _model == null ||
+        (_requireNetwork && _model?.networkEnabled != true) ||
         _region == null ||
         limit == null ||
         limit < 1 ||
@@ -1980,6 +2015,8 @@ class PersonalOrderPanelState extends State<PersonalOrderPanel>
       children: [
         if (_endpoint case final endpoint?) ...[
           Text('个人推理服务 · ${endpoint.origin}'),
+          if (_requireNetwork && !_linked)
+            Text(_scope == 'public' ? '仅公共算力 · 尚未发送文本' : '仅好友授权 · 尚未发送文本'),
           if (_selected case final key?) ...[
             SelectableText('个人账户 ${key.ownerId} · 作业 ${key.jobId}'),
             if (_mode == _Mode.cancellation && _linked) _cancelPanel(),

@@ -71,6 +71,22 @@ Future<void> open(
 }
 
 void main() {
+  testWidgets(
+    'public scope is explicit and never probes external models on open',
+    (t) async {
+      final reads = <bool>[];
+      Object? chosen;
+      await open(t, (include) async {
+        reads.add(include);
+        return [local];
+      }, (v) => chosen = v);
+      await t.ensureVisible(key('studio-public-models'));
+      await t.tap(key('studio-public-models'));
+      await t.pumpAndSettle();
+      expect(chosen, ModelSetup.publicTask);
+      expect(reads, [false]);
+    },
+  );
   testWidgets('opening a separate shared task keeps discovery local', (
     t,
   ) async {

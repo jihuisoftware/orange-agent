@@ -16,7 +16,7 @@ import 'studio_lookup.dart';
 import 'text_goal_session.dart';
 import 'mission_driver.dart';
 import 'personal_navigation.dart';
-import 'personal_identity.dart' show PersonalDraft;
+import 'personal_identity.dart' show PersonalDraft, SharedTaskSource;
 import 'project_progress.dart';
 import 'run_phase.dart';
 import 'src/rust/api/host.dart';
@@ -68,7 +68,7 @@ class StudioPanel extends StatefulWidget {
   final Future<({WorkspaceView? folder, String? error})> Function()?
   chooseFolder;
   final ValueChanged<ProjectDraft>? onProjectDraft;
-  final VoidCallback? onSharedTask;
+  final ValueChanged<SharedTaskSource>? onSharedTask;
   @override
   State<StudioPanel> createState() => StudioPanelState();
 }
@@ -442,10 +442,15 @@ class StudioPanelState extends State<StudioPanel> {
         return;
       }
       selectDevice(choice.device);
-    } else if (choice == ModelSetup.sharedTask) {
+    } else if (choice == ModelSetup.sharedTask ||
+        choice == ModelSetup.publicTask) {
       // Keep the local/owned model and draft untouched. An order is a
       // separate intent that requires its own pairing, selection and consent.
-      widget.onSharedTask?.call();
+      widget.onSharedTask?.call(
+        choice == ModelSetup.publicTask
+            ? SharedTaskSource.public
+            : SharedTaskSource.friends,
+      );
     } else if (choice == ModelSetup.local) {
       selectDevice(null);
     } else if (choice == ModelSetup.devices || choice == ModelSetup.settings) {

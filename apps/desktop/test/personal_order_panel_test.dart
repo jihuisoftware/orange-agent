@@ -451,6 +451,7 @@ class Orders implements RustLibApi {
       feeBps: 2000,
       minimumHold: free ? '0' : '194',
     );
+    if (requestedScope == 'public') return [entry('second')];
     return [entry('device'), if (multiple) entry('second')];
   }
 
@@ -639,6 +640,7 @@ void main() {
     bool wrong = false,
     bool conflict = false,
     bool directory = false,
+    SharedTaskSource? source,
     PersonalDraft? Function()? draft,
     VoidCallback? topup,
   }) async {
@@ -684,7 +686,13 @@ void main() {
         ),
       ),
     );
-    await tap(t, find.text('个人远程文本任务'));
+    if (source == null) {
+      await tap(t, find.text('个人远程文本任务'));
+    } else {
+      t
+          .state<PersonalOrderPanelState>(find.byType(PersonalOrderPanel))
+          .showOrder(source: source);
+    }
     await t.pumpAndSettle();
     await tap(t, key('login'));
     await t.pumpAndSettle();
@@ -716,6 +724,37 @@ void main() {
     await t.pump();
   }
 
+  testWidgets(
+    'workbench public shortcut selects only public and preserves a pending selection',
+    (t) async {
+      final api = await start(
+        t,
+        directory: true,
+        source: SharedTaskSource.public,
+      );
+      expect(find.text('仅公共算力'), findsOneWidget);
+      expect(api.probes, 0);
+      await fill(t);
+      expect(api.requestedScope, 'public');
+      expect(api.uploads, 0);
+      expect(api.submits, 0);
+      t
+          .state<PersonalOrderPanelState>(find.byType(PersonalOrderPanel))
+          .showOrder(source: SharedTaskSource.friends);
+      await t.pumpAndSettle();
+      expect(find.textContaining('已保留当前任务'), findsOneWidget);
+      expect(api.probes, 1);
+      expect(api.uploads, 0);
+      await finish(t);
+    },
+  );
+  testWidgets('workbench never falls back to a legacy model', (t) async {
+    final api = await start(t, source: SharedTaskSource.friends);
+    expect(find.textContaining('暂无可用的已审核模型'), findsOneWidget);
+    expect(api.probes, 0);
+    expect(api.uploads, 0);
+    await finish(t);
+  });
   testWidgets(
     'directory scopes default to friends and never approve a charge',
     (t) async {

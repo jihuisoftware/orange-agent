@@ -9,7 +9,7 @@ typedef StudioDirectoryLoader = Future<List<StudioModelOption>> Function(
   bool includeOwned,
 );
 
-enum ModelSetup { local, settings, devices, sharedTask }
+enum ModelSetup { local, settings, devices, sharedTask, publicTask }
 
 class StudioModelPicker extends StatefulWidget {
   const StudioModelPicker({
@@ -115,7 +115,7 @@ class _PickerState extends State<StudioModelPicker> {
           child: ListTile(
             key: const ValueKey('studio-recommend'),
             leading: const Icon(Icons.auto_awesome_outlined),
-            title: Text(best == null ? '暂无可推荐的模型' : '使用推荐 · ${name(best)}'),
+            title: Text(best == null ? '暂无可推荐的模型' : '自动选择 · ${name(best)}'),
             subtitle: Text(
               best == null
                   ? owned
@@ -211,14 +211,29 @@ class _PickerState extends State<StudioModelPicker> {
               ),
               if (widget.sharedTasks) ...[
                 const Divider(),
-                ListTile(
-                  key: const ValueKey("studio-shared-models"),
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.hub_outlined),
-                  title: const Text("好友与公共算力"),
-                  subtitle: const Text("另开单条文本任务，先核对提供者和费用。不会发送会话历史。"),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.pop(context, ModelSetup.sharedTask),
+                Text('使用他人的模型', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 4),
+                const Text('单条文本任务。先核对提供者与费用，不发送会话历史。'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('studio-shared-models'),
+                      icon: const Icon(Icons.person_outline),
+                      onPressed: () =>
+                          Navigator.pop(context, ModelSetup.sharedTask),
+                      label: const Text('好友授权'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('studio-public-models'),
+                      icon: const Icon(Icons.public),
+                      onPressed: () =>
+                          Navigator.pop(context, ModelSetup.publicTask),
+                      label: const Text('公共算力'),
+                    ),
+                  ],
                 ),
               ],
               const Divider(),

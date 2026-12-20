@@ -361,7 +361,10 @@ class _LocalAgentShellState extends State<LocalAgentShell>
         openDesk(request.workspace, request);
       },
       onProjectDesk: openDesk,
-      onSharedTask: () => _select(GuideTarget.orders),
+      onSharedTask: (source) {
+        PersonalNavigation.jumpTo(context, PersonalSection.account);
+        accountPanel.currentState?.showSharedOrder(source);
+      },
       onTask: (w) {
         if (taskPanel.currentState?.selectProjectFolder(w) != true) {
           return false;
