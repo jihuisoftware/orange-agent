@@ -49,7 +49,7 @@ pub enum Error {
 impl From<sqlx::Error> for Error {
     fn from(error: sqlx::Error) -> Self {
         match error.as_database_error().and_then(|e| e.code()).as_deref() {
-            Some("OA034") => Self::Conflict,
+            Some("OA034" | "OP504") => Self::Conflict,
             Some("OA070") => Self::AuthorityUnavailable,
             Some("OA032") => Self::Mismatch,
             _ => Self::Database(error),
@@ -204,7 +204,26 @@ fn key(h: &HeaderMap, id: &str) -> Result<(), Error> {
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+struct RegionalTerms {
+    region: String,
+    sku: String,
+    entity_id: String,
+    channel: String,
+    product: String,
+    base_usd_minor: String,
+    fx_source: String,
+    fx_num: String,
+    fx_den: String,
+    tax_minor: String,
+    fx_fee_minor: String,
+    starts_unix: String,
+    expires_unix: String,
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 struct Offer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    regional: Option<RegionalTerms>,
     offer_id: String,
     currency: String,
     amount_minor: String,
@@ -229,6 +248,9 @@ struct OrderView {
 }
 fn offer(row: &sqlx::postgres::PgRow) -> Result<Offer, Error> {
     Ok(Offer {
+        regional: row
+            .try_get::<Option<sqlx::types::Json<RegionalTerms>>, _>("personal_terms")?
+            .map(|v| v.0),
         offer_id: row.try_get("offer_id")?,
         currency: row.try_get("currency")?,
         amount_minor: row.try_get::<i64, _>("amount_minor")?.to_string(),
@@ -263,7 +285,7 @@ async fn order_row(
     if !valid_order(order) {
         return Err(Error::Invalid);
     }
-    sqlx::query("SELECT o.order_id,o.owner_id,o.state,o.session_id,o.checkout_url,o.offer_id,f.currency,f.amount_minor,f.microcredits,f.stripe_price,f.enabled,coalesce(o.dispatched_at<clock_timestamp()-interval '30 seconds',false) AS abandoned
+    sqlx::query("SELECT o.personal_terms,o.order_id,o.owner_id,o.state,o.session_id,o.checkout_url,o.offer_id,f.currency,f.amount_minor,f.microcredits,f.stripe_price,f.enabled,coalesce(o.dispatched_at<clock_timestamp()-interval '30 seconds',false) AS abandoned
         FROM test_checkout_orders o JOIN test_credit_offers f USING(merchant_id,offer_id) WHERE o.order_id=$1 AND o.owner_id=$2 AND o.requester_id=$3 AND o.merchant_id=$4")
         .bind(order).bind(owner).bind(user).bind(merchant).fetch_optional(&mut **g.transaction()).await?.ok_or(Error::NotFound)
 }
@@ -273,7 +295,7 @@ async fn offers(
     h: HeaderMap,
 ) -> Result<Response, Error> {
     let mut g = api.guard(&h, &owner, false).await?;
-    let rows=sqlx::query("SELECT * FROM test_credit_offers WHERE merchant_id=$1 AND enabled ORDER BY offer_id LIMIT 101").bind(&api.provider.merchant).fetch_all(&mut **g.transaction()).await?;
+    let rows=sqlx::query("SELECT f.*,NULL::jsonb AS personal_terms FROM test_credit_offers f WHERE merchant_id=$1 AND enabled AND NOT EXISTS(SELECT FROM personal_test_merchants WHERE merchant_id=$1) ORDER BY offer_id LIMIT 101").bind(&api.provider.merchant).fetch_all(&mut **g.transaction()).await?;
     if rows.len() > 100 {
         return Err(Error::Unavailable);
     }
@@ -315,9 +337,22 @@ async fn create_order(
             .fetch_one(&mut **g.transaction())
             .await?;
     if !known {
-        let row=sqlx::query("SELECT * FROM test_credit_offers WHERE merchant_id=$1 AND offer_id=$2 AND enabled FOR SHARE").bind(merchant).bind(&req.offer_id).fetch_optional(&mut **g.transaction()).await?.ok_or(Error::NotFound)?;
+        let row = sqlx::query(
+            "SELECT f.*,t.terms AS personal_terms FROM test_credit_offers f
+            LEFT JOIN personal_test_price_terms t USING(merchant_id,offer_id)
+            WHERE f.merchant_id=$1 AND f.offer_id=$2 AND f.enabled FOR SHARE OF f",
+        )
+        .bind(merchant)
+        .bind(&req.offer_id)
+        .fetch_optional(&mut **g.transaction())
+        .await?
+        .ok_or(Error::NotFound)?;
+        let approved = offer(&row)?;
+        if approved.regional.is_some() && expected.is_none() {
+            return Err(Error::Forbidden);
+        }
         if let Some(expected) = expected
-            && &offer(&row)? != expected
+            && &approved != expected
         {
             return Err(Error::Conflict);
         }
@@ -328,13 +363,13 @@ async fn create_order(
                 &owner,
                 &user,
                 merchant,
-                offer(&row)?,
+                &approved,
                 row.try_get::<&str, _>("stripe_price")?,
             ),
         )
         .map_err(|_| Error::Invalid)?;
-        sqlx::query("INSERT INTO test_checkout_orders(order_id,owner_id,requester_id,merchant_id,offer_id,terms_digest,state) VALUES($1,$2,$3,$4,$5,$6,'created')")
-           .bind(&req.order_id).bind(&owner).bind(user).bind(merchant).bind(&req.offer_id).bind(digest).execute(&mut **g.transaction()).await?;
+        sqlx::query("INSERT INTO test_checkout_orders(order_id,owner_id,requester_id,merchant_id,offer_id,terms_digest,state,personal_terms) VALUES($1,$2,$3,$4,$5,$6,'created',$7)")
+           .bind(&req.order_id).bind(&owner).bind(user).bind(merchant).bind(&req.offer_id).bind(digest).bind(approved.regional.map(sqlx::types::Json)).execute(&mut **g.transaction()).await?;
     }
     if expected.is_some() {
         if !known {
@@ -384,7 +419,7 @@ async fn history(
     } else {
         None
     };
-    let rows=sqlx::query("SELECT o.order_id,o.state,f.offer_id,f.currency,f.amount_minor,f.microcredits,coalesce(o.dispatched_at<clock_timestamp()-interval '30 seconds',false) AS abandoned
+    let rows=sqlx::query("SELECT o.personal_terms,o.order_id,o.state,f.offer_id,f.currency,f.amount_minor,f.microcredits,coalesce(o.dispatched_at<clock_timestamp()-interval '30 seconds',false) AS abandoned
         FROM test_checkout_orders o JOIN test_credit_offers f USING(merchant_id,offer_id) WHERE o.owner_id=$1 AND o.requester_id=$2 AND o.merchant_id=$3 AND ($4::bigint IS NULL OR o.order_sequence<$4) ORDER BY o.order_sequence DESC LIMIT $5")
        .bind(&owner).bind(&user).bind(merchant).bind(after).bind(limit+1).fetch_all(&mut **g.transaction()).await?;
     let visible = &rows[..rows.len().min(limit as usize)];

@@ -133,6 +133,17 @@ async fn zero_balance_purchase() {
     .execute(pool)
     .await
     .expect("test offer");
+    sqlx::query("INSERT INTO personal_test_merchants VALUES($1,'fixture_us','stripe_test','hosted_inference',true)")
+        .bind(merchant::MERCHANT).execute(pool).await.expect("isolated merchant profile");
+    sqlx::query("INSERT INTO personal_test_billing_regions VALUES($1,$2,'us')")
+        .bind(&c.f.owner)
+        .bind(merchant::MERCHANT)
+        .execute(pool)
+        .await
+        .expect("test billing region");
+    sqlx::query("INSERT INTO personal_test_tariffs SELECT $1,'dev-pack','starter','us','usd',500,
+        'loopback_v1',1,1,0,0,t-60,t+1800 FROM (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint t)x")
+        .bind(merchant::MERCHANT).execute(pool).await.expect("regional test offer");
 
     let (_, token) = grant(&c, "text:order", "ot1", &c.f.user, false).await;
     let owner = sharing_owner::Owner::authorize(&c, &token, &old_token).await;

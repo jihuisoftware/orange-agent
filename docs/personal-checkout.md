@@ -18,3 +18,9 @@
 6. 如果出现“待核对”，先查原单。没有会话编号时等待服务端取得可核对的商户证据。不要另建订单代替结果未知的支付。撤权后需重新登录，订单仍归原个人账户。
 
 [接口契约](../contracts/openapi/personal-checkout.v1.json)列出所有请求及响应。在源码仓库根目录运行 `python3.12 -B scripts/check-personal-checkout.py --environment "$LOCAL"` 验证个人订单、并发、未知响应、错误凭证及撤权。测试依赖本地开发数据库和本机身份服务。
+
+## 个人地区沙盒
+
+在专用开发库登记 `personal_test_merchants` 后，该测试商户只提供按账户分配的套餐。须有 `personal_test_billing_regions` 中匹配的购买地区、启用的商户和商品及有效的 `personal_test_tariffs`。未配置、渠道停用或过期时不切换到另一地区。旧的独立协议夹具仍可在未登记的开发商户下使用。
+
+按原订单保存经营主体、渠道、SKU、汇率来源、税费、换汇费和时效。以美元分为基准，目标最小单位按有理数换算、半数向上取整后加税费与换汇费。报价有效期最长一天。已发起的付款只对原渠道、原币种、原订单核验。切换地区或停用渠道不能重算已发起的交易。使用 `scripts/check-personal-checkout.py --regional` 验证，费率和商户均为本地测试数据。

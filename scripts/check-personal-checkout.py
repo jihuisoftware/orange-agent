@@ -17,6 +17,7 @@ def main():
         raise RuntimeError("Assertions required")
     parser = argparse.ArgumentParser()
     parser.add_argument("--environment", type=Path, default=ROOT / ".local")
+    parser.add_argument("--regional",action="store_true",help="Isolated regional catalogue and JPY checkout using a loopback merchant")
     args = parser.parse_args()
     private = args.environment.resolve(strict=True)
     cfg = private / "identity/user-config.json"
@@ -24,7 +25,7 @@ def main():
     assert profile["issuer"] == "http://127.0.0.1:44180/realms/orange-dev" and profile["environment"] == "dev"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("STRIPE_", "ORANGE_"))}
     env.update(CARGO_NET_OFFLINE="true", ORANGE_TEST_USER_CONFIG_FILE=str(cfg))
-    test = "desktop_checkout_single_dispatch_receipt_and_revocation"
+    test = "regional_catalog_and_yen_snapshot" if args.regional else "desktop_checkout_single_dispatch_receipt_and_revocation"
     with database(private / "database-url", "orange_personal_checkout_") as (_, url):
         proc = subprocess.run(["cargo", "test", "-p", "orange-control-plane", "--locked", "--offline",
                                "--features", "integration-tests", "--test", "personal_checkout", test,
@@ -34,6 +35,9 @@ def main():
         if proc.returncode:
             raise SystemExit(proc.returncode)
         assert "1 passed; 0 failed" in proc.stdout
+        if args.regional:
+            assert "PERSONAL_REGIONS regions=6 unassigned=0 jpy_minor=500 posts=1 snapshot=true expired=denied" in proc.stdout
+            return
         assert "personal_checkout: concurrent_posts=1 unknown_posts=1 forged_return_credit=0 credited_once=9000 revoked=denied" in proc.stdout
 
 

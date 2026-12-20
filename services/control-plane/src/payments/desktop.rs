@@ -58,8 +58,15 @@ async fn catalog(
     let owner = g.view().personal_owner_id.clone();
     let user = g.view().user_id.clone();
     let merchant = &api.provider.merchant;
-    let offers=sqlx::query("SELECT offer_id,currency,amount_minor,microcredits FROM test_credit_offers WHERE merchant_id=$1 AND enabled ORDER BY offer_id LIMIT 101")
-        .bind(merchant).fetch_all(&mut **g.transaction()).await?;
+    let offers=sqlx::query("SELECT f.offer_id,f.currency,f.amount_minor,f.microcredits,t.terms AS personal_terms
+        FROM test_credit_offers f LEFT JOIN personal_test_merchants m USING(merchant_id)
+        LEFT JOIN personal_test_price_terms t USING(merchant_id,offer_id)
+        LEFT JOIN personal_test_billing_regions b ON b.merchant_id=t.merchant_id AND b.region=t.region AND b.owner_id=$2
+        WHERE f.merchant_id=$1 AND f.enabled AND (m.merchant_id IS NULL OR
+            (m.active AND b.owner_id IS NOT NULL AND t.starts_unix<=extract(epoch FROM clock_timestamp())
+                      AND extract(epoch FROM clock_timestamp())<t.expires_unix))
+        ORDER BY f.offer_id LIMIT 101")
+        .bind(merchant).bind(&owner).fetch_all(&mut **g.transaction()).await?;
     if offers.len() > 100 {
         return Err(Error::Unavailable);
     }
@@ -74,7 +81,7 @@ async fn catalog(
     } else {
         None
     };
-    let rows=sqlx::query("SELECT o.order_id,o.owner_id,o.state,o.offer_id,f.currency,f.amount_minor,f.microcredits,
+    let rows=sqlx::query("SELECT o.personal_terms,o.order_id,o.owner_id,o.state,o.offer_id,f.currency,f.amount_minor,f.microcredits,
         coalesce(o.dispatched_at<clock_timestamp()-interval '30 seconds',false) AS abandoned,NULL::text AS checkout_url
         FROM test_checkout_orders o JOIN personal_test_checkouts USING(order_id) JOIN test_credit_offers f USING(merchant_id,offer_id)
         WHERE o.owner_id=$1 AND o.requester_id=$2 AND o.merchant_id=$3 AND ($4::bigint IS NULL OR o.order_sequence<$4)

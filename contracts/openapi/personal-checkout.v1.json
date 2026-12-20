@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Orange Personal Test Checkout",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Development only. A sandbox provider configuration is required. No real payment, refund or payout."
   },
   "paths": {
@@ -485,6 +485,9 @@
           "microcredits": {
             "type": "string",
             "pattern": "^[1-9][0-9]{0,18}$"
+          },
+          "regional": {
+            "$ref": "#/components/schemas/RegionalTerms"
           }
         },
         "required": [
@@ -821,6 +824,84 @@
           "offer",
           "action"
         ]
+      },
+      "RegionalTerms": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "region",
+          "sku",
+          "entity_id",
+          "channel",
+          "product",
+          "base_usd_minor",
+          "fx_source",
+          "fx_num",
+          "fx_den",
+          "tax_minor",
+          "fx_fee_minor",
+          "starts_unix",
+          "expires_unix"
+        ],
+        "properties": {
+          "region": {
+            "enum": [
+              "us",
+              "eu",
+              "cn",
+              "hk",
+              "jp",
+              "sg"
+            ]
+          },
+          "sku": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+          },
+          "entity_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+          },
+          "channel": {
+            "const": "stripe_test"
+          },
+          "product": {
+            "const": "hosted_inference"
+          },
+          "base_usd_minor": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,7}$"
+          },
+          "fx_source": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+          },
+          "fx_num": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,12}$"
+          },
+          "fx_den": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,12}$"
+          },
+          "tax_minor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})$"
+          },
+          "fx_fee_minor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,7})$"
+          },
+          "starts_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          },
+          "expires_unix": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        },
+        "description": "Immutable sandbox price. Round USD cents times fx_num divided by fx_den to destination minor units, ties upwards. Add tax_minor and fx_fee_minor once. Region is assigned to the authenticated billing account. A created order cannot start a new checkout after expiry. An already dispatched order retains the original terms."
       }
     }
   }

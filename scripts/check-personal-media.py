@@ -257,9 +257,9 @@ def main():
         objects.mkdir(mode=0o700)
         env["ORANGE_ARTIFACT_ROOT"] = str(objects)
         with listening(args.server_binary.resolve(strict=True), env, "User API") as api, runpy.run_path(str(ROOT / "distribution/personal/job-ingress.py"))["running"](tls, urlsplit(api).port):
-            assert sql(history) == before and sql("SELECT max(version) FROM _sqlx_migrations") == "143"
+            assert sql(history) == before and sql("SELECT max(version) FROM _sqlx_migrations") == "144"
             exercise(ssl.create_default_context(cafile=str(tls / "ca.pem")), fixture, sql, old)
-            print("PASS migration 136 to 143, prior checksums preserved, private objects only, no orders or payments")
+            print("PASS migration 136 to 144, prior checksums preserved, private objects only, no orders or payments")
 
 
 if __name__ == "__main__":

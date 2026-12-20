@@ -333,3 +333,193 @@ mod funds_interactions;
 #[cfg(feature = "personal-checkout-ui-tests")]
 #[path = "support/payment_webhook.rs"]
 mod payment_webhook;
+
+#[tokio::test]
+async fn regional_catalog_and_yen_snapshot() {
+    let db = db().await;
+    let pool = db.pool();
+    let (p, addr, stop, server) = merchant::start().await;
+    let app = app(&db, addr).await;
+    let b = Buyer::new(&db).await;
+    let other = Buyer::new(&db).await;
+    let merchant = merchant::MERCHANT;
+    sqlx::query("INSERT INTO personal_test_merchants VALUES($1,'demo_shop','stripe_test','hosted_inference',true)")
+        .bind(merchant).execute(pool).await.expect("enable isolated merchant");
+    let catalog = || async { b.call(&app, "catalog", Value::Null, 200).await };
+    assert_eq!(catalog().await["offers"], json!([]));
+    let mut japan = Value::Null;
+    // Test vectors, not live exchange rates. All figures are integer minor units.
+    for (region, unit, total, num, den, tax, fee) in [
+        ("us", "usd", 500_i64, 1_i64, 1_i64, 0_i64, 0_i64),
+        ("eu", "eur", 451, 901, 1000, 0, 0),
+        ("cn", "cny", 3600, 72, 10, 0, 0),
+        ("hk", "hkd", 3900, 78, 10, 0, 0),
+        ("sg", "sgd", 675, 135, 100, 0, 0),
+        ("jp", "jpy", 500, 9, 10, 40, 10),
+    ] {
+        let sku = if region == "us" {
+            "dev-pack".into()
+        } else {
+            format!("sandbox-{region}")
+        };
+        if region != "us" {
+            let item = if region == "jp" {
+                "price_devYen".to_owned()
+            } else {
+                format!("price_fixture{region}")
+            };
+            sqlx::query("INSERT INTO test_credit_offers VALUES($1,$2,$3,$4,$5,9000,true)")
+                .bind(merchant)
+                .bind(&sku)
+                .bind(item)
+                .bind(unit)
+                .bind(total)
+                .execute(pool)
+                .await
+                .expect("region offer");
+        }
+        sqlx::query(
+            "INSERT INTO personal_test_tariffs
+           SELECT $1,$2,'pack9000',$3,$4,500,'fixture_v1',$5,$6,$7,$8,t-60,t+600
+             FROM (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint t)x",
+        )
+        .bind(merchant)
+        .bind(&sku)
+        .bind(region)
+        .bind(unit)
+        .bind(num)
+        .bind(den)
+        .bind(tax)
+        .bind(fee)
+        .execute(pool)
+        .await
+        .expect("approved exact price");
+        sqlx::query(
+            "INSERT INTO personal_test_billing_regions VALUES($1,$2,$3)
+                    ON CONFLICT(owner_id,merchant_id) DO UPDATE SET region=excluded.region",
+        )
+        .bind(&b.owner)
+        .bind(merchant)
+        .bind(region)
+        .execute(pool)
+        .await
+        .expect("billing fixture");
+        let view = catalog().await;
+        let rows = view["offers"].as_array().expect("offers");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["currency"], unit);
+        assert_eq!(rows[0]["amount_minor"], total.to_string());
+        assert_eq!(rows[0]["regional"]["region"], region);
+        if region == "jp" {
+            japan = rows[0].clone();
+        }
+    }
+    assert_eq!(
+        other.call(&app, "catalog", Value::Null, 200).await["offers"],
+        json!([])
+    );
+    let order = uid();
+    let request = |buyer: &Buyer, id: &str, action: &str| {
+        let mut req = buyer.intent(id, action);
+        req["offer"] = japan.clone();
+        req
+    };
+    // A quote may expire while the customer is deciding whether to
+    // open a hosted test session. An expired draft is still readable.
+    sqlx::query(
+        "INSERT INTO test_credit_offers VALUES($1,'short-pack','price_short','jpy',500,9000,true)",
+    )
+    .bind(merchant)
+    .execute(pool)
+    .await
+    .expect("short SKU");
+    sqlx::query("INSERT INTO personal_test_tariffs SELECT $1,'short-pack','short','jp','jpy',500,
+        'fixture_v2',1,1,0,0,t-5,t+3 FROM (SELECT floor(extract(epoch FROM clock_timestamp()))::bigint t)x")
+        .bind(merchant).execute(pool).await.expect("short expiry");
+    let short = catalog().await["offers"]
+        .as_array()
+        .expect("scoped catalogue")
+        .iter()
+        .find(|item| item["offer_id"] == "short-pack")
+        .expect("live short offer")
+        .clone();
+    let short_order = uid();
+    let mut draft = request(&b, &short_order, "create");
+    draft["offer"] = short.clone();
+    b.call(&app, "orders", draft.clone(), 201).await;
+    let deadline: i64 = short["regional"]["expires_unix"]
+        .as_str()
+        .expect("expiry")
+        .parse()
+        .expect("seconds");
+    sqlx::query("SELECT pg_sleep(greatest(0,least(3.1,$1::bigint-extract(epoch FROM clock_timestamp())+0.02))::float8)")
+        .bind(deadline).execute(pool).await.expect("wait for test expiry");
+    draft["action"] = json!("open");
+    b.call(&app, &format!("orders/{short_order}/session"), draft, 409)
+        .await;
+    let expired = b
+        .call(&app, &format!("orders/{short_order}"), Value::Null, 200)
+        .await;
+    assert_eq!(expired["state"], "created");
+    assert_eq!(expired["offer"], short);
+    assert_eq!(p.posts.load(Ordering::SeqCst), 0);
+    assert_eq!(catalog().await["offers"], json!([japan.clone()]));
+    let mut altered = request(&b, &order, "create");
+    altered["offer"]["regional"]["fx_fee_minor"] = json!("9");
+    b.call(&app, "orders", altered, 409).await;
+    other
+        .call(&app, "orders", request(&other, &uid(), "create"), 409)
+        .await;
+    b.call(&app, "orders", request(&b, &order, "create"), 201)
+        .await;
+    let enabled = async |state| {
+        sqlx::query("UPDATE personal_test_merchants SET active=$1")
+            .bind(state)
+            .execute(pool)
+            .await
+            .expect("test merchant policy");
+    };
+    enabled(false).await;
+    assert_eq!(catalog().await["offers"], json!([]));
+    let open = format!("orders/{order}/session");
+    b.call(&app, &open, request(&b, &order, "open"), 409).await;
+    assert_eq!(p.posts.load(Ordering::SeqCst), 0);
+    enabled(true).await;
+    p.mode.store(8, Ordering::SeqCst);
+    b.call(&app, &open, request(&b, &order, "open"), 200).await;
+    enabled(false).await;
+    sqlx::query("UPDATE personal_test_billing_regions SET region='us' WHERE owner_id=$1")
+        .bind(&b.owner)
+        .execute(pool)
+        .await
+        .expect("change billing region after dispatch");
+    for _ in 0..2 {
+        let paid = b
+            .call(
+                &app,
+                &format!("orders/{order}/reconcile"),
+                request(&b, &order, "reconcile"),
+                200,
+            )
+            .await;
+        assert_eq!(paid["state"], "credited");
+        assert_eq!(paid["offer"], japan);
+    }
+    assert_eq!(b.credits(&db).await, 9000);
+    assert_eq!(catalog().await["orders"][0]["offer"], japan);
+    assert_eq!(p.posts.load(Ordering::SeqCst), 1);
+    assert_eq!(other.credits(&db).await, 0);
+    let facts: (String, i64) = sqlx::query_as(
+        "SELECT currency,amount_minor FROM test_credit_fulfillments WHERE order_id=$1",
+    )
+    .bind(&order)
+    .fetch_one(pool)
+    .await
+    .expect("fulfillment");
+    assert_eq!(facts, ("jpy".into(), 500));
+    stop.send(()).expect("stop merchant");
+    server.await.expect("fixture shutdown");
+    println!(
+        "PERSONAL_REGIONS regions=6 unassigned=0 jpy_minor=500 posts=1 snapshot=true expired=denied"
+    );
+}

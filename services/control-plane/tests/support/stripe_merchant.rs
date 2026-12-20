@@ -39,7 +39,7 @@ fn headers_ok(h: &HeaderMap) -> bool {
         && h.get("authorization").and_then(|v| v.to_str().ok())
             == Some(&format!("Basic {}", STANDARD.encode(format!("{API_KEY}:"))))
 }
-fn session(order: &str, sid: &str, binding: &str, paid: bool, bad: bool) -> Value {
+fn session(order: &str, sid: &str, binding: &str, paid: bool, bad: bool, yen: bool) -> Value {
     let pi = format!("pi_{}", order.replace('-', ""));
     let ch = format!("ch_{}", order.replace('-', ""));
     let mut v = json!({"id":sid,"object":"checkout.session","livemode":false,"mode":"payment","client_reference_id":order,"metadata":{"orange_order_id":order,"orange_binding":binding},"currency":"usd","amount_total":500,
@@ -49,6 +49,17 @@ fn session(order: &str, sid: &str, binding: &str, paid: bool, bad: bool) -> Valu
         v["line_items"] = json!({"has_more":false,"data":[{"quantity":1,"currency":"usd","amount_total":500,"price":{"id":"price_devUnits","livemode":false,"unit_amount":500,"currency":"usd"}}]});
         v["payment_intent"] = json!({"id":pi,"object":"payment_intent","livemode":false,"amount":500,"amount_received":500,"currency":"usd","status":"succeeded","metadata":{"orange_order_id":order,"orange_binding":binding},
             "latest_charge":{"id":ch,"object":"charge","payment_intent":pi,"livemode":false,"paid":true,"captured":true,"refunded":bad,"disputed":false,"amount":500,"amount_captured":500,"amount_refunded":if bad{100}else{0},"currency":"usd"}});
+    }
+    if yen {
+        v["currency"] = json!("jpy");
+        if paid {
+            let line = &mut v["line_items"]["data"][0];
+            line["currency"] = json!("jpy");
+            line["price"]["currency"] = json!("jpy");
+            line["price"]["id"] = json!("price_devYen");
+            v["payment_intent"]["currency"] = json!("jpy");
+            v["payment_intent"]["latest_charge"]["currency"] = json!("jpy");
+        }
     }
     v
 }
@@ -74,7 +85,15 @@ async fn create_session(
     assert_eq!(&f["metadata[orange_order_id]"], order);
     assert_eq!(&f["payment_intent_data[metadata][orange_order_id]"], order);
     assert_eq!(f["mode"], "payment");
-    assert_eq!(f["line_items[0][price]"], "price_devUnits");
+    let yen = p.mode.load(Ordering::SeqCst) == 8;
+    assert_eq!(
+        f["line_items[0][price]"],
+        if yen {
+            "price_devYen"
+        } else {
+            "price_devUnits"
+        }
+    );
     assert_eq!(f["line_items[0][quantity]"], "1");
     assert_eq!(f["payment_method_types[0]"], "card");
     let sid = format!("cs_test_{}", order.replace('-', ""));
@@ -89,7 +108,7 @@ async fn create_session(
     if p.mode.load(Ordering::SeqCst) == 1 {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    Json(session(order, &sid, binding, false, false)).into_response()
+    Json(session(order, &sid, binding, false, false, yen)).into_response()
 }
 async fn retrieve(
     State(p): State<Arc<Provider>>,
@@ -105,7 +124,7 @@ async fn retrieve(
         .expect("only known provider sessions")
         .clone();
     let mode = p.mode.load(Ordering::SeqCst);
-    let mut result = session(&order, &id, &binding, true, mode == 2);
+    let mut result = session(&order, &id, &binding, true, mode == 2, mode == 8);
     match mode {
         3 => result["line_items"]["data"][0]["price"]["id"] = json!("price_other"),
         4 => result["metadata"]["orange_binding"] = json!("0".repeat(32)),
@@ -113,7 +132,7 @@ async fn retrieve(
         6 => result["payment_intent"]["amount_received"] = json!(499),
         _ => {}
     }
-    if mode == 0 {
+    if mode == 0 || mode == 8 {
         observe(
             &p,
             &format!("ch_{}", order.replace('-', "")),
@@ -243,7 +262,7 @@ fn observe(p: &Provider, source: &str, kind: &str, gross: i64, fee: i64) {
     let id = format!("txn_{source}");
     p.balance.lock().expect("fixture statement").entry(id.clone()).or_insert_with(||json!({
         "id":id,"object":"balance_transaction","source":source,"type":kind,"reporting_category":kind,
-        "created":stamp,"currency":"usd","amount":gross,"fee":fee,"net":gross-fee,"status":"available"
+        "created":stamp,"currency":if p.mode.load(Ordering::SeqCst)==8 {"jpy"}else{"usd"},"amount":gross,"fee":fee,"net":gross-fee,"status":"available"
     }));
 }
 async fn balance_page(
