@@ -18,3 +18,14 @@ python3.12 -B scripts/check-network.py --runtime "$MODEL_RUNTIME"
 - 节点必须在线领取绑定到请求和会话的一次许可，验证后才进入业务处理器。连接中断后按原任务号只读查询。网络撤权与删除原 LAN 配对分开。执行中任务不因网络撤权被当作已取消。
 - `owned-link` 是使用本地专用配对的验证适配器，调用固定的回环 HTTPS v1 接口。仅在测试中以文件传递专用凭据，切勿复制已有用户的密钥。手动调用时用仅本人可读写的目录并核对对端公钥。
 - 当前中继仅监听 127.0.0.1，限定时长、流量速率和固定三端组。撤权后协调层禁止新的领取，中继传输连接仍可能保留到实例结束。禁止将此试验配置直接公开。已验证的直连仅限本机，未证明 NAT 穿透、跨网中继、系统沙盒或跨设备撤销时延。
+
+## 两台测试机
+
+`ZIG_BIN` 指向已验证的 Zig 0.14.1，安装 Rust 1.97.1 的 x86_64-unknown-linux-musl 目标。下列用例仅适用于已核准的 Ubuntu 构建 101、固定 GPU 和 9B 权重，使用已认证的 SSH 控制连接。Linux 临时目录会在退出时清理。
+
+```sh
+scripts/build-network-linux.sh "$NEW_OUTPUT_DIRECTORY"
+python3.12 -B scripts/check-network-ubuntu.py --host "$TEST_HOST" --socket "$CONTROL_SOCKET" --linux "$NEW_OUTPUT_DIRECTORY"
+```
+
+SSH 只将 Ubuntu 上的回环端口转向本机临时中继。GPU 节点和授权凭据留在 Ubuntu。此实验验证双机代码和模型执行，不代表跨运营商可达性或公网服务已启用。
