@@ -156,6 +156,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MissionPlan dco_decode_box_autoadd_mission_plan(dynamic raw);
 
   @protected
+  NetworkLink dco_decode_box_autoadd_network_link(dynamic raw);
+
+  @protected
   OrderDraft dco_decode_box_autoadd_order_draft(dynamic raw);
 
   @protected
@@ -846,6 +849,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ModelServiceView dco_decode_model_service_view(dynamic raw);
 
   @protected
+  NetworkLink dco_decode_network_link(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -893,6 +899,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemoryOutcome? dco_decode_opt_box_autoadd_memory_outcome(dynamic raw);
+
+  @protected
+  NetworkLink? dco_decode_opt_box_autoadd_network_link(dynamic raw);
 
   @protected
   OwnedDevice? dco_decode_opt_box_autoadd_owned_device(dynamic raw);
@@ -1559,6 +1568,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MissionPlan sse_decode_box_autoadd_mission_plan(SseDeserializer deserializer);
+
+  @protected
+  NetworkLink sse_decode_box_autoadd_network_link(SseDeserializer deserializer);
 
   @protected
   OrderDraft sse_decode_box_autoadd_order_draft(SseDeserializer deserializer);
@@ -2451,6 +2463,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ModelServiceView sse_decode_model_service_view(SseDeserializer deserializer);
 
   @protected
+  NetworkLink sse_decode_network_link(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -2514,6 +2529,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MemoryOutcome? sse_decode_opt_box_autoadd_memory_outcome(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NetworkLink? sse_decode_opt_box_autoadd_network_link(
     SseDeserializer deserializer,
   );
 
@@ -3341,6 +3361,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_mission_plan(
     MissionPlan self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_network_link(
+    NetworkLink self,
     SseSerializer serializer,
   );
 
@@ -4539,6 +4565,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_network_link(NetworkLink self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -4613,6 +4642,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_memory_outcome(
     MemoryOutcome? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_network_link(
+    NetworkLink? self,
     SseSerializer serializer,
   );
 

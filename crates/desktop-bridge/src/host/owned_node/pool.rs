@@ -168,7 +168,11 @@ fn validate_profiles(entries: &[Capacity], at: i64) -> Result<()> {
     Ok(())
 }
 async fn ready_state(a: &Access) -> Result<Capacity> {
-    let v: Capacity = query(a, "v1/readiness").await?;
+    let v: Capacity = if let Some(link) = &a.network {
+        link.rpc(Operation::Readiness, String::new()).await?
+    } else {
+        query(a, "v1/readiness").await?
+    };
     a.verify(&v.device)?;
     if !v.valid_readiness() {
         return Err(stale());
@@ -236,6 +240,7 @@ pub(crate) async fn readiness(handle: String, peer: String) -> Result<PoolObserv
     local(&handle, move |h| {
         let current = access(&db(h)?, &a.view.peer)?;
         if current.view.state != "ready"
+            || !network::same(&a, &current)
             || current.view.device != a.view.device
             || current.view.model_sha256 != a.view.model_sha256
             || current.view.backend != a.view.backend
@@ -518,7 +523,7 @@ pub(crate) async fn confirm(handle: String, id: String, proof: String) -> Result
         }
         Err(_) => return Err(unknown(())),
     };
-    save_receipt(&handle, a.view, r.view.review_id, r.view.digest, 0, receipt).await
+    save_receipt(&handle, a, r.view.review_id, r.view.digest, 0, receipt).await
 }
 pub(crate) async fn history(handle: String) -> Result<Vec<OwnedTask>> {
     local(&handle,|h|{

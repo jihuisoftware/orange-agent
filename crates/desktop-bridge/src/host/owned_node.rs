@@ -4,6 +4,9 @@
 pub(crate) mod directory;
 pub(crate) mod hub;
 mod identity;
+pub(crate) mod network;
+mod network_wire;
+use orange_network::protocol::Operation;
 pub(crate) mod pool;
 mod pool_wire;
 pub(crate) mod project;
@@ -99,6 +102,7 @@ enum Command {
     },
 }
 struct Access {
+    network: Option<network::PathKey>,
     view: OwnedDevice,
     cert: String,
     key: String,
@@ -117,6 +121,7 @@ fn storage<T>(_: T) -> BridgeError {
 }
 fn db(host: &Host) -> Result<Connection> {
     let db = personal_jobs::open(&host.root)?;
+    network::install(&db)?;
     db.execute_batch("PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS owned_peers(
          peer TEXT PRIMARY KEY,device TEXT NOT NULL,endpoint TEXT NOT NULL,cert TEXT NOT NULL,
@@ -228,8 +233,9 @@ pub(super) fn public(row: &rusqlite::Row<'_>) -> rusqlite::Result<OwnedDevice> {
     })
 }
 fn access(db: &Connection, peer: &str) -> Result<Access> {
+    let network = network::route(db, peer)?;
     db.query_row("SELECT peer,device,endpoint,state,backend,model_sha256,cert,secret FROM owned_peers WHERE peer=? AND state!='revoked'",[peer],
-        |r|Ok(Access{view:public(r)?,cert:r.get(6)?,key:r.get(7)?})).optional().map_err(storage)?.ok_or_else(changed)
+        |r|Ok(Access{network,view:public(r)?,cert:r.get(6)?,key:r.get(7)?})).optional().map_err(storage)?.ok_or_else(changed)
 }
 fn transport(endpoint: &str, cert: &str, device: &str) -> Result<Client> {
     let addr: SocketAddrV4 = endpoint
@@ -334,13 +340,19 @@ async fn model_catalog(
     if a.view.state != "ready" {
         return Err(changed());
     }
-    let req = a
-        .request(Method::GET, route)?
-        .timeout(Duration::from_secs(5));
-    let profiles: Vec<Device> = match response(req).await {
-        Ok(list) => list,
-        Err(err) if err.code == "OWNED_NOT_FOUND" => vec![identity::inspect(&a).await?],
-        Err(err) => return Err(err),
+    let profiles: Vec<Device> = if let Some(link) = &a.network
+        && route == "studio-models"
+    {
+        link.rpc(Operation::Models, String::new()).await?
+    } else {
+        let req = a
+            .request(Method::GET, route)?
+            .timeout(Duration::from_secs(5));
+        match response(req).await {
+            Ok(list) => list,
+            Err(err) if err.code == "OWNED_NOT_FOUND" => vec![identity::inspect(&a).await?],
+            Err(err) => return Err(err),
+        }
     };
     if profiles.is_empty()
         || profiles.len() > 2
@@ -378,6 +390,7 @@ async fn model_catalog(
     local(&handle, move |h| {
         let current = access(&db(h)?, &a.view.peer)?;
         if current.view.state != "ready"
+            || !network::same(&a, &current)
             || current.key != a.key
             || current.cert != a.cert
             || current.view.endpoint != a.view.endpoint
@@ -630,8 +643,16 @@ pub(crate) async fn confirm_bound(
                 question: q,
                 approval: approval.clone(),
             };
-            let receipt: Receipt = response(a.request(Method::POST, "tasks")?.json(&body)).await?;
-            save_receipt(&handle, a.view, id, approval, 0, receipt).await?;
+            let receipt: Receipt = if let Some(link) = &a.network {
+                link.rpc(
+                    Operation::Submit,
+                    serde_json::to_string(&body).map_err(storage)?,
+                )
+                .await?
+            } else {
+                response(a.request(Method::POST, "tasks")?.json(&body)).await?
+            };
+            save_receipt(&handle, a, id, approval, 0, receipt).await?;
         }
     }
     Ok(())
@@ -687,6 +708,7 @@ async fn clear_access(handle: &str, peer: String) -> Result<()> {
         h.owned_review = None;
         h.owned_plan = None;
         h.virtual_review = None;
+        tx.execute("DELETE FROM owned_network WHERE peer=?",[&peer]).map_err(storage)?;
         tx.execute("DELETE FROM owned_pool_members WHERE peer=?", [&peer])
             .map_err(storage)?;
         tx.execute("DELETE FROM owned_pool_jobs WHERE peer=?", [&peer])
@@ -766,6 +788,18 @@ pub(super) async fn task_detail(
         Ok((a, proof, n))
     })
     .await?;
+    if let Some(link) = &a.network {
+        let op = match action {
+            Action::Read => Operation::Get,
+            Action::Cancel => Operation::Cancel,
+            Action::Delete => Operation::Forget,
+        };
+        let receipt: Receipt = link.rpc(op, id.clone()).await?;
+        return Ok((
+            save_receipt(&handle, a, id, proof, revision, receipt).await?,
+            None,
+        ));
+    }
     let path = format!("tasks/{id}");
     let request = match action {
         Action::Read => a.request(Method::GET, &path)?,
@@ -787,7 +821,7 @@ pub(super) async fn task_detail(
         }
         Err(e) => return Err(e),
     };
-    let task = save_receipt(&handle, a.view, id, proof, revision, receipt).await?;
+    let task = save_receipt(&handle, a, id, proof, revision, receipt).await?;
     let detail = diagnostic(&task.phase, diagnostic_code.as_deref());
     Ok((task, detail))
 }
@@ -807,6 +841,9 @@ fn diagnostics_never_override_a_receipt() {
 pub(super) async fn prefix(handle: &str, peer: &str, id: &str) -> Option<String> {
     let peer = peer.to_owned();
     let a = local(handle, move |h| access(&db(h)?, &peer)).await.ok()?;
+    if a.network.is_some() {
+        return None;
+    }
     if !uuid4(id) || a.view.state != "ready" {
         return None;
     }
@@ -819,7 +856,7 @@ pub(super) async fn prefix(handle: &str, peer: &str, id: &str) -> Option<String>
 }
 async fn save_receipt(
     handle: &str,
-    device: OwnedDevice,
+    a: Access,
     id: String,
     proof: String,
     revision: i64,
@@ -827,6 +864,11 @@ async fn save_receipt(
 ) -> Result<OwnedTask> {
     local(handle, move |h| {
         let c = db(h)?;
+        let current = access(&c, &a.view.peer)?;
+        if !network::same(&a, &current) || current.key != a.key || current.cert != a.cert {
+            return Err(changed());
+        }
+        let device = a.view;
         let pool_model = c
             .query_row(
                 "SELECT model FROM owned_pool_jobs WHERE id=? AND peer=?",

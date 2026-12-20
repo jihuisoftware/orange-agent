@@ -8,7 +8,7 @@ import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<List<OwnedDevice>> listOwnedDevices({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListOwnedDevices(handle: handle);
@@ -467,6 +467,111 @@ Future<void> discardPoolTask({
 
 Future<List<OwnedTask>> listPoolTasks({required String handle}) =>
     RustLib.instance.api.crateApiOwnedNodeListPoolTasks(handle: handle);
+
+Future<NetworkLink?> readOwnedLink({
+  required String handle,
+  required String peer,
+}) => RustLib.instance.api.crateApiOwnedNodeReadOwnedLink(
+  handle: handle,
+  peer: peer,
+);
+
+Future<NetworkLink> requestOwnedLink({
+  required String handle,
+  required String peer,
+  required bool confirmed,
+}) => RustLib.instance.api.crateApiOwnedNodeRequestOwnedLink(
+  handle: handle,
+  peer: peer,
+  confirmed: confirmed,
+);
+
+Future<NetworkLink> refreshOwnedLink({
+  required String handle,
+  required String peer,
+}) => RustLib.instance.api.crateApiOwnedNodeRefreshOwnedLink(
+  handle: handle,
+  peer: peer,
+);
+
+Future<NetworkLink> activateReviewedLink({
+  required String handle,
+  required String peer,
+  required String requestId,
+  required String bindingId,
+  required String reviewDigest,
+  required bool confirmed,
+}) => RustLib.instance.api.crateApiOwnedNodeActivateReviewedLink(
+  handle: handle,
+  peer: peer,
+  requestId: requestId,
+  bindingId: bindingId,
+  reviewDigest: reviewDigest,
+  confirmed: confirmed,
+);
+
+Future<void> withdrawOwnedLink({
+  required String handle,
+  required String peer,
+  required String requestId,
+  required bool confirmed,
+}) => RustLib.instance.api.crateApiOwnedNodeWithdrawOwnedLink(
+  handle: handle,
+  peer: peer,
+  requestId: requestId,
+  confirmed: confirmed,
+);
+
+class NetworkLink {
+  final String peer;
+  final String requestId;
+  final String caller;
+  final String? node;
+  final String state;
+  final String? coordinator;
+  final String? relay;
+  final String? bindingId;
+  final String? reviewDigest;
+
+  const NetworkLink({
+    required this.peer,
+    required this.requestId,
+    required this.caller,
+    this.node,
+    required this.state,
+    this.coordinator,
+    this.relay,
+    this.bindingId,
+    this.reviewDigest,
+  });
+
+  @override
+  int get hashCode =>
+      peer.hashCode ^
+      requestId.hashCode ^
+      caller.hashCode ^
+      node.hashCode ^
+      state.hashCode ^
+      coordinator.hashCode ^
+      relay.hashCode ^
+      bindingId.hashCode ^
+      reviewDigest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NetworkLink &&
+          runtimeType == other.runtimeType &&
+          peer == other.peer &&
+          requestId == other.requestId &&
+          caller == other.caller &&
+          node == other.node &&
+          state == other.state &&
+          coordinator == other.coordinator &&
+          relay == other.relay &&
+          bindingId == other.bindingId &&
+          reviewDigest == other.reviewDigest;
+}
 
 class OwnedDevice {
   final String modelSha256;

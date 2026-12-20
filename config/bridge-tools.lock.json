@@ -467,6 +467,7 @@
     "owned_node": {
       "classes": [
         "OwnedDevice",
+        "NetworkLink",
         "OwnedReview",
         "OwnedTask",
         "OwnedRunStep",
@@ -482,6 +483,11 @@
       ],
       "functions": [
         "listOwnedDevices",
+        "readOwnedLink",
+        "requestOwnedLink",
+        "refreshOwnedLink",
+        "activateReviewedLink",
+        "withdrawOwnedLink",
         "reviewOwnedModelPair",
         "reviewOwnedText",
         "confirmOwnedAction",

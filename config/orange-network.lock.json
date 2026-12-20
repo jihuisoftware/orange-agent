@@ -1,0 +1,18 @@
+{
+  "enrollment": {
+    "producer_commit": "fe633d9987cfac010498b49f3e4469f00b42e23f",
+    "sha256": "285f29de46924f73cddbc3a600630f6fa0a7018beadcd04c7910177cfc58b7d5",
+    "snapshot": "crates/desktop-bridge/src/host/owned_node/network_wire.rs",
+    "source": "contracts/personal-node/network_v1.rs"
+  },
+  "producer_commit": "4198a14ceef38847d2675eb35409fc779b432355",
+  "producer_repository": "orange-agent-server",
+  "sha256": {
+    "Cargo.toml": "358ffc1684ab32dd38ff58e26b2cf03e8ec7d5e6d6c87251881c12b257a32d16",
+    "crates/orange-network-protocol/Cargo.toml": "7d4fd374e895f68d5bda32389f8d9006d0b5752fde4832ebe682853e7f3a324b",
+    "crates/orange-network-protocol/src/lib.rs": "c81f5cf31532e2746900b73709521b342032c793154b3e17e5a361f839d6508c",
+    "crates/orange-network/Cargo.toml": "9c572f285702d8753cd36b2bdc391b5bf0ced177d6a192a1b741e9c73af07a1a",
+    "crates/orange-network/src/lib.rs": "b8a99dad38a4f37b0c714c2d805718f9880ce3a009d4e649151f5365aaaa378d"
+  },
+  "vendor_directory": "vendor/network-4198a14ceef3"
+}

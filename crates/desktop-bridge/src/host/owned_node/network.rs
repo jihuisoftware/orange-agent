@@ -1,0 +1,441 @@
+//! Authenticated LAN bootstrap. Only an operator-approved route read through
+//! the original pinned connection may be enabled. Relay failure never falls
+//! through to LAN and never causes a second submission.
+use super::network_wire::{Enrollment, Registration, Route};
+use super::*;
+use crate::api::owned_node::NetworkLink;
+use orange_network::{
+    Destination, Network, Role, SecretKey,
+    protocol::{Control, Decision, Operation, Refusal},
+};
+
+pub(super) fn install(c: &Connection) -> Result<()> {
+    c.execute_batch("PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS owned_network(
+            peer TEXT PRIMARY KEY REFERENCES owned_peers(peer),
+            request_id TEXT NOT NULL UNIQUE,
+            secret BLOB NOT NULL CHECK(length(secret)=32),
+            snapshot TEXT,
+            state TEXT NOT NULL CHECK(state IN ('requesting','pending','offered','activating','active','revoking'))
+        );").map_err(storage)
+}
+
+pub(super) struct PathKey {
+    request_id: String,
+    route: Route,
+    blocked: bool,
+    key: SecretKey,
+}
+struct Record {
+    registration: Registration,
+    key: SecretKey,
+    snapshot: Option<Enrollment>,
+    state: String,
+}
+fn locked() -> BridgeError {
+    failure("NETWORK_LINK_PENDING")
+}
+fn unavailable() -> BridgeError {
+    failure("NETWORK_OFFLINE")
+}
+fn key_pair(raw: Vec<u8>) -> Result<SecretKey> {
+    Ok(SecretKey::from_bytes(
+        raw.as_slice().try_into().map_err(|_| invalid())?,
+    ))
+}
+fn record(c: &Connection, peer: &str) -> Result<Option<Record>> {
+    let row:Option<(String,String,Vec<u8>,String,Option<String>)>=c.query_row(
+       "SELECT p.device,n.request_id,n.secret,n.state,n.snapshot FROM owned_network n JOIN owned_peers p USING(peer)
+        WHERE n.peer=? AND p.state!='revoked'",[peer],
+       |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional().map_err(storage)?;
+    let Some((device, request_id, secret, state, raw)) = row else {
+        return Ok(None);
+    };
+    let key = key_pair(secret)?;
+    let registration = Registration {
+        request_id,
+        peer: peer.into(),
+        device,
+        caller: key.public().to_string(),
+    };
+    let snapshot = raw
+        .as_deref()
+        .map(serde_json::from_str::<Enrollment>)
+        .transpose()
+        .map_err(storage)?;
+    if !registration.valid() || snapshot.as_ref().is_some_and(|s| !valid(s, &registration)) {
+        return Err(changed());
+    }
+    Ok(Some(Record {
+        registration,
+        key,
+        snapshot,
+        state,
+    }))
+}
+
+fn valid(e: &Enrollment, r: &Registration) -> bool {
+    if &e.registration != r || e.expires <= 0 || orange_network::identity(&e.node).is_err() {
+        return false;
+    }
+    match e.state.as_str() {
+        "pending" => e.route.is_none(),
+        "ready" | "approved" | "revoking" => e
+            .route
+            .as_ref()
+            .is_some_and(|route| route.valid(r, &e.node)),
+        "revoked" => true,
+        _ => false,
+    }
+}
+impl Record {
+    fn review_digest(&self) -> Option<String> {
+        let route = self.snapshot.as_ref()?.route.clone()?;
+        let approved = super::network_wire::Approval {
+            registration: self.registration.clone(),
+            route,
+        };
+        orange_protocol::request_digest("desktop-enrollment-v1", &approved).ok()
+    }
+    fn view(&self) -> NetworkLink {
+        let route = self.snapshot.as_ref().and_then(|s| s.route.as_ref());
+        NetworkLink {
+            peer: self.registration.peer.clone(),
+            request_id: self.registration.request_id.clone(),
+            state: self.state.clone(),
+            caller: self.registration.caller.clone(),
+            node: self.snapshot.as_ref().map(|s| s.node.clone()),
+            relay: route.map(|r| r.relay.clone()),
+            coordinator: route.map(|r| r.coordinator.clone()),
+            binding_id: route.map(|r| r.binding.id.clone()),
+            review_digest: self.review_digest(),
+        }
+    }
+    fn path(&self) -> Result<PathKey> {
+        Ok(PathKey {
+            blocked: false,
+            request_id: self.registration.request_id.clone(),
+            key: self.key.clone(),
+            route: self
+                .snapshot
+                .as_ref()
+                .and_then(|v| v.route.clone())
+                .ok_or_else(changed)?,
+        })
+    }
+}
+pub(super) fn route(c: &Connection, peer: &str) -> Result<Option<PathKey>> {
+    let Some(r) = record(c, peer)? else {
+        return Ok(None);
+    };
+    if matches!(r.state.as_str(), "active" | "activating" | "revoking")
+        && r.snapshot.as_ref().is_some_and(|s| s.route.is_some())
+    {
+        let mut path = r.path()?;
+        path.blocked = r.state != "active";
+        return Ok(Some(path));
+    }
+    Ok(None)
+}
+
+fn transport_error(e: orange_network::Error) -> BridgeError {
+    match e {
+        orange_network::Error::Unknown => unknown(()),
+        orange_network::Error::Rejected(Refusal::Stale | Refusal::Denied) => {
+            failure("NETWORK_AUTH_CHANGED")
+        }
+        orange_network::Error::Invalid => invalid(),
+        _ => unavailable(),
+    }
+}
+// Each operation owns a fresh iroh endpoint. Serialize endpoint lifetimes
+// per process to avoid two live registrations with the same endpoint key.
+static CALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+impl PathKey {
+    fn authority(&self) -> Result<Destination> {
+        Destination::relayed(&self.route.coordinator, &self.route.relay).map_err(transport_error)
+    }
+    async fn endpoint(&self) -> Result<Network> {
+        Network::relay_only(self.key.clone(), Role::Caller, &self.route.relay)
+            .await
+            .map_err(transport_error)
+    }
+    async fn vote(&self, revoke: bool) -> Result<()> {
+        let _guard = CALL.lock().await;
+        let to = self.authority()?;
+        let ep = self.endpoint().await?;
+        let binding = self.route.binding.clone();
+        let action = if revoke {
+            Control::Revoke { binding }
+        } else {
+            Control::Approve { binding }
+        };
+        let result = ep.control(&to, action).await;
+        ep.close().await;
+        match (revoke, result.map_err(transport_error)?) {
+            (true, Decision::Revoked) | (false, Decision::Ready | Decision::Pending) => Ok(()),
+            _ => Err(changed()),
+        }
+    }
+    pub(super) async fn rpc<T: serde::de::DeserializeOwned>(
+        &self,
+        op: Operation,
+        payload: String,
+    ) -> Result<T> {
+        if self.blocked {
+            return Err(locked());
+        }
+        let _guard = CALL.lock().await;
+        let authority = self.authority()?;
+        let dest = Destination::relayed(&self.route.binding.node, &self.route.relay)
+            .map_err(transport_error)?;
+        let ep = self.endpoint().await?;
+        let response = ep
+            .request(&authority, &dest, &self.route.binding, op, payload)
+            .await;
+        ep.close().await;
+        let raw = response.map_err(transport_error)?;
+        serde_json::from_str(&raw).map_err(|_| unknown(()))
+    }
+}
+
+pub(super) fn same(a: &Access, b: &Access) -> bool {
+    a.network.as_ref().map(|p| (&p.request_id, p.blocked))
+        == b.network.as_ref().map(|p| (&p.request_id, p.blocked))
+}
+fn check_peer(c: &Connection, peer: &str) -> Result<Access> {
+    let a = access(c, peer)?;
+    if a.view.state != "ready" {
+        return Err(changed());
+    }
+    Ok(a)
+}
+pub(crate) async fn current(handle: String, peer: String) -> Result<Option<NetworkLink>> {
+    local(&handle, move |h| {
+        let c = db(h)?;
+        check_peer(&c, &peer)?;
+        Ok(record(&c, &peer)?.map(|r| r.view()))
+    })
+    .await
+}
+
+pub(crate) async fn enroll(handle: String, peer: String, confirmed: bool) -> Result<NetworkLink> {
+    if !confirmed {
+        return Err(invalid());
+    }
+    let (a,r)=local(&handle,move|h|{
+        let c=db(h)?;
+        let a=check_peer(&c,&peer)?;
+        let key=SecretKey::generate();
+        if c.execute("INSERT OR IGNORE INTO owned_network(peer,request_id,secret,state) VALUES(?,?,?,'requesting')",
+            params![peer,Uuid::new_v4().to_string(),key.to_bytes().as_slice()]).map_err(storage)?!=1{return Err(locked())}
+        Ok((a,record(&c,&peer)?.ok_or_else(changed)?))
+    }).await?;
+    let sent = response(
+        a.request(Method::POST, "network/requests")?
+            .json(&r.registration),
+    )
+    .await;
+    match sent {
+        Ok(e) => update(&handle, r, e).await,
+        Err(error)
+            if matches!(
+                error.code.as_str(),
+                "OWNED_NOT_FOUND" | "OWNED_DENIED" | "OWNED_CHANGED"
+            ) =>
+        {
+            remove(&handle, &r.registration).await?;
+            Err(error)
+        }
+        Err(e) => Err(e),
+    }
+}
+async fn remove(handle: &str, r: &Registration) -> Result<()> {
+    let r = r.clone();
+    local(handle, move |h| {
+        let c = db(h)?;
+        if c.execute(
+            "DELETE FROM owned_network WHERE peer=? AND request_id=?",
+            params![r.peer, r.request_id],
+        )
+        .map_err(storage)?
+            != 1
+        {
+            return Err(changed());
+        }
+        h.owned_review = None;
+        Ok(())
+    })
+    .await
+}
+async fn update(handle: &str, r: Record, reply: Enrollment) -> Result<NetworkLink> {
+    if !valid(&reply, &r.registration)
+        || r.snapshot.as_ref().is_some_and(|old| {
+            old.node != reply.node || old.route.is_some() && old.route != reply.route
+        })
+    {
+        return Err(changed());
+    }
+    if reply.state == "revoked" {
+        remove(handle, &r.registration).await?;
+        return Err(failure("NETWORK_WITHDRAWN"));
+    }
+    let state = match reply.state.as_str() {
+        "approved" | "ready"
+            if matches!(r.state.as_str(), "activating" | "revoking" | "active") =>
+        {
+            r.state.as_str()
+        }
+        "approved" | "ready" => "offered",
+        "pending" if r.snapshot.as_ref().is_none_or(|v| v.route.is_none()) => "pending",
+        _ => return Err(changed()),
+    }
+    .to_owned();
+    local(handle, move |h| {
+        let c = db(h)?;
+        let peer = r.registration.peer;
+        check_peer(&c, &peer)?;
+        if c.execute(
+            "UPDATE owned_network SET snapshot=?,state=? WHERE peer=? AND request_id=? AND state=?",
+            params![
+                serde_json::to_string(&reply).map_err(storage)?,
+                state,
+                peer,
+                r.registration.request_id,
+                r.state
+            ],
+        )
+        .map_err(storage)?
+            != 1
+        {
+            return Err(changed());
+        }
+        Ok(record(&c, &peer)?.ok_or_else(changed)?.view())
+    })
+    .await
+}
+pub(crate) async fn refresh(handle: String, peer: String) -> Result<NetworkLink> {
+    let (a, r) = local(&handle, move |h| {
+        let c = db(h)?;
+        Ok((
+            check_peer(&c, &peer)?,
+            record(&c, &peer)?.ok_or_else(changed)?,
+        ))
+    })
+    .await?;
+    let path = format!("network/requests/{}", r.registration.request_id);
+    let result = response(a.request(Method::GET, &path)?).await;
+    match result {
+        Ok(reply) => update(&handle, r, reply).await,
+        Err(e) if r.state == "requesting" && e.code == "OWNED_NOT_FOUND" => {
+            remove(&handle, &r.registration).await?;
+            Err(e)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) async fn activate(
+    handle: String,
+    peer: String,
+    request: String,
+    binding: String,
+    digest: String,
+    confirmed: bool,
+) -> Result<NetworkLink> {
+    if !confirmed {
+        return Err(invalid());
+    }
+    let (a, link) = local(&handle, move |h| {
+        let c = db(h)?;
+        let a = check_peer(&c, &peer)?;
+        let r = record(&c, &peer)?.ok_or_else(changed)?;
+        if r.review_digest().as_deref() != Some(digest.as_str())
+            || r.registration.request_id != request
+            || !matches!(r.state.as_str(), "offered" | "activating")
+        {
+            return Err(changed());
+        }
+        let path = r.path()?;
+        if path.route.binding.id != binding {
+            return Err(changed());
+        }
+        c.execute(
+            "UPDATE owned_network SET state='activating' WHERE peer=? AND request_id=?",
+            params![peer, request],
+        )
+        .map_err(storage)?;
+        h.owned_review = None;
+        Ok((a, path))
+    })
+    .await?;
+    // This is one idempotent identity vote, never a model command.
+    link.vote(false).await?;
+    let mut verified = false;
+    for _ in 0..8 {
+        match link.rpc::<Device>(Operation::Describe, String::new()).await {
+            Ok(info) => {
+                a.verify(&info)?;
+                verified = true;
+                break;
+            }
+            Err(e) if e.code == "NETWORK_OFFLINE" || e.code == "NETWORK_AUTH_CHANGED" => {
+                tokio::time::sleep(Duration::from_millis(650)).await
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    if !verified {
+        return Err(locked());
+    }
+    local(&handle,move|h|{
+        let c=db(h)?;
+        let current=check_peer(&c,&a.view.peer)?;
+        if current.key!=a.key||current.view.device!=a.view.device||current.cert!=a.cert{return Err(changed())}
+        if c.execute("UPDATE owned_network SET state='active' WHERE peer=? AND request_id=? AND state='activating'",
+          params![a.view.peer,link.request_id]).map_err(storage)?!=1{return Err(changed())}
+        h.owned_review=None;
+        Ok(record(&c,&a.view.peer)?.ok_or_else(changed)?.view())
+    }).await
+}
+pub(crate) async fn withdraw(
+    handle: String,
+    peer: String,
+    request: String,
+    confirmed: bool,
+) -> Result<()> {
+    if !confirmed {
+        return Err(invalid());
+    }
+    let (a, r) = local(&handle, move |h| {
+        let c = db(h)?;
+        let a = check_peer(&c, &peer)?;
+        let r = record(&c, &peer)?.ok_or_else(changed)?;
+        if r.registration.request_id != request {
+            return Err(changed());
+        }
+        c.execute(
+            "UPDATE owned_network SET state='revoking' WHERE peer=? AND request_id=?",
+            params![peer, request],
+        )
+        .map_err(storage)?;
+        h.owned_review = None;
+        Ok((a, r))
+    })
+    .await?;
+    if matches!(r.state.as_str(), "active" | "activating") && r.path()?.vote(true).await.is_ok() {
+        return remove(&handle, &r.registration).await;
+    }
+    // A pending registration has not approved any relay. Only the original
+    // certificate-pinned LAN connection may withdraw it.
+    let path = format!("network/requests/{}", r.registration.request_id);
+    match response::<Enrollment>(a.request(Method::DELETE, &path)?).await {
+        Ok(e) if valid(&e, &r.registration) && e.state == "revoked" => {
+            remove(&handle, &r.registration).await
+        }
+        Err(e) if e.code == "OWNED_NOT_FOUND" && r.snapshot.is_none() => {
+            remove(&handle, &r.registration).await
+        }
+        _ => Err(failure("NETWORK_REVOCATION_PENDING")),
+    }
+}

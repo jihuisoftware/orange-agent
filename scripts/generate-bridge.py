@@ -6,6 +6,7 @@ import sys
 from environment import ROOT,APP,tool_environment
 from bridge_surface import bridge_manifest, verify_surface, verify_codec_change
 subprocess.run([sys.executable,str(ROOT/'scripts/import-runtime.py'),'--verify'],check=True)
+subprocess.run([sys.executable,'-B',str(ROOT/'scripts/network-source.py')],check=True)
 environment,tools=tool_environment(generators=True)
 subprocess.run([str(tools['frb']),'generate','--stop-on-error'],cwd=APP,env=environment,check=True)
 subprocess.run([str(tools['cargo']),'fmt','-p','orange-desktop-bridge'],cwd=ROOT,env=environment,check=True)

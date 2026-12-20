@@ -24,6 +24,9 @@ fn check_status(status: u16) -> Result<()> {
 }
 
 pub(super) async fn inspect(a: &Access) -> Result<Device> {
+    if let Some(link) = &a.network {
+        return link.rpc(Operation::Describe, String::new()).await;
+    }
     let response = a
         .request(Method::GET, "device")?
         .send()
@@ -42,6 +45,9 @@ pub(super) async fn inspect(a: &Access) -> Result<Device> {
 }
 
 pub(super) fn finish(db: &Connection, a: &Access, remote: &Device) -> Result<OwnedDevice> {
+    if !network::same(a, &access(db, &a.view.peer)?) {
+        return Err(changed());
+    }
     a.verify(remote).map_err(|_| {
         failure(
             if remote.peer != a.view.peer || remote.device != a.view.device {
@@ -113,6 +119,7 @@ mod tests {
     }
     fn setup(state: &str) -> (Connection, Access, Device) {
         let db = Connection::open_in_memory().expect("open test database");
+        network::install(&db).expect("network tables");
         db.execute_batch(
             "CREATE TABLE owned_peers(peer TEXT PRIMARY KEY,state TEXT,endpoint TEXT,
             device TEXT,backend TEXT,cert TEXT,secret TEXT,model_sha256 TEXT);",

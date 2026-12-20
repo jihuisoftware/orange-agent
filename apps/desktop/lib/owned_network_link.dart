@@ -1,0 +1,199 @@
+import 'package:flutter/material.dart';
+
+import 'src/rust/api/owned_node.dart';
+import 'src/rust/api/host.dart' show BridgeError;
+
+/// Reads only the local bookmark until the owner explicitly asks to
+/// register, fetch the approved route, switch or revoke.
+class OwnedNetworkLink extends StatefulWidget {
+  const OwnedNetworkLink({
+    super.key,
+    required this.handle,
+    required this.peer,
+    required this.busy,
+    required this.run,
+  });
+  final String handle, peer;
+  final bool busy;
+  final Future<void> Function(Future<void> Function(int)) run;
+  @override
+  State<OwnedNetworkLink> createState() => _Link();
+}
+
+class _Link extends State<OwnedNetworkLink> {
+  bool _loaded = false;
+  String? _notice, _confirm;
+  NetworkLink? _link;
+  int _epoch = 0;
+
+  Future<void> _read() async {
+    final ticket = ++_epoch;
+    try {
+      final link = await readOwnedLink(
+        handle: widget.handle,
+        peer: widget.peer,
+      );
+      if (!mounted || ticket != _epoch) return;
+      setState(() {
+        _link = link;
+        _loaded = true;
+        _confirm = null;
+      });
+    } catch (_) {
+      if (mounted && ticket == _epoch) {
+        setState(() {
+          _loaded = false;
+          _notice = '无法读取本地网络登记。';
+        });
+      }
+    }
+  }
+
+  void _act(String name) {
+    if (widget.busy || !_loaded) return;
+    if (name != 'refresh' && _confirm != name) {
+      setState(() {
+        _confirm = name;
+        _notice = null;
+      });
+      return;
+    }
+    final before = _link;
+    final handle = widget.handle, peer = widget.peer;
+    setState(() {
+      _confirm = null;
+      _notice = null;
+    });
+    widget.run((_) async {
+      if (!mounted) return;
+      String message;
+      try {
+        switch (name) {
+          case 'register':
+            await requestOwnedLink(handle: handle, peer: peer, confirmed: true);
+            message = '已提交登记。请在提供方核对请求编号并批准。';
+          case 'refresh':
+            await refreshOwnedLink(handle: handle, peer: peer);
+            message = '已通过原配对核对。';
+          case 'activate':
+            final b = before!;
+            await activateReviewedLink(
+              handle: handle,
+              peer: peer,
+              requestId: b.requestId,
+              bindingId: b.bindingId!,
+              reviewDigest: b.reviewDigest!,
+              confirmed: true,
+            );
+            message = '已通过中继核对原设备身份。可在项目与会话中选择模型。';
+          case 'withdraw':
+            await withdrawOwnedLink(
+              handle: handle,
+              peer: peer,
+              requestId: before!.requestId,
+              confirmed: true,
+            );
+            message = '网络登记已撤销，保留原局域网配对。';
+          default:
+            return;
+        }
+      } catch (e) {
+        message = switch (e is BridgeError ? e.code : '') {
+          'NETWORK_WITHDRAWN' => '登记已失效，未更改原局域网配对。',
+          'NETWORK_REVOCATION_PENDING' => '已在本机阻断，尚未收到对端确认。请在原局域网核对撤销。',
+          'OWNED_NOT_FOUND' => '未发现此登记，请核对节点版本和登记编号。',
+          'OWNED_DENIED' => '设备拒绝登记，请确认机主已开放登记窗口。',
+          'NETWORK_LINK_PENDING' => '对端尚未就绪，请核对机主授权与中继状态。',
+          _ => '没有确认变更。请检查原配对和网络状态，不要重复发送任务。',
+        };
+      }
+      if (!mounted) return;
+      setState(() => _notice = message);
+      await _read();
+    });
+  }
+
+  Widget button(String action, String label) => OutlinedButton(
+    key: ValueKey('link-$action'),
+    onPressed: widget.busy ? null : () => _act(action),
+    child: Text(label),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final link = _link;
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      key: const ValueKey('owned-network'),
+      title: const Text('Orange Network · 跨网实验'),
+      subtitle: Text(switch (link?.state) {
+        'active' => '单条推理使用指定中继',
+        'revoking' => '已阻断，撤销待核对',
+        'requesting' || 'pending' => '等待机主确认',
+        'offered' || 'activating' => '待核对中继和身份',
+        _ => '需通过原局域网配对登记',
+      }),
+      onExpansionChanged: (v) {
+        if (v) {
+          _read();
+        } else {
+          _confirm = null;
+        }
+      },
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('仅适用于已配置协调器和专属中继的个人节点。会话历史、项目工具与隔离工作区不会改用中继。'),
+        if (_notice case final info?) Text(info),
+        if (!_loaded)
+          TextButton(onPressed: _read, child: const Text('读取本机状态'))
+        else if (link == null)
+          const Text('先请机主开放五分钟登记窗口。只会通过原连接发送设备标识与新公钥。')
+        else ...[
+          SelectableText('请求编号 ${link.requestId}\n本机公钥 ${link.caller}'),
+          if (link.node != null) SelectableText('节点公钥 ${link.node}'),
+          if (link.relay != null)
+            SelectableText('中继 ${link.relay}\n协调器 ${link.coordinator}'),
+        ],
+        if (_confirm != null) ...[
+          Text(switch (_confirm) {
+            'register' => '确认向这台已配对设备登记本机？',
+            'activate' => '请从可信渠道逐项核对中继和公钥。启用后单条任务只使用该中继，连接失败不自动改走局域网。',
+            _ => '停止使用此中继并撤销网络登记？不会取消已提交的任务或删除局域网配对。',
+          }),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton(
+                onPressed: () => setState(() => _confirm = null),
+                child: const Text('取消'),
+              ),
+              button(_confirm!, switch (_confirm) {
+                'activate' => '核对无误，启用中继',
+                'register' => '确认登记',
+                _ => '确认撤销网络登记',
+              }),
+            ],
+          ),
+        ] else if (_loaded)
+          Wrap(
+            spacing: 8,
+            children: [
+              if (link == null)
+                button('register', '登记此设备')
+              else ...[
+                if (link.state != 'revoking') button('refresh', '从原连接核对'),
+                if ((link.state == 'offered' || link.state == 'activating') &&
+                    link.bindingId != null &&
+                    link.reviewDigest != null)
+                  button('activate', '使用指定中继'),
+                button(
+                  'withdraw',
+                  link.state == 'revoking' ? '核对撤销' : '撤销网络登记',
+                ),
+              ],
+            ],
+          ),
+      ],
+    );
+  }
+}

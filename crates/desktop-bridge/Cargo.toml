@@ -13,6 +13,7 @@ cache-volume-tests = []
 vision-process-tests = []
 
 [dependencies]
+orange-network.workspace = true
 toml = { version = "=1.1.4", default-features = false, features = ["std","parse","serde"] }
 base64 = "=0.22.1"
 ring = "=0.17.14"

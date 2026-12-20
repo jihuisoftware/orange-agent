@@ -504,3 +504,58 @@ pub async fn discard_pool_task(handle: String, review_id: String) -> Result<(), 
 pub async fn list_pool_tasks(handle: String) -> Result<Vec<OwnedTask>, BridgeError> {
     node::pool::history(handle).await
 }
+
+#[derive(Clone)]
+pub struct NetworkLink {
+    pub peer: String,
+    pub request_id: String,
+    pub caller: String,
+    pub node: Option<String>,
+    pub state: String,
+    pub coordinator: Option<String>,
+    pub relay: Option<String>,
+    pub binding_id: Option<String>,
+    pub review_digest: Option<String>,
+}
+pub async fn read_owned_link(
+    handle: String,
+    peer: String,
+) -> Result<Option<NetworkLink>, BridgeError> {
+    node::network::current(handle, peer).await
+}
+pub async fn request_owned_link(
+    handle: String,
+    peer: String,
+    confirmed: bool,
+) -> Result<NetworkLink, BridgeError> {
+    node::network::enroll(handle, peer, confirmed).await
+}
+pub async fn refresh_owned_link(handle: String, peer: String) -> Result<NetworkLink, BridgeError> {
+    node::network::refresh(handle, peer).await
+}
+pub async fn activate_reviewed_link(
+    handle: String,
+    peer: String,
+    request_id: String,
+    binding_id: String,
+    review_digest: String,
+    confirmed: bool,
+) -> Result<NetworkLink, BridgeError> {
+    node::network::activate(
+        handle,
+        peer,
+        request_id,
+        binding_id,
+        review_digest,
+        confirmed,
+    )
+    .await
+}
+pub async fn withdraw_owned_link(
+    handle: String,
+    peer: String,
+    request_id: String,
+    confirmed: bool,
+) -> Result<(), BridgeError> {
+    node::network::withdraw(handle, peer, request_id, confirmed).await
+}

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'node_availability.dart';
 import 'nearby_pair.dart';
 import 'owned_model.dart';
+import 'owned_network_link.dart';
 
 import 'owned_task_watch.dart';
 import 'owned_task_status.dart';
@@ -300,6 +301,8 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
   }
 
   String describe(Object e) => switch (e is BridgeError ? e.code : '') {
+    'NETWORK_AUTH_CHANGED' => '跨网授权失效，未切换设备。请核对原登记。',
+    'NETWORK_OFFLINE' || 'NETWORK_LINK_PENDING' => '跨网连接尚不可用，请核对中继。未重发任务。',
     'OWNED_INVALID' => '请核对配对信息、证书和问题长度。仅支持指定的本机或私有 IPv4 地址。',
     'OWNED_CHANGED' => '原授权或记录已变化，请重新核对。',
     'OWNED_DENIED' => '配对码或访问许可无效，请核对原设备。',
@@ -794,6 +797,14 @@ class _OwnedNodePanelState extends State<OwnedNodePanel>
               if (readiness case final sample?) NodeMemory(reading: sample),
               if (d != null && r == null) ...[
                 SelectableText('设备指纹 SHA-256\n${d.device}'),
+                if (d.state == 'ready')
+                  OwnedNetworkLink(
+                    key: ValueKey((handle, d.peer)),
+                    handle: handle,
+                    peer: d.peer,
+                    busy: busy,
+                    run: run,
+                  ),
                 Wrap(
                   spacing: 10,
                   children: [
