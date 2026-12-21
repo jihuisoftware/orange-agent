@@ -1,7 +1,7 @@
 //! Optional owner-approved relay transport. New paths are established only
 //! through a live, authenticated HTTPS pair and an independent local approval.
 //! There is no general forwarding path, remote shell, workspace or pairing RPC.
-use super::super::network_wire::{Approval, Enrollment, Registration};
+use super::super::network_wire::{Approval, DIRECT_PORT, DirectPair, Enrollment, Registration};
 use super::*;
 use orange_network::{
     Destination, Network, Role,
@@ -141,8 +141,38 @@ async fn perform(shared: Shared, id: &str, op: Operation, payload: String) -> Re
     Ok(reply)
 }
 
-async fn dispatch(shared: Shared, id: String, op: Operation, payload: String) -> Reply {
-    match perform(shared, &id, op, payload).await {
+/// Process-local responses only, without per-device labels or request content.
+#[derive(Serialize, Default)]
+pub(super) struct PathTotals {
+    direct_submit: u64,
+    direct_get: u64,
+    relay_submit: u64,
+    relay_get: u64,
+}
+async fn dispatch(
+    shared: Shared,
+    id: String,
+    op: Operation,
+    payload: String,
+    direct: bool,
+) -> Reply {
+    let result = perform(shared.clone(), &id, op, payload).await;
+    if result.is_ok()
+        && let Ok(mut n) = shared.lock()
+    {
+        let t = &mut n.network_totals;
+        let counter = match (op, direct) {
+            (Operation::Submit, true) => Some(&mut t.direct_submit),
+            (Operation::Submit, false) => Some(&mut t.relay_submit),
+            (Operation::Get, true) => Some(&mut t.direct_get),
+            (Operation::Get, false) => Some(&mut t.relay_get),
+            _ => None,
+        };
+        if let Some(c) = counter {
+            *c = c.saturating_add(1);
+        }
+    }
+    match result {
         Ok(payload) => Reply::Ok { payload },
         Err(Error::Denied | Error::Config) => Reply::Rejected {
             reason: Refusal::Denied,
@@ -163,10 +193,75 @@ fn check(shared: &Shared, id: &str) -> Result<()> {
     Ok(())
 }
 
+type PortRequest = tokio::sync::oneshot::Sender<u16>;
+
+// No UDP socket until an authenticated caller asks for the approved path.
+// Discovery is relayed. It cannot issue a model command or select an IP.
+// The two transports always use the same identity and online permit store.
+async fn direct_session(
+    shared: Shared,
+    link: &Enrollment,
+    authority: &Network,
+    dest: Destination,
+    presence: String,
+    mut requests: tokio::sync::mpsc::Receiver<PortRequest>,
+) -> Result<()> {
+    let route = link.route.as_ref().ok_or(Error::Config)?;
+    let Some(DirectPair { caller, node }) = route.direct else {
+        return std::future::pending().await;
+    };
+    if !route.valid(&link.registration, &link.node) {
+        return Err(Error::Denied);
+    }
+    let id = &link.registration.request_id;
+    while let Some(reply) = requests.recv().await {
+        check(&shared, id)?;
+        let key = shared.lock()?.store.link_key(id)?;
+        let Ok(data) = Network::private_direct(key, Role::Node, node, caller).await else {
+            // A changed or unavailable interface must not take down the relay.
+            drop(reply);
+            continue;
+        };
+        let port = match data.direct_sockets().as_slice() {
+            [std::net::SocketAddr::V4(a)] if *a.ip() == node && a.port() >= 1024 => a.port(),
+            _ => return Err(Error::Config),
+        };
+        check(&shared, id)?;
+        if reply.send(port).is_ok() {
+            let marker = id.clone();
+            let state = shared.clone();
+            let serving = authority.serve_node_over(
+                &data,
+                dest.clone(),
+                route.binding.clone(),
+                presence.clone(),
+                move |op, payload| dispatch(state.clone(), marker.clone(), op, payload, true),
+            );
+            tokio::pin!(serving);
+            loop {
+                tokio::select! {
+                    _=&mut serving=>break,
+                    _=tokio::time::sleep(Duration::from_secs(60))=>break,
+                    request=requests.recv()=>{
+                        let Some(reply)=request else {break};
+                        check(&shared,id)?;
+                        let _=reply.send(port);
+                    }
+                }
+            }
+        }
+        data.close().await;
+    }
+    Err(Error::Busy)
+}
+
 async fn session(shared: Shared, e: Enrollment) -> Result<()> {
     use orange_network::Error as TransportError;
-    let id = e.registration.request_id;
-    let route = e.route.ok_or(Error::Config)?;
+    let id = e.registration.request_id.clone();
+    let route = e.route.clone().ok_or(Error::Config)?;
+    if !route.valid(&e.registration, &e.node) {
+        return Err(Error::Denied);
+    }
     let key = shared.lock()?.store.link_key(&id)?;
     if key.public().to_string() != e.node {
         return Err(Error::Denied);
@@ -221,11 +316,47 @@ async fn session(shared: Shared, e: Enrollment) -> Result<()> {
         shared.lock()?.store.acknowledge_link(&id, now()?)?;
         let state = shared.clone();
         let marker = id.clone();
+        let (tx, rx) = tokio::sync::mpsc::channel::<PortRequest>(2);
+        let allow_direct = route.direct.is_some();
+        let direct = direct_session(
+            shared.clone(),
+            &e,
+            &network,
+            dest.clone(),
+            presence.clone(),
+            rx,
+        );
+        tokio::pin!(direct);
         let serve = network.serve_node(
             dest.clone(),
             b.clone(),
             presence.clone(),
-            move |op, payload| dispatch(state.clone(), marker.clone(), op, payload),
+            move |op, payload| {
+                let (state, marker, tx) = (state.clone(), marker.clone(), tx.clone());
+                async move {
+                    if op == Operation::Describe && payload == DIRECT_PORT {
+                        if !allow_direct || check(&state, &marker).is_err() {
+                            return Reply::Rejected {
+                                reason: Refusal::Denied,
+                            };
+                        }
+                        let (reply, request) = tokio::sync::oneshot::channel();
+                        if tx.try_send(reply).is_ok()
+                            && let Ok(Ok(port)) =
+                                tokio::time::timeout(Duration::from_secs(3), request).await
+                            && check(&state, &marker).is_ok()
+                        {
+                            return Reply::Ok {
+                                payload: port.to_string(),
+                            };
+                        }
+                        return Reply::Rejected {
+                            reason: Refusal::Busy,
+                        };
+                    }
+                    dispatch(state, marker, op, payload, false).await
+                }
+            },
         );
         tokio::pin!(serve);
         let mut sequence = 0;
@@ -235,6 +366,7 @@ async fn session(shared: Shared, e: Enrollment) -> Result<()> {
         loop {
             tokio::select! {
                 r=&mut serve=>return r.map_err(|_|Error::Busy),
+                r=&mut direct=>return r,
                 _=tokio::time::sleep(Duration::from_millis(500))=>check(&shared,&id)?,
                 _=interval.tick()=>{
                     check(&shared,&id)?;

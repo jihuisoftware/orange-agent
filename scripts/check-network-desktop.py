@@ -56,7 +56,7 @@ def bootstrap(endpoint):
         assert probe.connect_ex(server.server_address)!=0
 
 
-def exercise(base,runtime,bins,desktop,bridge):
+def exercise(base,runtime,bins,desktop,bridge,direct):
     worker=bins/'orange-personal-node'
     ctl=bins/'network-coordinator'
     owner,authority=base/'provider',base/'control'
@@ -80,6 +80,7 @@ def exercise(base,runtime,bins,desktop,bridge):
             time.sleep(.08)
         return json.loads(path.read_bytes())
     env=dict(os.environ,ORANGE_LINK_TRIAL=str(base),ORANGE_LINK_LIB=str(bridge),ORANGE_LINK_OUTAGE="1")
+    env["ORANGE_LINK_DIRECT"]="1" if direct else "0"
     sdk=json.loads((desktop/'config/flutter.lock.json').read_bytes())
     flutter=desktop/'.local/toolchains'/('flutter-'+sdk['version'])/'flutter/bin/flutter'
     env.update(PUB_CACHE=str(desktop/'.local/pub-cache'),CARGO_NET_OFFLINE='true',FLUTTER_SUPPRESS_ANALYTICS='true')
@@ -101,6 +102,8 @@ def exercise(base,runtime,bins,desktop,bridge):
                     managed=stack.enter_context(serving(ctl,'managed',authority,binding,'360',with_process=True))
                     url,process=managed
                     route=dict(coordinator=coordinator,relay=url,binding=json.loads(binding.read_bytes()))
+                    if direct:
+                        route["direct"]=dict(caller="127.0.0.1",node="127.0.0.1")
                     (owner/f"network-{request['id']}.json").write_bytes(wire(dict(registration=registration,route=route)))
                     assert admin('network-approve',request['id'])['approved']==request['id']
                     signal_ui('approved',True)
@@ -131,10 +134,14 @@ def exercise(base,runtime,bins,desktop,bridge):
                 assert ui.wait(timeout=35)==0
                 assert process.wait(timeout=15)==0
                 assert admin('status')['peers']==[request['peer']]
+                totals=admin('network-status')['path_totals']
+                assert totals['direct_submit']==int(direct) and totals['relay_submit']==int(not direct),totals
+                assert totals['relay_get']>=1 and (totals['direct_get']>0)==direct,totals
+                print('NETWORK_NATIVE_PATHS',json.dumps(totals,sort_keys=True),flush=True)
                 admin('revoke',request['peer'])
             with sqlite3.connect((owner/'node.sqlite').as_uri()+'?mode=ro',uri=True) as db:
                 assert db.execute('SELECT id,state,answer FROM tasks').fetchall()==[(job,'deleted',None)]
-            print('NETWORK_DESKTOP native=true bootstrap_removed=true relay_only=true restart=true jobs=1 revoked=true lost_route_retry=true retained=0',flush=True)
+            print(f'NETWORK_DESKTOP native=true bootstrap_removed=true relay_only={str(not direct).lower()} restart=true jobs=1 revoked=true lost_route_retry=true retained=0',flush=True)
         finally:
             if ui.poll() is None:
                 os.killpg(ui.pid,signal.SIGTERM)
@@ -148,6 +155,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     for name in ['runtime','desktop','bridge']:
         parser.add_argument('--'+name,required=True,type=Path)
+    parser.add_argument('--direct',action='store_true',help='Private localhost UDP submit, relay recovery, direct read')
     parser.add_argument('--bin',type=Path,default=ROOT/'target/debug')
     opts=parser.parse_args()
     runtime=opts.runtime.resolve(strict=True)
@@ -157,4 +165,4 @@ if __name__=='__main__':
     os.umask(0o077)
     with weight_slot(runtime/(owned['MODEL']+'.gguf'),lock),tempfile.TemporaryDirectory(
             dir='/private/tmp' if Path('/private/tmp').is_dir() else '/tmp',prefix='oa-link-ui-') as temp:
-        exercise(Path(temp),runtime,opts.bin.resolve(strict=True),opts.desktop.resolve(strict=True),opts.bridge.resolve(strict=True))
+        exercise(Path(temp),runtime,opts.bin.resolve(strict=True),opts.desktop.resolve(strict=True),opts.bridge.resolve(strict=True),opts.direct)

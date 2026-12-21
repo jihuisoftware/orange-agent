@@ -73,7 +73,7 @@ impl Node {
             "network-status" => {
                 let bindings = self.store.links(now()?)?;
                 Ok(
-                    json!({"window":self.network_window,"bindings":bindings,"redials":self.store.redials()?}),
+                    json!({"window":self.network_window,"bindings":bindings,"path_totals":self.network_totals,"redials":self.store.redials()?}),
                 )
             }
             s if s.starts_with("network-retry ") => {

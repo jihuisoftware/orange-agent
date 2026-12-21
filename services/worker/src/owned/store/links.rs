@@ -232,6 +232,30 @@ mod tests {
     use super::*;
     use orange_network::protocol::{Binding, new_id};
     #[test]
+    fn direct_pair_requires_two_specific_private_addresses() {
+        use super::super::super::network_wire::DirectPair;
+        let approve = |caller: &str, node: &str| {
+            DirectPair {
+                caller: caller.parse().unwrap(),
+                node: node.parse().unwrap(),
+            }
+            .valid()
+        };
+        assert!(approve("127.0.0.1", "127.0.0.1"));
+        assert!(approve("192.168.3.9", "10.1.2.3"));
+        for ip in [
+            "127.0.0.1",
+            "192.168.3.9",
+            "10.0.0.255",
+            "169.254.2.3",
+            "0.0.0.0",
+            "203.0.113.9",
+        ] {
+            assert!(!approve("192.168.3.9", ip));
+            assert!(!approve(ip, "192.168.3.9"));
+        }
+    }
+    #[test]
     fn dial_attempts_survive_restart_and_cannot_restore_withdrawn_access() -> Result<()> {
         let (dir, store, request) = super::super::tests::fixture();
         let peer = request.question.peer;
@@ -247,6 +271,7 @@ mod tests {
         let row = store.request_link(&peer, reg.clone(), 1200)?;
         assert!(!store.begin_dial(&id, 1200)?);
         let route = Route {
+            direct: None,
             coordinator: key(),
             relay: "http://127.0.0.1:32123/".into(),
             binding: Binding {
@@ -317,6 +342,7 @@ mod tests {
                 .expect("fresh request");
             assert!(store.linked_peer(&reg.request_id).is_err());
             let route = Route {
+                direct: None,
                 coordinator: key(),
                 relay: "http://127.0.0.1:32123/".into(),
                 binding: Binding {

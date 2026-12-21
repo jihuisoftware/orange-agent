@@ -145,6 +145,7 @@ async fn studio_model(root: &Path, primary: &Config) -> Result<Option<StudioMode
 }
 
 struct Node {
+    network_totals: link::PathTotals,
     network_window: i64,
     monitor_links: bool,
     studio: Option<StudioModel>,
@@ -804,6 +805,7 @@ pub async fn serve_with_vm(
     // Chat, schedules and pool dispatch each have an independent grant.
     let pool_nine = pool_enabled && studio.is_some() && nine_opt_in(&root.join("pool-9b.enabled"))?;
     let state = Shared(Arc::new(Mutex::new(Node {
+        network_totals: Default::default(),
         network_window: 0,
         monitor_links: true,
         pool_nine,
