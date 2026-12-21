@@ -129,12 +129,16 @@ pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Bo
     if settings.describe() {
         return Ok(());
     }
+    // Opening an unfenced trial must fail before any model launch or DDL.
+    // Recheck in prepare_listener_schema immediately before migration.
+    let store = Store::connect_development(&settings.database_url).await?;
     let meter = if let Some(path) = env::var_os("ORANGE_METER_CONFIG") {
         Some(orange_control_plane::meter_bootstrap::load(std::path::Path::new(&path)).await?)
     } else {
         None
     };
     let result = serve(
+        store,
         meter.clone(),
         settings,
         config,
@@ -148,6 +152,7 @@ pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Bo
     result
 }
 async fn serve(
+    store: Store,
     meter: Option<orange_model_runtime::meter_service::TrustedMeter>,
     settings: ApiSettings,
     config: UserOidcConfig,
@@ -160,7 +165,6 @@ async fn serve(
         return Err("trusted pricing requires the private artifact writer".into());
     }
     let address = settings.bind;
-    let store = Store::connect_development(&settings.database_url).await?;
     store.prepare_listener_schema().await?;
     let identity = UserIdentity::discover(store.pool().clone(), config).await?;
     #[cfg(unix)]

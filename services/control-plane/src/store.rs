@@ -147,15 +147,23 @@ impl Store {
         )
         .execute(&mut *connection)
         .await?;
-        let (blocked, installed): (bool, bool) = sqlx::query_as(
+        let (blocked, installed, trial_table): (bool, bool, bool) = sqlx::query_as(
             "SELECT starts_with(current_database(), 'orange_recovered_') OR
              to_regclass('public.personal_transfer_in_progress') IS NOT NULL,
-             to_regprocedure('public.personal_writer_current()') IS NOT NULL",
+             to_regprocedure('public.personal_writer_current()') IS NOT NULL,
+             to_regclass('public.personal_trial') IS NOT NULL",
         )
         .fetch_one(&mut *connection)
         .await?;
         let allowed = if installed {
             sqlx::query_scalar::<_, bool>("SELECT public.personal_writer_current()")
+                .fetch_one(&mut *connection)
+                .await?
+        } else if before_migration && trial_table {
+            // An enabled trial from before the writer fence cannot prove
+            // whether this is its source or an old copy. Do not apply DDL
+            // just to find out: the previous binary must still be able to run.
+            sqlx::query_scalar::<_, bool>("SELECT NOT EXISTS(SELECT FROM public.personal_trial)")
                 .fetch_one(&mut *connection)
                 .await?
         } else {
