@@ -125,7 +125,7 @@ def status(env):
             'blocker',public.personal_move_blocker())"""))
 
 
-def move(source, target):
+def move(source, target, objects=()):
     for key in ('PGHOST', 'PGPORT', 'PGUSER'):
         check(source[key] == target[key], 'Use the same local cluster and database owner')
     origin, destination = source['PGDATABASE'], target['PGDATABASE']
@@ -150,6 +150,16 @@ def move(source, target):
               'Cluster mismatch')
     if not state['reserved']:
         check(state['enabled'] and current['current'], 'A sealed move requires its original target')
+    # The same private object roots stay in place during the DB transfer.
+    # Hold their writer locks across the dump, cutover and any resume check.
+    audit = runpy.run_path(str(Path(__file__).with_name('transfer_objects.py')))['audit']
+    with audit(objects, query, source if state['enabled'] else target) as verify:
+        return _handoff(source, target, state, ids, verify)
+
+
+def _handoff(source, target, state, ids, verify):
+    destination = target['PGDATABASE']
+    if not state['reserved']:
         query(target, OFFLINE + """
             DO $$ BEGIN
                 IF EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -209,6 +219,7 @@ def move(source, target):
             SELECT count(*) FROM public.personal_trial_writer
              WHERE seal=:'seal'::uuid AND successor_db=:new AND bound_db=:old""", **ids)=='1',
               'Source seal changed')
+        verify(target)
         # PostgreSQL cannot disallow new connections from inside that same
         # database. The verified, still-quarantined target does the close.
         query(target, QUIET + """
@@ -224,6 +235,7 @@ def move(source, target):
                 THEN RAISE EXCEPTION 'source identity or sessions changed'; END IF;
             END $$;
             ALTER DATABASE :"source" ALLOW_CONNECTIONS false""", **ids)
+    verify(target)
     result = query(target, QUIET + FACTS + """
         WITH switched AS (
             UPDATE public.personal_trial_writer w SET
@@ -253,14 +265,16 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source-url-file', type=Path, required=True)
     parser.add_argument('--target-url-file', type=Path)
+    parser.add_argument('--object-root', type=Path, action='append', default=[],
+                        help='Existing private local object directory, once per registered root')
     parser.add_argument('--transfer', action='store_true', help='Seal source, copy and disable source connections')
     args = parser.parse_args()
-    if bool(args.target_url_file) != args.transfer:
+    if bool(args.target_url_file) != args.transfer or (args.object_root and not args.transfer):
         parser.error('Both --transfer and --target-url-file are required for a move')
     os.umask(0o077)
     try:
         source = connection(args.source_url_file)
-        result = (dict(state=move(source, connection(args.target_url_file))) if args.transfer
+        result = (dict(state=move(source, connection(args.target_url_file), args.object_root)) if args.transfer
                   else status(source))
         print(json.dumps(result))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:

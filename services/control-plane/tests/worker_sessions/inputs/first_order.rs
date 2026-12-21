@@ -208,7 +208,20 @@ async fn zero_balance_purchase() {
         .await
         .expect("snapshot deadline");
     }
-    let current = execute_trial(&c, connection, node, journal).await;
+    let (broker, supervisor) = broker(&c.f).await;
+    let engine = runtime();
+    let mut worker = run_delivery(
+        &c,
+        CpuResources {
+            connection,
+            node_journal: node,
+            journal,
+            broker,
+            supervisor,
+        },
+        &engine,
+    )
+    .await;
     let (charge,pending,fee,available,spent,verified):(i64,i64,i64,i64,i64,bool)=sqlx::query_as(
         "SELECT r.charge,r.provider_pending,r.platform_fee,l.available,l.spent,r.verified AND l.job_held=0
           AND w.purchased=l.available AND w.reserved_purchased=0 AND v.pending_earned=r.provider_pending
@@ -236,12 +249,155 @@ async fn zero_balance_purchase() {
             .to_lowercase()
             .contains("orange")
     );
+    // The generic upload endpoint and an already-issued read stamp must
+    // enforce withdrawal too, even after a new invitation to the same buyer.
+    let session = Uuid::new_v4().to_string();
+    let cookie = random_secret();
+    let csrf = random_secret();
+    sqlx::query("INSERT INTO user_sessions(token_hash,session_id,user_id,csrf_token,auth_time,idle_expires_at,absolute_expires_at)
+        VALUES ($1,$2,$3,$4,0,floor(extract(epoch FROM clock_timestamp()))::bigint+600,floor(extract(epoch FROM clock_timestamp()))::bigint+600)")
+        .bind(hash_secret(&cookie)).bind(&session).bind(&c.f.user).bind(&csrf).execute(pool).await.expect("buyer fixture");
+    let mut headers = axum::http::HeaderMap::new();
+    let cookie = format!("{USER_COOKIE}={cookie}");
+    headers.insert("cookie", cookie.parse().unwrap());
+    headers.insert("origin", c.f.headers["origin"].clone());
+    headers.insert("x-csrf-token", csrf.parse().unwrap());
+    headers.insert("idempotency-key", "personal-object-test".parse().unwrap());
+    let actor =
+        c.f.identity
+            .artifact_actor(&headers, true)
+            .await
+            .expect("buyer");
+    let original =
+        c.f.objects
+            .job_result(&actor, &c.f.owner, id)
+            .await
+            .expect("direct metadata");
+    let direct_link = || async {
+        let endpoint = format!(
+            "/api/v1/owners/{}/uploads/{}/download-authorizations",
+            c.f.owner, original.upload_id
+        );
+        let mut req = Request::post(endpoint)
+            .body(Body::from(
+                json!({"version_id":original.version_id}).to_string(),
+            ))
+            .unwrap();
+        *req.headers_mut() = headers.clone();
+        req.headers_mut()
+            .insert("content-type", "application/json".parse().unwrap());
+        orange_control_plane::artifacts::http::router(c.f.identity.clone(), c.f.objects.clone())
+            .oneshot(req)
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    };
+    assert_eq!(direct_link().await, 403);
+    let (_, _, stamp) =
+        c.f.objects
+            .read(
+                &actor,
+                &c.f.owner,
+                &original.upload_id,
+                &original.version_id,
+            )
+            .await
+            .expect("read before withdrawal");
     owner.withdraw().await;
     invite(&c, 1000);
+    assert_eq!(direct_link().await, 404);
+    let links: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM artifact_download_grants WHERE artifact_id=$1")
+            .bind(&original.artifact_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(links, 0);
+    assert!(matches!(
+        c.f.objects.job_result(&actor, &c.f.owner, id).await,
+        Err(orange_control_plane::artifacts::ArtifactError::NotFound)
+    ));
+    assert!(matches!(
+        c.f.objects.check_read(&actor, &original, &stamp).await,
+        Err(orange_control_plane::artifacts::ArtifactError::NotFound)
+    ));
+    assert!(matches!(
+        c.f.objects
+            .read(
+                &actor,
+                &c.f.owner,
+                &original.upload_id,
+                &original.version_id
+            )
+            .await,
+        Err(orange_control_plane::artifacts::ArtifactError::NotFound)
+    ));
     assert_eq!(fetch(&c, &read, &path, false).await.0, 404);
     let bill = call(&c, &token, &format!("assessment/{key}"), None, &Value::Null).await;
     assert_eq!(bill.1["verified"], true);
-    current.close();
+    if let Some(dir) = std::env::var_os("ORANGE_TEST_PERSONAL_SNAPSHOT") {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let root = std::path::Path::new(&dir);
+        // A second, independently approved order remains accessible. No
+        // question, answer or credential enters the test log.
+        let (key2, input) = selected(&c, &token, false).await;
+        let approval2 = approve_selection(&c, &token, &key2, &input).await;
+        let (status, second) = call(&c, &token, "submit", Some(&key2), &approval2).await;
+        assert_eq!(status, 200, "second approval");
+        let second_id = second["job_id"].as_str().expect("new job");
+        assert_ne!(id, second_id);
+        worker = run_delivery(&c, worker, &engine).await;
+        let live =
+            c.f.objects
+                .job_result(&actor, &c.f.owner, second_id)
+                .await
+                .expect("current output");
+        let live_path = format!("/api/v1/automation/text-result/orders/{key2}/jobs/{second_id}");
+        let (status, answer) = fetch(&c, &read, &live_path, false).await;
+        assert_eq!(status, 200);
+        let digest = hex::encode(Sha256::digest(answer["text"].as_str().unwrap().as_bytes()));
+        let bytes = b"isolated object to retire".to_vec();
+        let tmp = CreateUpload {
+            upload_id: Uuid::new_v4().to_string(),
+            size_bytes: bytes.len().to_string(),
+            sha256: hex::encode(Sha256::digest(&bytes)),
+            media_type: "application/octet-stream".into(),
+        };
+        c.f.objects
+            .begin_upload(&actor, &c.f.owner, &tmp)
+            .await
+            .expect("extra input");
+        let old =
+            c.f.objects
+                .put(
+                    actor.clone(),
+                    c.f.owner.clone(),
+                    tmp.upload_id.clone(),
+                    tokio_stream::iter(vec![Ok(opendal::Buffer::from(bytes))]),
+                )
+                .await
+                .expect("extra object");
+        c.f.objects
+            .delete(&actor, &c.f.owner, &old.upload_id)
+            .await
+            .expect("delete");
+        let mut evidence = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.join("private-read.json"))
+            .expect("isolated read context");
+        evidence.write_all(&serde_json::to_vec(&json!({
+            "result":read,"cookie":cookie,"old_path":path,"live_path":live_path,
+            "old_job":id,"live_job":second_id,"withdrawn":original,"active":live,"deleted":old,"digest":digest
+        })).unwrap()).unwrap();
+        println!(
+            "PERSONAL_OBJECTS active=1 withdrawn=1 deleted=1 stale_stream_stamp=denied signed_links=0"
+        );
+    }
+    worker.connection.close();
     gateway.stop().await;
     println!(
         "PERSONAL_FIRST merchant=loopback initial=0 nodes=0 credited=9000 charge={charge} pending={pending} fee={fee} balance={available} withdrawn_read=denied"

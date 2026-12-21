@@ -218,6 +218,34 @@ impl ArtifactStore {
         }
         Ok(())
     }
+    /// Once a trial has moved, reopening it with a new empty store would
+    /// silently hide data. Check before touching the filesystem or provider.
+    async fn audited_roots(pool: &PgPool) -> Result<Vec<String>, ArtifactError> {
+        if !sqlx::query_scalar::<_, bool>(
+            "SELECT to_regclass('public.personal_trial_writer') IS NOT NULL",
+        )
+        .fetch_one(pool)
+        .await?
+        {
+            return Ok(vec![]);
+        }
+        let (current, moved): (bool, bool) = sqlx::query_as(
+            "SELECT public.personal_writer_current(),
+               EXISTS(SELECT FROM personal_trial_writer WHERE previous_db IS NOT NULL)",
+        )
+        .fetch_one(pool)
+        .await?;
+        if !current {
+            return Err(ArtifactError::StoragePolicy);
+        }
+        if !moved {
+            return Ok(vec![]);
+        }
+        Ok(sqlx::query_scalar("SELECT root_id FROM artifact_capacity")
+            .fetch_all(pool)
+            .await?)
+    }
+
     pub async fn open_local(
         pool: PgPool,
         root: &Path,
@@ -234,8 +262,17 @@ impl ArtifactStore {
         meter: Option<orange_model_runtime::meter_service::TrustedMeter>,
     ) -> Result<Self, ArtifactError> {
         Self::check_limits(byte_limit, record_limit)?;
-        let objects = storage::LocalObjects::open(root)?.into();
-        Self::open_backend(pool, objects, byte_limit, record_limit, meter).await
+        let allowed = Self::audited_roots(&pool).await?;
+        if !allowed.is_empty()
+            && !allowed.contains(&storage::LocalObjects::open_read_only(root)?.root_id)
+        {
+            return Err(ArtifactError::StoragePolicy);
+        }
+        let local = storage::LocalObjects::open(root)?;
+        if !allowed.is_empty() && !allowed.contains(&local.root_id) {
+            return Err(ArtifactError::StoragePolicy);
+        }
+        Self::open_backend(pool, local.into(), byte_limit, record_limit, meter).await
     }
     pub async fn open_versioned_with_meter(
         pool: PgPool,
@@ -245,9 +282,17 @@ impl ArtifactStore {
         meter: Option<orange_model_runtime::meter_service::TrustedMeter>,
     ) -> Result<Self, ArtifactError> {
         Self::check_limits(byte_limit, record_limit)?;
-        let objects = versioned_store::VersionedStore::open(pool.clone(), config, true)
-            .await?
-            .into();
+        let allowed = Self::audited_roots(&pool).await?;
+        if !allowed.is_empty() && !allowed.iter().any(|id| id.starts_with("s3-")) {
+            return Err(ArtifactError::StoragePolicy);
+        }
+        let objects: backend::ObjectBackend =
+            versioned_store::VersionedStore::open(pool.clone(), config, true)
+                .await?
+                .into();
+        if !allowed.is_empty() && !allowed.contains(&objects.root_id) {
+            return Err(ArtifactError::StoragePolicy);
+        }
         Self::open_backend(pool, objects, byte_limit, record_limit, meter).await
     }
     async fn open_backend(

@@ -157,7 +157,7 @@ async fn snapshot(
         Err(e) if lock_denied(&e) => return Ok(Snapshot::JobLocked),
         Err(e) => return Err(ArtifactError::Database(e).into()),
     };
-    personal_result::check_source(tx, job).await?;
+    authority::personal_output_source(tx, job).await?;
     let view = crate::store::job_view(&row).map_err(|_| ArtifactError::Integrity)?;
     let revision: i64 = row
         .try_get("state_revision")

@@ -48,6 +48,29 @@ pub(crate) async fn user_scope(
     }
     Ok(Some(role))
 }
+/// Bind every personal output read to the original grant. A later invite
+/// for the same peer cannot revive a withdrawn answer. Older reviews used
+/// the hold as the source of truth; a listing-backed invite is not a friend.
+pub(super) async fn personal_output_source(
+    tx: &mut Tx<'_>,
+    job: &str,
+) -> Result<(), ArtifactError> {
+    let withdrawn: Option<bool> = sqlx::query_scalar(
+        "SELECT i.revoked_at IS NOT NULL FROM jobs j
+           JOIN personal_text_reviews r USING(quote_id)
+           LEFT JOIN personal_trial_holds h ON h.job_id=j.job_id AND h.quote_id=j.quote_id
+           JOIN personal_invites i ON i.invite_id=coalesce(r.friend_id,h.invite_id)
+          WHERE j.job_id=$1 AND i.listing_id IS NULL FOR SHARE OF i",
+    )
+    .bind(job)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if withdrawn == Some(true) {
+        return Err(ArtifactError::NotFound);
+    }
+    Ok(())
+}
+
 pub(crate) async fn resource(
     tx: &mut Tx<'_>,
     actor: &ArtifactActor,
@@ -122,6 +145,9 @@ pub(super) async fn resource_role(
                 .fetch_optional(&mut **tx)
                 .await?;
         if let Some(job) = job {
+            if role.is_none() {
+                personal_output_source(tx, &job).await?;
+            }
             super::inputs::source_read_in(tx, &job, user).await?;
         }
     }

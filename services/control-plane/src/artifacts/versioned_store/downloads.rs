@@ -62,6 +62,21 @@ impl ArtifactStore {
             return Err(ArtifactError::Invalid);
         }
         let (source, stamp, key) = self.read_descriptor(actor, owner, upload, version).await?;
+        // A bearer URL at the object provider cannot consult an invitation
+        // again after withdrawal. Such outputs must stay on the authorized
+        // gateway path, which checks the original source on every chunk.
+        let revocable: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT FROM worker_output_uploads w
+                 JOIN personal_trial_holds h USING(job_id)
+                 JOIN personal_invites i ON i.invite_id=h.invite_id
+                 WHERE w.artifact_id=$1 AND i.listing_id IS NULL)",
+        )
+        .bind(&source.artifact_id)
+        .fetch_one(&self.inner.pool)
+        .await?;
+        if revocable {
+            return Err(ArtifactError::Forbidden);
+        }
         let remote = self.inner.objects.remote()?;
         let pin = remote
             .checked_version(

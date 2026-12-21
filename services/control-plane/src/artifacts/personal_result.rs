@@ -29,24 +29,6 @@ struct Binding {
     response: String,
 }
 
-/// A separate result grant remains necessary even after successful execution.
-/// A replacement invitation cannot restore access to a withdrawn friend's
-/// results. A public delisting only affects new admissions.
-pub(super) async fn check_source(tx: &mut Tx<'_>, job: &str) -> Result<(), ArtifactError> {
-    let revoked: Option<bool> = sqlx::query_scalar(
-        "SELECT i.revoked_at IS NOT NULL FROM jobs j JOIN personal_text_reviews r USING(quote_id)
-         JOIN personal_invites i ON i.invite_id=r.friend_id
-         WHERE j.job_id=$1 FOR SHARE OF i",
-    )
-    .bind(job)
-    .fetch_optional(&mut **tx)
-    .await?;
-    if revoked == Some(true) {
-        return Err(ArtifactError::NotFound);
-    }
-    Ok(())
-}
-
 async fn authorize(
     purpose: Purpose,
     api: &Api,
@@ -79,7 +61,7 @@ async fn authorize(
         .await
         .map_err(ArtifactError::Database)?
         .ok_or(ArtifactError::NotFound)?;
-    check_source(tx, job).await?;
+    authority::personal_output_source(tx, job).await?;
     let row = api.store.row_in(tx, &owner, &upload).await?;
     let artifact = view(&row)?;
     if artifact.artifact_id != artifact_id

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3.12
 """Exercise the personal writer fence entirely in a fresh loopback PG cluster."""
 import argparse
+import hashlib
+import http.client
+from urllib.parse import urlsplit
 from contextlib import ExitStack
 import json
 import os
@@ -18,6 +21,46 @@ from platform_package_smoke import listening, request
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / 'distribution/personal'
 SCRIPTS = ROOT / 'scripts'
+
+
+def verify_access(endpoint, folder):
+    server=urlsplit(endpoint)
+    assert server.scheme=='http' and server.hostname=='127.0.0.1'
+    context=json.loads((folder/'private-read.json').read_bytes())
+    def get(path, expected, bearer=False):
+        assert path.startswith('/api/v1/')
+        conn=http.client.HTTPConnection(server.hostname, server.port, timeout=6)
+        try:
+            headers=({'Authorization':'Bearer '+context['result']} if bearer else
+                     {'Cookie':context['cookie'],'Origin':'https://127.0.0.1:8443'})
+            conn.request('GET',path,headers=headers)
+            response=conn.getresponse()
+            data=response.read(131073)
+            assert response.status==expected, (expected,response.status)
+            assert len(data)<=131072
+            if expected!=200:
+                assert b'orange' not in data.lower() and b'isolated object' not in data
+            return data
+        finally:
+            conn.close()
+
+    approved=json.loads(get(context['live_path'],200,True))
+    assert hashlib.sha256(approved['text'].encode()).hexdigest()==context['digest']
+    get(context['old_path'],404,True)
+    for label,job,status in [('active','live_job',200),('withdrawn','old_job',404)]:
+        artifact=context[label]
+        owner='/api/v1/owners/'+artifact['owner_id']
+        base=owner+'/uploads/'+artifact['upload_id']
+        get(owner+'/jobs/'+context[job]+'/result',status)
+        get(base,status)
+        get(base+'/retention',status)
+        body=get(base+'/content?version_id='+artifact['version_id'],status)
+        if status==200:
+            assert hashlib.sha256(body).hexdigest()==artifact['sha256']
+    retired=context['deleted']
+    get('/api/v1/owners/'+retired['owner_id']+'/uploads/'+retired['upload_id']+
+        '/content?version_id='+retired['version_id'],410)
+    print('PERSONAL_RESTORED answer=200 bytes=verified withdrawn=404 metadata=404 retention=404 deleted=410',flush=True)
 
 
 def check_service(cluster, folder, config, api, runtime, smoke):
@@ -51,7 +94,11 @@ def check_service(cluster, folder, config, api, runtime, smoke):
     src, origin = new('origin')
     dst, target = new('destination')
     stale, clone = new('older')
+    objects=folder/'objects'
+    roots=[] if smoke else [objects]
     move = ['--transfer', '--target-url-file', target]
+    if not smoke:
+        move+=['--object-root', objects]
     dump = folder / 'prior.dump'
 
     def snapshot():
@@ -114,6 +161,26 @@ def check_service(cluster, folder, config, api, runtime, smoke):
     while ctl(origin)['blocker']=='worker_lease' and time.monotonic()<until:
         time.sleep(1)
     assert ctl(origin)['blocker'] is None, ctl(origin)
+    if not smoke:
+        ctl(origin,'--transfer','--target-url-file',target,refuse=True)
+        data=json.loads((folder/'private-read.json').read_bytes())
+        def published(db, artifact):
+            import uuid
+            uid=uuid.UUID(artifact['artifact_id'])
+            key=cluster.sql(db,f"SELECT published_key FROM artifact_transfers WHERE artifact_id='{uid}' AND state='attached'")
+            assert key.startswith('published-') and str(uuid.UUID(key[10:]))==key[10:]
+            return objects/key
+        active=published(src,data['active'])
+        original=active.read_bytes()
+        assert original and hashlib.sha256(original).hexdigest()==data['active']['sha256']
+        try:
+            active.write_bytes(bytes([original[0]^1])+original[1:])
+            ctl(origin,*move,refuse=True)
+            assert ctl(origin)['current']
+            assert cluster.sql(dst,"SELECT to_regclass('public.personal_transfer_in_progress') IS NULL")=='t'
+        finally:
+            active.write_bytes(original)
+        print('PERSONAL_OBJECT_AUDIT missing_root=denied tamper=denied target_untouched=true',flush=True)
     ctl(origin, '--transfer', '--target-url-file', clone, refuse=True)
     assert ctl(origin)['current']
     with listening(api, settings(src), 'User API') as endpoint:
@@ -131,7 +198,7 @@ def check_service(cluster, folder, config, api, runtime, smoke):
     before = cluster.sql(src, source_facts)
     if not smoke:
         verified, charge, ledger, attempts, revoked, reserved = map(int,before.split('|'))
-        assert verified==1 and charge>0 and ledger>0 and attempts==1 and revoked==1 and reserved==0
+        assert verified==2 and charge>0 and ledger>0 and attempts==2 and revoked==1 and reserved==0
     # Inject a controller interruption AFTER PostgreSQL commits closing
     # the old database. The retry uses a new process and the same real data.
     import importlib.util
@@ -146,13 +213,25 @@ def check_service(cluster, folder, config, api, runtime, smoke):
         return result
     transfer.query=interrupt
     try:
-        transfer.move(transfer.connection(origin), transfer.connection(target))
+        transfer.move(transfer.connection(origin), transfer.connection(target),roots)
     except InterruptedError as exc:
         assert str(exc)=='stop after source closure'
     else:
         raise AssertionError('Source closure was not reached')
     assert cluster.sql('postgres',f"SELECT datallowconn FROM pg_database WHERE datname='{src}'")=='f'
     denied(dst)
+    if not smoke:
+        saved_object=folder/'parked'
+        active.rename(saved_object)
+        try:
+            active.symlink_to(saved_object)
+            ctl(origin,*move,refuse=True)
+            assert not ctl(target)['current']
+        finally:
+            if active.is_symlink():
+                active.unlink()
+            saved_object.rename(active)
+        print('PERSONAL_OBJECT_RESUME linked_file=denied',flush=True)
     assert ctl(target)['sealed'] and not ctl(target)['current']
     # A bad local checkpoint must not be treated as a successful cutover.
     # Restore this deliberately corrupted test value only, never data rows.
@@ -169,13 +248,26 @@ def check_service(cluster, folder, config, api, runtime, smoke):
     assert cluster.sql('postgres',f"SELECT datallowconn FROM pg_database WHERE datname='{src}'")=='f'
     assert ctl(target)==dict(current=True,paused=True,sealed=False,blocker=None)
     assert cluster.sql(dst,source_facts)==before
-    with listening(api, settings(dst), 'User API') as endpoint:
+    environment=settings(dst)
+    if not smoke:
+        wrong=folder/'unbound'
+        wrong.mkdir(mode=0o700)
+        environment.update(ORANGE_ARTIFACT_BYTE_LIMIT='1048576',ORANGE_ARTIFACT_RECORD_LIMIT='100')
+        refused=subprocess.run([api],env=dict(environment,ORANGE_ARTIFACT_ROOT=str(wrong)),
+                               timeout=10,capture_output=True)
+        assert refused.returncode and b'listening on' not in refused.stderr
+        assert not list(wrong.iterdir())
+        assert cluster.sql(dst,'SELECT count(*) FROM artifact_capacity')=='1'
+        environment['ORANGE_ARTIFACT_ROOT']=str(objects)
+    with listening(api, environment, 'User API') as endpoint:
         assert request(endpoint,'/api/v1/session')[0]==401
+        if not smoke:
+            verify_access(endpoint,folder)
     assert cluster.sql(dst,source_facts)==before
     denied(stale)
     if not smoke:
         assert held_copy()==f'1|{held}|0'
-        print(f'PERSONAL_WRITER settled=1 charge={charge} ledger={ledger} attempts=1 withdrawn=1 reserved=0')
+        print(f'PERSONAL_WRITER settled=2 charge={charge} ledger={ledger} attempts=2 withdrawn=1 reserved=0')
     print('PASS stale copy denied, live source refused, old database fenced, transfer retry idempotent, target paused')
 
 

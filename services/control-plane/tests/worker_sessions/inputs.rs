@@ -282,8 +282,19 @@ async fn setup_input_for_customer(
         .artifact_actor(&headers, true)
         .await
         .expect("actual resolver");
-    let root = PathBuf::from(std::env::var("ORANGE_WORKER_TLS_DIR").expect("private root"))
-        .join(format!("input-{}", Uuid::new_v4()));
+    let root = if let Some(dir) = std::env::var_os("ORANGE_TEST_PERSONAL_SNAPSHOT")
+        .or_else(|| std::env::var_os("ORANGE_TEST_PERSONAL_OBJECTS"))
+    {
+        let base = PathBuf::from(dir);
+        assert_eq!(base.parent(), Some(std::path::Path::new("/private/tmp")));
+        let name = base.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("oa-transfer-test-") || name.starts_with("oa-rb-"));
+        assert_eq!(base.canonicalize().unwrap(), base);
+        base.join("objects")
+    } else {
+        PathBuf::from(std::env::var("ORANGE_WORKER_TLS_DIR").expect("private root"))
+            .join(format!("input-{}", Uuid::new_v4()))
+    };
     std::fs::create_dir(&root).expect("dir");
     #[cfg(unix)]
     {
