@@ -82,6 +82,43 @@ pub(crate) async fn run(#[cfg(unix)] loaders: ConnectorLoaders) -> Result<(), Bo
         println!("Migrated private restore database offline");
         return Ok(());
     }
+    #[cfg(unix)]
+    if env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--audit-personal-s3")])
+    {
+        // No listener, schema migration, provider write, or queue processing.
+        if env::var("ORANGE_ENV").as_deref() != Ok("development") {
+            return Err("Only isolated personal trials may be audited".into());
+        }
+        let dsn = env::var("DATABASE_URL")?;
+        let url = reqwest::Url::parse(&dsn).map_err(|_| "Private database required")?;
+        let name = url
+            .path()
+            .strip_prefix("/orange_trial_")
+            .ok_or("Trial database required")?;
+        if !matches!(url.scheme(), "postgres" | "postgresql")
+            || !matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !(1..=48).contains(&name.len())
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+        {
+            return Err("Private trial database required".into());
+        }
+        let path =
+            env::var_os("ORANGE_ARTIFACT_S3_CONFIG").ok_or("Missing personal S3 registration")?;
+        let store = Store::connect_offline_migration(&dsn).await?;
+        let (root, verified) = orange_control_plane::artifacts::ArtifactStore::audit_personal_s3(
+            store.pool().clone(),
+            std::path::Path::new(&path),
+        )
+        .await?;
+        println!("{}", serde_json::json!({"root":root,"verified":verified}));
+        return Ok(());
+    }
     let settings = ApiSettings::load(ApiRole::User)?;
     let config: UserOidcConfig = settings.identity()?;
     settings.validate_oidc(

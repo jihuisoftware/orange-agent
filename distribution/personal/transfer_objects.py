@@ -1,4 +1,4 @@
-"""Read-only verification of the original, local OpenDAL roots during handoff."""
+"""Read-only verification of every registered OpenDAL root during handoff."""
 from contextlib import contextmanager, ExitStack
 import fcntl
 import hashlib
@@ -7,6 +7,9 @@ import os
 import re
 import stat
 import uuid
+from pathlib import Path
+import subprocess
+from urllib.parse import quote
 
 
 def require(condition):
@@ -56,7 +59,12 @@ def inventory(env, query):
     meta = json.loads(query(env, """
       SELECT json_build_object(
         'roots',coalesce((SELECT json_agg(root_id ORDER BY root_id) FROM public.artifact_capacity),'[]'),
-        'active', (SELECT count(*) FROM public.artifacts WHERE state='available'),
+        'active', (SELECT count(*) FROM public.artifacts WHERE state='available' AND NOT starts_with(root_id,'s3-')),
+        'versioned', coalesce((SELECT json_object_agg(id,n) FROM (
+            SELECT c.root_id id, count(a.artifact_id) n FROM public.artifact_capacity c
+            LEFT JOIN public.artifacts a ON a.root_id=c.root_id AND a.state='available'
+            WHERE starts_with(c.root_id,'s3-') GROUP BY c.root_id
+        ) counts),'{}'::json),
         'unsafe', EXISTS(SELECT FROM public.artifact_transfers WHERE state IN ('writing','purging'))
             OR EXISTS(SELECT FROM public.artifacts a WHERE a.state='available' AND (
                 EXISTS(SELECT FROM public.artifact_tombstones t WHERE t.artifact_id=a.artifact_id)
@@ -66,8 +74,43 @@ def inventory(env, query):
     return meta
 
 
+def remote_audit(env, configs, expected):
+    require(len(configs)==len(expected))
+    if not configs:
+        return
+    # The archived operator always uses its own API, never an executable
+    # from the registration, PATH, or the environment.
+    location = Path(__file__).resolve().parent
+    api = location / 'bin/orange-user-api'
+    if (not (location/'manifest.json').exists() and not api.exists()
+            and location.parts[-2:] == ('distribution','personal')
+            and (location.parent.parent/'services/control-plane/Cargo.toml').is_file()):
+        api = location.parent.parent / 'target/debug/orange-user-api'
+    require(api.is_file() and not api.is_symlink() and api.resolve(strict=True) == api
+            and os.access(api, os.X_OK) and not api.stat().st_mode & 0o022)
+    host=env['PGHOST']
+    require(host in ('127.0.0.1','::1'))
+    if host=='::1':
+        host='[::1]'
+    account = quote(env['PGUSER'],safe='') + ':' + quote(env['PGPASSWORD'],safe='')
+    url = f"postgresql://{account}@{host}:{env['PGPORT']}/{env['PGDATABASE']}"
+    verified = {}
+    for config in configs:
+        require(config.is_absolute() and config.resolve(strict=True)==config)
+        private(config.lstat())
+        result = subprocess.run([api,'--audit-personal-s3'],capture_output=True,timeout=620,
+            env=dict(PATH=os.defpath,ORANGE_ENV='development',DATABASE_URL=url,
+                     ORANGE_ARTIFACT_S3_CONFIG=str(config)))
+        require(result.returncode==0 and len(result.stdout)<=512)
+        report=json.loads(result.stdout)
+        require(set(report)=={'root','verified'} and report['root'] not in verified
+                and type(report['verified']) is int and report['verified']>=0)
+        verified[report['root']]=report['verified']
+    require(verified==expected)
+
+
 @contextmanager
-def audit(paths, query, source):
+def audit(paths, query, source, versioned=()):
     with ExitStack() as stack:
         roots = {}
         for path in paths:
@@ -84,9 +127,8 @@ def audit(paths, query, source):
 
         def verify(env):
             meta = inventory(env, query)
-            # A versioned remote store has a different ID format and needs
-            # provider-specific evidence. Never silently omit a registered root.
-            require(sorted(roots) == meta['roots'])
+            require(sorted([*roots, *meta['versioned']]) == sorted(meta['roots']))
+            remote_audit(env, versioned, meta['versioned'])
             count = 0
             after = ''
             while count < meta['active']:
@@ -96,7 +138,8 @@ def audit(paths, query, source):
                                a.sha256 AS digest, a.size_bytes AS bytes
                           FROM public.artifacts a JOIN public.artifact_transfers t
                             ON t.transfer_id=a.published_transfer_id AND t.artifact_id=a.artifact_id
-                         WHERE a.state='available' AND t.state='attached' AND NOT t.published_deleted
+                         WHERE a.state='available' AND NOT starts_with(a.root_id,'s3-')
+                           AND t.state='attached' AND NOT t.published_deleted
                            AND a.artifact_id COLLATE "C">:'after'
                          ORDER BY a.artifact_id COLLATE "C" LIMIT 128
                     ) batch""", after=after))

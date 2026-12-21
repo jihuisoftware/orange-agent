@@ -23,7 +23,7 @@ TOOLS = ROOT / 'distribution/personal'
 SCRIPTS = ROOT / 'scripts'
 
 
-def verify_access(endpoint, folder):
+def verify_access(endpoint, folder, s3=None):
     server=urlsplit(endpoint)
     assert server.scheme=='http' and server.hostname=='127.0.0.1'
     context=json.loads((folder/'private-read.json').read_bytes())
@@ -61,9 +61,26 @@ def verify_access(endpoint, folder):
     get('/api/v1/owners/'+retired['owner_id']+'/uploads/'+retired['upload_id']+
         '/content?version_id='+retired['version_id'],410)
     print('PERSONAL_RESTORED answer=200 bytes=verified withdrawn=404 metadata=404 retention=404 deleted=410',flush=True)
+    if s3:
+        s3.remove_fixture_pin()
+        active=context['active']
+        resource='/api/v1/owners/'+active['owner_id']+'/uploads/'+active['upload_id']
+        get(context['live_path'],503,True)
+        get(resource+'/content?version_id='+active['version_id'],503)
+        get(context['old_path'],404,True)
+        print('PERSONAL_S3_READ missing_pin=503 bytes=503 withdrawn=404 fallback=none',flush=True)
 
 
-def check_service(cluster, folder, config, api, runtime, smoke):
+def check_service(cluster, folder, config, api, runtime, smoke, s3=None):
+    tools = TOOLS
+    if api.parent.name == 'bin':
+        tools = api.parent.parent
+        assert api.name == 'orange-user-api' and (tools/'manifest.json').is_file()
+        subprocess.run([sys.executable,'-I',tools/'verify.py'],cwd=tools,check=True)
+        assert json.loads((tools/'manifest.json').read_bytes())['native_source'] == subprocess.check_output(
+            ['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+    elif s3:
+        assert api == (ROOT/'target/debug/orange-user-api').resolve(strict=True)
     def new(suffix):
         name = 'orange_trial_' + suffix
         cluster.sql('postgres', f'CREATE DATABASE {name}')
@@ -83,7 +100,7 @@ def check_service(cluster, folder, config, api, runtime, smoke):
     def ctl(path, *action, refuse=False):
         which = 'trial.py' if action and action[0] in ('start', 'pause', 'resume') else 'transfer.py'
         flag = '--database-url-file' if which == 'trial.py' else '--source-url-file'
-        result = subprocess.run([sys.executable, '-I', TOOLS / which, flag, path, *action],
+        result = subprocess.run([sys.executable, '-I', tools / which, flag, path, *action],
                                 capture_output=True, text=True, timeout=75)
         if refuse:
             assert result.returncode != 0
@@ -95,9 +112,12 @@ def check_service(cluster, folder, config, api, runtime, smoke):
     dst, target = new('destination')
     stale, clone = new('older')
     objects=folder/'objects'
-    roots=[] if smoke else [objects]
+    roots=[] if smoke or s3 else [objects]
+    versioned=[s3.reader] if s3 else []
     move = ['--transfer', '--target-url-file', target]
-    if not smoke:
+    if s3:
+        move+=['--s3-config',s3.reader]
+    elif not smoke:
         move+=['--object-root', objects]
     dump = folder / 'prior.dump'
 
@@ -117,6 +137,8 @@ def check_service(cluster, folder, config, api, runtime, smoke):
                    ORANGE_TEST_USER_CONFIG_FILE=str(config), ORANGE_TEST_DATABASE_URL=cluster.url+src,
                    ORANGE_TRIAL_DATABASE_FILE=str(origin), ORANGE_TEST_MODEL_RUNTIME_ROOT=str(runtime),
                    ORANGE_TEST_PYTHON=sys.executable, ORANGE_TEST_PERSONAL_SNAPSHOT=str(folder))
+        if s3:
+            env['ORANGE_TEST_WORKER_VERSIONED_CONFIG']=str(s3.writer)
         with weight_slot(runtime / (lock['sha256'] + '.gguf'), lock), subprocess.Popen(
                 [sys.executable, '-B', SCRIPTS / 'check-real-worker.py'], cwd=ROOT, env=env) as runner:
             until = time.monotonic()+600
@@ -171,16 +193,27 @@ def check_service(cluster, folder, config, api, runtime, smoke):
             assert key.startswith('published-') and str(uuid.UUID(key[10:]))==key[10:]
             return objects/key
         active=published(src,data['active'])
-        original=active.read_bytes()
-        assert original and hashlib.sha256(original).hexdigest()==data['active']['sha256']
-        try:
-            active.write_bytes(bytes([original[0]^1])+original[1:])
-            ctl(origin,*move,refuse=True)
+        if s3:
+            audit=subprocess.run([api,'--audit-personal-s3'],env=dict(settings(src),
+                ORANGE_ARTIFACT_S3_CONFIG=str(s3.reader)),capture_output=True,timeout=30)
+            assert audit.returncode==0, "Read-only source audit failed"
+            assert json.loads(audit.stdout)['verified']>0
+            ctl(origin,*move[:-1],s3.other,refuse=True)
             assert ctl(origin)['current']
             assert cluster.sql(dst,"SELECT to_regclass('public.personal_transfer_in_progress') IS NULL")=='t'
-        finally:
-            active.write_bytes(original)
-        print('PERSONAL_OBJECT_AUDIT missing_root=denied tamper=denied target_untouched=true',flush=True)
+            s3.supersede(active.name,data['active']['sha256'])
+            print('PERSONAL_S3_AUDIT missing_root=denied wrong_prefix=denied newer_version=present',flush=True)
+        else:
+            original=active.read_bytes()
+            assert original and hashlib.sha256(original).hexdigest()==data['active']['sha256']
+            try:
+                active.write_bytes(bytes([original[0]^1])+original[1:])
+                ctl(origin,*move,refuse=True)
+                assert ctl(origin)['current']
+                assert cluster.sql(dst,"SELECT to_regclass('public.personal_transfer_in_progress') IS NULL")=='t'
+            finally:
+                active.write_bytes(original)
+            print('PERSONAL_OBJECT_AUDIT missing_root=denied tamper=denied target_untouched=true',flush=True)
     ctl(origin, '--transfer', '--target-url-file', clone, refuse=True)
     assert ctl(origin)['current']
     with listening(api, settings(src), 'User API') as endpoint:
@@ -202,7 +235,7 @@ def check_service(cluster, folder, config, api, runtime, smoke):
     # Inject a controller interruption AFTER PostgreSQL commits closing
     # the old database. The retry uses a new process and the same real data.
     import importlib.util
-    spec=importlib.util.spec_from_file_location('isolated_transfer',TOOLS/'transfer.py')
+    spec=importlib.util.spec_from_file_location('isolated_transfer',tools/'transfer.py')
     transfer=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(transfer)
     execute=transfer.query
@@ -213,14 +246,22 @@ def check_service(cluster, folder, config, api, runtime, smoke):
         return result
     transfer.query=interrupt
     try:
-        transfer.move(transfer.connection(origin), transfer.connection(target),roots)
+        transfer.move(transfer.connection(origin), transfer.connection(target),roots,versioned)
     except InterruptedError as exc:
         assert str(exc)=='stop after source closure'
     else:
         raise AssertionError('Source closure was not reached')
     assert cluster.sql('postgres',f"SELECT datallowconn FROM pg_database WHERE datname='{src}'")=='f'
     denied(dst)
-    if not smoke:
+    if s3:
+        changed=s3.replace_marker()
+        try:
+            ctl(origin,*move,refuse=True)
+            assert not ctl(target)['current']
+        finally:
+            s3.restore_marker(changed)
+        print('PERSONAL_S3_RESUME replaced_root_version=denied marker_restored=true',flush=True)
+    elif not smoke:
         saved_object=folder/'parked'
         active.rename(saved_object)
         try:
@@ -258,13 +299,26 @@ def check_service(cluster, folder, config, api, runtime, smoke):
         assert refused.returncode and b'listening on' not in refused.stderr
         assert not list(wrong.iterdir())
         assert cluster.sql(dst,'SELECT count(*) FROM artifact_capacity')=='1'
-        environment['ORANGE_ARTIFACT_ROOT']=str(objects)
+        if s3:
+            refused=subprocess.run([api],env=dict(environment,ORANGE_ARTIFACT_S3_CONFIG=str(s3.other)),
+                                   timeout=10,capture_output=True)
+            assert refused.returncode and b'listening on' not in refused.stderr
+            assert s3.provider('GET','different/.orange-artifact-root')[0]==404
+            environment['ORANGE_ARTIFACT_S3_CONFIG']=str(s3.writer)
+        else:
+            environment['ORANGE_ARTIFACT_ROOT']=str(objects)
     with listening(api, environment, 'User API') as endpoint:
         assert request(endpoint,'/api/v1/session')[0]==401
         if not smoke:
-            verify_access(endpoint,folder)
+            verify_access(endpoint,folder,s3)
     assert cluster.sql(dst,source_facts)==before
     denied(stale)
+    if s3:
+        invalid=subprocess.run([api,'--audit-personal-s3'],
+             env=dict(settings(dst),ORANGE_ARTIFACT_S3_CONFIG=str(s3.reader)),capture_output=True,timeout=30)
+        assert invalid.returncode and not invalid.stdout
+        assert cluster.sql(dst,source_facts)==before
+        print('PERSONAL_S3_MISSING pinned_version=absent newer_version=available audit=denied',flush=True)
     if not smoke:
         assert held_copy()==f'1|{held}|0'
         print(f'PERSONAL_WRITER settled=2 charge={charge} ledger={ledger} attempts=2 withdrawn=1 reserved=0')
@@ -280,6 +334,11 @@ def main():
     cli.add_argument('--binary',type=Path,default=ROOT/'target/debug/orange-user-api')
     cli.add_argument('--smoke',action='store_true',help='Empty trial only, no model')
     args=cli.parse_args()
+    exercise(args)
+
+
+def exercise(args,s3=None):
+    assert __debug__
     os.umask(0o077)
     cluster_class=runpy.run_path(str(SCRIPTS/'check-index-clusters.py'))['Cluster']
     discovery=runpy.run_path(str(SCRIPTS/'check-personal-http-metrics.py'))['discovery']
@@ -292,7 +351,7 @@ def main():
         config.write_text(json.dumps(dict(issuer=stack.enter_context(discovery()), environment='dev',
             client_id='orange-user',client_secret=secrets.token_hex(32), required_acr='1',
             user_origin='https://127.0.0.1:8443')))
-        check_service(cluster,folder,config,args.binary.resolve(strict=True),args.runtime.resolve(),args.smoke)
+        check_service(cluster,folder,config,args.binary.resolve(strict=True),args.runtime.resolve(),args.smoke,s3)
 
 
 if __name__=='__main__':

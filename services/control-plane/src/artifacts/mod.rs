@@ -286,10 +286,14 @@ impl ArtifactStore {
         if !allowed.is_empty() && !allowed.iter().any(|id| id.starts_with("s3-")) {
             return Err(ArtifactError::StoragePolicy);
         }
-        let objects: backend::ObjectBackend =
-            versioned_store::VersionedStore::open(pool.clone(), config, true)
-                .await?
-                .into();
+        let objects: backend::ObjectBackend = versioned_store::VersionedStore::open(
+            pool.clone(),
+            config,
+            true,
+            (!allowed.is_empty()).then_some(allowed.as_slice()),
+        )
+        .await?
+        .into();
         if !allowed.is_empty() && !allowed.contains(&objects.root_id) {
             return Err(ArtifactError::StoragePolicy);
         }

@@ -39,7 +39,7 @@ impl ArtifactReader {
         }
     }
     pub async fn open_versioned(pool: PgPool, config: &Path) -> Result<Self, ArtifactError> {
-        let objects = versioned_store::VersionedStore::open(pool.clone(), config, false)
+        let objects = versioned_store::VersionedStore::open(pool.clone(), config, false, None)
             .await?
             .into();
         Self::open_backend(pool, objects).await

@@ -46,7 +46,15 @@ parser.add_argument("--restore-platform-bin",type=Path,help="Extracted platform 
 parser.add_argument("--restore-baseline-bin",type=Path,help="Previously released bin directory that produced the backup")
 parser.add_argument("--restore-environment",type=Path,help="Owned development database and identity fixtures for the restore case")
 parser.add_argument("--scoped-upload-limit",action="store_true",help="Verify direct transfer capacity across confirmation and actual provider expiry")
+parser.add_argument("--personal-release",type=Path,help="Extracted, verified personal release for --personal-transfer")
+parser.add_argument("--personal-transfer",action="store_true",help="Isolated first purchase and offline handoff with a versioned S3 root")
 args = parser.parse_args()
+if args.personal_release and not args.personal_transfer:
+    parser.error("--personal-release requires --personal-transfer")
+if args.personal_transfer and (not __debug__ or not args.artifact_versions or not args.model_runtime_root
+        or any(value for key,value in vars(args).items() if key not in
+            ('personal_transfer','artifact_versions','weed_binary','model_runtime_root','prior_storage_schema','personal_release'))):
+    parser.error("--personal-transfer needs only --artifact-versions, --weed-binary and --model-runtime-root")
 if args.scoped_upload_limit and not args.direct_upload_expiry:parser.error("Scoped upload check requires the full --direct-upload-expiry fixture")
 restore_inputs=(args.restore_platform_bin,args.restore_baseline_bin,args.restore_environment)
 if args.restore_tool and not args.restore_platform_bin:parser.error("--restore-tool requires the versioned restore case")
@@ -231,6 +239,17 @@ with tempfile.TemporaryDirectory(prefix="oa-s3-", dir="/tmp") as tmp:
             if args.artifact_versions:
                 from artifact_object_versions import check
                 version=check(endpoint,bucket,owner["credentials"][0],folder)
+                if args.personal_transfer:
+                    import runpy
+                    from types import SimpleNamespace
+                    from personal_s3_transfer_fixture import TransferBucket
+                    fixture=TransferBucket(endpoint,bucket,owner["credentials"][0],reader["credentials"][0],folder)
+                    exercise=runpy.run_path(str(root/"scripts/check-personal-transfer.py"))["exercise"]
+                    binary=(args.personal_release/'bin/orange-user-api' if args.personal_release
+                            else root/'target/debug/orange-user-api')
+                    exercise(SimpleNamespace(pg_bin=Path('/opt/homebrew/opt/postgresql@17/bin'),
+                        runtime=args.model_runtime_root,binary=binary,smoke=False),fixture)
+                    raise SystemExit(0)
                 if args.restore_platform_bin:
                     from runpy import run_path
                     from versioned_restore_fixture import VersionedRestore

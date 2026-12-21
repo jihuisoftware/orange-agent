@@ -125,7 +125,7 @@ def status(env):
             'blocker',public.personal_move_blocker())"""))
 
 
-def move(source, target, objects=()):
+def move(source, target, objects=(), versioned=()):
     for key in ('PGHOST', 'PGPORT', 'PGUSER'):
         check(source[key] == target[key], 'Use the same local cluster and database owner')
     origin, destination = source['PGDATABASE'], target['PGDATABASE']
@@ -153,7 +153,7 @@ def move(source, target, objects=()):
     # The same private object roots stay in place during the DB transfer.
     # Hold their writer locks across the dump, cutover and any resume check.
     audit = runpy.run_path(str(Path(__file__).with_name('transfer_objects.py')))['audit']
-    with audit(objects, query, source if state['enabled'] else target) as verify:
+    with audit(objects, query, source if state['enabled'] else target, versioned) as verify:
         return _handoff(source, target, state, ids, verify)
 
 
@@ -267,14 +267,16 @@ if __name__ == '__main__':
     parser.add_argument('--target-url-file', type=Path)
     parser.add_argument('--object-root', type=Path, action='append', default=[],
                         help='Existing private local object directory, once per registered root')
+    parser.add_argument('--s3-config', type=Path, action='append', default=[],
+                        help='Private S3 registration with read-only credentials, once per versioned root')
     parser.add_argument('--transfer', action='store_true', help='Seal source, copy and disable source connections')
     args = parser.parse_args()
-    if bool(args.target_url_file) != args.transfer or (args.object_root and not args.transfer):
+    if bool(args.target_url_file) != args.transfer or ((args.object_root or args.s3_config) and not args.transfer):
         parser.error('Both --transfer and --target-url-file are required for a move')
     os.umask(0o077)
     try:
         source = connection(args.source_url_file)
-        result = (dict(state=move(source, connection(args.target_url_file), args.object_root)) if args.transfer
+        result = (dict(state=move(source, connection(args.target_url_file), args.object_root, args.s3_config)) if args.transfer
                   else status(source))
         print(json.dumps(result))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
