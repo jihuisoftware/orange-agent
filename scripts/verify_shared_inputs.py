@@ -14,6 +14,7 @@ def verify(desktop):
         raise ValueError("Expected a regular workspace pin")
     pin = json.loads(lock.read_bytes())
     if (pin.get("schema") != "orange-workspace-runtime-v1"
+            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", pin.get("version", ""))
             or not re.fullmatch("[a-f0-9]{40}", pin["origin_commit"])):
         raise ValueError("Expected an exported runtime")
     # Old stand-alone model bundles belong to a different runtime revision.

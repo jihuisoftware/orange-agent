@@ -42,9 +42,15 @@ void main() {
       ),
     );
     final user = Directory('$root/host')..createSync();
-    var h = (await host.initializeHost(applicationDataDirectory: user.path))
-        .handle;
+    var h = '';
     try {
+      final opened = await host.initializeHost(
+        applicationDataDirectory: user.path,
+      );
+      h = opened.handle;
+      expect(opened.runtimeVersion, matches(RegExp(r'^\d+\.\d+\.\d+$')));
+      final source = Platform.environment['ORANGE_EXPECT_RUNTIME_COMMIT'];
+      if (source != null) expect(opened.runtimeSourceCommit, source);
       signal('ready', true);
       final offer = await wait('offer');
       expect(

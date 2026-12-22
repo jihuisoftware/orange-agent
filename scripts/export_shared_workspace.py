@@ -143,7 +143,11 @@ def bind_flutter(stage, rev):
         for item in ([path] if path.is_file() else path.rglob("*")):
             if item.is_file():
                 sources[item.relative_to(stage).as_posix()] = hashlib.sha256(item.read_bytes()).hexdigest()
-    receipt = dict(schema="orange-workspace-runtime-v1", origin_commit=rev, files=sources)
+    package = tomllib.loads((stage / "Cargo.toml").read_text())["workspace"]["package"]
+    runtime = tomllib.loads((stage / "core/agent-runtime/Cargo.toml").read_text())["package"]
+    require(runtime["version"] == {"workspace": True}, "Review independent Runtime version")
+    receipt = dict(schema="orange-workspace-runtime-v1", version=package["version"],
+                   origin_commit=rev, files=sources)
     (desktop / "config/runtime.lock.json").write_text(json.dumps(receipt, sort_keys=True) + "\n")
     subprocess.run([sys.executable, "-IB", desktop / "scripts/import-runtime.py", "--verify"],
                    cwd=desktop, check=True)
